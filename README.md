@@ -8,7 +8,7 @@
 ![Pallet Town in FireRed Reforged 3D](docs/screenshots/reforged-pallet.jpg)
 
 > [!IMPORTANT]
-> **This is a work in progress.** You can explore Pallet Town, Route 1 and Viridian City, choose a starter, battle your rival and the wild Pokémon in the grass. The rest of the story isn't playable yet.
+> **This is a work in progress.** You can explore Pallet Town, Route 1 and Viridian City, choose a starter, catch wild Pokémon and build a team, battle your rival, and heal at Pokémon Centers. The rest of the story isn't playable yet.
 >
 > **No game files are included.** To get the battle sprites, the music and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
@@ -17,6 +17,7 @@
 - **One-file setup.** Download one file and open it. A first-time setup screen, like the ones Switch emulators use, lets you point it at your own game files with **Browse** buttons and does the rest.
 - **Controller support.** Xbox and PlayStation controllers work without any setup, and every on-screen prompt shows the button on the controller you are holding.
 - **Fullscreen and sharp graphics.** Switch to borderless fullscreen with one key, and the 3D world is drawn at 1080p, or at your screen's own resolution (up to 4K) in fullscreen.
+- **A team that fights together.** Switch Pokémon in battle, choose who goes in when one faints, share the experience and watch them level up. The Team screen shows your six and changes their order.
 - **Wild Pokémon you can see.** In the tall grass of Routes 1 to 4, Route 22 and Viridian Forest, wild Pokémon walk around; walk into one to battle it. To play with FireRed's hidden encounters instead, turn off *Wild Pokemon walk around* in Settings.
 - **Battle music** from your own FireRed file, and a game speed of 1x, 2x or 4x for walking around.
 - **Hide the text box** with one key for clean screenshots. It comes back by itself whenever someone talks to you.
@@ -65,6 +66,7 @@ Without any of them you can still play: the towns and routes show with simpler 3
 | Run | Hold Shift | Hold B |
 | Look around | Mouse (click the game first; Esc frees the mouse), Q / E | Right stick, LB / RB |
 | Settings | Tab | Menu |
+| Team: see your Pokémon, change their order | T | X |
 | Game speed 1x / 2x / 4x | Z | Hold L3 (press the left stick in) |
 | Fullscreen on or off | F12 (or F11, or Alt+Enter) | Hold View |
 | Hide or show the text box | F1 | Tap View |
@@ -73,6 +75,7 @@ Without any of them you can still play: the towns and routes show with simpler 3
 | Rival battle | B | Y |
 | Battle moves | 1 to 4 | A / B / X / Y |
 | Throw a Poké Ball / Run away | C / 5 | LB / RB |
+| Switch Pokémon | 6 | RT |
 | Leave a battle | Esc | View, or A once it's over |
 
 On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, X and Y, L1 and R1 for LB and RB, Create for View and Options for Menu. The game shows the right names for the controller you use.
@@ -91,6 +94,9 @@ No. Setup and the game work entirely offline on your PC.
 **How do I keep my progress?**
 Save whenever you like: press F5 while exploring, or open Settings (Tab, or Menu on a controller) and choose **Save**. When the game starts, it continues from your save.
 If the game closes before you save, it keeps a recovery point from your last battle, heal or map change. Next time it asks whether to continue from there or go back to your save.
+
+**I updated, and most Pokémon still show as a tuft of grass.**
+Your Let's Go files were added by an older version. Open **FireRed Reforged 3D Setup** from the Start menu and click **Add or change game files**: it says *Added by an older version. Choose your files again to get all 151 Pokémon.* Choose your Let's Go files and keys again and click **Add files**.
 
 **How do I go fullscreen?**
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
