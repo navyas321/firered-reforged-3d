@@ -121,7 +121,10 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
     };
     // --status: every imported group's state against the recipe table; changes nothing.
     if flag("--status") {
-        let groups: Vec<serde_json::Value> = notes::status(&dir)
+        let states = notes::status(&dir);
+        // The line Setup's FireRed and Let's Go rows show for an import made by an older version (D-45).
+        let lines = serde_json::json!({"FireRed": notes::stale_line(&states, "FireRed"), "Let's Go": notes::stale_line(&states, "Let's Go")});
+        let groups: Vec<serde_json::Value> = states
             .into_iter()
             .map(|(r, state, recipe)| {
                 let adds = match &state {
@@ -131,7 +134,7 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
                 serde_json::json!({"group": r.group, "from": r.from, "state": state.name(), "have": recipe, "current": r.recipe, "adds": adds})
             })
             .collect();
-        let _ = std::fs::write(&result_path, serde_json::to_string_pretty(&serde_json::json!({"ok": true, "dir": dir, "groups": groups})).unwrap_or_default());
+        let _ = std::fs::write(&result_path, serde_json::to_string_pretty(&serde_json::json!({"ok": true, "dir": dir, "groups": groups, "rows": lines})).unwrap_or_default());
         return 0;
     }
     if flag("--uninstall") {

@@ -75,6 +75,8 @@ pub struct App {
     close_when_done: bool,
     message_page: Option<Page>,
     icon: Option<egui::TextureHandle>,
+    /// The installed groups' states against the recipe table (BL-2928), read once per install folder.
+    imports: Option<Vec<(crate::notes::Recipe, crate::notes::State, u32)>>,
 }
 
 impl App {
@@ -127,6 +129,7 @@ impl App {
             close_when_done: false,
             message_page: None,
             icon,
+            imports: None,
         }
     }
 
@@ -315,6 +318,15 @@ fn row_status(ui: &mut egui::Ui, ok: Option<&str>, err: Option<&str>, empty: &st
     ui.horizontal(|ui| {
         ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
         ui.vertical(|ui| status_line(ui, ok, err, empty));
+    });
+}
+
+/// A row with something to do (an import made by an older version, D-45): the accent dot and colour,
+/// not the finished row's tick.
+fn row_todo(ui: &mut egui::Ui, line: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+        ui.vertical(|ui| marked(ui, Mark::Current, RichText::new(line).color(ACCENT)));
     });
 }
 
@@ -512,6 +524,7 @@ impl App {
                     }
                     if ui.add(secondary("Back to game files")).clicked() {
                         self.installed = system::installed().or(self.installed.take());
+                        self.imports = None;
                         self.page = Page::GameFiles;
                     }
                 }
@@ -686,6 +699,12 @@ impl App {
         ui.label("Optional. Point setup to your own copies and it adds what they unlock. You can skip this now and add them later: open FireRed Reforged 3D Setup from the Start menu.");
         ui.add_space(12.0);
         let added = |p: &str| self.installed.as_ref().is_some_and(|(d, _)| d.join("assets").join(p).is_dir());
+        // An import made by an older version says what adding the files again gets (D-45).
+        if self.imports.is_none() {
+            self.imports = self.installed.as_ref().map(|(d, _)| crate::notes::status(d));
+        }
+        let stale = |from: &str| self.imports.as_ref().and_then(|s| crate::notes::stale_line(s, from));
+        let (rom_stale, lg_stale) = (stale("FireRed"), stale("Let's Go"));
 
         let rom_added = added("battle");
         card(ui, |ui| {
@@ -701,7 +720,9 @@ impl App {
                 self.rom.result = Some(files::identify_rom(&p));
                 self.rom.path = Some(p);
             }
-            if rom_added && self.rom.path.is_none() {
+            if let (true, None, Some(line)) = (rom_added, &self.rom.path, &rom_stale) {
+                row_todo(ui, line);
+            } else if rom_added && self.rom.path.is_none() {
                 row_status(ui, Some("Already added. Choose a file only to add it again."), None, "");
             } else {
                 let empty = "Optional. Without it the game has no battle sprites or music.";
@@ -756,6 +777,10 @@ impl App {
                 Ok(Some(lg)) => {
                     let gb = install::letsgo_space(&lg).div_ceil(1 << 30);
                     marked(ui, Mark::Note, RichText::new(format!("Takes a few minutes, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.6 GB.")).color(DIM));
+                }
+                // Something to do: the accent dot and colour, never the finished row's tick.
+                Ok(None) if lg_added && lg_stale.is_some() => {
+                    marked(ui, Mark::Current, RichText::new(lg_stale.as_deref().unwrap_or_default()).color(ACCENT));
                 }
                 Ok(None) if lg_added => {
                     marked(ui, Mark::Done, RichText::new("Already added. Choose files only to add them again.").color(OK));
