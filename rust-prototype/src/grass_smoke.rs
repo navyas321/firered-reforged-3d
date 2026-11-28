@@ -6,6 +6,10 @@
 //! The negative cases walk 80 steps and pass only if NO battle starts: `--grass-smoke off` (grass,
 //! with "Wild Pokemon in tall grass" switched off), `path` (Route 1 cells that are not grass) and
 //! `indoor` (inside a house).
+//!
+//! `--grass-smoke whiteout` (BL-2926) plays in free movement, the default: the first wild battle is
+//! lost with the whole team fainted; after FireRed's two lines the player must be at the wake-up place
+//! with a healed team, free movement inside that tile, and able to walk away (it used to be stuck).
 
 use super::{Simulation, battle_screen, music, persistence};
 use bevy::prelude::*;
@@ -27,6 +31,7 @@ pub(super) enum Mode {
     Off,
     Path,
     Indoor,
+    Whiteout,
 }
 
 impl Mode {
@@ -35,11 +40,12 @@ impl Mode {
             Some("off") => Self::Off,
             Some("path") => Self::Path,
             Some("indoor") => Self::Indoor,
+            Some("whiteout") => Self::Whiteout,
             _ => Self::Battle,
         }
     }
     fn expects_battle(self) -> bool {
-        self == Self::Battle
+        matches!(self, Self::Battle | Self::Whiteout)
     }
 }
 
@@ -53,6 +59,12 @@ pub(super) struct GrassSmoke {
     steps: u32,
     /// Frames since the wild battle started (the music system may run a frame later).
     since_battle: u32,
+    /// Whiteout mode: the battle was lost on purpose; where the player woke (and the free-movement
+    /// position then); frames spent walking since; whether free movement sat inside the tile.
+    lost: bool,
+    woke: Option<(String, Cell, [f32; 2])>,
+    walking: u32,
+    inside_tile: bool,
 }
 
 impl GrassSmoke {
@@ -72,7 +84,7 @@ fn strip(s: &Simulation, mode: Mode) -> Option<(String, Cell, Cell)> {
         _ => vec![s.world.map("route1")],
     };
     for map in maps {
-        let wanted = |c: Cell| map.walkable(c) && (map.encounter_type(c) == 1) == matches!(mode, Mode::Battle | Mode::Off);
+        let wanted = |c: Cell| map.walkable(c) && (map.encounter_type(c) == 1) == matches!(mode, Mode::Battle | Mode::Off | Mode::Whiteout);
         for y in 0..map.height() as i32 - 1 {
             for x in 0..map.width() as i32 {
                 let (a, b) = (Cell(x, y), Cell(x, y + 1));
@@ -97,8 +109,26 @@ pub(super) fn drive(
         return;
     }
     smoke.frame += 1;
-    for k in [KeyCode::Digit1, KeyCode::ArrowUp, KeyCode::ArrowDown] {
+    for k in [KeyCode::Digit1, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::Space] {
         keys.release(k);
+    }
+    if smoke.lost {
+        // Read FireRed's two lines, then walk away from the counter.
+        if s.game.dialogue.is_some() {
+            if smoke.frame % 8 == 0 {
+                keys.press(KeyCode::Space);
+            }
+            return;
+        }
+        if smoke.woke.is_none() {
+            let cell = s.game.position;
+            let p = s.free.position;
+            smoke.inside_tile = (p[0] - cell.0 as f32).abs() <= 0.5 && (p[1] - cell.1 as f32).abs() <= 0.5;
+            smoke.woke = Some((s.game.map.clone(), cell, p));
+        }
+        smoke.walking += 1;
+        keys.press(KeyCode::ArrowDown);
+        return;
     }
     if session.state.party.is_empty() {
         if smoke.frame > 10 {
@@ -109,10 +139,7 @@ pub(super) fn drive(
     let Some((top, bottom)) = smoke.strip else {
         let Some((map, a, b)) = strip(&s, smoke.mode) else { return };
         smoke.strip = Some((a, b));
-        s.game.map = map;
-        s.game.position = a;
-        s.game.motion = None;
-        s.dirty = true;
+        s.place(&map, a, None);
         return;
     };
     let here = s.game.position;
@@ -127,6 +154,27 @@ pub(super) fn drive(
     let _ = bottom;
 }
 
+/// Whiteout mode: loses the first wild battle on purpose, with the whole team fainted.
+pub(super) fn lose(
+    mut smoke: ResMut<GrassSmoke>,
+    mut battle: ResMut<battle_screen::Screen>,
+    mut session: ResMut<persistence::Session>,
+    mut p: ResMut<super::Preferences>,
+) {
+    if smoke.mode != Mode::Whiteout || smoke.lost || !(battle.active && battle.integrated) {
+        return;
+    }
+    for mon in &mut session.state.party {
+        mon.hp = 0;
+    }
+    // From here on the player's default movement: free, with the third-person camera.
+    p.free_move = true;
+    p.third_person = true;
+    battle.battle.winner = Some(1);
+    battle.active = false;
+    smoke.lost = true;
+}
+
 /// Passes as soon as a wild battle starts; fails on an encounter error or the budget.
 pub(super) fn check(
     mut smoke: ResMut<GrassSmoke>,
@@ -137,6 +185,29 @@ pub(super) fn check(
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = smoke.result.clone() else { return };
+    if smoke.mode == Mode::Whiteout {
+        smoke.frame = smoke.frame.max(1);
+        let done = smoke.walking >= 90;
+        let failed = smoke.frame > FRAME_BUDGET || smoke.steps > STEP_BUDGET && !smoke.lost;
+        if !done && !failed {
+            return;
+        }
+        let expected = s.world.respawn(session.state.respawn);
+        let (map, cell, start) = smoke.woke.clone().unwrap_or_else(|| (String::new(), Cell(-1, -1), [0., 0.]));
+        let walked = (s.free.position[0] - start[0]).hypot(s.free.position[1] - start[1]);
+        let healed = !session.state.party.is_empty() && session.state.party.iter().all(|m| m.hp > 0);
+        let passed = smoke.lost && (map.clone(), cell) == expected && healed && smoke.inside_tile && walked > 0.5 && s.free_active;
+        let json = serde_json::json!({
+            "passed": passed, "mode": "Whiteout", "lost": smoke.lost, "free_movement": s.free_active,
+            "woke_at": [map, cell.0, cell.1], "expected": [expected.0, expected.1.0, expected.1.1],
+            "team_healed": healed, "free_position_inside_tile": smoke.inside_tile, "walked_tiles": walked,
+            "frames": smoke.frame, "error": (!session.error.is_empty()).then(|| session.error.clone()),
+        });
+        let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+        println!("grass smoke: {}", if passed { "PASS" } else { "FAIL" });
+        exit.write(if passed { AppExit::Success } else { AppExit::error() });
+        return;
+    }
     let started = battle.active && battle.integrated;
     if started {
         smoke.since_battle += 1;
