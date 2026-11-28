@@ -480,7 +480,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 27;
+const EXPECTED_CHECKS: usize = 29;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -724,28 +724,38 @@ pub(super) fn pad_smoke(
             t.check("battle buttons name controller buttons", ok, format!("labels: {labels:?}"));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-battle.png")));
             out.push(b(B::North, 0.0));
-            t.wait = 10;
+            // A keyboard key the battle ignores: prompts must switch back to keys mid-battle.
+            kb.push(key_event(KeyCode::ShiftLeft, true));
+            t.wait = 5;
         }
         27 => {
+            kb.push(key_event(KeyCode::ShiftLeft, false));
+            t.wait = 5;
+        }
+        28 => {
+            let ok = labels.iter().any(|l| l == "Esc Return") && labels.iter().any(|l| l.starts_with("1  ")) && !labels.iter().any(|l| l == "View  Return");
+            t.check("battle prompts follow a switch to the keyboard", ok, format!("labels: {labels:?}"));
             t.mark_n = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
-        28 => {
+        29 => {
             out.push(b(B::South, 0.0));
             t.wait = 60;
         }
-        29 => {
+        30 => {
             let now = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             t.check("A uses move 1 in battle", now > t.mark_n, format!("turn*10000+log {} -> {now}", t.mark_n));
+            let ok = labels.iter().any(|l| l == "View  Return") && labels.iter().any(|l| l.starts_with("A  "));
+            t.check("battle prompts follow a switch back to the pad", ok, format!("labels: {labels:?}"));
             out.push(b(B::Select, 1.0));
             t.wait = 3;
         }
-        30 => {
+        31 => {
             out.push(b(B::Select, 0.0));
             t.wait = 10;
         }
-        31 => {
+        32 => {
             t.check("View returns from the rival battle", !battle.active, format!("battle.active = {}", battle.active));
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;

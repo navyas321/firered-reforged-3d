@@ -237,6 +237,7 @@ pub(super) fn draw(
     screen: Res<Screen>,
     p: Res<Preferences>,
     pad: Res<super::gamepad::Pad>,
+    mut shown: Local<Option<(bool, super::gamepad::Style)>>,
     mut panels: Query<&mut Node, With<Panel>>,
     mut labels: Query<(&MonLabel, &mut Text)>,
     mut bars: Query<(&HpBar, &mut Node), Without<Panel>>,
@@ -321,7 +322,11 @@ pub(super) fn draw(
         }
     }
     // Keep text shaping stable between actions; this screen is turn-driven.
-    if !screen.is_changed() && !p.is_changed() {
+    // Local (BL-2846): also redraw when prompts switch between keyboard and controller.
+    let mode = (ui, pad.style);
+    let mode_changed = *shown != Some(mode);
+    *shown = Some(mode);
+    if !screen.is_changed() && !p.is_changed() && !mode_changed {
         return;
     }
     for mut panel in &mut panels {
