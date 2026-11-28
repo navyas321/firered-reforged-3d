@@ -474,7 +474,7 @@ fn main() {
                 })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "FireRed Native 3D Prototype | Pallet slice".into(),
+                        title: "FireRed Reforged 3D".into(),
                         resolution: (1280, 720).into(),
                         mode: start_mode,
                         // A test run asked to be fullscreen has to be shown to become fullscreen.
