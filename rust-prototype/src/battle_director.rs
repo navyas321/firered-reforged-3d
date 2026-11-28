@@ -109,6 +109,7 @@ pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
 
 /// After a choice: the rules' new lines, then the buttons again, or (the battle over) the return. A
 /// catch line becomes the catch (W3); `foe` and `to_team` say what a catch line names.
+#[cfg(test)]
 pub(super) fn turn_beats(new_lines: &[String], over: bool) -> Vec<Beat> {
     turn_beats_with(new_lines, over, "", true)
 }
@@ -164,6 +165,10 @@ impl Player {
     #[cfg(test)]
     pub fn idle(&self) -> bool {
         self.current.is_none() && self.queue.is_empty()
+    }
+    /// Nothing queued, playing or fading in (a battle can start).
+    pub fn idle_or_done(&self) -> bool {
+        self.current.is_none() && self.queue.is_empty() && !self.fading_in
     }
     /// A line is on screen (for model warming: a calm moment, D-35).
     pub fn showing_line(&self) -> bool {

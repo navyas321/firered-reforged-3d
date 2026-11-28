@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod battle_director;
+mod battle_flow_smoke;
 mod battle_screen;
 mod battle_stage;
 mod display;
@@ -310,6 +311,8 @@ fn main() {
     let grass_smoke = args.iter().any(|a| a == "--grass-smoke");
     // Roaming Pokémon end to end, see roam_smoke.
     let roam_smoke = args.iter().any(|a| a == "--roam-smoke");
+    // Every battle ending through the director, see battle_flow_smoke (W4).
+    let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
     let model_sheet = args.iter().position(|a| a == "--model-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let roam_mode = roam_smoke::Mode::parse(args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 1)).map(String::as_str));
@@ -419,7 +422,7 @@ fn main() {
     );
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke;
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow;
     // A random wild battle would derail any other scripted test run.
     if qa && !grass_smoke && !roam_smoke {
         prefs.wild_encounters = false;
@@ -437,6 +440,13 @@ fn main() {
         if roam_mode == roam_smoke::Mode::Route22 {
             prefs.pokemon_models = false;
         }
+        prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
+    }
+    if battle_flow {
+        prefs.path = base.join("battle-flow-config.ini");
         prefs.quick_start = true;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -639,7 +649,8 @@ fn main() {
                                 && !grass_smoke
                                 && model_sheet.is_none()
                                 && model_probe.is_none()
-                                && !roam_smoke),
+                                && !roam_smoke
+                                && !battle_flow),
                         ..default()
                     }),
                     ..default()
@@ -698,6 +709,8 @@ fn main() {
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
+        .insert_resource(battle_flow_smoke::BattleFlowSmoke::new(battle_flow, base.join("battle-flow-smoke-result.json")))
+        .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
