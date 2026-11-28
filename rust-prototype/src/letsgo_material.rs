@@ -164,6 +164,11 @@ pub(super) fn swap(
         if blend5 {
             std.alpha_mode = AlphaMode::Blend;
         }
+        // Local (BL-2847): use the importer's cutout threshold as the material's own Mask cutoff, so
+        // every pass (forward shader, shadows, depth prepass) cuts the same pixels.
+        if discard > 0. && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
+            std.alpha_mode = AlphaMode::Mask(discard);
+        }
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {

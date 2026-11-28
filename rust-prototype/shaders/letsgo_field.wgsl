@@ -9,13 +9,15 @@
 //   bakes the ground split, cliffs and tree ramps into the glTF base colour, so this matches
 //   the importer's own approximation;
 // - honours the importer's alpha-test threshold (`discard`);
-// - draws the sky dome unlit;
+// - draws the sky dome unlit (still through post-lighting processing);
 // - with Settings H (F_ON) adds the material's own rim colour and the overall gain (`tune`).
 // It does not reproduce Let's Go's toon ramps, water scrolling or multi-layer blends.
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
 }
+// Only fragment_shader() is overridden, so this file runs in the forward pass; the PREPASS branch
+// is the standard Bevy template kept for safety.
 #ifdef PREPASS_PIPELINE
 #import bevy_pbr::{
     prepass_io::{VertexOutput, FragmentOutput},
@@ -52,10 +54,13 @@ const KIND_SKY: u32 = 7u;
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
+    // The importer's threshold is tested on the original alpha: alpha_discard below makes masked
+    // survivors opaque. swap() also sets the material's own Mask cutoff to it, so the shadow and
+    // depth passes (which use the base material's shaders) cut the same pixels.
     if (lg.alpha_cut > 0.0 && pbr_input.material.base_color.a < lg.alpha_cut) {
         discard;
     }
+    pbr_input.material.base_color = alpha_discard(pbr_input.material, pbr_input.material.base_color);
 #ifdef PREPASS_PIPELINE
     let out = deferred_output(in, pbr_input);
 #else
@@ -63,10 +68,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if (lg.kind == KIND_SKY) {
         // Sky dome: unlit texture, scaled to the scene's sun-lit white level.
         out.color = vec4<f32>(pbr_input.material.base_color.rgb * lg.light_ref, 1.0);
-        return out;
+    } else {
+        out.color = apply_pbr_lighting(pbr_input);
     }
-    out.color = apply_pbr_lighting(pbr_input);
-    if ((lg.flags & F_ON) != 0u) {
+    if (lg.kind != KIND_SKY && (lg.flags & F_ON) != 0u) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
         let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y;
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
