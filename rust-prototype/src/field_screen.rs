@@ -1350,6 +1350,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         world: world.clone(),
         game,
         displayed: Vec3::ZERO,
+        blend: true,
         accumulator: 0.,
         controls: Input::default(),
         moving: false,

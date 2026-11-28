@@ -33,6 +33,8 @@ struct Simulation {
     world: World,
     game: Game,
     displayed: Vec3,
+    /// Draw between ticks (BL-2867); `--no-blend` turns it off for the motion probe's comparison.
+    blend: bool,
     accumulator: f64,
     controls: Input,
     moving: bool,
@@ -452,6 +454,7 @@ fn main() {
             world,
             game,
             displayed: pos,
+            blend: !args.iter().any(|a| a == "--no-blend"),
             accumulator: 0.,
             controls: Input::default(),
             moving: false,
@@ -543,7 +546,11 @@ fn main() {
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
         .add_systems(PreUpdate, display::hotkeys.after(gamepad::translate))
-        .insert_resource(motion_probe::MotionProbe::new(probe.clone()))
+        .insert_resource(motion_probe::MotionProbe::new(
+            probe.clone(),
+            args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
+        ))
+        .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
         .add_systems(PostUpdate, motion_probe::record)
         .add_systems(Update, display::apply)
@@ -853,7 +860,7 @@ fn advance(
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
     // ticks instead, by how far the clock is into the next one. Scripted replays keep exact ticks.
-    let between = (!replay.enabled).then(|| (s.accumulator * TICK_HZ).clamp(0., 1.) as f32);
+    let between = (!replay.enabled && s.blend).then(|| (s.accumulator * TICK_HZ).clamp(0., 1.) as f32);
     if s.free_active {
         let now = [s.free.position[0], s.free.position[1], s.free.height];
         let [x, z, height] = match (between, s.free_prev) {
