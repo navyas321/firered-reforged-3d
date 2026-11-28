@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod notes;
 mod files;
 mod install;
 mod payload;
@@ -118,6 +119,21 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         let _ = std::fs::write(&result_path, format!("{{\"ok\":{ok},\"dir\":\"{}\",\"parts\":[{}]}}\n", esc(&dir.to_string_lossy()), items.join(",")));
         i32::from(!ok)
     };
+    // --status: every imported group's state against the recipe table; changes nothing.
+    if flag("--status") {
+        let groups: Vec<serde_json::Value> = notes::status(&dir)
+            .into_iter()
+            .map(|(r, state, recipe)| {
+                let adds = match &state {
+                    notes::State::CanBeImproved(lines) => lines.clone(),
+                    _ => Vec::new(),
+                };
+                serde_json::json!({"group": r.group, "from": r.from, "state": state.name(), "have": recipe, "current": r.recipe, "adds": adds})
+            })
+            .collect();
+        let _ = std::fs::write(&result_path, serde_json::to_string_pretty(&serde_json::json!({"ok": true, "dir": dir, "groups": groups})).unwrap_or_default());
+        return 0;
+    }
     if flag("--uninstall") {
         return match install::uninstall(&dir, flag("--keep-save")) {
             Ok(()) => write(true, vec![("Remove".into(), "Done".into(), String::new())]),

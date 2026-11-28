@@ -1,0 +1,301 @@
+//! What each import made (BL-2928 step A1, design SETUP-what-to-add-again.md 3.1-3.2).
+//!
+//! Every group of imported files gets a note beside it (`import.json` in its folder, a list because
+//! the people and the Pokémon share `assets/models`): the group, its recipe number, the Setup version
+//! that made it, the date, the name, size and fingerprint of the file it came from (never the file,
+//! never a key) and the counts. Comparing a note with the recipe table gives the group's state.
+use std::path::{Path, PathBuf};
+
+/// The current recipe of every group, shared with the game (recipes.json beside this crate).
+pub const RECIPES_JSON: &str = include_str!("../recipes.json");
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Recipe {
+    pub group: String,
+    pub folder: String,
+    pub from: String,
+    pub recipe: u32,
+    /// One plain line per recipe number above 1: what that recipe added.
+    pub changes: Vec<(u32, String)>,
+}
+
+pub fn recipes() -> Vec<Recipe> {
+    let v: serde_json::Value = serde_json::from_str(RECIPES_JSON).expect("recipes.json");
+    v["recipes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| Recipe {
+            group: r["group"].as_str().unwrap_or_default().into(),
+            folder: r["folder"].as_str().unwrap_or_default().into(),
+            from: r["from"].as_str().unwrap_or_default().into(),
+            recipe: r["recipe"].as_u64().unwrap_or(1) as u32,
+            changes: r["changes"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
+                .collect(),
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    pub name: String,
+    pub size: u64,
+    pub fingerprint: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub group: String,
+    pub recipe: u32,
+    pub version: String,
+    pub date: String,
+    pub sources: Vec<Source>,
+    pub counts: String,
+}
+
+/// SHA-1 of the size and the first and last MiB: tells "the same file" from "a different file"
+/// without reading a 4 GB game.
+pub fn fingerprint(path: &Path) -> std::io::Result<Source> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path)?;
+    let size = f.metadata()?.len();
+    let mut h = sha1_smol::Sha1::new();
+    h.update(&size.to_le_bytes());
+    let mut buf = vec![0u8; 1 << 20];
+    let n = f.read(&mut buf)?;
+    h.update(&buf[..n]);
+    if size > (2 << 20) {
+        f.seek(SeekFrom::End(-(1 << 20)))?;
+        let n = f.read(&mut buf)?;
+        h.update(&buf[..n]);
+    }
+    Ok(Source {
+        name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        size,
+        fingerprint: h.digest().to_string(),
+    })
+}
+
+fn note_json(n: &Note) -> serde_json::Value {
+    serde_json::json!({
+        "group": n.group, "recipe": n.recipe, "version": n.version, "date": n.date, "counts": n.counts,
+        "sources": n.sources.iter().map(|s| serde_json::json!({"name": s.name, "size": s.size, "fingerprint": s.fingerprint})).collect::<Vec<_>>(),
+    })
+}
+
+fn note_from(v: &serde_json::Value) -> Option<Note> {
+    Some(Note {
+        group: v["group"].as_str()?.into(),
+        recipe: v["recipe"].as_u64()? as u32,
+        version: v["version"].as_str().unwrap_or_default().into(),
+        date: v["date"].as_str().unwrap_or_default().into(),
+        counts: v["counts"].as_str().unwrap_or_default().into(),
+        sources: v["sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| {
+                Some(Source {
+                    name: s["name"].as_str()?.into(),
+                    size: s["size"].as_u64().unwrap_or(0),
+                    fingerprint: s["fingerprint"].as_str().unwrap_or_default().into(),
+                })
+            })
+            .collect(),
+    })
+}
+
+fn note_path(dir: &Path, folder: &str) -> PathBuf {
+    dir.join(folder).join("import.json")
+}
+
+/// Every note in the install folder.
+pub fn read(dir: &Path) -> Vec<Note> {
+    let mut folders: Vec<String> = recipes().into_iter().map(|r| r.folder).collect();
+    folders.dedup();
+    let mut out = Vec::new();
+    for folder in folders {
+        let Ok(text) = std::fs::read_to_string(note_path(dir, &folder)) else { continue };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        out.extend(v.as_array().into_iter().flatten().filter_map(note_from));
+    }
+    out
+}
+
+/// Writes (or replaces) the notes for these groups, keeping the other groups' notes in a shared folder.
+pub fn write(dir: &Path, notes: &[Note]) -> std::io::Result<()> {
+    let table = recipes();
+    for note in notes {
+        let Some(r) = table.iter().find(|r| r.group == note.group) else { continue };
+        let path = note_path(dir, &r.folder);
+        let mut list: Vec<Note> = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .map(|v| v.as_array().into_iter().flatten().filter_map(note_from).collect())
+            .unwrap_or_default();
+        list.retain(|n| n.group != note.group);
+        list.push(note.clone());
+        let text = serde_json::to_string_pretty(&list.iter().map(note_json).collect::<Vec<_>>()).unwrap_or_default();
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(())
+}
+
+/// A note for `group` at its current recipe.
+pub fn note(group: &str, sources: Vec<Source>, counts: &str) -> Note {
+    let recipe = recipes().into_iter().find(|r| r.group == group).map_or(1, |r| r.recipe);
+    Note {
+        group: group.into(),
+        recipe,
+        version: env!("CARGO_PKG_VERSION").into(),
+        date: today(),
+        sources,
+        counts: counts.into(),
+    }
+}
+
+/// Today's date as YYYY-MM-DD (UTC), from the system clock.
+fn today() -> String {
+    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86_400) as i64;
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum State {
+    NotAdded,
+    UpToDate,
+    /// What the newer recipes add, in plain words.
+    CanBeImproved(Vec<String>),
+    MadeByNewer,
+}
+
+impl State {
+    pub fn name(&self) -> &'static str {
+        match self {
+            State::NotAdded => "not added",
+            State::UpToDate => "up to date",
+            State::CanBeImproved(_) => "can be improved",
+            State::MadeByNewer => "made by a newer version",
+        }
+    }
+}
+
+/// The recipe an install without notes (0.2.0) has, worked out from its files; None when the group
+/// is not there at all.
+fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
+    let folder = dir.join(&r.folder);
+    let has_files = std::fs::read_dir(&folder).is_ok_and(|mut d| d.next().is_some());
+    if !has_files {
+        return None;
+    }
+    match r.group.as_str() {
+        // 0.2.0 imported two tracks (field themes); recipe 2 added battle and victory music.
+        "firered_music" => {
+            let tracks = std::fs::read_dir(&folder).map_or(0, |d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "ogg" || x == "wav")).count());
+            Some(if tracks <= 2 { 1 } else { 2 })
+        }
+        // 0.2.0 imported five Pokémon; recipe 2 imports all 151.
+        "letsgo_pokemon" => {
+            let list = std::fs::read_to_string(folder.join("slice-models.json")).unwrap_or_default();
+            let pokemon = serde_json::from_str::<serde_json::Value>(&list)
+                .ok()
+                .and_then(|v| v.as_array().map(|a| a.iter().filter(|e| e.get("dex").is_some()).count()))
+                .unwrap_or(0);
+            Some(if pokemon >= 100 { 2 } else { 1 })
+        }
+        "letsgo_people" => std::fs::read_to_string(folder.join("slice-models.json")).is_ok().then_some(1),
+        _ => Some(1),
+    }
+}
+
+/// The state of every group in the install folder: its note against the recipe table, or what its
+/// files show when it has no note.
+pub fn status(dir: &Path) -> Vec<(Recipe, State, u32)> {
+    let notes = read(dir);
+    recipes()
+        .into_iter()
+        .map(|r| {
+            let have = notes.iter().find(|n| n.group == r.group).map(|n| n.recipe).or_else(|| inferred(dir, &r));
+            let state = match have {
+                None => State::NotAdded,
+                Some(h) if h == r.recipe => State::UpToDate,
+                Some(h) if h > r.recipe => State::MadeByNewer,
+                Some(h) => State::CanBeImproved(r.changes.iter().filter(|(n, _)| *n > h).map(|(_, t)| t.clone()).collect()),
+            };
+            let recipe = have.unwrap_or(0);
+            (r, state, recipe)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_round_trip_and_status_follows_the_recipe_table() {
+        let dir = std::env::temp_dir().join(format!("fr3d-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in ["assets/models", "assets/music", "assets/letsgo", "assets/battle"] {
+            std::fs::create_dir_all(dir.join(f)).unwrap();
+        }
+        // Nothing imported yet.
+        assert!(status(&dir).iter().all(|(_, s, _)| *s == State::NotAdded));
+        // A 0.2.0 install: five Pokémon and two music tracks, no notes.
+        std::fs::write(dir.join("assets/models/slice-models.json"), r#"[{"key":"red"},{"key":"pidgey","dex":16},{"key":"rattata","dex":19}]"#).unwrap();
+        for t in ["a.ogg", "b.ogg"] {
+            std::fs::write(dir.join("assets/music").join(t), b"x").unwrap();
+        }
+        let st = status(&dir);
+        let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
+        assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into()]));
+        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into()]));
+        assert_eq!(of("letsgo_people"), State::UpToDate);
+        // An import at the current recipe writes notes; two groups share assets/models.
+        let src = Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() };
+        write(&dir, &[note("letsgo_pokemon", vec![src.clone()], "151 of 151 Pokémon"), note("letsgo_people", vec![src], "11 people")]).unwrap();
+        let notes = read(&dir);
+        assert_eq!(notes.iter().filter(|n| n.group.starts_with("letsgo_p")).count(), 2);
+        assert_eq!(of_after(&dir, "letsgo_pokemon"), State::UpToDate);
+        // A note from a newer version is left alone.
+        let mut newer = note("letsgo_pokemon", vec![], "");
+        newer.recipe = 99;
+        write(&dir, &[newer]).unwrap();
+        assert_eq!(of_after(&dir, "letsgo_pokemon"), State::MadeByNewer);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn of_after(dir: &Path, g: &str) -> State {
+        status(dir).into_iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s).unwrap()
+    }
+
+    #[test]
+    fn fingerprint_tells_files_apart_without_reading_them_whole() {
+        let dir = std::env::temp_dir().join(format!("fr3d-fp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.bin"), dir.join("b.bin"));
+        std::fs::write(&a, vec![1u8; 3 << 20]).unwrap();
+        let mut other = vec![1u8; 3 << 20];
+        *other.last_mut().unwrap() = 2;
+        std::fs::write(&b, other).unwrap();
+        assert_ne!(fingerprint(&a).unwrap().fingerprint, fingerprint(&b).unwrap().fingerprint);
+        assert_eq!(fingerprint(&a).unwrap(), fingerprint(&a).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -239,12 +239,38 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     if let Some(rom) = &plan.rom {
         cx.part(index, State::Running, "");
         let result = tools.clone().and_then(|_| import_firered(rom, &plan.dir, &work, &mut cx));
+        if result.is_ok() {
+            // BL-2928: what this import made, from which file (name, size, fingerprint; never the file).
+            let sources: Vec<_> = crate::notes::fingerprint(&rom.path).into_iter().collect();
+            let written = crate::notes::write(&plan.dir, &[
+                crate::notes::note("firered_battle", sources.clone(), ""),
+                crate::notes::note("firered_music", sources, ""),
+            ]);
+            if let Err(e) = written {
+                cx.log(&format!("import note not written: {e}"));
+            }
+        }
         finish_part(&mut cx, index, result, "Battle sprites and music are ready.");
         index += 1;
     }
     if let Some(lg) = &plan.letsgo {
         cx.part(index, State::Running, "");
         let result = tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx));
+        if let Ok(added) = &result {
+            // The game file and its update; the keys file is never fingerprinted or named.
+            let sources: Vec<_> = std::iter::once(&lg.game.path)
+                .chain(lg.update.as_ref().map(|u| &u.path))
+                .filter_map(|p| crate::notes::fingerprint(p).ok())
+                .collect();
+            let written = crate::notes::write(&plan.dir, &[
+                crate::notes::note("letsgo_scenery", sources.clone(), ""),
+                crate::notes::note("letsgo_people", sources.clone(), ""),
+                crate::notes::note("letsgo_pokemon", sources, added.trim_end_matches('.')),
+            ]);
+            if let Err(e) = written {
+                cx.log(&format!("import note not written: {e}"));
+            }
+        }
         let ok = match &result {
             Ok(added) if !added.is_empty() => format!("Let's Go models, scenery and battle arenas are ready. {added}"),
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
