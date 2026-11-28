@@ -126,6 +126,16 @@ pub(super) fn turn_beats_with(new_lines: &[String], over: bool, foe: &str, to_te
     beats
 }
 
+/// The lines a choice added (BL-2944). The rules clear their log at the start of every move turn
+/// (`log_starts` goes up) and append to it otherwise (a catch, a run, the foe's turn after them, a
+/// send-in): after a clear the whole log is new, else what follows the lines already seen.
+pub(super) fn new_lines(log: &[String], starts: u32, seen_len: usize, seen_starts: u32) -> Option<Vec<String>> {
+    if starts != seen_starts {
+        return Some(log.to_vec());
+    }
+    (log.len() > seen_len).then(|| log[seen_len..].to_vec())
+}
+
 /// What a step asks the game to do.
 #[derive(Debug, PartialEq)]
 pub(super) enum Cue {
@@ -282,6 +292,7 @@ pub(super) struct Director {
     /// The battle being directed (a world battle) and how much of its log has been played.
     directing: bool,
     log_seen: usize,
+    starts_seen: u32,
 }
 
 impl Director {
@@ -339,6 +350,7 @@ pub(super) fn run(
     if world && !d.directing {
         d.directing = true;
         d.log_seen = screen.battle.log.len();
+        d.starts_seen = screen.battle.log_starts;
         let foe = screen.battle.mons[1].name.clone();
         let own = screen.battle.mons[0].name.clone();
         d.player.begin(start_beats(&foe, &own));
@@ -349,9 +361,14 @@ pub(super) fn run(
     }
     if d.directing || d.player.fading_in {
         // A choice made this frame: its lines, then the buttons again or the ending.
-        if screen.active && d.player.choosing() && screen.battle.log.len() > d.log_seen {
-            let new: Vec<String> = screen.battle.log[d.log_seen..].to_vec();
+        let added = if screen.active && d.player.choosing() {
+            new_lines(&screen.battle.log, screen.battle.log_starts, d.log_seen, d.starts_seen)
+        } else {
+            None
+        };
+        if let Some(new) = added {
             d.log_seen = screen.battle.log.len();
+            d.starts_seen = screen.battle.log_starts;
             let over = screen.battle.winner.is_some();
             // A caught Pokemon joins the team if there is room (the field adds it after the battle).
             let to_team = session.state.party.len() < 6;
@@ -501,6 +518,17 @@ mod tests {
             }
         }
         assert!(inside_while_rocking && p.choosing() && p.ball.is_none() && p.foe_hidden == 0.);
+    }
+
+    #[test]
+    fn a_new_turns_log_is_played_whole_and_additions_only_once() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Lines added to the same log (a catch, then the foe's turn): only the new ones.
+        assert_eq!(new_lines(&l(&["a", "b", "c"]), 1, 2, 1), Some(l(&["c"])));
+        assert_eq!(new_lines(&l(&["a", "b"]), 1, 2, 1), None);
+        // A move turn cleared it: the whole log, shorter or longer than before.
+        assert_eq!(new_lines(&l(&["d"]), 2, 3, 1), Some(l(&["d"])));
+        assert_eq!(new_lines(&l(&["d", "e", "f", "g"]), 2, 3, 1), Some(l(&["d", "e", "f", "g"])));
     }
 
     #[test]
