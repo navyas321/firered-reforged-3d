@@ -130,6 +130,10 @@ impl Catalog {
     pub(super) fn has(&self, key: &str) -> bool {
         self.0.contains_key(key)
     }
+    /// Pokédex number (0 for people).
+    pub(super) fn dex(&self, key: &str) -> u16 {
+        self.0.get(key).map_or(0, |m| m.dex)
+    }
 }
 /// Models kept loaded beyond the ones on screen (decision D-14).
 pub(super) const CACHE_SIZE: usize = 32;
@@ -900,6 +904,10 @@ impl Character {
     /// The player's own model.
     pub(super) fn is_player(&self) -> bool {
         matches!(self.role, Role::Player)
+    }
+    /// On the battle stage on side `i` (1: the foe).
+    pub(super) fn is_battle(&self, i: usize) -> bool {
+        matches!(self.role, Role::Battle(j) if j == i)
     }
 }
 pub(super) fn player_ready(roots: &Query<&Character>) -> bool {

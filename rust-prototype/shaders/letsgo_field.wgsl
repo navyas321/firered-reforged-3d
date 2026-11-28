@@ -10,8 +10,15 @@
 //   the importer's own approximation;
 // - honours the importer's alpha-test threshold (`discard`);
 // - draws the sky dome unlit (still through post-lighting processing);
-// - with Settings H (F_ON) adds the material's own rim colour and the overall gain (`tune`).
-// It does not reproduce Let's Go's toon ramps, water scrolling or multi-layer blends.
+// - with Settings H (F_ON) adds the material's own rim colour and the overall gain (`tune`);
+// - with Settings H, people and Pokemon (KIND_CHAR) are shaded the Let's Go way instead of with PBR
+//   (BL-2946, decision D-46): the lit side is the colour texture, the shaded side the shadow-colour
+//   texture (t1), the back the shadow colour times the material's deep-shadow colour, blended by the
+//   material's light table (t3) at the sun's angle and shadow. A material without a shadow-colour
+//   texture (people) gets one derived from its colour: darker and more saturated, by the median
+//   relation of Let's Go's own shadow textures to their colour textures. The rim is the surface's own
+//   colour times the material's rim colour, never plain white.
+// It does not reproduce Let's Go's water scrolling or multi-layer blends.
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::alpha_discard,
@@ -27,6 +34,11 @@
 #import bevy_pbr::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_types::PbrInput,
+    mesh_view_bindings as view_bindings,
+    mesh_view_types,
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    shadows,
 }
 #endif
 
@@ -47,9 +59,117 @@ struct LgParams {
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lg: LgParams;
+// Characters: t1 = shadow-colour texture (ColSdw0Tex), t3 = light table (LightTblTex).
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var t1_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var t1_smp: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(107) var t3_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(108) var t3_smp: sampler;
 
+// Texture-present bits (1 << slot) and switches; must match src/letsgo_material.rs.
+const F_T1: u32 = 2u;
+const F_T3: u32 = 8u;
 const F_ON: u32 = 256u;
+const F_CLASSIC: u32 = 4096u;
+const F_LOOK_ALBEDO: u32 = 8192u;
+const F_LOOK_LIGHT: u32 = 16384u;
 const KIND_SKY: u32 = 7u;
+const KIND_CHAR: u32 = 8u;
+const PI: f32 = 3.141592653589793;
+const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
+// In a cast shadow a surface reads at most this far round the light table (the shadow-colour band).
+const SHADOW_SIDE: f32 = 0.45;
+// Derived shadow colour (no shadow-colour texture): the median relation of Let's Go's own shadow
+// textures to their colour textures over 501 Pokemon materials, in linear light: 0.64 times the
+// luminance and 1.33 times the saturation (a 1.55 mix away from grey gives that).
+const DERIVED_DARK: f32 = 0.64;
+const DERIVED_SAT: f32 = 1.55;
+
+#ifndef PREPASS_PIPELINE
+// The light table stores its band weights as plain bytes; Bevy loads it as an sRGB colour image.
+fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+// How far round the light table a surface is (0 facing the sun, 1 facing away; the sun's shadow
+// holds it in the shadow band), weighted over the directional lights by brightness, and their summed
+// colour (with the ambient light) for the brightness of a fully lit surface.
+struct CharLight {
+    turn: f32,
+    facing: f32,
+    full: vec3<f32>,
+}
+
+fn char_light(pbr_input: PbrInput) -> CharLight {
+    let view_z = dot(vec4<f32>(
+        view_bindings::view.view_from_world[0].z,
+        view_bindings::view.view_from_world[1].z,
+        view_bindings::view.view_from_world[2].z,
+        view_bindings::view.view_from_world[3].z
+    ), pbr_input.world_position);
+    var turn = 0.0;
+    var facing = 0.0;
+    var weight = 0.0;
+    var full = view_bindings::lights.ambient_color.rgb;
+    let n = view_bindings::lights.n_directional_lights;
+    for (var i: u32 = 0u; i < n; i = i + 1u) {
+        let light = &view_bindings::lights.directional_lights[i];
+        let w = max(dot((*light).color.rgb, LUMA), 1e-4);
+        var shadow = 1.0;
+        if ((pbr_input.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
+                && ((*light).flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
+            shadow = shadows::fetch_directional_shadow(i, pbr_input.world_position, pbr_input.world_normal, view_z);
+        }
+        let half = 0.5 + 0.5 * dot(pbr_input.N, (*light).direction_to_light.xyz);
+        facing += w * half;
+        turn += w * (1.0 - mix(min(half, SHADOW_SIDE), half, shadow));
+        weight += w;
+        full += (*light).color.rgb / PI;
+    }
+    var out: CharLight;
+    out.turn = select(0.5, turn / weight, weight > 0.0);
+    out.facing = select(0.5, facing / weight, weight > 0.0);
+    out.full = full * view_bindings::view.exposure;
+    return out;
+}
+
+// Let's Go character shading (BL-2946): see the top of this file.
+fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
+    let col = pbr_input.material.base_color.rgb;
+    let l = char_light(pbr_input);
+    var uv = vec2<f32>(0.0);
+#ifdef VERTEX_UVS_A
+    uv = in.uv;
+#endif
+    var sdw: vec3<f32>;
+    if ((lg.flags & F_T1) != 0u) {
+        sdw = textureSample(t1_tex, t1_smp, uv).rgb;
+    } else {
+        let dark = col * DERIVED_DARK;
+        let grey = dot(dark, LUMA);
+        sdw = max(vec3<f32>(grey) + (dark - vec3<f32>(grey)) * DERIVED_SAT, vec3<f32>(0.0));
+    }
+    // Band weights: lit (r), shadow colour (g); what is left is the deep shadow. Without a table, a
+    // soft step at the terminator.
+    var lit = 1.0 - smoothstep(0.35, 0.55, l.turn);
+    var shade = 1.0 - lit;
+    if ((lg.flags & F_T3) != 0u) {
+        let w = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(clamp(l.turn, 0.002, 0.998), 0.5), 0.0).rgb);
+        lit = w.r;
+        shade = w.g;
+    }
+    let deep = saturate(1.0 - lit - shade);
+    let albedo = col * lit + sdw * shade + sdw * lg.deep.rgb * deep;
+    // tune.x: the lit side's level against the scene's sun-lit white (lg.light_ref).
+    let level = l.full * (lg.tune.x / lg.light_ref);
+    // Rim: the surface's own colour times the material's rim colour, at the edge facing away from the
+    // camera; tune.y keeps it only as strong as the outline against grass needs.
+    let ndv = saturate(dot(pbr_input.N, pbr_input.V));
+    let rim = col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y;
+    return (albedo + rim) * level * lg.tune.z;
+}
+#endif
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -65,13 +185,28 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let out = deferred_output(in, pbr_input);
 #else
     var out: FragmentOutput;
+    let on = (lg.flags & F_ON) != 0u;
+    let toon = lg.kind == KIND_CHAR && on && (lg.flags & F_CLASSIC) == 0u;
+    if (lg.kind == KIND_CHAR && (lg.flags & F_LOOK_ALBEDO) != 0u) {
+        // Look report (tools/model_sheet.py): the colour texture alone, unlit.
+        out.color = vec4<f32>(pbr_input.material.base_color.rgb, 1.0);
+        return out;
+    }
+    if (lg.kind == KIND_CHAR && (lg.flags & F_LOOK_LIGHT) != 0u) {
+        // Look report: how much each pixel faces the light (0.5 + 0.5 N.L), as grey.
+        let f = char_light(pbr_input).facing;
+        out.color = vec4<f32>(f, f, f, 1.0);
+        return out;
+    }
     if (lg.kind == KIND_SKY) {
         // Sky dome: unlit texture, scaled to the scene's sun-lit white level.
         out.color = vec4<f32>(pbr_input.material.base_color.rgb * lg.light_ref, 1.0);
+    } else if (toon) {
+        out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else {
         out.color = apply_pbr_lighting(pbr_input);
     }
-    if (lg.kind != KIND_SKY && (lg.flags & F_ON) != 0u) {
+    if (lg.kind != KIND_SKY && on && !toon) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
         let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y;
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;

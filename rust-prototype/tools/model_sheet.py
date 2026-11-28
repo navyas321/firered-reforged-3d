@@ -33,7 +33,14 @@ Checks per kind (a kind passes when every check passes; "note" lines never fail 
 - colour: a kind whose body colour (the game data's) is not black must not be mostly near-black
   (Muk was drawn almost black when its slime layer covered the body);
 - effects: materials drawn with a special Let's Go shader (fire, ...) are listed, and a character
-  material without a texture fails.
+  material without a texture fails;
+- look (BL-2946, D-46; pictures `<key>_look*.png`, the same held pose drawn three ways): the side facing
+  the light (0.5 + 0.5 N.L of at least 0.8) is drawn at its colour texture's lightness (CIELAB L*, within
+  8) and saturation (chroma over lightness, 0.85-1.25 times), not washed out; the side facing away (at
+  most 0.4) is at least 5 L* darker than its colour texture and not less saturated, against that texture,
+  than the lit side is. Saturation is judged only where the texture has colour (chroma over lightness of
+  at least 0.08: not for white, grey or black kinds). Fewer than 150 pixels on a side is a note, not a
+  failure.
 """
 import json, os, struct, sys
 import numpy as np
@@ -83,6 +90,64 @@ def glb_height(path):
 
 
 COLOURS = ['red', 'blue', 'yellow', 'green', 'black', 'brown', 'purple', 'gray', 'white', 'pink']
+
+
+LOOK_LIGHTNESS = 8.0
+LOOK_SATURATION = (0.85, 1.25)
+LOOK_DARKER = 5.0
+LOOK_GREY = 0.08
+LOOK_MIN_PX = 150
+
+
+def lab(px):
+    """CIELAB lightness and chroma of sRGB pixels (N x 3, 0-255), D65."""
+    c = px.astype(np.float64) / 255
+    c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    xyz = c @ np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]]).T
+    xyz = xyz / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return 116 * f[:, 1] - 16, np.hypot(500 * (f[:, 0] - f[:, 1]), 200 * (f[:, 1] - f[:, 2]))
+
+
+def look_check(pics, key, pal):
+    """The look check (BL-2946): (passed, detail, notes) or None without the look pictures."""
+    paths = [os.path.join(pics, '%s_%s.png' % (key, v)) for v in ('look', 'look_albedo', 'look_light')]
+    if not all(os.path.exists(p) for p in paths):
+        return None
+    shown, albedo, light = (load(p) for p in paths)
+    m = mask(shown, pal)
+    # The light picture's grey is 0.5 + 0.5 N.L in linear light, stored sRGB-encoded.
+    g = light[..., 0].astype(np.float64) / 255
+    facing = np.where(g <= 0.04045, g / 12.92, ((g + 0.055) / 1.055) ** 2.4)
+    notes, fails, parts = [], [], []
+
+    def side(sel):
+        ls, cs = lab(shown[sel])
+        la, ca = lab(albedo[sel])
+        sat_s, sat_a = cs.mean() / max(ls.mean(), 1.0), ca.mean() / max(la.mean(), 1.0)
+        return ls.mean(), la.mean(), (sat_s / sat_a) if sat_a >= LOOK_GREY else None
+
+    lit, shade = m & (facing >= 0.8), m & (facing <= 0.4)
+    ratio_lit = None
+    if lit.sum() >= LOOK_MIN_PX:
+        ls, la, ratio_lit = side(lit)
+        parts.append('lit side L* %.0f against its texture %.0f%s' % (ls, la, ', saturation x%.2f' % ratio_lit if ratio_lit else ''))
+        if abs(ls - la) > LOOK_LIGHTNESS:
+            fails.append('lit side %s by %.0f L*' % ('lighter' if ls > la else 'darker', abs(ls - la)))
+        if ratio_lit is not None and not LOOK_SATURATION[0] <= ratio_lit <= LOOK_SATURATION[1]:
+            fails.append('lit side %s' % ('washed out' if ratio_lit < 1 else 'oversaturated'))
+    else:
+        notes.append('look: only %d lit pixels' % lit.sum())
+    if shade.sum() >= LOOK_MIN_PX:
+        ls, la, ratio = side(shade)
+        parts.append('shaded side L* %.0f against %.0f%s' % (ls, la, ', saturation x%.2f' % ratio if ratio else ''))
+        if ls - la > -LOOK_DARKER:
+            fails.append('shaded side not darker than its texture')
+        if ratio is not None and ratio_lit is not None and ratio < ratio_lit:
+            fails.append('shaded side less saturated than the lit side')
+    else:
+        notes.append('look: only %d shaded pixels' % shade.sum())
+    return not fails, '; '.join(fails + parts), notes
 
 
 def near_black(px):
@@ -226,6 +291,10 @@ def main(pics, models):
             if 0.0005 < change <= 0.01:
                 r['notes'].append('still idle: %.2f%% of its pixels change' % (100 * change))
             ok('idle', change > 0.0005, '%.1f%% of its pixels change between idle moments' % (100 * change))
+            look = look_check(pics, key, pal)
+            if look is not None:
+                ok('look', look[0], look[1])
+                r['notes'].extend(look[2])
         fpath = os.path.join(pics, '%s_field.png' % key)
         if os.path.exists(fpath):
             fimg = load(fpath)

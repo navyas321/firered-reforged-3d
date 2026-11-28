@@ -10,7 +10,11 @@
 //!   between some pair: the idle check);
 //! - `<key>_side.png`, `<key>_three.png`: side and three-quarter views;
 //! - `<key>_field.png`: for a kind that roams with Let's Go's field idle (not the battle one), front,
-//!   idling with it (D-37).
+//!   idling with it (D-37);
+//! - `<key>_look.png`, `<key>_look_albedo.png`, `<key>_look_light.png` (BL-2946, D-46): front, the Idle
+//!   pose held at its start, drawn as the game draws it, then its colour textures alone (unlit), then how
+//!   much each pixel faces the light (0.5 + 0.5 N.L as grey): the report compares the lit and shaded
+//!   sides with the colour texture under them.
 //! The floor, grid and background are unlit flat colours, so tools/model_sheet.py can separate the
 //! Pokémon from them by colour. Pictures go to the given folder: never committed, never in CI.
 use super::*;
@@ -32,9 +36,9 @@ const LINE: [u8; 3] = [20, 90, 110];
 const LOAD_TIMEOUT: f32 = 20.;
 const AFTER: f32 = 0.12;
 /// The pictures of each kind, in order.
-const PLAN: [&str; 14] = [
+const PLAN: [&str; 17] = [
     "scale_0", "scale_1", "scale_2", "scale_3", "scale_4", "scale_5", "scale_6", "scale_7", "scale_8",
-    "front_a", "front_b", "front_c", "side", "three",
+    "front_a", "front_b", "front_c", "side", "three", "look", "look_albedo", "look_light",
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -133,6 +137,7 @@ pub(super) fn run(
     mut roots: Query<&mut models::Character>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<SheetCamera>>,
     mut exit: MessageWriter<AppExit>,
+    mut look: ResMut<letsgo_material::LookPass>,
 ) {
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
@@ -257,8 +262,15 @@ pub(super) fn run(
             let key = sheet.keys[sheet.index].clone();
             let idle = catalog.idle_seconds(&key);
             let name = PLAN[n as usize];
-            // The scale pictures hold the Idle pose at n/8 of the clip; the front ones play it.
-            let hold = name.strip_prefix("scale_").and_then(|n| n.parse::<f32>().ok()).map(|n| n * idle / 8.);
+            // The scale pictures hold the Idle pose at n/8 of the clip; the front ones play it; the look
+            // pictures hold its start, so the three are the same pose.
+            let hold = name.strip_prefix("scale_").and_then(|n| n.parse::<f32>().ok()).map(|n| n * idle / 8.)
+                .or_else(|| name.starts_with("look").then_some(0.));
+            look.mode = match name {
+                "look_albedo" => letsgo_material::F_LOOK_ALBEDO,
+                "look_light" => letsgo_material::F_LOOK_LIGHT,
+                _ => 0,
+            };
             if let Some(m) = sheet.model {
                 if let Ok(mut ch) = roots.get_mut(m) {
                     ch.hold(hold);
@@ -280,6 +292,7 @@ pub(super) fn run(
             if sheet.since < AFTER {
                 return;
             }
+            look.mode = 0;
             let key = sheet.keys[sheet.index].clone();
             let h = catalog.height(&key);
             let float = catalog.float_height(&key);
