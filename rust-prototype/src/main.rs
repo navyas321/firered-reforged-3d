@@ -442,10 +442,9 @@ fn main() {
             moving: false,
             dirty: true,
         })
-        .insert_resource(music::Music::new(
-            asset_root.clone(),
-            capture.is_some() || smoke || battle_smoke || field_smoke || scene_smoke,
-        ))
+        // Every test run is silent (smokes, the controller smoke, the story bot, captures): they run
+        // hidden on a PC someone may be using or streaming from.
+        .insert_resource(music::Music::new(asset_root.clone(), qa || capture.is_some() || battle_smoke))
         .insert_resource(prefs)
         .insert_resource(bot)
         .insert_resource(Capture {
@@ -477,13 +476,16 @@ fn main() {
                         title: "FireRed Reforged 3D".into(),
                         resolution: (1280, 720).into(),
                         mode: start_mode,
-                        // A test run asked to be fullscreen has to be shown to become fullscreen.
+                        // Test runs keep the window hidden so they never flash up or take focus
+                        // on a PC someone is using (the controller smoke feeds synthetic input and
+                        // needs no focus). A test run asked to be fullscreen has to be shown.
                         visible: force_fullscreen
                             || (capture.is_none()
                                 && !smoke
                                 && !battle_smoke
                                 && !field_smoke
-                                && !scene_smoke),
+                                && !scene_smoke
+                                && !pad_smoke),
                         ..default()
                     }),
                     ..default()
@@ -850,7 +852,7 @@ fn advance(
         }
     }
 }
-/// Current value of the setting a settings-menu key toggles (controller menu view).
+/// Current value of the setting a settings-menu key toggles.
 fn setting_on(p: &Preferences, key: KeyCode) -> bool {
     match key {
         KeyCode::Digit1 => p.orbit,
@@ -891,27 +893,11 @@ fn hud(
     }
     // While a controller is the last input used, prompts name its buttons.
     let pad_ui = pad.shows_pad();
-    let mut body = if p.menu && pad_ui {
-        gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending)
-    } else if p.menu {
-        format!(
-            "SETTINGS\n\n1   Camera rotation: {}\n2   Smooth movement: {}\n3   Third-person mouse camera: {}\n4   Diagonal grid movement: {}\n5   Free movement: {}\n6   FireRed tile textures: {}\n7   Music: {}\n8   Rival battle shortcut (B): {}\n9   Save my progress (after a restart): {}\n0   Map events and signs (work in progress): {}\nV   Red's Let's Go model: {}\nF   Fullscreen: {}     F12, F11 or Alt+Enter also switch it in game\n\nTab / Esc: Close     F1: Hide or show the text box while exploring     Changes save automatically.",
-            if p.orbit { "ON" } else { "OFF" },
-            if p.smooth { "ON" } else { "OFF" },
-            if p.third_person { "ON" } else { "OFF" },
-            if p.diagonal { "ON" } else { "OFF" },
-            if p.free_move { "ON" } else { "OFF" },
-            if p.source_art { "ON" } else { "OFF" },
-            if p.music { "ON" } else { "OFF" },
-            if p.battle_slice { "ON" } else { "OFF" },
-            if p.native_state { "ON" } else { "OFF" },
-            if p.field_scripts { "ON" } else { "OFF" },
-            if p.red_model { "ON" } else { "OFF" },
-            if p.fullscreen { "ON" } else { "OFF" }
-        )
+    let mut body = if p.menu {
+        gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending, !pad_ui)
     } else if slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none() {
         format!(
-            "{}   |   CHOOSE YOUR PARTNER\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: Settings",
+            "{}\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: Settings",
             s.world.map(&s.game.map).name,
             if pad_ui {
                 gamepad::starter_choices(&pad)
@@ -945,25 +931,6 @@ fn hud(
             }
         )
     };
-    if p.menu && !pad_ui {
-        body.push_str(&format!(
-            "\nM: People and cutscenes (work in progress): {}\nA: Character animations: {}   T: Trainer models: {}   P: Pokemon models: {}   L: Let's Go scenery: {}   K: Effects: {}\nY: Quick start (pick a starter, skip the story): {}   G: 3D battle stage: {}\nH: Let's Go shading (trees, ground, water): {}",
-            if p.actor_scenes { "ON" } else { "OFF" },
-            if p.character_animation { "ON" } else { "OFF" },
-            if p.trainer_models { "ON" } else { "OFF" },
-            if p.pokemon_models { "ON" } else { "OFF" },
-            if p.letsgo_scenery { "ON" } else { "OFF" },
-            if p.effects { "ON" } else { "OFF" },
-            if p.quick_start { "ON" } else { "OFF" },
-            if p.battle_3d { "ON" } else { "OFF" },
-            if p.letsgo_shading { "ON" } else { "OFF" }
-        ));
-        body.push_str(if p.reset_pending {
-            "\nReset all saved progress? Press R again to confirm. Your previous save is backed up."
-        } else {
-            "\nR: Reset saved progress (keeps where you are)"
-        });
-    }
     if !session.error.is_empty() {
         body.push_str(&format!("\n{}", session.error));
     }
