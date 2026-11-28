@@ -118,8 +118,8 @@ git push origin vX.Y.Z
 ```
 
 The tag build publishes a GitHub release with only the setup exe and the notes from
-[`.github/release/NOTES.md`](../.github/release/NOTES.md). After a release, bump `VERSION` to the next
-version.
+[`.github/release/NOTES.md`](../.github/release/NOTES.md). The first pull request after a release
+bumps `VERSION` to the next version (and updates NOTES.md for it).
 
 ## Contributing
 
