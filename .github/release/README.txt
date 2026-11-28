@@ -2,7 +2,8 @@ FireRed Reforged 3D - Windows build
 ===================================
 
 PLAY
-  Double-click "FireRed Native 3D Prototype.exe".
+  Unzip the download, open the FireRed-Reforged-3D folder and double-click
+  "FireRed Native 3D Prototype.exe".
   Windows may show a SmartScreen warning because the build is not code-signed:
   choose "More info", then "Run anyway".
   Needs 64-bit Windows 10 or 11 and a graphics card with DirectX 12 or Vulkan.
@@ -11,7 +12,8 @@ CONTROLS            keyboard / mouse                      controller
   Move              WASD or arrow keys                    left stick or D-pad
   Interact          Space or Enter                        A
   Run               hold Shift                            hold B
-  Camera            mouse (click to capture, Esc frees)   right stick, LB / RB
+  Camera            mouse (click to capture, Esc frees),  right stick, LB / RB
+                    Q / E to orbit
   Settings          Tab or F1                             Menu (Start)
   Rival battle      B                                     Y
   Battle moves      1 - 4                                 A / B / X / Y

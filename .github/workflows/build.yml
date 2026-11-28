@@ -94,4 +94,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" ../dist/*.zip --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file ../.github/release/NOTES.md
+          # pwsh does not expand wildcards for native programs, so name the zip explicitly.
+          $zip = "../dist/$env:PACKAGE-windows-x64.zip"
+          if (-not (Test-Path $zip)) { throw "missing $zip" }
+          gh release create "$env:GITHUB_REF_NAME" $zip --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file ../.github/release/NOTES.md
+          if ($LASTEXITCODE) { throw 'gh release create failed' }

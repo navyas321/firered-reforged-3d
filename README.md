@@ -58,10 +58,10 @@ This fork turns the upstream project's 3D remake ([project 3](#3-firered-lets-go
 ### Download and play
 
 1. Open [Releases](../../releases) and download **FireRed-Reforged-3D-windows-x64.zip** from the latest release.
-2. Unzip it anywhere and double-click **`FireRed Native 3D Prototype.exe`**.
+2. Unzip it anywhere, open the **`FireRed-Reforged-3D`** folder and double-click **`FireRed Native 3D Prototype.exe`**.
 3. The exe is not code-signed, so Windows SmartScreen may ask you to confirm: choose **More info**, then **Run anyway**.
 
-You need 64-bit Windows 10 or 11 and a graphics card with DirectX 12 or Vulkan. Settings are saved in `config.ini` next to the exe. Your save goes in `native-state.json` when **Native save/load** is on in Settings.
+You need 64-bit Windows 10 or 11 and a graphics card with DirectX 12 or Vulkan. Settings are saved in `config.ini` in that folder. Your save goes in `native-state.json` when **Native save/load** is on in Settings.
 
 On its own, the download gives you the FireRed maps with simple 3D characters. Add your own game files (below) for battle sprites, music and the Let's Go look.
 
