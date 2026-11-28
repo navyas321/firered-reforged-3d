@@ -24,6 +24,28 @@ def drawn_height(native_m):
     return round(min(2.2, max(0.35, h)), 2)
 
 
+# Kinds that roam on their idle although they have a walk clip, with the reason (Fable's decisions).
+HOP = {}
+
+# The look report's walk check measures the single lowest vertex. A kind that hides parts under the
+# floor while walking gets a named entry here instead: the percentile its walk is measured at, and why.
+WALK_FLOOR = {
+    # D-38: the field walk moves its slime-drip bones FeelerI and FeelerD2 about 1 m down, putting 1-3%
+    # of its vertices under the floor (Let's Go hides the drips there); 97% stay on the ground.
+    'grimer': (3, 'D-38: drips hidden under the floor while walking (bones FeelerI, FeelerD2)'),
+}
+
+
+def field_idle_choice(info):
+    """True: roam with Let's Go's field idle; False: with the battle idle (see the manifest entry)."""
+    walk, field, battle = info['walk_low_m'], info['field_low_m'], info['float_m'] or 0.0
+    if field is None:
+        return False
+    if walk is None:
+        return True
+    return abs(field - walk) <= abs(battle - walk)
+
+
 def roam_speed(base_speed):
     """Tiles per second a roaming Pokemon walks, from its base Speed stat (decision D-17): Geodude
     (20) plods at 1.2, Pidgey (56) 1.56, Rattata (72) 1.72, Abra (90) 1.9; at most 2.2, always well
@@ -82,18 +104,27 @@ def main(romfs, only=None):
             dst = os.path.join(models, key, key + '.glb')
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + '.new'
-            info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height)
+            info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
+                                    walk_floor_pct=WALK_FLOOR.get(key, (None,))[0])
             height = info['height']
             if 'Idle' not in info['clips']:
                 os.remove(tmp)
                 raise ValueError('no idle animation')
-            moves = 'walk' if 'Walk' in info['clips'] else 'hop'
+            moves = 'walk' if 'Walk' in info['clips'] and key not in HOP else 'hop'
             os.replace(tmp, dst)
             entry = by_key.get(key)
             if entry is None:
                 entry = by_key[key] = {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
                 manifest.append(entry)
             entry.update(height=height, native_m=round(info['native_m'], 3), pokedex_m=k['height_m'], source='letsgo',
+                         idle_s=info['idle_s'], lift_m=info['lift_m'], float_m=info['float_m'], check_m=info['check_m'],
+                         hidden_meshes=info['hidden'], unraised_m=info['unraised_m'], walk_low_m=info['walk_low_m'],
+                         field_low_m=info['field_low_m'], walk_touch_m=info['walk_touch_m'],
+                         walk_floor=WALK_FLOOR[key][1] if key in WALK_FLOOR else None,
+                         # Roaming idles with whichever idle stands closest to the walk (D-36): the field
+                         # idle for fliers that hover in it, the battle idle for kinds whose field idle sits
+                         # on the ground while they float to walk (Gastly, Koffing...).
+                         field_idle=field_idle_choice(info),
                          letsgo_pack=rel, moves=moves, dex=k['dex'],
                          roam_speed=roam_speed(k['base_speed']),
                          weight_kg=k['weight_kg'], clips=info['clips'],

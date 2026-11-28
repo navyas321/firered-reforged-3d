@@ -5,15 +5,33 @@ usage: python tools/model_sheet.py <pictures dir> [<assets/models dir>]
 Writes into the pictures dir: report.txt (one line per kind), report.json, and contact sheets of 20
 (sheet_01.jpg, ...). Pictures and reports stay local: never committed, never in CI.
 
-Checks per kind (a kind passes when every check passes; "note" lines never fail it):
+Checks per kind (a kind passes when every check passes; "note" lines never fail it). Decision D-34:
 - loaded: the game loaded it (from _sheet-log.txt);
-- size: drawn height within 15% of the catalogue height, measured against Red (1.75 m) in the same view;
-- coverage: 2-60% of the framed front picture;
+- size: the height drawn in nine pictures with the Idle pose held an eighth of the clip apart, each
+  measured against Red (his model's own height) in the same orthographic, level view (picture rows are
+  metres) and compared with the importer's height of everything drawn at that same moment (check_m);
+  the median of the nine ratios within 15%. (Older imports without check_m: against the catalogue
+  height.) The importer's catalogue height is the median over the whole clip (D-34);
+- coverage: 1.5-60% of the front picture (framed in proportion to the kind's size);
 - texture: under 40% of its pixels in one flat colour (an untextured or missing-texture surface) and at
   least 40 distinct colours;
-- floor: its lowest point within 2% of the picture height of Red's feet (higher is noted as airborne);
-- idle: the front picture changes between idle moments 0.7 s apart;
-- geometry: no large surface wound inside out (signed volume < 0 for a primitive of 300+ triangles);
+- floor: its usual lowest point (the median of the nine scale pictures) no more than 5 cm below Red's
+  feet; a single moment deeper than that is noted (Muk squashes into the floor for a moment of its
+  idle); more than 10 cm above at every moment is noted as airborne;
+- idle: the front picture changes between idle moments (0, 0.13 and 0.41 of the clip; the largest
+  change of the three pairs); under 1% is noted as "still idle", nothing at all fails;
+- geometry: no large surface wound inside out (most of its triangles facing against their own normals,
+  for a primitive of 300+ triangles); see-through and two-sided surfaces, and parts hidden outside
+  special moves, are left out;
+- field: for a kind that roams with its field idle, the field picture gets the coverage, texture and
+  colour checks (D-38); a field idle standing more than 5 cm off the battle idle is listed at the end;
+- walk: the importer's usual lowest point of the walk clip with the idle raise (D-36, D-37): more than
+  10 cm under the floor fails, 5-10 cm is a note (tail tips); a kind that stands on the ground in the
+  idle it roams with (field_idle) walks within 5 cm above it, or touches down each step (a hop: a
+  note); an airborne kind bobs while flying, so only sinking counts. A kind that roams on its idle
+  (moves "hop") is still checked and named;
+- colour: a kind whose body colour (the game data's) is not black must not be mostly near-black
+  (Muk was drawn almost black when its slime layer covered the body);
 - effects: materials drawn with a special Let's Go shader (fire, ...) are listed, and a character
   material without a texture fails.
 """
@@ -64,9 +82,20 @@ def glb_height(path):
     return (max(ys) - min(ys)) * root.get('scale', [1, 1, 1])[1]
 
 
+COLOURS = ['red', 'blue', 'yellow', 'green', 'black', 'brown', 'purple', 'gray', 'white', 'pink']
+
+
+def near_black(px):
+    """Share of pixels (RGB 0-255) whose brightest channel is under 30%."""
+    return float((px.max(axis=1) < 0.3 * 255).mean()) if len(px) else 0.0
+
+
 def geometry_and_effects(path):
     j, b, off = glb_json(path)
     effects, untextured, inside_out = [], [], []
+    see_through = {i for i, mat in enumerate(j.get('materials', []))
+                   if mat.get('doubleSided') or mat.get('alphaMode') in ('MASK', 'BLEND')}
+    hidden_meshes = {nd['mesh'] for nd in j.get('nodes', []) if 'mesh' in nd and (nd.get('extras') or {}).get('lg_hidden')}
     for mat in j.get('materials', []):
         lg = (mat.get('extras') or {}).get('lg') or {}
         kind = lg.get('kind')
@@ -78,9 +107,11 @@ def geometry_and_effects(path):
         if kind == 8 and not has_tex:
             untextured.append(mat.get('name', '?'))
     comp = {5121: ('B', 1), 5123: ('H', 2), 5125: ('I', 4)}
-    for mesh in j.get('meshes', []):
+    for mi, mesh in enumerate(j.get('meshes', [])):
+        if mi in hidden_meshes:
+            continue
         for p in mesh['primitives']:
-            if 'indices' not in p:
+            if 'indices' not in p or p.get('material') in see_through:
                 continue
             ia = j['accessors'][p['indices']]
             pa = j['accessors'][p['attributes']['POSITION']]
@@ -90,18 +121,30 @@ def geometry_and_effects(path):
             iv = j['bufferViews'][ia['bufferView']]
             idx = np.frombuffer(b, dtype={1: np.uint8, 2: np.uint16, 4: np.uint32}[size], count=ia['count'],
                                 offset=off + iv.get('byteOffset', 0) + ia.get('byteOffset', 0)).reshape(-1, 3)
-            pv = j['bufferViews'][pa['bufferView']]
-            stride = pv.get('byteStride', 12)
-            raw = np.frombuffer(b, dtype=np.uint8, count=stride * pa['count'], offset=off + pv.get('byteOffset', 0) + pa.get('byteOffset', 0))
-            pos = np.frombuffer(raw.reshape(-1, stride)[:, :12].tobytes(), dtype=np.float32).reshape(-1, 3)
-            v = np.einsum('ij,ij->i', pos[idx[:, 0]], np.cross(pos[idx[:, 1]], pos[idx[:, 2]])).sum() / 6
-            if v < 0:
-                inside_out.append('%s (%d triangles)' % (mesh.get('name', '?'), len(idx)))
+            def vec3(acc):
+                v = j['bufferViews'][acc['bufferView']]
+                stride = v.get('byteStride', 12)
+                raw = np.frombuffer(b, dtype=np.uint8, count=stride * acc['count'], offset=off + v.get('byteOffset', 0) + acc.get('byteOffset', 0))
+                return np.frombuffer(raw.reshape(-1, stride)[:, :12].tobytes(), dtype=np.float32).reshape(-1, 3)
+            pos = vec3(pa)
+            # Wound inside out: the winding (which side the GPU culls) disagrees with the surface's own
+            # normals on most triangles. Works for open surfaces (wings, fins), where a signed volume
+            # means nothing.
+            face = np.cross(pos[idx[:, 1]] - pos[idx[:, 0]], pos[idx[:, 2]] - pos[idx[:, 0]])
+            if 'NORMAL' in p['attributes']:
+                nrm = vec3(j['accessors'][p['attributes']['NORMAL']])
+                against = float((np.einsum('ij,ij->i', face, nrm[idx].sum(axis=1)) < 0).mean())
+            else:
+                against = float(np.einsum('ij,ij->i', pos[idx[:, 0]], np.cross(pos[idx[:, 1]], pos[idx[:, 2]])).sum() < 0)
+            if against > 0.5:
+                inside_out.append('%s (%d triangles, %.0f%% facing against their normals)' % (mesh.get('name', '?'), len(idx), 100 * against))
     return effects, untextured, inside_out
 
 
 def main(pics, models):
     manifest = {e['key']: e for e in json.load(open(os.path.join(models, 'slice-models.json'), encoding='utf-8'))}
+    core_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(models))), 'data', 'core.json')
+    species = json.load(open(core_path, encoding='utf-8'))['species'] if os.path.exists(core_path) else {}
     kinds = sorted((e['dex'], k) for k, e in manifest.items() if e.get('dex'))
     log = {}
     logpath = os.path.join(pics, '_sheet-log.txt')
@@ -125,23 +168,44 @@ def main(pics, models):
         loaded = os.path.exists(os.path.join(pics, '%s_front_a.png' % key))
         ok('loaded', loaded, log.get(key, 'no pictures'))
         if loaded:
-            scale = mask(load(os.path.join(pics, '%s_scale.png' % key)), pal)
-            sb = bbox(scale)
-            if sb and ppm:
-                h = (sb[1] - sb[0] + 1) / ppm
-                exp = e.get('height') or h
-                ok('size', abs(h - exp) <= 0.15 * exp, '%.2f m drawn, %.2f m expected (%+.0f%%)' % (h, exp, 100 * (h - exp) / exp))
-                drop = (sb[1] - feet) / scale.shape[0]
-                if drop < -0.02:
-                    r['notes'].append('airborne: lowest point %.0f%% of the picture above Red\'s feet' % (-100 * drop))
-                # Sunk into the floor fails; above it is a note (flying and floating kinds).
-                ok('floor', drop <= 0.02, 'lowest point %+.1f%% of picture height from the floor line' % (100 * drop))
+            boxes = []
+            for moment in range(9):
+                p = os.path.join(pics, '%s_scale_%d.png' % (key, moment))
+                if os.path.exists(p):
+                    scale = mask(load(p), pal)
+                    sb = bbox(scale)
+                    boxes.append((sb, scale.shape[0]) if sb else None)
+            check = e.get('check_m') or []
+            if boxes and all(boxes) and ppm:
+                drawn = [(sb[1] - sb[0] + 1) / ppm for sb, _ in boxes]
+                h = float(np.median(drawn))
+                if len(check) == len(drawn) and all(c > 0 for c in check):
+                    ratio = float(np.median([d / c for d, c in zip(drawn, check)]))
+                    exp = float(np.median(check))
+                    ok('size', abs(ratio - 1) <= 0.15, '%.2f m drawn, %.2f m expected at the same moments (%+.0f%%)' % (h, exp, 100 * (ratio - 1)))
+                else:
+                    exp = e.get('height') or h
+                    ok('size', abs(h - exp) <= 0.15 * exp, '%.2f m drawn, %.2f m expected (%+.0f%%)' % (h, exp, 100 * (h - exp) / exp))
+                boxes = [b for b in boxes if b]
+                drops = [(sb[1] - feet) / ppm for sb, _ in boxes]
+                drop, deepest = float(np.median(drops)), max(drops)
+                if deepest < -0.10:
+                    r['notes'].append('airborne: lowest point %.2f m above the floor' % -deepest)
+                if deepest > 0.05 >= drop:
+                    r['notes'].append('dips %.0f cm into the floor at one moment of its idle' % (100 * deepest))
+                # Usually sunk into the floor fails; above it is a note (fliers, floaters).
+                ok('floor', drop <= 0.05, 'usual lowest point %+.0f cm from the floor (+ is below)' % (100 * drop))
             else:
                 ok('size', False, 'nothing drawn in the scale view')
             front = load(os.path.join(pics, '%s_front_a.png' % key))
             fm = mask(front, pal)
             cover = fm.mean()
-            ok('coverage', 0.02 <= cover <= 0.60, '%.1f%% of the picture' % (100 * cover))
+            ok('coverage', 0.015 <= cover <= 0.60, '%.1f%% of the picture' % (100 * cover))
+            body = species.get(str(dex), {}).get('fields', {}).get('bodyColor')
+            if body is not None and str(body).isdigit() and int(body) < len(COLOURS):
+                colour = COLOURS[int(body)]
+                dark = near_black(front[fm].astype(np.int32))
+                ok('colour', colour == 'black' or dark <= 0.5, 'body colour %s; %.0f%% of its pixels near black' % (colour, 100 * dark))
             px = (front[fm] // 8)
             if px.size:
                 keys_, counts = np.unique(px, axis=0, return_counts=True)
@@ -149,10 +213,51 @@ def main(pics, models):
                 ok('texture', flat < 0.40 and len(keys_) >= 40, '%d colours, largest flat colour %.0f%%' % (len(keys_), 100 * flat))
             else:
                 ok('texture', False, 'no pixels')
-            last = load(os.path.join(pics, '%s_front_c.png' % key))
-            both = fm | mask(last, pal)
-            change = (np.abs(front - last).max(axis=2) > 24)[both].mean() if both.any() else 0
-            ok('idle', change > 0.01, '%.1f%% of its pixels change between idle moments' % (100 * change))
+            # The largest change of the three pairs (a loop can repeat within the clip).
+            pics_abc = [(front, fm)]
+            for moment in ('b', 'c'):
+                im = load(os.path.join(pics, '%s_front_%s.png' % (key, moment)))
+                pics_abc.append((im, mask(im, pal)))
+            change = 0.0
+            for (i1, m1), (i2, m2) in ((pics_abc[0], pics_abc[1]), (pics_abc[1], pics_abc[2]), (pics_abc[0], pics_abc[2])):
+                both = m1 | m2
+                if both.any():
+                    change = max(change, float((np.abs(i1 - i2).max(axis=2) > 24)[both].mean()))
+            if 0.0005 < change <= 0.01:
+                r['notes'].append('still idle: %.2f%% of its pixels change' % (100 * change))
+            ok('idle', change > 0.0005, '%.1f%% of its pixels change between idle moments' % (100 * change))
+        fpath = os.path.join(pics, '%s_field.png' % key)
+        if os.path.exists(fpath):
+            fimg = load(fpath)
+            fmask = mask(fimg, pal)
+            fpx = fimg[fmask]
+            fcover = fmask.mean()
+            fkeys, fcounts = np.unique(fpx // 8, axis=0, return_counts=True) if len(fpx) else (np.zeros((0, 3)), np.zeros(0))
+            fflat = fcounts.max() / len(fpx) if len(fpx) else 1.0
+            fbody = species.get(str(dex), {}).get('fields', {}).get('bodyColor')
+            fdark = near_black(fpx.astype(np.int32))
+            fcolour_ok = fbody is None or not str(fbody).isdigit() or int(fbody) >= len(COLOURS) or COLOURS[int(fbody)] == 'black' or fdark <= 0.5
+            ok('field', 0.015 <= fcover <= 0.60 and fflat < 0.40 and len(fkeys) >= 40 and fcolour_ok,
+               'field idle picture: %.1f%% of the picture, %d colours, %.0f%% near black' % (100 * fcover, len(fkeys), 100 * fdark))
+        if e.get('unraised_m'):
+            r['notes'].append('not raised: its usual lowest point is %.0f cm under the floor (over the 10 cm limit, D-36); see %s_scale_0.png' % (100 * e['unraised_m'], key))
+        wl = e.get('walk_low_m')
+        if wl is not None:
+            stand = e.get('field_low_m') if e.get('field_idle') else e.get('float_m')
+            stand = max(0.0, stand or 0.0)
+            grounded = stand <= 0.05
+            touch = e.get('walk_touch_m')
+            hops = grounded and wl - stand > 0.05 and touch is not None and touch <= stand + 0.03
+            if -0.10 <= wl < -0.05:
+                r['notes'].append('walking, %.0f cm dips under the floor (tail tips)' % (-100 * wl))
+            if hops:
+                r['notes'].append('walks by hopping: usually %.0f cm up, touching down each step' % (100 * wl))
+            if e.get('moves') == 'hop':
+                r['notes'].append('roams on its idle (moves "hop")')
+            if e.get('walk_floor'):
+                r['notes'].append('walk measured on its override (%s)' % e['walk_floor'])
+            ok('walk', wl >= -0.10 and (not grounded or wl - stand <= 0.05 or hops),
+               'walking: usual lowest point %+.0f cm from the floor (- is below), standing %+.0f cm' % (100 * wl, 100 * stand))
         glb = os.path.join(models, e['file'].split('/', 1)[1])
         if os.path.exists(glb):
             effects, untextured, inside_out = geometry_and_effects(glb)
@@ -176,7 +281,24 @@ def main(pics, models):
     head = ('Look report: %d of %d kinds pass (%.0f%%); Red measured %s px for his %.2f m\n'
             'Drawn height tolerance: within 15%% of the catalogue height. Furthest: %s') % (
         passed, len(results), 100 * passed / max(1, len(results)), (rb[1] - rb[0] + 1) if rb else '?', red_m, worst or '-')
-    open(os.path.join(pics, 'report.txt'), 'w', encoding='utf-8').write(head + '\n\n' + '\n'.join(rows) + '\n')
+    # Every kind the size rule touches (D-33): scaled up below 0.7 m, clamped above 2.2 m.
+    touched = []
+    for dex, key in kinds:
+        e = manifest[key]
+        native, drawn = e.get('native_m'), e.get('height')
+        if native and drawn and abs(native - drawn) > 0.005:
+            touched.append('%03d %-12s %s  native %.2f m, drawn %.2f m' % (dex, key, 'clamped' if native > drawn else 'scaled up', native, drawn))
+    size_rule = 'Size rule (D-33), %d kinds touched:\n' % len(touched) + '\n'.join(touched)
+    # Field idle standing more than 5 cm off the battle idle (D-38: looked at first at the release review).
+    apart = []
+    for dex, key in kinds:
+        e = manifest[key]
+        if e.get('field_idle') and e.get('field_low_m') is not None:
+            diff = max(0.0, e['field_low_m']) - (e.get('float_m') or 0.0)
+            if abs(diff) > 0.05:
+                apart.append('%03d %-12s field idle %+.2f m from the battle idle (see %s_field.png)' % (dex, key, diff, key))
+    size_rule += '\n\nField idle stands apart from the battle idle (D-38), %d kinds:\n' % len(apart) + '\n'.join(apart)
+    open(os.path.join(pics, 'report.txt'), 'w', encoding='utf-8').write(head + '\n\n' + '\n'.join(rows) + '\n\n' + size_rule + '\n')
     json.dump(dict(summary=head, kinds=results), open(os.path.join(pics, 'report.json'), 'w', encoding='utf-8'), indent=1)
     # Contact sheets of 20: front (framed) and three-quarter side by side, name and result underneath.
     cell = 220

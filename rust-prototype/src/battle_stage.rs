@@ -36,6 +36,13 @@ pub(super) struct StageState {
     hp: Option<[u16; 2]>,
 }
 
+impl StageState {
+    /// The stage camera is moving on purpose: the intro sweep (it ends 2.2 s in) or a hit shake.
+    pub(super) fn animating(&self, now: f32) -> bool {
+        self.spawned && (now - self.started < 2.3 || now - self.shake < 0.4)
+    }
+}
+
 pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     let mut stages = Stages::default();
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));

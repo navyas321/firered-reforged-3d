@@ -1,12 +1,20 @@
 //! `--model-sheet <dir>` (BL-2866 R5, roaming design section 15), hidden and silent: draws every imported
 //! Pokémon alone on a plain floor with a one-metre grid and saves pictures for the look report:
-//! - `<key>_scale.png`: the fixed camera that also framed Red in `_red_scale.png` (drawn height check);
-//! - `<key>_front_a/_b/_c.png`: framed to the Pokémon, front, at three idle moments 0.35 s apart;
-//! - `<key>_side.png`, `<key>_three.png`: side and three-quarter views.
+//! - `<key>_scale_0.png` .. `_scale_8.png`: the fixed camera that also framed Red in `_red_scale.png`,
+//!   with the Idle pose held at nine moments an eighth of the clip apart, the moments the importer
+//!   measured (D-34): the report compares each picture with the importer's height at that moment. It is
+//!   orthographic and level, so a paw or a spread of slime reaching toward the camera is not drawn lower
+//!   or taller than it is: picture rows are metres;
+//! - `<key>_front_a/_b/_c.png`: framed to the Pokémon's size and float height, front, playing, at 0,
+//!   0.13 and 0.41 of the Idle clip (uneven, so a loop that repeats within the clip still shows motion
+//!   between some pair: the idle check);
+//! - `<key>_side.png`, `<key>_three.png`: side and three-quarter views;
+//! - `<key>_field.png`: for a kind that roams with Let's Go's field idle (not the battle one), front,
+//!   idling with it (D-37).
 //! The floor, grid and background are unlit flat colours, so tools/model_sheet.py can separate the
 //! Pokémon from them by colour. Pictures go to the given folder: never committed, never in CI.
 use super::*;
-use bevy::camera::RenderTarget;
+use bevy::camera::{RenderTarget, ScalingMode};
 use bevy::camera::visibility::RenderLayers;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::path::PathBuf;
@@ -20,9 +28,14 @@ const ORIGIN: Vec3 = Vec3::new(-400., 0., -400.);
 const SKY: [u8; 3] = [31, 48, 61];
 const FLOOR: [u8; 3] = [40, 140, 160];
 const LINE: [u8; 3] = [20, 90, 110];
-/// Seconds between the three idle moments; how long a model may take to load.
-const IDLE_STEP: f32 = 0.35;
+/// How long a model may take to load; how long a picture is given to render before the next step.
 const LOAD_TIMEOUT: f32 = 20.;
+const AFTER: f32 = 0.12;
+/// The pictures of each kind, in order.
+const PLAN: [&str; 14] = [
+    "scale_0", "scale_1", "scale_2", "scale_3", "scale_4", "scale_5", "scale_6", "scale_7", "scale_8",
+    "front_a", "front_b", "front_c", "side", "three",
+];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Step {
@@ -33,6 +46,8 @@ enum Step {
     Shots(u8),
     /// Picture n was requested: let it render before the camera moves or the model goes.
     After(u8),
+    /// The field picture's model is loading (D-37).
+    Field,
 }
 
 #[derive(Resource)]
@@ -46,6 +61,8 @@ pub(super) struct Sheet {
     image: Handle<Image>,
     camera: Option<Entity>,
     model: Option<Entity>,
+    /// The field picture's model is showing (it replaced the battle-idle one).
+    field: bool,
     red: Option<Entity>,
     log: Vec<String>,
 }
@@ -61,6 +78,7 @@ impl Sheet {
             image: Handle::default(),
             camera: None,
             model: None,
+            field: false,
             red: None,
             log: Vec::new(),
         }
@@ -71,21 +89,36 @@ fn unlit(materials: &mut Assets<StandardMaterial>, rgb: [u8; 3]) -> Handle<Stand
     materials.add(StandardMaterial { base_color: Color::srgb_u8(rgb[0], rgb[1], rgb[2]), unlit: true, ..default() })
 }
 
-/// Camera transform for a view: the fixed scale view (Red and every Pokémon at one distance), or one
+/// Height in metres the orthographic scale view shows (from 0.3 m below the floor).
+const SCALE_VIEW_M: f32 = 6.0;
+
+/// Camera transform and projection for a view: the plate (perspective, floor and sky, for the colour
+/// key), the fixed scale view (orthographic and level: Red and every Pokémon in true metres), or one
 /// framed to a Pokémon of height `h` from the front, the side or three-quarters.
-fn view(name: &str, h: f32) -> Transform {
-    if name == "scale" || name == "red_scale" || name == "plate" {
-        return Transform::from_translation(ORIGIN + Vec3::new(-0.6, 1.2, 6.5)).looking_at(ORIGIN + Vec3::new(-0.6, 1.0, 0.), Vec3::Y);
+fn view(name: &str, h: f32, float: f32) -> (Transform, Projection) {
+    if name == "plate" {
+        let t = Transform::from_translation(ORIGIN + Vec3::new(-0.6, 1.2, 6.5)).looking_at(ORIGIN + Vec3::new(-0.6, 1.0, 0.), Vec3::Y);
+        return (t, Projection::Perspective(PerspectiveProjection::default()));
     }
-    let h = h.max(0.35);
-    let d = h * 2.6 + 0.9;
+    if name.starts_with("scale") || name == "red_scale" {
+        let y = SCALE_VIEW_M / 2. - 0.3;
+        let t = Transform::from_translation(ORIGIN + Vec3::new(-0.6, y, 8.)).looking_at(ORIGIN + Vec3::new(-0.6, y, 0.), Vec3::Y);
+        let ortho = OrthographicProjection {
+            scaling_mode: ScalingMode::FixedVertical { viewport_height: SCALE_VIEW_M },
+            ..OrthographicProjection::default_3d()
+        };
+        return (t, Projection::Orthographic(ortho));
+    }
+    // Distance in proportion to the size, so a Caterpie fills the picture as a Snorlax does (D-34).
+    let h = h.max(0.3);
+    let d = h * 3.2;
     let dir = match name {
         "side" => Vec3::X,
         "three" => Vec3::new(1., 0., 1.).normalize(),
         _ => Vec3::Z,
     };
-    let at = ORIGIN + Vec3::Y * h * 0.5;
-    Transform::from_translation(at + dir * d + Vec3::Y * h * 0.35).looking_at(at, Vec3::Y)
+    let at = ORIGIN + Vec3::Y * (float + h * 0.5);
+    (Transform::from_translation(at + dir * d + Vec3::Y * h * 0.35).looking_at(at, Vec3::Y), Projection::Perspective(PerspectiveProjection::default()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -97,8 +130,8 @@ pub(super) fn run(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    roots: Query<&models::Character>,
-    mut cameras: Query<&mut Transform, With<SheetCamera>>,
+    mut roots: Query<&mut models::Character>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<SheetCamera>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let sheet = &mut *sheet;
@@ -124,7 +157,7 @@ pub(super) fn run(
                     clear_color: ClearColorConfig::Custom(Color::srgb_u8(SKY[0], SKY[1], SKY[2])),
                     ..default()
                 },
-                view("plate", 1.),
+                view("plate", 1., 0.).0,
                 // As the battle previews: no tone mapping (the default needs lookup tables this build
                 // leaves out, and draws everything magenta without them) and no multisampling.
                 bevy::core_pipeline::tonemapping::Tonemapping::None,
@@ -157,7 +190,8 @@ pub(super) fn run(
         let path = sheet.dir.as_ref().map(|d| d.join(format!("{name}.png"))).unwrap_or_default();
         c.spawn(Screenshot::image(sheet.image.clone())).observe(save_to_disk(path));
     };
-    let ready = |e: Option<Entity>| e.and_then(|e| roots.get(e).ok()).is_some_and(|r| r.ready);
+    // Ready, and for a Pokémon playing its clips (the pictures measure its posed shape).
+    let ready = |roots: &Query<&mut models::Character>, e: Option<Entity>| e.and_then(|e| roots.get(e).ok()).is_some_and(|r| r.animated());
     match sheet.step {
         Step::Plate => {
             // The empty floor first, then Red for the scale view.
@@ -169,7 +203,13 @@ pub(super) fn run(
             }
         }
         Step::Red => {
-            if (ready(sheet.red) && sheet.since > 1.0) || sheet.since > LOAD_TIMEOUT {
+            // The plate picture is taken: switch to the scale view for Red.
+            if sheet.since > 0.2 {
+                if let Ok((mut t, mut p)) = cameras.single_mut() {
+                    (*t, *p) = view("red_scale", 1., 0.);
+                }
+            }
+            if (ready(&roots, sheet.red) && sheet.since > 1.0) || sheet.since > LOAD_TIMEOUT {
                 shot(&mut c, sheet, "_red_scale");
                 sheet.step = Step::Load;
                 sheet.since = -0.5;
@@ -195,9 +235,9 @@ pub(super) fn run(
                 return;
             }
             let key = sheet.keys[sheet.index].clone();
-            if ready(sheet.model) && sheet.since > 0.6 {
-                if let Ok(mut t) = cameras.single_mut() {
-                    *t = view("scale", 1.);
+            if ready(&roots, sheet.model) && sheet.since > 0.6 {
+                if let Ok((mut t, mut p)) = cameras.single_mut() {
+                    (*t, *p) = view("scale_0", 1., 0.);
                 }
                 sheet.log.push(format!("{key}: loaded in {:.2} s", sheet.since - 0.6));
                 sheet.step = Step::Shots(0);
@@ -212,10 +252,23 @@ pub(super) fn run(
             }
         }
         Step::Shots(n) => {
-            // Each picture waits a few frames after the camera moves; front_a/b/c are IDLE_STEP apart.
+            // Each picture waits a few frames after the camera moves (and front_b/c for their moment of the
+            // Idle clip, counting the render wait after each).
             let key = sheet.keys[sheet.index].clone();
-            let plan: [(&str, f32); 6] = [("scale", 0.15), ("front_a", 0.15), ("front_b", IDLE_STEP), ("front_c", IDLE_STEP), ("side", 0.15), ("three", 0.15)];
-            let (name, wait) = plan[n as usize];
+            let idle = catalog.idle_seconds(&key);
+            let name = PLAN[n as usize];
+            // The scale pictures hold the Idle pose at n/8 of the clip; the front ones play it.
+            let hold = name.strip_prefix("scale_").and_then(|n| n.parse::<f32>().ok()).map(|n| n * idle / 8.);
+            if let Some(m) = sheet.model {
+                if let Ok(mut ch) = roots.get_mut(m) {
+                    ch.hold(hold);
+                }
+            }
+            let wait = match name {
+                "front_b" => (0.13 * idle - AFTER).max(0.15),
+                "front_c" => (0.28 * idle - AFTER).max(0.15),
+                _ => 0.15,
+            };
             if sheet.since < wait {
                 return;
             }
@@ -224,26 +277,51 @@ pub(super) fn run(
             sheet.step = Step::After(n);
         }
         Step::After(n) => {
-            if sheet.since < 0.12 {
+            if sheet.since < AFTER {
                 return;
             }
             let key = sheet.keys[sheet.index].clone();
             let h = catalog.height(&key);
-            const NEXT: [&str; 6] = ["scale", "front_a", "front_b", "front_c", "side", "three"];
+            let float = catalog.float_height(&key);
             sheet.since = 0.;
-            if let Some(next) = NEXT.get(n as usize + 1) {
-                if let Ok(mut t) = cameras.single_mut() {
-                    *t = view(next, h);
+            if let (None, Some(field_float), false) = (PLAN.get(n as usize + 1), catalog.field_idle(&key), sheet.field) {
+                // One more picture idling as it roams (D-37): the same kind with the field idle.
+                if let Some(m) = sheet.model.take() {
+                    c.entity(m).despawn();
+                }
+                sheet.model = Some(models::spawn(&mut c, &catalog, &key, models::Role::SheetField, ORIGIN));
+                sheet.field = true;
+                if let Ok((mut t, mut p)) = cameras.single_mut() {
+                    (*t, *p) = view("front_a", h, field_float);
+                }
+                sheet.step = Step::Field;
+                sheet.since = 0.;
+                return;
+            }
+            if let Some(next) = PLAN.get(n as usize + 1) {
+                if let Ok((mut t, mut p)) = cameras.single_mut() {
+                    (*t, *p) = view(next, h, float);
                 }
                 sheet.step = Step::Shots(n + 1);
             } else {
                 if let Some(m) = sheet.model.take() {
                     c.entity(m).despawn();
                 }
+                sheet.field = false;
                 sheet.index += 1;
                 sheet.step = Step::Load;
                 sheet.since = -0.3;
             }
+        }
+        Step::Field => {
+            // Ready and playing, then a moment of the idle, then the picture; then the next kind.
+            if !(ready(&roots, sheet.model) && sheet.since > 0.6) && sheet.since < LOAD_TIMEOUT {
+                return;
+            }
+            let key = sheet.keys[sheet.index].clone();
+            shot(&mut c, sheet, &format!("{key}_field"));
+            sheet.step = Step::After(PLAN.len() as u8 - 1);
+            sheet.since = 0.;
         }
     }
 }

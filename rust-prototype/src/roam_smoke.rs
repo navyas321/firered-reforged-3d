@@ -10,6 +10,10 @@
 //!   there only once the battles have every move its wild Pokémon know (Astonish, Encore, Mud Sport,
 //!   Stun Spore are missing today), so this mode fails until then.
 //! - baseline / mtmoon-baseline: the same watch with roaming off, for the frame-time comparison.
+//! - hitch: the felt-hitch walk (D-34), cold: walks Route 1's grass for 15 s, stands in Viridian City
+//!   for 5 s, walks Route 22's grass for 15 s (battles run from), and counts frames over 25 ms while
+//!   walking (not in a battle, nor in the half second after a map cut or a battle). Add `--no-warm` for
+//!   the same walk without model warming. A measurement: it passes when the walk completes.
 //! Writes roam-smoke-result.json next to the exe; exit 1 on failure. Add `--roam-seed N` to vary.
 use super::{Simulation, battle_screen, music, persistence, roaming};
 use bevy::prelude::*;
@@ -28,7 +32,14 @@ pub(super) enum Mode {
     MtMoon,
     /// Mt. Moon 1F with roaming off.
     MtMoonBaseline,
+    /// The felt-hitch walk, Route 1 to Route 22 (D-34).
+    Hitch,
 }
+
+/// The felt-hitch walk: map and seconds on it.
+const HITCH_LEGS: [(&str, f32); 3] = [("route1", 15.), ("viridian", 5.), ("route22", 15.)];
+/// A frame this long while walking is felt.
+const HITCH_MS: f32 = 25.;
 
 impl Mode {
     pub fn parse(arg: Option<&str>) -> Self {
@@ -38,6 +49,7 @@ impl Mode {
             Some("baseline") => Self::Baseline,
             Some("mtmoon") => Self::MtMoon,
             Some("mtmoon-baseline") => Self::MtMoonBaseline,
+            Some("hitch") => Self::Hitch,
             _ => Self::Route1,
         }
     }
@@ -101,6 +113,28 @@ pub(super) struct RoamSmoke {
     wander_still: u32,
     done: Option<bool>,
     notes: Vec<String>,
+    /// The felt-hitch walk: leg, seconds on it, seconds since a cut or a battle, frame counts.
+    leg: usize,
+    leg_time: f32,
+    calm: f32,
+    hitch_frames: u32,
+    hitch_over: u32,
+    hitch_worst: f32,
+    all_over: u32,
+    was_battle: bool,
+}
+
+/// Two grass tiles one above the other on the map, for walking up and down.
+fn strip_on(map: &firered_native_prototype::Map) -> Option<(Cell, Cell)> {
+    for y in 2..map.height() as i32 - 3 {
+        for x in 2..map.width() as i32 - 2 {
+            let (a, b) = (Cell(x, y), Cell(x, y + 1));
+            if roam::eligible(map, a) && roam::eligible(map, b) {
+                return Some((a, b));
+            }
+        }
+    }
+    None
 }
 
 impl RoamSmoke {
@@ -172,8 +206,9 @@ pub(super) fn drive(
             s.game.position = strip.0;
             s.game.motion = None;
             s.dirty = true;
-            let next = if sm.mode == Mode::Steps { Stage::Walk } else { Stage::Watch };
+            let next = if matches!(sm.mode, Mode::Steps | Mode::Hitch) { Stage::Walk } else { Stage::Watch };
             set_stage(&mut sm, next);
+            sm.calm = 0.;
         }
         Stage::Watch => {
             sm.seconds += time.delta_secs();
@@ -192,6 +227,20 @@ pub(super) fn drive(
             }
         }
         Stage::Walk => {
+            if sm.mode == Mode::Hitch {
+                sm.leg_time += time.delta_secs();
+                if sm.leg_time > HITCH_LEGS[sm.leg.min(HITCH_LEGS.len() - 1)].1 {
+                    sm.leg += 1;
+                    sm.leg_time = 0.;
+                    sm.calm = 0.;
+                    let Some(&(map, _)) = HITCH_LEGS.get(sm.leg) else { return };
+                    sm.strip = strip_on(s.world.map(map));
+                    let cell = sm.strip.map_or_else(|| s.world.map(map).spawn, |st| st.0);
+                    s.place(map, cell, None);
+                    sm.last = None;
+                    return;
+                }
+            }
             let Some((top, _)) = sm.strip else { return };
             let here = s.game.position;
             if sm.last.is_some_and(|l| l != here) {
@@ -218,6 +267,7 @@ pub(super) fn check(
     markers: Query<&roaming::Marker>,
     characters: Query<&super::models::Character>,
     time: Res<Time>,
+    warmer: Res<super::models::Warmer>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -225,6 +275,29 @@ pub(super) fn check(
         return;
     }
     let map = s.world.map(&s.game.map);
+    if sm.mode == Mode::Hitch && sm.stage == Stage::Walk {
+        // Felt hitches: frames over 25 ms while walking, not in a battle nor just after a cut or one.
+        let ms = time.delta_secs() * 1000.;
+        sm.calm += time.delta_secs();
+        if battle.active || sm.was_battle != battle.active {
+            sm.calm = 0.;
+        }
+        sm.was_battle = battle.active;
+        if ms > HITCH_MS {
+            sm.all_over += 1;
+        }
+        if sm.calm > 0.5 {
+            sm.hitch_frames += 1;
+            if ms > HITCH_MS {
+                sm.hitch_over += 1;
+                if sm.notes.len() < 40 {
+                    let note = format!("{:.0} ms on {} after {:.1} s", ms, s.game.map, sm.leg_time);
+                    sm.notes.push(note);
+                }
+            }
+            sm.hitch_worst = sm.hitch_worst.max(ms);
+        }
+    }
     if sm.stage == Stage::Watch && s.game.map == sm.mode.map() {
         sm.watch_frames += 1;
         sm.frame_ms_sum += time.delta_secs() * 1000.;
@@ -297,6 +370,11 @@ pub(super) fn check(
                 finish = Some(roamers.state.roamers.is_empty() && error.is_none());
             }
         }
+        Mode::Hitch => {
+            if sm.leg >= HITCH_LEGS.len() || sm.frame > 60_000 || error.is_some() {
+                finish = Some(sm.leg >= HITCH_LEGS.len() && error.is_none() && sm.bad_ground.is_empty());
+            }
+        }
         Mode::Steps => {
             if sm.steps >= 500 || sm.frame > 60_000 || error.is_some() {
                 finish = Some(sm.steps >= 500 && sm.step_battles == 0 && error.is_none() && sm.bad_ground.is_empty());
@@ -363,6 +441,15 @@ pub(super) fn check(
         "roaming_update_us_mean": sm.cost_us_sum / sm.watch_frames.max(1) as f32,
         "wander_frames": sm.wander_frames,
         "wander_frames_not_moved": sm.wander_still,
+        "hitch": (sm.mode == Mode::Hitch).then(|| serde_json::json!({
+            "walking_frames": sm.hitch_frames,
+            "walking_frames_over_25ms": sm.hitch_over,
+            "walking_worst_ms": sm.hitch_worst,
+            "all_frames_over_25ms": sm.all_over,
+            "warming": warmer.enabled,
+            "warming_draws": warmer.drawn,
+            "warming_draws_while_walking": warmer.drawn_outdoors,
+        })),
         "error": error,
         "notes": sm.notes,
     });
