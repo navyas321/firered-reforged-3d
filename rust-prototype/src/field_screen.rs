@@ -632,9 +632,10 @@ pub(super) fn update(
                 }
             }
         }
+        // Wild encounters are their own setting (on by default), not part of the partial original
+        // field scripts or the rival-battle shortcut (BL-2864).
         if walked
-            && prefs.field_scripts
-            && prefs.battle_slice
+            && prefs.wild_encounters
             && !field.active()
             && !started
             && simulation.game.dialogue.is_none()

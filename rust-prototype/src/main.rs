@@ -13,6 +13,7 @@ mod slice_start;
 mod story_bot;
 mod smoke;
 mod motion_probe;
+mod grass_smoke;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -43,6 +44,8 @@ struct Simulation {
 #[derive(Resource)]
 struct Preferences {
     field_scripts: bool,
+    /// Wild Pokémon appear in tall grass (on unless config.ini says wild_encounters=0).
+    wild_encounters: bool,
     actor_scenes: bool,
     red_model: bool,
     character_animation: bool,
@@ -81,6 +84,7 @@ impl Preferences {
         let ini = std::fs::read_to_string(&path).unwrap_or_default();
         Self {
             field_scripts: ini.contains("field_scripts=1"),
+            wild_encounters: !ini.contains("wild_encounters=0"),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
@@ -134,7 +138,7 @@ impl Preferences {
         let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
         let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
-        let text = format!("{text}fullscreen={}\n", u8::from(self.saved_fullscreen));
+        let text = format!("{text}fullscreen={}\nwild_encounters={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters));
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -237,6 +241,8 @@ fn main() {
     let pad_smoke = args.iter().any(|a| a == "--pad-smoke");
     // Per-frame movement recording, see motion_probe.
     let probe = args.iter().position(|a| a == "--motion-probe").and_then(|i| args.get(i + 1)).cloned();
+    // Walks Route 1 tall grass until a wild battle starts, see grass_smoke.
+    let grass_smoke = args.iter().any(|a| a == "--grass-smoke");
     let smoke = args
         .iter()
         .any(|a| a == "--smoke" || a == "--diagonal-smoke" || a == "--free-smoke");
@@ -298,6 +304,7 @@ fn main() {
     let qa = capture.is_some()
         || pad_smoke
         || probe.is_some()
+        || grass_smoke
         || bot.enabled
         || smoke
         || field_smoke
@@ -332,7 +339,20 @@ fn main() {
     );
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke;
+    // A random wild battle would derail any other scripted test run.
+    if qa && !grass_smoke {
+        prefs.wild_encounters = false;
+    }
+    if grass_smoke {
+        // Grid movement with the fixed camera, as the original: up is north.
+        prefs.path = base.join("grass-smoke-config.ini");
+        prefs.wild_encounters = true;
+        prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
+    }
     if probe.is_some() {
         // The movement a player has by default (free, third-person camera), or the grid with --grid.
         prefs.path = base.join("motion-probe-config.ini");
@@ -504,7 +524,8 @@ fn main() {
                                 && !field_smoke
                                 && !scene_smoke
                                 && !pad_smoke
-                                && probe.is_none()),
+                                && probe.is_none()
+                                && !grass_smoke),
                         ..default()
                     }),
                     ..default()
@@ -553,6 +574,9 @@ fn main() {
         .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
         .add_systems(PostUpdate, motion_probe::record)
+        .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, base.join("grass-smoke-result.json")))
+        .add_systems(PreUpdate, grass_smoke::drive.after(gamepad::translate))
+        .add_systems(Update, grass_smoke::check)
         .add_systems(Update, display::apply)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
@@ -720,6 +744,10 @@ fn input(
         }
         if keys.just_pressed(KeyCode::Digit9) {
             p.native_state = !p.native_state;
+            p.save();
+        }
+        if keys.just_pressed(KeyCode::KeyN) {
+            p.wild_encounters = !p.wild_encounters;
             p.save();
         }
         if keys.just_pressed(KeyCode::Digit0) {
@@ -910,6 +938,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::Digit8 => p.battle_slice,
         KeyCode::Digit9 => p.native_state,
         KeyCode::Digit0 => p.field_scripts,
+        KeyCode::KeyN => p.wild_encounters,
         KeyCode::KeyV => p.red_model,
         KeyCode::KeyM => p.actor_scenes,
         KeyCode::KeyA => p.character_animation,
