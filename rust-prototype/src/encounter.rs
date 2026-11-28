@@ -97,6 +97,35 @@ impl RateModifiers {
     }
 }
 
+/// One line of an area's "what's here" list (BL-2910): a kind, its level range and its chance per
+/// encounter in percent, from the land slot odds 20/20/10/10/10/10/5/5/4/4/1/1.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Here {
+    pub species: String,
+    pub min_level: u8,
+    pub max_level: u8,
+    pub percent: u8,
+}
+
+/// The kinds in a land table, most common first (ties keep table order).
+pub fn whats_here(land: &WildGroup) -> Vec<Here> {
+    const ODDS: [u8; 12] = [20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1];
+    let mut out: Vec<Here> = Vec::new();
+    for (slot, odds) in land.slots.iter().zip(ODDS) {
+        let (lo, hi) = (slot.min_level.min(slot.max_level), slot.min_level.max(slot.max_level));
+        match out.iter_mut().find(|h| h.species == slot.species) {
+            Some(h) => {
+                h.percent += odds;
+                h.min_level = h.min_level.min(lo);
+                h.max_level = h.max_level.max(hi);
+            }
+            None => out.push(Here { species: slot.species.clone(), min_level: lo, max_level: hi, percent: odds }),
+        }
+    }
+    out.sort_by(|a, b| b.percent.cmp(&a.percent));
+    out
+}
+
 /// ChooseWildMonLevel consumes Random() even when the bounds are equal.
 pub fn choose_level<F: FnMut() -> u32>(slot: &WildSlot, rng: &mut F) -> u8 {
     let lo = slot.min_level.min(slot.max_level);
@@ -562,6 +591,21 @@ mod tests {
             .threshold(80, false),
             1600
         );
+    }
+
+    #[test]
+    fn whats_here_sums_the_slots_per_kind() {
+        let data = Data::source();
+        let route1 = whats_here(data.encounters["route1"].land.as_ref().unwrap());
+        assert_eq!(route1.iter().map(|h| h.percent as u32).sum::<u32>(), 100);
+        assert!(route1.iter().all(|h| h.min_level <= h.max_level));
+        let names: Vec<&str> = route1.iter().map(|h| h.species.as_str()).collect();
+        assert!(names.contains(&"Pidgey") && names.contains(&"Rattata"), "{names:?}");
+        for map in ["route22", "viridian_forest", "mt_moon_1f"] {
+            let here = whats_here(data.encounters[map].land.as_ref().unwrap());
+            assert_eq!(here.iter().map(|h| h.percent as u32).sum::<u32>(), 100, "{map}");
+            assert!(here.windows(2).all(|w| w[0].percent >= w[1].percent), "{map} sorted");
+        }
     }
 
     #[test]

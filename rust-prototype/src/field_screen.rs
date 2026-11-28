@@ -127,6 +127,10 @@ impl Field {
             trainer_party_slot: 0,
         }
     }
+    /// A host step (battle result, movement, ...) is still pending.
+    pub(super) fn waiting_on_host(&self) -> bool {
+        self.waiting.is_some()
+    }
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
@@ -364,6 +368,72 @@ fn start_trainer_battle(
     field.trainer_party_slot = party_slot;
     Ok(())
 }
+/// Starts a wild battle with `species_name` at `level` against the party Pokémon in `party_slot`
+/// (step encounters and roaming Pokémon, BL-2866). Same rules as the original encounter path.
+pub(super) fn begin_wild_battle(
+    species_name: &str,
+    level: u8,
+    party_slot: usize,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
+    if !battle
+        .data
+        .species
+        .iter()
+        .any(|s| s.name.eq_ignore_ascii_case(&species_name))
+    {
+        return Err(format!("Battle species {species_name} is not ported"));
+    }
+    let player = firered_native_prototype::battle::Mon::from_pokemon(
+        &battle.data,
+        &session.data,
+        &session.state.party[party_slot],
+    )?;
+    let Session { data, state, .. } = &mut *session;
+    let wild = firered_native_prototype::encounter::create_land_mon(
+        data,
+        state,
+        species_name,
+        level,
+    )?;
+    let opponent =
+        firered_native_prototype::battle::Mon::from_pokemon(&battle.data, data, &wild)?;
+    let catch_rate = data
+        .species
+        .get(&wild.species)
+        .and_then(|species| species.fields.get("catchRate"))
+        .ok_or("Missing source catch rate")?
+        .parse::<u16>()
+        .map_err(|_| "Invalid source catch rate")?;
+    let catch_context = firered_native_prototype::battle::CatchContext {
+        target_is_water_or_bug: data.species_has_type(wild.species, 11)?
+            || data.species_has_type(wild.species, 6)?,
+        // FireRed has no underwater map type, so Dive Ball remains x1.
+        underwater: false,
+        target_previously_caught: state.pokedex.caught(wild.species),
+    };
+    state.pokedex.set_seen(wild.species, wild.personality)?;
+    battle.battle = firered_native_prototype::battle::Battle::wild(
+        &battle.data,
+        player,
+        opponent,
+        catch_rate,
+        state.rng.state,
+    );
+    battle.battle.set_catch_context(catch_context);
+    battle.active = true;
+    battle.integrated = true;
+    // Persistence must wait for the world-party battle result.
+    simulation.game.script_locked = true;
+    field.wild_mon = Some(wild);
+    field.wild_party_slot = party_slot;
+    field.waiting = Some(Host::WildBattle);
+    Ok(())
+}
+
 fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
     if session.state.events.flag_get(0x230) {
         game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
@@ -390,6 +460,7 @@ pub(super) fn update(
     time: Res<Time>,
     replay: Res<Replay>,
     mut battle: ResMut<super::battle_screen::Screen>,
+    roamers: Res<super::roaming::Roamers>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     if prefs.menu {
@@ -661,6 +732,11 @@ pub(super) fn update(
                 let Some(party_slot) = session.state.party.iter().position(|p| p.hp > 0) else {
                     return Ok(());
                 };
+                // Where wild Pokémon roam the grass, a battle starts only by touching one (BL-2866):
+                // Repel counting and poison above still run on every step, the hidden roll does not.
+                if roamers.applies {
+                    return Ok(());
+                }
                 let modifiers = firered_native_prototype::encounter::RateModifiers::from_party(
                     &session.data,
                     &session.state,
@@ -688,58 +764,7 @@ pub(super) fn update(
                 if tower || session.state.events.flag_get(0x800) {
                     return Err("Tower ghost/Safari battle initialization is not ported".into());
                 }
-                if !battle
-                    .data
-                    .species
-                    .iter()
-                    .any(|s| s.name.eq_ignore_ascii_case(&species_name))
-                {
-                    return Err(format!("Battle species {species_name} is not ported"));
-                }
-                let player = firered_native_prototype::battle::Mon::from_pokemon(
-                    &battle.data,
-                    &session.data,
-                    &session.state.party[party_slot],
-                )?;
-                let Session { data, state, .. } = &mut *session;
-                let wild = firered_native_prototype::encounter::create_land_mon(
-                    data,
-                    state,
-                    &species_name,
-                    level,
-                )?;
-                let opponent =
-                    firered_native_prototype::battle::Mon::from_pokemon(&battle.data, data, &wild)?;
-                let catch_rate = data
-                    .species
-                    .get(&wild.species)
-                    .and_then(|species| species.fields.get("catchRate"))
-                    .ok_or("Missing source catch rate")?
-                    .parse::<u16>()
-                    .map_err(|_| "Invalid source catch rate")?;
-                let catch_context = firered_native_prototype::battle::CatchContext {
-                    target_is_water_or_bug: data.species_has_type(wild.species, 11)?
-                        || data.species_has_type(wild.species, 6)?,
-                    // FireRed has no underwater map type, so Dive Ball remains x1.
-                    underwater: false,
-                    target_previously_caught: state.pokedex.caught(wild.species),
-                };
-                state.pokedex.set_seen(wild.species, wild.personality)?;
-                battle.battle = firered_native_prototype::battle::Battle::wild(
-                    &battle.data,
-                    player,
-                    opponent,
-                    catch_rate,
-                    state.rng.state,
-                );
-                battle.battle.set_catch_context(catch_context);
-                battle.active = true;
-                battle.integrated = true;
-                // Persistence must wait for the world-party battle result.
-                simulation.game.script_locked = true;
-                field.wild_mon = Some(wild);
-                field.wild_party_slot = party_slot;
-                field.waiting = Some(Host::WildBattle);
+                begin_wild_battle(&species_name, level, party_slot, &mut field, &mut simulation, &mut session, &mut battle)?;
                 Ok(())
             })();
             if let Err(e) = step_result {
@@ -1352,6 +1377,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         game,
         displayed: Vec3::ZERO,
         blend: true,
+        ticks: 0,
         accumulator: 0.,
         controls: Input::default(),
         moving: false,
@@ -1362,6 +1388,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(Field::new(0))
     .insert_resource(Replay::new(false, Default::default(), false))
     .insert_resource(super::battle_screen::Screen::new(false))
+    .insert_resource(super::roaming::Roamers::new(1))
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);

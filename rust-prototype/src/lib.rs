@@ -7,6 +7,7 @@ pub mod core;
 pub mod encounter;
 pub mod field;
 pub mod free;
+pub mod roam;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Cell(pub i32, pub i32);
@@ -216,6 +217,33 @@ impl Map {
     }
     pub fn walkable(&self, p: Cell) -> bool {
         self.terrain_walkable(p) && !self.npcs.iter().any(|n| n.at == p)
+    }
+}
+#[cfg(test)]
+impl Map {
+    /// A width x height test map: every tile walkable, tall grass where `grass` says so.
+    pub(crate) fn test_grid(width: usize, height: usize, grass: impl Fn(Cell) -> bool) -> Self {
+        let encounter_types = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| u8::from(grass(Cell(x as i32, y as i32))))
+            .collect();
+        Map {
+            id: "test".into(),
+            name: "Test".into(),
+            spawn: Cell(0, 0),
+            tiles: vec![".".repeat(width); height],
+            cells: vec![0; width * height],
+            behaviors: vec![0; width * height],
+            encounter_types,
+            indoor: false,
+            allow_running: true,
+            props: vec![],
+            npcs: vec![],
+            signs: vec![],
+            warps: vec![],
+            connections: vec![],
+            source: String::new(),
+        }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

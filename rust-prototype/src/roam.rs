@@ -1,0 +1,956 @@
+//! Wild Pokémon that roam the grass and cave floors (BL-2866). Rules only, no Bevy: which Pokémon
+//! appear, where, how many, how they move, and when one touches the player. The game turns the
+//! events into models (or markers) and battles. Design: firered-build/design/BL-2866-roaming-wild-
+//! pokemon.md (version 2). Nothing here is saved, and the game's saved RNG is never touched: a battle
+//! started by a `Contact` uses it exactly as a step encounter does.
+use crate::encounter::{WildGroup, choose_level};
+use crate::{Cell, Map};
+use std::collections::{HashMap, HashSet};
+
+/// FireRed's land slot odds (wild_encounter.c ChooseWildMonIndex_Land): 20/20/10/10/10/10/5/5/4/4/1/1.
+const SLOT_ENDS: [u32; 12] = [20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100];
+
+/// Tiles around the player in which roaming Pokémon live (Chebyshev distance).
+pub const ACTIVE_RADIUS: i32 = 12;
+/// At most this many in the active area.
+pub const CAP: usize = 4;
+/// Spawn distance from the player, in tiles.
+pub const SPAWN_MIN: i32 = 4;
+pub const SPAWN_MAX: i32 = 10;
+/// Minimum distance between two roaming Pokémon at spawn.
+pub const SPACING: i32 = 4;
+/// Beyond this distance a roaming Pokémon leaves.
+pub const FAR: i32 = 16;
+/// Seconds: growing out of the grass, shrinking back, turning to notice the player.
+pub const EMERGE: f32 = 0.35;
+pub const LEAVE: f32 = 0.35;
+pub const NOTICE: f32 = 0.4;
+/// Tiles: noticing the player, touching the player (drawn positions).
+pub const NOTICE_RANGE: f32 = 3.0;
+pub const TOUCH: f32 = 0.5;
+/// After a battle: no touch for GRACE s, and no spawn within NO_SPAWN_TILES of that spot for NO_SPAWN_SECS s.
+pub const GRACE: f32 = 2.0;
+pub const NO_SPAWN_TILES: i32 = 4;
+pub const NO_SPAWN_SECS: f32 = 3.0;
+/// Seconds a roaming Pokémon stays: between these two.
+pub const LIFETIME: (f32, f32) = (40.0, 70.0);
+/// Seconds of idling between steps.
+pub const PAUSE: (f32, f32) = (0.5, 2.5);
+
+/// A small private generator (xorshift32) for spawning and wandering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rng(u32);
+impl Rng {
+    pub fn new(seed: u32) -> Self {
+        Self(seed.max(1))
+    }
+    pub fn next(&mut self) -> u32 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.0 = x;
+        x
+    }
+    /// A float in [lo, hi).
+    pub fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (self.next() % 10_000) as f32 / 10_000. * (hi - lo)
+    }
+}
+
+/// The slot a 0..100 roll lands in.
+pub fn slot_index(roll: u32) -> usize {
+    SLOT_ENDS.iter().position(|&end| roll % 100 < end).unwrap_or(11)
+}
+
+/// Kind and level from a land table with the original slot odds and level rule. The table is never
+/// filtered, so rarities stay FireRed's.
+pub fn draw(land: &WildGroup, rng: &mut Rng) -> Option<(String, u8)> {
+    if land.slots.len() != 12 {
+        return None;
+    }
+    let slot = &land.slots[slot_index(rng.next())];
+    let mut r = || rng.next();
+    let level = choose_level(slot, &mut r);
+    Some((slot.species.clone(), level))
+}
+
+/// Ground roaming Pokémon use: walkable tiles marked for land encounters (tall grass outdoors, the
+/// marked floor in caves).
+pub fn eligible(map: &Map, c: Cell) -> bool {
+    map.walkable(c) && map.encounter_type(c) == 1
+}
+
+/// A map can have roaming Pokémon: a 12-slot land table whose every kind can start a battle, and not
+/// a Pokémon Tower floor or the Safari Zone (their battles are not ported).
+/// `battle_ready(kind, min_level, max_level)` says a wild battle with that kind can start at every
+/// level in the range (the game passes [`battle_ready`]).
+pub fn roamable(map_id: &str, table: Option<&WildGroup>, battle_ready: impl Fn(&str, u8, u8) -> bool) -> bool {
+    !map_id.starts_with("pokemon_tower")
+        && !map_id.starts_with("safari_zone")
+        && table.is_some_and(|t| t.slots.len() == 12 && t.slots.iter().all(|s| battle_ready(&s.species, s.min_level, s.max_level)))
+}
+
+/// A wild battle with `kind` can start at every level from `min_level` to `max_level`: the battle
+/// data has the kind and every move it knows at those levels (its last four level-up moves, as
+/// `Pokemon::create` gives it).
+pub fn battle_ready(core: &crate::core::Data, battle: &crate::battle::Data, kind: &str, min_level: u8, max_level: u8) -> bool {
+    if !battle.species.iter().any(|s| s.name.eq_ignore_ascii_case(kind)) {
+        return false;
+    }
+    let Some(info) = core.id(&format!("SPECIES_{}", kind.to_ascii_uppercase())).ok().and_then(|id| core.species.get(&id)) else {
+        return false;
+    };
+    let ported = |m: u16| core.ids.iter().any(|(name, &v)| v == m && name.starts_with("MOVE_") && battle.moves.contains_key(name));
+    (min_level..=max_level).all(|level| {
+        let mut known: Vec<u16> = Vec::new();
+        for &[learn_level, m] in &info.learnset {
+            if learn_level > u16::from(level) {
+                break;
+            }
+            if !known.contains(&m) {
+                if known.len() == 4 {
+                    known.remove(0);
+                }
+                known.push(m);
+            }
+        }
+        known.into_iter().all(ported)
+    })
+}
+
+/// Seconds between new roaming Pokémon: 3 s at FireRed rate 21, slower for rarer areas, clamped to
+/// 2-12 s, then scaled by the step path's modifiers (`factor` < 1 means more encounters).
+pub fn refill_interval(rate: u8, factor: f32) -> f32 {
+    (3.0 * 21.0 / f32::from(rate.max(1))).clamp(2.0, 12.0) * factor
+}
+
+/// How many one patch of eligible ground holds: 1 per 12 tiles; 6-11 tiles hold 1; under 6 hold none.
+pub fn patch_budget(size: usize) -> usize {
+    match size {
+        0..=5 => 0,
+        6..=11 => 1,
+        _ => size / 12,
+    }
+}
+
+fn chebyshev(a: Cell, b: Cell) -> i32 {
+    (a.0 - b.0).abs().max((a.1 - b.1).abs())
+}
+
+/// Eligible ground split into patches (4-connected), cached per map.
+#[derive(Clone, Debug, Default)]
+pub struct Grounds {
+    pub patch_of: HashMap<Cell, usize>,
+    pub sizes: Vec<usize>,
+}
+
+pub fn grounds(map: &Map) -> Grounds {
+    let mut g = Grounds::default();
+    for y in 0..map.height() as i32 {
+        for x in 0..map.width() as i32 {
+            let start = Cell(x, y);
+            if g.patch_of.contains_key(&start) || !eligible(map, start) {
+                continue;
+            }
+            let id = g.sizes.len();
+            let mut stack = vec![start];
+            let mut size = 0;
+            g.patch_of.insert(start, id);
+            while let Some(c) = stack.pop() {
+                size += 1;
+                for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+                    let n = c.offset(d);
+                    if !g.patch_of.contains_key(&n) && eligible(map, n) {
+                        g.patch_of.insert(n, id);
+                        stack.push(n);
+                    }
+                }
+            }
+            g.sizes.push(size);
+        }
+    }
+    g
+}
+
+/// How a kind gets around, from the model importer (design 3.4, BL-2913 hook).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Movement {
+    /// Has a walking clip: walks tile to tile at this many tiles per second.
+    Walk(f32),
+    /// No walking clip: moves tile to tile on its idle animation with a small hop.
+    Hop(f32),
+    /// Does not move: sits and turns.
+    Static,
+}
+
+impl Movement {
+    fn speed(self) -> Option<f32> {
+        match self {
+            Self::Walk(v) | Self::Hop(v) => Some(v),
+            Self::Static => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Phase {
+    /// Growing out of the grass; cannot be touched yet.
+    Emerging,
+    /// Standing (idle) before the next step.
+    Pause,
+    /// Walking to the next tile.
+    Wander,
+    /// Turned to face the player who came close.
+    Notice,
+    /// Shrinking into the grass; removed at the end.
+    Leaving,
+}
+
+#[derive(Clone, Debug)]
+pub struct Roamer {
+    pub id: u32,
+    pub species: String,
+    pub level: u8,
+    /// The tile it is walking from and the tile it stands on or walks to; `progress` 0..1 between them.
+    pub from: Cell,
+    pub cell: Cell,
+    pub progress: f32,
+    pub facing: Cell,
+    pub phase: Phase,
+    timer: f32,
+    age: f32,
+    lifetime: f32,
+    /// How it gets around.
+    pub movement: Movement,
+    noticed: bool,
+}
+
+impl Roamer {
+    /// Where it is drawn, in tiles.
+    pub fn pos(&self) -> [f32; 2] {
+        let t = self.progress.clamp(0., 1.);
+        [
+            self.from.0 as f32 + (self.cell.0 - self.from.0) as f32 * t,
+            self.from.1 as f32 + (self.cell.1 - self.from.1) as f32 * t,
+        ]
+    }
+    /// 0..1 growth while emerging or leaving, 1 otherwise.
+    pub fn scale(&self) -> f32 {
+        match self.phase {
+            Phase::Emerging => (self.timer / EMERGE).clamp(0., 1.),
+            Phase::Leaving => (1. - self.timer / LEAVE).clamp(0., 1.),
+            _ => 1.,
+        }
+    }
+    pub fn moving(&self) -> bool {
+        self.phase == Phase::Wander
+    }
+    fn touchable(&self) -> bool {
+        !matches!(self.phase, Phase::Emerging | Phase::Leaving)
+    }
+}
+
+/// What the game knows this tick.
+pub struct RoamCtx<'a> {
+    pub map_id: &'a str,
+    pub map: &'a Map,
+    pub table: Option<&'a WildGroup>,
+    /// `roamable(...)` for this map (the game checks the battle data).
+    pub roamable: bool,
+    /// The setting is on (roaming, and wild Pokémon at all).
+    pub enabled: bool,
+    /// Dialogue, menus, scripts or a battle: nothing moves or touches.
+    pub frozen: bool,
+    /// The player's drawn position and tile.
+    pub player_pos: [f32; 2],
+    pub player_cell: Cell,
+    /// A party Pokémon that can fight exists.
+    pub can_battle: bool,
+    /// The lead Pokémon's level while Repel is active.
+    pub repel_lead_level: Option<u8>,
+    /// The step path's rate modifiers as a factor on the refill interval (1.0 = none).
+    pub rate_factor: f32,
+    /// How a kind gets around (walk / hop at a speed, or static).
+    pub movement_of: &'a dyn Fn(&str) -> Movement,
+    /// Tiles taken by moving NPCs (the static ones are already not walkable).
+    pub blocked: &'a dyn Fn(Cell) -> bool,
+    /// Whether roaming Pokémon `id` can be shown yet (its model has loaded); it stays in the
+    /// Emerging phase until then, so nothing pops in (design 3.6).
+    pub ready: &'a dyn Fn(u32) -> bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoamEvent {
+    Spawned(u32),
+    Left(u32),
+    /// The player and this Pokémon touched: start its battle, then call `battle_finished`.
+    Contact(u32),
+}
+
+#[derive(Clone, Debug)]
+pub struct RoamState {
+    pub roamers: Vec<Roamer>,
+    next_id: u32,
+    refill: f32,
+    grace: f32,
+    no_spawn: Option<(Cell, f32)>,
+    contact: Option<u32>,
+    rng: Rng,
+    map: String,
+    grounds: Grounds,
+    filled: HashSet<usize>,
+}
+
+impl RoamState {
+    pub fn new(seed: u32) -> Self {
+        Self {
+            roamers: Vec::new(),
+            next_id: 1,
+            refill: 0.,
+            grace: 0.,
+            no_spawn: None,
+            contact: None,
+            rng: Rng::new(seed),
+            map: String::new(),
+            grounds: Grounds::default(),
+            filled: HashSet::new(),
+        }
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Roamer> {
+        self.roamers.iter().find(|r| r.id == id)
+    }
+
+    /// The battle with roaming Pokémon `id` is over (any result): it is gone, nothing touches for
+    /// GRACE s and nothing spawns near that spot for a while.
+    pub fn battle_finished(&mut self, id: u32) {
+        if let Some(i) = self.roamers.iter().position(|r| r.id == id) {
+            let r = self.roamers.remove(i);
+            self.no_spawn = Some((r.cell, NO_SPAWN_SECS));
+        }
+        self.grace = GRACE;
+        self.contact = None;
+    }
+
+    /// Advance by `dt` seconds of game time (the game calls this on its ticks).
+    pub fn tick(&mut self, dt: f32, ctx: &RoamCtx) -> Vec<RoamEvent> {
+        let mut events = Vec::new();
+        if self.map != ctx.map_id {
+            events.extend(self.roamers.drain(..).map(|r| RoamEvent::Left(r.id)));
+            self.map = ctx.map_id.to_string();
+            self.grounds = grounds(ctx.map);
+            self.filled.clear();
+            self.refill = 0.;
+            self.no_spawn = None;
+            self.contact = None;
+        }
+        if !ctx.enabled || !ctx.roamable {
+            events.extend(self.roamers.drain(..).map(|r| RoamEvent::Left(r.id)));
+            return events;
+        }
+        if ctx.frozen {
+            return events;
+        }
+        self.grace = (self.grace - dt).max(0.);
+        if let Some((_, t)) = &mut self.no_spawn {
+            *t -= dt;
+            if *t <= 0. {
+                self.no_spawn = None;
+            }
+        }
+        self.move_roamers(dt, ctx, &mut events);
+        if self.contact.is_none() && self.grace <= 0. {
+            let touched = self.roamers.iter().find(|r| {
+                r.touchable() && (r.pos()[0] - ctx.player_pos[0]).hypot(r.pos()[1] - ctx.player_pos[1]) < TOUCH
+            });
+            if let Some(r) = touched {
+                self.contact = Some(r.id);
+                events.push(RoamEvent::Contact(r.id));
+            }
+        }
+        if ctx.can_battle && ctx.table.is_some() {
+            self.first_fill(ctx, &mut events);
+            self.refill -= dt;
+            if self.refill <= 0. {
+                let rate = ctx.table.map_or(21, |t| t.rate);
+                self.refill = refill_interval(rate, ctx.rate_factor);
+                self.spawn(ctx, None, &mut events);
+            }
+        }
+        events
+    }
+
+    fn occupied(&self, c: Cell, except: u32) -> bool {
+        self.roamers.iter().any(|r| r.id != except && (r.cell == c || r.from == c))
+    }
+
+    fn move_roamers(&mut self, dt: f32, ctx: &RoamCtx, events: &mut Vec<RoamEvent>) {
+        let mut gone = Vec::new();
+        for i in 0..self.roamers.len() {
+            let id = self.roamers[i].id;
+            let mut r = self.roamers[i].clone();
+            r.age += dt;
+            let repelled = ctx.repel_lead_level.is_some_and(|lead| r.level < lead);
+            let far = chebyshev(r.cell, ctx.player_cell) > FAR;
+            if r.phase != Phase::Leaving && (r.age >= r.lifetime || far || repelled) && self.contact != Some(id) {
+                r.phase = Phase::Leaving;
+                r.timer = 0.;
+            }
+            let player_dist = (r.pos()[0] - ctx.player_pos[0]).hypot(r.pos()[1] - ctx.player_pos[1]);
+            if player_dist > NOTICE_RANGE + 1. {
+                r.noticed = false;
+            }
+            match r.phase {
+                Phase::Emerging => {
+                    if (ctx.ready)(id) {
+                        r.timer += dt;
+                    }
+                    if r.timer >= EMERGE {
+                        r.phase = Phase::Pause;
+                        r.timer = self.rng.range(PAUSE.0, PAUSE.1);
+                    }
+                }
+                Phase::Leaving => {
+                    r.timer += dt;
+                    if r.timer >= LEAVE {
+                        gone.push(id);
+                    }
+                }
+                Phase::Notice => {
+                    r.timer -= dt;
+                    if r.timer <= 0. {
+                        r.phase = Phase::Pause;
+                        r.timer = self.rng.range(PAUSE.0, PAUSE.1);
+                    }
+                }
+                Phase::Wander => {
+                    r.progress += dt * r.movement.speed().unwrap_or(0.);
+                    if r.progress >= 1. {
+                        r.progress = 1.;
+                        r.from = r.cell;
+                        r.phase = Phase::Pause;
+                        r.timer = self.rng.range(PAUSE.0, PAUSE.1);
+                    }
+                }
+                Phase::Pause => {
+                    if !r.noticed && player_dist <= NOTICE_RANGE {
+                        r.noticed = true;
+                        r.phase = Phase::Notice;
+                        r.timer = NOTICE;
+                        r.facing = toward(r.cell, ctx.player_cell);
+                    } else {
+                        r.timer -= dt;
+                        if r.timer <= 0. {
+                            r.timer = self.rng.range(PAUSE.0, PAUSE.1);
+                            let dirs = [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)];
+                            let d = dirs[self.rng.next() as usize % 4];
+                            if r.movement.speed().is_some() {
+                                let next = r.cell.offset(d);
+                                let free = eligible(ctx.map, next)
+                                    && !(ctx.blocked)(next)
+                                    && !self.occupied(next, id)
+                                    && !ctx.map.warps.iter().any(|w| w.at == next)
+                                    && ctx.map.elevation(next) == ctx.map.elevation(r.cell);
+                                if free {
+                                    r.from = r.cell;
+                                    r.cell = next;
+                                    r.progress = 0.;
+                                    r.phase = Phase::Wander;
+                                }
+                            }
+                            r.facing = d;
+                        }
+                    }
+                }
+            }
+            self.roamers[i] = r;
+        }
+        for id in gone {
+            self.roamers.retain(|r| r.id != id);
+            events.push(RoamEvent::Left(id));
+        }
+    }
+
+    fn in_active_area(&self, ctx: &RoamCtx) -> usize {
+        self.roamers.iter().filter(|r| chebyshev(r.cell, ctx.player_cell) <= ACTIVE_RADIUS).count()
+    }
+
+    fn in_patch(&self, patch: usize) -> usize {
+        self.roamers.iter().filter(|r| self.grounds.patch_of.get(&r.cell) == Some(&patch)).count()
+    }
+
+    /// On entering a map or when a patch first comes into the active area: fill it to half its budget.
+    fn first_fill(&mut self, ctx: &RoamCtx, events: &mut Vec<RoamEvent>) {
+        let mut near: Vec<usize> = Vec::new();
+        for (&c, &p) in &self.grounds.patch_of {
+            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS && !self.filled.contains(&p) && !near.contains(&p) {
+                near.push(p);
+            }
+        }
+        near.sort_unstable();
+        for p in near {
+            self.filled.insert(p);
+            let half = patch_budget(self.grounds.sizes[p]).div_ceil(2);
+            for _ in 0..half {
+                self.spawn(ctx, Some(p), events);
+            }
+        }
+    }
+
+    /// One spawn attempt (optionally inside one patch). Respects every budget and distance rule.
+    fn spawn(&mut self, ctx: &RoamCtx, only_patch: Option<usize>, events: &mut Vec<RoamEvent>) {
+        if self.in_active_area(ctx) >= CAP {
+            return;
+        }
+        let Some(table) = ctx.table else { return };
+        let (w, h) = (ctx.map.width() as i32, ctx.map.height() as i32);
+        let mut candidates = Vec::new();
+        for (&c, &p) in &self.grounds.patch_of {
+            if only_patch.is_some_and(|o| o != p) {
+                continue;
+            }
+            let d = chebyshev(c, ctx.player_cell);
+            let near_edge = c.0 < 2 || c.1 < 2 || c.0 >= w - 2 || c.1 >= h - 2;
+            let near_warp = ctx.map.warps.iter().any(|wp| chebyshev(wp.at, c) <= 2);
+            let spaced = self.roamers.iter().all(|r| chebyshev(r.cell, c) >= SPACING);
+            let held_off = self.no_spawn.is_some_and(|(at, _)| chebyshev(at, c) <= NO_SPAWN_TILES);
+            if (SPAWN_MIN..=SPAWN_MAX).contains(&d)
+                && !near_edge
+                && !near_warp
+                && spaced
+                && !held_off
+                && !(ctx.blocked)(c)
+                && c != ctx.player_cell
+                && self.in_patch(p) < patch_budget(self.grounds.sizes[p])
+            {
+                candidates.push(c);
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        candidates.sort_unstable_by_key(|c| (c.1, c.0)); // stable order: same seed, same result
+        let c = candidates[self.rng.next() as usize % candidates.len()];
+        let Some((species, level)) = draw(table, &mut self.rng) else { return };
+        if ctx.repel_lead_level.is_some_and(|lead| level < lead) {
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let lifetime = self.rng.range(LIFETIME.0, LIFETIME.1);
+        let movement = (ctx.movement_of)(&species);
+        self.roamers.push(Roamer {
+            id,
+            species,
+            level,
+            from: c,
+            cell: c,
+            progress: 1.,
+            facing: Cell(0, 1),
+            phase: Phase::Emerging,
+            timer: 0.,
+            age: 0.,
+            lifetime,
+            movement,
+            noticed: false,
+        });
+        events.push(RoamEvent::Spawned(id));
+    }
+
+    /// Test and smoke helper: put a roaming Pokémon on `cell`, ready to move (not emerging).
+    pub fn place(&mut self, species: &str, level: u8, cell: Cell, movement: Movement) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.roamers.push(Roamer {
+            id,
+            species: species.into(),
+            level,
+            from: cell,
+            cell,
+            progress: 1.,
+            facing: Cell(0, 1),
+            phase: Phase::Pause,
+            timer: 1.,
+            age: 0.,
+            lifetime: 999.,
+            movement,
+            noticed: false,
+        });
+        id
+    }
+}
+
+fn toward(from: Cell, to: Cell) -> Cell {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    if dx.abs() >= dy.abs() { Cell(dx.signum(), 0) } else { Cell(0, dy.signum()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::World;
+    use crate::encounter::Data;
+
+    const DT: f32 = 1. / 60.;
+
+    fn world() -> World {
+        World::load(std::path::Path::new("data/world.json")).expect("world.json")
+    }
+
+    struct Fixture {
+        world: World,
+        enc: Data,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self { world: world(), enc: Data::source() }
+        }
+        fn ctx<'a>(&'a self, map: &'a str, player: Cell, movement: &'a dyn Fn(&str) -> Movement, blocked: &'a dyn Fn(Cell) -> bool) -> RoamCtx<'a> {
+            let table = self.enc.encounters.get(map).and_then(|m| m.land.as_ref());
+            RoamCtx {
+                map_id: map,
+                map: self.world.map(map),
+                table,
+                roamable: roamable(map, table, |_, _, _| true),
+                enabled: true,
+                frozen: false,
+                player_pos: [player.0 as f32, player.1 as f32],
+                player_cell: player,
+                can_battle: true,
+                repel_lead_level: None,
+                rate_factor: 1.,
+                movement_of: movement,
+                blocked,
+                ready: &|_| true,
+            }
+        }
+    }
+
+    fn walk(_: &str) -> Movement {
+        Movement::Walk(1.5)
+    }
+    fn nobody(_: Cell) -> bool {
+        false
+    }
+
+    /// A walkable tile next to eligible ground in the middle of a map, for the player to stand on.
+    fn stand(map: &Map) -> Cell {
+        let g = grounds(map);
+        let mut cells: Vec<Cell> = g.patch_of.keys().copied().collect();
+        cells.sort_unstable_by_key(|c| (c.1, c.0));
+        cells[cells.len() / 2]
+    }
+
+    // Test 1: slot odds on real tables; levels inside each slot's range.
+    #[test]
+    fn draws_follow_the_slot_odds_on_real_tables() {
+        let enc = Data::source();
+        for map in ["route1", "route22", "viridian_forest"] {
+            let land = enc.encounters[map].land.as_ref().unwrap();
+            let mut rng = Rng::new(9);
+            let mut seen = [0u32; 12];
+            for _ in 0..10_000 {
+                let mut probe = rng;
+                let slot = slot_index(probe.next());
+                let (species, level) = draw(land, &mut rng).unwrap();
+                assert_eq!(species, land.slots[slot].species);
+                let s = &land.slots[slot];
+                assert!((s.min_level.min(s.max_level)..=s.min_level.max(s.max_level)).contains(&level), "{map}: {level}");
+                seen[slot] += 1;
+            }
+            for (i, want) in [20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1].iter().enumerate() {
+                let got = seen[i] as f32 / 100.;
+                assert!((got - *want as f32).abs() < 1.5, "{map} slot {i}: {got}% vs {want}%");
+            }
+        }
+    }
+
+    // Tests 2 and 3: every spawn is on eligible ground at a legal distance, away from warps and edges,
+    // with the cap, the per-patch limit and the spacing holding all the time.
+    #[test]
+    fn spawns_and_budgets_hold_on_route1_and_mt_moon() {
+        let f = Fixture::new();
+        for map_id in ["route1", "mt_moon_1f"] {
+            let map = f.world.map(map_id);
+            let player = stand(map);
+            let ctx = f.ctx(map_id, player, &walk, &nobody);
+            let g = grounds(map);
+            let mut st = RoamState::new(77);
+            let mut spawned = 0;
+            for _ in 0..60 * 120 {
+                for e in st.tick(DT, &ctx) {
+                    if let RoamEvent::Spawned(id) = e {
+                        spawned += 1;
+                        let r = st.get(id).unwrap();
+                        let d = chebyshev(r.cell, player);
+                        assert!(eligible(map, r.cell), "{map_id} {:?}", r.cell);
+                        assert!((SPAWN_MIN..=SPAWN_MAX).contains(&d), "{map_id} distance {d}");
+                        assert!(map.warps.iter().all(|w| chebyshev(w.at, r.cell) > 2), "{map_id} near a warp");
+                        let (w, h) = (map.width() as i32, map.height() as i32);
+                        assert!(r.cell.0 >= 2 && r.cell.1 >= 2 && r.cell.0 < w - 2 && r.cell.1 < h - 2, "{map_id} near an edge");
+                        for o in st.roamers.iter().filter(|o| o.id != id) {
+                            assert!(chebyshev(o.cell, r.cell) >= SPACING || chebyshev(o.from, r.cell) >= SPACING - 1, "{map_id} spacing");
+                        }
+                    }
+                    if let RoamEvent::Contact(id) = e {
+                        st.battle_finished(id);
+                    }
+                }
+                assert!(st.in_active_area(&ctx) <= CAP, "{map_id} cap");
+                for (p, &size) in g.sizes.iter().enumerate() {
+                    let n = st.roamers.iter().filter(|r| g.patch_of.get(&r.cell) == Some(&p)).count();
+                    assert!(n <= patch_budget(size), "{map_id} patch {p}: {n} > {}", patch_budget(size));
+                    // A roaming Pokémon never leaves its patch (patches are separate areas of ground).
+                    for r in st.roamers.iter().filter(|r| g.patch_of.get(&r.cell) == Some(&p)) {
+                        assert_eq!(g.patch_of.get(&r.from), Some(&p), "{map_id}: left its patch");
+                    }
+                }
+            }
+            assert!(spawned > 0, "{map_id}: nothing spawned");
+        }
+    }
+
+    // Test 4: long wandering never puts a roaming Pokémon on bad ground, an NPC, a warp or another one.
+    #[test]
+    fn wandering_stays_on_legal_ground_for_100k_ticks() {
+        let f = Fixture::new();
+        for map_id in ["route1", "mt_moon_1f"] {
+            let map = f.world.map(map_id);
+            let player = stand(map);
+            let ctx = f.ctx(map_id, player, &walk, &nobody);
+            let mut st = RoamState::new(5);
+            for _ in 0..100_000 {
+                for e in st.tick(DT, &ctx) {
+                    if let RoamEvent::Contact(id) = e {
+                        st.battle_finished(id);
+                    }
+                }
+                for r in &st.roamers {
+                    for c in [r.from, r.cell] {
+                        assert!(eligible(map, c), "{map_id}: {:?} not eligible", c);
+                        assert!(!map.warps.iter().any(|w| w.at == c), "{map_id}: on a warp");
+                    }
+                    assert!(st.roamers.iter().filter(|o| o.cell == r.cell).count() == 1, "{map_id}: two on {:?}", r.cell);
+                }
+            }
+        }
+    }
+
+    // Test 5: touching gives exactly one Contact (head-on, side, standing still, swapping tiles).
+    #[test]
+    fn one_touch_gives_exactly_one_contact() {
+        let map = Map::test_grid(20, 20, |_| true);
+        let enc = Data::source();
+        let table = enc.encounters["route1"].land.as_ref();
+        let ctx_at = |pos: [f32; 2], cell: Cell| RoamCtx {
+            map_id: "test",
+            map: &map,
+            table,
+            roamable: true,
+            enabled: true,
+            frozen: false,
+            player_pos: pos,
+            player_cell: cell,
+            can_battle: false, // no spawns: only the placed Pokémon
+            repel_lead_level: None,
+            rate_factor: 1.,
+            movement_of: &walk,
+            blocked: &nobody,
+            ready: &|_| true,
+        };
+        // Player walking head-on into a standing Pokémon.
+        for (name, start, step) in [("head-on", [5.0f32, 10.0], [0.05f32, 0.0]), ("side", [10.0f32, 5.0], [0.0f32, 0.05])] {
+            let mut st = RoamState::new(1);
+            st.tick(DT, &ctx_at([0., 0.], Cell(0, 0)));
+            let id = st.place("Pidgey", 3, Cell(10, 10), Movement::Static);
+            let mut contacts = 0;
+            let mut pos = start;
+            for _ in 0..400 {
+                pos = [pos[0] + step[0], pos[1] + step[1]];
+                let cell = Cell(pos[0].round() as i32, pos[1].round() as i32);
+                contacts += st.tick(DT, &ctx_at(pos, cell)).iter().filter(|e| **e == RoamEvent::Contact(id)).count();
+            }
+            assert_eq!(contacts, 1, "{name}");
+        }
+        // Player standing still; the Pokémon walks into them.
+        let mut st = RoamState::new(2);
+        st.tick(DT, &ctx_at([0., 0.], Cell(0, 0)));
+        st.place("Pidgey", 3, Cell(10, 9), Movement::Walk(1.5));
+        let mut contacts = 0;
+        for _ in 0..60 * 60 {
+            for e in st.tick(DT, &ctx_at([10., 10.], Cell(10, 10))) {
+                if matches!(e, RoamEvent::Contact(_)) {
+                    contacts += 1;
+                }
+            }
+            if contacts > 0 {
+                break;
+            }
+        }
+        assert_eq!(contacts, 1, "standing still");
+        // Swapping tiles: player moves 10->11 while the Pokémon moves 11->10 in the same ticks.
+        let mut st = RoamState::new(3);
+        st.tick(DT, &ctx_at([0., 0.], Cell(0, 0)));
+        let id = st.place("Pidgey", 3, Cell(11, 10), Movement::Walk(1.5));
+        if let Some(r) = st.roamers.iter_mut().find(|r| r.id == id) {
+            r.from = Cell(11, 10);
+            r.cell = Cell(10, 10);
+            r.progress = 0.;
+            r.phase = Phase::Wander;
+        }
+        let mut contacts = 0;
+        for i in 0..60 {
+            let x = 10. + (i as f32 * DT * 1.5).min(1.);
+            contacts += st.tick(DT, &ctx_at([x, 10.], Cell(x.round() as i32, 10))).iter().filter(|e| matches!(e, RoamEvent::Contact(_))).count();
+        }
+        assert_eq!(contacts, 1, "swapping tiles");
+    }
+
+    // Test 6: after a battle, no contact for 2 s and no spawn within 4 tiles for 3 s.
+    #[test]
+    fn after_a_battle_grace_and_no_spawn_near() {
+        let f = Fixture::new();
+        let map = f.world.map("route1");
+        let player = stand(map);
+        let ctx = f.ctx("route1", player, &walk, &nobody);
+        let mut st = RoamState::new(8);
+        st.tick(DT, &ctx);
+        let id = st.place("Pidgey", 3, player, Movement::Static);
+        let e = st.tick(DT, &ctx);
+        assert!(e.contains(&RoamEvent::Contact(id)));
+        st.battle_finished(id);
+        let next = st.place("Rattata", 3, player, Movement::Static);
+        let mut t = 0.;
+        while t < GRACE - 0.05 {
+            let e = st.tick(DT, &ctx);
+            assert!(!e.contains(&RoamEvent::Contact(next)), "touched during the grace time at {t}");
+            for ev in e {
+                if let RoamEvent::Spawned(s) = ev {
+                    if t < NO_SPAWN_SECS {
+                        assert!(chebyshev(st.get(s).unwrap().cell, player) > NO_SPAWN_TILES, "spawned near the battle spot");
+                    }
+                }
+            }
+            t += DT;
+        }
+        let mut touched = false;
+        for _ in 0..30 {
+            touched |= st.tick(DT, &ctx).contains(&RoamEvent::Contact(next));
+        }
+        assert!(touched, "touch works again after the grace time");
+    }
+
+    // Test 7: Repel. No spawn below the lead level; those already out leave within 1 s.
+    #[test]
+    fn repel_keeps_weaker_ones_away() {
+        let f = Fixture::new();
+        let map = f.world.map("route1");
+        let player = stand(map);
+        let mut ctx = f.ctx("route1", player, &walk, &nobody);
+        ctx.repel_lead_level = Some(4);
+        let mut st = RoamState::new(4);
+        let weak = st.place("Pidgey", 2, Cell(player.0 + 6, player.1), Movement::Static);
+        let mut gone_at = None;
+        for i in 0..60 * 30 {
+            for e in st.tick(DT, &ctx) {
+                match e {
+                    RoamEvent::Spawned(id) => assert!(st.get(id).unwrap().level >= 4, "spawned below the lead level"),
+                    RoamEvent::Left(id) if id == weak => gone_at = Some(i as f32 * DT),
+                    RoamEvent::Contact(id) => st.battle_finished(id),
+                    _ => {}
+                }
+            }
+        }
+        assert!(gone_at.is_some_and(|t| t <= 1.0), "the weak one left within 1 s ({gone_at:?})");
+    }
+
+    // Test 8: the refill interval follows the map's FireRed rate and the modifiers.
+    #[test]
+    fn refill_interval_follows_the_rate() {
+        let enc = Data::source();
+        let rate = |m: &str| enc.encounters[m].land.as_ref().unwrap().rate;
+        assert!((refill_interval(rate("route1"), 1.) - 3.0).abs() < 1e-4);
+        assert!((refill_interval(rate("viridian_forest"), 1.) - 4.5).abs() < 1e-4);
+        assert!((refill_interval(rate("mt_moon_1f"), 1.) - 9.0).abs() < 1e-4);
+        assert!((refill_interval(rate("route1"), 0.5) - 1.5).abs() < 1e-4, "a modifier that doubles encounters halves the wait");
+        assert_eq!(refill_interval(1, 1.), 12.0);
+        assert_eq!(refill_interval(200, 1.), 2.0);
+    }
+
+    // Test 9: frozen context. Nothing moves, nothing touches, nothing spawns.
+    #[test]
+    fn frozen_means_nothing_happens() {
+        let f = Fixture::new();
+        let map = f.world.map("route1");
+        let player = stand(map);
+        let mut ctx = f.ctx("route1", player, &walk, &nobody);
+        let mut st = RoamState::new(6);
+        st.tick(DT, &ctx);
+        let id = st.place("Pidgey", 3, player, Movement::Walk(1.5));
+        let before: Vec<_> = st.roamers.iter().map(|r| (r.id, r.cell, r.from)).collect();
+        ctx.frozen = true;
+        for _ in 0..600 {
+            assert!(st.tick(DT, &ctx).is_empty());
+        }
+        let after: Vec<_> = st.roamers.iter().map(|r| (r.id, r.cell, r.from)).collect();
+        assert_eq!(before, after);
+        ctx.frozen = false;
+        assert!(st.tick(DT, &ctx).contains(&RoamEvent::Contact(id)));
+    }
+
+    // Test 10: same seed, same event log.
+    #[test]
+    fn same_seed_same_events() {
+        let f = Fixture::new();
+        let map = f.world.map("route1");
+        let player = stand(map);
+        let ctx = f.ctx("route1", player, &walk, &nobody);
+        let run = |seed| {
+            let mut st = RoamState::new(seed);
+            let mut log = Vec::new();
+            for _ in 0..60 * 90 {
+                for e in st.tick(DT, &ctx) {
+                    if let RoamEvent::Contact(id) = e {
+                        st.battle_finished(id);
+                    }
+                    log.push(e);
+                }
+            }
+            (log, st.roamers.iter().map(|r| (r.species.clone(), r.level, r.cell)).collect::<Vec<_>>())
+        };
+        assert_eq!(run(42), run(42));
+        assert_ne!(run(42).0, run(43).0);
+    }
+
+    // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
+    #[test]
+    fn roamable_maps() {
+        let enc = Data::source();
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        let has = |k: &str, lo: u8, hi: u8| battle_ready(&core, &battle, k, lo, hi);
+        let table = |m: &str| enc.encounters.get(m).and_then(|e| e.land.as_ref());
+        assert!(roamable("route1", table("route1"), has));
+        assert!(!roamable("pokemon_tower_3f", table("pokemon_tower_3f"), has));
+        assert!(!roamable("safari_zone_center", table("safari_zone_center"), has));
+        assert!(!roamable("route1", table("route1"), |k, _, _| k != "Rattata"), "a kind the battle data lacks");
+        // A kind whose moves at its levels are not all in the battle data: the battle could not start.
+        let mut fewer = crate::battle::Data::source();
+        fewer.moves.remove("MOVE_TACKLE");
+        assert!(!battle_ready(&core, &fewer, "Rattata", 2, 4), "Rattata knows Tackle from level 1");
+        assert!(!roamable("route1", table("route1"), |k, lo, hi| battle_ready(&core, &fewer, k, lo, hi)));
+        assert!(!roamable("pallet_town", table("pallet_town"), has), "no land table");
+    }
+
+    #[test]
+    fn patches_and_budgets() {
+        assert_eq!([0, 5, 6, 11, 12, 30, 60].map(patch_budget), [0, 0, 1, 1, 1, 2, 5]);
+        let g = grounds(&world().map("route1").clone());
+        let mut sizes = g.sizes.clone();
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(sizes.iter().sum::<usize>(), g.patch_of.len());
+        assert!(!sizes.is_empty());
+    }
+}

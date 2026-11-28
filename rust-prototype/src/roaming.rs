@@ -1,0 +1,256 @@
+//! Roaming wild Pokémon in the field (BL-2866): runs the rules in `firered_native_prototype::roam` on
+//! the game ticks, draws each one (its Let's Go model, or a shaking-grass marker for a kind without
+//! one) and starts the wild battle when one touches the player. Design: firered-build/design/
+//! BL-2866-roaming-wild-pokemon.md (version 2).
+use super::*;
+use firered_native_prototype::encounter::RateModifiers;
+use firered_native_prototype::roam::{self, RoamCtx, RoamEvent, RoamState};
+use std::collections::HashMap;
+
+/// Seconds the touched Pokémon turns to the player before the battle starts.
+const TURN_BEFORE_BATTLE: f32 = 0.25;
+
+#[derive(Resource)]
+pub(super) struct Roamers {
+    pub state: RoamState,
+    /// Drawn position of each roaming Pokémon before the latest tick, for drawing between ticks.
+    prev: HashMap<u32, [f32; 2]>,
+    /// Between-ticks fraction of the current frame (as the player's).
+    blend: f32,
+    entities: HashMap<u32, Entity>,
+    /// A touch: the Pokémon turns to the player, then its battle starts.
+    contact: Option<(u32, f32)>,
+    /// The roaming Pokémon whose battle is running.
+    pub in_battle: Option<u32>,
+    /// Roaming runs on the current map: the step path skips its hidden encounter roll there.
+    pub applies: bool,
+    /// Battles started by touching a roaming Pokémon (for the smoke test).
+    pub battles: u32,
+    /// CPU time of the last roaming update, in microseconds (design test 16).
+    pub cost_us: f32,
+    /// `roam::roamable` for the current map, worked out once per map.
+    roamable: Option<(String, bool)>,
+    marker: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
+}
+
+impl Roamers {
+    pub fn new(seed: u32) -> Self {
+        Self {
+            state: RoamState::new(seed),
+            prev: HashMap::new(),
+            blend: 1.,
+            entities: HashMap::new(),
+            contact: None,
+            in_battle: None,
+            applies: false,
+            battles: 0,
+            cost_us: 0.,
+            roamable: None,
+            marker: None,
+        }
+    }
+
+    /// Where roaming Pokémon `id` is drawn now (between game ticks), in tiles.
+    pub fn drawn(&self, id: u32) -> Option<([f32; 2], &roam::Roamer)> {
+        let r = self.state.get(id)?;
+        let now = r.pos();
+        let prev = self.prev.get(&id).copied().unwrap_or(now);
+        let a = self.blend;
+        Some(([prev[0] + (now[0] - prev[0]) * a, prev[1] + (now[1] - prev[1]) * a], r))
+    }
+}
+
+/// A kind without an imported Let's Go model: a tuft of grass that shakes where it is.
+#[derive(Component)]
+pub(super) struct Marker(pub u32);
+
+/// The model key of a kind (the catalogue uses lower-case names, as the battle stage does).
+pub(super) fn model_key(species: &str) -> String {
+    species.to_lowercase()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn update(
+    mut c: Commands,
+    time: Res<Time>,
+    p: Res<Preferences>,
+    mut s: ResMut<Simulation>,
+    mut field: ResMut<field_screen::Field>,
+    mut session: ResMut<persistence::Session>,
+    mut battle: ResMut<battle_screen::Screen>,
+    catalog: Res<models::Catalog>,
+    mut roamers: ResMut<Roamers>,
+    (mut meshes, mut materials): (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    scenery: Res<models::Scenery>,
+    mut markers: Query<(Entity, &Marker, &mut Transform, &mut Visibility)>,
+    characters: Query<&models::Character>,
+) {
+    let started = std::time::Instant::now();
+    let roamers = &mut *roamers;
+    // A battle started by a touch has ended: that Pokémon is gone, the grace time starts.
+    if let Some(id) = roamers.in_battle {
+        if !battle.active && !field.waiting_on_host() {
+            roamers.state.battle_finished(id);
+            if let Some(e) = roamers.entities.remove(&id) {
+                c.entity(e).despawn();
+            }
+            roamers.prev.remove(&id);
+            roamers.in_battle = None;
+        }
+    }
+    let map_id = s.game.map.clone();
+    let party_slot = session.state.party.iter().position(|m| m.hp > 0);
+    let events = {
+        let map = s.world.map(&map_id);
+        let table = field.encounter_data.encounters.get(&map_id).and_then(|m| m.land.as_ref());
+        let roamable = match &roamers.roamable {
+            Some((m, r)) if *m == map_id => *r,
+            _ => {
+                let r = roam::roamable(&map_id, table, |k, lo, hi| roam::battle_ready(&session.data, &battle.data, k, lo, hi));
+                roamers.roamable = Some((map_id.clone(), r));
+                r
+            }
+        };
+        let enabled = p.wild_encounters && p.roaming;
+        roamers.applies = enabled && roamable;
+        let repel_lead_level = match session.state.events.var_get(0x4020) {
+            Ok(steps) if steps > 0 => party_slot.map(|i| session.state.party[i].level),
+            _ => None,
+        };
+        let rate_factor = table.map_or(1., |t| {
+            let modified = RateModifiers::from_party(&session.data, &session.state).threshold(t.rate, false).max(1);
+            f32::from(t.rate) * 16. / f32::from(modified)
+        });
+        // Every Let's Go model walks; the importer's per-kind class (walk / hop / static) and
+        // size-based speed arrive with R5.
+        let movement_of = |_: &str| roam::Movement::Walk(1.5);
+        let blocked = |_: Cell| false;
+        // A model is ready once its scene has loaded; a marker at once.
+        let entities = &roamers.entities;
+        let ready = |id: u32| entities.get(&id).is_some_and(|e| characters.get(*e).map_or(true, |ch| ch.ready));
+        let ctx = RoamCtx {
+            map_id: &map_id,
+            map,
+            table,
+            roamable,
+            enabled,
+            frozen: p.menu
+                || battle.active
+                || roamers.in_battle.is_some()
+                || roamers.contact.is_some()
+                || s.game.dialogue.is_some()
+                || s.game.script_locked
+                || field.active(),
+            player_pos: [s.displayed.x, s.displayed.z],
+            player_cell: s.game.position,
+            can_battle: party_slot.is_some(),
+            repel_lead_level,
+            rate_factor,
+            movement_of: &movement_of,
+            blocked: &blocked,
+            ready: &ready,
+        };
+        let mut events = Vec::new();
+        // The rules run on the game's own ticks. Where roaming doesn't apply, one call clears any
+        // roaming Pokémon left from before (another map, the setting just switched off).
+        let ticks = if roamers.applies { s.ticks } else { 1 };
+        for _ in 0..ticks {
+            for r in &roamers.state.roamers {
+                roamers.prev.insert(r.id, r.pos());
+            }
+            events.extend(roamers.state.tick(1. / TICK_HZ as f32, &ctx));
+        }
+        events
+    };
+    roamers.blend = if s.blend { (s.accumulator * TICK_HZ).clamp(0., 1.) as f32 } else { 1. };
+    for e in events {
+        match e {
+            RoamEvent::Spawned(id) => {
+                let Some(r) = roamers.state.get(id) else { continue };
+                let at = Vec3::new(r.pos()[0], 0., r.pos()[1]);
+                let key = model_key(&r.species);
+                let entity = if p.pokemon_models && catalog.has(&key) {
+                    models::spawn(&mut c, &catalog, &key, models::Role::Wild(id), at)
+                } else {
+                    let (mesh, material) = roamers
+                        .marker
+                        .get_or_insert_with(|| (meshes.add(grass_tuft()), materials.add(StandardMaterial {
+                            base_color: Color::srgb_u8(86, 150, 66),
+                            perceptual_roughness: 1.,
+                            ..default()
+                        })))
+                        .clone();
+                    c.spawn((Marker(id), Mesh3d(mesh), MeshMaterial3d(material), Transform::from_translation(at), Visibility::Hidden)).id()
+                };
+                roamers.entities.insert(id, entity);
+            }
+            RoamEvent::Left(id) => {
+                if let Some(e) = roamers.entities.remove(&id) {
+                    c.entity(e).despawn();
+                }
+                roamers.prev.remove(&id);
+            }
+            RoamEvent::Contact(id) => roamers.contact = Some((id, TURN_BEFORE_BATTLE)),
+        }
+    }
+    // The touched Pokémon has turned: start its battle (the same one a step encounter starts).
+    if let Some((id, wait)) = roamers.contact {
+        let wait = wait - time.delta_secs();
+        roamers.contact = Some((id, wait));
+        if wait <= 0. && !battle.active {
+            roamers.contact = None;
+            let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level));
+            match (picked, party_slot) {
+                (Some((species, level)), Some(slot)) => {
+                    match field_screen::begin_wild_battle(&species, level, slot, &mut field, &mut s, &mut session, &mut battle) {
+                        Ok(()) => {
+                            roamers.in_battle = Some(id);
+                            roamers.battles += 1;
+                        }
+                        Err(e) => {
+                            session.error = format!("Wild battle unavailable: {e}");
+                            eprintln!("{}", session.error);
+                            roamers.state.battle_finished(id);
+                        }
+                    }
+                }
+                _ => roamers.state.battle_finished(id),
+            }
+        }
+    }
+    roamers.cost_us = started.elapsed().as_secs_f32() * 1e6;
+    // Markers follow their roaming Pokémon and shake.
+    let t = time.elapsed_secs();
+    for (entity, Marker(id), mut transform, mut visibility) in &mut markers {
+        let Some((pos, r)) = roamers.drawn(*id) else {
+            c.entity(entity).despawn();
+            continue;
+        };
+        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, pos[0], pos[1]);
+        transform.translation = Vec3::new(pos[0], ground, pos[1]);
+        let shake = if r.moving() { 0.25 } else { 0.08 + 0.06 * (t * 1.7 + *id as f32).sin().max(0.) };
+        transform.rotation = Quat::from_rotation_z((t * 22. + *id as f32).sin() * shake);
+        transform.scale = Vec3::splat(r.scale());
+        *visibility = if battle.active { Visibility::Hidden } else { Visibility::Inherited };
+    }
+}
+
+/// A small tuft of grass blades (procedural, no game assets).
+fn grass_tuft() -> Mesh {
+    let mut positions = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for i in 0..7 {
+        let a = i as f32 * std::f32::consts::TAU / 7.;
+        let (x, z) = (a.cos() * 0.18, a.sin() * 0.18);
+        let tip = Vec3::new(x * 1.6, 0.55 + (i % 3) as f32 * 0.08, z * 1.6);
+        let side = Vec3::new(-a.sin(), 0., a.cos()) * 0.05;
+        let base = positions.len() as u32;
+        positions.extend([Vec3::new(x, 0., z) - side, Vec3::new(x, 0., z) + side, tip]);
+        indices.extend([base, base + 1, base + 2, base, base + 2, base + 1]);
+    }
+    let normals = vec![Vec3::Y; positions.len()];
+    Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, bevy::asset::RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_indices(bevy::mesh::Indices::U32(indices))
+}

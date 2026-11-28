@@ -14,6 +14,8 @@ mod story_bot;
 mod smoke;
 mod motion_probe;
 mod grass_smoke;
+mod roaming;
+mod roam_smoke;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -36,6 +38,8 @@ struct Simulation {
     displayed: Vec3,
     /// Draw between ticks (BL-2867); `--no-blend` turns it off for the motion probe's comparison.
     blend: bool,
+    /// Game ticks run this frame (roaming Pokémon advance on the same ticks).
+    ticks: u32,
     accumulator: f64,
     controls: Input,
     moving: bool,
@@ -48,6 +52,8 @@ struct Preferences {
     wild_encounters: bool,
     /// Field speed: 1, 2 or 4 (Z / left stick click cycles it; saved).
     game_speed: u8,
+    /// Wild Pokémon walk in the grass (on, the default) or appear by classic random steps (off).
+    roaming: bool,
     actor_scenes: bool,
     red_model: bool,
     character_animation: bool,
@@ -106,6 +112,7 @@ impl Preferences {
             field_scripts: ini.contains("field_scripts=1"),
             wild_encounters: !ini.contains("wild_encounters=0"),
             game_speed: game_speed_from(&ini),
+            roaming: !ini.contains("roaming=0"),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
@@ -159,7 +166,7 @@ impl Preferences {
         let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
         let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
-        let text = format!("{text}fullscreen={}\nwild_encounters={}\ngame_speed={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters), self.game_speed);
+        let text = format!("{text}fullscreen={}\nwild_encounters={}\ngame_speed={}\nroaming={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters), self.game_speed, u8::from(self.roaming));
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -264,6 +271,11 @@ fn main() {
     let probe = args.iter().position(|a| a == "--motion-probe").and_then(|i| args.get(i + 1)).cloned();
     // Walks Route 1 tall grass until a wild battle starts, see grass_smoke.
     let grass_smoke = args.iter().any(|a| a == "--grass-smoke");
+    // Roaming Pokémon end to end, see roam_smoke.
+    let roam_smoke = args.iter().any(|a| a == "--roam-smoke");
+    let roam_mode = roam_smoke::Mode::parse(args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 1)).map(String::as_str));
+    let roam_seed: u32 = args.iter().position(|a| a == "--roam-seed").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() | 1));
     let grass_mode = grass_smoke::Mode::parse(
         args.iter().position(|a| a == "--grass-smoke").and_then(|i| args.get(i + 1)).map(String::as_str),
     );
@@ -329,6 +341,7 @@ fn main() {
         || pad_smoke
         || probe.is_some()
         || grass_smoke
+        || roam_smoke
         || bot.enabled
         || smoke
         || field_smoke
@@ -363,10 +376,23 @@ fn main() {
     );
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke;
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke;
     // A random wild battle would derail any other scripted test run.
-    if qa && !grass_smoke {
+    if qa && !grass_smoke && !roam_smoke {
         prefs.wild_encounters = false;
+    }
+    // Roaming Pokémon only in the roaming smoke; the grass smoke tests the classic path.
+    if qa && !roam_smoke {
+        prefs.roaming = false;
+    }
+    if roam_smoke {
+        prefs.path = base.join("roam-smoke-config.ini");
+        prefs.wild_encounters = true;
+        prefs.roaming = !roam_mode.baseline();
+        prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
     }
     if grass_smoke {
         // Grid movement with the fixed camera, as the original: up is north.
@@ -502,6 +528,7 @@ fn main() {
             game,
             displayed: pos,
             blend: !args.iter().any(|a| a == "--no-blend"),
+            ticks: 0,
             accumulator: 0.,
             controls: Input::default(),
             moving: false,
@@ -552,7 +579,8 @@ fn main() {
                                 && !scene_smoke
                                 && !pad_smoke
                                 && probe.is_none()
-                                && !grass_smoke),
+                                && !grass_smoke
+                                && !roam_smoke),
                         ..default()
                     }),
                     ..default()
@@ -604,6 +632,10 @@ fn main() {
         .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, grass_mode, base.join("grass-smoke-result.json")))
         .add_systems(PreUpdate, grass_smoke::drive.after(gamepad::translate))
         .add_systems(Update, grass_smoke::check)
+        .insert_resource(roaming::Roamers::new(if roam_smoke { 1234 } else { roam_seed }))
+        .insert_resource(roam_smoke::RoamSmoke::new(roam_smoke, roam_mode, base.join("roam-smoke-result.json")))
+        .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
+        .add_systems(Update, roam_smoke::check)
         .add_systems(Update, display::apply)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
@@ -617,6 +649,7 @@ fn main() {
                 battle_screen::controls,
                 advance,
                 field_screen::update,
+                roaming::update,
                 persistence::update,
                 presentation::rebuild,
                 presentation::animate,
@@ -777,6 +810,10 @@ fn input(
             p.native_state = !p.native_state;
             p.save();
         }
+        if keys.just_pressed(KeyCode::KeyJ) {
+            p.roaming = !p.roaming;
+            p.save();
+        }
         if keys.just_pressed(KeyCode::KeyN) {
             p.wild_encounters = !p.wild_encounters;
             p.save();
@@ -880,6 +917,7 @@ fn advance(
     battle: Res<battle_screen::Screen>,
     scenery: Res<models::Scenery>,
 ) {
+    s.ticks = 0;
     if p.menu || battle.active {
         return;
     }
@@ -896,6 +934,7 @@ fn advance(
     };
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
+        s.ticks += 1;
         let before = s.game.map.clone();
         let controls = s.controls;
         let vector = s.free_vector;
@@ -970,6 +1009,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::Digit9 => p.native_state,
         KeyCode::Digit0 => p.field_scripts,
         KeyCode::KeyN => p.wild_encounters,
+        KeyCode::KeyJ => p.roaming,
         KeyCode::KeyV => p.red_model,
         KeyCode::KeyM => p.actor_scenes,
         KeyCode::KeyA => p.character_animation,
