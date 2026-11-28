@@ -82,6 +82,37 @@ impl Plan {
     }
 }
 
+/// The last run's trail (BL-2936): a few lines in the temp folder, written from the start, before
+/// the install folder (and its setup-log.txt) exists. A run that stops without a word still says
+/// how far it got.
+pub fn trail_path() -> PathBuf {
+    std::env::temp_dir().join("fr3d-setup-last.txt")
+}
+
+/// Starts the trail afresh, and makes any panic write its message and place into it (in a window-less
+/// run nothing else would show it).
+pub fn trail_start(what: &str) {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let _ = std::fs::write(trail_path(), format!("{APP_NAME} Setup {} started ({what}), unix time {since}\n", env!("CARGO_PKG_VERSION")));
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        trail(&format!("stopped unexpectedly: {info}"));
+        default(info);
+    }));
+}
+
+/// Adds a line to the trail.
+pub fn trail(text: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(trail_path()) {
+        let _ = writeln!(f, "{text}");
+    }
+}
+
+/// Text of a panic payload.
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default()
+}
+
 /// Starts the work on a background thread. `repaint` wakes the window.
 pub fn start(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
     let status = Arc::new(Mutex::new(Status {
@@ -95,8 +126,35 @@ pub fn start(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
     let cancel = Arc::new(AtomicBool::new(false));
     let (st, stop) = (status.clone(), cancel.clone());
     std::thread::spawn(move || {
-        run(&plan, &st, &stop, &repaint);
-        let mut s = st.lock().unwrap();
+        // A panic here used to leave the job unfinished for ever: the window stuck on its step, and a
+        // window-less run waiting at no CPU with nothing in any log (BL-2936). Now the running part
+        // fails with a plain message, the rest are skipped, and the job finishes.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&plan, &st, &stop, &repaint)));
+        let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(panic) = outcome {
+            let detail = panic_text(&*panic);
+            let message = format!("Setup stopped unexpectedly. Run it again; what happened is in {}.", trail_path().display());
+            let mut stopped = false;
+            for p in s.parts.iter_mut() {
+                match p.state {
+                    State::Running | State::Waiting if !stopped => {
+                        p.state = State::Failed;
+                        p.message = message.clone();
+                        stopped = true;
+                    }
+                    State::Running | State::Waiting => {
+                        p.state = State::Failed;
+                        p.message = "Skipped because Setup stopped unexpectedly.".into();
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(log) = s.log_path.clone() {
+                if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(log) {
+                    let _ = writeln!(f, "FAILED: Setup stopped unexpectedly: {detail}");
+                }
+            }
+        }
         s.finished = true;
         s.cancelled = stop.load(Ordering::Relaxed);
         s.fraction = None;
@@ -138,6 +196,7 @@ impl Ctx<'_> {
         if let Some(f) = self.log.as_mut() {
             let _ = writeln!(f, "{text}");
         }
+        trail(text);
     }
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
@@ -147,6 +206,11 @@ impl Ctx<'_> {
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
     let mut cx = Ctx { st, cancel, repaint, log: None };
     let mut index = 0;
+    trail(&format!("install folder {}", plan.dir.display()));
+    #[cfg(test)]
+    if plan.dir.ends_with("panic-test") {
+        panic!("test panic");
+    }
     // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts).
     let fresh_folder = std::fs::read_dir(&plan.dir).map_or(true, |mut d| d.next().is_none());
 
@@ -242,6 +306,7 @@ pub fn letsgo_space(lg: &LetsGo) -> u64 {
 /// can't be cancelled: stopping halfway would leave new and old game files mixed.
 fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
     let dir = &plan.dir;
+    trail("checking the install folder");
     if system::in_use(&dir.join(GAME_EXE)) {
         return Err(format!("{APP_NAME} is running. Close the game and try again."));
     }
@@ -257,6 +322,7 @@ fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String>
     cx.log(&format!("{APP_NAME} setup log. Install folder: {}", dir.display()));
 
     cx.activity("Copying the game", Some(0.));
+    trail("opening the game files in Setup");
     let mut archive = plan.source.open()?;
     let total = payload::size_of(&mut archive, "game/").max(1);
     let cancel = cx.cancel;
@@ -764,6 +830,24 @@ mod tests {
         let later = "== import_letsgo_field.py r o\n...\n== import_letsgo_kit.py r o\n== import_letsgo_battle.py r o\nbattle ok\n";
         assert_eq!(letsgo_stage(later), Some((3, "battle arenas")));
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n"), Some((5, "Pokémon")));
+    }
+
+    #[test]
+    fn a_panic_in_the_work_finishes_the_job_with_a_message() {
+        // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
+        let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
+        let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
+        let plan = Plan { dir, start_menu: false, desktop: false, rom: None, letsgo: None, fullscreen: None, source };
+        let job = start(plan, || {});
+        let t0 = std::time::Instant::now();
+        while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {
+            assert!(t0.elapsed() < Duration::from_secs(10), "the job never finished");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let s = job.status.lock().unwrap();
+        assert_eq!(s.parts[0].state, State::Failed);
+        assert!(s.parts[0].message.starts_with("Setup stopped unexpectedly."), "{}", s.parts[0].message);
+        assert!(s.parts[1..].iter().all(|p| p.state == State::Failed && p.message.starts_with("Skipped")));
     }
 
     #[test]

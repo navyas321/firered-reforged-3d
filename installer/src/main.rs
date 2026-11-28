@@ -71,8 +71,11 @@ fn main() {
             .show();
         return;
     }
+    install::trail_start(if flag("--unattended") { "unattended" } else { "window" });
     // Clean up after a setup that was killed or lost power mid-import (temporary game data, keys).
+    install::trail("removing what an earlier setup left");
     install::sweep_leftovers();
+    install::trail("ready");
     if flag("--unattended") {
         std::process::exit(unattended(&args, source));
     }
@@ -149,13 +152,29 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         source,
     };
     let job = install::start(plan, || {});
+    // A run that stops changing for STALL is ended with a message instead of waiting for ever
+    // (BL-2936): no import step goes that long without a line of progress.
+    const STALL: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+    let (mut last, mut since) = (String::new(), std::time::Instant::now());
     loop {
         std::thread::sleep(std::time::Duration::from_millis(250));
-        let s = job.status.lock().unwrap();
+        let s = job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let parts: Vec<(String, String, String)> = s.parts.iter().map(|p| (p.title.clone(), format!("{:?}", p.state), p.message.clone())).collect();
         if s.finished {
             let ok = s.parts.iter().all(|p| p.state == install::State::Done);
-            let parts = s.parts.iter().map(|p| (p.title.clone(), format!("{:?}", p.state), p.message.clone())).collect();
             return write(ok, parts);
+        }
+        let now = format!("{:?} {:?} {:?}", s.activity, s.fraction, parts);
+        if now != last {
+            (last, since) = (now, std::time::Instant::now());
+        } else if since.elapsed() > STALL {
+            let doing = if s.activity.is_empty() { "working".to_string() } else { s.activity.to_lowercase() };
+            install::trail(&format!("no progress for 30 minutes while {doing}; ended"));
+            let parts = parts
+                .into_iter()
+                .map(|(t, st, m)| if st == "Running" { (t, "Failed".into(), format!("Setup made no progress for 30 minutes while {doing}.")) } else { (t, st, m) })
+                .collect();
+            return write(false, parts);
         }
     }
 }
