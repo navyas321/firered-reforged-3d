@@ -1386,8 +1386,10 @@ mod font_safe_tests {
     }
 
     /// D-43: the bundled UI font has ASCII only, so whatever font_safe leaves of a text the game can
-    /// show must be ASCII. Checks the strings in the game's code, the exploration lines in world.json
-    /// and every original field text the game can show. (It would have caught the yen sign's box.)
+    /// show must be ASCII. Checks the strings in the game's code, every string in every data file (map
+    /// names, people's lines, kinds, moves, items) and every original field text decoded as the field
+    /// shows it. (It would have caught the yen sign's box.) Not covered: names the player types, which
+    /// the game has no way to enter yet.
     #[test]
     fn every_character_the_game_shows_has_a_glyph() {
         let mut bad: std::collections::BTreeMap<char, String> = Default::default();
@@ -1406,16 +1408,45 @@ mod font_safe_tests {
                 }
             }
         }
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        for m in &world.maps {
-            for line in m.npcs.iter().flat_map(|n| &n.lines).chain(m.signs.iter().flat_map(|s| &s.lines)) {
-                check(line, &format!("world.json {}", m.id));
-            }
-        }
-        let field = firered_native_prototype::field::Data::source();
-        let mut shown = 0;
         // The decompilation keeps unused Japanese debug messages; the English game never shows them.
         let japanese = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
+        // Every string in every data file the game reads: map names in the text box, people's and signs'
+        // lines, kinds, moves, items. Anything read from them could be shown.
+        let mut files = 0;
+        for entry in std::fs::read_dir("data").unwrap() {
+            let path = entry.unwrap().path();
+            if !path.extension().is_some_and(|e| e == "json") {
+                continue;
+            }
+            files += 1;
+            let from = path.display().to_string();
+            let mut stack: Vec<serde_json::Value> =
+                vec![serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()];
+            while let Some(v) = stack.pop() {
+                match v {
+                    serde_json::Value::String(s) if !s.chars().any(japanese) => check(&s, &from),
+                    serde_json::Value::Array(a) => stack.extend(a),
+                    serde_json::Value::Object(o) => {
+                        for (k, x) in o {
+                            if !k.chars().any(japanese) {
+                                check(&k, &from);
+                            }
+                            stack.push(x);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(files >= 10, "only {files} data files found");
+        // Map names, as the text box shows them.
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for m in &world.maps {
+            check(&m.name, &format!("world.json {} name", m.id));
+        }
+        // Original field texts, decoded as the field shows them.
+        let field = firered_native_prototype::field::Data::source();
+        let mut shown = 0;
         for (address, raw) in &field.texts {
             if raw.chars().any(japanese) {
                 continue;
