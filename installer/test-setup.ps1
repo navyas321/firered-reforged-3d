@@ -21,7 +21,8 @@ $script:failed = 0
 $regKey = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'
 $regBackup = Join-Path ([IO.Path]::GetTempPath()) ('fr3d-setup-test-registry-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.reg')
 $hadEntry = Test-Path ('HKCU:\' + $regKey.Substring(5))
-if ($hadEntry) { reg.exe export $regKey $regBackup /y | Out-Null }
+# reg.exe reports success on stderr, which PowerShell 5.1 would treat as an error: run it via cmd.
+if ($hadEntry) { cmd.exe /c "reg.exe export `"$regKey`" `"$regBackup`" /y >nul 2>&1" }
 
 function Test-Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     if ($Ok) { Write-Host "PASS  $Name $Detail" } else { Write-Host "FAIL  $Name $Detail"; $script:failed++ }
@@ -94,7 +95,7 @@ try {
 } finally {
     if (-not $KeepInstall) { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
     if ($hadEntry) {
-        reg.exe import $regBackup 2>$null | Out-Null
+        cmd.exe /c "reg.exe import `"$regBackup`" >nul 2>&1"
         Remove-Item $regBackup -ErrorAction SilentlyContinue
         Write-Host 'restored the existing Add/Remove Programs entry'
     }
