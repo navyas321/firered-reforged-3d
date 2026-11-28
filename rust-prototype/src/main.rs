@@ -422,6 +422,11 @@ fn main() {
         prefs.path = base.join("roam-smoke-config.ini");
         prefs.wild_encounters = true;
         prefs.roaming = !roam_mode.baseline();
+        // Route 22 checks the shaking-grass marker, which a player without Let's Go models sees; with
+        // all 151 imported no kind lacks a model, so this mode draws markers on purpose.
+        if roam_mode == roam_smoke::Mode::Route22 {
+            prefs.pokemon_models = false;
+        }
         prefs.quick_start = true;
         prefs.third_person = false;
         prefs.free_move = false;
