@@ -77,7 +77,8 @@ impl Source {
                 return Err(damaged);
             }
             let len = u64::from_le_bytes(trailer[0..8].try_into().unwrap());
-            if len + 16 > total {
+            // checked: a corrupt trailer must not overflow into a 'valid' length
+            if len.checked_add(16).is_none_or(|n| n > total) {
                 return Err(damaged);
             }
             (total - 16 - len, len)
@@ -140,23 +141,29 @@ pub fn extract(
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
         let tmp = target.with_extension("setup-tmp");
-        {
+        // Any failure (read, write, full disk, cancel) removes the half-written file.
+        let written = (|| -> Result<(), String> {
             let mut out = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
             loop {
                 let n = entry.read(&mut buf).map_err(|e| e.to_string())?;
                 if n == 0 {
-                    break;
+                    return Ok(());
                 }
                 io::Write::write_all(&mut out, &buf[..n]).map_err(|e| format!("{}: {e}", tmp.display()))?;
                 done += n as u64;
                 if !progress(done) {
-                    drop(out);
-                    let _ = std::fs::remove_file(&tmp);
                     return Err(crate::install::CANCELLED.into());
                 }
             }
+        })();
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
         }
-        std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        std::fs::rename(&tmp, &target).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{}: {e}", target.display())
+        })?;
     }
     Ok(())
 }
@@ -208,5 +215,31 @@ mod tests {
         let cut = dir.join("cut.exe");
         std::fs::write(&cut, b"MZ no payload here").unwrap();
         assert!(Source { path: cut, appended: true }.open().is_err());
+
+        // A trailer whose length would overflow is "damaged", not a huge read.
+        let evil = dir.join("evil.exe");
+        let mut f = File::create(&evil).unwrap();
+        f.write_all(b"MZ ").unwrap();
+        f.write_all(&u64::MAX.to_le_bytes()).unwrap();
+        f.write_all(MAGIC).unwrap();
+        drop(f);
+        assert!(Source { path: evil, appended: true }.open().is_err());
+
+        // Cancelling mid-copy leaves no half-written ".setup-tmp" file behind.
+        let mut archive = src.open().unwrap();
+        let out2 = dir.join("install2");
+        std::fs::create_dir_all(&out2).unwrap();
+        assert!(extract(&mut archive, "game/", &out2, |_| false, |_| false).is_err());
+        let leftovers: Vec<_> = walk(&out2).into_iter().filter(|p| p.extension().is_some_and(|e| e == "setup-tmp")).collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+        }
+        out
     }
 }

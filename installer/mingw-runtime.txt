@@ -1,0 +1,7 @@
+# The MinGW runtime that ships next to the game (libgcc_s_seh-1.dll, libstdc++-6.dll,
+# libwinpthread-1.dll), as `pacman -Q` prints it. CI fails when MSYS2 moves these packages, so a new
+# runtime (and its licence texts, copied at packaging time) never ships unnoticed: test the build, then
+# update this list in the same pull request.
+mingw-w64-x86_64-libgcc 16.2.0-7
+mingw-w64-x86_64-libstdc++ 16.2.0-7
+mingw-w64-x86_64-libwinpthread 14.0.0.r598.ge3d18511f-1
