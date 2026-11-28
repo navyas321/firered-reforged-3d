@@ -33,9 +33,12 @@ enum Case {
     Choose,
     /// D-42: a switch, the newcomer faints, the last one goes in by itself and faints: a loss.
     LoseAfterSwitch,
+    /// D-44: the lead, carrying experience banked before levelling existed (a 0.3.0 save), is switched
+    /// out; the newcomer wins; the lead's share takes it up two levels, stats with them.
+    LevelUp,
     Lose,
 }
-const CASES: [Case; 12] = [
+const CASES: [Case; 13] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
@@ -47,6 +50,7 @@ const CASES: [Case; 12] = [
     Case::Refused,
     Case::Choose,
     Case::LoseAfterSwitch,
+    Case::LevelUp,
     Case::Lose,
 ];
 
@@ -86,6 +90,9 @@ pub(super) struct BattleFlowSmoke {
     exp_before: Vec<u32>,
     /// The chooser's question was in the battle text on screen.
     asked: bool,
+    /// LevelUp: the lead's level and maximum HP before the battle.
+    level_before: u8,
+    max_hp_before: u16,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
     step_secs: f32,
@@ -214,7 +221,7 @@ pub(super) fn drive(
                 }
                 // The switching cases: the starter and the Pidgey caught earlier, plus a Rattata where a
                 // third is needed (fainted for the refusals, healthy for the chooser after a faint).
-                if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch) {
+                if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp) {
                     state.party.truncate(2);
                     if matches!(case, Case::Refused | Case::Choose) {
                         if let Ok(m) = firered_native_prototype::encounter::create_land_mon(data, state, "RATTATA", 3) {
@@ -229,6 +236,17 @@ pub(super) fn drive(
                     if case == Case::LoseAfterSwitch {
                         if let Some(m) = state.party.get_mut(1) {
                             m.hp = 1;
+                        }
+                    }
+                    // Banked experience: two levels' worth less one, the level not yet raised.
+                    if case == Case::LevelUp {
+                        if let Some(m) = state.party.get_mut(0) {
+                            if let Some(info) = data.species.get(&m.species) {
+                                let table = &data.experience[info.growth];
+                                m.experience = table[usize::from(m.level) + 2] - 1;
+                            }
+                            sm.level_before = m.level;
+                            sm.max_hp_before = m.stats[0];
                         }
                     }
                 }
@@ -276,7 +294,7 @@ pub(super) fn drive(
                     b.mons[0].hp = 1;
                     b.mons[1].stats[1] = 200;
                 }
-                Case::Switch | Case::Refused => {}
+                Case::Switch | Case::Refused | Case::LevelUp => {}
                 // Strong enough to knock out both, one after the other.
                 Case::LoseAfterSwitch => {
                     b.mons[1].hp = 500;
@@ -332,7 +350,7 @@ pub(super) fn drive(
             }
             shot(&mut c, sm, format!("{tag}-buttons"));
             // The switching cases (D-42), one key every ten frames.
-            if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch) {
+            if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp) {
                 if sm.stage_frames % 10 != 0 {
                     return;
                 }
@@ -341,15 +359,15 @@ pub(super) fn drive(
                     shot(&mut c, sm, format!("{tag}-chooser"));
                 }
                 let key = match (case, sm.sub) {
-                    (Case::Switch | Case::LoseAfterSwitch | Case::Refused, 0) => {
+                    (Case::Switch | Case::LoseAfterSwitch | Case::Refused | Case::LevelUp, 0) => {
                         sm.sub = 1;
                         KeyCode::Digit6
                     }
-                    (Case::Switch | Case::LoseAfterSwitch, 1) if open => {
+                    (Case::Switch | Case::LoseAfterSwitch | Case::LevelUp, 1) if open => {
                         sm.sub = 2;
                         KeyCode::Digit2
                     }
-                    (Case::Switch, 2) => {
+                    (Case::Switch | Case::LevelUp, 2) => {
                         if !sm.then_run {
                             sm.then_run = true;
                             battle.battle.mons[1].hp = 1;
@@ -426,7 +444,7 @@ pub(super) fn drive(
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
-                (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch, _) => KeyCode::Digit1,
+                (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
             });
         }
         Stage::Back => {
@@ -498,6 +516,14 @@ pub(super) fn drive(
                             && has("BULBASAUR fainted!")
                             && !has("come back")
                             && has("Go! PIDGEY!")
+                            && has("fainted. You won!")
+                    }
+                    Case::LevelUp => {
+                        let lead = session.state.party.first();
+                        let up = |n: u8| sm.lines.iter().any(|l| l == &format!("Bulbasaur grew to level {n}!"));
+                        up(sm.level_before + 1)
+                            && up(sm.level_before + 2)
+                            && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
                             && has("fainted. You won!")
                     }
                     Case::LoseAfterSwitch => {

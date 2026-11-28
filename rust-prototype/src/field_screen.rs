@@ -488,10 +488,25 @@ pub(super) fn send_in(
             if slot == current || field.participants & (1 << slot) == 0 || state.party[slot].hp == 0 {
                 continue;
             }
-            state.party[slot].experience += gain;
             let name = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[slot])
                 .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name);
+            let m = &mut state.party[slot];
+            m.experience += gain;
+            // Effort values as for the one in battle (each participant that gains experience).
+            let foe = screen.battle.mons[1].name.clone();
+            if let Some(kind) = screen.data.species.iter().find(|s| s.name.eq_ignore_ascii_case(&foe)) {
+                for i in 0..6 {
+                    m.evs[i] = m.evs[i].saturating_add(kind.ev_yield[i].min(255) as u8);
+                }
+            }
             screen.battle.log.push(format!("{name} gained {gain} experience points!"));
+            // Plain levelling (D-44): the level from experience, stats and HP with it.
+            let before = m.level;
+            if m.recalculate(data).is_ok() {
+                for level in before + 1..=m.level {
+                    screen.battle.log.push(format!("{name} grew to level {level}!"));
+                }
+            }
         }
     }
     // Who shares the next foe's experience: participants on the bench still standing.
