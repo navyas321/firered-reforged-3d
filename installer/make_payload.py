@@ -131,7 +131,10 @@ def gba_audio_checkout():
     head = subprocess.run(['git', '-C', str(ref), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
     if head != rev:
         run('git', '-C', ref, 'fetch', 'origin', rev)
-        run('git', '-C', ref, 'checkout', '--detach', rev)
+    # Always check out: a fresh --no-checkout clone has the right HEAD but no files yet.
+    run('git', '-C', ref, 'checkout', '--detach', '--force', rev)
+    if not (ref / 'src' / 'gba_audio').is_dir():
+        raise SystemExit(f'gba-audio-tools checkout at {rev} has no src/gba_audio')
     return ref
 
 

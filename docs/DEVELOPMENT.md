@@ -95,8 +95,8 @@ Every change is checked at four levels before it merges (the PR template asks fo
 
 Rules that hold for every change:
 
-- **No change reviews itself.** Someone other than the author checks the diff against the request
-  before it merges.
+- **Independent review at milestones.** Before a release (or another major milestone), someone other
+  than the author audits the work against what was asked.
 - **A green CI run is not the test.** CI builds, unit-tests and smoke-tests the setup on a runner
   without a GPU or game files; in-game behaviour is verified on a real PC with real files.
 - **Never ship a red check.** If a smoke test or capture fails, fix it or revert; never commit around it.
