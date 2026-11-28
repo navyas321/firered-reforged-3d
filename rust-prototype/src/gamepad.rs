@@ -250,6 +250,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
             B::RightThumb => vec![KeyCode::KeyR],
+            B::LeftThumb => vec![KeyCode::KeyZ],
             // View is the tap/hold gesture handled in translate(): nothing on press.
             _ => vec![],
         },
@@ -517,9 +518,10 @@ pub(super) fn field_controls(pad: &Pad, battle_slice: bool) -> String {
     use GamepadButton as B;
     let mut s = format!(
         // Same items as the keyboard line (it lists no orbit keys either), so it stays on one line.
-        "L-stick: Move   Hold {}: Run   {}: Interact   R-stick: Look   {}: Settings",
+        "L-stick: Move   Hold {}: Run   {}: Interact   R-stick: Look   {}: Speed   {}: Settings",
         pad.name(B::East),
         pad.name(B::South),
+        pad.name(B::LeftThumb),
         pad.name(B::Start)
     );
     if battle_slice {
@@ -1147,6 +1149,20 @@ mod tests {
         assert!(text.contains("7  Music: ON") && text.contains("F  Fullscreen: OFF"));
         assert!(text.contains("Arrows: Select   Enter: Toggle   Tab / Esc: Close"));
         assert!(text.contains("R: Reset saved progress"));
+    }
+
+    #[test]
+    fn game_speed_cycles_and_the_left_stick_click_changes_it() {
+        assert_eq!(super::super::next_game_speed(1), 2);
+        assert_eq!(super::super::next_game_speed(2), 4);
+        assert_eq!(super::super::next_game_speed(4), 1);
+        assert_eq!(super::super::next_game_speed(3), 1, "an unknown value goes back to 1x");
+        let mut cursor = 0;
+        assert_eq!(keys_for(Ctx::Field, Source::Button(B::LeftThumb), false, &mut cursor), [KeyCode::KeyZ]);
+        assert!(keys_for(Ctx::Battle { over: false }, Source::Button(B::LeftThumb), false, &mut cursor).is_empty());
+        assert_eq!(super::super::game_speed_from("[Prototype]\ngame_speed=4\n"), 4);
+        assert_eq!(super::super::game_speed_from("game_speed=3"), 1);
+        assert_eq!(super::super::game_speed_from(""), 1);
     }
 
     #[test]

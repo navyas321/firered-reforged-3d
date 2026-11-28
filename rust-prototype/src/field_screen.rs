@@ -451,7 +451,7 @@ pub(super) fn update(
     let delta = if replay.active && replay.scene {
         1. / firered_native_prototype::TICK_HZ
     } else {
-        time.delta_secs_f64().min(0.25)
+        time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
     field.actor_time += delta;
     let tick_result = (|| -> Result<(), String> {
