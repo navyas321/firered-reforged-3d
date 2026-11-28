@@ -35,9 +35,10 @@ const MOUSE_SWITCH: f32 = 4.0;
 const STEAM_NOTICE_AFTER: u32 = 3;
 /// The one-time notice (D-29).
 pub(super) const STEAM_NOTICE: &str = "Steam is also sending your controller as a keyboard. If buttons act twice, turn off Steam's desktop controller layout (Steam > Settings > Controller).";
-/// How long after its controller input a key still counts as Steam's copy of it: the copy can arrive a
-/// frame or two after the button, and a quick tap can be over by then.
-const STEAM_COPY_WINDOW: f32 = 0.2;
+/// Frames after its controller input was last down that a key still counts as Steam's copy of it: Steam
+/// sends the copy as the button goes down, and it can arrive a frame or two late, after a quick tap.
+/// A key pressed later than that is the keyboard's own.
+const STEAM_COPY_FRAMES: u64 = 2;
 
 /// The keys Steam's desktop layout sends for one controller input (none for the others).
 fn steam_copy_of(source: Source) -> &'static [KeyCode] {
@@ -172,8 +173,9 @@ pub(super) struct Pad {
     /// whether it was shown, and the seconds it still shows.
     steam_copies: u32,
     steam_notice_given: bool,
-    /// When each copy key's own controller input was last down (BL-2933).
-    copy_source_seen: HashMap<KeyCode, f32>,
+    /// The frame each copy key's own controller input was last down (BL-2933), and this frame.
+    copy_source_seen: HashMap<KeyCode, u64>,
+    frame: u64,
     pub steam_notice_left: f32,
     /// One-frame key presses (the View gesture) released on the next frame.
     pulse: Vec<KeyCode>,
@@ -509,15 +511,16 @@ pub(super) fn translate(
     // stick arrows) is down or was a moment ago: copies neither count as keyboard use nor act (the
     // controller's own mapping does). Any other key acts, even while the stick is held (BL-2933: Space
     // on the keyboard used to be lost while walking with the stick).
-    let now_t = time.elapsed_secs();
+    pad.frame += 1;
+    let frame = pad.frame;
     for (_, source) in &down {
         for key in steam_copy_of(*source) {
-            pad.copy_source_seen.insert(*key, now_t);
+            pad.copy_source_seen.insert(*key, frame);
         }
     }
     {
         let seen = &pad.copy_source_seen;
-        let copies: Vec<KeyCode> = typed.iter().copied().filter(|k| seen.get(k).is_some_and(|t| now_t - t <= STEAM_COPY_WINDOW)).collect();
+        let copies: Vec<KeyCode> = typed.iter().copied().filter(|k| seen.get(k).is_some_and(|f| frame - f <= STEAM_COPY_FRAMES)).collect();
         for k in &copies {
             if !pad.held.values().any(|v| v.contains(k)) {
                 keys.reset(*k);
