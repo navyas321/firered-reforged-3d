@@ -162,6 +162,17 @@ impl Field {
         self.before_actors = None;
         self.actors.clear_tasks();
     }
+    /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
+    /// script waits can act again after the move. What the script already did stays done.
+    pub fn abandon(&mut self, simulation: &mut Simulation) {
+        self.stop();
+        self.remaining = 0.;
+        self.message_ack = false;
+        self.wild_mon = None;
+        simulation.game.script_locked = false;
+        simulation.game.pending_script = None;
+        simulation.game.dialogue = None;
+    }
     fn scene(
         &mut self,
         simulation: &mut Simulation,

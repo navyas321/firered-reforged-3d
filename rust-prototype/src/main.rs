@@ -904,12 +904,13 @@ fn input(
             p.toggle_fullscreen();
         }
         // I'm stuck (BL-2926): the last place you healed, with no money lost, through the same move
-        // a whiteout uses, so any future way of getting stuck has a way out.
+        // a whiteout uses, so any future way of getting stuck has a way out. A script that is running
+        // or waiting ends first (BL-2932): moved but still locked was no way out.
         if keys.just_pressed(KeyCode::KeyU) && !battle.active {
+            field.abandon(&mut s);
             let (map, cell) = s.world.respawn(session.state.respawn);
             let home = map == "home";
             s.place(&map, cell, (!home).then_some(Cell(0, -1)));
-            s.game.dialogue = None;
             p.menu = false;
         }
         return;
