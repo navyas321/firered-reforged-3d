@@ -286,8 +286,8 @@ def main(pics, models):
     for dex, key in kinds:
         e = manifest[key]
         native, drawn = e.get('native_m'), e.get('height')
-        if native and drawn and abs(native - drawn) > 0.005:
-            touched.append('%03d %-12s %s  native %.2f m, drawn %.2f m' % (dex, key, 'clamped' if native > drawn else 'scaled up', native, drawn))
+        if native and drawn and (native < 0.7 or native > 2.2):
+            touched.append('%03d %-12s %s  native %.2f m, drawn %.2f m' % (dex, key, 'clamped' if native > 2.2 else 'scaled up', native, drawn))
     size_rule = 'Size rule (D-33), %d kinds touched:\n' % len(touched) + '\n'.join(touched)
     # Field idle standing more than 5 cm off the battle idle (D-38: looked at first at the release review).
     apart = []
