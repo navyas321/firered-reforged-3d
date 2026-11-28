@@ -12,7 +12,7 @@ try {
     if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
     cargo test --lib --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
-    # Local (BL-2846): controller mapping and prompt unit tests (binary crate, renderer feature).
+    # Fork: controller mapping and prompt unit tests (binary crate, renderer feature).
     if ($Release) { cargo test --release --bin firered-native-prototype --locked gamepad }
     else { cargo test --bin firered-native-prototype --locked gamepad }
     if ($LASTEXITCODE) { throw 'Controller mapping tests failed' }
@@ -29,7 +29,7 @@ try {
     }
     Copy-Item "target/$profile/firered-core-check.exe" 'output/FireRed Native Core Check.exe'
     Copy-Item 'data/*.json' 'output/data/'
-    # Local (BL-2847): stand-in for the unpublished Let's Go field shader (assets/ is gitignored).
+    # Fork: stand-in for the unpublished Let's Go field shader (assets/ is gitignored).
     New-Item -ItemType Directory -Force 'assets/shaders' | Out-Null
     Copy-Item -Force 'shaders/letsgo_field.wgsl' 'assets/shaders/'
     Copy-Item -Recurse -Force 'assets' 'output/'
@@ -49,7 +49,7 @@ try {
         if ($process.ExitCode) { throw 'Native field integration failed' }
         $process=Start-Process -FilePath $packageExe -ArgumentList '--scene-smoke' -WindowStyle Hidden -Wait -PassThru
         if ($process.ExitCode) { throw 'Native actor/scene integration failed' }
-        # Local (BL-2846): virtual-controller check of every gamepad mapping.
+        # Fork: virtual-controller check of every gamepad mapping.
         $process=Start-Process -FilePath $packageExe -ArgumentList '--pad-smoke' -WindowStyle Hidden -Wait -PassThru
         if ($process.ExitCode) { throw 'Controller (gamepad) integration failed' }
     }

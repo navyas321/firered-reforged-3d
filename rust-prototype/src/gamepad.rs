@@ -1,4 +1,4 @@
-//! Local addition (BL-2846): controller support through gilrs (Windows.Gaming.Input on Windows).
+//! Fork addition: controller support through gilrs (Windows.Gaming.Input on Windows).
 //!
 //! Every screen in this prototype reads `ButtonInput<KeyCode>`, so a controller is translated into
 //! the same keys, chosen by what is on screen (walking, dialogue, script choice, starter pick,

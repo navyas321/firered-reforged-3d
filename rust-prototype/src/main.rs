@@ -197,7 +197,7 @@ fn main() {
         .position(|a| a == "--capture")
         .and_then(|i| args.get(i + 1))
         .cloned();
-    // Local (BL-2846): scripted virtual-controller check, see gamepad::pad_smoke.
+    // Fork: scripted virtual-controller check, see gamepad::pad_smoke.
     let pad_smoke = args.iter().any(|a| a == "--pad-smoke");
     let smoke = args
         .iter()
@@ -477,7 +477,7 @@ fn main() {
         .add_systems(Startup, battle_stage::setup)
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .init_resource::<letsgo_material::LgImages>()
-        // Local (BL-2846): controllers become key presses before any Update system reads input.
+        // Fork: controllers become key presses before any Update system reads input.
         .init_resource::<gamepad::Pad>()
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
@@ -696,7 +696,7 @@ fn input(
         let turn = u8::from(keys.pressed(KeyCode::KeyE)) as f32
             - u8::from(keys.pressed(KeyCode::KeyQ)) as f32;
         p.angle += turn * time.delta_secs() * 1.6;
-        // Local (BL-2846): right stick looks around like the mouse (same signs), no cursor capture needed.
+        // Fork: right stick looks around like the mouse (same signs), no cursor capture needed.
         if p.third_person && pad.look != Vec2::ZERO {
             p.angle -= pad.look.x * time.delta_secs() * 2.4;
             p.pitch = (p.pitch - pad.look.y * time.delta_secs() * 1.2).clamp(0.05, 1.2);
@@ -791,7 +791,7 @@ fn advance(
         }
     }
 }
-/// Local (BL-2846): current value of the setting a settings-menu key toggles (controller menu view).
+/// Fork: current value of the setting a settings-menu key toggles (controller menu view).
 fn setting_on(p: &Preferences, key: KeyCode) -> bool {
     match key {
         KeyCode::Digit1 => p.orbit,
@@ -824,7 +824,7 @@ fn hud(
     mut text: Single<&mut Text, With<Hud>>,
     pad: Res<gamepad::Pad>,
 ) {
-    // Local (BL-2846): while a controller is the last input used, prompts name its buttons.
+    // Fork: while a controller is the last input used, prompts name its buttons.
     let pad_ui = pad.shows_pad();
     let mut body = if p.menu && pad_ui {
         gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending)
