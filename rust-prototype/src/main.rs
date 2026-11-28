@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod battle_director;
 mod battle_screen;
 mod battle_stage;
 mod display;
@@ -672,6 +673,8 @@ fn main() {
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
+        .add_systems(Startup, battle_director::setup)
+        .init_resource::<battle_director::Director>()
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .init_resource::<letsgo_material::LgImages>()
         // Controllers become key presses before any Update system reads input.
@@ -715,7 +718,7 @@ fn main() {
                 field_screen::replay,
                 input,
                 (slice_start::update, slice_start::auto).chain(),
-                battle_screen::controls,
+                (battle_screen::controls, battle_director::run).chain(),
                 advance,
                 field_screen::update,
                 roaming::update,
@@ -754,6 +757,7 @@ fn input(
     mut field: ResMut<field_screen::Field>,
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
+    director: Res<battle_director::Director>,
 ) {
     if keys.just_pressed(KeyCode::Tab) {
         p.menu = !p.menu;
@@ -776,7 +780,8 @@ fn input(
     }
     if keys.just_pressed(KeyCode::Escape) {
         if battle.active && !p.menu {
-            if !battle.battle.is_wild || battle.battle.winner.is_some() {
+            // A world battle returns by itself (W2, design B-1); only the practice battle leaves on Esc.
+            if !battle.integrated && (!battle.battle.is_wild || battle.battle.winner.is_some()) {
                 battle.active = false;
                 p.captured = false;
             }
@@ -981,7 +986,8 @@ fn input(
         }
         return;
     }
-    if battle.active {
+    // During a battle, and while the field fades back in after one, the player does not move.
+    if battle.active || director.returning() {
         s.controls = Input::default();
         return;
     }

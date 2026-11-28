@@ -316,6 +316,7 @@ pub(super) fn warm(
     field: Res<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
     stage: Res<battle_stage::StageState>,
+    director: Res<super::battle_director::Director>,
     roots: Query<(Entity, &Character, &GlobalTransform)>,
     mut faints: Local<HashMap<Entity, f32>>,
 ) {
@@ -332,7 +333,10 @@ pub(super) fn warm(
         w.since_cut = 0.;
     }
     let now = time.elapsed_secs();
-    let mut animating = battle.active && stage.animating(now);
+    // In a world battle the calm moments are the buttons and a line of text (D-35); not a flash, a fade
+    // or the return.
+    let directed_calm = !director.directing() || director.choosing() || director.player.showing_line();
+    let mut animating = battle.active && (stage.animating(now) || !directed_calm);
     let mut player = None;
     for (e, r, at) in &roots {
         if matches!(r.role, Role::Player) {
