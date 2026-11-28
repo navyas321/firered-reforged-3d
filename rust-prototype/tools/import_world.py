@@ -546,7 +546,18 @@ else:
             assert val&511==m['behaviors'][i],m['id']+' behavior mismatch'
             assert (val>>24)&7==m['encounter_types'][i],m['id']+' encounter type mismatch'
 
-(ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps),ensure_ascii=False,indent=2),encoding='utf-8')
+# Whiteout wake-up places, in heal-location order (the save's respawn index is 1-based into this list):
+# heal_locations.json gives each place's respawn map; heal_location.c SetWhiteoutRespawnWarpAndHealerNpc
+# puts the player at (8,5) at home, (13,12) at Indigo Plateau, (5,4) on One Island, (4,11) in Trainer
+# Tower and (7,4) in every other Pokemon Center. A map this game does not have yet is null.
+heal=json.loads((REF/'src/data/heal_locations.json').read_text(encoding='utf-8'))['heal_locations']
+by_const={re.sub(r'(?<=[a-z])(?=[A-Z])','_',m['source']).upper():m['id'] for m in maps if m.get('source')}
+spots={'MAP_PALLET_TOWN_PLAYERS_HOUSE_1F':(8,5),'MAP_INDIGO_PLATEAU_POKEMON_CENTER_1F':(13,12),
+    'MAP_ONE_ISLAND_POKEMON_CENTER_1F':(5,4),'MAP_TRAINER_TOWER_LOBBY':(4,11)}
+respawns=[dict(map=by_const.get(h['respawn_map'][len('MAP_'):]),x=spots.get(h['respawn_map'],(7,4))[0],
+    y=spots.get(h['respawn_map'],(7,4))[1]) for h in heal]
+assert respawns[0]['map'] is not None, 'home must exist: every unknown place falls back to it'
+(ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns),ensure_ascii=False,indent=2),encoding='utf-8')
 (ROOT/'data/provenance.json').write_text(json.dumps(dict(repository='https://github.com/pret/pokefirered',revision=REV,
     rom_sha1=hashlib.sha1(rom).hexdigest() if rom else None,rom_verified_maps=[m['id'] for m in maps] if rom else [],source_hashes=source_hashes,
     checkpoint='Post-intro exploration; running shoes granted; sign-lady scene complete. Static NPC snapshots; scripted progression and battles not yet ported.'),indent=2))

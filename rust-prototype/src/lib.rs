@@ -86,6 +86,16 @@ pub struct Map {
 #[derive(Clone, Debug, Deserialize)]
 pub struct World {
     pub maps: Vec<Map>,
+    /// Whiteout wake-up places in heal-location order (the save's respawn index, 1-based); `map` is
+    /// None where this game does not have that map yet.
+    #[serde(default)]
+    pub respawns: Vec<Respawn>,
+}
+#[derive(Clone, Debug, Deserialize)]
+pub struct Respawn {
+    pub map: Option<String>,
+    pub x: i32,
+    pub y: i32,
 }
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
@@ -94,6 +104,15 @@ impl World {
                 .map_err(|e| e.to_string())?;
         w.validate()?;
         Ok(w)
+    }
+    /// Where a whiteout wakes the player for heal-location `index` (1-based, as saved). Never fails:
+    /// an unknown index, or a place whose map is not in the game yet, wakes them at home (BL-2926).
+    pub fn respawn(&self, index: u16) -> (String, Cell) {
+        let found = usize::from(index)
+            .checked_sub(1)
+            .and_then(|i| self.respawns.get(i))
+            .and_then(|r| r.map.clone().filter(|m| self.maps.iter().any(|x| &x.id == m)).map(|m| (m, Cell(r.x, r.y))));
+        found.unwrap_or_else(|| ("home".into(), Cell(8, 5)))
     }
     pub fn map(&self, id: &str) -> &Map {
         self.maps
@@ -631,6 +650,21 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+    // BL-2926: every whiteout wakes the player on a walkable tile of a map the game has; the list is
+    // the decompilation's 20 heal locations, and anything unknown (or not imported yet) is home.
+    #[test]
+    fn whiteout_always_wakes_somewhere_walkable() {
+        let w = world();
+        assert_eq!(w.respawns.len(), 20);
+        assert_eq!(w.respawns[0].map.as_deref(), Some("home"));
+        for index in 0..=25u16 {
+            let (map, cell) = w.respawn(index);
+            assert!(w.map(&map).walkable(cell), "respawn {index}: {map} {cell:?}");
+        }
+        assert_eq!(w.respawn(2), ("viridian_center".into(), Cell(7, 4)));
+        assert_eq!(w.respawn(8), ("fuchsia_center".into(), Cell(7, 4)), "Fuchsia was missing from the old list");
+        assert_eq!(w.respawn(99).0, "home");
     }
     fn complete(g: &mut Game, w: &World, d: Cell, run: bool) {
         g.facing = d;
