@@ -34,6 +34,9 @@ jobs:
         working-directory: rust-prototype
     env:
       SETUP_EXE: FireRed-Reforged-3D-Setup.exe
+      # The project-local toolchain (tools/setup.ps1 installs it here); the build cache reads these.
+      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
+      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
     steps:
       - uses: actions/checkout@v7
 
@@ -64,16 +67,22 @@ jobs:
           if ($LASTEXITCODE) { throw 'pacman install failed' }
           C:\msys64\mingw64\bin\gcc.exe --version
 
-      - name: Cache cargo registry
-        uses: actions/cache@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry
-            rust-prototype/tools/cargo/git
-          key: cargo-registry-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
-
       - name: Rust toolchain (stable GNU, project-local)
-        run: ./tools/setup.ps1
+        run: |
+          ./tools/setup.ps1
+          Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
+
+      # Every run used to compile Bevy and the game from scratch (~16 min + ~3 min for setup).
+      # This keeps the compiled dependencies (and the crate downloads) between runs; it is keyed
+      # on the Rust version and the lock files. Release (tag) builds skip it and build clean.
+      - name: Cache compiled Rust builds
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rust-prototype -> target
+            installer -> target
+          cache-on-failure: true
 
       - name: Fetch the pinned pret/pokefirered decomp
         run: ./tools/fetch-reference.ps1
