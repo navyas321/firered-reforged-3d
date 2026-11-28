@@ -423,12 +423,14 @@ fn python(work: &Path) -> PathBuf {
 /// Runs a helper program with no window, appending its output to the log (scrubbed of anything
 /// that looks like key material). Returns a plain error when it fails.
 fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> Result<(), String> {
-    run_tool_with(cmd, cx, scrub_keys, |_, _| {})
+    run_tool_with(cmd, cx, scrub_keys, |_, _| {}).map(|_| ())
 }
 
 /// `run_tool`, calling `tick(cx, output_so_far_path)` about once a second while the tool runs,
-/// so long steps can show real progress.
-fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str)) -> Result<(), String> {
+/// so long steps can show real progress. Returns the output's last lines (scrubbed) once the tool has
+/// ended: a result a tool prints as its very last line is read from these, never from a tick, which
+/// may not come again after it.
+fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str)) -> Result<Vec<String>, String> {
     // Output is read through pipes and scrubbed line by line in memory: the raw text (hactool's
     // can name keys) never touches the disk, even if setup is killed.
     let out = Arc::new(Mutex::new(ToolOutput::default()));
@@ -479,11 +481,11 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     for r in readers {
         let _ = r.join();
     }
-    let lines = std::mem::take(&mut out.lock().unwrap().tail);
+    let lines: Vec<String> = std::mem::take(&mut out.lock().unwrap().tail).into();
     for line in &lines {
         cx.log(line);
     }
-    if status.success() { Ok(()) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
+    if status.success() { Ok(lines) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
 }
 
 /// What a helper printed, already scrubbed: the last 400 lines (where failures are reported) and
@@ -669,10 +671,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
         let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
         cmd.arg(&romfs);
         // import_all.py prints "== <script>" as it starts each of its five stages.
-        run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
-            if let Some(line) = seen.lines().rev().find(|l| l.starts_with("pokemon: ")) {
-                added = pokemon_added(line);
-            }
+        let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
             if let Some((i, name)) = letsgo_stage(seen) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind.
                 match pokemon_progress(seen).filter(|_| i == 5) {
@@ -687,12 +686,20 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
         .map_err(|e| {
             if e == CANCELLED { e } else { "Setup couldn't build the Let's Go models from your game files.".to_string() }
         })?;
+        // The count is the importer's last line, so it is read once the importer has ended.
+        added = pokemon_count(&output);
         let assets = repo(work).join("rust-prototype/assets");
         replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
         replace_dir(&assets.join("models"), &dir.join("assets/models"))
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
     result.map(|()| added)
+}
+
+/// The importer's count from its finished output: its last "pokemon: ..." line, in plain words; empty
+/// when it printed none.
+fn pokemon_count(output: &[String]) -> String {
+    output.iter().rev().find(|l| l.starts_with("pokemon: ")).map_or_else(String::new, |l| pokemon_added(l))
 }
 
 /// The importer's last line, "pokemon: 148 of 151 Pokemon added (not added: mr_mime, ditto); ...",
@@ -891,6 +898,26 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Fable's release review, finding 8: the importer prints its count as its very last line and
+    /// exits; the count must still reach the result and the import note. A real helper process prints
+    /// a stage line, then the count, then ends at once.
+    #[test]
+    fn the_count_printed_last_is_read_after_the_tool_ends() {
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None };
+        let mut cmd = crate::system::hidden("cmd");
+        cmd.args(["/C", "echo == import_letsgo_pokemon.py & echo pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"]);
+        let mut ticks_saw_count = false;
+        let output = super::run_tool_with(&mut cmd, &mut cx, false, |_, seen| ticks_saw_count |= seen.contains("pokemon: ")).unwrap();
+        assert_eq!(output.last().map(String::as_str), Some("pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"));
+        assert_eq!(super::pokemon_count(&output), "130 of 151 Pokémon added. Not added: Mr Mime, Ditto.");
+        // The ticks only ever see stage lines: the count can't come from them.
+        assert!(!ticks_saw_count);
+        assert_eq!(super::pokemon_count(&["== x".to_string()]), "");
+    }
+
     use super::*;
 
     #[test]
