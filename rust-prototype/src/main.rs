@@ -12,6 +12,7 @@ mod presentation;
 mod slice_start;
 mod story_bot;
 mod smoke;
+mod motion_probe;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -27,9 +28,13 @@ struct Simulation {
     free: firered_native_prototype::free::Controller,
     free_vector: [f32; 2],
     free_active: bool,
+    /// Free-movement position (x, z, height) before the latest tick, for drawing between ticks.
+    free_prev: Option<[f32; 3]>,
     world: World,
     game: Game,
     displayed: Vec3,
+    /// Draw between ticks (BL-2867); `--no-blend` turns it off for the motion probe's comparison.
+    blend: bool,
     accumulator: f64,
     controls: Input,
     moving: bool,
@@ -230,6 +235,8 @@ fn main() {
         .cloned();
     // Scripted virtual-controller check, see gamepad::pad_smoke.
     let pad_smoke = args.iter().any(|a| a == "--pad-smoke");
+    // Per-frame movement recording, see motion_probe.
+    let probe = args.iter().position(|a| a == "--motion-probe").and_then(|i| args.get(i + 1)).cloned();
     let smoke = args
         .iter()
         .any(|a| a == "--smoke" || a == "--diagonal-smoke" || a == "--free-smoke");
@@ -290,6 +297,7 @@ fn main() {
     }
     let qa = capture.is_some()
         || pad_smoke
+        || probe.is_some()
         || bot.enabled
         || smoke
         || field_smoke
@@ -324,7 +332,15 @@ fn main() {
     );
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke;
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none();
+    if probe.is_some() {
+        // The movement a player has by default (free, third-person camera), or the grid with --grid.
+        prefs.path = base.join("motion-probe-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = true;
+        prefs.free_move = !args.iter().any(|a| a == "--grid");
+        prefs.menu = false;
+    }
     if pad_smoke {
         // Settings toggles in the smoke must never rewrite the player's config.ini.
         prefs.path = base.join("pad-smoke-config.ini");
@@ -434,9 +450,11 @@ fn main() {
             free,
             free_vector: [0., 0.],
             free_active: prefs.free_move && prefs.third_person,
+            free_prev: None,
             world,
             game,
             displayed: pos,
+            blend: !args.iter().any(|a| a == "--no-blend"),
             accumulator: 0.,
             controls: Input::default(),
             moving: false,
@@ -485,7 +503,8 @@ fn main() {
                                 && !battle_smoke
                                 && !field_smoke
                                 && !scene_smoke
-                                && !pad_smoke),
+                                && !pad_smoke
+                                && probe.is_none()),
                         ..default()
                     }),
                     ..default()
@@ -527,6 +546,13 @@ fn main() {
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
         .add_systems(PreUpdate, display::hotkeys.after(gamepad::translate))
+        .insert_resource(motion_probe::MotionProbe::new(
+            probe.clone(),
+            args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
+        ))
+        .add_systems(Startup, motion_probe::fixed_frame_time)
+        .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
+        .add_systems(PostUpdate, motion_probe::record)
         .add_systems(Update, display::apply)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
@@ -802,6 +828,7 @@ fn advance(
     if free_mode != s.free_active && !s.game.busy() {
         s.free = firered_native_prototype::free::Controller::new(&s.game);
         s.free_active = free_mode;
+        s.free_prev = None;
     }
     s.accumulator += if replay.enabled {
         1. / TICK_HZ
@@ -814,6 +841,7 @@ fn advance(
         let controls = s.controls;
         let vector = s.free_vector;
         let active = s.free_active;
+        s.free_prev = Some([s.free.position[0], s.free.position[1], s.free.height]);
         let Simulation {
             game, world, free, ..
         } = &mut *s;
@@ -825,11 +853,25 @@ fn advance(
         s.controls.interact = false;
         if s.game.map != before {
             s.dirty = true;
+            s.free_prev = None; // a warp is drawn as a cut, not a slide
         }
     }
+    // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
+    // tick's position showed the player standing still for 1-3 frames and then jumping, against a
+    // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
+    // ticks instead, by how far the clock is into the next one. Scripted replays keep exact ticks.
+    let between = (!replay.enabled && s.blend).then(|| (s.accumulator * TICK_HZ).clamp(0., 1.) as f32);
     if s.free_active {
-        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, s.free.position[0], s.free.position[1]);
-        s.displayed = Vec3::new(s.free.position[0], s.free.height + ground, s.free.position[1]);
+        let now = [s.free.position[0], s.free.position[1], s.free.height];
+        let [x, z, height] = match (between, s.free_prev) {
+            // A jump of more than a few steps in one tick is a reset, not movement: no slide.
+            (Some(a), Some(prev)) if (now[0] - prev[0]).hypot(now[1] - prev[1]) < 1.0 => {
+                [0, 1, 2].map(|i| prev[i] + (now[i] - prev[i]) * a)
+            }
+            _ => now,
+        };
+        let ground = scenery.ground(p.letsgo_scenery, &s.game.map, x, z);
+        s.displayed = Vec3::new(x, height + ground, z);
         s.moving = s.free.moving;
         return;
     }
@@ -838,7 +880,10 @@ fn advance(
     s.displayed.y += scenery.ground(p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z);
     if let Some(m) = &s.game.motion {
         if m.target_map == s.game.map {
-            let t = m.progress();
+            let t = match between {
+                Some(a) => ((m.ticks as f32 + a) / m.duration as f32).min(1.),
+                None => m.progress(),
+            };
             let mut displayed = if p.smooth {
                 cell_position(m.from).lerp(cell_position(m.to), t)
             } else {
