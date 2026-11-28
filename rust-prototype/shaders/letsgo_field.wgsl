@@ -1,4 +1,4 @@
-// Fork stand-in for the original assets/shaders/letsgo_field.wgsl, which was never
+// Stand-in for the original assets/shaders/letsgo_field.wgsl, which was never
 // published: the repo's .gitignore excludes assets/, so the author's file is unknown.
 // Without any shader every Let's Go material (ground, houses, characters, battle stages) fails
 // to render, because letsgo_material::swap always moves glTF materials with `lg` extras onto

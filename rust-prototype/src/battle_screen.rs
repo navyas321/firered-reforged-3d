@@ -296,7 +296,7 @@ pub(super) fn draw(
         ),
     >,
 ) {
-    // Fork: prompts name controller buttons while a controller is the last input used.
+    // Prompts name controller buttons while a controller is the last input used.
     use bevy::input::gamepad::GamepadButton as Gb;
     let ui = pad.shows_pad();
     let n = |b: Gb| pad.name(b);
@@ -322,7 +322,7 @@ pub(super) fn draw(
         }
     }
     // Keep text shaping stable between actions; this screen is turn-driven.
-    // Fork: also redraw when prompts switch between keyboard and controller.
+    // Also redraw when prompts switch between keyboard and controller.
     let mode = (ui, pad.style);
     let mode_changed = *shown != Some(mode);
     *shown = Some(mode);

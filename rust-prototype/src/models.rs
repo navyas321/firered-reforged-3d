@@ -176,7 +176,7 @@ pub(super) fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Fork: assets/models/slice-models.json beside the exe (written by tools/letsgo importers from the
+    // assets/models/slice-models.json beside the exe (written by tools/letsgo importers from the
     // player's own Let's Go RomFS) overrides the built-in default, so release builds can use imported models.
     let asset_root = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
     let runtime: Option<Vec<serde_json::Value>> = std::fs::read_to_string(asset_root.join("models/slice-models.json")).ok()

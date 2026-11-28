@@ -5,7 +5,6 @@ use bevy::camera::{RenderTarget, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
-use bevy::render::render_resource::TextureFormat;
 use firered_native_prototype::Prop;
 use std::collections::HashMap;
 
@@ -242,13 +241,10 @@ pub(super) fn setup(
         .build(),
         Transform::from_xyz(-10., 24., 10.).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    // Render the scene at the prototype window resolution to avoid pixelated upscaling.
+    // The scene renders at 1080p or more and follows the window's size (display::apply).
     // UI renders at window resolution so instructions stay readable.
-    let image = images.add(Image::new_target_texture(
-        1280,
-        720,
-        TextureFormat::Rgba8UnormSrgb,
-    ));
+    let image = images.add(super::display::new_scene_image());
+    c.insert_resource(super::display::SceneTarget(image.clone()));
     c.spawn((
         SceneCamera,
         Camera3d::default(),

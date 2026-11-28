@@ -13,13 +13,13 @@ sys.path.insert(0,str(TOOL/'src'))
 from gba_audio.native import extract_songs, FMT_MP2K
 from gba_audio.wav import render_pak_song
 rom=(ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba').read_bytes()
-assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # fork: accept USA Rev 1
+assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # also accept USA Rev 1
 SYMBOLS='all_symbols_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'all_symbols.tsv'  # Rev 1 addresses differ
 symbols={}
 for line in (ROOT.parent/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYMBOLS)).read_text().splitlines():
     f=line.split('	')
     if len(f)>=6 and not line.startswith('#'):symbols[f[5]]=int(f[0],16)
-SONG_TABLE=symbols['gSongTable']-0x08000000  # fork: rev-independent song table
+SONG_TABLE=symbols['gSongTable']-0x08000000  # song table address from symbols, so it works for every revision
 out=ROOT/'assets/music';out.mkdir(parents=True,exist_ok=True)
 provenance={'renderer':'https://github.com/mudassarzahid/gba-audio-tools','revision':REV,'rom_sha1':hashlib.sha1(rom).hexdigest(),'songs':{}}
 for index,name,pointer in [(300,'pallet',symbols['mus_pallet']),(291,'route1',symbols['mus_route1'])]:

@@ -130,7 +130,7 @@ impl Field {
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
-    /// Fork: a Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
+    /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
     pub fn wants_choice(&self) -> bool {
         matches!(self.waiting, Some(Host::YesNo(..)) | Some(Host::Multichoice { .. }))
     }
