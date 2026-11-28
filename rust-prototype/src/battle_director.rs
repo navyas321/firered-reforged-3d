@@ -7,6 +7,10 @@
 //! - Each choice: the rules' new lines one by one, then the buttons again, or the ending (A3): the last
 //!   lines, then the battle returns to the field by itself (fade out, back, fade in). Esc no longer
 //!   leaves a world battle; the practice battle on B keeps its own Esc and is not directed.
+//! - The catch (W3, A3): the ball flies in an arc and the Pokemon shrinks into it, the ball drops and
+//!   rocks once per shake the formula gave (0 to 3), then bursts open with FireRed's line for that count
+//!   and the battle goes on, or clicks shut: "Gotcha! PIDGEY was caught!", "PIDGEY was added to your
+//!   team." (or "... was sent to the PC."), and the battle returns.
 //! - Confirm (Space or Enter; A on a controller) skips the current line; holding it runs through. Game
 //!   speed (2x, 4x) speeds the beats up. After the return, movement waits for the fade and keys held
 //!   during the battle do not carry over as a step.
@@ -27,6 +31,59 @@ pub(super) enum Beat {
     Choose,
     /// The battle is over: fade out, back to the field, fade in.
     Return,
+    /// The ball flies in an arc to the Pokemon, which shrinks into it (W3).
+    Throw,
+    /// The ball lies on the ground and rocks once.
+    Rock,
+    /// The ball bursts open and the Pokemon comes back out.
+    BreakOut,
+    /// The ball clicks shut: caught.
+    Click,
+}
+
+/// Where the ball is, for the stage to draw (W3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Ball {
+    /// In flight, 0 at the thrower to 1 at the Pokemon.
+    Flying(f32),
+    /// On the ground, tilted by this many radians.
+    Resting(f32),
+    /// Bursting open, 0 to 1.
+    Opening(f32),
+}
+
+const THROW_SECS: f32 = 0.7;
+const ROCK_SECS: f32 = 0.55;
+const BREAK_SECS: f32 = 0.3;
+const CLICK_SECS: f32 = 0.4;
+
+/// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`).
+pub(super) fn catch_shakes(line: &str) -> Option<u8> {
+    match line {
+        "Oh no! The Pokémon broke free!" => Some(0),
+        "Aww! It appeared to be caught!" => Some(1),
+        "Aargh! Almost had it!" => Some(2),
+        "Shoot! It was so close too!" => Some(3),
+        l if l.starts_with("Gotcha! ") => Some(4),
+        _ => None,
+    }
+}
+
+/// A catch's beats (W3): the throw, one rock per shake (three before a click), then the break-out and
+/// FireRed's line, or the click, "Gotcha!" and where the Pokemon went.
+pub(super) fn catch_beats(line: &str, shakes: u8, foe: &str, to_team: bool) -> Vec<Beat> {
+    let mut beats = vec![Beat::Throw];
+    beats.extend(std::iter::repeat_n(Beat::Rock, usize::from(shakes.min(3))));
+    if shakes >= 4 {
+        let name = foe.to_uppercase();
+        beats.push(Beat::Click);
+        beats.push(Beat::Line(line.to_owned()));
+        beats.push(Beat::Line(if to_team { format!("{name} was added to your team.") } else { format!("{name} was sent to the PC.") }));
+    } else {
+        beats.push(Beat::BreakOut);
+        beats.push(Beat::Line(line.to_owned()));
+    }
+    beats
 }
 
 /// How long a flash, a line and each half of the return take (seconds at 1x).
@@ -50,9 +107,20 @@ pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
     ]
 }
 
-/// After a choice: the rules' new lines, then the buttons again, or (the battle over) the return.
+/// After a choice: the rules' new lines, then the buttons again, or (the battle over) the return. A
+/// catch line becomes the catch (W3); `foe` and `to_team` say what a catch line names.
 pub(super) fn turn_beats(new_lines: &[String], over: bool) -> Vec<Beat> {
-    let mut beats: Vec<Beat> = new_lines.iter().filter(|l| !l.trim().is_empty()).map(|l| Beat::Line(l.clone())).collect();
+    turn_beats_with(new_lines, over, "", true)
+}
+
+pub(super) fn turn_beats_with(new_lines: &[String], over: bool, foe: &str, to_team: bool) -> Vec<Beat> {
+    let mut beats = Vec::new();
+    for l in new_lines.iter().filter(|l| !l.trim().is_empty()) {
+        match catch_shakes(l) {
+            Some(shakes) => beats.extend(catch_beats(l, shakes, foe, to_team)),
+            None => beats.push(Beat::Line(l.clone())),
+        }
+    }
     beats.push(if over { Beat::Return } else { Beat::Choose });
     beats
 }
@@ -78,6 +146,9 @@ pub(super) struct Player {
     pub white: f32,
     /// The return's second half is playing (on the field: movement waits for it).
     pub fading_in: bool,
+    /// The ball, while a catch plays (W3), and how far the Pokemon is inside it (0 out, 1 in).
+    pub ball: Option<Ball>,
+    pub foe_hidden: f32,
 }
 
 impl Player {
@@ -130,6 +201,38 @@ impl Player {
             }
             Beat::Line(_) => confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= LINE_SECS,
             Beat::Choose => false,
+            Beat::Throw => {
+                let k = (self.t / THROW_SECS).min(1.);
+                self.ball = Some(Ball::Flying(k));
+                // The Pokemon shrinks into the ball over the last third of the flight.
+                self.foe_hidden = ((k - 0.66) / 0.34).clamp(0., 1.);
+                self.t >= THROW_SECS
+            }
+            Beat::Rock => {
+                let k = (self.t / ROCK_SECS).min(1.);
+                // One rock: tip one way and back, then a short rest.
+                let tilt = if k < 0.7 { (k / 0.7 * std::f32::consts::TAU).sin() * 0.4 } else { 0. };
+                self.ball = Some(Ball::Resting(tilt));
+                self.foe_hidden = 1.;
+                self.t >= ROCK_SECS
+            }
+            Beat::BreakOut => {
+                let k = (self.t / BREAK_SECS).min(1.);
+                self.ball = Some(Ball::Opening(k));
+                self.foe_hidden = 1. - k;
+                if self.t >= BREAK_SECS {
+                    self.ball = None;
+                    self.foe_hidden = 0.;
+                    true
+                } else {
+                    false
+                }
+            }
+            Beat::Click => {
+                self.ball = Some(Ball::Resting(0.));
+                self.foe_hidden = 1.;
+                self.t >= CLICK_SECS
+            }
             Beat::Return => {
                 if !self.fading_in {
                     self.black = (self.t / RETURN_FADE_SECS).min(1.);
@@ -221,6 +324,7 @@ pub(super) fn run(
     mut screen: ResMut<battle_screen::Screen>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     p: Res<Preferences>,
+    session: Res<super::persistence::Session>,
     time: Res<Time>,
     mut black: Query<&mut BackgroundColor, (With<Black>, Without<White>)>,
     mut white: Query<&mut BackgroundColor, (With<White>, Without<Black>)>,
@@ -244,7 +348,10 @@ pub(super) fn run(
             let new: Vec<String> = screen.battle.log[d.log_seen..].to_vec();
             d.log_seen = screen.battle.log.len();
             let over = screen.battle.winner.is_some();
-            d.player.chosen(turn_beats(&new, over));
+            // A caught Pokemon joins the team if there is room (the field adds it after the battle).
+            let to_team = session.state.party.len() < 6;
+            let foe = screen.battle.mons[1].name.clone();
+            d.player.chosen(turn_beats_with(&new, over, &foe, to_team));
         }
         let dt = time.delta_secs().min(0.1) * f32::from(p.game_speed.max(1));
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
@@ -361,6 +468,34 @@ mod tests {
         let (shown, cue) = play_until_choose(&mut r);
         assert_eq!(cue, Some(Cue::LeaveBattle));
         assert_eq!(shown.last().map(String::as_str), Some("Got away safely!"));
+    }
+
+    #[test]
+    fn a_catch_throws_rocks_once_per_shake_then_breaks_out_or_clicks() {
+        // Two shakes: throw, two rocks, the break-out and its line, the foe's turn, the buttons.
+        let beats = turn_beats_with(&["Aargh! Almost had it!".into(), "PIDGEY used TACKLE!".into()], false, "Pidgey", true);
+        assert_eq!(beats, vec![Beat::Throw, Beat::Rock, Beat::Rock, Beat::BreakOut, Beat::Line("Aargh! Almost had it!".into()), Beat::Line("PIDGEY used TACKLE!".into()), Beat::Choose]);
+        // Caught: three rocks, the click, "Gotcha!", where it went, the return.
+        let beats = turn_beats_with(&["Gotcha! Pidgey was caught!".into()], true, "Pidgey", false);
+        assert_eq!(beats, vec![Beat::Throw, Beat::Rock, Beat::Rock, Beat::Rock, Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into()), Beat::Line("PIDGEY was sent to the PC.".into()), Beat::Return]);
+        // No shake: straight out again.
+        assert_eq!(catch_beats("Oh no! The Pokémon broke free!", 0, "Rattata", true)[..2], [Beat::Throw, Beat::BreakOut]);
+        // Played: the Pokemon is inside while the ball rocks, and back out after the break-out.
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        p.step(0.01, false, false);
+        p.chosen(turn_beats_with(&["Aww! It appeared to be caught!".into()], false, "Pidgey", true));
+        let mut inside_while_rocking = false;
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+            if matches!(p.ball, Some(Ball::Resting(_))) {
+                inside_while_rocking |= p.foe_hidden == 1.;
+            }
+            if p.choosing() {
+                break;
+            }
+        }
+        assert!(inside_while_rocking && p.choosing() && p.ball.is_none() && p.foe_hidden == 0.);
     }
 
     #[test]

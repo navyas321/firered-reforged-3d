@@ -726,7 +726,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::camera).chain(),
+                (battle_stage::update, battle_stage::camera, battle_stage::ball).chain(),
                 presentation::sway,
                 models::update,
                 music::update,
