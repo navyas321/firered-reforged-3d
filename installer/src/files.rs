@@ -70,16 +70,54 @@ pub struct Nsp {
     pub rights_id: [u8; 16],
     pub title_key: [u8; 16],
     pub program: Entry,
+    /// Title version (e.g. 131072), from the NSP's cnmt.xml or the usual `[v131072]` file-name tag.
+    pub version: Option<u32>,
+}
+
+/// The Let's Go update setup was tested with: 1.0.2, title version 131072.
+pub const TESTED_UPDATE: u32 = 131072;
+
+/// Let's Go's display version for a title version (1.0.x = x * 65536).
+pub fn display_version(v: u32) -> String {
+    format!("1.0.{}", v / 65536)
 }
 
 impl Nsp {
     pub fn describe(&self) -> String {
         if self.update {
-            format!("Update for {}", self.game.name())
+            match self.version {
+                Some(v) => format!("Update {} (v{v}) for {}", display_version(v), self.game.name()),
+                None => format!("Update for {} (version unknown)", self.game.name()),
+            }
         } else {
             format!("{} (game)", self.game.name())
         }
     }
+    /// A note when this update isn't the tested one (it may still work).
+    pub fn version_note(&self) -> Option<String> {
+        if !self.update || self.version == Some(TESTED_UPDATE) {
+            return None;
+        }
+        Some(format!(
+            "Setup was tested with update {} (v{TESTED_UPDATE}). Other versions may still work.",
+            display_version(TESTED_UPDATE)
+        ))
+    }
+}
+
+/// Title version from a cnmt.xml (`<Version>131072</Version>`).
+fn xml_version(xml: &str) -> Option<u32> {
+    let start = xml.find("<Version>")? + "<Version>".len();
+    let end = xml[start..].find("</Version>")? + start;
+    xml[start..end].trim().parse().ok()
+}
+
+/// Title version from the usual dump file-name tag, e.g. `...[v131072].nsp`.
+fn name_version(path: &Path) -> Option<u32> {
+    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    let start = name.rfind("[v")? + 2;
+    let end = name[start..].find(']')? + start;
+    name[start..end].parse().ok()
 }
 
 pub fn pfs0_entries(file: &mut File) -> Result<Vec<Entry>, String> {
@@ -162,7 +200,13 @@ pub fn identify_nsp(path: &Path) -> Result<Nsp, String> {
         .max_by_key(|e| e.size)
         .cloned()
         .ok_or_else(bad_nsp)?;
-    Ok(Nsp { path: path.into(), game, update, rights_id, title_key, program })
+    let xml = entries.iter().find(|e| e.name.ends_with(".cnmt.xml") && e.size < 1 << 16).and_then(|e| {
+        let mut buf = vec![0u8; e.size as usize];
+        file.seek(SeekFrom::Start(e.offset)).and_then(|_| file.read_exact(&mut buf)).ok()?;
+        xml_version(&String::from_utf8_lossy(&buf))
+    });
+    let version = xml.or_else(|| name_version(path));
+    Ok(Nsp { path: path.into(), game, update, rights_id, title_key, program, version })
 }
 
 /// What the keys file looks like (counts only; key values are never kept or shown).
@@ -250,6 +294,20 @@ mod tests {
         assert!(identify_nsp(&temp("other.nsp", &nsp(0x0100_0000_0000_1000, 0))).is_err());
         assert!(identify_nsp(&temp("personal.nsp", &nsp(EEVEE, 1))).unwrap_err().contains("personalized"));
         assert!(identify_nsp(&temp("junk.nsp", b"not an nsp at all")).is_err());
+    }
+
+    #[test]
+    fn update_version_comes_from_the_file_name_tag_and_is_named() {
+        let tagged = identify_nsp(&temp("Eevee update [0100187003A36800][US][v131072].nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
+        assert_eq!(tagged.version, Some(131072));
+        assert_eq!(tagged.describe(), "Update 1.0.2 (v131072) for Pokémon: Let's Go, Eevee!");
+        assert_eq!(tagged.version_note(), None);
+        let older = identify_nsp(&temp("Eevee update [v65536].nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
+        assert_eq!(older.describe(), "Update 1.0.1 (v65536) for Pokémon: Let's Go, Eevee!");
+        assert!(older.version_note().unwrap().contains("1.0.2 (v131072)"));
+        let unknown = identify_nsp(&temp("upd.nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
+        assert!(unknown.describe().contains("version unknown") && unknown.version_note().is_some());
+        assert_eq!(xml_version("<ContentMeta><Version>131072</Version></ContentMeta>"), Some(131072));
     }
 
     #[test]

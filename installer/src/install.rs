@@ -293,12 +293,19 @@ fn python(work: &Path) -> PathBuf {
 /// Runs a helper program with no window, appending its output to the log (scrubbed of anything
 /// that looks like key material). Returns a plain error when it fails.
 fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> Result<(), String> {
+    run_tool_with(cmd, cx, scrub_keys, |_, _| {})
+}
+
+/// `run_tool`, calling `tick(cx, output_so_far_path)` about once a second while the tool runs,
+/// so long steps can show real progress.
+fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &Path)) -> Result<(), String> {
     let out_path = std::env::temp_dir().join(format!("fr3d-setup-{}.out", std::process::id()));
     let out = File::create(&out_path).map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     cmd.stdout(out).stderr(err).stdin(std::process::Stdio::null());
     cx.log(&format!("> {:?} {:?}", cmd.get_program(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()));
     let mut child = cmd.spawn().map_err(|e| format!("could not start a helper program ({e})"))?;
+    let mut polls = 0u32;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
@@ -308,6 +315,10 @@ fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> 
             let _ = child.wait();
             let _ = std::fs::remove_file(&out_path);
             return Err(CANCELLED.into());
+        }
+        polls += 1;
+        if polls % 5 == 0 {
+            tick(cx, &out_path);
         }
         std::thread::sleep(Duration::from_millis(200));
     };
@@ -441,7 +452,10 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
         }
         std::fs::write(home.join(".switch/title.keys"), keys).map_err(|e| e.to_string())?;
 
-        cx.activity("Unpacking Let's Go (this takes a few minutes)", None);
+        cx.activity("Unpacking Let's Go (this takes a few minutes)", Some(0.0));
+        // The unpacked game is about the size of the program files copied out of the NSPs, so
+        // progress is the data written so far against that (held just below 100% until done).
+        let expected = lg.game.program.size.max(1);
         let mut cmd = system::hidden(work.join("importer/hactool/hactool.exe"));
         cmd.arg("-k").arg(&lg.keys.path).arg("-t").arg("nca").env("HOME", &home).env("USERPROFILE", &home);
         if lg.update.is_some() {
@@ -450,7 +464,10 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
             cmd.arg(format!("--romfsdir={}", romfs.display())).arg(&base_nca);
         }
         cmd.current_dir(&lgdir);
-        let unpacked = run_tool(&mut cmd, cx, true);
+        let unpacked = run_tool_with(&mut cmd, cx, true, |cx, _| {
+            let written = system::folder_size(&romfs);
+            cx.fraction((written as f32 / expected as f32).min(0.99));
+        });
         let _ = std::fs::remove_dir_all(&home);
         let _ = std::fs::remove_file(&base_nca);
         let _ = std::fs::remove_file(&update_nca);
@@ -461,10 +478,17 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
             return Err("Setup couldn't open your Let's Go game. Check that the keys file comes from a Switch whose system version is at least as new as the game and its update, and that the game files are complete.".into());
         }
 
-        cx.activity("Building Let's Go models, scenery and battle arenas (this takes a few minutes)", None);
+        cx.activity("Building Let's Go models: scenery (1 of 5)", Some(0.0));
         let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
         cmd.arg(&romfs);
-        run_tool(&mut cmd, cx, false).map_err(|e| {
+        // import_all.py prints "== <script>" as it starts each of its five stages.
+        run_tool_with(&mut cmd, cx, false, |cx, out| {
+            let text = std::fs::read_to_string(out).unwrap_or_default();
+            if let Some((i, name)) = letsgo_stage(&text) {
+                cx.activity(&format!("Building Let's Go models: {name} ({i} of 5)"), Some((i - 1) as f32 / 5.0));
+            }
+        })
+        .map_err(|e| {
             if e == CANCELLED { e } else { "Setup couldn't build the Let's Go models from your game files.".to_string() }
         })?;
         let assets = repo(work).join("rust-prototype/assets");
@@ -473,6 +497,19 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
     result
+}
+
+/// The Let's Go import stage the output has reached: (1-based index, plain name).
+fn letsgo_stage(output: &str) -> Option<(usize, &'static str)> {
+    const STAGES: [(&str, &str); 5] = [
+        ("import_letsgo_field.py", "scenery"),
+        ("import_letsgo_kit.py", "trees, fences and props"),
+        ("import_letsgo_battle.py", "battle arenas"),
+        ("import_letsgo_trainers.py", "people"),
+        ("import_letsgo_pokemon.py", "Pokémon"),
+    ];
+    let last = output.lines().rev().find(|l| l.starts_with("== "))?;
+    STAGES.iter().position(|(script, _)| last.contains(script)).map(|i| (i + 1, STAGES[i].1))
 }
 
 fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
@@ -558,6 +595,15 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lets_go_build_stage_is_read_from_the_importer_output() {
+        assert_eq!(letsgo_stage(""), None);
+        assert_eq!(letsgo_stage("model manifest: 16 keys\n== import_letsgo_field.py C:/romfs out\nPAL...\n"), Some((1, "scenery")));
+        let later = "== import_letsgo_field.py r o\n...\n== import_letsgo_kit.py r o\n== import_letsgo_battle.py r o\nbattle ok\n";
+        assert_eq!(letsgo_stage(later), Some((3, "battle arenas")));
+        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n"), Some((5, "Pokémon")));
+    }
 
     #[test]
     fn key_material_never_reaches_the_log() {

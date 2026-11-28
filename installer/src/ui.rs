@@ -214,28 +214,95 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
-fn status_line(ui: &mut egui::Ui, ok: Option<&str>, err: Option<&str>, empty: &str) {
-    if let Some(e) = err {
-        ui.label(RichText::new(format!("✖ {e}")).color(BAD));
-    } else if let Some(o) = ok {
-        ui.label(RichText::new(format!("✔ {o}")).color(OK));
-    } else {
-        ui.label(RichText::new(empty).color(DIM).small());
+/// Small drawn marks (the built-in fonts have no circle or check glyphs, which showed as boxes).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Done,
+    Current,
+    Waiting,
+    Bad,
+    Note,
+}
+
+fn mark(ui: &mut egui::Ui, m: Mark) {
+    use egui::{Stroke, vec2};
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
+    let c = rect.center();
+    let p = ui.painter();
+    let white = Stroke::new(2.0, Color32::WHITE);
+    match m {
+        Mark::Done => {
+            p.circle_filled(c, 8.0, OK);
+            p.line_segment([c + vec2(-4.0, 0.0), c + vec2(-1.2, 3.0)], white);
+            p.line_segment([c + vec2(-1.2, 3.0), c + vec2(4.0, -3.2)], white);
+        }
+        Mark::Bad => {
+            p.circle_filled(c, 8.0, BAD);
+            p.line_segment([c + vec2(-3.2, -3.2), c + vec2(3.2, 3.2)], white);
+            p.line_segment([c + vec2(-3.2, 3.2), c + vec2(3.2, -3.2)], white);
+        }
+        Mark::Current => {
+            p.circle_filled(c, 6.5, ACCENT);
+        }
+        Mark::Waiting => {
+            p.circle_stroke(c, 6.0, Stroke::new(1.5, DIM));
+        }
+        Mark::Note => {
+            p.circle_filled(c, 3.5, DIM);
+        }
     }
 }
 
-/// One "label · file name · Browse · Clear" row. Returns a newly chosen path.
+/// A mark and a line of text, the text wrapping beside the mark.
+fn marked(ui: &mut egui::Ui, m: Mark, text: RichText) {
+    ui.horizontal_top(|ui| {
+        mark(ui, m);
+        ui.add(egui::Label::new(text).wrap());
+    });
+}
+
+/// Width of the label column in the game-files rows; file names and statuses line up after it.
+const LABEL_W: f32 = 170.0;
+
+fn status_line(ui: &mut egui::Ui, ok: Option<&str>, err: Option<&str>, empty: &str) {
+    if let Some(e) = err {
+        marked(ui, Mark::Bad, RichText::new(e).color(BAD));
+    } else if let Some(o) = ok {
+        marked(ui, Mark::Done, RichText::new(o).color(OK));
+    } else if !empty.is_empty() {
+        marked(ui, Mark::Note, RichText::new(empty).color(DIM));
+    }
+}
+
+/// The status under a file row, starting where the file name starts.
+fn row_status(ui: &mut egui::Ui, ok: Option<&str>, err: Option<&str>, empty: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+        ui.vertical(|ui| status_line(ui, ok, err, empty));
+    });
+}
+
+/// One row: label | file name | Browse | Clear, all left-aligned in fixed columns.
+/// Returns a newly chosen path, and whether Clear was pressed.
 fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&str, &[&str]), title: &str) -> (Option<PathBuf>, bool) {
     let mut picked = None;
     let mut cleared = false;
+    let left = egui::Layout::left_to_right(egui::Align::Center);
     ui.horizontal(|ui| {
-        ui.add_sized([150.0, 24.0], egui::Label::new(RichText::new(label).strong()));
+        ui.allocate_ui_with_layout(Vec2::new(LABEL_W, 34.0), left, |ui| {
+            ui.set_min_width(LABEL_W);
+            ui.label(RichText::new(label).strong());
+        });
         let shown = current
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Not chosen".into());
-        let width = (ui.available_width() - 190.0).max(80.0);
-        ui.add_sized([width, 24.0], egui::Label::new(RichText::new(shown).color(if current.is_some() { Color32::WHITE } else { DIM })).truncate());
+        let name_w = (ui.available_width() - 200.0).max(80.0);
+        ui.allocate_ui_with_layout(Vec2::new(name_w, 34.0), left, |ui| {
+            ui.set_min_width(name_w);
+            let color = if current.is_some() { Color32::WHITE } else { DIM };
+            ui.add(egui::Label::new(RichText::new(shown).color(color)).truncate());
+        });
         if ui.add(secondary("Browse…")).clicked() {
             let mut dialog = rfd::FileDialog::new().set_title(title).add_filter(filter.0, filter.1);
             if let Some(dir) = current.and_then(Path::parent) {
@@ -243,7 +310,7 @@ fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&st
             }
             picked = dialog.pick_file();
         }
-        if current.is_some() && ui.add(egui::Button::new("✕").min_size(Vec2::new(34.0, 34.0))).on_hover_text("Clear").clicked() {
+        if current.is_some() && ui.add(egui::Button::new("Clear").min_size(Vec2::new(70.0, 34.0))).clicked() {
             cleared = true;
         }
     });
@@ -302,15 +369,15 @@ impl App {
         };
         let current = steps.iter().position(|(p, _)| *p == self.page).unwrap_or(0);
         for (i, (_, name)) in steps.iter().enumerate() {
-            let (mark, color) = if i < current {
-                ("✔", OK)
+            let m = if i < current {
+                Mark::Done
             } else if i == current {
-                ("●", ACCENT)
+                Mark::Current
             } else {
-                ("○", DIM)
+                Mark::Waiting
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(mark).color(color));
+                mark(ui, m);
                 let text = RichText::new(*name);
                 ui.label(if i == current { text.strong().color(Color32::WHITE) } else { text.color(DIM) });
             });
@@ -558,8 +625,12 @@ impl App {
                 self.rom.result = Some(files::identify_rom(&p));
                 self.rom.path = Some(p);
             }
-            let empty = if rom_added { "✔ Already added. Choose a file only to add it again." } else { "Not added. The game works without it, just without battle sprites or music." };
-            status_line(ui, self.rom.ok().map(|r| r.name).as_deref(), self.rom.error(), empty);
+            if rom_added && self.rom.path.is_none() {
+                row_status(ui, Some("Already added. Choose a file only to add it again."), None, "");
+            } else {
+                let empty = "Optional. Without it the game has no battle sprites or music.";
+                row_status(ui, self.rom.ok().map(|r| r.name).as_deref(), self.rom.error(), empty);
+            }
         });
         ui.add_space(12.0);
 
@@ -569,11 +640,13 @@ impl App {
                 ui.label(RichText::new("Pokémon: Let's Go").size(18.0).strong());
                 ui.label(RichText::new("adds 3D models, scenery and battle arenas").color(DIM));
             });
-            ui.label(RichText::new("Use your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, and the keys file from your Switch (the same prod.keys file Switch emulators ask for).").small().color(DIM));
+            ui.label(RichText::new("Use your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, and the keys file from your Switch (the same prod.keys file Switch emulators ask for).").color(DIM));
             ui.add_space(4.0);
+            let tested = files::display_version(files::TESTED_UPDATE);
+            let update_hint = format!("Recommended: update {tested} (v{}), the version setup was tested with.", files::TESTED_UPDATE);
             for (which, label, title) in [
                 (0, "Game (.nsp)", "Choose your Let's Go game file"),
-                (1, "Update (.nsp)", "Choose the Let's Go update file (recommended)"),
+                (1, "Update (.nsp)", "Choose the Let's Go update file"),
             ] {
                 let pick = if which == 0 { &mut self.game } else { &mut self.update };
                 let (picked, cleared) = file_row(ui, label, pick.path.as_deref(), ("Switch game", &["nsp"]), title);
@@ -584,8 +657,11 @@ impl App {
                     pick.result = Some(files::identify_nsp(&p));
                     pick.path = Some(p);
                 }
-                let empty = if which == 0 { "Not chosen" } else { "Recommended: the update the game was tested with. Optional." };
-                status_line(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
+                let empty = if which == 0 { "Needed to add Let's Go." } else { update_hint.as_str() };
+                row_status(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
+                if let Some(note) = pick.ok().and_then(|n| n.version_note()) {
+                    row_status(ui, None, None, &note);
+                }
             }
             let (picked, cleared) = file_row(ui, "Keys (prod.keys)", self.keys.path.as_deref(), ("Keys file", &["keys", "txt"]), "Choose your prod.keys file");
             if cleared {
@@ -595,17 +671,18 @@ impl App {
                 self.keys.result = Some(files::identify_keys(&p));
                 self.keys.path = Some(p);
             }
-            status_line(ui, self.keys.ok().map(|_| "Keys file found".to_string()).as_deref(), self.keys.error(), "Not chosen");
+            row_status(ui, self.keys.ok().map(|_| "Keys file found".to_string()).as_deref(), self.keys.error(), "Needed to open the Let's Go files.");
+            ui.add_space(4.0);
             match self.letsgo() {
                 Err(e) => {
-                    ui.label(RichText::new(e).color(Color32::from_rgb(240, 190, 90)));
+                    marked(ui, Mark::Bad, RichText::new(e).color(Color32::from_rgb(240, 190, 90)));
                 }
                 Ok(Some(lg)) => {
                     let gb = install::letsgo_space(&lg).div_ceil(1 << 30);
-                    ui.label(RichText::new(format!("Takes a few minutes, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.3 GB.")).small().color(DIM));
+                    marked(ui, Mark::Note, RichText::new(format!("Takes a few minutes, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.3 GB.")).color(DIM));
                 }
                 Ok(None) if lg_added => {
-                    ui.label(RichText::new("✔ Already added. Choose files only to add them again.").color(OK));
+                    marked(ui, Mark::Done, RichText::new("Already added. Choose files only to add them again.").color(OK));
                 }
                 Ok(None) => {}
             }
@@ -628,24 +705,22 @@ impl App {
             for part in &s.parts {
                 ui.horizontal(|ui| {
                     match part.state {
-                        State::Waiting => {
-                            ui.label(RichText::new("○").color(DIM));
-                        }
+                        State::Waiting => mark(ui, Mark::Waiting),
                         State::Running => {
-                            ui.spinner();
+                            ui.add(egui::Spinner::new().size(18.0));
                         }
-                        State::Done => {
-                            ui.label(RichText::new("✔").color(OK));
-                        }
-                        State::Failed => {
-                            ui.label(RichText::new("✖").color(BAD));
-                        }
+                        State::Done => mark(ui, Mark::Done),
+                        State::Failed => mark(ui, Mark::Bad),
                     }
                     ui.label(RichText::new(&part.title).strong());
                 });
                 if !part.message.is_empty() && (part.state == State::Failed || s.finished) {
                     let color = if part.state == State::Failed { BAD } else { DIM };
-                    ui.indent(&part.title, |ui| ui.label(RichText::new(&part.message).color(color)));
+                    ui.horizontal(|ui| {
+                        // Line the message up with the part title, past the 18 px mark.
+                        ui.add_space(18.0 + ui.spacing().item_spacing.x);
+                        ui.add(egui::Label::new(RichText::new(&part.message).color(color)).wrap());
+                    });
                 }
             }
         });
@@ -666,12 +741,37 @@ impl App {
         let game_ok = s.parts.first().is_some_and(|p| p.state == State::Done);
         if game_ok {
             ui.add_space(4.0);
-            ui.checkbox(&mut self.fullscreen, "Play in fullscreen (F11 or Alt+Enter switches it any time)");
+            ui.checkbox(&mut self.fullscreen, "Play in fullscreen (F12, or hold View on a controller, switches it any time)");
             ui.add_space(8.0);
             card(ui, |ui| {
                 ui.label(RichText::new("Controls").strong());
-                ui.label("Move: WASD or the left stick    Interact: Space or A    Run: Shift or B");
-                ui.label("Camera: mouse or the right stick    Settings: Tab or Menu    Fullscreen: F11");
+                ui.add_space(2.0);
+                egui::Grid::new("controls").num_columns(3).spacing([28.0, 6.0]).show(ui, |ui| {
+                    for (i, (action, keys, pad)) in [
+                        ("", "Keyboard and mouse", "Controller"),
+                        ("Move", "W A S D", "Left stick"),
+                        ("Talk, continue", "Space", "A"),
+                        ("Run", "Hold Shift", "Hold B"),
+                        ("Look around", "Mouse", "Right stick"),
+                        ("Settings", "Tab", "Menu"),
+                        ("Fullscreen", "F12", "Hold View"),
+                        ("Hide the text box", "F1", "Tap View"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if i == 0 {
+                            ui.label("");
+                            ui.label(RichText::new(keys).color(DIM));
+                            ui.label(RichText::new(pad).color(DIM));
+                        } else {
+                            ui.label(action);
+                            ui.label(RichText::new(keys).strong());
+                            ui.label(RichText::new(pad).strong());
+                        }
+                        ui.end_row();
+                    }
+                });
             });
         }
         if failed {
