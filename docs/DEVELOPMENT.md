@@ -95,8 +95,9 @@ Every change is checked at four levels before it merges (the PR template asks fo
 
 Rules that hold for every change:
 
-- **Independent review at milestones.** Before a release (or another major milestone), someone other
-  than the author audits the work against what was asked.
+- **Independent review only at milestones, right before a release.** Someone other than the author
+  audits everything since the last release against what was asked, and its findings are fixed before
+  the tag. Individual commits and fixes between releases are not sent for review.
 - **A green CI run is not the test.** CI builds, unit-tests and smoke-tests the setup on a runner
   without a GPU or game files; in-game behaviour is verified on a real PC with real files.
 - **Never ship a red check.** If a smoke test or capture fails, fix it or revert; never commit around it.
@@ -108,9 +109,10 @@ Rules that hold for every change:
 changes skip it): it builds the game and the setup, runs the setup's unattended install/check/uninstall
 test and uploads `FireRed-Reforged-3D-Setup.exe` as a workflow artifact.
 
-Releases are standard tags. Versions stay below 1.0 until the project is called stable: a new feature
-bumps the minor version (0.2.0 → 0.3.0), a fix the patch version. `VERSION` holds the next release;
-the tag must match it or the build fails.
+Releases are standard tags, and each one is a large wave: a minor release (0.2.0 → 0.3.0) collects
+many finished backlog items around a theme, never a single change. A patch release (0.2.1) is only for
+fixes to the last release. Versions stay below 1.0 until the project is called stable. `VERSION` holds
+the version being released; the tag must match it or the build fails.
 
 ```powershell
 git tag vX.Y.Z      # same as VERSION
@@ -118,8 +120,9 @@ git push origin vX.Y.Z
 ```
 
 The tag build publishes a GitHub release with only the setup exe and the notes from
-[`.github/release/NOTES.md`](../.github/release/NOTES.md). The first pull request after a release
-bumps `VERSION` to the next version (and updates NOTES.md for it).
+[`.github/release/NOTES.md`](../.github/release/NOTES.md). `VERSION` is bumped only in the release
+pull request, once the wave's planned items are done and tested (that PR also updates NOTES.md).
+Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
 
 ## Contributing
 
@@ -129,3 +132,17 @@ bumps `VERSION` to the next version (and updates NOTES.md for it).
 - Fill in the pull request's test checklist (build, smoke, regression, negative) with what you ran.
 - Keep the README a present-tense, non-technical description of what the game is and does; technical
   detail belongs here.
+
+## Writing for players
+
+README, release notes and every line setup or the game shows are read by players, not developers.
+CI runs `.github/scripts/check_wording.py` on them.
+
+- Say a fact once, plainly, where the reader needs it. "Setup only reads these files." is enough;
+  stacking reassurances ("Nothing is downloaded, your files never leave your PC, no files are
+  included") reads as machine-written filler.
+- Say what to do, not how easy it is: "Run a newer setup to update", not "Easy to update".
+- No sales words (seamless, effortless, out of the box, unleash, journey) and no emoji.
+- Name things by what the player sees: "Save my progress", not "Native save/load".
+- Release notes list what changed for the player, in the player's words, one line each.
+

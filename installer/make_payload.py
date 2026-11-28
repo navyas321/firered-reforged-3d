@@ -11,7 +11,9 @@ only the base assets (shaders, textures) are taken from the game output.
 Usage: python installer/make_payload.py [--version X.Y.Z]
 """
 import hashlib
+import json
 import os
+import re
 import pathlib
 import shutil
 import struct
@@ -36,6 +38,7 @@ HACTOOL_LICENSE = ('https://raw.githubusercontent.com/SciresM/hactool/1.4.0/LICE
                    'bde8a8c9f1fdcecaec2dd6f4733ed939a5ff2317a72126668e61ecae049eb5ab')
 GBA_AUDIO = ('https://github.com/mudassarzahid/gba-audio-tools.git', '45e84ba8a5a47b22e56dac7e4e87b1ac605bcb19')
 GCC = pathlib.Path(os.environ.get('MINGW_BIN', r'C:\msys64\mingw64\bin')) / 'gcc.exe'
+STRIP = GCC.parent / 'strip.exe'
 
 GAME_EXE = 'FireRed Native 3D Prototype.exe'
 INSTALLED_EXE = 'FireRed Reforged 3D.exe'
@@ -46,6 +49,11 @@ SHIPPED_ASSETS = {'shaders', 'textures'}
 DEFAULT_CONFIG = ('[Prototype]\nbattle_slice=1\nsource_textures=1\nmusic=0\nfree_movement=1\nthird_person=1\n'
                   'diagonal_movement=1\ncamera_rotation=1\nsmooth_movement=1\n')
 MAGIC = b'FR3DPAY1'
+TARGET = 'x86_64-pc-windows-gnu'
+# MinGW runtime DLLs shipped next to the game, and the MSYS2 packages they come from.
+MINGW_RUNTIME = ('mingw-w64-x86_64-libgcc', 'mingw-w64-x86_64-libstdc++', 'mingw-w64-x86_64-libwinpthread')
+GBA_AUDIO_SOURCES = ['extractor/extractor.c', 'extractor/extractor_mp2k.c', 'extractor/extractor_webfoot.c',
+                     'mp2k/mp2k.c', 'webfoot/webfoot.c']
 
 
 def log(*a):
@@ -82,6 +90,14 @@ def run(*cmd, **kw):
     subprocess.run([str(c) for c in cmd], check=True, **kw)
 
 
+def shrink(exe):
+    """Drop the symbol table from a staged program (most of the game exe's size; players never use
+    it). Same result as Cargo's strip = "symbols", done here so builds don't recompile everything."""
+    before = exe.stat().st_size
+    run(STRIP, '--strip-all', exe)
+    log(f'{exe.name}: {before / (1 << 20):.1f} MB -> {exe.stat().st_size / (1 << 20):.1f} MB without symbols')
+
+
 def stage_game(version):
     game = STAGE / 'game'
     exe = OUTPUT / GAME_EXE
@@ -89,6 +105,7 @@ def stage_game(version):
         raise SystemExit(f'{exe} is missing: run rust-prototype/tools/build.ps1 -Release first')
     game.mkdir(parents=True)
     shutil.copy2(exe, game / INSTALLED_EXE)
+    shrink(game / INSTALLED_EXE)
     for dll in OUTPUT.glob('*.dll'):
         shutil.copy2(dll, game / dll.name)
     (game / 'data').mkdir()
@@ -163,8 +180,7 @@ def stage_import_tools():
     shutil.copy2(ref / 'LICENSE', audio / 'LICENSE')
     (audio / 'REVISION').write_text(GBA_AUDIO[1] + '\n', encoding='ascii')
     core = ref / 'core'
-    sources = ['extractor/extractor.c', 'extractor/extractor_mp2k.c', 'extractor/extractor_webfoot.c',
-               'mp2k/mp2k.c', 'webfoot/webfoot.c']
+    sources = GBA_AUDIO_SOURCES
     env = dict(os.environ, PATH=str(GCC.parent) + os.pathsep + os.environ.get('PATH', ''))
     run(GCC, '-shared', '-O2', '-static-libgcc', '-DGBA_AUDIO_BUILD_SHARED', '-I' + str(core),
         *[core / s for s in sources], '-o', audio / 'src' / 'gba_audio' / '_native-local.pyd', env=env)
@@ -175,6 +191,126 @@ def stage_import_tools():
         (hac / 'hactool.exe').write_bytes(z.read('hactool.exe'))
     shutil.copy2(fetch(*HACTOOL_LICENSE), hac / 'LICENSE')
     log('import tools staged')
+
+
+def cargo_env():
+    tools = PROTO / 'tools'
+    env = dict(os.environ, RUSTUP_HOME=str(tools / 'rustup'), CARGO_HOME=str(tools / 'cargo'))
+    env['PATH'] = os.pathsep.join([str(tools / 'cargo' / 'bin'), str(GCC.parent), env.get('PATH', '')])
+    return env
+
+
+def cargo_out(workspace, *args):
+    return subprocess.run(['cargo', *args], cwd=workspace, env=cargo_env(), check=True,
+                          capture_output=True, text=True, encoding='utf-8').stdout
+
+
+def shipped_crates(workspace, package):
+    """(name, version) of every crate linked into `package`: normal dependencies for Windows only
+    (no build scripts' or tests' dependencies), from the locked dependency graph."""
+    tree = cargo_out(workspace, 'tree', '--frozen', '-p', package, '-e', 'normal', '--target', TARGET,
+                     '--prefix', 'none', '--format', '{p}')
+    found = set()
+    for line in tree.splitlines():
+        m = re.match(r'(\S+) v(\S+)', line.strip())
+        if m:
+            found.add((m.group(1), m.group(2)))
+    return found
+
+
+LICENCE_NAME = re.compile(r'(?i)^(licen[cs]e|copying|notice|copyright|ofl|unlicense|authors)([-_.][\w.-]*)?$')
+
+
+def licence_files(pkg_dir):
+    """Licence-like files in a crate (up to three folders deep: bundled fonts carry their own)."""
+    out = []
+    for root, dirs, files in os.walk(pkg_dir):
+        depth = pathlib.Path(root).relative_to(pkg_dir).parts
+        dirs[:] = [d for d in dirs if d not in ('target', '.git', 'tests', 'benches', 'examples')] if len(depth) < 3 else []
+        in_licences_dir = any(re.match(r'(?i)^licen[cs]es?$', part) for part in depth)
+        for f in sorted(files):
+            if pathlib.Path(f).suffix.lower() in ('.rs', '.toml', '.json', '.yml', '.yaml', '.sh', '.py'):
+                continue
+            if LICENCE_NAME.match(f) or in_licences_dir:
+                out.append(pathlib.Path(root) / f)
+    return out
+
+
+def rust_notices(lic):
+    """One file naming every Rust crate in the game and in setup, with each distinct licence text
+    once and the crates it covers."""
+    programs = {'game': shipped_crates(PROTO, 'firered-native-prototype'), 'setup': shipped_crates(INST, 'firered-setup')}
+    meta = {}
+    for ws in (PROTO, INST):
+        data = json.loads(cargo_out(ws, 'metadata', '--frozen', '--format-version', '1', '--filter-platform', TARGET))
+        for pkg in data['packages']:
+            meta[(pkg['name'], pkg['version'])] = pkg
+    rows, texts, missing = [], {}, []
+    crates = sorted(set().union(*programs.values()))
+    for key in crates:
+        pkg = meta.get(key)
+        if pkg is None or pkg.get('source') is None:
+            continue  # this project's own crates
+        used_in = ', '.join(p for p, c in programs.items() if key in c)
+        rows.append(f"{key[0]} {key[1]}  |  {pkg.get('license') or 'see licence file'}  |  {used_in}  |  {pkg.get('repository') or ''}")
+        files = licence_files(pathlib.Path(pkg['manifest_path']).parent)
+        if not files:
+            missing.append(f"{key[0]} {key[1]} ({pkg.get('license') or 'no licence stated'}; authors: {', '.join(pkg.get('authors') or []) or 'not stated'})")
+        for f in files:
+            text = f.read_text(encoding='utf-8', errors='replace').strip()
+            digest = hashlib.sha1(' '.join(text.split()).encode('utf-8')).hexdigest()
+            texts.setdefault(digest, (text, []))[1].append(f"{key[0]} {key[1]} ({f.name})")
+    apache = next((t for t, _ in texts.values() if 'Apache License' in t and 'Version 2.0' in t and len(t) > 9000), '')
+    out = ['FireRed Reforged 3D - Rust components', '',
+           'The game (FireRed Reforged 3D.exe) and setup (Setup.exe) are built from these Rust crates.',
+           'Each line: crate and version | licence | program | source. The licence texts follow, each',
+           'printed once with the crates it belongs to.', '']
+    out += rows
+    if missing:
+        out += ['', 'These crates publish no licence file; their stated licence applies with the standard text',
+                'below (the MIT text with the authors named here as the copyright holders):', ''] + missing
+        out += ['', '==== Standard MIT licence text ====', MIT_TEXT]
+        if apache:
+            out += ['', '==== Standard Apache-2.0 licence text ====', apache]
+    for i, (text, users) in enumerate(texts.values(), 1):
+        out += ['', f'==== Licence text {i}, used by: {"; ".join(users)} ====', text]
+    (lic / 'rust-crates.txt').write_text('\n'.join(out) + '\n', encoding='utf-8')
+    log(f'licence notices: {len(rows)} crates, {len(texts)} distinct licence texts, {len(missing)} without a file')
+    return len(rows)
+
+
+def mingw_notices(lic):
+    """Licence texts and exact package versions of the MinGW runtime DLLs that ship with the game."""
+    root = GCC.parent.parent  # .../mingw64
+    pacman = root.parent / 'usr' / 'bin' / 'pacman.exe'
+    versions = subprocess.run([pacman, '-Q', *MINGW_RUNTIME], check=True, capture_output=True, text=True).stdout
+    dest = lic / 'mingw-runtime'
+    for pkg in MINGW_RUNTIME:
+        short = pkg.removeprefix('mingw-w64-x86_64-')
+        shutil.copytree(root / 'share' / 'licenses' / short, dest / short)
+    (dest / 'README.txt').write_text(
+        'libgcc_s_seh-1.dll, libstdc++-6.dll and libwinpthread-1.dll ship next to the game. They come from\n'
+        'these MSYS2 MinGW-w64 packages, unmodified:\n\n' + versions +
+        '\nlibgcc and libstdc++ are GPL-3.0 with the GCC Runtime Library Exception (COPYING3 and\n'
+        'COPYING.RUNTIME in their folders); libwinpthread is under the licence in its folder.\n'
+        'Sources: https://github.com/msys2/MINGW-packages and https://gcc.gnu.org / https://www.mingw-w64.org\n',
+        encoding='utf-8')
+
+
+MIT_TEXT = """Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
 
 def write_notices():
@@ -192,6 +328,15 @@ def write_notices():
     audio = STAGE / 'importer' / 'repo' / 'rust-prototype' / 'reference' / 'gba-audio-tools'
     src = lic / 'gba-audio-tools-source'
     shutil.copytree(audio, src, ignore=shutil.ignore_patterns('_native*', '__pycache__'))
+    gcc_version = subprocess.run([GCC, '-dumpfullversion'], check=True, capture_output=True, text=True).stdout.strip()
+    (src / 'BUILD.txt').write_text(
+        'Setup records the music with a native library built from the "core" folder here, with MinGW-w64\n'
+        f'GCC {gcc_version} (MSYS2), from the folder that holds "core":\n\n'
+        '  gcc -shared -O2 -static-libgcc -DGBA_AUDIO_BUILD_SHARED -Icore '
+        + ' '.join('core/' + s for s in GBA_AUDIO_SOURCES) + ' -o src/gba_audio/_native-local.pyd\n',
+        encoding='utf-8')
+    crates = rust_notices(lic)
+    mingw_notices(lic)
     text = f"""FireRed Reforged 3D - third-party components
 
 The game and its setup use these components. Their licence texts are in this folder.
@@ -201,6 +346,11 @@ numpy, pillow, lz4, texture2ddecoder    see their files     numpy-*, pillow-*, l
 gba-audio-tools {GBA_AUDIO[1][:12]}       GPL-3.0-or-later    gba-audio-tools-source/ (full source of the
                                                             library setup runs to record the music)
 hactool 1.4.0                           ISC                 hactool-LICENSE.txt
+{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
+                                        Zlib / BSD / ...    and in setup, with its licence text)
+MinGW-w64 runtime DLLs                  GPL-3.0 + GCC       mingw-runtime/ (versions and texts)
+                                        Runtime Exception,
+                                        and the winpthreads licence
 
 Setup runs these tools only on files the player chooses. No game files are included.
 """
@@ -219,9 +369,12 @@ def pack(version):
         raise SystemExit(f'{setup} is missing: run cargo build --release in installer/ first')
     DIST.mkdir(exist_ok=True)
     out = DIST / 'FireRed-Reforged-3D-Setup.exe'
+    program = CACHE / 'firered-setup.exe'
+    shutil.copy2(setup, program)
+    shrink(program)
     data = payload.read_bytes()
     with open(out, 'wb') as f:
-        f.write(setup.read_bytes())
+        f.write(program.read_bytes())
         f.write(data)
         f.write(struct.pack('<Q', len(data)))
         f.write(MAGIC)

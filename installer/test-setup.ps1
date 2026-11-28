@@ -73,7 +73,10 @@ try {
     }
     $assetSet = (@(Get-ChildItem (Join-Path $dir 'assets') -Directory | ForEach-Object { $_.Name }) | Sort-Object) -join ','
     Test-Check 'exactly the shipped asset folders' ($assetSet -eq 'shaders,textures') "($assetSet)"
-    Test-Check 'licences and notices installed' ((Test-Path (Join-Path $dir 'licenses\THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\LICENSE')))
+    Test-Check 'licences and notices installed' ((Test-Path (Join-Path $dir 'licenses\THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\LICENSE')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\BUILD.txt')))
+    $crates = Get-Content (Join-Path $dir 'licenses\rust-crates.txt') -Raw -ErrorAction SilentlyContinue
+    Test-Check 'Rust crate notices for the game and setup' ($crates -match '(?m)^bevy \S+ .*\bgame\b' -and $crates -match '(?m)^eframe \S+ .*\bsetup\b' -and $crates -match 'Apache License')
+    Test-Check 'MinGW runtime licences and versions' ((Test-Path (Join-Path $dir 'licenses\mingw-runtime\libgcc\COPYING.RUNTIME')) -and (Test-Path (Join-Path $dir 'licenses\mingw-runtime\libwinpthread')) -and ((Get-Content (Join-Path $dir 'licenses\mingw-runtime\README.txt') -Raw) -match 'mingw-w64-x86_64-libstdc\+\+ '))
     Test-Check 'install marker lists the game files' ((Get-Content (Join-Path $dir '.fr3d-install') -ErrorAction SilentlyContinue) -contains 'FireRed Reforged 3D.exe')
     $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D' -ErrorAction SilentlyContinue
     Test-Check 'Add/Remove Programs entry' ($null -ne $reg -and $reg.InstallLocation -eq $dir) "($($reg.DisplayName) $($reg.DisplayVersion))"

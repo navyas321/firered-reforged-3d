@@ -34,6 +34,9 @@ jobs:
         working-directory: rust-prototype
     env:
       SETUP_EXE: FireRed-Reforged-3D-Setup.exe
+      # The project-local toolchain (tools/setup.ps1 installs it here); the build cache reads these.
+      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
+      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
     steps:
       - uses: actions/checkout@v7
 
@@ -41,12 +44,21 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Player-facing wording (README, release notes, setup and game text)
+        working-directory: .
+        run: python .github/scripts/check_wording.py
+
       - name: Version
         id: version
         run: |
           $version = (Get-Content ../VERSION).Trim()
           # The owner calls 1.0 when the game is stable; until then every version stays 0.x.
           if ([int]($version.Split('.')[0]) -ge 1) { throw "VERSION ${version}: versions stay below 1.0 until the project is declared stable." }
+          # The two programs carry the same version (the release pull request bumps all three).
+          foreach ($toml in 'Cargo.toml', '../installer/Cargo.toml') {
+            $crate = (Select-String -Path $toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+            if ($crate -ne $version) { throw "$toml says version $crate but VERSION is $version; bump them together." }
+          }
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version). Bump VERSION first." }
           } else {
@@ -63,17 +75,38 @@ jobs:
           C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
           if ($LASTEXITCODE) { throw 'pacman install failed' }
           C:\msys64\mingw64\bin\gcc.exe --version
+          # The runtime DLLs that ship with the game must be the recorded versions (see the file).
+          $want = Get-Content ../installer/mingw-runtime.txt | Where-Object { $_ -and -not $_.StartsWith('#') }
+          $have = C:\msys64\usr\bin\pacman.exe -Q mingw-w64-x86_64-libgcc mingw-w64-x86_64-libstdc++ mingw-w64-x86_64-libwinpthread
+          if (Compare-Object $want $have) { throw "MinGW runtime changed: now '$($have -join ', ')'. Test it, then update installer/mingw-runtime.txt." }
 
-      - name: Cache cargo registry
+      - name: Rust toolchain (stable GNU, project-local)
+        id: rust
+        run: |
+          ./tools/setup.ps1
+          Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
+          # The exact compiler goes into the build cache key: a new stable Rust rebuilds once.
+          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
+
+      # Every run used to compile Bevy and the game from scratch (~16 min + ~3 min for setup).
+      # This keeps both build folders and the crate downloads between runs, keyed on the exact Rust
+      # version and the lock files; an older entry is used as a starting point when they change, and
+      # cargo rebuilds only what differs. (Swatinem/rust-cache cleaned the game's folder out of its
+      # cache, so the game still rebuilt in full; a plain cache keeps it.) Release (tag) builds skip
+      # it and build clean.
+      - name: Cache compiled Rust builds
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/cache@v6
         with:
           path: |
-            rust-prototype/tools/cargo/registry
-            rust-prototype/tools/cargo/git
-          key: cargo-registry-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
-
-      - name: Rust toolchain (stable GNU, project-local)
-        run: ./tools/setup.ps1
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+            installer/target
+          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Fetch the pinned pret/pokefirered decomp
         run: ./tools/fetch-reference.ps1
