@@ -129,7 +129,11 @@ pub(super) fn update(
         // Walk / hop / static and speed from the imported model; a kind without one (drawn as a
         // marker) walks at 1.5 tiles a second.
         let movement_of = |species: &str| catalog.movement(&model_key(species)).unwrap_or(roam::Movement::Walk(1.5));
-        let blocked = |_: Cell| false;
+        // Roaming Pokemon keep off people (BL-2934, design rule 3.4): a tile a person stands on or is
+        // walking from or to is neither stepped on nor spawned on. The player is not blocked: touching
+        // them is how a battle starts.
+        let actors = &field.actors;
+        let blocked = |c: Cell| actors.map == map_id && actors.occupies(c);
         // A model is ready once its scene has loaded; a marker at once.
         let entities = &roamers.entities;
         let ready = |id: u32| entities.get(&id).is_some_and(|e| characters.get(*e).map_or(true, |ch| ch.ready));

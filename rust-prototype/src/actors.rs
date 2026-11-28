@@ -184,6 +184,13 @@ impl Actors {
             .collect();
         Ok(())
     }
+    /// A tile a person on this map stands on or is walking from or to (BL-2934: roaming Pokemon keep
+    /// off them). Hidden objects (triggers, movement 0x4c) and people not present don't count.
+    pub fn occupies(&self, c: Cell) -> bool {
+        self.actors.iter().any(|a| {
+            a.present && a.visible && (a.at == c || a.task.as_ref().is_some_and(|t| t.from == c || t.to == c))
+        })
+    }
     pub fn templates(&self) -> Vec<Template> {
         self.actors
             .iter()

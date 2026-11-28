@@ -738,6 +738,34 @@ mod tests {
         }
     }
 
+    // BL-2934: a blocked tile (a person) is never spawned on or stepped onto.
+    #[test]
+    fn roaming_keeps_off_blocked_tiles() {
+        let f = Fixture::new();
+        let map_id = "route1";
+        let map = f.world.map(map_id);
+        let player = stand(map);
+        // Every other column of eligible ground is "people".
+        let blocked = |c: Cell| c.0 % 2 == 0;
+        let ctx = f.ctx(map_id, player, &walk, &blocked);
+        let mut st = RoamState::new(11);
+        let mut seen = 0;
+        for _ in 0..60_000 {
+            for e in st.tick(DT, &ctx) {
+                if let RoamEvent::Contact(id) = e {
+                    st.battle_finished(id);
+                }
+            }
+            for r in &st.roamers {
+                seen += 1;
+                for c in [r.from, r.cell] {
+                    assert!(!blocked(c), "on a blocked tile {:?}", c);
+                }
+            }
+        }
+        assert!(seen > 0, "no roaming Pokemon appeared at all");
+    }
+
     // Test 5: touching gives exactly one Contact (head-on, side, standing still, swapping tiles).
     #[test]
     fn one_touch_gives_exactly_one_contact() {
