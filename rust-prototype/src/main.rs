@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod battle_screen;
 mod battle_stage;
+mod display;
 mod letsgo_material;
 mod field_screen;
 mod gamepad;
@@ -61,6 +62,11 @@ struct Preferences {
     angle: f32,
     menu: bool,
     reset_pending: bool,
+    /// Borderless fullscreen (display.rs).
+    fullscreen: bool,
+    /// The fullscreen value config.ini holds. `--fullscreen` / `--windowed` change only
+    /// `fullscreen` for that run, so saving another setting does not store the override.
+    saved_fullscreen: bool,
     path: PathBuf,
 }
 impl Preferences {
@@ -92,8 +98,16 @@ impl Preferences {
             angle: 0.,
             menu: false,
             reset_pending: false,
+            fullscreen: ini.contains("fullscreen=1"),
+            saved_fullscreen: ini.contains("fullscreen=1"),
             path,
         }
+    }
+    /// Switch between windowed and borderless fullscreen, and remember it.
+    fn toggle_fullscreen(&mut self) {
+        self.fullscreen = !self.fullscreen;
+        self.saved_fullscreen = self.fullscreen;
+        self.save();
     }
     fn save(&self) {
         let text = format!(
@@ -112,6 +126,7 @@ impl Preferences {
         let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
         let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
+        let text = format!("{text}fullscreen={}\n", u8::from(self.saved_fullscreen));
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -197,7 +212,7 @@ fn main() {
         .position(|a| a == "--capture")
         .and_then(|i| args.get(i + 1))
         .cloned();
-    // Fork: scripted virtual-controller check, see gamepad::pad_smoke.
+    // Scripted virtual-controller check, see gamepad::pad_smoke.
     let pad_smoke = args.iter().any(|a| a == "--pad-smoke");
     let smoke = args
         .iter()
@@ -324,6 +339,14 @@ fn main() {
         prefs.source_art = false;
     }
     prefs.menu = args.iter().any(|a| a == "--settings");
+    // --fullscreen / --windowed pick the window mode for this run; test runs stay windowed.
+    let force_fullscreen = args.iter().any(|a| a == "--fullscreen");
+    if force_fullscreen {
+        prefs.fullscreen = true;
+    } else if qa || args.iter().any(|a| a == "--windowed") {
+        prefs.fullscreen = false;
+    }
+    let start_mode = display::startup_mode(prefs.fullscreen);
     if args.iter().any(|a| a == "--orbit") {
         prefs.angle = 2.2;
     }
@@ -437,11 +460,14 @@ fn main() {
                     primary_window: Some(Window {
                         title: "FireRed Native 3D Prototype | Pallet slice".into(),
                         resolution: (1280, 720).into(),
-                        visible: capture.is_none()
-                            && !smoke
-                            && !battle_smoke
-                            && !field_smoke
-                            && !scene_smoke,
+                        mode: start_mode,
+                        // A test run asked to be fullscreen has to be shown to become fullscreen.
+                        visible: force_fullscreen
+                            || (capture.is_none()
+                                && !smoke
+                                && !battle_smoke
+                                && !field_smoke
+                                && !scene_smoke),
                         ..default()
                     }),
                     ..default()
@@ -477,9 +503,12 @@ fn main() {
         .add_systems(Startup, battle_stage::setup)
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .init_resource::<letsgo_material::LgImages>()
-        // Fork: controllers become key presses before any Update system reads input.
+        // Controllers become key presses before any Update system reads input.
         .init_resource::<gamepad::Pad>()
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
+        // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
+        .add_systems(PreUpdate, display::hotkeys.after(gamepad::translate))
+        .add_systems(Update, display::apply)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
             Update,
@@ -686,6 +715,9 @@ fn input(
             s.dirty = true;
             p.save();
         }
+        if keys.just_pressed(KeyCode::KeyF) {
+            p.toggle_fullscreen();
+        }
         return;
     }
     if battle.active {
@@ -696,7 +728,7 @@ fn input(
         let turn = u8::from(keys.pressed(KeyCode::KeyE)) as f32
             - u8::from(keys.pressed(KeyCode::KeyQ)) as f32;
         p.angle += turn * time.delta_secs() * 1.6;
-        // Fork: right stick looks around like the mouse (same signs), no cursor capture needed.
+        // Right stick looks around like the mouse (same signs), no cursor capture needed.
         if p.third_person && pad.look != Vec2::ZERO {
             p.angle -= pad.look.x * time.delta_secs() * 2.4;
             p.pitch = (p.pitch - pad.look.y * time.delta_secs() * 1.2).clamp(0.05, 1.2);
@@ -791,7 +823,7 @@ fn advance(
         }
     }
 }
-/// Fork: current value of the setting a settings-menu key toggles (controller menu view).
+/// Current value of the setting a settings-menu key toggles (controller menu view).
 fn setting_on(p: &Preferences, key: KeyCode) -> bool {
     match key {
         KeyCode::Digit1 => p.orbit,
@@ -814,6 +846,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyY => p.quick_start,
         KeyCode::KeyG => p.battle_3d,
         KeyCode::KeyH => p.letsgo_shading,
+        KeyCode::KeyF => p.fullscreen,
         _ => false,
     }
 }
@@ -824,13 +857,13 @@ fn hud(
     mut text: Single<&mut Text, With<Hud>>,
     pad: Res<gamepad::Pad>,
 ) {
-    // Fork: while a controller is the last input used, prompts name its buttons.
+    // While a controller is the last input used, prompts name its buttons.
     let pad_ui = pad.shows_pad();
     let mut body = if p.menu && pad_ui {
         gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending)
     } else if p.menu {
         format!(
-            "SETTINGS\n\n1   Camera rotation: {}\n2   Smooth movement: {}\n3   Third-person mouse camera: {}\n4   Diagonal grid movement: {}\n5   Free movement: {}\n6   Original surface textures: {}\n7   Music: {}\n8   Opening rival battle slice: {}\n9   Native save/load (restart): {}\n0   Original field scripts (partial): {}\nV   Imported Red playable model: {}\n\nTab / F1 / Esc: close     Changes save automatically.",
+            "SETTINGS\n\n1   Camera rotation: {}\n2   Smooth movement: {}\n3   Third-person mouse camera: {}\n4   Diagonal grid movement: {}\n5   Free movement: {}\n6   Original surface textures: {}\n7   Music: {}\n8   Opening rival battle slice: {}\n9   Native save/load (restart): {}\n0   Original field scripts (partial): {}\nV   Imported Red playable model: {}\nF   Fullscreen (borderless window): {}     F11 or Alt+Enter also switch it in game\n\nTab / F1 / Esc: close     Changes save automatically.",
             if p.orbit { "ON" } else { "OFF" },
             if p.smooth { "ON" } else { "OFF" },
             if p.third_person { "ON" } else { "OFF" },
@@ -841,7 +874,8 @@ fn hud(
             if p.battle_slice { "ON" } else { "OFF" },
             if p.native_state { "ON" } else { "OFF" },
             if p.field_scripts { "ON" } else { "OFF" },
-            if p.red_model { "ON" } else { "OFF" }
+            if p.red_model { "ON" } else { "OFF" },
+            if p.fullscreen { "ON" } else { "OFF" }
         )
     } else if slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none() {
         format!(

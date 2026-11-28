@@ -6,6 +6,8 @@ PLAY
   "FireRed Native 3D Prototype.exe".
   Windows may show a SmartScreen warning because the build is not code-signed:
   choose "More info", then "Run anyway".
+  The game opens in a window; press F11 (or Alt+Enter) for borderless fullscreen.
+  The 3D scene renders at 1080p, or at your screen's resolution in fullscreen (up to 4K).
   Needs 64-bit Windows 10 or 11 and a graphics card with DirectX 12 or Vulkan.
 
 CONTROLS            keyboard / mouse                      controller
@@ -15,6 +17,7 @@ CONTROLS            keyboard / mouse                      controller
   Camera            mouse (click to capture, Esc frees),  right stick, LB / RB
                     Q / E to orbit
   Settings          Tab or F1                             Menu (Start)
+  Fullscreen        F11 or Alt+Enter (F in Settings)      in Settings: select Fullscreen, A
   Rival battle      B                                     Y
   Battle moves      1 - 4                                 A / B / X / Y
   Poke Ball / Run   C / 5                                 LB / RB
@@ -34,5 +37,5 @@ ADD YOUR OWN GAME FILES (optional)
   they produce into the "assets" folder next to the exe.
 
 FILES
-  config.ini         settings (also changed in-game from the Settings screen)
+  config.ini         settings, including fullscreen (also changed in-game from the Settings screen)
   native-state.json  your save, when "Native save/load" is on in Settings

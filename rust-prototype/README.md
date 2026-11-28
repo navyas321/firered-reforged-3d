@@ -91,6 +91,7 @@ Run `run.bat` or `output/FireRed Native 3D Prototype.exe`.
 - B: open the isolated opening rival battle. In a walking wild battle, 1-4 use moves, C throws one Poke Ball from the native bag, and 5 tries to run. Buttons also accept mouse clicks. R restarts only the fixed rival fixture; Escape returns after a wild battle is resolved.
 - Escape closes dialogue/settings/battle, releases the cursor, then quits when already released. Music is optional (Tab then 7), off by default. Exploration music pauses during the battle; battle audio is not implemented.
 - Controller (Xbox or PlayStation pad): left stick or D-pad moves, A interacts and continues, hold B runs, the right stick and LB/RB move the camera, Menu (Start) opens settings (D-pad selects, A toggles, B closes), Y opens the rival battle, X/Y/B pick a starter. In battle A/B/X/Y use moves 1-4, LB throws a Poke Ball, RB runs, RS restarts the fixture and View (Back) returns, as does A once the battle is over. On-screen prompts name controller buttons whenever the controller was used last. Implemented in `src/gamepad.rs`; `--pad-smoke` checks it with a virtual controller.
+- Fullscreen: F11 or Alt+Enter (or F in settings) switches borderless fullscreen and saves `fullscreen=1` in `config.ini`; `--fullscreen` / `--windowed` choose it for one run. The scene renders at least 1080 pixels tall (the window's own height up to 2160 when taller, with its aspect ratio) and the HUD scales with the window. Implemented in `src/display.rs`.
 
 ## What is authentic, and what is unfinished
 

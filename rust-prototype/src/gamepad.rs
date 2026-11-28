@@ -1,4 +1,4 @@
-//! Fork addition: controller support through gilrs (Windows.Gaming.Input on Windows).
+//! Controller support through gilrs (Windows.Gaming.Input on Windows).
 //!
 //! Every screen in this prototype reads `ButtonInput<KeyCode>`, so a controller is translated into
 //! the same keys, chosen by what is on screen (walking, dialogue, script choice, starter pick,
@@ -32,7 +32,7 @@ const MOUSE_SWITCH: f32 = 4.0;
 
 /// Settings rows reachable with the D-pad: the key the settings menu already reads, and its label.
 /// The two-press save reset (R) is left keyboard-only on purpose.
-pub(super) const MENU_ROWS: [(KeyCode, &str); 20] = [
+pub(super) const MENU_ROWS: [(KeyCode, &str); 21] = [
     (KeyCode::Digit1, "Camera rotation"),
     (KeyCode::Digit2, "Smooth movement"),
     (KeyCode::Digit3, "Third-person camera"),
@@ -53,6 +53,7 @@ pub(super) const MENU_ROWS: [(KeyCode, &str); 20] = [
     (KeyCode::KeyY, "Slice quick start"),
     (KeyCode::KeyG, "3D battle stage"),
     (KeyCode::KeyH, "Let's Go shading"),
+    (KeyCode::KeyF, "Fullscreen (borderless)"),
 ];
 
 /// Battle move slots 1-4 in controller order.
@@ -448,10 +449,13 @@ pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pendi
         let mark = if pad.row % MENU_ROWS.len() == i { ">" } else { " " };
         format!("{mark} {label}: {}", if on(key) { "ON" } else { "OFF" })
     };
-    let half = MENU_ROWS.len() / 2;
+    // Left column takes the extra row when the count is odd, so every row is listed.
+    let half = MENU_ROWS.len().div_ceil(2);
     let mut s = String::from("SETTINGS\n\n");
     for i in 0..half {
-        s.push_str(&format!("{:<44}{}\n", cell(i), cell(i + half)));
+        let right = if i + half < MENU_ROWS.len() { cell(i + half) } else { String::new() };
+        s.push_str(format!("{:<44}{right}", cell(i)).trim_end());
+        s.push('\n');
     }
     s.push_str(&format!(
         "\nD-pad: select   {}: toggle   {} / {}: close     Changes save automatically.",
@@ -884,6 +888,18 @@ mod tests {
         assert_eq!(row, 0);
         row = 12;
         assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [MENU_ROWS[12].0]);
+    }
+
+    #[test]
+    fn settings_screen_lists_every_row_once_and_fullscreen_is_reachable() {
+        let pad = Pad { connected: true, active: true, ..Default::default() };
+        let text = settings_text(&pad, |_| false, false);
+        for (_, label) in MENU_ROWS {
+            assert_eq!(text.matches(&format!(" {label}: OFF")).count(), 1, "{label}");
+        }
+        let row = MENU_ROWS.iter().position(|(k, _)| *k == KeyCode::KeyF).expect("fullscreen row");
+        let mut cursor = row;
+        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut cursor), [KeyCode::KeyF]);
     }
 
     #[test]

@@ -2,8 +2,6 @@
 
 **Pokémon FireRed, rebuilt as a native 3D PC game, with downloadable Windows builds and controller support.**
 
-A fork of *FireRed Remake and Remaster* (see below) that adds GitHub-built releases of the 3D remake, Xbox/PlayStation controller support with on-screen button prompts, USA Rev 1 ROM support, and a one-step import for your own Let's Go assets.
-
 [![Build and release](https://github.com/navyas321/firered-reforged-3d/actions/workflows/build.yml/badge.svg)](https://github.com/navyas321/firered-reforged-3d/actions/workflows/build.yml)
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?include_prereleases)](https://github.com/navyas321/firered-reforged-3d/releases)
 ![Platform](https://img.shields.io/badge/platform-Windows-blue)
@@ -16,14 +14,14 @@ A fork of *FireRed Remake and Remaster* (see below) that adds GitHub-built relea
 
 ## Table of Contents
 
-- [FireRed Reforged 3D (this fork)](#firered-reforged-3d-this-fork)
-  - [What's new in this fork](#whats-new-in-this-fork)
-  - [Download and play](#download-and-play)
-  - [Controls](#controls)
-  - [Use your own game files](#use-your-own-game-files)
-  - [Build from source](#build-from-source)
-  - [How builds and releases work](#how-builds-and-releases-work)
-  - [Known limitations](#known-limitations)
+- [Features](#features)
+- [Download and play](#download-and-play)
+- [Controls](#controls)
+- [Use your own game files](#use-your-own-game-files)
+- [Build from source](#build-from-source)
+- [How builds and releases work](#how-builds-and-releases-work)
+- [Known limitations](#known-limitations)
+- [About the content](#about-the-content)
 - [The three projects](#the-three-projects)
 - [1. FireRed Remaster](#1-firered-remaster)
 - [2. FireRed Native (Rust rewrite)](#2-firered-native-rust-rewrite)
@@ -34,38 +32,38 @@ A fork of *FireRed Remake and Remaster* (see below) that adds GitHub-built relea
 - [Projects referenced and thanks](#projects-referenced-and-thanks)
 - [Legal](#legal)
 
-## FireRed Reforged 3D (this fork)
+## Features
 
-This fork turns the upstream project's 3D remake ([project 3](#3-firered-lets-go-remake), built on the [Rust rewrite](#2-firered-native-rust-rewrite)) into something you can download and play. GitHub Actions builds it, every tagged version is published as a release, and it plays with a controller as well as keyboard and mouse.
-
-### What's new in this fork
+The game is the 3D remake ([project 3](#3-firered-lets-go-remake)), built on the [Rust rewrite](#2-firered-native-rust-rewrite) of FireRed's game logic.
 
 - **Downloadable Windows build.** GitHub Actions builds the game from the pinned pret/pokefirered decompilation alone (no ROM needed) and publishes tagged versions on the [Releases](../../releases) page.
 - **Controller support.** Xbox and PlayStation pads work through gilrs. Buttons map to what each screen needs: walking, dialogue, Yes/No prompts, starter pick, settings and battle. The right stick moves the camera.
 - **On-screen controller prompts.** Every prompt that names a key shows the matching controller button while you play on a controller, and switches back as soon as you touch the keyboard or mouse. The settings screen becomes a list you move through with the D-pad.
 - **Keyboard and controller together.** A key held on one is never released by the other, and held buttons survive the window losing focus. Holding a button while the screen changes, for example into a battle, never triggers the next screen's action.
+- **Fullscreen and 1080p.** Borderless fullscreen with F11, Alt+Enter or the Settings screen, remembered between runs. The 3D scene renders at 1080p or higher: at your screen's own resolution in fullscreen (up to 4K, ultrawide included), and at 1080p in a window, which at 100% Windows display scaling is shown scaled down for smoother edges. On-screen text scales with the window.
 - **USA Rev 1 ROM support.** The importers accept USA v1.0 or Rev 1 ROMs and read the matching symbol table: `all_symbols.tsv` for v1.0, `all_symbols_rev1.tsv` for Rev 1.
 - **Let's Go import in one step.** `tools/letsgo/import_all.py` runs the five Let's Go importers in the right order. A model list next to the exe (`assets/models/slice-models.json`) overrides the built-in one, so imported models work with release builds.
-- **Let's Go field shader.** Upstream never published its `letsgo_field.wgsl` shader, so without it every Let's Go mesh rendered invisible. The fork ships a stand-in under `rust-prototype/shaders/`.
+- **Let's Go field shader.** The original `letsgo_field.wgsl` shader was never published, so without it every Let's Go mesh rendered invisible. A stand-in ships under `rust-prototype/shaders/`.
 - **Fixes.**
   - No crash when Let's Go models are missing; NPCs fall back to simple shapes.
   - `fetch-reference.ps1` checks out every map the importers read.
   - Music offsets are looked up by symbol instead of being hard-coded.
 - **Tests.**
   - `--pad-smoke` drives a virtual controller through the game.
-  - Mapping and prompt unit tests run in `build.ps1` alongside the existing checks.
+  - Controller mapping, prompt and display (render size, fullscreen) unit tests run in `build.ps1` alongside the existing checks.
 
-### Download and play
+## Download and play
 
 1. Open [Releases](../../releases) and download **FireRed-Reforged-3D-windows-x64.zip** from the latest release.
 2. Unzip it anywhere, open the **`FireRed-Reforged-3D`** folder and double-click **`FireRed Native 3D Prototype.exe`**.
 3. The exe is not code-signed, so Windows SmartScreen may ask you to confirm: choose **More info**, then **Run anyway**.
+4. The game opens in a 1280×720 window. Press **F11** (or Alt+Enter) for borderless fullscreen; it is remembered next time.
 
 You need 64-bit Windows 10 or 11 and a graphics card with DirectX 12 or Vulkan. Settings are saved in `config.ini` in that folder. Your save goes in `native-state.json` when **Native save/load** is on in Settings.
 
 On its own, the download gives you the FireRed maps with simple 3D characters. Add your own game files (below) for battle sprites, music and the Let's Go look.
 
-### Controls
+## Controls
 
 | Action | Keyboard / mouse | Controller |
 | --- | --- | --- |
@@ -74,6 +72,7 @@ On its own, the download gives you the FireRed maps with simple 3D characters. A
 | Run | Hold Shift | Hold B |
 | Camera | Mouse (click to capture, Esc to release), Q / E | Right stick, LB / RB |
 | Settings | Tab or F1 | Menu (Start) |
+| Fullscreen on / off | F11 or Alt+Enter (or F in Settings) | In Settings, select **Fullscreen** and press A |
 | Rival battle | B | Y |
 | Choose a starter | 1 / 2 / 3 | X / Y / B |
 | Yes / No | 1 / 2 | A / B |
@@ -82,7 +81,7 @@ On its own, the download gives you the FireRed maps with simple 3D characters. A
 | Leave a battle | Esc | View (Back), or A once it is over |
 | In Settings | Number and letter keys toggle rows | D-pad to select, A to toggle, B or Menu to close |
 
-### Use your own game files
+## Use your own game files
 
 The release never includes game files. These optional imports run from a clone of this repository and use only files you supply. Copy what they produce into the **`assets`** folder next to the exe.
 
@@ -125,7 +124,7 @@ python tools\letsgo\import_all.py "D:\path\to\your\LetsGo\romfs"
 
 Then copy `rust-prototype\assets\letsgo` and `rust-prototype\assets\models` into the game's `assets` folder. The game picks up the imported models and scenery on its next start; switch them on or off with Settings **L** (scenery) and **V** (player model).
 
-### Build from source
+## Build from source
 
 Prerequisites: the one-time setup above.
 
@@ -139,13 +138,13 @@ python tools\check_battle_source.py
 .\run.bat
 ```
 
-- **What `build.ps1` does:** it runs the core check, the library tests and the controller unit tests, builds the exe, and packages everything into `rust-prototype\output\`.
+- **What `build.ps1` does:** it runs the core check, the library tests and the controller and display unit tests, builds the exe, and packages everything into `rust-prototype\output\`.
 - **The `-CI` switch:** skips the in-game checks, which open a window and need the ROM-only sprites and music.
 - **With your ROM files imported:** drop `-CI` (or use `.\build.bat`) to also run the packaged data check, the field, scene and controller smoke tests.
 
 The importers use a ROM only when one is present. With `firered_usa.gba` in place they cross-check every map, tile and palette against it; without it they build from the decompilation alone.
 
-### How builds and releases work
+## How builds and releases work
 
 [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on Windows:
 
@@ -159,14 +158,14 @@ The importers use a ROM only when one is present. With `firered_usa.gba` in plac
 | Push or pull request to `main`, or a manual run (Actions tab, **Run workflow**) | The zip is attached to the run as an artifact |
 | Push a tag that starts with `v` | The same build is published as a GitHub release |
 
-To cut a release:
+To cut a release, tag the commit with the next version number (replace `vX.Y.Z`, for example `v1.4.0`) and push the tag:
 
 ```powershell
-git tag v0.2.0
-git push origin v0.2.0
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
-### Known limitations
+## Known limitations
 
 - **Partial slice:** the 3D remake is still a partial port. See [project 3](#3-firered-lets-go-remake) and `rust-prototype/README.md` for what is ported.
 - **Audio:** music is limited to the Pallet Town and Route 1 themes, with no sound effects and no battle audio.
@@ -174,13 +173,11 @@ git push origin v0.2.0
 - **Not built by CI:** the C++ Remaster and the Android port. The Remaster needs a USA v1.0 ROM and a GBA BIOS.
 - **Unsigned exe:** see the SmartScreen note above.
 
-### About this fork's content
+## About the content
 
-The repository and releases contain no ROM, BIOS or Let's Go files. Release builds include map, script and table data generated from the public [pret/pokefirered](https://github.com/pret/pokefirered) decompilation, and tile textures decoded from its graphics. Battle sprites, music and Let's Go assets only ever come from files you supply. Upstream ships no top-level licence file; the sub-projects keep their own licences (see [Legal](#legal)).
+The repository and releases contain no ROM, BIOS or Let's Go files. Release builds include map, script and table data generated from the public [pret/pokefirered](https://github.com/pret/pokefirered) decompilation, and tile textures decoded from its graphics. Battle sprites, music and Let's Go assets only ever come from files you supply. There is no top-level licence file; the sub-projects keep their own licences (see [Legal](#legal)).
 
 ---
-
-*The rest of this README is the upstream project's documentation.*
 
 ## The three projects
 
@@ -431,4 +428,4 @@ This is an unofficial fan project and is not for sale. Pokémon is © Nintendo /
 
 `FireRedLeafGreenRecomp/`, `gbarecomp/` and `recomp-ui/` keep their upstream licence (PolyForm Noncommercial 1.0.0, see their `LICENSE` files). `deps/` keep their own licences.
 
-This fork (FireRed Reforged 3D) adds the GitHub Actions build, controller support, Rev 1 support, the Let's Go import helper and the stand-in field shader under the same non-commercial terms as the code it builds on. Its releases contain no ROM, BIOS or Let's Go files; they include data and tile textures generated from the public pret/pokefirered decompilation (see [About this fork's content](#about-this-forks-content)).
+FireRed Reforged 3D's GitHub Actions build, controller support, fullscreen and render-resolution options, Rev 1 support, Let's Go import helper and stand-in field shader are offered under the same non-commercial terms as the code they build on. The releases contain no ROM, BIOS or Let's Go files; they include data and tile textures generated from the public pret/pokefirered decompilation (see [About the content](#about-the-content)).
