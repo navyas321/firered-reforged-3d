@@ -12,6 +12,8 @@ pub(super) enum Role {
     Player,
     Npc(u16),
     Battle(usize),
+    /// A wild Pokémon roaming the grass (roaming.rs).
+    Wild(u32),
     /// The player's trainer standing behind their Pokemon on the 3D battle stage.
     Trainer,
 }
@@ -275,6 +277,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
+    roamers: Res<roaming::Roamers>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
     for mut camera in &mut cameras {
@@ -311,6 +314,23 @@ pub(super) fn update(
                     }
                 }
                 p.trainer_models
+            }
+            Role::Wild(id) => {
+                let Some((at, r)) = roamers.drawn(id) else {
+                    c.entity(entity).despawn();
+                    continue;
+                };
+                // A kind with no walking clip hops from tile to tile on its idle animation.
+                let hop = if r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Hop(_)) {
+                    (r.progress.clamp(0., 1.) * std::f32::consts::PI).sin() * 0.18
+                } else {
+                    0.
+                };
+                transform.translation = Vec3::new(at[0], 0.025 + hop + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]), at[1]);
+                let goal = Quat::from_rotation_y((r.facing.0 as f32).atan2(r.facing.1 as f32));
+                transform.rotation = transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp());
+                transform.scale = Vec3::splat(r.scale().max(0.001));
+                p.pokemon_models && !battle.active
             }
             Role::Battle(i) => {
                 let key = battle.battle.mons[i].name.to_lowercase();
@@ -374,6 +394,9 @@ pub(super) fn update(
                 moving && !p.menu && !battle.active
             }
             Role::Npc(_) => distance > 0.00001 && !p.menu && !battle.active,
+            Role::Wild(id) => roamers.state.get(id).is_some_and(|r| r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Walk(_)))
+                && !p.menu
+                && !battle.active,
             Role::Battle(_) | Role::Trainer => false,
         };
         let grid_run = matches!(root.role, Role::Player) && !s.free_active

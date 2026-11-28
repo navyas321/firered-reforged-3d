@@ -143,6 +143,26 @@ pub fn grounds(map: &Map) -> Grounds {
     g
 }
 
+/// How a kind gets around, from the model importer (design 3.4, BL-2913 hook).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Movement {
+    /// Has a walking clip: walks tile to tile at this many tiles per second.
+    Walk(f32),
+    /// No walking clip: moves tile to tile on its idle animation with a small hop.
+    Hop(f32),
+    /// Does not move: sits and turns.
+    Static,
+}
+
+impl Movement {
+    fn speed(self) -> Option<f32> {
+        match self {
+            Self::Walk(v) | Self::Hop(v) => Some(v),
+            Self::Static => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
     /// Growing out of the grass; cannot be touched yet.
@@ -171,8 +191,8 @@ pub struct Roamer {
     timer: f32,
     age: f32,
     lifetime: f32,
-    /// Tiles per second, None for kinds that do not walk (they sit and turn).
-    speed: Option<f32>,
+    /// How it gets around.
+    pub movement: Movement,
     noticed: bool,
 }
 
@@ -221,10 +241,13 @@ pub struct RoamCtx<'a> {
     pub repel_lead_level: Option<u8>,
     /// The step path's rate modifiers as a factor on the refill interval (1.0 = none).
     pub rate_factor: f32,
-    /// Walking speed for a kind in tiles/s; None = it does not walk.
-    pub speed_of: &'a dyn Fn(&str) -> Option<f32>,
+    /// How a kind gets around (walk / hop at a speed, or static).
+    pub movement_of: &'a dyn Fn(&str) -> Movement,
     /// Tiles taken by moving NPCs (the static ones are already not walkable).
     pub blocked: &'a dyn Fn(Cell) -> bool,
+    /// Whether roaming Pokémon `id` can be shown yet (its model has loaded); it stays in the
+    /// Emerging phase until then, so nothing pops in (design 3.6).
+    pub ready: &'a dyn Fn(u32) -> bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,7 +373,9 @@ impl RoamState {
             }
             match r.phase {
                 Phase::Emerging => {
-                    r.timer += dt;
+                    if (ctx.ready)(id) {
+                        r.timer += dt;
+                    }
                     if r.timer >= EMERGE {
                         r.phase = Phase::Pause;
                         r.timer = self.rng.range(PAUSE.0, PAUSE.1);
@@ -370,7 +395,7 @@ impl RoamState {
                     }
                 }
                 Phase::Wander => {
-                    r.progress += dt * r.speed.unwrap_or(0.);
+                    r.progress += dt * r.movement.speed().unwrap_or(0.);
                     if r.progress >= 1. {
                         r.progress = 1.;
                         r.from = r.cell;
@@ -390,7 +415,7 @@ impl RoamState {
                             r.timer = self.rng.range(PAUSE.0, PAUSE.1);
                             let dirs = [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)];
                             let d = dirs[self.rng.next() as usize % 4];
-                            if r.speed.is_some() {
+                            if r.movement.speed().is_some() {
                                 let next = r.cell.offset(d);
                                 let free = eligible(ctx.map, next)
                                     && !(ctx.blocked)(next)
@@ -484,7 +509,7 @@ impl RoamState {
         let id = self.next_id;
         self.next_id += 1;
         let lifetime = self.rng.range(LIFETIME.0, LIFETIME.1);
-        let speed = (ctx.speed_of)(&species);
+        let movement = (ctx.movement_of)(&species);
         self.roamers.push(Roamer {
             id,
             species,
@@ -497,14 +522,14 @@ impl RoamState {
             timer: 0.,
             age: 0.,
             lifetime,
-            speed,
+            movement,
             noticed: false,
         });
         events.push(RoamEvent::Spawned(id));
     }
 
     /// Test and smoke helper: put a roaming Pokémon on `cell`, ready to move (not emerging).
-    pub fn place(&mut self, species: &str, level: u8, cell: Cell, speed: Option<f32>) -> u32 {
+    pub fn place(&mut self, species: &str, level: u8, cell: Cell, movement: Movement) -> u32 {
         let id = self.next_id;
         self.next_id += 1;
         self.roamers.push(Roamer {
@@ -519,7 +544,7 @@ impl RoamState {
             timer: 1.,
             age: 0.,
             lifetime: 999.,
-            speed,
+            movement,
             noticed: false,
         });
         id
@@ -552,7 +577,7 @@ mod tests {
         fn new() -> Self {
             Self { world: world(), enc: Data::source() }
         }
-        fn ctx<'a>(&'a self, map: &'a str, player: Cell, speed: &'a dyn Fn(&str) -> Option<f32>, blocked: &'a dyn Fn(Cell) -> bool) -> RoamCtx<'a> {
+        fn ctx<'a>(&'a self, map: &'a str, player: Cell, movement: &'a dyn Fn(&str) -> Movement, blocked: &'a dyn Fn(Cell) -> bool) -> RoamCtx<'a> {
             let table = self.enc.encounters.get(map).and_then(|m| m.land.as_ref());
             RoamCtx {
                 map_id: map,
@@ -566,14 +591,15 @@ mod tests {
                 can_battle: true,
                 repel_lead_level: None,
                 rate_factor: 1.,
-                speed_of: speed,
+                movement_of: movement,
                 blocked,
+                ready: &|_| true,
             }
         }
     }
 
-    fn walk(_: &str) -> Option<f32> {
-        Some(1.5)
+    fn walk(_: &str) -> Movement {
+        Movement::Walk(1.5)
     }
     fn nobody(_: Cell) -> bool {
         false
@@ -700,14 +726,15 @@ mod tests {
             can_battle: false, // no spawns: only the placed Pokémon
             repel_lead_level: None,
             rate_factor: 1.,
-            speed_of: &walk,
+            movement_of: &walk,
             blocked: &nobody,
+            ready: &|_| true,
         };
         // Player walking head-on into a standing Pokémon.
         for (name, start, step) in [("head-on", [5.0f32, 10.0], [0.05f32, 0.0]), ("side", [10.0f32, 5.0], [0.0f32, 0.05])] {
             let mut st = RoamState::new(1);
             st.tick(DT, &ctx_at([0., 0.], Cell(0, 0)));
-            let id = st.place("Pidgey", 3, Cell(10, 10), None);
+            let id = st.place("Pidgey", 3, Cell(10, 10), Movement::Static);
             let mut contacts = 0;
             let mut pos = start;
             for _ in 0..400 {
@@ -720,7 +747,7 @@ mod tests {
         // Player standing still; the Pokémon walks into them.
         let mut st = RoamState::new(2);
         st.tick(DT, &ctx_at([0., 0.], Cell(0, 0)));
-        st.place("Pidgey", 3, Cell(10, 9), Some(1.5));
+        st.place("Pidgey", 3, Cell(10, 9), Movement::Walk(1.5));
         let mut contacts = 0;
         for _ in 0..60 * 60 {
             for e in st.tick(DT, &ctx_at([10., 10.], Cell(10, 10))) {
@@ -736,7 +763,7 @@ mod tests {
         // Swapping tiles: player moves 10->11 while the Pokémon moves 11->10 in the same ticks.
         let mut st = RoamState::new(3);
         st.tick(DT, &ctx_at([0., 0.], Cell(0, 0)));
-        let id = st.place("Pidgey", 3, Cell(11, 10), Some(1.5));
+        let id = st.place("Pidgey", 3, Cell(11, 10), Movement::Walk(1.5));
         if let Some(r) = st.roamers.iter_mut().find(|r| r.id == id) {
             r.from = Cell(11, 10);
             r.cell = Cell(10, 10);
@@ -760,11 +787,11 @@ mod tests {
         let ctx = f.ctx("route1", player, &walk, &nobody);
         let mut st = RoamState::new(8);
         st.tick(DT, &ctx);
-        let id = st.place("Pidgey", 3, player, None);
+        let id = st.place("Pidgey", 3, player, Movement::Static);
         let e = st.tick(DT, &ctx);
         assert!(e.contains(&RoamEvent::Contact(id)));
         st.battle_finished(id);
-        let next = st.place("Rattata", 3, player, None);
+        let next = st.place("Rattata", 3, player, Movement::Static);
         let mut t = 0.;
         while t < GRACE - 0.05 {
             let e = st.tick(DT, &ctx);
@@ -794,7 +821,7 @@ mod tests {
         let mut ctx = f.ctx("route1", player, &walk, &nobody);
         ctx.repel_lead_level = Some(4);
         let mut st = RoamState::new(4);
-        let weak = st.place("Pidgey", 2, Cell(player.0 + 6, player.1), None);
+        let weak = st.place("Pidgey", 2, Cell(player.0 + 6, player.1), Movement::Static);
         let mut gone_at = None;
         for i in 0..60 * 30 {
             for e in st.tick(DT, &ctx) {
@@ -831,7 +858,7 @@ mod tests {
         let mut ctx = f.ctx("route1", player, &walk, &nobody);
         let mut st = RoamState::new(6);
         st.tick(DT, &ctx);
-        let id = st.place("Pidgey", 3, player, Some(1.5));
+        let id = st.place("Pidgey", 3, player, Movement::Walk(1.5));
         let before: Vec<_> = st.roamers.iter().map(|r| (r.id, r.cell, r.from)).collect();
         ctx.frozen = true;
         for _ in 0..600 {
