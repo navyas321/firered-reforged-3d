@@ -480,7 +480,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 30;
+const EXPECTED_CHECKS: usize = 31;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -748,7 +748,8 @@ pub(super) fn pad_smoke(
         30 => {
             let now = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             t.check("keyboard 1 still uses move 1 with a pad connected", now > t.mark_n, format!("turn*10000+log {} -> {now}", t.mark_n));
-            // D-pad does nothing in battle, so the battle state stays unchanged.
+            // D-pad does nothing in battle (asserted below), so only the prompt-mode switch can redraw.
+            t.mark_n = now;
             out.push(b(B::DPadUp, 1.0));
             t.wait = 3;
         }
@@ -757,6 +758,8 @@ pub(super) fn pad_smoke(
             t.wait = 5;
         }
         32 => {
+            let now = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
+            t.check("D-pad leaves the battle unchanged", now == t.mark_n && battle.active, format!("turn*10000+log {} -> {now}, active {}", t.mark_n, battle.active));
             let ok = labels.iter().any(|l| l == "View  Return") && labels.iter().any(|l| l.starts_with("A  "));
             t.check("battle prompts follow a switch back to the pad", ok, format!("labels: {labels:?}"));
             t.mark_n = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
