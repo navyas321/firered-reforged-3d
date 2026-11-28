@@ -1,0 +1,6 @@
+# Python packages the import tools need, bundled into setup for the embedded Python 3.12 (win_amd64).
+# Same versions the Let's Go and FireRed imports were verified with. Hash-pinned.
+numpy==2.2.6 --hash=sha256:c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2
+pillow==12.1.0 --hash=sha256:d70534cea9e7966169ad29a903b99fc507e932069a881d0965a1a84bb57f6c6d
+lz4==4.4.5 --hash=sha256:713a777de88a73425cf08eb11f742cd2c98628e79a8673d6a52e3c5f0c116f33
+texture2ddecoder==1.0.6 --hash=sha256:1bad8209d9dfbfc7daf13ea2e545236ea2bbc1e423b2992b6e7563909975a47b

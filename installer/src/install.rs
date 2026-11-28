@@ -1,0 +1,570 @@
+//! The work setup does: copy the game, import the player's own files, add shortcuts.
+//! Runs on a worker thread; the window reads `Status` to show progress.
+
+use crate::files::{Keys, Nsp, Rom};
+use crate::payload::{self, Source};
+use crate::system::{self, APP_NAME, GAME_EXE, ICON_FILE, SETUP_EXE};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub const CANCELLED: &str = "Cancelled.";
+/// Room the unpacked Let's Go game needs besides the two program files copied out of the NSPs.
+const LETSGO_UNPACKED: u64 = 6 << 30;
+
+#[derive(Clone, Debug)]
+pub struct LetsGo {
+    pub game: Nsp,
+    pub update: Option<Nsp>,
+    pub keys: Keys,
+}
+
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub dir: PathBuf,
+    pub start_menu: bool,
+    pub desktop: bool,
+    pub rom: Option<Rom>,
+    pub letsgo: Option<LetsGo>,
+    pub fullscreen: Option<bool>,
+    pub source: Source,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Waiting,
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub title: String,
+    pub state: State,
+    /// Plain-language result shown under the part when it failed (or a note when it worked).
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    pub parts: Vec<Part>,
+    /// What is happening right now, in plain words.
+    pub activity: String,
+    /// 0..1 when the step can measure itself, None for "working…".
+    pub fraction: Option<f32>,
+    pub finished: bool,
+    pub cancelled: bool,
+    pub log_path: Option<PathBuf>,
+}
+
+pub type Shared = Arc<Mutex<Status>>;
+
+pub struct Job {
+    pub status: Shared,
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Plan {
+    pub fn part_titles(&self) -> Vec<String> {
+        let mut parts = vec!["Install the game".to_string()];
+        if self.rom.is_some() {
+            parts.push("Battle sprites and music from Pokémon FireRed".into());
+        }
+        if let Some(lg) = &self.letsgo {
+            parts.push(format!("Models and scenery from {}", lg.game.game.name()));
+        }
+        parts.push("Shortcuts".into());
+        parts
+    }
+}
+
+/// Starts the work on a background thread. `repaint` wakes the window.
+pub fn start(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
+    let status = Arc::new(Mutex::new(Status {
+        parts: plan
+            .part_titles()
+            .into_iter()
+            .map(|title| Part { title, state: State::Waiting, message: String::new() })
+            .collect(),
+        ..Default::default()
+    }));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (st, stop) = (status.clone(), cancel.clone());
+    std::thread::spawn(move || {
+        run(&plan, &st, &stop, &repaint);
+        let mut s = st.lock().unwrap();
+        s.finished = true;
+        s.cancelled = stop.load(Ordering::Relaxed);
+        s.fraction = None;
+        drop(s);
+        repaint();
+    });
+    Job { status, cancel }
+}
+
+struct Ctx<'a> {
+    st: &'a Shared,
+    cancel: &'a AtomicBool,
+    repaint: &'a (dyn Fn() + Send),
+    log: Option<File>,
+}
+
+impl Ctx<'_> {
+    fn activity(&self, text: &str, fraction: Option<f32>) {
+        let mut s = self.st.lock().unwrap();
+        s.activity = text.into();
+        s.fraction = fraction;
+        drop(s);
+        (self.repaint)();
+    }
+    fn fraction(&self, f: f32) {
+        self.st.lock().unwrap().fraction = Some(f.clamp(0., 1.));
+        (self.repaint)();
+    }
+    fn part(&self, index: usize, state: State, message: &str) {
+        let mut s = self.st.lock().unwrap();
+        if let Some(p) = s.parts.get_mut(index) {
+            p.state = state;
+            p.message = message.into();
+        }
+        drop(s);
+        (self.repaint)();
+    }
+    fn log(&mut self, text: &str) {
+        if let Some(f) = self.log.as_mut() {
+            let _ = writeln!(f, "{text}");
+        }
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
+    let mut cx = Ctx { st, cancel, repaint, log: None };
+    let mut index = 0;
+
+    cx.part(index, State::Running, "");
+    let game = install_game(plan, &mut cx);
+    let game_ok = finish_part(&mut cx, index, game, "The game is installed.");
+    index += 1;
+    if !game_ok {
+        for i in index..cx.st.lock().unwrap().parts.len() {
+            cx.part(i, State::Failed, "Skipped because the game could not be installed.");
+        }
+        return;
+    }
+
+    let work = work_dir(plan);
+    let needs_tools = plan.rom.is_some() || plan.letsgo.is_some();
+    let tools = if needs_tools { prepare_tools(plan, &work, &mut cx) } else { Ok(()) };
+
+    if let Some(rom) = &plan.rom {
+        cx.part(index, State::Running, "");
+        let result = tools.clone().and_then(|_| import_firered(rom, &plan.dir, &work, &mut cx));
+        finish_part(&mut cx, index, result, "Battle sprites and music are ready.");
+        index += 1;
+    }
+    if let Some(lg) = &plan.letsgo {
+        cx.part(index, State::Running, "");
+        let result = tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx));
+        finish_part(&mut cx, index, result, "Let's Go models, scenery and battle arenas are ready.");
+        index += 1;
+    }
+    if needs_tools {
+        cx.activity("Cleaning up", None);
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    cx.part(index, State::Running, "");
+    let result = if cx.cancelled() { Err(CANCELLED.to_string()) } else { finish_install(plan, &mut cx) };
+    finish_part(&mut cx, index, result, "");
+    cx.activity("", None);
+}
+
+fn finish_part(cx: &mut Ctx, index: usize, result: Result<(), String>, ok: &str) -> bool {
+    match result {
+        Ok(()) => {
+            cx.part(index, State::Done, ok);
+            true
+        }
+        Err(e) => {
+            cx.log(&format!("FAILED: {e}"));
+            cx.part(index, State::Failed, &e);
+            false
+        }
+    }
+}
+
+/// Large temporary files go where there is room: the temp folder, else next to the install.
+fn work_dir(plan: &Plan) -> PathBuf {
+    let temp = std::env::temp_dir().join(format!("{APP_NAME} setup"));
+    let need = plan.letsgo.as_ref().map_or(1 << 30, letsgo_space);
+    if system::free_space(&temp).is_some_and(|free| free >= need) {
+        temp
+    } else {
+        plan.dir.join(".setup-work")
+    }
+}
+
+pub fn letsgo_space(lg: &LetsGo) -> u64 {
+    lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size) + LETSGO_UNPACKED
+}
+
+fn install_game(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
+    let dir = &plan.dir;
+    if system::in_use(&dir.join(GAME_EXE)) {
+        return Err(format!("{APP_NAME} is running. Close the game and try again."));
+    }
+    std::fs::create_dir_all(dir).map_err(|_| format!("Setup can't create the folder {}. Choose another folder.", dir.display()))?;
+    let log_path = dir.join("setup-log.txt");
+    cx.log = File::create(&log_path).ok();
+    cx.st.lock().unwrap().log_path = Some(log_path);
+    cx.log(&format!("{APP_NAME} setup log. Install folder: {}", dir.display()));
+
+    cx.activity("Copying the game", Some(0.));
+    let mut archive = plan.source.open()?;
+    let total = payload::size_of(&mut archive, "game/").max(1);
+    let cancel = cx.cancel;
+    let st = cx.st.clone();
+    let repaint = cx.repaint;
+    // The player's settings and save stay as they are on an update.
+    payload::extract(&mut archive, "game/", dir, |rel| rel == "config.ini", |done| {
+        st.lock().unwrap().fraction = Some(done as f32 / total as f32);
+        repaint();
+        !cancel.load(Ordering::Relaxed)
+    })
+    .map_err(|e| if e == CANCELLED { e } else { cx_err("copying the game", &e) })?;
+    cx.log("game files copied");
+
+    // Keep a copy of this setup in the game folder so files can be added (or the game removed) later.
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let installed = dir.join(SETUP_EXE);
+    if !same_file(&me, &installed) && plan.source.path == me {
+        std::fs::copy(&me, &installed).map_err(|e| cx_err("copying setup", &e.to_string()))?;
+    }
+    if let Some(full) = plan.fullscreen {
+        system::set_config(dir, "fullscreen", if full { "1" } else { "0" })?;
+    }
+    Ok(())
+}
+
+fn cx_err(what: &str, detail: &str) -> String {
+    format!("Something went wrong while {what}. Make sure the disk isn't full and try again. ({detail})")
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn prepare_tools(plan: &Plan, work: &Path, cx: &mut Ctx) -> Result<(), String> {
+    cx.activity("Getting the import tools ready", Some(0.));
+    let _ = std::fs::remove_dir_all(work);
+    std::fs::create_dir_all(work).map_err(|e| cx_err("preparing the import tools", &e.to_string()))?;
+    let mut archive = plan.source.open()?;
+    let total = payload::size_of(&mut archive, "importer/").max(1);
+    let (st, repaint, cancel) = (cx.st.clone(), cx.repaint, cx.cancel);
+    payload::extract(&mut archive, "importer/", &work.join("importer"), |_| false, |done| {
+        st.lock().unwrap().fraction = Some(done as f32 / total as f32);
+        repaint();
+        !cancel.load(Ordering::Relaxed)
+    })
+    .map_err(|e| if e == CANCELLED { e } else { cx_err("preparing the import tools", &e) })?;
+    std::fs::create_dir_all(repo(work).join("rust-prototype/data")).map_err(|e| e.to_string())?;
+    cx.log("import tools ready");
+    Ok(())
+}
+
+fn repo(work: &Path) -> PathBuf {
+    work.join("importer").join("repo")
+}
+
+fn python(work: &Path) -> PathBuf {
+    work.join("importer").join("python").join("python.exe")
+}
+
+/// Runs a helper program with no window, appending its output to the log (scrubbed of anything
+/// that looks like key material). Returns a plain error when it fails.
+fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> Result<(), String> {
+    let out_path = std::env::temp_dir().join(format!("fr3d-setup-{}.out", std::process::id()));
+    let out = File::create(&out_path).map_err(|e| e.to_string())?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
+    cmd.stdout(out).stderr(err).stdin(std::process::Stdio::null());
+    cx.log(&format!("> {:?} {:?}", cmd.get_program(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()));
+    let mut child = cmd.spawn().map_err(|e| format!("could not start a helper program ({e})"))?;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status;
+        }
+        if cx.cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&out_path);
+            return Err(CANCELLED.into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let mut text = String::new();
+    if let Ok(mut f) = File::open(&out_path) {
+        let mut raw = Vec::new();
+        let _ = f.read_to_end(&mut raw);
+        text = String::from_utf8_lossy(&raw).into_owned();
+    }
+    let _ = std::fs::remove_file(&out_path);
+    let kept: Vec<String> = text.lines().map(|l| if scrub_keys { scrub(l) } else { l.to_string() }).collect();
+    // Long tool output is trimmed to the end, which is where failures are reported.
+    let tail = kept.len().saturating_sub(400);
+    for line in &kept[tail..] {
+        cx.log(line);
+    }
+    if status.success() { Ok(()) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
+}
+
+/// Hides key material: any run of 16+ hex digits, and any line that names a title key.
+pub fn scrub(line: &str) -> String {
+    let lower = line.to_ascii_lowercase();
+    // hactool echoes keys as `... key "name", (value "...")`; drop such lines entirely.
+    if ["titlekey", "title key", "titlekek", "value \""].iter().any(|k| lower.contains(k)) {
+        return "[line hidden]".into();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut run = String::new();
+    for c in line.chars().chain(Some(' ')) {
+        if c.is_ascii_hexdigit() {
+            run.push(c);
+            continue;
+        }
+        out.push_str(if run.len() >= 16 { "[hidden]" } else { &run });
+        run.clear();
+        out.push(c);
+    }
+    out.pop();
+    out
+}
+
+fn python_cmd(work: &Path, script: &str) -> std::process::Command {
+    let mut cmd = system::hidden(python(work));
+    cmd.arg(repo(work).join("rust-prototype").join(script))
+        .current_dir(repo(work).join("rust-prototype"))
+        .env("PYTHONUTF8", "1")
+        .env("PYTHONDONTWRITEBYTECODE", "1");
+    cmd
+}
+
+fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
+    if !from.is_dir() {
+        return Err(format!("expected output missing: {}", from.display()));
+    }
+    let _ = std::fs::remove_dir_all(to);
+    system::copy_dir(from, to).map(|_| ()).map_err(|e| cx_err("copying the imported files", &e.to_string()))
+}
+
+fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
+    let repo = repo(work);
+    let roms = repo.join("FireRedLeafGreenRecomp/variants/firered/roms");
+    std::fs::create_dir_all(&roms).map_err(|e| e.to_string())?;
+    let copy = roms.join("firered_usa.gba");
+    std::fs::copy(&rom.path, &copy).map_err(|_| "Your FireRed file can't be read. Is it on a drive that's still connected?".to_string())?;
+    let result = (|| {
+        cx.activity("Reading battle sprites from your FireRed game", None);
+        run_tool(&mut python_cmd(work, "tools/import_battle_art.py"), cx, false)
+            .map_err(|e| if e == CANCELLED { e } else { "Setup couldn't read the battle sprites from your FireRed file.".to_string() })?;
+        cx.activity("Recording the music from your FireRed game", None);
+        run_tool(&mut python_cmd(work, "tools/import_music.py"), cx, false)
+            .map_err(|e| if e == CANCELLED { e } else { "Setup couldn't record the music from your FireRed file.".to_string() })?;
+        let assets = repo.join("rust-prototype/assets");
+        replace_dir(&assets.join("battle"), &dir.join("assets/battle"))?;
+        replace_dir(&assets.join("music"), &dir.join("assets/music"))?;
+        system::set_config(dir, "music", "1")
+    })();
+    let _ = std::fs::remove_file(&copy);
+    result
+}
+
+fn copy_range(nsp: &Path, offset: u64, size: u64, out: &Path, cx: &Ctx, done: &mut u64, total: u64) -> Result<(), String> {
+    let mut src = File::open(nsp).map_err(|_| "Your Let's Go file can't be read. Is it on a drive that's still connected?".to_string())?;
+    src.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+    let mut dst = File::create(out).map_err(|e| cx_err("unpacking Let's Go", &e.to_string()))?;
+    let mut left = size;
+    let mut buf = vec![0u8; 4 << 20];
+    while left > 0 {
+        let n = (buf.len() as u64).min(left) as usize;
+        src.read_exact(&mut buf[..n]).map_err(|_| "Your Let's Go file is incomplete. Dump it again.".to_string())?;
+        dst.write_all(&buf[..n]).map_err(|e| cx_err("unpacking Let's Go", &e.to_string()))?;
+        left -= n as u64;
+        *done += n as u64;
+        cx.fraction(*done as f32 / total as f32);
+        if cx.cancelled() {
+            return Err(CANCELLED.into());
+        }
+    }
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
+    let need = letsgo_space(lg);
+    if system::free_space(work).is_some_and(|free| free < need) {
+        return Err(format!(
+            "There isn't enough free disk space. Unpacking Let's Go needs about {} GB for a few minutes; free up some space and try again.",
+            need.div_ceil(1 << 30)
+        ));
+    }
+    let lgdir = work.join("letsgo");
+    let home = lgdir.join("home");
+    std::fs::create_dir_all(home.join(".switch")).map_err(|e| e.to_string())?;
+    let base_nca = lgdir.join("game.nca");
+    let update_nca = lgdir.join("update.nca");
+    let romfs = lgdir.join("romfs");
+    let result = (|| {
+        cx.activity("Opening your Let's Go game", Some(0.));
+        let total = lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size);
+        let mut done = 0;
+        copy_range(&lg.game.path, lg.game.program.offset, lg.game.program.size, &base_nca, cx, &mut done, total)?;
+        if let Some(u) = &lg.update {
+            copy_range(&u.path, u.program.offset, u.program.size, &update_nca, cx, &mut done, total)?;
+        }
+        // hactool reads title keys only from ~/.switch/title.keys; this private copy is deleted below.
+        let mut keys = format!("{} = {}\n", hex(&lg.game.rights_id), hex(&lg.game.title_key));
+        if let Some(u) = &lg.update {
+            keys += &format!("{} = {}\n", hex(&u.rights_id), hex(&u.title_key));
+        }
+        std::fs::write(home.join(".switch/title.keys"), keys).map_err(|e| e.to_string())?;
+
+        cx.activity("Unpacking Let's Go (this takes a few minutes)", None);
+        let mut cmd = system::hidden(work.join("importer/hactool/hactool.exe"));
+        cmd.arg("-k").arg(&lg.keys.path).arg("-t").arg("nca").env("HOME", &home).env("USERPROFILE", &home);
+        if lg.update.is_some() {
+            cmd.arg(format!("--basenca={}", base_nca.display())).arg(format!("--romfsdir={}", romfs.display())).arg(&update_nca);
+        } else {
+            cmd.arg(format!("--romfsdir={}", romfs.display())).arg(&base_nca);
+        }
+        cmd.current_dir(&lgdir);
+        let unpacked = run_tool(&mut cmd, cx, true);
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_file(&base_nca);
+        let _ = std::fs::remove_file(&update_nca);
+        if unpacked.as_ref().is_err_and(|e| e == CANCELLED) {
+            return Err(CANCELLED.into());
+        }
+        if unpacked.is_err() || !romfs.join("bin/archive").is_dir() {
+            return Err("Setup couldn't open your Let's Go game. Check that the keys file comes from a Switch whose system version is at least as new as the game and its update, and that the game files are complete.".into());
+        }
+
+        cx.activity("Building Let's Go models, scenery and battle arenas (this takes a few minutes)", None);
+        let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
+        cmd.arg(&romfs);
+        run_tool(&mut cmd, cx, false).map_err(|e| {
+            if e == CANCELLED { e } else { "Setup couldn't build the Let's Go models from your game files.".to_string() }
+        })?;
+        let assets = repo(work).join("rust-prototype/assets");
+        replace_dir(&assets.join("letsgo"), &dir.join("assets/letsgo"))?;
+        replace_dir(&assets.join("models"), &dir.join("assets/models"))
+    })();
+    let _ = std::fs::remove_dir_all(&lgdir);
+    result
+}
+
+fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
+    cx.activity("Adding shortcuts", None);
+    let dir = &plan.dir;
+    let game = dir.join(GAME_EXE);
+    let icon = dir.join(ICON_FILE);
+    let setup = dir.join(SETUP_EXE);
+    let paths = system::shortcut_paths();
+    let start = system::start_menu_dir();
+    let desk = system::desktop_dir();
+    for lnk in paths {
+        let in_start = start.as_ref().is_some_and(|s| lnk.starts_with(s));
+        let in_desk = desk.as_ref().is_some_and(|d| lnk.starts_with(d));
+        let wanted = (in_start && plan.start_menu) || (in_desk && plan.desktop);
+        if !wanted {
+            // Only remove our own shortcut (unticked box); one for another copy stays.
+            if system::shortcut_points_into(&lnk, dir) {
+                let _ = std::fs::remove_file(&lnk);
+            }
+            continue;
+        }
+        let is_setup = lnk.file_stem().is_some_and(|s| s.to_string_lossy().ends_with("Setup"));
+        let (target, desc) = if is_setup {
+            (&setup, format!("Add game files to {APP_NAME}, or remove it"))
+        } else {
+            (&game, format!("Play {APP_NAME}"))
+        };
+        if is_setup && !setup.exists() {
+            continue;
+        }
+        system::shortcut(&lnk, target, "", &icon, &desc).map_err(|e| cx_err("adding shortcuts", &e))?;
+    }
+    let mut archive = plan.source.open()?;
+    let version = payload::version(&mut archive);
+    system::register_uninstall(dir, &version, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
+    cx.log("shortcuts and uninstall entry added");
+    Ok(())
+}
+
+/// Removes the game. `keep_save` keeps config.ini and native-state.json in the folder.
+pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
+    if system::in_use(&dir.join(GAME_EXE)) {
+        return Err(format!("{APP_NAME} is running. Close the game and try again."));
+    }
+    for lnk in system::shortcut_paths() {
+        if system::shortcut_points_into(&lnk, dir) {
+            let _ = std::fs::remove_file(lnk);
+        }
+    }
+    // The Add/Remove Programs entry is removed only when it describes this folder.
+    if system::installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
+        system::unregister_uninstall();
+    }
+    let me = std::env::current_exe().ok();
+    let keep = |name: &str| keep_save && (name == "config.ini" || name == "native-state.json");
+    let mut running_inside = false;
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if keep(&name) {
+            continue;
+        }
+        if me.as_ref().is_some_and(|m| same_file(m, &path)) {
+            running_inside = true;
+            continue;
+        }
+        let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        removed.map_err(|_| format!("Setup couldn't remove {}. Close any program using it and try again.", path.display()))?;
+    }
+    if running_inside {
+        if keep_save {
+            system::delete_file_after_exit(&dir.join(SETUP_EXE));
+        } else {
+            system::delete_after_exit(dir);
+        }
+    } else if !keep_save {
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_material_never_reaches_the_log() {
+        assert_eq!(scrub("Failed to match key \"titlekek_00\", (value \"00112233445566778899aabbccddeeff\")"), "[line hidden]");
+        assert_eq!(scrub("key = 00112233445566778899aabbccddeeff ok"), "key = [hidden] ok");
+        assert_eq!(scrub("Saving romfs/bin/archive/field/x.gfpak"), "Saving romfs/bin/archive/field/x.gfpak");
+        assert_eq!(scrub("Rights ID: 0100187003a36000000000000000000a"), "Rights ID: [hidden]");
+        assert_eq!(scrub("size 1234 cafe"), "size 1234 cafe");
+    }
+}

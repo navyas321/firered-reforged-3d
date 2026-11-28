@@ -3,7 +3,11 @@ import array, hashlib, json, os, pathlib, struct, subprocess, sys, wave
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 TOOL=ROOT/'reference/gba-audio-tools'
 REV='45e84ba8a5a47b22e56dac7e4e87b1ac605bcb19'
-assert subprocess.check_output(['git','-C',str(TOOL),'rev-parse','HEAD'],text=True).strip()==REV
+def tool_revision():
+    # A git checkout (fetch-music-reference.ps1) or the copy bundled into setup, which carries a REVISION file.
+    if (TOOL/'REVISION').exists():return (TOOL/'REVISION').read_text().strip()
+    return subprocess.check_output(['git','-C',str(TOOL),'rev-parse','HEAD'],text=True).strip()
+assert tool_revision()==REV
 library=TOOL/'src/gba_audio/_native-local.pyd'
 if not library.exists():
     core=TOOL/'core';env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')

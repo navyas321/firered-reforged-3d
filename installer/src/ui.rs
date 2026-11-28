@@ -1,0 +1,702 @@
+//! The setup window: a first-time setup wizard in the spirit of emulator setup screens
+//! (Eden, DuckStation): pick a folder, point at your own game files, watch it install, play.
+
+use crate::files::{self, Keys, Nsp, Rom};
+use crate::install::{self, Job, LetsGo, Plan, State};
+use crate::payload::Source;
+use crate::system::{self, APP_NAME, GAME_EXE};
+use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Vec2};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+const ACCENT: Color32 = Color32::from_rgb(232, 65, 44);
+const OK: Color32 = Color32::from_rgb(92, 196, 120);
+const BAD: Color32 = Color32::from_rgb(240, 98, 98);
+const DIM: Color32 = Color32::from_rgb(150, 156, 168);
+const SIDEBAR: Color32 = Color32::from_rgb(24, 26, 32);
+const CARD: Color32 = Color32::from_rgb(38, 41, 49);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Welcome,
+    Location,
+    GameFiles,
+    Working,
+    Done,
+    Uninstall,
+    Removed,
+}
+
+/// A file the player picked, and what setup made of it.
+struct Pick<T> {
+    path: Option<PathBuf>,
+    result: Option<Result<T, String>>,
+}
+
+impl<T> Default for Pick<T> {
+    fn default() -> Self {
+        Self { path: None, result: None }
+    }
+}
+
+impl<T: Clone> Pick<T> {
+    fn ok(&self) -> Option<T> {
+        self.result.as_ref().and_then(|r| r.as_ref().ok().cloned())
+    }
+    fn error(&self) -> Option<&str> {
+        self.result.as_ref().and_then(|r| r.as_ref().err().map(String::as_str))
+    }
+    fn clear(&mut self) {
+        self.path = None;
+        self.result = None;
+    }
+}
+
+pub struct App {
+    page: Page,
+    source: Source,
+    version: String,
+    payload_error: Option<String>,
+    installed: Option<(PathBuf, String)>,
+    dir: String,
+    start_menu: bool,
+    desktop: bool,
+    rom: Pick<Rom>,
+    game: Pick<Nsp>,
+    update: Pick<Nsp>,
+    keys: Pick<Keys>,
+    job: Option<Job>,
+    started: Option<Instant>,
+    fullscreen: bool,
+    keep_save: bool,
+    show_details: bool,
+    message: Option<String>,
+    exit_after_uninstall: bool,
+    icon: Option<egui::TextureHandle>,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, source: Source, uninstall: bool) -> Self {
+        style(&cc.egui_ctx);
+        let (version, payload_error) = match source.open() {
+            Ok(mut a) => (crate::payload::version(&mut a), None),
+            Err(e) => (String::new(), Some(e)),
+        };
+        let installed = system::installed();
+        let dir = installed.as_ref().map(|(d, _)| d.clone()).unwrap_or_else(system::default_install_dir);
+        let fullscreen = installed.as_ref().is_some_and(|(d, _)| system::config_value(d, "fullscreen").as_deref() == Some("1"));
+        let icon = crate::icon().map(|(rgba, w, h)| {
+            cc.egui_ctx.load_texture(
+                "icon",
+                egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        Self {
+            page: if uninstall && installed.is_some() { Page::Uninstall } else { Page::Welcome },
+            source,
+            version,
+            payload_error,
+            installed,
+            dir: dir.to_string_lossy().into_owned(),
+            start_menu: true,
+            desktop: true,
+            rom: Pick::default(),
+            game: Pick::default(),
+            update: Pick::default(),
+            keys: Pick::default(),
+            job: None,
+            started: None,
+            fullscreen,
+            keep_save: true,
+            show_details: false,
+            message: None,
+            exit_after_uninstall: uninstall,
+            icon,
+        }
+    }
+
+    fn dir(&self) -> PathBuf {
+        PathBuf::from(self.dir.trim())
+    }
+
+    /// The Let's Go selection when it is complete and consistent, or why not.
+    fn letsgo(&self) -> Result<Option<LetsGo>, String> {
+        let any = self.game.path.is_some() || self.update.path.is_some() || self.keys.path.is_some();
+        if !any {
+            return Ok(None);
+        }
+        let game = self.game.ok().ok_or("To add Let's Go, choose the game file too (or clear the Let's Go files).")?;
+        if game.update {
+            return Err("The game file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
+        }
+        let update = match &self.update.path {
+            None => None,
+            Some(_) => {
+                let u = self.update.ok().ok_or("The update file can't be used. Choose another or clear it.")?;
+                if !u.update {
+                    return Err("The update file you chose is a game, not an update.".into());
+                }
+                if u.game != game.game {
+                    return Err(format!("That update is for {}, but your game is {}.", u.game.name(), game.game.name()));
+                }
+                Some(u)
+            }
+        };
+        let keys = self.keys.ok().ok_or("To add Let's Go, choose your keys file (prod.keys) too.")?;
+        Ok(Some(LetsGo { game, update, keys }))
+    }
+
+    fn plan(&self) -> Result<Plan, String> {
+        let letsgo = self.letsgo()?;
+        if self.rom.path.is_some() && self.rom.ok().is_none() {
+            return Err("The FireRed file can't be used. Choose another or clear it.".into());
+        }
+        Ok(Plan {
+            dir: self.dir(),
+            start_menu: self.start_menu,
+            desktop: self.desktop,
+            rom: self.rom.ok(),
+            letsgo,
+            fullscreen: None,
+            source: self.source.clone(),
+        })
+    }
+
+    fn start(&mut self, ctx: &egui::Context) {
+        match self.plan() {
+            Ok(plan) => {
+                let ctx = ctx.clone();
+                self.job = Some(install::start(plan, move || ctx.request_repaint()));
+                self.started = Some(Instant::now());
+                self.show_details = false;
+                self.page = Page::Working;
+            }
+            Err(e) => self.message = Some(e),
+        }
+    }
+}
+
+fn style(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.all_styles_mut(|s| {
+        use egui::{FontFamily, FontId, TextStyle};
+        s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Body, FontId::new(15.0, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Button, FontId::new(15.0, FontFamily::Proportional));
+        s.text_styles.insert(TextStyle::Small, FontId::new(12.5, FontFamily::Proportional));
+        s.spacing.button_padding = Vec2::new(14.0, 7.0);
+        s.spacing.item_spacing = Vec2::new(10.0, 9.0);
+        s.visuals.selection.bg_fill = ACCENT;
+        s.visuals.hyperlink_color = Color32::from_rgb(255, 140, 110);
+        s.visuals.panel_fill = Color32::from_rgb(30, 33, 40);
+        s.visuals.extreme_bg_color = Color32::from_rgb(20, 22, 27);
+    });
+}
+
+fn primary(text: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(120.0, 34.0))
+}
+
+fn secondary(text: &str) -> egui::Button<'_> {
+    egui::Button::new(text).min_size(Vec2::new(100.0, 34.0))
+}
+
+fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    Frame::new()
+        .fill(CARD)
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+fn status_line(ui: &mut egui::Ui, ok: Option<&str>, err: Option<&str>, empty: &str) {
+    if let Some(e) = err {
+        ui.label(RichText::new(format!("✖ {e}")).color(BAD));
+    } else if let Some(o) = ok {
+        ui.label(RichText::new(format!("✔ {o}")).color(OK));
+    } else {
+        ui.label(RichText::new(empty).color(DIM).small());
+    }
+}
+
+/// One "label · file name · Browse · Clear" row. Returns a newly chosen path.
+fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&str, &[&str]), title: &str) -> (Option<PathBuf>, bool) {
+    let mut picked = None;
+    let mut cleared = false;
+    ui.horizontal(|ui| {
+        ui.add_sized([150.0, 24.0], egui::Label::new(RichText::new(label).strong()));
+        let shown = current
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Not chosen".into());
+        let width = (ui.available_width() - 190.0).max(80.0);
+        ui.add_sized([width, 24.0], egui::Label::new(RichText::new(shown).color(if current.is_some() { Color32::WHITE } else { DIM })).truncate());
+        if ui.add(secondary("Browse…")).clicked() {
+            let mut dialog = rfd::FileDialog::new().set_title(title).add_filter(filter.0, filter.1);
+            if let Some(dir) = current.and_then(Path::parent) {
+                dialog = dialog.set_directory(dir);
+            }
+            picked = dialog.pick_file();
+        }
+        if current.is_some() && ui.add(egui::Button::new("✕").min_size(Vec2::new(34.0, 34.0))).on_hover_text("Clear").clicked() {
+            cleared = true;
+        }
+    });
+    (picked, cleared)
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::left("steps")
+            .exact_size(230.0)
+            .resizable(false)
+            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::same(20)))
+            .show(ui, |ui| self.sidebar(ui));
+        egui::Panel::bottom("nav")
+            .frame(Frame::new().fill(Color32::from_rgb(30, 33, 40)).inner_margin(Margin::symmetric(24, 14)))
+            .show(ui, |ui| self.nav(ui, &ctx));
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(Color32::from_rgb(30, 33, 40)).inner_margin(Margin::symmetric(28, 24)))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.page(ui, &ctx));
+            });
+        if let Some(job) = &self.job {
+            let s = job.status.lock().unwrap();
+            if s.finished && self.page == Page::Working {
+                drop(s);
+                self.page = Page::Done;
+            } else if !s.finished {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+    }
+}
+
+impl App {
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if let Some(icon) = &self.icon {
+                ui.add(egui::Image::new(icon).fit_to_exact_size(Vec2::splat(44.0)));
+            }
+            ui.vertical(|ui| {
+                ui.label(RichText::new("FireRed").size(20.0).strong().color(ACCENT));
+                ui.label(RichText::new("Reforged 3D").size(20.0).strong());
+            });
+        });
+        ui.add_space(6.0);
+        ui.label(RichText::new("Setup").color(DIM));
+        ui.add_space(22.0);
+        let fresh = self.installed.is_none();
+        let steps: Vec<(Page, &str)> = if matches!(self.page, Page::Uninstall | Page::Removed) {
+            vec![(Page::Uninstall, "Remove"), (Page::Removed, "Done")]
+        } else if fresh {
+            vec![(Page::Welcome, "Welcome"), (Page::Location, "Install folder"), (Page::GameFiles, "Your game files"), (Page::Working, "Installing"), (Page::Done, "Ready to play")]
+        } else {
+            vec![(Page::Welcome, "Welcome"), (Page::GameFiles, "Your game files"), (Page::Working, "Installing"), (Page::Done, "Ready to play")]
+        };
+        let current = steps.iter().position(|(p, _)| *p == self.page).unwrap_or(0);
+        for (i, (_, name)) in steps.iter().enumerate() {
+            let (mark, color) = if i < current {
+                ("✔", OK)
+            } else if i == current {
+                ("●", ACCENT)
+            } else {
+                ("○", DIM)
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(mark).color(color));
+                let text = RichText::new(*name);
+                ui.label(if i == current { text.strong().color(Color32::WHITE) } else { text.color(DIM) });
+            });
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            if !self.version.is_empty() {
+                ui.label(RichText::new(format!("Version {}", self.version)).small().color(DIM));
+            }
+        });
+    }
+
+    fn nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            match self.page {
+                Page::Welcome => {
+                    let ready = self.payload_error.is_none();
+                    if self.installed.is_some() {
+                        if ui.add_enabled(true, primary("Play")).clicked() {
+                            self.play(ctx);
+                        }
+                    } else if ui.add_enabled(ready, primary("Next")).clicked() {
+                        self.page = Page::Location;
+                    }
+                }
+                Page::Location => {
+                    let ok = self.location_problem().is_none();
+                    if ui.add_enabled(ok, primary("Next")).clicked() {
+                        self.page = Page::GameFiles;
+                    }
+                    if ui.add(secondary("Back")).clicked() {
+                        self.page = Page::Welcome;
+                    }
+                }
+                Page::GameFiles => {
+                    let ready = self.plan().is_ok();
+                    let label = if self.installed.is_some() { "Add files" } else { "Install" };
+                    if ui.add_enabled(ready, primary(label)).clicked() {
+                        self.start(ctx);
+                    }
+                    if ui.add(secondary("Back")).clicked() {
+                        self.page = if self.installed.is_some() { Page::Welcome } else { Page::Location };
+                    }
+                }
+                Page::Working => {
+                    if let Some(job) = &self.job {
+                        let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
+                        if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() {
+                            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
+                }
+                Page::Done => {
+                    let game_ok = self.job.as_ref().is_some_and(|j| j.status.lock().unwrap().parts.first().is_some_and(|p| p.state == State::Done));
+                    if game_ok && ui.add(primary("Play now")).clicked() {
+                        self.play(ctx);
+                    }
+                    if ui.add(secondary("Close")).clicked() {
+                        self.save_fullscreen();
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    if ui.add(secondary("Back to game files")).clicked() {
+                        self.installed = system::installed().or(self.installed.take());
+                        self.page = Page::GameFiles;
+                    }
+                }
+                Page::Uninstall => {
+                    let remove = egui::Button::new(RichText::new("Remove").strong().color(Color32::WHITE)).fill(Color32::from_rgb(180, 50, 50)).min_size(Vec2::new(120.0, 34.0));
+                    if ui.add(remove).clicked() {
+                        if let Some((dir, _)) = &self.installed {
+                            match install::uninstall(dir, self.keep_save) {
+                                Ok(()) => self.page = Page::Removed,
+                                Err(e) => self.message = Some(e),
+                            }
+                        }
+                    }
+                    if ui.add(secondary("Cancel")).clicked() {
+                        if self.exit_after_uninstall {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        } else {
+                            self.page = Page::Welcome;
+                        }
+                    }
+                }
+                Page::Removed => {
+                    if ui.add(primary("Close")).clicked() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+            }
+            if let Some(msg) = &self.message {
+                ui.label(RichText::new(msg).color(BAD));
+            }
+        });
+    }
+
+    fn save_fullscreen(&self) {
+        let dir = self.dir();
+        if dir.join(GAME_EXE).exists() {
+            let _ = system::set_config(&dir, "fullscreen", if self.fullscreen { "1" } else { "0" });
+        }
+    }
+
+    fn play(&mut self, ctx: &egui::Context) {
+        self.save_fullscreen();
+        let dir = self.installed.as_ref().map(|(d, _)| d.clone()).unwrap_or_else(|| self.dir());
+        match system::launch_game(&dir) {
+            Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(_) => self.message = Some("The game couldn't be started.".into()),
+        }
+    }
+
+    fn location_problem(&self) -> Option<String> {
+        let dir = self.dir();
+        if self.dir.trim().is_empty() || !dir.is_absolute() {
+            return Some("Choose a folder.".into());
+        }
+        let lower = dir.to_string_lossy().to_lowercase();
+        if lower.contains(r"\windows\") || lower.ends_with(r"\windows") || lower.contains("program files") {
+            return Some("Windows protects that folder. Choose one in your user folder or on another drive.".into());
+        }
+        if dir.exists() && dir.read_dir().is_ok_and(|mut d| d.next().is_some()) && !dir.join(GAME_EXE).exists() {
+            return Some("That folder already has other files in it. Choose an empty or new folder.".into());
+        }
+        None
+    }
+
+    fn page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        match self.page {
+            Page::Welcome => self.welcome(ui, ctx),
+            Page::Location => self.location(ui),
+            Page::GameFiles => self.game_files(ui),
+            Page::Working | Page::Done => self.working(ui),
+            Page::Uninstall => self.uninstall_page(ui),
+            Page::Removed => {
+                ui.heading(format!("{APP_NAME} has been removed"));
+                ui.add_space(8.0);
+                ui.label(if self.keep_save {
+                    "Your save and settings were kept, in case you install it again."
+                } else {
+                    "Everything setup added is gone. Your own game files were not touched."
+                });
+            }
+        }
+    }
+
+    fn welcome(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if let Some(e) = &self.payload_error {
+            ui.heading("This setup file is damaged");
+            ui.add_space(8.0);
+            ui.label(e);
+            return;
+        }
+        if let Some((dir, version)) = self.installed.clone() {
+            ui.heading(format!("{APP_NAME} is installed"));
+            ui.add_space(6.0);
+            let v = if version.is_empty() { String::new() } else { format!(" (version {version})") };
+            ui.label(RichText::new(format!("It's in {}{v}.", dir.display())).color(DIM));
+            ui.add_space(18.0);
+            let has = |p: &str| dir.join("assets").join(p).is_dir();
+            card(ui, |ui| {
+                ui.label(RichText::new("What's added").strong());
+                status_line(ui, has("battle").then_some("Battle sprites and music from Pokémon FireRed"), None, "Battle sprites and music: not added yet");
+                status_line(ui, has("letsgo").then_some("Let's Go models, scenery and battle arenas"), None, "Let's Go models and scenery: not added yet");
+            });
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                if ui.add(primary("Add or change game files")).clicked() {
+                    self.page = Page::GameFiles;
+                }
+                let newer = !self.version.is_empty() && self.version != version;
+                let label = if newer { format!("Update to version {}", self.version) } else { "Repair the game".to_string() };
+                if ui.add(secondary(&label)).on_hover_text("Copies the game files again. Your save, settings and added files stay.").clicked() {
+                    self.rom.clear();
+                    self.game.clear();
+                    self.update.clear();
+                    self.keys.clear();
+                    self.start(ctx);
+                }
+                if ui.add(secondary("Remove the game")).clicked() {
+                    self.page = Page::Uninstall;
+                }
+            });
+            return;
+        }
+        ui.heading("Welcome");
+        ui.add_space(8.0);
+        ui.label("This sets up FireRed Reforged 3D: Pokémon FireRed rebuilt as a 3D game for your PC. Play with a keyboard and mouse or an Xbox or PlayStation controller, in a window or fullscreen.");
+        ui.add_space(14.0);
+        card(ui, |ui| {
+            ui.label(RichText::new("It takes about a minute").strong());
+            ui.label("1.  Choose where to install it.");
+            ui.label("2.  Optionally, point setup to your own copies of the games. They unlock the battle sprites, the music and the Pokémon: Let's Go look.");
+            ui.label("3.  Play.");
+        });
+        ui.add_space(12.0);
+        ui.label(RichText::new("Nothing is downloaded. Your game files stay on your PC, and setup only reads them.").color(DIM));
+    }
+
+    fn location(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Where should it go?");
+        ui.add_space(8.0);
+        ui.label("Setup puts the game here. Your save and settings live in the same folder.");
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 120.0).max(200.0);
+            ui.add_sized([width, 30.0], egui::TextEdit::singleline(&mut self.dir));
+            if ui.add(secondary("Browse…")).clicked()
+                && let Some(mut picked) = rfd::FileDialog::new().set_title("Choose where to install FireRed Reforged 3D").pick_folder()
+            {
+                if picked.file_name().is_none_or(|n| n != APP_NAME) {
+                    picked = picked.join(APP_NAME);
+                }
+                self.dir = picked.to_string_lossy().into_owned();
+            }
+        });
+        if let Some(free) = system::free_space(&self.dir()) {
+            ui.label(RichText::new(format!("Needs about 0.3 GB. {:.1} GB free on this drive.", free as f64 / (1u64 << 30) as f64)).small().color(DIM));
+        }
+        if let Some(problem) = self.location_problem() {
+            ui.label(RichText::new(problem).color(BAD));
+        }
+        ui.add_space(14.0);
+        ui.checkbox(&mut self.start_menu, "Add it to the Start menu");
+        ui.checkbox(&mut self.desktop, "Add a shortcut on the desktop");
+    }
+
+    fn game_files(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Your game files");
+        ui.add_space(6.0);
+        ui.label("Optional. Point setup to your own copies and it adds what they unlock. You can skip this now and add them later: open FireRed Reforged 3D Setup from the Start menu.");
+        ui.add_space(12.0);
+        let added = |p: &str| self.installed.as_ref().is_some_and(|(d, _)| d.join("assets").join(p).is_dir());
+
+        let rom_added = added("battle");
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Pokémon FireRed").size(18.0).strong());
+                ui.label(RichText::new("adds battle sprites and music").color(DIM));
+            });
+            let (picked, cleared) = file_row(ui, "Game file (.gba)", self.rom.path.as_deref(), ("Game Boy Advance game", &["gba"]), "Choose your Pokémon FireRed (USA) file");
+            if cleared {
+                self.rom.clear();
+            }
+            if let Some(p) = picked {
+                self.rom.result = Some(files::identify_rom(&p));
+                self.rom.path = Some(p);
+            }
+            let empty = if rom_added { "✔ Already added. Choose a file only to add it again." } else { "Not added. The game works without it, just without battle sprites or music." };
+            status_line(ui, self.rom.ok().map(|r| r.name).as_deref(), self.rom.error(), empty);
+        });
+        ui.add_space(12.0);
+
+        let lg_added = added("letsgo");
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Pokémon: Let's Go").size(18.0).strong());
+                ui.label(RichText::new("adds 3D models, scenery and battle arenas").color(DIM));
+            });
+            ui.label(RichText::new("Use your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, and the keys file from your Switch (the same prod.keys file Switch emulators ask for).").small().color(DIM));
+            ui.add_space(4.0);
+            for (which, label, title) in [
+                (0, "Game (.nsp)", "Choose your Let's Go game file"),
+                (1, "Update (.nsp)", "Choose the Let's Go update file (recommended)"),
+            ] {
+                let pick = if which == 0 { &mut self.game } else { &mut self.update };
+                let (picked, cleared) = file_row(ui, label, pick.path.as_deref(), ("Switch game", &["nsp"]), title);
+                if cleared {
+                    pick.clear();
+                }
+                if let Some(p) = picked {
+                    pick.result = Some(files::identify_nsp(&p));
+                    pick.path = Some(p);
+                }
+                let empty = if which == 0 { "Not chosen" } else { "Recommended: the update the game was tested with. Optional." };
+                status_line(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
+            }
+            let (picked, cleared) = file_row(ui, "Keys (prod.keys)", self.keys.path.as_deref(), ("Keys file", &["keys", "txt"]), "Choose your prod.keys file");
+            if cleared {
+                self.keys.clear();
+            }
+            if let Some(p) = picked {
+                self.keys.result = Some(files::identify_keys(&p));
+                self.keys.path = Some(p);
+            }
+            status_line(ui, self.keys.ok().map(|_| "Keys file found".to_string()).as_deref(), self.keys.error(), "Not chosen");
+            match self.letsgo() {
+                Err(e) => {
+                    ui.label(RichText::new(e).color(Color32::from_rgb(240, 190, 90)));
+                }
+                Ok(Some(lg)) => {
+                    let gb = install::letsgo_space(&lg).div_ceil(1 << 30);
+                    ui.label(RichText::new(format!("Takes a few minutes, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.3 GB.")).small().color(DIM));
+                }
+                Ok(None) if lg_added => {
+                    ui.label(RichText::new("✔ Already added. Choose files only to add them again.").color(OK));
+                }
+                Ok(None) => {}
+            }
+        });
+    }
+
+    fn working(&mut self, ui: &mut egui::Ui) {
+        let Some(job) = &self.job else { return };
+        let s = job.status.lock().unwrap().clone();
+        let failed = s.parts.iter().any(|p| p.state == State::Failed);
+        let heading = match (s.finished, s.cancelled, failed) {
+            (false, _, _) => if self.installed.is_some() { "Working…" } else { "Installing…" },
+            (true, true, _) => "Stopped",
+            (true, false, true) => "Finished, with a problem",
+            (true, false, false) => "All set!",
+        };
+        ui.heading(heading);
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            for part in &s.parts {
+                ui.horizontal(|ui| {
+                    match part.state {
+                        State::Waiting => {
+                            ui.label(RichText::new("○").color(DIM));
+                        }
+                        State::Running => {
+                            ui.spinner();
+                        }
+                        State::Done => {
+                            ui.label(RichText::new("✔").color(OK));
+                        }
+                        State::Failed => {
+                            ui.label(RichText::new("✖").color(BAD));
+                        }
+                    }
+                    ui.label(RichText::new(&part.title).strong());
+                });
+                if !part.message.is_empty() && (part.state == State::Failed || s.finished) {
+                    let color = if part.state == State::Failed { BAD } else { DIM };
+                    ui.indent(&part.title, |ui| ui.label(RichText::new(&part.message).color(color)));
+                }
+            }
+        });
+        ui.add_space(12.0);
+        if !s.finished {
+            ui.label(&s.activity);
+            let bar = match s.fraction {
+                Some(f) => egui::ProgressBar::new(f).show_percentage(),
+                None => egui::ProgressBar::new(0.0).animate(true),
+            };
+            ui.add(bar.fill(ACCENT));
+            if let Some(t) = self.started {
+                let secs = t.elapsed().as_secs();
+                ui.label(RichText::new(format!("{}:{:02} elapsed", secs / 60, secs % 60)).small().color(DIM));
+            }
+            return;
+        }
+        let game_ok = s.parts.first().is_some_and(|p| p.state == State::Done);
+        if game_ok {
+            ui.add_space(4.0);
+            ui.checkbox(&mut self.fullscreen, "Play in fullscreen (F11 or Alt+Enter switches it any time)");
+            ui.add_space(8.0);
+            card(ui, |ui| {
+                ui.label(RichText::new("Controls").strong());
+                ui.label("Move: WASD or the left stick    Interact: Space or A    Run: Shift or B");
+                ui.label("Camera: mouse or the right stick    Settings: Tab or Menu    Fullscreen: F11");
+            });
+        }
+        if failed {
+            ui.add_space(8.0);
+            ui.label(RichText::new("You can fix the problem and try again with \"Back to game files\". The game itself still works.").color(DIM));
+            if ui.add(egui::Button::new(if self.show_details { "Hide details" } else { "Show details" }).small()).clicked() {
+                self.show_details = !self.show_details;
+            }
+            if self.show_details && let Some(log) = &s.log_path {
+                let text = std::fs::read_to_string(log).unwrap_or_default();
+                let tail: Vec<&str> = text.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect();
+                ui.add(egui::TextEdit::multiline(&mut tail.join("\n")).font(egui::TextStyle::Monospace).desired_rows(10).desired_width(f32::INFINITY));
+                ui.label(RichText::new(format!("Full log: {}", log.display())).small().color(DIM));
+            }
+        }
+    }
+
+    fn uninstall_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading(format!("Remove {APP_NAME}?"));
+        ui.add_space(8.0);
+        if let Some((dir, _)) = &self.installed {
+            ui.label(format!("This removes the game from {}, its shortcuts, and the files setup made from your games.", dir.display()));
+        }
+        ui.label(RichText::new("Your own game files (FireRed, Let's Go, keys) are not touched.").color(DIM));
+        ui.add_space(12.0);
+        ui.checkbox(&mut self.keep_save, "Keep my save and settings");
+    }
+}

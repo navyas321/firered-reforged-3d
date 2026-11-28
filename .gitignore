@@ -45,3 +45,6 @@ rust-prototype/tools/rustup/
 __pycache__/
 *.pyc
 .claude/
+
+# setup exe built by installer/make_payload.py
+/dist/
