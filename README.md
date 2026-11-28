@@ -57,6 +57,8 @@ Setup only reads these files.
 
 Without any of them you can still play: the towns and routes show with simpler 3D characters and textures, without battle sprites or music.
 
+You do not need Pokémon Colosseum, Pokémon XD or Pokémon Stadium 2. Setup does not use them. They are only for Pokémon beyond the first 151, which the game does not have yet.
+
 ## Controls
 
 | Action | Keyboard and mouse | Controller |
