@@ -895,7 +895,7 @@ fn hud(
         gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending)
     } else if p.menu {
         format!(
-            "SETTINGS\n\n1   Camera rotation: {}\n2   Smooth movement: {}\n3   Third-person mouse camera: {}\n4   Diagonal grid movement: {}\n5   Free movement: {}\n6   Original surface textures: {}\n7   Music: {}\n8   Opening rival battle slice: {}\n9   Native save/load (restart): {}\n0   Original field scripts (partial): {}\nV   Imported Red playable model: {}\nF   Fullscreen (borderless window): {}     F12, F11 or Alt+Enter also switch it in game\n\nTab / Esc: close     F1: hide or show the text box while exploring     Changes save automatically.",
+            "SETTINGS\n\n1   Camera rotation: {}\n2   Smooth movement: {}\n3   Third-person mouse camera: {}\n4   Diagonal grid movement: {}\n5   Free movement: {}\n6   FireRed tile textures: {}\n7   Music: {}\n8   Rival battle shortcut (B): {}\n9   Save my progress (after a restart): {}\n0   Map events and signs (work in progress): {}\nV   Red's Let's Go model: {}\nF   Fullscreen: {}     F12, F11 or Alt+Enter also switch it in game\n\nTab / Esc: Close     F1: Hide or show the text box while exploring     Changes save automatically.",
             if p.orbit { "ON" } else { "OFF" },
             if p.smooth { "ON" } else { "OFF" },
             if p.third_person { "ON" } else { "OFF" },
@@ -911,7 +911,7 @@ fn hud(
         )
     } else if slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none() {
         format!(
-            "{}   |   PLAYABLE SLICE\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: settings",
+            "{}   |   CHOOSE YOUR PARTNER\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: Settings",
             s.world.map(&s.game.map).name,
             if pad_ui {
                 gamepad::starter_choices(&pad)
@@ -924,17 +924,17 @@ fn hud(
         if pad_ui {
             format!("{name}\n\n{}\n\n{}", gamepad::choice_text(&pad, &lines[*i]), gamepad::continue_hint(&pad))
         } else {
-            format!("{name}\n\n{}\n\nSpace / Enter: continue", lines[*i])
+            format!("{name}\n\n{}\n\nSpace / Enter: Continue", lines[*i])
         }
     } else {
         format!(
-            "{}   |   NATIVE RUST SLICE   |   {}: hide this box\n{}\n{}",
+            "{}   |   {}: Hide this box\n{}\n{}",
             s.world.map(&s.game.map).name,
             if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Select) } else { "F1" },
             if pad_ui {
                 gamepad::field_controls(&pad, p.battle_slice)
             } else {
-                "WASD: move   Shift: run   Space: interact   Mouse: look   Esc: cursor   Tab: settings   B: rival battle".into()
+                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Esc: Cursor   Tab: Settings   B: Rival battle".into()
             },
             if s.world.map(&s.game.map).indoor {
                 "Explore the rooms. Doors and stairs connect the original maps."
@@ -947,7 +947,7 @@ fn hud(
     };
     if p.menu && !pad_ui {
         body.push_str(&format!(
-            "\nM: Original actors and map scenes (partial): {}\nA: Character animations: {}   T: Trainer models: {}   P: Pokemon models: {}   L: Let's Go scenery: {}   K: Effects: {}\nY: Slice quick start (pick a starter, skip story): {}   G: 3D battle stage: {}\nH: Let's Go shading (trees, ground, water): {}",
+            "\nM: People and cutscenes (work in progress): {}\nA: Character animations: {}   T: Trainer models: {}   P: Pokemon models: {}   L: Let's Go scenery: {}   K: Effects: {}\nY: Quick start (pick a starter, skip the story): {}   G: 3D battle stage: {}\nH: Let's Go shading (trees, ground, water): {}",
             if p.actor_scenes { "ON" } else { "OFF" },
             if p.character_animation { "ON" } else { "OFF" },
             if p.trainer_models { "ON" } else { "OFF" },
@@ -959,9 +959,9 @@ fn hud(
             if p.letsgo_shading { "ON" } else { "OFF" }
         ));
         body.push_str(if p.reset_pending {
-            "\nReset all Rust progress? Press R again to confirm. Previous save backed up."
+            "\nReset all saved progress? Press R again to confirm. Your previous save is backed up."
         } else {
-            "\nR: reset Rust save and progress (keeps current location)"
+            "\nR: Reset saved progress (keeps where you are)"
         });
     }
     if !session.error.is_empty() {

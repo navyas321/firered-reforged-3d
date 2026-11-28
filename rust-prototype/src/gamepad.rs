@@ -38,22 +38,22 @@ pub(super) const MENU_ROWS: [(KeyCode, &str); 21] = [
     (KeyCode::Digit3, "Third-person camera"),
     (KeyCode::Digit4, "Diagonal grid movement"),
     (KeyCode::Digit5, "Free movement"),
-    (KeyCode::Digit6, "Original surface textures"),
+    (KeyCode::Digit6, "FireRed tile textures"),
     (KeyCode::Digit7, "Music"),
-    (KeyCode::Digit8, "Opening rival battle slice"),
-    (KeyCode::Digit9, "Native save/load (restart)"),
-    (KeyCode::Digit0, "Original field scripts"),
-    (KeyCode::KeyV, "Imported Red playable model"),
-    (KeyCode::KeyM, "Original actors and map scenes"),
+    (KeyCode::Digit8, "Rival battle shortcut"),
+    (KeyCode::Digit9, "Save my progress (after restart)"),
+    (KeyCode::Digit0, "Map events and signs"),
+    (KeyCode::KeyV, "Red's Let's Go model"),
+    (KeyCode::KeyM, "People and cutscenes"),
     (KeyCode::KeyA, "Character animations"),
     (KeyCode::KeyT, "Trainer models"),
     (KeyCode::KeyP, "Pokemon models"),
     (KeyCode::KeyL, "Let's Go scenery"),
     (KeyCode::KeyK, "Effects"),
-    (KeyCode::KeyY, "Slice quick start"),
+    (KeyCode::KeyY, "Quick start"),
     (KeyCode::KeyG, "3D battle stage"),
     (KeyCode::KeyH, "Let's Go shading"),
-    (KeyCode::KeyF, "Fullscreen (borderless)"),
+    (KeyCode::KeyF, "Fullscreen"),
 ];
 
 /// Battle move slots 1-4 in controller order.
@@ -455,13 +455,13 @@ pub(super) fn field_controls(pad: &Pad, battle_slice: bool) -> String {
     use GamepadButton as B;
     let mut s = format!(
         // Same items as the keyboard line (it lists no orbit keys either), so it stays on one line.
-        "L-stick: move   Hold {}: run   {}: interact   R-stick: look   {}: settings",
+        "L-stick: Move   Hold {}: Run   {}: Interact   R-stick: Look   {}: Settings",
         pad.name(B::East),
         pad.name(B::South),
         pad.name(B::Start)
     );
     if battle_slice {
-        s.push_str(&format!("   {}: rival battle", pad.name(B::North)));
+        s.push_str(&format!("   {}: Rival battle", pad.name(B::North)));
     }
     s
 }
@@ -477,7 +477,7 @@ pub(super) fn starter_choices(pad: &Pad) -> String {
 }
 
 pub(super) fn continue_hint(pad: &Pad) -> String {
-    format!("{}: continue", pad.name(GamepadButton::South))
+    format!("{}: Continue", pad.name(GamepadButton::South))
 }
 
 /// Yes/No prompts are baked into the dialogue text as "1: Yes    2: No".
@@ -505,7 +505,7 @@ pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pendi
         s.push('\n');
     }
     s.push_str(&format!(
-        "\nD-pad: select   {}: toggle   {} / {}: close     Changes save automatically.\n{}: hide or show the text box while exploring     Hold {}: fullscreen",
+        "\nD-pad: Select   {}: Toggle   {} / {}: Close     Changes save automatically.\n{}: Hide or show the text box while exploring     Hold {}: Fullscreen",
         pad.name(B::South),
         pad.name(B::East),
         pad.name(B::Start),
@@ -513,9 +513,9 @@ pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pendi
         pad.name(B::Select)
     ));
     s.push_str(if reset_pending {
-        "\nReset all Rust progress? Press R on the keyboard again to confirm. Previous save backed up."
+        "\nReset all saved progress? Press R on the keyboard again to confirm. Your previous save is backed up."
     } else {
-        "\nKeyboard R: reset Rust save and progress (keeps current location)"
+        "\nKeyboard R: Reset saved progress (keeps where you are)"
     });
     s
 }
@@ -652,7 +652,7 @@ pub(super) fn pad_smoke(
         3 => {
             let party = session.state.party.len();
             t.check("X picks the first starter", party > 0, format!("party size {party} after X"));
-            t.check("prompts switch to controller buttons", pad.active && hud.contains("A: interact") && !hud.contains("Space: interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
+            t.check("prompts switch to controller buttons", pad.active && hud.contains("A: Interact") && !hud.contains("Space: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-field.png")));
             t.mark = pos(&s);
             out.push(b(B::DPadUp, 1.0));
@@ -671,7 +671,7 @@ pub(super) fn pad_smoke(
         }
         6 => {
             t.check("keyboard key-up does not drop a pad-held key", keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
-            t.check("keyboard use switches prompts back to keys", !pad.active && hud.contains("Space: interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
+            t.check("keyboard use switches prompts back to keys", !pad.active && hud.contains("Space: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
             lose_focus = true;
             t.wait = 3;
         }
@@ -743,7 +743,7 @@ pub(super) fn pad_smoke(
         20 => {
             out.push(b(B::DPadDown, 0.0));
             t.check("D-pad moves the settings cursor", pad.row == 2, format!("row = {} ({})", pad.row, MENU_ROWS[pad.row].1));
-            t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: toggle") && !hud.contains("Tab / Esc: close"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
+            t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: Toggle") && !hud.contains("Tab / Esc: Close"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-settings.png")));
             t.mark = p.third_person.to_string();
             out.push(b(B::South, 1.0));
@@ -898,7 +898,7 @@ pub(super) fn pad_smoke(
             let stuck: Vec<String> = keys.get_pressed().map(|k| format!("{k:?}")).collect();
             let gone = t.pad.is_some_and(|e| pads.get(e).is_err());
             t.check("disconnect releases everything", gone && stuck.is_empty(), format!("virtual pad removed: {gone}, other pads connected: {}, keys still down: {stuck:?}", pad.connected));
-            t.check("disconnect switches prompts back to keys", !pad.shows_pad() && hud.contains("Space: interact"), format!("shows_pad = {}", pad.shows_pad()));
+            t.check("disconnect switches prompts back to keys", !pad.shows_pad() && hud.contains("Space: Interact"), format!("shows_pad = {}", pad.shows_pad()));
             let n = t.checks.len();
             t.check("every expected check ran", n == EXPECTED_CHECKS - 1, format!("{n} checks before this one, expected {}", EXPECTED_CHECKS - 1));
             let passed = t.checks.iter().all(|c| c["passed"] == true);
@@ -1035,9 +1035,9 @@ mod tests {
         let pad = Pad { connected: true, active: true, ..Default::default() };
         assert_eq!(starter_choices(&pad), "Choose your partner:   X  Bulbasaur     Y  Charmander     B  Squirtle");
         assert_eq!(choice_text(&pad, "Take it?\n\n1: Yes    2: No"), "Take it?\n\nA: Yes    B: No");
-        assert!(field_controls(&pad, true).contains("A: interact") && field_controls(&pad, true).contains("Y: rival battle"));
+        assert!(field_controls(&pad, true).contains("A: Interact") && field_controls(&pad, true).contains("Y: Rival battle"));
         let ps = Pad { connected: true, active: true, style: Style::PlayStation, ..Default::default() };
-        assert_eq!(continue_hint(&ps), "Cross: continue");
+        assert_eq!(continue_hint(&ps), "Cross: Continue");
         assert_eq!(MOVE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["A", "B", "X", "Y"]);
     }
 }
