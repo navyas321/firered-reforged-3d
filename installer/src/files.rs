@@ -291,6 +291,10 @@ mod tests {
         assert_eq!(base.title_key, [0xAB; 16]);
         let update = identify_nsp(&temp("pika-upd.nsp", &nsp(PIKACHU | 0x800, 0))).unwrap();
         assert_eq!((update.game, update.update), (Game::Pikachu, true));
+        // Pikachu works the same way and every message names the game that was detected.
+        let pikachu = identify_nsp(&temp("pikachu.nsp", &nsp(PIKACHU, 0))).unwrap();
+        assert_eq!(pikachu.describe(), "Pokémon: Let's Go, Pikachu! (game)");
+        assert_eq!(base.describe(), "Pokémon: Let's Go, Eevee! (game)");
         assert!(identify_nsp(&temp("other.nsp", &nsp(0x0100_0000_0000_1000, 0))).is_err());
         assert!(identify_nsp(&temp("personal.nsp", &nsp(EEVEE, 1))).unwrap_err().contains("personalized"));
         assert!(identify_nsp(&temp("junk.nsp", b"not an nsp at all")).is_err());
