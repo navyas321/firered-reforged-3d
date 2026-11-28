@@ -1346,6 +1346,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         free: firered_native_prototype::free::Controller::new(&game),
         free_vector: [0.; 2],
         free_active: false,
+        free_prev: None,
         world: world.clone(),
         game,
         displayed: Vec3::ZERO,
