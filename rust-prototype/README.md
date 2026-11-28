@@ -87,11 +87,11 @@ Run `run.bat` or `output/FireRed Native 3D Prototype.exe`.
 - Mouse: third-person look; WASD follows the camera continuously at any angle. Combine keys for diagonals; release them to stop between tiles.
 - Escape releases the cursor; click to capture it again. R resets the view.
 - Q / E also orbit the camera. No zoom controls.
-- Tab (or F1): settings; 1 toggles orbit, 2 toggles smoothing, 3 switches third-person/classic view, 4 toggles diagonal grid movement, 5 toggles free movement, 6 toggles original textures, 7 toggles music, 8 toggles the opening-battle slice, V toggles Red's imported playable model; saved in output/config.ini.
+- Tab: settings (F1 hides/shows the text box); 1 toggles orbit, 2 toggles smoothing, 3 switches third-person/classic view, 4 toggles diagonal grid movement, 5 toggles free movement, 6 toggles original textures, 7 toggles music, 8 toggles the opening-battle slice, V toggles Red's imported playable model; saved in output/config.ini.
 - B: open the isolated opening rival battle. In a walking wild battle, 1-4 use moves, C throws one Poke Ball from the native bag, and 5 tries to run. Buttons also accept mouse clicks. R restarts only the fixed rival fixture; Escape returns after a wild battle is resolved.
 - Escape closes dialogue/settings/battle, releases the cursor, then quits when already released. Music is optional (Tab then 7), off by default. Exploration music pauses during the battle; battle audio is not implemented.
 - Controller (Xbox or PlayStation pad): left stick or D-pad moves, A interacts and continues, hold B runs, the right stick and LB/RB move the camera, Menu (Start) opens settings (D-pad selects, A toggles, B closes), Y opens the rival battle, X/Y/B pick a starter. In battle A/B/X/Y use moves 1-4, LB throws a Poke Ball, RB runs, RS restarts the fixture and View (Back) returns, as does A once the battle is over. On-screen prompts name controller buttons whenever the controller was used last. Implemented in `src/gamepad.rs`; `--pad-smoke` checks it with a virtual controller.
-- Fullscreen: F11 or Alt+Enter (or F in settings) switches borderless fullscreen and saves `fullscreen=1` in `config.ini`; `--fullscreen` / `--windowed` choose it for one run. The scene renders at least 1080 pixels tall (the window's own height up to 2160 when taller, with its aspect ratio) and the HUD scales with the window. Implemented in `src/display.rs`.
+- Fullscreen: F12, F11 or Alt+Enter, holding View on a controller (a tap of View hides the text box), or F in settings switches borderless fullscreen and saves `fullscreen=1` in `config.ini`; `--fullscreen` / `--windowed` choose it for one run. The scene renders at least 1080 pixels tall (the window's own height up to 2160 when taller, with its aspect ratio) and the HUD scales with the window. Implemented in `src/display.rs`.
 
 ## What is authentic, and what is unfinished
 
@@ -353,13 +353,13 @@ battle interpreter and encounter flow afterward. Detailed parity work is deferre
 
 Third-person camera proof of concept (2026-10-08): perspective follow camera,
 mouse yaw/pitch, camera-relative eight-way grid movement, approximate scenery obstruction
-shortening and focus-aware cursor capture. Enabled by default; F1 then 3 restores
+shortening and focus-aware cursor capture. Enabled by default; Tab then 3 restores
 the classic view. Settings persist with third_person=1/0. Camera controls are
 paused in Settings. Native replay uses classic input to keep its original routes.
 
 Diagonal extension verified 2026-10-08: changes the Rust movement core and camera
 input mapping; original decomp files are unchanged. Enabled in third-person mode
-by default, switchable with F1 then 4 (diagonal_movement=1/0). Opposite keys cancel.
+by default, switchable with Tab then 4 (diagonal_movement=1/0). Opposite keys cancel.
 Both cardinal paths around each diagonal must pass collision checks, preventing
 wall/NPC corner cutting and elevation bypass. Doors, stairs and ledges require
 cardinal approach; diagonal interaction works with clear side tiles. Diagonal
@@ -371,8 +371,8 @@ Fresh diagonal character view and updated Settings screenshot inspected.
 
 ## Continuous movement (2026-10-08)
 
-Enabled by default with third-person mode. F1 then 5 switches free movement;
-F1 then 3 restores the classic grid camera/controller. Free movement takes
+Enabled by default with third-person mode. Tab then 5 switches free movement;
+Tab then 3 restores the classic grid camera/controller. Free movement takes
 priority over the diagonal-grid option. Own config.ini stores free_movement=1/0.
 The controller lives in src/free.rs without a renderer dependency. Position and
 heading are floating point; keyboard intent is normalized and rotated directly
@@ -409,7 +409,7 @@ Interior floors use plain floor artwork, avoiding flat furniture stickers.
 Hidden sides remain simple inferred geometry; this is not automatic 2D-to-3D
 reconstruction. Red and the scenery have no sprite animation.
 
-F1 then 6 toggles source_textures; enabled by default. F1 then 7 toggles music;
+Tab then 6 toggles source_textures; enabled by default. Tab then 7 toggles music;
 music=0 by default. Music stops when the window loses focus. The two offline
 WAVs use the local ROM's song IDs 300 and 291 (Pallet Town and Route 1), rendered
 with pinned gba-audio-tools revision 45e84ba8a5a47b22e56dac7e4e87b1ac605bcb19.

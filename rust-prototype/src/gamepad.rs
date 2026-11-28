@@ -127,6 +127,12 @@ pub(super) struct Pad {
     sticks: HashMap<Entity, [bool; 4]>,
     /// Keys the physical keyboard currently holds (from real KeyboardInput messages only).
     physical: HashSet<KeyCode>,
+    /// Outside battle View is a gesture: tap = F1 (text box), hold = F12 (fullscreen).
+    /// When the current press started (seconds), and whether its hold already fired.
+    view_since: Option<f32>,
+    view_fired: bool,
+    /// One-frame key presses (the View gesture) released on the next frame.
+    pulse: Vec<KeyCode>,
 }
 
 impl Pad {
@@ -243,8 +249,34 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
             B::RightThumb => vec![KeyCode::KeyR],
+            // View is the tap/hold gesture handled in translate(): nothing on press.
             _ => vec![],
         },
+    }
+}
+
+/// How long View must be held (outside battle) to switch fullscreen instead of the text box.
+pub(super) const VIEW_HOLD_SECS: f32 = 0.7;
+
+/// The View gesture outside battle. `pressed_now` is true on the frame View goes down; `held` while
+/// it stays down. Returns the key to tap this frame: F12 once the hold passes VIEW_HOLD_SECS,
+/// or F1 on a release before that. A press that began in battle (where View leaves the battle)
+/// arms nothing.
+fn view_gesture(since: &mut Option<f32>, fired: &mut bool, pressed_now: bool, held: bool, in_battle: bool, now: f32) -> Option<KeyCode> {
+    if pressed_now && !in_battle {
+        *since = Some(now);
+        *fired = false;
+    }
+    match (*since, held) {
+        (Some(t0), true) if !*fired && now - t0 >= VIEW_HOLD_SECS => {
+            *fired = true;
+            Some(KeyCode::F12)
+        }
+        (Some(_), false) => {
+            *since = None;
+            (!*fired).then_some(KeyCode::F1)
+        }
+        _ => None,
     }
 }
 
@@ -295,12 +327,18 @@ pub(super) fn translate(
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mouse: (Res<ButtonInput<MouseButton>>, Res<AccumulatedMouseMotion>),
-    window: Query<&Window, With<PrimaryWindow>>,
+    (window, time): (Query<&Window, With<PrimaryWindow>>, Res<Time>),
 ) {
     let (p, s, battle, field, session) = state;
     let pad = &mut *pad;
     pad.connected = !pads.is_empty();
     let ctx = context(&p, &s, &battle, &field, &session);
+    // Last frame's one-frame gesture keys go back up (unless something else really holds them).
+    for key in std::mem::take(&mut pad.pulse) {
+        if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {
+            keys.release(key);
+        }
+    }
 
     // Physical keyboard state, from real key events only (synthetic presses never create them).
     let mut keyboard_used = false;
@@ -372,6 +410,15 @@ pub(super) fn translate(
         keys.press(key);
         keys.clear_just_pressed(key);
         keys.clear_just_released(key);
+    }
+    // View outside battle: tap hides/shows the text box (F1), hold switches fullscreen (F12).
+    let view = Source::Button(GamepadButton::Select);
+    let view_held = down.iter().any(|(_, s)| *s == view);
+    let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
+    let in_battle = matches!(ctx, Ctx::Battle { .. });
+    if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
+        keys.press(key);
+        pad.pulse.push(key);
     }
     // Press inputs that just went down, mapped for the screen that is showing now.
     let mut fresh: Vec<(Entity, Source)> = down.into_iter().filter(|k| !pad.held.contains_key(k)).collect();
@@ -458,10 +505,12 @@ pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pendi
         s.push('\n');
     }
     s.push_str(&format!(
-        "\nD-pad: select   {}: toggle   {} / {}: close     Changes save automatically.",
+        "\nD-pad: select   {}: toggle   {} / {}: close     Changes save automatically.\n{}: hide or show the text box while exploring     Hold {}: fullscreen",
         pad.name(B::South),
         pad.name(B::East),
-        pad.name(B::Start)
+        pad.name(B::Start),
+        pad.name(B::Select),
+        pad.name(B::Select)
     ));
     s.push_str(if reset_pending {
         "\nReset all Rust progress? Press R on the keyboard again to confirm. Previous save backed up."
@@ -484,7 +533,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 31;
+const EXPECTED_CHECKS: usize = 35;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -537,9 +586,15 @@ pub(super) fn pad_smoke(
     pads: Query<(), With<Gamepad>>,
     keys: Res<ButtonInput<KeyCode>>,
     state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<persistence::Session>),
-    texts: (Query<&Text, With<super::Hud>>, Query<&Text, With<battle_screen::ButtonLabel>>),
+    texts: (
+        Query<&Text, With<super::Hud>>,
+        Query<&Text, With<battle_screen::ButtonLabel>>,
+        Query<&ChildOf, With<super::Hud>>,
+        Query<&Visibility>,
+    ),
     mut commands: Commands,
     mut w: Writers,
+    time: Res<Time>,
 ) {
     use GamepadButton as B;
     // Plain &mut so t.check(..., t.mark) gets a two-phase borrow (ResMut's DerefMut does not).
@@ -558,6 +613,8 @@ pub(super) fn pad_smoke(
     let (p, s, battle, session) = state;
     let hud = texts.0.iter().next().map(|x| x.0.clone()).unwrap_or_default();
     let labels: Vec<String> = texts.1.iter().map(|x| x.0.clone()).collect();
+    // The field text box is the Hud text's parent node.
+    let box_shown = texts.2.iter().next().and_then(|c| texts.3.get(c.parent()).ok()).is_some_and(|v| *v != Visibility::Hidden);
     let pos = |s: &Simulation| format!("{:?} {:?} {:?}", s.game.map, s.game.position, s.free.position);
     let id = t.pad;
     let e = id.unwrap_or(Entity::PLACEHOLDER);
@@ -686,7 +743,7 @@ pub(super) fn pad_smoke(
         20 => {
             out.push(b(B::DPadDown, 0.0));
             t.check("D-pad moves the settings cursor", pad.row == 2, format!("row = {} ({})", pad.row, MENU_ROWS[pad.row].1));
-            t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: toggle") && !hud.contains("Tab / F1"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
+            t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: toggle") && !hud.contains("Tab / Esc: close"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-settings.png")));
             t.mark = p.third_person.to_string();
             out.push(b(B::South, 1.0));
@@ -786,6 +843,54 @@ pub(super) fn pad_smoke(
         }
         36 => {
             t.check("View returns from the rival battle", !battle.active, format!("battle.active = {}", battle.active));
+            t.wait = 10;
+        }
+        37 => {
+            // Exploring again: View is F1, which hides the text box.
+            out.push(b(B::Select, 1.0));
+            t.wait = 3;
+        }
+        38 => {
+            out.push(b(B::Select, 0.0));
+            t.wait = 5;
+        }
+        39 => {
+            t.check("View hides the text box while exploring", p.hud_hidden && !box_shown, format!("hud_hidden = {}, box shown = {box_shown}", p.hud_hidden));
+            out.push(b(B::Select, 1.0));
+            t.wait = 3;
+        }
+        40 => {
+            out.push(b(B::Select, 0.0));
+            t.wait = 5;
+        }
+        41 => {
+            t.check("View shows the text box again", !p.hud_hidden && box_shown, format!("hud_hidden = {}, box shown = {box_shown}", p.hud_hidden));
+            // Hold View: fullscreen switches (the hidden smoke window itself never changes mode).
+            t.mark = p.fullscreen.to_string();
+            t.mark_f = time.elapsed_secs();
+            out.push(b(B::Select, 1.0));
+            t.wait = 5;
+        }
+        42 | 44 => {
+            let now = p.fullscreen.to_string();
+            let held_for = time.elapsed_secs() - t.mark_f;
+            if now == t.mark && held_for < 5.0 {
+                t.step = step; // keep holding: the hold time is seconds, not frames
+                t.wait = 5;
+            } else {
+                let name = if step == 42 { "holding View switches fullscreen, not the text box" } else { "holding View again switches it back" };
+                t.check(name, now != t.mark && box_shown && !p.hud_hidden, format!("fullscreen {} -> {now} after {held_for:.2}s; box shown = {box_shown}", t.mark));
+                out.push(b(B::Select, 0.0));
+                t.wait = 10;
+            }
+        }
+        43 => {
+            t.mark = p.fullscreen.to_string();
+            t.mark_f = time.elapsed_secs();
+            out.push(b(B::Select, 1.0));
+            t.wait = 5;
+        }
+        45 => {
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;
         }
@@ -870,6 +975,10 @@ mod tests {
         assert!(map(fight, B::DPadUp).is_empty());
         assert_eq!(map(Ctx::Battle { over: true }, B::South), [K::Escape]);
         assert_eq!(map(Ctx::Menu, B::East), [K::Tab]);
+        // Outside battle View is the tap/hold gesture (view_gesture), so it maps to nothing on
+        // press; in battle it still leaves the battle (asserted above).
+        assert!(map(Ctx::Field, B::Select).is_empty());
+        assert!(map(Ctx::Starter, B::Select).is_empty());
         for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::Choice, fight, Ctx::Menu] {
             assert_eq!(map(ctx, B::Start), [K::Tab], "{ctx:?}");
             // Nothing on a controller may reach Escape outside battle: at top level it quits the game.
@@ -888,6 +997,25 @@ mod tests {
         assert_eq!(row, 0);
         row = 12;
         assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [MENU_ROWS[12].0]);
+    }
+
+    #[test]
+    fn view_tap_toggles_the_text_box_and_hold_switches_fullscreen() {
+        let (mut since, mut fired) = (None, false);
+        // Tap: press, release before the hold time -> F1 once, on release.
+        assert_eq!(view_gesture(&mut since, &mut fired, true, true, false, 10.0), None);
+        assert_eq!(view_gesture(&mut since, &mut fired, false, true, false, 10.3), None);
+        assert_eq!(view_gesture(&mut since, &mut fired, false, false, false, 10.4), Some(KeyCode::F1));
+        assert_eq!(view_gesture(&mut since, &mut fired, false, false, false, 10.5), None);
+        // Hold: F12 once when the hold time passes, nothing on release.
+        assert_eq!(view_gesture(&mut since, &mut fired, true, true, false, 20.0), None);
+        assert_eq!(view_gesture(&mut since, &mut fired, false, true, false, 20.0 + VIEW_HOLD_SECS), Some(KeyCode::F12));
+        assert_eq!(view_gesture(&mut since, &mut fired, false, true, false, 22.0), None);
+        assert_eq!(view_gesture(&mut since, &mut fired, false, false, false, 22.1), None);
+        // A press that starts in battle (View leaves the battle) arms nothing, even held long.
+        assert_eq!(view_gesture(&mut since, &mut fired, true, true, true, 30.0), None);
+        assert_eq!(view_gesture(&mut since, &mut fired, false, true, false, 32.0), None);
+        assert_eq!(view_gesture(&mut since, &mut fired, false, false, false, 32.1), None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Window mode and render resolution.
 //!
-//! - Borderless fullscreen: F11 or Alt+Enter anywhere, or the Settings row (key F). The choice is
+//! - Borderless fullscreen: F12, F11 or Alt+Enter anywhere, holding View on a controller, or the
+//!   Settings row (key F). The choice is
 //!   saved in config.ini (`fullscreen=1`); `--fullscreen` / `--windowed` pick it for one run.
 //! - The 3D scene renders at least 1080 pixels tall (the window's own height when that is taller,
 //!   up to 2160) with the window's aspect ratio, then is scaled to the window with linear filtering.
@@ -11,7 +12,7 @@ use super::*;
 use bevy::image::ImageSampler;
 use bevy::render::render_resource::Extent3d;
 use bevy::ui::UiScale;
-use bevy::window::{MonitorSelection, WindowMode};
+use bevy::window::{MonitorSelection, WindowMode, WindowPosition};
 
 /// Smallest scene height in pixels (1080p).
 pub(super) const MIN_HEIGHT: u32 = 1080;
@@ -78,7 +79,8 @@ pub(super) fn hotkeys(mut keys: ResMut<ButtonInput<KeyCode>>, mut p: ResMut<Pref
     if alt_enter {
         keys.clear_just_pressed(KeyCode::Enter);
     }
-    if alt_enter || keys.just_pressed(KeyCode::F11) {
+    // F12 is also what holding View on a controller sends (gamepad::view_gesture).
+    if alt_enter || keys.just_pressed(KeyCode::F11) || keys.just_pressed(KeyCode::F12) {
         p.toggle_fullscreen();
     }
 }
@@ -92,15 +94,26 @@ pub(super) fn apply(
     mut images: ResMut<Assets<Image>>,
     mut ui: ResMut<UiScale>,
     mut logged: Local<Option<(UVec2, UVec2, bool)>>,
+    mut windowed_size: Local<Option<Vec2>>,
 ) {
     let fullscreen = !matches!(window.mode, WindowMode::Windowed);
-    if fullscreen != p.fullscreen {
-        // Current: go fullscreen on whichever monitor the window is on.
-        window.mode = if p.fullscreen {
-            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+    if !fullscreen {
+        // Remember the player's window size, to come back to it after fullscreen.
+        *windowed_size = Some(Vec2::new(window.width(), window.height()));
+    }
+    // Hidden test windows (captures, smokes) never change mode; the setting itself still flips.
+    if fullscreen != p.fullscreen && window.visible {
+        if p.fullscreen {
+            // Current: go fullscreen on whichever monitor the window is on.
+            window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
         } else {
-            WindowMode::Windowed
-        };
+            // A game started in fullscreen has no earlier window size for Windows to restore
+            // (it came back at 800x600), so set the last windowed size, or the 1280x720 default.
+            window.mode = WindowMode::Windowed;
+            let size = windowed_size.unwrap_or(BASE);
+            window.resolution.set(size.x, size.y);
+            window.position = WindowPosition::Centered(MonitorSelection::Current);
+        }
     }
     let scale = ui_scale(window.width(), window.height());
     if (ui.0 - scale).abs() > 1e-4 {

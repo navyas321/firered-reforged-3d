@@ -1,0 +1,161 @@
+//! FireRed Reforged 3D setup: one program that installs the game and imports the player's own
+//! game files (FireRed ROM, Let's Go NSPs + keys) through a first-time setup window.
+//!
+//! Command line (for Windows' Add/Remove Programs and for automated tests):
+//!   --uninstall                 open straight on the remove page
+//!   --unattended                no window: install (or uninstall) and write a JSON result
+//!     --dir <folder> --rom <gba> --letsgo <nsp> --update <nsp> --keys <prod.keys>
+//!     --no-shortcuts --fullscreen --keep-save --result <json>
+//!   --payload <zip>             use this zip instead of the data appended to the exe
+
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
+mod files;
+mod install;
+mod payload;
+mod system;
+mod ui;
+
+use std::path::PathBuf;
+
+/// Tests get a fresh temp folder each, deleted when the test ends (pass or fail).
+#[cfg(test)]
+pub mod testdir {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    pub struct TestDir(PathBuf);
+    impl TestDir {
+        pub fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("fr3d-{tag}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// Raw 64x64 RGBA icon generated from the game's flame icon (assets/icon-64.rgba).
+pub fn icon() -> Option<(Vec<u8>, u32, u32)> {
+    let bytes = include_bytes!("../assets/icon-64.rgba");
+    (bytes.len() == 64 * 64 * 4).then(|| (bytes.to_vec(), 64, 64))
+}
+
+fn arg_value(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let source = match payload::Source::locate(arg_value(&args, "--payload").map(PathBuf::from)) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    // One setup at a time: two would share (and wipe) the same work folder.
+    if !system::single_instance() {
+        if flag("--unattended") {
+            std::process::exit(2);
+        }
+        let _ = rfd::MessageDialog::new()
+            .set_title("FireRed Reforged 3D Setup")
+            .set_description("FireRed Reforged 3D Setup is already open. Finish or close that window first.")
+            .show();
+        return;
+    }
+    // Clean up after a setup that was killed or lost power mid-import (temporary game data, keys).
+    install::sweep_leftovers();
+    if flag("--unattended") {
+        std::process::exit(unattended(&args, source));
+    }
+    let uninstall = flag("--uninstall");
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_title("FireRed Reforged 3D Setup")
+        .with_inner_size([900.0, 640.0])
+        .with_min_inner_size([780.0, 560.0]);
+    if let Some((rgba, width, height)) = icon() {
+        viewport = viewport.with_icon(eframe::egui::IconData { rgba, width, height });
+    }
+    let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
+    let opened = eframe::run_native(
+        "FireRed Reforged 3D Setup",
+        options,
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, uninstall)))),
+    );
+    // No usable graphics (a basic display driver, some remote sessions): say so instead of
+    // closing without a word.
+    if opened.is_err() {
+        let _ = rfd::MessageDialog::new()
+            .set_title("FireRed Reforged 3D Setup")
+            .set_description("Setup couldn't open its window. Update your graphics driver, then try again.")
+            .show();
+    }
+}
+
+/// Window-less install/uninstall for tests. Writes `{ "ok": bool, "parts": [...] }` and returns
+/// the exit code (0 only when every requested part worked).
+fn unattended(args: &[String], source: payload::Source) -> i32 {
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let dir = arg_value(args, "--dir").map(PathBuf::from).unwrap_or_else(system::default_install_dir);
+    let result_path = arg_value(args, "--result").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("fr3d-setup-result.json"));
+    let write = |ok: bool, parts: Vec<(String, String, String)>| {
+        let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ");
+        let items: Vec<String> = parts
+            .iter()
+            .map(|(t, st, m)| format!("{{\"part\":\"{}\",\"state\":\"{}\",\"message\":\"{}\"}}", esc(t), esc(st), esc(m)))
+            .collect();
+        let _ = std::fs::write(&result_path, format!("{{\"ok\":{ok},\"dir\":\"{}\",\"parts\":[{}]}}\n", esc(&dir.to_string_lossy()), items.join(",")));
+        i32::from(!ok)
+    };
+    if flag("--uninstall") {
+        return match install::uninstall(&dir, flag("--keep-save")) {
+            Ok(()) => write(true, vec![("Remove".into(), "Done".into(), String::new())]),
+            Err(e) => write(false, vec![("Remove".into(), "Failed".into(), e)]),
+        };
+    }
+    let rom = match arg_value(args, "--rom").map(|p| files::identify_rom(&PathBuf::from(p))) {
+        Some(Err(e)) => return write(false, vec![("FireRed file".into(), "Failed".into(), e)]),
+        other => other.and_then(Result::ok),
+    };
+    let letsgo = match (arg_value(args, "--letsgo"), arg_value(args, "--keys")) {
+        (None, None) => None,
+        (Some(game), Some(keys)) => {
+            let game = files::identify_nsp(&PathBuf::from(game));
+            let update = arg_value(args, "--update").map(|u| files::identify_nsp(&PathBuf::from(u)));
+            let keys = files::identify_keys(&PathBuf::from(keys));
+            match (game, update.transpose(), keys) {
+                (Ok(game), Ok(update), Ok(keys)) => Some(install::LetsGo { game, update, keys }),
+                (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return write(false, vec![("Let's Go files".into(), "Failed".into(), e)]),
+            }
+        }
+        _ => return write(false, vec![("Let's Go files".into(), "Failed".into(), "--letsgo and --keys go together".into())]),
+    };
+    let shortcuts = !flag("--no-shortcuts");
+    let plan = install::Plan {
+        dir: dir.clone(),
+        start_menu: shortcuts,
+        desktop: shortcuts,
+        rom,
+        letsgo,
+        fullscreen: flag("--fullscreen").then_some(true),
+        source,
+    };
+    let job = install::start(plan, || {});
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let s = job.status.lock().unwrap();
+        if s.finished {
+            let ok = s.parts.iter().all(|p| p.state == install::State::Done);
+            let parts = s.parts.iter().map(|p| (p.title.clone(), format!("{:?}", p.state), p.message.clone())).collect();
+            return write(ok, parts);
+        }
+    }
+}

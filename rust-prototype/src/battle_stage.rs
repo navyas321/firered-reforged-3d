@@ -155,14 +155,15 @@ pub(super) fn hud_style(
     mut images: Query<(&mut Node, &ChildOf), (With<battle_screen::MonImage>, Without<battle_screen::Panel>)>,
     mut boxes: Query<(&mut Node, &mut BackgroundColor, Option<&ChildOf>, Has<battle_screen::Header>, Has<battle_screen::Subtitle>, Has<battle_screen::Status>), (Without<battle_screen::Panel>, Without<battle_screen::MonImage>, Without<battle_screen::Log>)>,
     mut log: Query<(&mut Node, &mut Text, &mut BackgroundColor), (With<battle_screen::Log>, Without<battle_screen::Panel>, Without<battle_screen::MonImage>)>,
-    field_hud: Query<&ChildOf, With<Hud>>,
+    (field_hud, shown): (Query<&ChildOf, With<Hud>>, Res<TextBoxShown>),
     mut c: Commands,
     mut hud_hidden: Local<bool>,
     mut last: Local<Option<bool>>,
 ) {
     let on = enabled(&p, &stages);
-    // The field HUD box (parent of the Hud text) would sit over the stage.
-    let hide = on && screen.active && !p.menu;
+    // The field HUD box (parent of the Hud text) would sit over the stage; the player can also
+    // hide it while exploring (F1 / View, decided in hud()).
+    let hide = (on && screen.active && !p.menu) || !shown.0;
     if hide != *hud_hidden {
         *hud_hidden = hide;
         for parent in &field_hud {

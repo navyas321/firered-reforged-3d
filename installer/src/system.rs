@@ -1,0 +1,481 @@
+//! Windows integration: folders, free space, shortcuts, the Add/Remove Programs entry,
+//! and starting programs without flashing a console window.
+
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const APP_NAME: &str = "FireRed Reforged 3D";
+pub const GAME_EXE: &str = "FireRed Reforged 3D.exe";
+pub const SETUP_EXE: &str = "Setup.exe";
+pub const ICON_FILE: &str = "FireRed Reforged 3D.ico";
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D";
+/// CREATE_NO_WINDOW: helper programs run with no console window popping up.
+pub const NO_WINDOW: u32 = 0x0800_0000;
+
+pub fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.creation_flags(NO_WINDOW);
+    cmd
+}
+
+fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
+    let mut raw: windows_sys::core::PWSTR = std::ptr::null_mut();
+    // SAFETY: SHGetKnownFolderPath writes a CoTaskMem-allocated, NUL-terminated wide string.
+    unsafe {
+        let hr = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut raw);
+        if hr != 0 || raw.is_null() {
+            if !raw.is_null() {
+                CoTaskMemFree(raw as _);
+            }
+            return None;
+        }
+        let len = (0..).take_while(|&i| *raw.add(i) != 0).count();
+        let path = String::from_utf16_lossy(std::slice::from_raw_parts(raw, len));
+        CoTaskMemFree(raw as _);
+        Some(PathBuf::from(path))
+    }
+}
+
+pub fn desktop_dir() -> Option<PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop)
+}
+
+pub fn start_menu_dir() -> Option<PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Programs)
+}
+
+pub fn default_install_dir() -> PathBuf {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_UserProgramFiles)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Programs")))
+        .unwrap_or_else(|| PathBuf::from(r"C:\Games"))
+        .join(APP_NAME)
+}
+
+/// Free bytes on the drive that holds `path` (or its nearest existing parent).
+pub fn free_space(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        probe = probe.parent()?.to_path_buf();
+    }
+    let wide: Vec<u16> = probe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0u64;
+    // SAFETY: valid NUL-terminated path and an out-pointer to a u64.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}
+
+pub fn shortcut(lnk: &Path, target: &Path, args: &str, icon: &Path, description: &str) -> Result<(), String> {
+    if let Some(parent) = lnk.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut link = mslnk::ShellLink::new(target).map_err(|e| e.to_string())?;
+    link.set_working_dir(target.parent().map(|p| p.to_string_lossy().into_owned()));
+    if !args.is_empty() {
+        link.set_arguments(Some(args.into()));
+    }
+    link.set_icon_location(Some(icon.to_string_lossy().into_owned()));
+    link.set_name(Some(description.into()));
+    link.create_lnk(lnk).map_err(|e| e.to_string())
+}
+
+/// True when the shortcut at `lnk` targets something inside `dir`, so removing or replacing it
+/// never touches a shortcut that belongs to another copy of the game. (.lnk files store the target
+/// path as UTF-16 and/or the ANSI code page; both are searched, case-insensitively.)
+pub fn shortcut_points_into(lnk: &Path, dir: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(lnk) else { return false };
+    // The working folder and icon path are stored as UTF-16 strings, which may start at an odd
+    // offset, so both alignments are decoded.
+    let needle = dir.to_string_lossy().to_lowercase();
+    let wide_at = |start: usize| {
+        let units: Vec<u16> = bytes.get(start..).unwrap_or_default().chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units).to_lowercase()
+    };
+    let as_ansi = String::from_utf8_lossy(&bytes).to_lowercase();
+    // The folder must end at a path boundary: "...\FireRed Reforged 3D" must not match
+    // "...\FireRed Reforged 3D 2". Stored strings end in '\' (a file inside) or a NUL.
+    let bounded = |hay: &str| {
+        hay.match_indices(&needle).any(|(at, _)| matches!(hay[at + needle.len()..].chars().next(), Some('\\') | Some('\0')))
+    };
+    bounded(&wide_at(0)) || bounded(&wide_at(1)) || bounded(&as_ansi)
+}
+
+/// Every shortcut setup may create, so uninstall removes exactly these.
+pub fn shortcut_paths() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(start) = start_menu_dir() {
+        out.push(start.join(format!("{APP_NAME}.lnk")));
+        out.push(start.join(format!("{APP_NAME} Setup.lnk")));
+    }
+    if let Some(desk) = desktop_dir() {
+        out.push(desk.join(format!("{APP_NAME}.lnk")));
+    }
+    out
+}
+
+pub fn register_uninstall(dir: &Path, version: &str, size_kb: u64) -> Result<(), String> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(UNINSTALL_KEY).map_err(|e| e.to_string())?;
+    let setup = dir.join(SETUP_EXE);
+    let quoted = format!("\"{}\"", setup.display());
+    let set = |name: &str, value: &str| key.set_value(name, &value.to_string()).map_err(|e| e.to_string());
+    set("DisplayName", APP_NAME)?;
+    set("DisplayVersion", version)?;
+    set("Publisher", APP_NAME)?;
+    set("InstallLocation", &dir.to_string_lossy())?;
+    set("DisplayIcon", &dir.join(ICON_FILE).to_string_lossy())?;
+    set("UninstallString", &format!("{quoted} --uninstall"))?;
+    set("ModifyPath", &quoted)?;
+    key.set_value("EstimatedSize", &(size_kb.min(u32::MAX as u64) as u32)).map_err(|e| e.to_string())?;
+    key.set_value("NoRepair", &1u32).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn unregister_uninstall() {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
+}
+
+/// The existing installation, if any: (folder, version).
+pub fn installed() -> Option<(PathBuf, String)> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).ok()?;
+    let dir: String = key.get_value("InstallLocation").ok()?;
+    let version: String = key.get_value("DisplayVersion").unwrap_or_default();
+    let dir = PathBuf::from(dir);
+    looks_installed(&dir).then_some((dir, version))
+}
+
+/// An install folder counts while it has the game or setup's marker: a removal that stopped
+/// halfway (a file in use) may already have deleted the exe, and the player must still be able
+/// to finish it from Add/Remove Programs.
+fn looks_installed(dir: &Path) -> bool {
+    dir.join(GAME_EXE).exists() || dir.join(MARKER).exists()
+}
+
+/// A Windows job object that ends every program in it when it is closed, which Windows also does
+/// when setup itself is ended in Task Manager. Each helper (hactool, Python and the scripts Python
+/// starts) runs in one, so a cancel or a killed setup never leaves one running and writing files.
+pub struct ProcessTree(windows_sys::Win32::Foundation::HANDLE);
+
+impl ProcessTree {
+    /// Puts a just-started program in a new job; its own children join it as they start.
+    /// None if Windows refuses (the caller then falls back to ending the program alone).
+    pub fn adopt(child: &std::process::Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: plain Win32 calls on a handle this function owns and a live child's handle.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of_val(&info) as u32,
+            ) != 0
+                && AssignProcessToJobObject(job, child.as_raw_handle() as _) != 0;
+            if !ok {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self(job))
+        }
+    }
+
+    /// Ends every program in the job and waits (up to two seconds each) until they have really
+    /// exited, so the files they held can be deleted. The job's own process count drops to zero
+    /// before that, so each program is waited on by its handle.
+    pub fn kill(&self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: two u32 counts (one usize here) then the ids.
+        let mut list = [0usize; 129];
+        // SAFETY: self.0 is a valid job handle until drop; the query fills a buffer of the size
+        // given; each opened process handle is closed after the wait.
+        unsafe {
+            let listed = QueryInformationJobObject(
+                self.0,
+                JobObjectBasicProcessIdList,
+                list.as_mut_ptr() as *mut _,
+                std::mem::size_of_val(&list) as u32,
+                std::ptr::null_mut(),
+            ) != 0;
+            let count = if listed { (list[0] >> 32) as usize } else { 0 };
+            let handles: Vec<_> = list[1..=count.min(128)]
+                .iter()
+                .map(|&pid| OpenProcess(PROCESS_SYNCHRONIZE, 0, pid as u32))
+                .filter(|h| !h.is_null())
+                .collect();
+            TerminateJobObject(self.0, 1);
+            for h in handles {
+                WaitForSingleObject(h, 2000);
+                CloseHandle(h);
+            }
+        }
+    }
+}
+
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        // SAFETY: closing the job handle this struct owns; this also ends anything still in it.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+/// True while the installed game (or anything else) holds `exe` open.
+pub fn in_use(exe: &Path) -> bool {
+    exe.exists() && std::fs::OpenOptions::new().write(true).open(exe).is_err()
+}
+
+/// A running exe can't delete itself: once THIS process has exited (however long the player keeps
+/// the window open), a hidden helper deletes `file`, then `dir` if nothing else is left in it.
+pub fn delete_after_exit(file: &Path, dir: &Path) {
+    let quote = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; \
+         Remove-Item -LiteralPath '{file}' -Force -ErrorAction SilentlyContinue; \
+         if (-not (Get-ChildItem -LiteralPath '{dir}' -Force -ErrorAction SilentlyContinue)) \
+         {{ Remove-Item -LiteralPath '{dir}' -Force -ErrorAction SilentlyContinue }}",
+        pid = std::process::id(),
+        file = quote(file),
+        dir = quote(dir)
+    );
+    let _ = hidden("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .current_dir(std::env::temp_dir())
+        .spawn();
+}
+
+/// Name of the file setup writes into the game folder: marks the folder as ours and lists the
+/// top-level files and folders setup installed, so uninstall removes exactly those.
+pub const MARKER: &str = ".fr3d-install";
+
+/// The player's own settings and save (kept on request when uninstalling).
+pub fn is_save_file(name: &str) -> bool {
+    name == "config.ini" || name == "native-state.json" || (name.starts_with("native-state") && name.ends_with(".bak"))
+}
+
+/// Files setup itself adds besides the game files.
+pub fn is_setup_file(name: &str) -> bool {
+    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == ".setup-work"
+}
+
+/// True when `dir` can take an install: missing, empty, an existing install, or only the save and
+/// setup files a "keep my save" uninstall leaves behind.
+pub fn folder_is_ours_or_empty(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return true };
+    if dir.join(GAME_EXE).exists() || dir.join(MARKER).exists() {
+        return true;
+    }
+    entries.flatten().all(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        is_save_file(&name) || is_setup_file(&name)
+    })
+}
+
+/// Only one setup runs at a time (two would share the work folder). Returns false when another
+/// copy is already running; the guard lives for the rest of the process.
+pub fn single_instance() -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = "Local\\FireRedReforged3DSetup".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: valid NUL-terminated name; the handle is intentionally kept open until exit.
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        !(handle.is_null() || GetLastError() == ERROR_ALREADY_EXISTS)
+    }
+}
+
+pub fn launch_game(dir: &Path) -> Result<(), String> {
+    Command::new(dir.join(GAME_EXE)).current_dir(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+pub fn folder_size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => folder_size(&e.path()),
+            _ => e.metadata().map(|m| m.len()).unwrap_or(0),
+        })
+        .sum()
+}
+
+pub fn copy_dir(from: &Path, to: &Path) -> std::io::Result<u64> {
+    std::fs::create_dir_all(to)?;
+    let mut bytes = 0;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            bytes += copy_dir(&entry.path(), &dest)?;
+        } else {
+            bytes += std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(bytes)
+}
+
+/// Sets `key=value` in the game's config.ini, adding the line when missing.
+pub fn set_config(dir: &Path, key: &str, value: &str) -> Result<(), String> {
+    let path = dir.join("config.ini");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| "[Prototype]\n".into());
+    let mut found = false;
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with(&format!("{key}=")) {
+                found = true;
+                format!("{key}={value}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    if !found {
+        lines.push(format!("{key}={value}"));
+    }
+    let tmp = path.with_extension("ini.tmp");
+    std::fs::write(&tmp, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+pub fn config_value(dir: &Path, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("config.ini")).ok()?;
+    text.lines().find_map(|l| l.trim().strip_prefix(&format!("{key}=")).map(str::to_owned))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_lines_are_replaced_or_added() {
+        let guard = crate::testdir::TestDir::new("config");
+        let dir = guard.path().to_path_buf();
+        std::fs::write(dir.join("config.ini"), "[Prototype]\nmusic=0\nthird_person=1\n").unwrap();
+        set_config(&dir, "music", "1").unwrap();
+        set_config(&dir, "fullscreen", "1").unwrap();
+        let text = std::fs::read_to_string(dir.join("config.ini")).unwrap();
+        assert_eq!(text, "[Prototype]\nmusic=1\nthird_person=1\nfullscreen=1\n");
+        assert_eq!(config_value(&dir, "fullscreen").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn shortcuts_of_another_install_are_left_alone() {
+        let guard = crate::testdir::TestDir::new("lnk");
+        let dir = guard.path().to_path_buf();
+        let mine = dir.join("Mine FireRed Reforged 3D");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join(GAME_EXE), b"MZ").unwrap();
+        let lnk = dir.join("game.lnk");
+        shortcut(&lnk, &mine.join(GAME_EXE), "", &mine.join(ICON_FILE), "Play").unwrap();
+        assert!(shortcut_points_into(&lnk, &mine));
+        assert!(shortcut_points_into(&lnk, Path::new(&mine.to_string_lossy().to_uppercase())));
+        assert!(!shortcut_points_into(&lnk, &dir.join("Other FireRed Reforged 3D")));
+        assert!(!shortcut_points_into(&dir.join("missing.lnk"), &mine));
+        // A sibling folder whose name only starts with ours is not ours.
+        let longer = dir.join("Mine FireRed Reforged 3D 2");
+        std::fs::create_dir_all(&longer).unwrap();
+        std::fs::write(longer.join(GAME_EXE), b"MZ").unwrap();
+        let other = dir.join("other.lnk");
+        shortcut(&other, &longer.join(GAME_EXE), "", &longer.join(ICON_FILE), "Play").unwrap();
+        assert!(!shortcut_points_into(&other, &mine));
+        assert!(shortcut_points_into(&other, &longer));
+    }
+
+    #[test]
+    fn a_folder_left_by_keep_my_save_can_take_the_game_again() {
+        let guard = crate::testdir::TestDir::new("folder");
+        let dir = guard.path().to_path_buf();
+        assert!(folder_is_ours_or_empty(&dir.join("not-there-yet")), "missing folder");
+        assert!(folder_is_ours_or_empty(&dir), "empty folder");
+        for f in ["config.ini", "native-state.json", "native-state.reset-1.bak", "Setup.exe", "setup-log.txt"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        assert!(folder_is_ours_or_empty(&dir), "save + setup files only");
+        std::fs::write(dir.join("holiday.jpg"), b"x").unwrap();
+        assert!(!folder_is_ours_or_empty(&dir), "someone else's files");
+        std::fs::write(dir.join(MARKER), b"data\n").unwrap();
+        assert!(folder_is_ours_or_empty(&dir), "marked as ours");
+    }
+
+    #[test]
+    fn a_half_removed_install_is_still_found() {
+        let guard = crate::testdir::TestDir::new("half");
+        let dir = guard.path().to_path_buf();
+        assert!(!looks_installed(&dir), "empty folder");
+        std::fs::write(dir.join(MARKER), b"assets\n").unwrap();
+        assert!(looks_installed(&dir), "exe already deleted, marker kept");
+        std::fs::remove_file(dir.join(MARKER)).unwrap();
+        std::fs::write(dir.join(GAME_EXE), b"x").unwrap();
+        assert!(looks_installed(&dir), "exe only");
+    }
+
+    /// cmd starts ping, which holds the output file open: once the job ends, nothing does.
+    fn helper_with_a_child(out: &Path) -> (std::process::Child, Option<ProcessTree>) {
+        let mut cmd = hidden("cmd.exe");
+        cmd.raw_arg(format!("/c ping -n 30 127.0.0.1 > \"{}\"", out.display()));
+        let child = cmd.spawn().unwrap();
+        let tree = ProcessTree::adopt(&child);
+        for _ in 0..100 {
+            if out.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(std::fs::remove_file(out).is_err(), "the helper's child holds the file");
+        (child, tree)
+    }
+
+    fn deletable_soon(file: &Path) -> bool {
+        (0..40).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::remove_file(file).is_ok()
+        })
+    }
+
+    #[test]
+    fn cancelling_a_helper_ends_the_programs_it_started() {
+        let guard = crate::testdir::TestDir::new("job-kill");
+        let out = guard.path().join("held.txt");
+        let (mut child, tree) = helper_with_a_child(&out);
+        tree.as_ref().expect("job object").kill();
+        assert!(child.try_wait().unwrap().is_some(), "helper ended");
+        assert!(std::fs::remove_file(&out).is_ok(), "its child ended too");
+    }
+
+    #[test]
+    fn a_killed_setup_takes_its_helpers_with_it() {
+        // Windows closes a dead process's handles; dropping the job is the same event.
+        let guard = crate::testdir::TestDir::new("job-drop");
+        let out = guard.path().join("held.txt");
+        let (mut child, tree) = helper_with_a_child(&out);
+        drop(tree.expect("job object"));
+        assert!(deletable_soon(&out), "helper's child ended");
+        let _ = child.wait();
+    }
+}

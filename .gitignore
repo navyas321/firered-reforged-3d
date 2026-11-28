@@ -45,3 +45,27 @@ rust-prototype/tools/rustup/
 __pycache__/
 *.pyc
 .claude/
+
+# setup exe built by installer/make_payload.py
+/dist/
+
+# AI development files: kept on the developer's PC, never published.
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.claude/
+.codex/
+.gemini/
+.graphifyignore
+SETUP-CLAUDE-CODE.bat
+SETUP-TOKEN-SAVERS.bat
+START-HERE.txt
+UNPACK.bat
+tools/claude-here.bat
+tools/codex-here.bat
+docs/STATE.md
+docs/TOKEN-SAVERS.md
+docs/RUST-CODEX-STATUS.md
+docs/RUST-GEMINI-STATUS.md
+docs/RUST-COLLABORATION.md
+docs/RUST-PORT-HANDOFF.md

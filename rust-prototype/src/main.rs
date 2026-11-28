@@ -64,6 +64,8 @@ struct Preferences {
     reset_pending: bool,
     /// Borderless fullscreen (display.rs).
     fullscreen: bool,
+    /// The player hid the field text box with F1 / View. Not saved: every run starts with it shown.
+    hud_hidden: bool,
     /// The fullscreen value config.ini holds. `--fullscreen` / `--windowed` change only
     /// `fullscreen` for that run, so saving another setting does not store the override.
     saved_fullscreen: bool,
@@ -99,6 +101,7 @@ impl Preferences {
             menu: false,
             reset_pending: false,
             fullscreen: ini.contains("fullscreen=1"),
+            hud_hidden: false,
             saved_fullscreen: ini.contains("fullscreen=1"),
             path,
         }
@@ -143,6 +146,13 @@ struct PlayerPart(Vec3);
 struct SceneCamera;
 #[derive(Component)]
 struct Hud;
+/// Whether the field text box is on screen this frame (hud() decides, battle_stage::hud_style applies).
+#[derive(Resource)]
+struct TextBoxShown(bool);
+/// The text box always shows while it carries something to read or answer.
+fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
+    p.menu || s.game.dialogue.is_some() || field.active() || slice_start::needs_starter(p, session) || !session.error.is_empty()
+}
 fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
@@ -183,12 +193,18 @@ fn main() {
                     .into_iter()
                     .map(|s| format!("textures/{s}.png")),
             )
-            .chain([
-                "battle/charmander.png".to_string(),
-                "battle/squirtle.png".to_string(),
-                "music/pallet.wav".to_string(),
-                "music/route1.wav".to_string(),
-            ])
+            .chain(
+                // Battle sprites and music come only from the player's ROM; `--no-rom-assets` checks an
+                // install without them (setup's automated test on CI).
+                [
+                    "battle/charmander.png".to_string(),
+                    "battle/squirtle.png".to_string(),
+                    "music/pallet.wav".to_string(),
+                    "music/route1.wav".to_string(),
+                ]
+                .into_iter()
+                .filter(|_| !args.iter().any(|a| a == "--no-rom-assets")),
+            )
         {
             let bytes =
                 std::fs::read(asset_root.join(&file)).expect("Packaged original assets missing");
@@ -458,7 +474,7 @@ fn main() {
                 })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "FireRed Native 3D Prototype | Pallet slice".into(),
+                        title: "FireRed Reforged 3D".into(),
                         resolution: (1280, 720).into(),
                         mode: start_mode,
                         // A test run asked to be fullscreen has to be shown to become fullscreen.
@@ -505,6 +521,7 @@ fn main() {
         .init_resource::<letsgo_material::LgImages>()
         // Controllers become key presses before any Update system reads input.
         .init_resource::<gamepad::Pad>()
+        .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
         .add_systems(PreUpdate, display::hotkeys.after(gamepad::translate))
@@ -531,8 +548,13 @@ fn main() {
                 music::update,
                 hud,
                 (battle_screen::draw, battle_stage::hud_style).chain(),
-                font_safe_text,
-                capture_frame,
+                (
+                    font_safe_text,
+                    // After every system that shows or hides UI panels, before the capture.
+                    screenshot_without_ui.run_if(|| std::env::args().any(|a| a == "--no-hud")),
+                    capture_frame,
+                )
+                    .chain(),
             )
                 .chain(),
         )
@@ -552,9 +574,14 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
 ) {
-    if keys.just_pressed(KeyCode::F1) || keys.just_pressed(KeyCode::Tab) {
+    if keys.just_pressed(KeyCode::Tab) {
         p.menu = !p.menu;
         p.reset_pending = false;
+    }
+    // F1 (View on a controller) hides or shows the text box while exploring. It has no effect
+    // while the box is needed (a dialogue, a choice, settings), which always show it.
+    if keys.just_pressed(KeyCode::F1) && !text_box_needed(&p, &s, &session, &field) {
+        p.hud_hidden = !p.hud_hidden;
     }
     if field.active() {
         if p.menu && keys.just_pressed(KeyCode::Escape) {
@@ -856,14 +883,19 @@ fn hud(
     session: Res<persistence::Session>,
     mut text: Single<&mut Text, With<Hud>>,
     pad: Res<gamepad::Pad>,
+    (field, mut shown): (Res<field_screen::Field>, ResMut<TextBoxShown>),
 ) {
+    let show = !p.hud_hidden || text_box_needed(&p, &s, &session, &field);
+    if shown.0 != show {
+        shown.0 = show;
+    }
     // While a controller is the last input used, prompts name its buttons.
     let pad_ui = pad.shows_pad();
     let mut body = if p.menu && pad_ui {
         gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending)
     } else if p.menu {
         format!(
-            "SETTINGS\n\n1   Camera rotation: {}\n2   Smooth movement: {}\n3   Third-person mouse camera: {}\n4   Diagonal grid movement: {}\n5   Free movement: {}\n6   Original surface textures: {}\n7   Music: {}\n8   Opening rival battle slice: {}\n9   Native save/load (restart): {}\n0   Original field scripts (partial): {}\nV   Imported Red playable model: {}\nF   Fullscreen (borderless window): {}     F11 or Alt+Enter also switch it in game\n\nTab / F1 / Esc: close     Changes save automatically.",
+            "SETTINGS\n\n1   Camera rotation: {}\n2   Smooth movement: {}\n3   Third-person mouse camera: {}\n4   Diagonal grid movement: {}\n5   Free movement: {}\n6   Original surface textures: {}\n7   Music: {}\n8   Opening rival battle slice: {}\n9   Native save/load (restart): {}\n0   Original field scripts (partial): {}\nV   Imported Red playable model: {}\nF   Fullscreen (borderless window): {}     F12, F11 or Alt+Enter also switch it in game\n\nTab / Esc: close     F1: hide or show the text box while exploring     Changes save automatically.",
             if p.orbit { "ON" } else { "OFF" },
             if p.smooth { "ON" } else { "OFF" },
             if p.third_person { "ON" } else { "OFF" },
@@ -896,8 +928,9 @@ fn hud(
         }
     } else {
         format!(
-            "{}   |   NATIVE RUST SLICE\n{}\n{}",
+            "{}   |   NATIVE RUST SLICE   |   {}: hide this box\n{}\n{}",
             s.world.map(&s.game.map).name,
+            if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Select) } else { "F1" },
             if pad_ui {
                 gamepad::field_controls(&pad, p.battle_slice)
             } else {
@@ -947,6 +980,17 @@ fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
             if fixed != t.0 {
                 t.0 = fixed;
             }
+        }
+    }
+}
+/// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the
+/// 3D scene shows. The scene itself is a full-window UI image, so that one root stays visible.
+/// Only for that one run; normal play always shows the text box.
+fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>)>) {
+    for (mut visibility, is_scene) in &mut roots {
+        let want = if is_scene { Visibility::Inherited } else { Visibility::Hidden };
+        if *visibility != want {
+            *visibility = want;
         }
     }
 }

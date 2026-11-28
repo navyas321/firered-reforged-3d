@@ -1,0 +1,127 @@
+param(
+    [Parameter(Mandatory = $true)][string]$Setup,
+    [string]$Rom,
+    [string]$LetsGo,
+    [string]$Update,
+    [string]$Keys,
+    [switch]$KeepInstall
+)
+# Automated checks of the setup exe, run by CI (game only) and locally (pass your own files):
+#   install -> files, settings, uninstall entry -> installed game validates its data -> imports
+#   -> uninstall removes everything. Exit code 1 on any failed check.
+# ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
+$ErrorActionPreference = 'Stop'
+# Two runs at once would restore each other's temporary Add/Remove entry over the real one.
+$lock = New-Object System.Threading.Mutex($false, 'Local\FireRedReforged3D-setup-test')
+try { $held = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $held = $true }
+if (-not $held) { Write-Host 'Another setup test is running; try again when it has finished.'; exit 1 }
+$Setup = (Resolve-Path $Setup).Path
+$root = Join-Path ([IO.Path]::GetTempPath()) ('fr3d-setup-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$dir = Join-Path $root 'FireRed Reforged 3D'
+$result = Join-Path $root 'result.json'
+New-Item -ItemType Directory -Force $root | Out-Null
+$script:failed = 0
+# A test install registers itself in Add/Remove Programs like a real one; keep any real entry safe.
+$regKey = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'
+$regBackup = Join-Path ([IO.Path]::GetTempPath()) ('fr3d-setup-test-registry-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.reg')
+$hadEntry = Test-Path ('HKCU:\' + $regKey.Substring(5))
+# reg.exe reports success on stderr, which PowerShell 5.1 would treat as an error: run it via cmd.
+if ($hadEntry) { cmd.exe /c "reg.exe export `"$regKey`" `"$regBackup`" /y >nul 2>&1" }
+
+function Test-Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
+    if ($Ok) { Write-Host "PASS  $Name $Detail" } else { Write-Host "FAIL  $Name $Detail"; $script:failed++ }
+}
+
+function Invoke-Setup([string]$Exe, [string[]]$Arguments) {
+    if (Test-Path $result) { Remove-Item $result }
+    $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+    $p = Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru -Wait
+    $json = $null
+    if (Test-Path $result) { $json = Get-Content $result -Raw -Encoding UTF8 | ConvertFrom-Json }
+    return [pscustomobject]@{ Code = $p.ExitCode; Json = $json }
+}
+
+function Invoke-Game([string[]]$Arguments) {
+    $err = Join-Path $root 'game-stderr.txt'
+    $p = Start-Process -FilePath (Join-Path $dir 'FireRed Reforged 3D.exe') -ArgumentList $Arguments -WorkingDirectory $dir -PassThru -Wait -RedirectStandardError $err
+    $panic = (Test-Path $err) -and (Select-String -Path $err -Pattern 'panicked' -Quiet)
+    return [pscustomobject]@{ Code = $p.ExitCode; Panic = [bool]$panic }
+}
+
+try {
+    # 0. What a killed setup could leave (decoys, no real keys): the next start must remove it.
+    $temp = [IO.Path]::GetTempPath()
+    $staleWork = Join-Path $temp 'FireRed Reforged 3D setup'
+    New-Item -ItemType Directory -Force (Join-Path $staleWork 'letsgo\.switch') | Out-Null
+    Set-Content (Join-Path $staleWork 'letsgo\.switch\title.keys') 'decoy' -Encoding ASCII
+    Set-Content (Join-Path $temp 'fr3d-setup-1.out') 'decoy' -Encoding ASCII
+    $staleNext = Join-Path $root 'unregistered\.setup-work'
+    New-Item -ItemType Directory -Force $staleNext | Out-Null
+    Set-Content (Join-Path $staleNext 'game.nca') 'decoy' -Encoding ASCII
+    [IO.File]::WriteAllText((Join-Path $temp 'fr3d-setup-work.txt'), $staleNext)
+
+    # 1. Install the game only.
+    $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
+    Test-Check 'install exits 0' ($r.Code -eq 0) "(exit $($r.Code))"
+    Test-Check 'leftovers of a killed setup removed' (-not (Test-Path $staleWork) -and -not (Test-Path (Join-Path $temp 'fr3d-setup-1.out')) -and -not (Test-Path $staleNext) -and -not (Test-Path (Join-Path $temp 'fr3d-setup-work.txt')))
+    Test-Check 'install result ok' ([bool]$r.Json.ok) (($r.Json.parts | ForEach-Object { "$($_.part)=$($_.state)" }) -join ', ')
+    foreach ($f in 'FireRed Reforged 3D.exe', 'Setup.exe', 'config.ini', 'FireRed Reforged 3D.ico', 'data\world.json', 'assets\shaders\letsgo_field.wgsl') {
+        Test-Check "installed $f" (Test-Path (Join-Path $dir $f))
+    }
+    foreach ($private in 'battle', 'music', 'letsgo', 'models') {
+        Test-Check "no game-file folder assets\$private shipped" (-not (Test-Path (Join-Path $dir "assets\$private")))
+    }
+    $assetSet = (@(Get-ChildItem (Join-Path $dir 'assets') -Directory | ForEach-Object { $_.Name }) | Sort-Object) -join ','
+    Test-Check 'exactly the shipped asset folders' ($assetSet -eq 'shaders,textures') "($assetSet)"
+    Test-Check 'licences and notices installed' ((Test-Path (Join-Path $dir 'licenses\THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\LICENSE')))
+    Test-Check 'install marker lists the game files' ((Get-Content (Join-Path $dir '.fr3d-install') -ErrorAction SilentlyContinue) -contains 'FireRed Reforged 3D.exe')
+    $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D' -ErrorAction SilentlyContinue
+    Test-Check 'Add/Remove Programs entry' ($null -ne $reg -and $reg.InstallLocation -eq $dir) "($($reg.DisplayName) $($reg.DisplayVersion))"
+
+    # 2. The installed game validates its maps, warps and textures (headless, no ROM files needed).
+    $g = Invoke-Game @('--check', '--no-rom-assets')
+    Test-Check 'installed game data check' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code))"
+
+    # 3. Optional imports with the player's own files.
+    if ($Rom) {
+        $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--rom', $Rom, '--result', $result)
+        Test-Check 'FireRed import' ($r.Code -eq 0 -and $r.Json.ok) "(exit $($r.Code))"
+        Test-Check 'battle sprites imported' ((Get-ChildItem (Join-Path $dir 'assets\battle') -File -ErrorAction SilentlyContinue).Count -gt 0)
+        Test-Check 'music imported and switched on' ((Test-Path (Join-Path $dir 'assets\music\pallet.wav')) -and ((Get-Content (Join-Path $dir 'config.ini')) -contains 'music=1'))
+        $g = Invoke-Game @('--check')
+        Test-Check 'installed game data check with ROM assets' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code))"
+        Test-Check 'no ROM copy left behind' (@(Get-ChildItem $dir -Recurse -Filter '*.gba').Count -eq 0)
+        Test-Check 'temporary work folder removed after the import' (-not (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'FireRed Reforged 3D setup')))
+    }
+    if ($LetsGo) {
+        $a = @('--unattended', '--no-shortcuts', '--dir', $dir, '--letsgo', $LetsGo, '--keys', $Keys, '--result', $result)
+        if ($Update) { $a += @('--update', $Update) }
+        $r = Invoke-Setup $Setup $a
+        Test-Check "Let's Go import" ($r.Code -eq 0 -and $r.Json.ok) "(exit $($r.Code))"
+        Test-Check "Let's Go scenery imported" (Test-Path (Join-Path $dir 'assets\letsgo\scenery.json'))
+        Test-Check "Let's Go models imported" (Test-Path (Join-Path $dir 'assets\models\slice-models.json'))
+        $log = Get-Content (Join-Path $dir 'setup-log.txt') -Raw
+        Test-Check 'no key material in the setup log' ($log -notmatch '[0-9a-fA-F]{32}')
+        Test-Check 'temporary game data and title keys removed' (-not (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'FireRed Reforged 3D setup')))
+        Test-Check 'no raw tool output files left' (@(Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'fr3d-setup-*.out' -ErrorAction SilentlyContinue).Count -eq 0)
+    }
+
+    # 4. Remove it again with the installed copy of setup, as Add/Remove Programs does.
+    if (-not $KeepInstall) {
+        $r = Invoke-Setup (Join-Path $dir 'Setup.exe') @('--unattended', '--uninstall', '--dir', $dir, '--result', $result)
+        Test-Check 'uninstall exits 0' ($r.Code -eq 0) "(exit $($r.Code))"
+        $gone = $false
+        foreach ($i in 1..30) { if (-not (Test-Path $dir)) { $gone = $true; break }; Start-Sleep -Milliseconds 500 }
+        Test-Check 'uninstall removed the folder' $gone
+        Test-Check 'uninstall removed the Add/Remove Programs entry' (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'))
+    }
+} finally {
+    if (-not $KeepInstall) { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
+    if ($hadEntry) {
+        cmd.exe /c "reg.exe import `"$regBackup`" >nul 2>&1"
+        Remove-Item $regBackup -ErrorAction SilentlyContinue
+        Write-Host 'restored the existing Add/Remove Programs entry'
+    }
+}
+if ($script:failed) { Write-Host "$($script:failed) check(s) failed"; exit 1 }
+Write-Host 'All setup checks passed'

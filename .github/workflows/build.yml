@@ -1,15 +1,19 @@
 name: Build and release
 
-# Builds the Windows 3D remake (rust-prototype) from the pinned pret/pokefirered decomp alone.
+# Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone, wraps it in
+# the setup program (installer/), and smoke-tests an unattended install and uninstall.
 # No ROM, BIOS or Let's Go files are used or published.
-# - push / pull request / manual run: build, test, upload the zip as a workflow artifact
-# - push a tag like v0.1.0: the same build, then publish it as a GitHub release
+# - push / pull request / manual run: build, test, upload the setup exe as a workflow artifact
+# - push a tag like v0.2.0 (it must match the VERSION file): the same build, published as a release
 
 on:
   push:
     branches: [main]
     tags: ['v*']
+    # Docs-only changes don't need a build (path filters are not applied to tag pushes).
+    paths-ignore: ['**/*.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
@@ -29,13 +33,27 @@ jobs:
         shell: pwsh
         working-directory: rust-prototype
     env:
-      PACKAGE: FireRed-Reforged-3D
+      SETUP_EXE: FireRed-Reforged-3D-Setup.exe
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+
+      - name: Version
+        id: version
+        run: |
+          $version = (Get-Content ../VERSION).Trim()
+          # The owner calls 1.0 when the game is stable; until then every version stays 0.x.
+          if ([int]($version.Split('.')[0]) -ge 1) { throw "VERSION ${version}: versions stay below 1.0 until the project is declared stable." }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version). Bump VERSION first." }
+          } else {
+            $version = "$version-dev.$env:GITHUB_RUN_NUMBER"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Building $version"
 
       - name: Python packages for the importers
         run: python -m pip install --disable-pip-version-check pillow
@@ -47,12 +65,12 @@ jobs:
           C:\msys64\mingw64\bin\gcc.exe --version
 
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             rust-prototype/tools/cargo/registry
             rust-prototype/tools/cargo/git
-          key: cargo-registry-${{ hashFiles('rust-prototype/Cargo.lock') }}
+          key: cargo-registry-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
 
       - name: Rust toolchain (stable GNU, project-local)
         run: ./tools/setup.ps1
@@ -69,33 +87,43 @@ jobs:
           python tools/check_battle_source.py
           if ($LASTEXITCODE) { throw 'battle reference vectors failed' }
 
-      - name: Build and test (release)
+      - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI
 
-      - name: Package
+      - name: Build and test the setup program
+        working-directory: installer
         run: |
-          $name = "$env:PACKAGE-windows-x64"
-          $stage = Join-Path $env:RUNNER_TEMP $env:PACKAGE
-          New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item -Recurse -Force output/* $stage
-          Copy-Item ../.github/release/README.txt (Join-Path $stage 'README.txt')
-          New-Item -ItemType Directory -Force ../dist | Out-Null
-          Compress-Archive -Path $stage -DestinationPath "../dist/$name.zip" -Force
-          Get-Item "../dist/$name.zip" | Select-Object Name, Length
+          $tools = Resolve-Path ../rust-prototype/tools
+          $env:RUSTUP_HOME = "$tools\rustup"; $env:CARGO_HOME = "$tools\cargo"
+          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --release --locked
+          if ($LASTEXITCODE) { throw 'setup unit tests failed' }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { throw 'setup build failed' }
 
-      - uses: actions/upload-artifact@v4
+      - name: Package the setup exe (game + import tools)
+        working-directory: .
+        run: |
+          python installer/make_payload.py --version "${{ steps.version.outputs.version }}"
+          if ($LASTEXITCODE) { throw 'packaging failed' }
+
+      - name: Smoke-test setup (unattended install, data check, leftover sweep, uninstall)
+        working-directory: .
+        run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: FireRed-Reforged-3D-windows-x64
-          path: dist/*.zip
+          name: FireRed-Reforged-3D-Setup
+          path: dist/${{ env.SETUP_EXE }}
           retention-days: 30
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # pwsh does not expand wildcards for native programs, so name the zip explicitly.
-          $zip = "../dist/$env:PACKAGE-windows-x64.zip"
-          if (-not (Test-Path $zip)) { throw "missing $zip" }
-          gh release create "$env:GITHUB_REF_NAME" $zip --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file ../.github/release/NOTES.md
+          $exe = "dist/$env:SETUP_EXE"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          gh release create "$env:GITHUB_REF_NAME" $exe --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file .github/release/NOTES.md
           if ($LASTEXITCODE) { throw 'gh release create failed' }
