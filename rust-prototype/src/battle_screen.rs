@@ -183,6 +183,7 @@ pub(super) fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     mut screen: ResMut<Screen>,
     p: Res<Preferences>,
+    director: Res<super::battle_director::Director>,
     mut session: ResMut<super::persistence::Session>,
     mut interactions: Query<
         (&Interaction, &Action, &mut BackgroundColor),
@@ -190,6 +191,11 @@ pub(super) fn controls(
     >,
 ) {
     if !screen.active || p.menu {
+        return;
+    }
+    // A world battle takes a choice only while its buttons are up (W2: nothing before the opening
+    // lines are over, nothing while a turn's lines play).
+    if screen.integrated && !director.choosing() {
         return;
     }
     let action = if keys.just_pressed(KeyCode::Digit1) {
@@ -261,8 +267,9 @@ pub(super) fn draw(
     >,
     server: Res<AssetServer>,
     mut images: Query<(&MonImage, &mut ImageNode)>,
-    previews: Res<super::models::Previews>,
-    models: Query<&super::models::Character>,
+    portraits: (Res<super::models::Previews>, Query<&super::models::Character>),
+    // The director's lines and buttons (W2), grouped to stay within Bevy's parameter limit.
+    directed: (Res<super::battle_director::Director>, Local<(usize, bool)>, Query<&mut Visibility, With<Button>>),
     mut buttons: Query<
         (&ButtonLabel, &mut Text),
         (
@@ -296,6 +303,8 @@ pub(super) fn draw(
         ),
     >,
 ) {
+    let (director, mut played, mut button_vis) = directed;
+    let (previews, models) = portraits;
     // Prompts name controller buttons while a controller is the last input used.
     use bevy::input::gamepad::GamepadButton as Gb;
     let ui = pad.shows_pad();
@@ -326,7 +335,27 @@ pub(super) fn draw(
     let mode = (ui, pad.style);
     let mode_changed = *shown != Some(mode);
     *shown = Some(mode);
-    if !screen.is_changed() && !p.is_changed() && !mode_changed {
+    // A world battle's text and buttons follow the director (W2): redraw when a line is added or the
+    // buttons come up or go.
+    let now = (director.player.shown.len(), director.choosing());
+    let played_changed = *played != now;
+    *played = now;
+    if screen.active && screen.integrated {
+        let up = director.choosing();
+        for mut v in &mut button_vis {
+            let want = if up { Visibility::Inherited } else { Visibility::Hidden };
+            if *v != want {
+                *v = want;
+            }
+        }
+    } else {
+        for mut v in &mut button_vis {
+            if *v != Visibility::Inherited {
+                *v = Visibility::Inherited;
+            }
+        }
+    }
+    if !screen.is_changed() && !p.is_changed() && !mode_changed && !played_changed {
         return;
     }
     for mut panel in &mut panels {
@@ -376,13 +405,22 @@ pub(super) fn draw(
         node.width = percent(100. * m.hp as f32 / m.stats[0] as f32);
     }
     for mut text in &mut log {
-        text.0 = screen.battle.log.join("\n");
+        text.0 = if screen.integrated {
+            // The lines played so far, the last six.
+            let shown = &director.player.shown;
+            shown[shown.len().saturating_sub(6)..].join("\n")
+        } else {
+            screen.battle.log.join("\n")
+        };
         if !screen.error.is_empty() {
             text.0.push_str(&format!("\n{}", screen.error));
         }
     }
     for mut text in &mut status {
-        text.0 = if screen.battle.winner.is_some() {
+        text.0 = if screen.integrated && !director.choosing() {
+            // The director plays the lines and returns by itself.
+            String::new()
+        } else if screen.battle.winner.is_some() {
             if screen.battle.caught {
                 if ui { format!("Pokémon caught! Press {} to return to field", n(Gb::South)) } else { "Pokémon caught! Press Esc to return to field".into() }
             } else if screen.battle.fled {
