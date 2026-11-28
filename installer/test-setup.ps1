@@ -75,6 +75,7 @@ try {
         $g = Invoke-Game @('--check')
         Test-Check 'installed game data check with ROM assets' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code))"
         Test-Check 'no ROM copy left behind' (@(Get-ChildItem $dir -Recurse -Filter '*.gba').Count -eq 0)
+        Test-Check 'temporary work folder removed after the import' (-not (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'FireRed Reforged 3D setup')))
     }
     if ($LetsGo) {
         $a = @('--unattended', '--no-shortcuts', '--dir', $dir, '--letsgo', $LetsGo, '--keys', $Keys, '--result', $result)
@@ -85,6 +86,8 @@ try {
         Test-Check "Let's Go models imported" (Test-Path (Join-Path $dir 'assets\models\slice-models.json'))
         $log = Get-Content (Join-Path $dir 'setup-log.txt') -Raw
         Test-Check 'no key material in the setup log' ($log -notmatch '[0-9a-fA-F]{32}')
+        Test-Check 'temporary game data and title keys removed' (-not (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'FireRed Reforged 3D setup')))
+        Test-Check 'no raw tool output files left' (@(Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'fr3d-setup-*.out' -ErrorAction SilentlyContinue).Count -eq 0)
     }
 
     # 4. Remove it again with the installed copy of setup, as Add/Remove Programs does.

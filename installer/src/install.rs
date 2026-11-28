@@ -147,20 +147,23 @@ impl Ctx<'_> {
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
     let mut cx = Ctx { st, cancel, repaint, log: None };
     let mut index = 0;
-    let fresh_folder = !plan.dir.exists();
+    // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts).
+    let fresh_folder = std::fs::read_dir(&plan.dir).map_or(true, |mut d| d.next().is_none());
 
     cx.part(index, State::Running, "");
-    let game = install_game(plan, &mut cx);
+    let game = install_game(plan, &mut cx, !fresh_folder);
     let game_ok = finish_part(&mut cx, index, game, "The game is installed.");
     index += 1;
     if !game_ok {
         for i in index..cx.st.lock().unwrap().parts.len() {
             cx.part(i, State::Failed, "Skipped because the game could not be installed.");
         }
-        // A new folder holding a half-copied game is removed again (an existing one is left alone).
+        // A fresh folder holding a half-copied game is emptied again (an existing install is
+        // never left half-copied: its copy step can't be cancelled, see install_game).
         if fresh_folder {
             cx.log = None;
             let _ = std::fs::remove_dir_all(&plan.dir);
+            let _ = std::fs::create_dir_all(&plan.dir).and_then(|_| std::fs::remove_dir(&plan.dir));
         }
         return;
     }
@@ -223,10 +226,17 @@ pub fn letsgo_space(lg: &LetsGo) -> u64 {
     lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size) + LETSGO_UNPACKED
 }
 
-fn install_game(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
+/// `existing`: the folder already held files (an update, a repair, or a kept save). Its copy step
+/// can't be cancelled: stopping halfway would leave new and old game files mixed.
+fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
     let dir = &plan.dir;
     if system::in_use(&dir.join(GAME_EXE)) {
         return Err(format!("{APP_NAME} is running. Close the game and try again."));
+    }
+    // The same check the window makes before Next, so an unattended run can't fill someone
+    // else's folder either.
+    if !system::folder_is_ours_or_empty(dir) {
+        return Err(format!("{} already has other files in it. Choose an empty or new folder.", dir.display()));
     }
     std::fs::create_dir_all(dir).map_err(|_| format!("Setup can't create the folder {}. Choose another folder.", dir.display()))?;
     let log_path = dir.join("setup-log.txt");
@@ -244,7 +254,7 @@ fn install_game(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
     payload::extract(&mut archive, "game/", dir, |rel| rel == "config.ini", |done| {
         st.lock().unwrap().fraction = Some(done as f32 / total as f32);
         repaint();
-        !cancel.load(Ordering::Relaxed)
+        existing || !cancel.load(Ordering::Relaxed)
     })
     .map_err(|e| if e == CANCELLED { e } else { cx_err("copying the game", &e) })?;
     let names = payload_top_names(&mut archive);
@@ -310,21 +320,32 @@ fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> 
 
 /// `run_tool`, calling `tick(cx, output_so_far_path)` about once a second while the tool runs,
 /// so long steps can show real progress.
-fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &Path)) -> Result<(), String> {
-    let out_path = std::env::temp_dir().join(format!("fr3d-setup-{}.out", std::process::id()));
-    // The raw tool output (hactool's may name keys) never outlives this call, whatever happens.
-    struct RemoveOnDrop<'a>(&'a Path);
-    impl Drop for RemoveOnDrop<'_> {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(self.0);
-        }
-    }
-    let _cleanup = RemoveOnDrop(&out_path);
-    let out = File::create(&out_path).map_err(|e| e.to_string())?;
-    let err = out.try_clone().map_err(|e| e.to_string())?;
-    cmd.stdout(out).stderr(err).stdin(std::process::Stdio::null());
+fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str)) -> Result<(), String> {
+    // Output is read through pipes and scrubbed line by line in memory: the raw text (hactool's
+    // can name keys) never touches the disk, even if setup is killed.
+    let out = Arc::new(Mutex::new(ToolOutput::default()));
+    cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).stdin(std::process::Stdio::null());
     cx.log(&format!("> {:?} {:?}", cmd.get_program(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()));
     let mut child = cmd.spawn().map_err(|e| format!("could not start a helper program ({e})"))?;
+    let readers: Vec<_> = [
+        child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
+        child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|pipe| {
+        let out = out.clone();
+        std::thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(pipe);
+            let mut raw = Vec::new();
+            while std::io::BufRead::read_until(&mut reader, b'\n', &mut raw).is_ok_and(|n| n > 0) {
+                let line = String::from_utf8_lossy(&raw).trim_end().to_string();
+                raw.clear();
+                out.lock().unwrap().push(if scrub_keys { scrub(&line) } else { line });
+            }
+        })
+    })
+    .collect();
     let mut polls = 0u32;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
@@ -333,29 +354,46 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
         if cx.cancelled() {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = std::fs::remove_file(&out_path);
             return Err(CANCELLED.into());
         }
         polls += 1;
         if polls % 5 == 0 {
-            tick(cx, &out_path);
+            let seen = out.lock().unwrap().progress_text();
+            tick(cx, &seen);
         }
         std::thread::sleep(Duration::from_millis(200));
     };
-    let mut text = String::new();
-    if let Ok(mut f) = File::open(&out_path) {
-        let mut raw = Vec::new();
-        let _ = f.read_to_end(&mut raw);
-        text = String::from_utf8_lossy(&raw).into_owned();
+    for r in readers {
+        let _ = r.join();
     }
-    let _ = std::fs::remove_file(&out_path);
-    let kept: Vec<String> = text.lines().map(|l| if scrub_keys { scrub(l) } else { l.to_string() }).collect();
-    // Long tool output is trimmed to the end, which is where failures are reported.
-    let tail = kept.len().saturating_sub(400);
-    for line in &kept[tail..] {
+    let lines = std::mem::take(&mut out.lock().unwrap().tail);
+    for line in &lines {
         cx.log(line);
     }
     if status.success() { Ok(()) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
+}
+
+/// What a helper printed, already scrubbed: the last 400 lines (where failures are reported) and
+/// every "== <stage>" line import_all.py prints, for progress.
+#[derive(Default)]
+struct ToolOutput {
+    tail: std::collections::VecDeque<String>,
+    stages: Vec<String>,
+}
+
+impl ToolOutput {
+    fn push(&mut self, line: String) {
+        if line.starts_with("== ") {
+            self.stages.push(line.clone());
+        }
+        self.tail.push_back(line);
+        if self.tail.len() > 400 {
+            self.tail.pop_front();
+        }
+    }
+    fn progress_text(&self) -> String {
+        self.stages.join("\n")
+    }
 }
 
 /// Hides key material: any run of 16+ hex digits, and any line that names a title key.
@@ -492,7 +530,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
             cmd.arg(format!("--romfsdir={}", romfs.display())).arg(&base_nca);
         }
         cmd.current_dir(&lgdir);
-        let unpacked = run_tool_with(&mut cmd, cx, true, |cx, _| {
+        let unpacked = run_tool_with(&mut cmd, cx, true, |cx, _: &str| {
             let written = system::folder_size(&romfs);
             cx.fraction((written as f32 / expected as f32).min(0.99));
         });
@@ -510,9 +548,8 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
         let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
         cmd.arg(&romfs);
         // import_all.py prints "== <script>" as it starts each of its five stages.
-        run_tool_with(&mut cmd, cx, false, |cx, out| {
-            let text = std::fs::read_to_string(out).unwrap_or_default();
-            if let Some((i, name)) = letsgo_stage(&text) {
+        run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
+            if let Some((i, name)) = letsgo_stage(seen) {
                 cx.activity(&format!("Building Let's Go models: {name} ({i} of 5)"), Some((i - 1) as f32 / 5.0));
             }
         })
@@ -587,6 +624,41 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
     if system::in_use(&dir.join(GAME_EXE)) {
         return Err(format!("{APP_NAME} is running. Close the game and try again."));
     }
+    // Remove only what setup put there: the top-level names in the marker (the game files), the
+    // folders imports write into, setup's own files, and the save unless it is kept. Anything
+    // else the player put in the folder (screenshots, notes) stays.
+    let installed: Vec<String> = std::fs::read_to_string(dir.join(system::MARKER))
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_else(|_| fallback_install_names());
+    let me = std::env::current_exe().ok();
+    let mut running_inside = false;
+    let mut stuck: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let save = system::is_save_file(&name);
+        let ours = installed.iter().any(|n| n.eq_ignore_ascii_case(&name)) || system::is_setup_file(&name) || save;
+        // The marker stays with a kept save, so the folder is recognised on the next install.
+        if !ours || (keep_save && (save || name == system::MARKER)) || name == system::MARKER {
+            continue;
+        }
+        if me.as_ref().is_some_and(|m| same_file(m, &path)) {
+            running_inside = true;
+            continue;
+        }
+        let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        if removed.is_err() {
+            stuck.push(name);
+        }
+    }
+    // Something was in use: keep the marker, shortcuts and Add/Remove entry so the player can
+    // simply try again once it's closed.
+    if !stuck.is_empty() {
+        return Err(format!("Setup couldn't remove {} (in use). Close any program using it and try again.", stuck.join(", ")));
+    }
+    if !keep_save {
+        let _ = std::fs::remove_file(dir.join(system::MARKER));
+    }
     for lnk in system::shortcut_paths() {
         if system::shortcut_points_into(&lnk, dir) {
             let _ = std::fs::remove_file(lnk);
@@ -596,30 +668,7 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
     if system::installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
         system::unregister_uninstall();
     }
-    // Remove only what setup put there: the top-level names in the marker (the game files), the
-    // folders imports write into, setup's own files, and the save unless it is kept. Anything
-    // else the player put in the folder (screenshots, notes) stays.
-    let installed: Vec<String> = std::fs::read_to_string(dir.join(system::MARKER))
-        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
-        .unwrap_or_else(|_| fallback_install_names());
-    let me = std::env::current_exe().ok();
-    let mut running_inside = false;
-    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let save = system::is_save_file(&name);
-        let ours = installed.iter().any(|n| n.eq_ignore_ascii_case(&name)) || system::is_setup_file(&name) || save;
-        // The marker stays with a kept save, so the folder is recognised on the next install.
-        if !ours || (keep_save && (save || name == system::MARKER)) {
-            continue;
-        }
-        if me.as_ref().is_some_and(|m| same_file(m, &path)) {
-            running_inside = true;
-            continue;
-        }
-        let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
-        removed.map_err(|_| format!("Setup couldn't remove {}. Close any program using it and try again.", path.display()))?;
-    }
+    sweep_leftovers();
     if running_inside {
         // Waits for this window to close, then removes Setup.exe and the folder if it is empty.
         system::delete_after_exit(&dir.join(SETUP_EXE), dir);
@@ -627,6 +676,25 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
         let _ = std::fs::remove_dir(dir); // only succeeds when nothing is left
     }
     Ok(())
+}
+
+/// Removes what an interrupted run could have left (setup killed, sleep, power loss): the
+/// temporary work folder with its unpacked game data and title keys, and the old raw-output
+/// files. Called when setup starts (only one setup runs at a time) and on uninstall.
+pub fn sweep_leftovers() {
+    let temp = std::env::temp_dir();
+    let _ = std::fs::remove_dir_all(temp.join(format!("{APP_NAME} setup")));
+    if let Some((dir, _)) = system::installed() {
+        let _ = std::fs::remove_dir_all(dir.join(".setup-work"));
+    }
+    if let Ok(entries) = std::fs::read_dir(&temp) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("fr3d-setup-") && name.ends_with(".out") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
 }
 
 /// What an install made before setup wrote its marker (none exist yet; kept as a safe default).

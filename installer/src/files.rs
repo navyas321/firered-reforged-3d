@@ -27,7 +27,7 @@ pub fn identify_rom(path: &Path) -> Result<Rom, String> {
     match (code, sha.as_str()) {
         (_, FIRERED_USA_V10) => Ok(Rom { path: path.into(), name: "Pokémon FireRed (USA)" }),
         (_, FIRERED_USA_REV1) => Ok(Rom { path: path.into(), name: "Pokémon FireRed (USA, Rev 1)" }),
-        (b"BPRE", _) => Err("This is FireRed, but a modified copy (a patch or ROM hack). Use an unmodified dump of your cartridge.".into()),
+        (b"BPRE", _) => Err("This is FireRed, but a modified copy (a patch or ROM hack). Use an unmodified copy of your cartridge.".into()),
         ([b'B', b'P', b'R', _], _) => Err("This is FireRed from another region. Only the USA version works.".into()),
         ([b'B', b'P', b'G', _], _) => Err("This is LeafGreen. Choose Pokémon FireRed (USA) instead.".into()),
         _ => Err("This isn't a Pokémon FireRed game file.".into()),
@@ -170,7 +170,7 @@ pub fn identify_nsp(path: &Path) -> Result<Nsp, String> {
     let ticket = entries
         .iter()
         .find(|e| e.name.ends_with(".tik"))
-        .ok_or("This game file has no ticket, so it can't be opened. Dump it again as a standard NSP.")?;
+        .ok_or("This game file has no ticket, so it can't be opened. Copy it from your Switch again as a standard NSP.")?;
     if ticket.size > 0x1000 {
         return Err(bad_nsp());
     }
@@ -182,7 +182,7 @@ pub fn identify_nsp(path: &Path) -> Result<Nsp, String> {
     let data = ticket_data_offset(sig_type).ok_or_else(bad_nsp)?;
     let body = tik.get(data..data + 0x180).ok_or_else(bad_nsp)?;
     if body[0x141] != 0 {
-        return Err("This game file is tied to one console's account (personalized ticket). Dump it again with a standard ticket.".into());
+        return Err("This game file is tied to one console's account (personalized ticket). Copy it from your Switch again with a standard ticket.".into());
     }
     let title_key: [u8; 16] = body[0x40..0x50].try_into().unwrap();
     let rights_id: [u8; 16] = body[0x160..0x170].try_into().unwrap();

@@ -178,7 +178,7 @@ pub fn delete_after_exit(file: &Path, dir: &Path) {
         dir = quote(dir)
     );
     let _ = hidden("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .current_dir(std::env::temp_dir())
         .spawn();
 }

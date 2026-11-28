@@ -71,6 +71,8 @@ fn main() {
             .show();
         return;
     }
+    // Clean up after a setup that was killed or lost power mid-import (temporary game data, keys).
+    install::sweep_leftovers();
     if flag("--unattended") {
         std::process::exit(unattended(&args, source));
     }
@@ -83,11 +85,19 @@ fn main() {
         viewport = viewport.with_icon(eframe::egui::IconData { rgba, width, height });
     }
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
-    let _ = eframe::run_native(
+    let opened = eframe::run_native(
         "FireRed Reforged 3D Setup",
         options,
         Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, uninstall)))),
     );
+    // No usable graphics (a basic display driver, some remote sessions): say so instead of
+    // closing without a word.
+    if opened.is_err() {
+        let _ = rfd::MessageDialog::new()
+            .set_title("FireRed Reforged 3D Setup")
+            .set_description("Setup couldn't open its window. Update your graphics driver, then try again.")
+            .show();
+    }
 }
 
 /// Window-less install/uninstall for tests. Writes `{ "ok": bool, "parts": [...] }` and returns

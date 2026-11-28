@@ -73,6 +73,7 @@ pub struct App {
     message: Option<String>,
     exit_after_uninstall: bool,
     close_when_done: bool,
+    message_page: Option<Page>,
     icon: Option<egui::TextureHandle>,
 }
 
@@ -124,6 +125,7 @@ impl App {
             message: None,
             exit_after_uninstall: uninstall,
             close_when_done: false,
+            message_page: None,
             icon,
         }
     }
@@ -204,6 +206,17 @@ fn style(ctx: &egui::Context) {
         s.visuals.panel_fill = Color32::from_rgb(30, 33, 40);
         s.visuals.extreme_bg_color = Color32::from_rgb(20, 22, 27);
     });
+}
+
+impl App {
+    /// Update or repair: copy the game files again without importing anything.
+    fn update_game(&mut self, ctx: &egui::Context) {
+        self.rom.clear();
+        self.game.clear();
+        self.update.clear();
+        self.keys.clear();
+        self.start(ctx);
+    }
 }
 
 /// True when `candidate` (this setup) is a newer release than `installed` ("0.3.0" vs "0.2.0";
@@ -343,6 +356,11 @@ fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&st
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // A message belongs to the page it was shown on.
+        if self.message_page != Some(self.page) {
+            self.message = None;
+            self.message_page = Some(self.page);
+        }
         // Closing the window mid-install cancels first and closes once the cleanup ran (temporary
         // title keys and unpacked files removed, helper programs stopped).
         let running = self.job.as_ref().is_some_and(|j| !j.status.lock().unwrap().finished);
@@ -434,8 +452,16 @@ impl App {
             match self.page {
                 Page::Welcome => {
                     let ready = self.payload_error.is_none();
-                    if self.installed.is_some() {
-                        if ui.add_enabled(true, primary("Play")).clicked() {
+                    if let Some((_, installed_version)) = self.installed.clone() {
+                        // A newer setup's main job is the update; Play would start the old version.
+                        if version_newer(&self.version, &installed_version) {
+                            if ui.add(primary("Update")).clicked() {
+                                self.update_game(ctx);
+                            }
+                            if ui.add(secondary("Play the installed version")).clicked() {
+                                self.play(ctx);
+                            }
+                        } else if ui.add(primary("Play")).clicked() {
                             self.play(ctx);
                         }
                     } else if ui.add_enabled(ready, primary("Next")).clicked() {
@@ -572,7 +598,11 @@ impl App {
             return;
         }
         if let Some((dir, version)) = self.installed.clone() {
-            ui.heading(format!("{APP_NAME} is installed"));
+            if version_newer(&self.version, &version) {
+                ui.heading(format!("Version {} is ready to install", self.version));
+            } else {
+                ui.heading(format!("{APP_NAME} is installed"));
+            }
             ui.add_space(6.0);
             let v = if version.is_empty() { String::new() } else { format!(" (version {version})") };
             ui.label(RichText::new(format!("It's in {}{v}.", dir.display())).color(DIM));
@@ -594,11 +624,7 @@ impl App {
                     "Repair the game".to_string()
                 };
                 if ui.add(secondary(&label)).on_hover_text("Copies the game files again. Your save, settings and added files stay.").clicked() {
-                    self.rom.clear();
-                    self.game.clear();
-                    self.update.clear();
-                    self.keys.clear();
-                    self.start(ctx);
+                    self.update_game(ctx);
                 }
                 if ui.add(secondary("Remove the game")).clicked() {
                     self.page = Page::Uninstall;
@@ -842,5 +868,23 @@ impl App {
         ui.label(RichText::new("Your own game files (FireRed, Let's Go, keys) are not touched.").color(DIM));
         ui.add_space(12.0);
         ui.checkbox(&mut self.keep_save, "Keep my save and settings");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_newer;
+
+    #[test]
+    fn only_a_newer_release_is_offered_as_an_update() {
+        assert!(version_newer("0.3.0", "0.2.0"));
+        assert!(version_newer("0.10.0", "0.9.0"));
+        assert!(version_newer("1.0.0", "0.9.9"));
+        assert!(!version_newer("0.2.0", "0.2.0"));
+        assert!(!version_newer("0.2.0-dev.8", "0.2.0"));
+        assert!(!version_newer("0.1.0", "0.2.0"));
+        assert!(!version_newer("", "0.2.0"));
+        assert!(!version_newer("junk", "0.2.0"));
+        assert!(!version_newer("0.3.0", "junk"));
     }
 }
