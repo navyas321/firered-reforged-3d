@@ -43,7 +43,7 @@ const STEAM_DESKTOP_KEYS: [KeyCode; 13] = [
 
 /// Settings rows reachable with the D-pad: the key the settings menu already reads, and its label.
 /// The two-press save reset (R) is left keyboard-only on purpose.
-pub(super) const MENU_ROWS: [(KeyCode, &str); 23] = [
+pub(super) const MENU_ROWS: [(KeyCode, &str); 24] = [
     (KeyCode::Digit1, "Camera rotation"),
     (KeyCode::Digit2, "Smooth movement"),
     (KeyCode::Digit3, "Third-person camera"),
@@ -55,7 +55,7 @@ pub(super) const MENU_ROWS: [(KeyCode, &str); 23] = [
     (KeyCode::Digit9, "Save my progress (after restart)"),
     (KeyCode::Digit0, "Map events and signs"),
     (KeyCode::KeyN, "Wild Pokemon in tall grass"),
-    (KeyCode::KeyJ, "Roaming wild Pokemon"),
+    (KeyCode::KeyJ, "Wild Pokemon walk around (off: hidden)"),
     (KeyCode::KeyV, "Red's Let's Go model"),
     (KeyCode::KeyM, "People and cutscenes"),
     (KeyCode::KeyA, "Character animations"),
@@ -67,7 +67,11 @@ pub(super) const MENU_ROWS: [(KeyCode, &str); 23] = [
     (KeyCode::KeyG, "3D battle stage"),
     (KeyCode::KeyH, "Let's Go shading"),
     (KeyCode::KeyF, "Fullscreen"),
+    // An action, not a switch (BL-2926): takes you to the last place you healed, free of charge.
+    (KeyCode::KeyU, "I'm stuck: back to last heal"),
 ];
+/// Settings rows that do something once instead of switching on and off: no ON / OFF is shown.
+pub(super) const ACTION_ROWS: [KeyCode; 1] = [KeyCode::KeyU];
 
 /// Battle move slots 1-4 in controller order.
 pub(super) const MOVE_BUTTONS: [GamepadButton; 4] =
@@ -373,6 +377,7 @@ fn key_label(key: KeyCode) -> &'static str {
         KeyCode::KeyG => "G",
         KeyCode::KeyH => "H",
         KeyCode::KeyF => "F",
+        KeyCode::KeyU => "U",
         _ => "?",
     }
 }
@@ -637,8 +642,8 @@ pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pendi
     let cell = |i: usize| {
         let (key, label) = MENU_ROWS[i];
         let mark = if pad.row % MENU_ROWS.len() == i { ">" } else { " " };
-        let state = if on(key) { "ON" } else { "OFF" };
-        if keyboard { format!("{mark} {}  {label}: {state}", key_label(key)) } else { format!("{mark} {label}: {state}") }
+        let state = if ACTION_ROWS.contains(&key) { String::new() } else if on(key) { ": ON".into() } else { ": OFF".into() };
+        if keyboard { format!("{mark} {}  {label}{state}", key_label(key)) } else { format!("{mark} {label}{state}") }
     };
     // Left column takes the extra row when the count is odd, so every row is listed.
     let half = MENU_ROWS.len().div_ceil(2);
@@ -1183,13 +1188,16 @@ mod tests {
         let pad = Pad { connected: true, active: true, ..Default::default() };
         for keyboard in [false, true] {
             let text = settings_text(&pad, |_| false, false, keyboard);
-            for (_, label) in MENU_ROWS {
-                assert_eq!(text.matches(&format!(" {label}: OFF")).count(), 1, "{label} (keyboard: {keyboard})");
+            for (key, label) in MENU_ROWS {
+                // Action rows (I'm stuck) show no ON / OFF.
+                let want = if ACTION_ROWS.contains(&key) { format!(" {label}") } else { format!(" {label}: OFF") };
+                assert_eq!(text.matches(&want).count(), 1, "{label} (keyboard: {keyboard})");
             }
         }
         let text = settings_text(&pad, |_| false, false, false);
-        for (_, label) in MENU_ROWS {
-            assert_eq!(text.matches(&format!(" {label}: OFF")).count(), 1, "{label}");
+        for (key, label) in MENU_ROWS {
+            let want = if ACTION_ROWS.contains(&key) { format!(" {label}") } else { format!(" {label}: OFF") };
+            assert_eq!(text.matches(&want).count(), 1, "{label}");
         }
         let row = MENU_ROWS.iter().position(|(k, _)| *k == KeyCode::KeyF).expect("fullscreen row");
         let mut cursor = row;

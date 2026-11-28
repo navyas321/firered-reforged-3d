@@ -200,6 +200,24 @@ struct TextBoxShown(bool);
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
     p.menu || s.game.dialogue.is_some() || field.active() || slice_start::needs_starter(p, session) || !session.error.is_empty() || p.speed_hint.left > 0.
 }
+impl Simulation {
+    /// Moves the player to another place (BL-2926): map, tile, facing and height. A movement in
+    /// progress is cancelled, the free-movement position is rebuilt from the tile (a whiteout that
+    /// set only the tile left free movement on the old map, where every step was blocked), and the
+    /// screen cuts to the new place instead of sliding there.
+    pub(crate) fn place(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
+        self.game.map = map.into();
+        self.game.position = cell;
+        if let Some(f) = facing {
+            self.game.facing = f;
+        }
+        self.game.elevation = self.world.map(map).elevation(cell);
+        self.game.motion = None;
+        self.free = firered_native_prototype::free::Controller::new(&self.game);
+        self.free_prev = None;
+        self.dirty = true;
+    }
+}
 fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
@@ -230,6 +248,7 @@ fn main() {
     if args.iter().any(|v| v == "--check") {
         persistence::check_world(&world, &base).expect("Native field startup/integration");
         field_screen::check_walking(&world).expect("Native walking encounters/Repel integration");
+        field_screen::check_whiteout(&world).expect("Whiteout: the player can walk again (BL-2926)");
         firered_native_prototype::actors::check(&world).expect("Native actors startup/integration");
         for file in world
             .maps
@@ -420,6 +439,8 @@ fn main() {
         prefs.path = base.join("grass-smoke-config.ini");
         prefs.wild_encounters = grass_mode != grass_smoke::Mode::Off;
         prefs.quick_start = true;
+        // Grid movement finds the battle; the whiteout smoke switches to free movement (the
+        // player's default) when its battle starts, so the whiteout lands in free movement.
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
@@ -654,7 +675,7 @@ fn main() {
         .add_systems(PostUpdate, motion_probe::record)
         .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, grass_mode, base.join("grass-smoke-result.json")))
         .add_systems(PreUpdate, grass_smoke::drive.after(gamepad::translate))
-        .add_systems(Update, grass_smoke::check)
+        .add_systems(Update, (grass_smoke::lose, grass_smoke::check))
         .insert_resource(roaming::Roamers::new(if roam_smoke { 1234 } else { roam_seed }))
         .insert_resource(roam_smoke::RoamSmoke::new(roam_smoke, roam_mode, base.join("roam-smoke-result.json")))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
@@ -902,6 +923,15 @@ fn input(
         }
         if keys.just_pressed(KeyCode::KeyF) {
             p.toggle_fullscreen();
+        }
+        // I'm stuck (BL-2926): the last place you healed, with no money lost, through the same move
+        // a whiteout uses, so any future way of getting stuck has a way out.
+        if keys.just_pressed(KeyCode::KeyU) && !battle.active {
+            let (map, cell) = s.world.respawn(session.state.respawn);
+            let home = map == "home";
+            s.place(&map, cell, (!home).then_some(Cell(0, -1)));
+            s.game.dialogue = None;
+            p.menu = false;
         }
         return;
     }

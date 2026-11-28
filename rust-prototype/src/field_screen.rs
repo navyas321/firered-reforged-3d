@@ -10,20 +10,30 @@ use firered_native_prototype::{
 /// heal_location.c:sWhiteoutRespawnHealCenterMapIdxs and
 /// SetWhiteoutRespawnWarpAndHealerNpc. Unsupported locations stay explicit until
 /// their source maps are imported.
-fn whiteout_respawn(id: u16) -> Result<(&'static str, firered_native_prototype::Cell), String> {
-    use firered_native_prototype::Cell;
-    match id {
-        1 => Ok(("home", Cell(8, 5))),
-        2 => Ok(("viridian_center", Cell(7, 4))),
-        3 => Ok(("pewter_center", Cell(7, 4))),
-        4 => Ok(("cerulean_center", Cell(7, 4))),
-        5 => Ok(("lavender_center", Cell(7, 4))),
-        6 => Ok(("vermilion_center", Cell(7, 4))),
-        7 => Ok(("celadon_center", Cell(7, 4))),
-        12 => Ok(("route4_center", Cell(7, 4))),
-        13 => Ok(("route10_center", Cell(7, 4))),
-        _ => Err(format!("Whiteout heal location {id} is not imported")),
-    }
+/// The one whiteout (BL-2926), for a lost wild battle, a lost trainer battle and poison alike:
+/// money by FireRed's rule, the team healed, the player moved to the last place they healed (or
+/// home, if that place is not in the game yet) through Simulation::place, and FireRed's two lines.
+/// It never fails: a healing problem is returned for the text box, and the player is still moved.
+fn white_out(
+    simulation: &mut Simulation,
+    state: &mut firered_native_prototype::core::State,
+    data: &firered_native_prototype::core::Data,
+    field: &mut Field,
+) -> (Vec<String>, Option<String>) {
+    let (loss, problem) = match state.whiteout(data) {
+        Ok(loss) => (loss, None),
+        Err(e) => (0, Some(format!("Healing after the whiteout failed: {e}"))),
+    };
+    let (map, cell) = simulation.world.respawn(state.respawn);
+    let home = map == "home";
+    // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
+    simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
+    field.last_step_cell = Some((map, cell));
+    let pages = vec![
+        format!("RED paid ¥{loss} as prize money… RED whited out!"),
+        if home { "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…" } else { "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…" }.into(),
+    ];
+    (pages, problem)
 }
 
 #[derive(Clone, Copy)]
@@ -595,29 +605,10 @@ pub(super) fn update(
                     }
                 }
             } else if winner == 1 {
-                match whiteout_respawn(state.respawn) {
-                    Ok((map, cell)) => match state.whiteout(core_data) {
-                        Ok(loss) => {
-                            simulation.game.map = map.into();
-                            simulation.game.position = cell;
-                            simulation.game.elevation = simulation.world.map(map).elevation(cell);
-                            let recovery = if state.respawn == 1 {
-                                "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…"
-                            } else {
-                                "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…"
-                            };
-                            simulation.game.dialogue = Some((
-                                "Whiteout".into(),
-                                vec![
-                                    format!("RED paid ¥{loss} as prize money… RED whited out!"),
-                                    recovery.into(),
-                                ],
-                                0,
-                            ));
-                        }
-                        Err(e) => session.error = format!("Whiteout unavailable: {e}"),
-                    },
-                    Err(e) => session.error = format!("Whiteout unavailable: {e}"),
+                let (pages, problem) = white_out(&mut simulation, state, core_data, &mut field);
+                simulation.game.dialogue = Some(("Whiteout".into(), pages, 0));
+                if let Some(e) = problem {
+                    session.error = e;
                 }
             } else if winner == 2 {
                 if let Some(pmon) = state.party.get_mut(field.wild_party_slot) {
@@ -669,33 +660,14 @@ pub(super) fn update(
                         poison.fainted.len()
                     ];
                     if session.state.party.iter().all(|mon| mon.hp == 0) {
-                        let respawn = session.state.respawn;
-                        let (map, cell) = match whiteout_respawn(respawn) {
-                            Ok(value) => value,
-                            Err(e) => {
-                                session.error = format!("Poison whiteout unavailable: {e}");
-                                return;
-                            }
-                        };
-                        let loss = {
+                        let (more, problem) = {
                             let Session { data, state, .. } = &mut *session;
-                            match state.whiteout(data) {
-                                Ok(loss) => loss,
-                                Err(e) => {
-                                    session.error = format!("Poison whiteout unavailable: {e}");
-                                    return;
-                                }
-                            }
+                            white_out(&mut simulation, state, data, &mut field)
                         };
-                        simulation.game.map = map.into();
-                        simulation.game.position = cell;
-                        simulation.game.elevation = simulation.world.map(map).elevation(cell);
-                        pages.push(format!("RED paid ¥{loss} as prize money… RED whited out!"));
-                        pages.push(if respawn == 1 {
-                            "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…".into()
-                        } else {
-                            "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…".into()
-                        });
+                        pages.extend(more);
+                        if let Some(e) = problem {
+                            session.error = e;
+                        }
                     }
                     simulation.game.dialogue = Some(("Poison".into(), pages, 0));
                     // EventScript_FieldPoison preempts Repel and encounter checks.
@@ -901,29 +873,14 @@ pub(super) fn update(
                                 sess.state.heal_party(&sess.data)?;
                                 sess.state.events.flag_set(0x500 + trainer);
                             } else {
-                                let respawn = session.state.respawn;
-                                let (map, cell) = whiteout_respawn(respawn)?;
-                                let loss = {
+                                let (pages, problem) = {
                                     let Session { data, state, .. } = &mut *session;
-                                    state.whiteout(data)?
+                                    white_out(&mut simulation, state, data, &mut field)
                                 };
-                                simulation.game.map = map.into();
-                                simulation.game.position = cell;
-                                simulation.game.elevation =
-                                    simulation.world.map(map).elevation(cell);
-                                let recovery = if respawn == 1 {
-                                    "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…"
-                                } else {
-                                    "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…"
-                                };
-                                simulation.game.dialogue = Some((
-                                    "Whiteout".into(),
-                                    vec![
-                                        format!("RED paid ¥{loss} as prize money… RED whited out!"),
-                                        recovery.into(),
-                                    ],
-                                    0,
-                                ));
+                                if let Some(e) = problem {
+                                    session.error = e;
+                                }
+                                simulation.game.dialogue = Some(("Whiteout".into(), pages, 0));
                                 field.stop();
                                 simulation.game.script_locked = false;
                                 mirror(&session, &mut simulation.game);
@@ -1328,6 +1285,72 @@ pub(super) fn update(
             simulation.free = firered_native_prototype::free::Controller::new(&simulation.game);
         }
     }
+}
+
+/// BL-2926, packaged --check: white out on Route 1 in free movement (the default), then the
+/// player must be able to walk. Before the fix the whiteout set the tile but left free movement on
+/// Route 1's coordinates, which inside the small Pokemon Center are wall: every step was blocked.
+pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<(), String> {
+    use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+    // Free movement (the default) and grid movement, each for a Pokemon Center, home, a place this
+    // game does not have yet (Cinnabar) and an unknown index.
+    for (respawn, free_active) in [2u16, 1, 9, 99].into_iter().flat_map(|r| [(r, true), (r, false)]) {
+        let mut game = Game::new(world, "route1");
+        game.map = "route1".into();
+        game.position = Cell(12, 30);
+        let mut session = Session::open(Default::default(), false, &mut game, world);
+        let mut mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id)?;
+        mon.hp = 0;
+        session.state.party.push(mon);
+        session.state.respawn = respawn;
+        let mut simulation = Simulation {
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0);
+        let (pages, problem) = {
+            let Session { data, state, .. } = &mut session;
+            white_out(&mut simulation, state, data, &mut field)
+        };
+        let (map, cell) = world.respawn(respawn);
+        let g = &simulation.game;
+        if g.map != map || g.position != cell || pages.len() != 2 || problem.is_some() {
+            return Err(format!("whiteout {respawn}: at {} {:?}, {} lines, {problem:?}", g.map, g.position, pages.len()));
+        }
+        if session.state.party.iter().any(|m| m.hp == 0) {
+            return Err(format!("whiteout {respawn}: the team was not healed"));
+        }
+        let p = simulation.free.position;
+        if (p[0] - cell.0 as f32).abs() > 0.5 || (p[1] - cell.1 as f32).abs() > 0.5 {
+            return Err(format!("whiteout {respawn}: free movement at {p:?}, tile {cell:?}"));
+        }
+        if !free_active {
+            continue; // grid movement steps from game.position, checked above
+        }
+        // Walk: at least one direction must move the player (the counter blocks the nurse's side).
+        let moved = [[0., 1.], [1., 0.], [-1., 0.], [0., -1.]].into_iter().any(|v| {
+            let (mut free, mut game) = (simulation.free.clone(), simulation.game.clone());
+            for _ in 0..30 {
+                free.tick(&mut game, world, v, false, false);
+            }
+            (free.position[0] - p[0]).hypot(free.position[1] - p[1]) > 0.5
+        });
+        if !moved {
+            return Err(format!("whiteout {respawn}: the player cannot take a step at {map} {cell:?}"));
+        }
+    }
+    Ok(())
 }
 
 /// Headless host integration exercised by packaged --check; never opens user saves.
