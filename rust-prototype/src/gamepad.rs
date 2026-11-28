@@ -11,7 +11,9 @@
 //! screen: holding Y while a battle opens does not pick move 4.
 //!
 //! Prompts: while a controller is the last input used, every on-screen prompt that names a
-//! keyboard key names the matching controller button instead (Xbox or PlayStation names).
+//! keyboard key names the matching controller button instead (Xbox or PlayStation names). Which device
+//! is in use, and what happens to keyboard and mouse input that arrives while the controller is in use
+//! (software that mirrors a controller as keyboard and mouse), is decided in input_gate (BL-2952, D-47).
 use bevy::input::ButtonState;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
@@ -20,6 +22,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use std::collections::{HashMap, HashSet};
 
+use super::input_gate::{self, Act, Event, Gate, PadReading};
 use super::{Preferences, Simulation, battle_screen, field_screen, persistence, slice_start};
 
 /// Stick deflection that counts as a direction press, and the lower level that releases it.
@@ -27,38 +30,6 @@ const PRESS: f32 = 0.5;
 const RELEASE: f32 = 0.35;
 /// Right-stick deadzone for camera look.
 const LOOK_DEADZONE: f32 = 0.18;
-/// Mouse movement (pixels per frame, focused window only) that switches prompts back to keyboard.
-const MOUSE_SWITCH: f32 = 4.0;
-/// Keys Steam Input's default desktop layout sends for a controller in a game outside Steam:
-/// A Enter, B Space, X/Y Page Up/Down, View Escape, Menu Tab, D-pad and stick arrows, LB Ctrl, RB Alt.
-/// Copies seen before the game says, once, that Steam is doubling the controller (D-29).
-const STEAM_NOTICE_AFTER: u32 = 3;
-/// The one-time notice (D-29).
-pub(super) const STEAM_NOTICE: &str = "Steam is also sending your controller as a keyboard. If buttons act twice, turn off Steam's desktop controller layout (Steam > Settings > Controller).";
-/// Frames after its controller input was last down that a key still counts as Steam's copy of it: Steam
-/// sends the copy as the button goes down, and it can arrive a frame or two late, after a quick tap.
-/// A key pressed later than that is the keyboard's own.
-const STEAM_COPY_FRAMES: u64 = 2;
-
-/// The keys Steam's desktop layout sends for one controller input (none for the others).
-fn steam_copy_of(source: Source) -> &'static [KeyCode] {
-    match source {
-        Source::Button(GamepadButton::South) => &[KeyCode::Enter],
-        Source::Button(GamepadButton::East) => &[KeyCode::Space],
-        Source::Button(GamepadButton::West) => &[KeyCode::PageUp],
-        Source::Button(GamepadButton::North) => &[KeyCode::PageDown],
-        Source::Button(GamepadButton::Select) => &[KeyCode::Escape],
-        Source::Button(GamepadButton::Start) => &[KeyCode::Tab],
-        Source::Button(GamepadButton::LeftTrigger) => &[KeyCode::ControlLeft],
-        Source::Button(GamepadButton::RightTrigger) => &[KeyCode::AltLeft, KeyCode::AltRight],
-        Source::Button(GamepadButton::DPadUp) | Source::Stick(Dir::Up) => &[KeyCode::ArrowUp],
-        Source::Button(GamepadButton::DPadDown) | Source::Stick(Dir::Down) => &[KeyCode::ArrowDown],
-        Source::Button(GamepadButton::DPadLeft) | Source::Stick(Dir::Left) => &[KeyCode::ArrowLeft],
-        Source::Button(GamepadButton::DPadRight) | Source::Stick(Dir::Right) => &[KeyCode::ArrowRight],
-        _ => &[],
-    }
-}
-
 /// Settings rows reachable with the D-pad: the key the settings menu already reads, and its label.
 /// The two-press save reset (R) is left keyboard-only on purpose.
 pub(super) const MENU_ROWS: [(KeyCode, &str); 24] = [
@@ -171,14 +142,14 @@ pub(super) struct Pad {
     /// L3 held for game speed (D-24): when the hold started, and whether it already fired.
     speed_since: Option<f32>,
     speed_fired: bool,
-    /// Steam keyboard copies of controller input seen this session (D-29), and the one-time notice:
-    /// whether it was shown, and the seconds it still shows.
-    steam_copies: u32,
-    steam_notice_given: bool,
-    /// The frame each copy key's own controller input was last down (BL-2933), and this frame.
-    copy_source_seen: HashMap<KeyCode, u64>,
-    frame: u64,
-    pub steam_notice_left: f32,
+    /// Which device is in use, and keyboard and mouse input held back or dropped (BL-2952, D-47).
+    gate: Gate,
+    /// The input trail file (D-47 rule 5), opened on the first line to write, and lines written to it
+    /// this session.
+    trail: Option<std::fs::File>,
+    trail_lines: usize,
+    /// One-frame mouse presses (a held-back click released before it acted), released next frame.
+    mouse_pulse: Vec<MouseButton>,
     /// One-frame key presses (the View gesture) released on the next frame.
     pulse: Vec<KeyCode>,
 }
@@ -448,7 +419,7 @@ pub(super) fn translate(
     state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>),
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
-    mouse: (Res<ButtonInput<MouseButton>>, Res<AccumulatedMouseMotion>),
+    mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
     (window, time): (Query<&Window, With<PrimaryWindow>>, Res<Time>),
 ) {
     let (p, s, battle, field, session) = state;
@@ -461,33 +432,47 @@ pub(super) fn translate(
             keys.release(key);
         }
     }
+    for button in std::mem::take(&mut pad.mouse_pulse) {
+        mouse.0.release(button);
+    }
 
     // Physical keyboard state, from real key events only (synthetic presses never create them).
-    let mut keyboard_used = false;
-    let mut typed = Vec::new();
+    let mut events: Vec<Event> = Vec::new();
     for ev in keyboard.read() {
         match ev.state {
             ButtonState::Pressed => {
                 pad.physical.insert(ev.key_code);
-                keyboard_used = true;
-                typed.push(ev.key_code);
+                events.push(Event::KeyDown { key: ev.key_code, repeat: ev.repeat });
             }
             ButtonState::Released => {
                 pad.physical.remove(&ev.key_code);
+                events.push(Event::KeyUp(ev.key_code));
             }
         }
     }
     if focus_lost.read().count() > 0 {
         pad.physical.clear();
+        pad.gate.focus_lost();
     }
     let focused = window.iter().next().is_some_and(|w| w.focused);
-    let mouse_used = mouse.0.get_just_pressed().next().is_some()
-        || (focused && mouse.1.delta.length() > MOUSE_SWITCH);
+    events.extend(mouse.0.get_just_pressed().map(|b| Event::ButtonDown(*b)));
+    events.extend(mouse.0.get_just_released().map(|b| Event::ButtonUp(*b)));
+    if focused && mouse.1.delta != Vec2::ZERO {
+        events.push(Event::Motion(mouse.1.delta.length()));
+    }
 
     let mut down: HashSet<(Entity, Source)> = HashSet::new();
     let mut look = Vec2::ZERO;
     let mut look_style = None;
+    let mut reading = PadReading::default();
     for (entity, gamepad) in &pads {
+        // The raw controller for input_gate: buttons, analog triggers and both sticks.
+        reading.buttons |= BUTTONS.iter().any(|b| !matches!(b, GamepadButton::LeftTrigger2 | GamepadButton::RightTrigger2) && gamepad.pressed(*b));
+        for t in [GamepadButton::LeftTrigger2, GamepadButton::RightTrigger2] {
+            reading.trigger = reading.trigger.max(gamepad.get(t).unwrap_or(0.));
+        }
+        // Each stick with the deflection the game acts on it from: walking, and turning the camera.
+        reading.sticks.extend([(gamepad.left_stick(), RELEASE), (gamepad.right_stick(), LOOK_DEADZONE)]);
         for button in BUTTONS {
             if gamepad.pressed(button) {
                 down.insert((entity, Source::Button(button)));
@@ -515,44 +500,43 @@ pub(super) fn translate(
     }
     pad.sticks.retain(|e, _| pads.contains(*e));
     pad.look = if matches!(ctx, Ctx::Field | Ctx::Starter) { look.clamp_length_max(1.0) } else { Vec2::ZERO };
-    if pad.steam_notice_left > 0. {
-        pad.steam_notice_left -= time.delta_secs();
+    // Keyboard and mouse input against the controller (BL-2952, D-47): dropped while the controller is in
+    // use, held back for a moment while it rests on controller prompts, acting at once on keyboard prompts.
+    let out = pad.gate.step(time.elapsed_secs(), pad.connected, &reading, &events);
+    for key in &out.drop_keys {
+        if !pad.held.values().any(|v| v.contains(key)) {
+            keys.reset(*key);
+        }
+        pad.physical.remove(key);
     }
-
-    // Steam's desktop layout copies each controller input as a key press, so the game got both.
-    // Taken as keyboard use, the copies flipped the prompts on every step, and View's Escape could
-    // close the game (BL-2921, BL-2923, BL-2924). A key is a copy only when its own controller input
-    // (A Enter, B Space, X Page Up, Y Page Down, View Escape, Menu Tab, LB Ctrl, RB Alt, D-pad and
-    // stick arrows) is down or was a moment ago: copies neither count as keyboard use nor act (the
-    // controller's own mapping does). Any other key acts, even while the stick is held (BL-2933: Space
-    // on the keyboard used to be lost while walking with the stick).
-    pad.frame += 1;
-    let frame = pad.frame;
-    for (_, source) in &down {
-        for key in steam_copy_of(*source) {
-            pad.copy_source_seen.insert(*key, frame);
+    for button in &out.drop_buttons {
+        mouse.0.reset(*button);
+    }
+    if out.hold_motion {
+        mouse.1.delta = Vec2::ZERO;
+    }
+    let mut typed = out.passed.clone();
+    for act in &out.act {
+        match *act {
+            Act::Key { key, still_down } => {
+                keys.press(key);
+                typed.push(key);
+                if still_down {
+                    pad.physical.insert(key);
+                } else {
+                    pad.pulse.push(key);
+                }
+            }
+            Act::Button { button, still_down } => {
+                mouse.0.press(button);
+                if !still_down {
+                    pad.mouse_pulse.push(button);
+                }
+            }
         }
     }
-    {
-        let seen = &pad.copy_source_seen;
-        let copies: Vec<KeyCode> = typed.iter().copied().filter(|k| seen.get(k).is_some_and(|f| frame - f <= STEAM_COPY_FRAMES)).collect();
-        for k in &copies {
-            if !pad.held.values().any(|v| v.contains(k)) {
-                keys.reset(*k);
-            }
-            pad.physical.remove(k);
-        }
-        typed.retain(|k| !copies.contains(k));
-        if !copies.is_empty() {
-            pad.steam_copies += 1;
-            if pad.steam_copies >= STEAM_NOTICE_AFTER && !pad.steam_notice_given {
-                pad.steam_notice_given = true;
-                pad.steam_notice_left = 12.;
-            }
-        }
-        if typed.is_empty() {
-            keyboard_used = false;
-        }
+    if !out.trail.is_empty() {
+        write_trail(&mut pad.trail, &mut pad.trail_lines, &p.path, &out.trail);
     }
 
     // Release inputs that are no longer down (or whose controller disconnected). A key stays down
@@ -625,16 +609,81 @@ pub(super) fn translate(
         pad.held.insert(k, mapped);
     }
 
-    // Prompt mode follows whichever input was used last.
+    // Prompt mode follows the device in use (input_gate); button names follow the controller last used.
     if let Some(style) = pad_style.or(look_style) {
-        pad.active = true;
         pad.style = style;
-    } else if ((keyboard_used || mouse_used) && pad.held.is_empty() && pad.look == Vec2::ZERO) || !pad.connected {
-        // While a controller input is held, keyboard and mouse events do not switch the prompts:
-        // Steam Input's desktop layout turns stick and D-pad movement into key and mouse events,
-        // which flipped the prompts to the keyboard and back on every step (BL-2921).
-        pad.active = false;
     }
+    pad.active = pad.gate.pad_prompts;
+}
+
+/// The input trail file next to the config file: `config.ini` -> `input-trail.txt` (a test run's
+/// `pad-smoke-config.ini` -> `pad-smoke-input-trail.txt`).
+pub(super) fn trail_path(config: &std::path::Path) -> std::path::PathBuf {
+    let name = config.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    config.with_file_name(if name.ends_with("config.ini") { name.replace("config.ini", "input-trail.txt") } else { "input-trail.txt".into() })
+}
+
+/// The trail is capped: past this size it is moved to `<name>.old` (replacing the older one) at the
+/// start of a session, and a session writes at most TRAIL_SESSION_LINES lines (one long session with a
+/// mirror would otherwise grow it without limit).
+const TRAIL_CAP: u64 = 256 * 1024;
+const TRAIL_SESSION_LINES: usize = 2000;
+
+/// How many of `new` lines a session that already wrote `written` may still write, and whether the
+/// closing "stopped" line is due now.
+fn trail_budget(written: usize, new: usize) -> (usize, bool) {
+    let left = TRAIL_SESSION_LINES.saturating_sub(written);
+    (new.min(left), written < TRAIL_SESSION_LINES && new >= left)
+}
+
+/// Appends input_gate's lines (D-47 rule 5) with the time of day (UTC). Opens the file on the first
+/// line of a session, with a header line. Failing to write never affects the game.
+fn write_trail(file: &mut Option<std::fs::File>, written: &mut usize, config: &std::path::Path, lines: &[String]) {
+    let (take, stop) = trail_budget(*written, lines.len());
+    if take == 0 && !stop {
+        return;
+    }
+    use std::io::Write;
+    if file.is_none() {
+        let path = trail_path(config);
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > TRAIL_CAP) {
+            let _ = std::fs::rename(&path, path.with_extension("txt.old"));
+        }
+        *file = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok();
+        if let Some(f) = file.as_mut() {
+            let _ = writeln!(f, "-- session {} UTC (times are seconds since the game started)", utc_now());
+        }
+    }
+    if let Some(f) = file.as_mut() {
+        let clock = utc_now();
+        let clock = clock.split(' ').nth(1).unwrap_or("");
+        for line in &lines[..take] {
+            let _ = writeln!(f, "{clock} {line}");
+        }
+        if stop {
+            let _ = writeln!(f, "{clock} trail stopped: {TRAIL_SESSION_LINES} lines this session, the rest of the session is not written");
+        }
+    }
+    *written += take;
+}
+
+/// "YYYY-MM-DD HH:MM:SS.mmm" in UTC, from the system clock.
+fn utc_now() -> String {
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let (secs, millis) = (d.as_secs(), d.subsec_millis());
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.{millis:03}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
 fn style_of(gamepad: &Gamepad) -> Style {
@@ -743,7 +792,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 37;
+const EXPECTED_CHECKS: usize = 40;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -756,12 +805,18 @@ pub(super) struct PadSmoke {
     mark: String,
     mark_f: f32,
     mark_n: usize,
+    /// The walk with copied arrows (D-47): direction changes so far, frames showing keyboard prompts,
+    /// the first such frame's text, and a copy waiting to be sent after its stick change.
+    walk: usize,
+    bad: usize,
+    first_bad: String,
+    late_copy: Option<(KeyCode, f32)>,
     checks: Vec<serde_json::Value>,
 }
 
 impl PadSmoke {
     pub fn new(enabled: bool, report: std::path::PathBuf) -> Self {
-        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, mark: String::new(), mark_f: 0., mark_n: 0, checks: vec![] }
+        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, mark: String::new(), mark_f: 0., mark_n: 0, walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![] }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         eprintln!("[pad-smoke] {} {name}: {detail}", if ok { "PASS" } else { "FAIL" });
@@ -778,6 +833,11 @@ fn key_event(key: KeyCode, pressed: bool) -> KeyboardInput {
         repeat: false,
         window: Entity::PLACEHOLDER,
     }
+}
+
+/// A held key's repeat (the operating system resends it while it stays down).
+fn key_repeat(key: KeyCode) -> KeyboardInput {
+    KeyboardInput { repeat: true, ..key_event(key, true) }
 }
 
 type Writers<'w> = (
@@ -838,6 +898,10 @@ pub(super) fn pad_smoke(
     let step = t.step;
     t.step += 1;
     match step {
+        0 if time.elapsed_secs() < input_gate::LAUNCH_SECS + 0.5 => {
+            // Connect after the launch window: a pad connected at launch starts on controller prompts.
+            t.step = step;
+        }
         0 => {
             let e = commands.spawn_empty().id();
             t.pad = Some(e);
@@ -882,13 +946,12 @@ pub(super) fn pad_smoke(
         }
         6 => {
             t.check("keyboard key-up does not drop a pad-held key", keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
-            // A keyboard key the controller is not pressing still acts while the D-pad is held
-            // (BL-2933): only a key matching a held or just-pressed controller input is Steam's copy.
+            // While the controller is in use, a key does nothing (D-47 rule 2; mixing both devices at
+            // the same moment is given up, since a real key cannot be told from a copied one).
             let page_up = keys.pressed(KeyCode::PageUp);
-            t.check("a keyboard key the controller is not pressing still acts", page_up, format!("PageUp pressed = {page_up}"));
+            t.check("a key pressed while the controller is in use does nothing", !page_up, format!("PageUp pressed = {page_up}"));
             kb.push(key_event(KeyCode::PageUp, false));
-            // A key arriving while the controller holds a direction is Steam Input's desktop layout
-            // copying the controller (BL-2921): the prompts stay on the controller.
+            // Nor does it switch the prompts (D-47).
             t.check("a key the controller is also pressing keeps controller prompts", pad.active && hud.contains("A: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
             lose_focus = true;
             t.wait = 3;
@@ -896,13 +959,24 @@ pub(super) fn pad_smoke(
         7 => {
             t.check("focus loss does not drop a pad-held key", keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
             out.push(b(B::DPadUp, 0.0));
+            t.mark_f = time.elapsed_secs();
             t.wait = 5;
         }
         8 => {
-            t.check("pad release frees its key", !keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
-            // Reverse overlap: physical Up held while the pad presses and releases Up.
-            kb.push(key_event(up, true));
-            t.wait = 3;
+            // The keyboard takes over once the controller has rested (D-47): wait for that.
+            if time.elapsed_secs() - t.mark_f < 0.4 {
+                t.step = step;
+                t.wait = 2;
+            } else {
+                t.check("pad release frees its key", !keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
+                // Reverse overlap: physical Up held while the pad presses and releases Up. On controller
+                // prompts it is held back for a moment first.
+                kb.push(key_event(up, true));
+                t.mark_f = time.elapsed_secs();
+            }
+        }
+        9 if time.elapsed_secs() - t.mark_f < 0.15 => {
+            t.step = step;
         }
         9 => {
             t.check("keyboard use switches prompts back to keys", !pad.active && hud.contains("Space: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
@@ -996,6 +1070,17 @@ pub(super) fn pad_smoke(
             // Keep Y held across the screen change: it must stay the battle key, not become move 4.
             t.wait = 20;
         }
+        26 if t.mark == "26: resting" => {
+            // A keyboard key the battle ignores, once the controller has rested (D-47): prompts must
+            // switch back to keys mid-battle.
+            if time.elapsed_secs() - t.mark_f < 0.4 {
+                t.step = step;
+            } else {
+                kb.push(key_event(KeyCode::ShiftLeft, true));
+                t.mark.clear();
+                t.wait = 5;
+            }
+        }
         26 => {
             let turn = battle.battle.turn as usize;
             t.check("Y opens the rival battle", battle.active, format!("battle.active = {}", battle.active));
@@ -1004,13 +1089,14 @@ pub(super) fn pad_smoke(
             t.check("battle buttons name controller buttons", ok, format!("labels: {labels:?}"));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-battle.png")));
             out.push(b(B::North, 0.0));
-            // A keyboard key the battle ignores: prompts must switch back to keys mid-battle.
-            kb.push(key_event(KeyCode::ShiftLeft, true));
-            t.wait = 5;
+            t.mark = "26: resting".into();
+            t.mark_f = time.elapsed_secs();
+            t.step = step;
         }
         27 => {
             kb.push(key_event(KeyCode::ShiftLeft, false));
-            t.wait = 5;
+            // The first key after controller use acts after a short hold-back (D-47).
+            t.wait = 30;
         }
         28 => {
             let ok = labels.iter().any(|l| l == "Esc Return") && labels.iter().any(|l| l.starts_with("1  ")) && !labels.iter().any(|l| l == "View  Return");
@@ -1110,6 +1196,103 @@ pub(super) fn pad_smoke(
             t.wait = 5;
         }
         45 => {
+            // A copy before the controller reading (D-47): the controller rests, an Up key arrives, and
+            // 20 ms later the stick goes up. Then a walk with direction changes, copied arrows arriving
+            // just before or after each change and repeating: the prompts must stay on the controller on
+            // every frame.
+            t.mark_f = time.elapsed_secs();
+            t.walk = 0;
+            t.bad = 0;
+            t.first_bad.clear();
+            t.late_copy = None;
+        }
+        46 if time.elapsed_secs() - t.mark_f < 0.4 => {
+            t.step = step;
+        }
+        46 => {
+            kb.push(key_event(up, true));
+            t.mark_f = time.elapsed_secs();
+        }
+        47 if time.elapsed_secs() - t.mark_f < 0.02 => {
+            t.step = step;
+        }
+        47 => {
+            out.push(a(GamepadAxis::LeftStickY, 1.0));
+            t.mark_f = time.elapsed_secs();
+        }
+        48 => {
+            if !(pad.shows_pad() && hud.contains("A: Interact")) {
+                t.bad += 1;
+                if t.first_bad.is_empty() {
+                    t.first_bad = hud.lines().nth(1).unwrap_or("").to_string();
+                }
+            }
+            let now = time.elapsed_secs();
+            // (stick x, stick y, the arrow a copier sends for it): up, a light up-right (0.2, under our
+            // walking threshold), right, down, left.
+            const DIRS: [(f32, f32, KeyCode); 5] = [
+                (0., 1., KeyCode::ArrowUp),
+                (0.15, 0.15, KeyCode::ArrowRight),
+                (1., 0., KeyCode::ArrowRight),
+                (0., -1., KeyCode::ArrowDown),
+                (-1., 0., KeyCode::ArrowLeft),
+            ];
+            if let Some((key, when)) = t.late_copy {
+                if now >= when {
+                    kb.push(key_event(key, true));
+                    t.late_copy = None;
+                }
+            }
+            let next = 1 + t.walk;
+            if now - t.mark_f >= 0.25 * next as f32 && next < DIRS.len() {
+                let (x, y, key) = DIRS[next];
+                let old = DIRS[t.walk].2;
+                kb.push(key_event(old, false));
+                if next % 2 == 0 {
+                    // The copy first, the stick a frame later.
+                    kb.push(key_event(key, true));
+                } else {
+                    // The stick first, the copy 30 ms later.
+                    t.late_copy = Some((key, now + 0.03));
+                }
+                out.push(a(GamepadAxis::LeftStickX, x));
+                out.push(a(GamepadAxis::LeftStickY, y));
+                t.walk = next;
+            } else if t.frame % 8 == 0 {
+                kb.push(key_repeat(DIRS[t.walk].2));
+            }
+            if now - t.mark_f < 0.25 * DIRS.len() as f32 {
+                t.step = step;
+            } else {
+                t.check("prompts stay on the controller on every frame of a walk with copied arrows (D-47)", t.bad == 0, format!("{} frames showed keyboard prompts; first: {}", t.bad, t.first_bad));
+                out.push(a(GamepadAxis::LeftStickX, 0.0));
+                out.push(a(GamepadAxis::LeftStickY, 0.0));
+                kb.push(key_event(DIRS[t.walk].2, false));
+                kb.push(key_event(up, false));
+                t.wait = 5;
+            }
+        }
+        49 => {
+            // A key arriving as a button goes down is dropped: it does not act.
+            out.push(b(B::South, 1.0));
+            kb.push(key_event(KeyCode::Enter, true));
+            t.wait = 2;
+        }
+        50 => {
+            let enter = keys.pressed(KeyCode::Enter);
+            t.check("a key arriving with a controller press does not act (D-47)", !enter && pad.shows_pad(), format!("Enter pressed = {enter}, shows_pad = {}", pad.shows_pad()));
+            out.push(b(B::South, 0.0));
+            kb.push(key_event(KeyCode::Enter, false));
+            t.wait = 10;
+        }
+        51 => {
+            // D-47 rule 5: the trail has a line for the copies dropped above.
+            let trail = std::fs::read_to_string(trail_path(&p.path)).unwrap_or_default();
+            let dropped = trail.lines().filter(|l| l.contains("dropped")).count();
+            let enter = trail.lines().any(|l| l.contains("dropped key Enter"));
+            t.check("the input trail records the dropped copies (D-47)", dropped >= 3 && enter, format!("{dropped} dropped lines, Enter among them: {enter}"));
+        }
+        52 => {
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;
         }
@@ -1160,6 +1343,14 @@ mod tests {
 
     fn map(ctx: Ctx, b: GamepadButton) -> Vec<KeyCode> {
         keys_for(ctx, Source::Button(b), true, &mut 0)
+    }
+
+    #[test]
+    fn a_session_writes_a_bounded_trail() {
+        assert_eq!(trail_budget(0, 3), (3, false));
+        assert_eq!(trail_budget(TRAIL_SESSION_LINES - 2, 5), (2, true));
+        assert_eq!(trail_budget(TRAIL_SESSION_LINES - 2, 2), (2, true));
+        assert_eq!(trail_budget(TRAIL_SESSION_LINES, 4), (0, false));
     }
 
     #[test]

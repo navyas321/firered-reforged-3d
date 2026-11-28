@@ -101,9 +101,6 @@ Your Let's Go files were added by an older version. Open **FireRed Reforged 3D S
 **How do I go fullscreen?**
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
 
-**My controller's buttons act twice, or the game leaves fullscreen when I press Menu.**
-Steam is also sending your controller to the game as a keyboard (its desktop layout, used for programs that aren't Steam games), so each button arrives twice, and Menu with RB held becomes Alt+Tab. Turn off Steam's desktop controller layout (Steam > Settings > Controller), or start the game from Steam with Steam Input turned off for it.
-
 **I'm stuck and can't move.**
 Open Settings and choose **I'm stuck** (U): you go back to the last Pokémon Center you used, or home, at no cost.
 

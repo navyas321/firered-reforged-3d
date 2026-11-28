@@ -7,6 +7,7 @@ mod display;
 mod letsgo_material;
 mod field_screen;
 mod gamepad;
+mod input_gate;
 mod music;
 mod models;
 mod persistence;
@@ -1229,7 +1230,7 @@ fn hud(
     (field, mut shown, team): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
 ) {
-    let show = !p.hud_hidden || text_box_needed(&p, &s, &session, &field) || pad.steam_notice_left > 0. || team.open;
+    let show = !p.hud_hidden || text_box_needed(&p, &s, &session, &field) || team.open;
     if shown.0 != show {
         shown.0 = show;
     }
@@ -1275,9 +1276,6 @@ fn hud(
             }
         )
     };
-    if pad.steam_notice_left > 0. && !p.menu {
-        body.push_str(&format!("\n{}", gamepad::STEAM_NOTICE));
-    }
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
         body.push_str(&format!("\nGame speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
