@@ -427,14 +427,29 @@ fn main() {
         prefs.third_person = !args.iter().any(|a| a == "--bot-classic"); // same mouse camera as the real game
         prefs.menu = false;
     }
+    // --save-report <file> [--save-now] (the update test): load the save in the folder as the game does
+    // on start, write what it holds, optionally save it again in this version's format, and exit before
+    // any window opens.
+    let save_report = args.iter().position(|a| a == "--save-report").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Progress loads on start, always (T1); test runs never touch the player's save.
     let mut persistence = persistence::Session::open_with_seed(
         base.join("native-state.json"),
-        !qa,
+        !qa || save_report.is_some(),
         &mut game,
         &world,
         persistence::new_game_seed(&args),
     );
+    if let Some(out) = save_report {
+        let mut report = persistence.report(&game);
+        if args.iter().any(|a| a == "--save-now") {
+            report["saved"] = match persistence.save_now(&game) {
+                Ok(line) => serde_json::json!(line),
+                Err(e) => serde_json::json!(format!("failed: {e}")),
+            };
+        }
+        let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
+        return;
+    }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
     prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke;

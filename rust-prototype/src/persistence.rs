@@ -8,6 +8,9 @@
 //! - `save_format`: missing means 1 (v0.2.0); this version writes 2 (nicknames, saved_at). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
 //! - One bag: the Route 1 Potion of the scripts-off game goes straight into the real bag.
+//! - The first save over a file an older version wrote (format 1: v0.2.0, v0.3.0) first keeps a copy
+//!   of it as `native-state.format1.bak`, made once and never overwritten: an update must never cost a
+//!   player their save. Setup keeps it with the save (it is a `native-state*.bak` file).
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
@@ -16,6 +19,23 @@ use firered_native_prototype::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// The one-time copy of a save written by an older version, beside it (see the module notes).
+pub(super) const OLDER_SAVE_COPY: &str = "native-state.format1.bak";
+
+/// Before the first write over a save an older version made: keeps one copy of it, never replaced.
+/// Returns whether a copy was made now. A file that is not a save is left to the reader's report.
+pub(super) fn keep_older_save(path: &Path) -> Result<bool, String> {
+    let Ok(bytes) = std::fs::read(path) else { return Ok(false) };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Ok(false) };
+    let format = value.get("save_format").and_then(serde_json::Value::as_u64).unwrap_or(1);
+    let copy = path.with_file_name(OLDER_SAVE_COPY);
+    if format >= u64::from(SAVE_FORMAT) || copy.exists() {
+        return Ok(false);
+    }
+    std::fs::write(&copy, &bytes).map_err(|e| format!("could not keep a copy of the older save: {e}"))?;
+    Ok(true)
+}
 
 /// The save format this version writes.
 pub(super) const SAVE_FORMAT: u32 = 2;
@@ -320,10 +340,41 @@ impl Session {
         let pending = path.with_extension("pending");
         std::fs::write(&pending, bytes).map_err(|e| e.to_string())?;
         if path.exists() && path == self.path {
+            // Never write over an older version's save without its one-time copy.
+            keep_older_save(path)?;
             let _ = std::fs::copy(path, path.with_extension("bak"));
         }
         std::fs::rename(pending, path).map_err(|e| e.to_string())?;
         Ok(())
+    }
+    /// What the save holds, for the update test (`--save-report`): the team, the bag, money and place.
+    pub fn report(&self, game: &Game) -> serde_json::Value {
+        let party: Vec<serde_json::Value> = self
+            .state
+            .party
+            .iter()
+            .map(|m| {
+                serde_json::json!({
+                    "species": m.species, "level": m.level, "experience": m.experience,
+                    "hp": m.hp, "max_hp": m.stats[0], "nickname": m.nickname,
+                })
+            })
+            .collect();
+        let bag: Vec<serde_json::Value> = self
+            .state
+            .bag
+            .pockets
+            .iter()
+            .flatten()
+            .filter(|s| s.item != 0)
+            .map(|s| serde_json::json!([s.item, s.quantity]))
+            .collect();
+        let in_pc = self.state.storage.boxes.iter().flatten().filter(|s| s.is_some()).count();
+        serde_json::json!({
+            "party": party, "bag": bag, "money": self.state.money, "in_pc": in_pc,
+            "map": game.map, "position": [game.position.0, game.position.1],
+            "error": self.error, "asks_recovery": self.question.is_some(),
+        })
     }
     /// Save now (Settings or F5). Returns the line for the text box.
     pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
@@ -470,6 +521,39 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
         }
     }
     result
+}
+
+#[cfg(test)]
+mod older_save_tests {
+    /// Fable's release review: the first 0.4.0 save keeps a byte-identical copy of a format-1 save,
+    /// once; a later save never replaces it; a current save makes none.
+    #[test]
+    fn an_older_save_is_copied_once_before_it_is_rewritten() {
+        let dir = std::env::temp_dir().join(format!("fr3d-older-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let save = dir.join("native-state.json");
+        let copy = dir.join(super::OLDER_SAVE_COPY);
+        // Format 1 has no save_format field.
+        let old = br#"{"state":{"money":3000},"exploration_fixture":{}}"#;
+        std::fs::write(&save, old).unwrap();
+        assert!(super::keep_older_save(&save).unwrap());
+        assert_eq!(std::fs::read(&copy).unwrap(), old);
+        // Rewritten in format 2, saved again: the copy stays the original.
+        std::fs::write(&save, br#"{"save_format":2,"state":{"money":10}}"#).unwrap();
+        assert!(!super::keep_older_save(&save).unwrap());
+        std::fs::write(&save, br#"{"state":{"money":1}}"#).unwrap();
+        assert!(!super::keep_older_save(&save).unwrap());
+        assert_eq!(std::fs::read(&copy).unwrap(), old);
+        // A current save, or no save at all, makes no copy.
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::write(&save, br#"{"save_format":2}"#).unwrap();
+        assert!(!super::keep_older_save(&save).unwrap());
+        assert!(!copy.exists());
+        std::fs::remove_file(&save).unwrap();
+        assert!(!super::keep_older_save(&save).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
