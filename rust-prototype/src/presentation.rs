@@ -275,6 +275,32 @@ pub(super) fn setup(
             ..default()
         },
     ));
+    // Game speed above 1x: a small badge in the top-right corner (D-24).
+    c.spawn((
+        SpeedBadge,
+        GlobalZIndex(101),
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(14),
+            right: px(16),
+            padding: UiRect::axes(px(12), px(4)),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.12, 0.19, 0.23, 0.9)),
+        BorderRadius::all(px(6)),
+    ))
+    .with_children(|badge| {
+        badge.spawn((
+            SpeedBadgeText,
+            Text::new(""),
+            TextFont {
+                font_size: 24.,
+                ..default()
+            },
+            TextColor(Color::srgb_u8(255, 247, 215)),
+        ));
+    });
     c.spawn((
         GlobalZIndex(100),
         Node {

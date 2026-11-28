@@ -78,6 +78,22 @@ class GLB:
             self.j['textures'].append(dict(source=len(self.j['images']) - 1, sampler=0))
             self.img_index[path] = len(self.j['textures']) - 1
         return self.img_index[path]
+    def wrapped(self, texture, wrap):
+        """The texture index for `texture` sampled with Let's Go wrap modes (u, v): 0 repeat, 1 clamp,
+        2 mirror. Repeat on both axes is the default sampler, so the same index comes back."""
+        gl = {0: 10497, 1: 33071, 2: 33648}
+        u, v = (gl.get(w, 10497) for w in (wrap or (0, 0)))
+        if texture < 0 or (u, v) == (10497, 10497):
+            return texture
+        sampler = dict(wrapS=u, wrapT=v, magFilter=9729, minFilter=9987)
+        if sampler not in self.j['samplers']:
+            self.j['samplers'].append(sampler)
+        si = self.j['samplers'].index(sampler)
+        key = ('wrapped', texture, si)
+        if key not in self.img_index:
+            self.j['textures'].append(dict(source=self.j['textures'][texture]['source'], sampler=si))
+            self.img_index[key] = len(self.j['textures']) - 1
+        return self.img_index[key]
     def material(self, key, texpath, mask, double, color=None, extras=None, cutoff=0.5):
         if key not in self.mat_index:
             pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)

@@ -29,6 +29,17 @@ const RELEASE: f32 = 0.35;
 const LOOK_DEADZONE: f32 = 0.18;
 /// Mouse movement (pixels per frame, focused window only) that switches prompts back to keyboard.
 const MOUSE_SWITCH: f32 = 4.0;
+/// Keys Steam Input's default desktop layout sends for a controller in a game outside Steam:
+/// A Enter, B Space, X/Y Page Up/Down, View Escape, Menu Tab, D-pad and stick arrows, LB Ctrl, RB Alt.
+/// Copies seen before the game says, once, that Steam is doubling the controller (D-29).
+const STEAM_NOTICE_AFTER: u32 = 3;
+/// The one-time notice (D-29).
+pub(super) const STEAM_NOTICE: &str = "Steam is also sending your controller as a keyboard. If buttons act twice, turn off Steam's desktop controller layout (Steam > Settings > Controller).";
+const STEAM_DESKTOP_KEYS: [KeyCode; 13] = [
+    KeyCode::Enter, KeyCode::Space, KeyCode::PageUp, KeyCode::PageDown, KeyCode::Escape, KeyCode::Tab,
+    KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight,
+    KeyCode::ControlLeft, KeyCode::AltLeft, KeyCode::AltRight,
+];
 
 /// Settings rows reachable with the D-pad: the key the settings menu already reads, and its label.
 /// The two-press save reset (R) is left keyboard-only on purpose.
@@ -133,6 +144,14 @@ pub(super) struct Pad {
     /// When the current press started (seconds), and whether its hold already fired.
     view_since: Option<f32>,
     view_fired: bool,
+    /// L3 held for game speed (D-24): when the hold started, and whether it already fired.
+    speed_since: Option<f32>,
+    speed_fired: bool,
+    /// Steam keyboard copies of controller input seen this session (D-29), and the one-time notice:
+    /// whether it was shown, and the seconds it still shows.
+    steam_copies: u32,
+    steam_notice_given: bool,
+    pub steam_notice_left: f32,
     /// One-frame key presses (the View gesture) released on the next frame.
     pulse: Vec<KeyCode>,
 }
@@ -251,11 +270,30 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
             B::RightThumb => vec![KeyCode::KeyR],
-            B::LeftThumb => vec![KeyCode::KeyZ],
+            // L3 changes game speed only when held (hold gesture in translate(), D-24): pushing the
+            // stick in while walking clicks it.
             // View is the tap/hold gesture handled in translate(): nothing on press.
             _ => vec![],
         },
     }
+}
+
+/// How long L3 must be held to change the game speed (D-24); a click does nothing.
+pub(super) const SPEED_HOLD_SECS: f32 = 0.5;
+
+/// The L3 hold for game speed: true once per hold, when it has lasted SPEED_HOLD_SECS.
+fn speed_hold(since: &mut Option<f32>, fired: &mut bool, held: bool, now: f32) -> bool {
+    if !held {
+        *since = None;
+        *fired = false;
+        return false;
+    }
+    let t0 = *since.get_or_insert(now);
+    if !*fired && now - t0 >= SPEED_HOLD_SECS {
+        *fired = true;
+        return true;
+    }
+    false
 }
 
 /// How long View must be held (outside battle) to switch fullscreen instead of the text box.
@@ -436,6 +474,34 @@ pub(super) fn translate(
     }
     pad.sticks.retain(|e, _| pads.contains(*e));
     pad.look = if matches!(ctx, Ctx::Field | Ctx::Starter) { look.clamp_length_max(1.0) } else { Vec2::ZERO };
+    if pad.steam_notice_left > 0. {
+        pad.steam_notice_left -= time.delta_secs();
+    }
+
+    // Steam's desktop layout copies each controller input as a key press, so the game got both.
+    // Taken as keyboard use, the copies flipped the prompts on every step, and View's Escape could
+    // close the game (BL-2921, BL-2923, BL-2924). While any controller input is down, those keys
+    // are copies: they neither count as keyboard use nor act (the controller's own mapping does).
+    if !down.is_empty() {
+        let copies: Vec<KeyCode> = typed.iter().copied().filter(|k| STEAM_DESKTOP_KEYS.contains(k)).collect();
+        for k in &copies {
+            if !pad.held.values().any(|v| v.contains(k)) {
+                keys.reset(*k);
+            }
+            pad.physical.remove(k);
+        }
+        typed.retain(|k| !copies.contains(k));
+        if !copies.is_empty() {
+            pad.steam_copies += 1;
+            if pad.steam_copies >= STEAM_NOTICE_AFTER && !pad.steam_notice_given {
+                pad.steam_notice_given = true;
+                pad.steam_notice_left = 12.;
+            }
+        }
+        if typed.is_empty() {
+            keyboard_used = false;
+        }
+    }
 
     // Release inputs that are no longer down (or whose controller disconnected). A key stays down
     // while another held source or the physical keyboard still holds it.
@@ -464,6 +530,13 @@ pub(super) fn translate(
     if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
         keys.press(key);
         pad.pulse.push(key);
+    }
+    // L3 held for half a second changes the game speed while walking (D-24).
+    let l3 = Source::Button(GamepadButton::LeftThumb);
+    let l3_held = ctx == Ctx::Field && down.iter().any(|(_, s)| *s == l3);
+    if speed_hold(&mut pad.speed_since, &mut pad.speed_fired, l3_held, time.elapsed_secs()) {
+        keys.press(KeyCode::KeyZ);
+        pad.pulse.push(KeyCode::KeyZ);
     }
     // Settings on the keyboard: arrows move the same cursor as the D-pad, Enter toggles its row
     // (each row's own key still works too). Held arrows repeat, like a text cursor.
@@ -504,7 +577,10 @@ pub(super) fn translate(
     if let Some(style) = pad_style.or(look_style) {
         pad.active = true;
         pad.style = style;
-    } else if keyboard_used || mouse_used || !pad.connected {
+    } else if ((keyboard_used || mouse_used) && pad.held.is_empty() && pad.look == Vec2::ZERO) || !pad.connected {
+        // While a controller input is held, keyboard and mouse events do not switch the prompts:
+        // Steam Input's desktop layout turns stick and D-pad movement into key and mouse events,
+        // which flipped the prompts to the keyboard and back on every step (BL-2921).
         pad.active = false;
     }
 }
@@ -614,7 +690,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 35;
+const EXPECTED_CHECKS: usize = 36;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -752,7 +828,9 @@ pub(super) fn pad_smoke(
         }
         6 => {
             t.check("keyboard key-up does not drop a pad-held key", keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
-            t.check("keyboard use switches prompts back to keys", !pad.active && hud.contains("Space: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
+            // A key arriving while the controller holds a direction is Steam Input's desktop layout
+            // copying the controller (BL-2921): the prompts stay on the controller.
+            t.check("a key the controller is also pressing keeps controller prompts", pad.active && hud.contains("A: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
             lose_focus = true;
             t.wait = 3;
         }
@@ -768,6 +846,7 @@ pub(super) fn pad_smoke(
             t.wait = 3;
         }
         9 => {
+            t.check("keyboard use switches prompts back to keys", !pad.active && hud.contains("Space: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
             out.push(b(B::DPadUp, 1.0));
             t.wait = 3;
         }
@@ -1160,11 +1239,25 @@ mod tests {
         assert_eq!(super::super::next_game_speed(4), 1);
         assert_eq!(super::super::next_game_speed(3), 1, "an unknown value goes back to 1x");
         let mut cursor = 0;
-        assert_eq!(keys_for(Ctx::Field, Source::Button(B::LeftThumb), false, &mut cursor), [KeyCode::KeyZ]);
+        assert!(keys_for(Ctx::Field, Source::Button(B::LeftThumb), false, &mut cursor).is_empty(), "an L3 click does nothing");
+        let (mut since, mut fired) = (None, false);
+        assert!(!super::speed_hold(&mut since, &mut fired, true, 1.0));
+        assert!(!super::speed_hold(&mut since, &mut fired, true, 1.3), "a short press is not a hold");
+        assert!(!super::speed_hold(&mut since, &mut fired, false, 1.35));
+        assert!(!super::speed_hold(&mut since, &mut fired, true, 2.0));
+        assert!(super::speed_hold(&mut since, &mut fired, true, 2.0 + super::SPEED_HOLD_SECS), "a half-second hold changes speed");
+        assert!(!super::speed_hold(&mut since, &mut fired, true, 3.5), "once per hold");
         assert!(keys_for(Ctx::Battle { over: false }, Source::Button(B::LeftThumb), false, &mut cursor).is_empty());
-        assert_eq!(super::super::game_speed_from("[Prototype]\ngame_speed=4\n"), 4);
-        assert_eq!(super::super::game_speed_from("game_speed=3"), 1);
-        assert_eq!(super::super::game_speed_from(""), 1);
+        // A saved game speed is ignored and dropped on the next save (D-24).
+        let dir = std::env::temp_dir().join(format!("fr3d-speed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("config.ini");
+        std::fs::write(&ini, "[Prototype]\ngame_speed=4\nroaming=1\n").unwrap();
+        let prefs = super::super::Preferences::load(ini.clone());
+        assert_eq!(prefs.game_speed, 1);
+        prefs.save();
+        assert!(!std::fs::read_to_string(&ini).unwrap().contains("game_speed"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
