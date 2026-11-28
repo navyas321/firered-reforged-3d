@@ -898,7 +898,7 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    /// Fable's release review, finding 8: the importer prints its count as its very last line and
+    /// 0.4.0 release review, finding 8: the importer prints its count as its very last line and
     /// exits; the count must still reach the result and the import note. A real helper process prints
     /// a stage line, then the count, then ends at once.
     #[test]

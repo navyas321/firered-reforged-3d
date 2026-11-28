@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn a_slow_camera_pan_held_steady_keeps_the_controller_in_use() {
-        // Fable's review of PR #37: the right stick at 0.25 (turning the camera, past its 0.18) held
+        // The right stick at 0.25 (turning the camera, past its 0.18) held
         // steady for 4 s, with copied mouse movement at 2000 px/s. The drift guard must not switch it off.
         for fps in [30., 240.] {
             let mut g = on_controller();
