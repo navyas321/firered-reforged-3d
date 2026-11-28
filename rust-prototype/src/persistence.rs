@@ -347,7 +347,8 @@ impl Session {
         std::fs::rename(pending, path).map_err(|e| e.to_string())?;
         Ok(())
     }
-    /// What the save holds, for the update test (`--save-report`): the team, the bag, money and place.
+    /// What the save holds, for the update test (`--save-report`): the team, the bag, money, place and
+    /// wake-up place.
     pub fn report(&self, game: &Game) -> serde_json::Value {
         let party: Vec<serde_json::Value> = self
             .state
@@ -372,7 +373,7 @@ impl Session {
         let in_pc = self.state.storage.boxes.iter().flatten().filter(|s| s.is_some()).count();
         serde_json::json!({
             "party": party, "bag": bag, "money": self.state.money, "in_pc": in_pc,
-            "map": game.map, "position": [game.position.0, game.position.1],
+            "map": game.map, "position": [game.position.0, game.position.1], "respawn": self.state.respawn,
             "error": self.error, "asks_recovery": self.question.is_some(),
         })
     }
