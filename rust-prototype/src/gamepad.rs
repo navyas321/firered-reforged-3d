@@ -52,7 +52,7 @@ pub(super) const MENU_ROWS: [(KeyCode, &str); 24] = [
     (KeyCode::Digit6, "FireRed tile textures"),
     (KeyCode::Digit7, "Music"),
     (KeyCode::Digit8, "Rival battle shortcut"),
-    (KeyCode::Digit9, "Save my progress (after restart)"),
+    (KeyCode::Digit9, "Save"),
     (KeyCode::Digit0, "Map events and signs"),
     (KeyCode::KeyN, "Wild Pokemon in tall grass"),
     (KeyCode::KeyJ, "Wild Pokemon walk around (off: hidden)"),
@@ -71,7 +71,7 @@ pub(super) const MENU_ROWS: [(KeyCode, &str); 24] = [
     (KeyCode::KeyU, "I'm stuck: back to last heal"),
 ];
 /// Settings rows that do something once instead of switching on and off: no ON / OFF is shown.
-pub(super) const ACTION_ROWS: [KeyCode; 1] = [KeyCode::KeyU];
+pub(super) const ACTION_ROWS: [KeyCode; 2] = [KeyCode::Digit9, KeyCode::KeyU];
 
 /// Battle move slots 1-4 in controller order.
 pub(super) const MOVE_BUTTONS: [GamepadButton; 4] =
@@ -395,6 +395,9 @@ fn context(
         Ctx::Battle { over: battle.battle.winner.is_some() }
     } else if field.active() && field.wants_choice() {
         Ctx::Choice
+    } else if session.question.is_some() {
+        // The start question (save or recovery point): A / B answer 1 / 2.
+        Ctx::Choice
     } else if field.active() || s.game.dialogue.is_some() {
         Ctx::Dialogue
     } else if slice_start::needs_starter(p, session) {
@@ -660,9 +663,9 @@ pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pendi
              F1: Hide or show the text box while exploring     F12, F11 or Alt+Enter: Fullscreen",
         );
         s.push_str(if reset_pending {
-            "\nReset all saved progress? Press R again to confirm. Your previous save is backed up."
+            "\nStart a new game? Press R again to confirm. Your current save is kept as a backup."
         } else {
-            "\nR: Reset saved progress (keeps where you are)"
+            "\nR: Start a new game   F5: save while exploring"
         });
         return s;
     }
@@ -1237,7 +1240,7 @@ mod tests {
         assert!(text.contains("> 1  Camera rotation: OFF"), "{text}");
         assert!(text.contains("7  Music: ON") && text.contains("F  Fullscreen: OFF"));
         assert!(text.contains("Arrows: Select   Enter: Toggle   Tab / Esc: Close"));
-        assert!(text.contains("R: Reset saved progress"));
+        assert!(text.contains("R: Start a new game"));
     }
 
     #[test]
