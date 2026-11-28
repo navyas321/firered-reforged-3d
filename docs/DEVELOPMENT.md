@@ -109,9 +109,10 @@ Rules that hold for every change:
 changes skip it): it builds the game and the setup, runs the setup's unattended install/check/uninstall
 test and uploads `FireRed-Reforged-3D-Setup.exe` as a workflow artifact.
 
-Releases are standard tags. Versions stay below 1.0 until the project is called stable: a new feature
-bumps the minor version (0.2.0 → 0.3.0), a fix the patch version. `VERSION` holds the next release;
-the tag must match it or the build fails.
+Releases are standard tags, and each one is a large wave: a minor release (0.2.0 → 0.3.0) collects
+many finished backlog items around a theme, never a single change. A patch release (0.2.1) is only for
+fixes to the last release. Versions stay below 1.0 until the project is called stable. `VERSION` holds
+the version being released; the tag must match it or the build fails.
 
 ```powershell
 git tag vX.Y.Z      # same as VERSION
@@ -119,8 +120,9 @@ git push origin vX.Y.Z
 ```
 
 The tag build publishes a GitHub release with only the setup exe and the notes from
-[`.github/release/NOTES.md`](../.github/release/NOTES.md). The first pull request after a release
-bumps `VERSION` to the next version (and updates NOTES.md for it).
+[`.github/release/NOTES.md`](../.github/release/NOTES.md). `VERSION` is bumped only in the release
+pull request, once the wave's planned items are done and tested (that PR also updates NOTES.md).
+Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
 
 ## Contributing
 
