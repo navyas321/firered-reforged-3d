@@ -391,6 +391,48 @@ fn start_trainer_battle(
 }
 /// Starts a wild battle with `species_name` at `level` against the party Pokémon in `party_slot`
 /// (step encounters and roaming Pokémon, BL-2866). Same rules as the original encounter path.
+/// Team in battle, core (BL-2861 T4, design section 4.1 and 15): when the Pokemon in a world battle
+/// faints and another in the team is healthy, it is put back on the team fainted and the first healthy
+/// one in team order goes in ("Go! PIDGEY!"); the battle goes on. A whiteout only when the whole team has
+/// fainted. Experience goes to the Pokemon that is in when the foe faints. Runs after the battle
+/// controls and before the director, which then plays the new lines and brings the buttons back.
+pub(super) fn send_in(
+    mut field: ResMut<Field>,
+    mut battle: ResMut<super::battle_screen::Screen>,
+    mut session: ResMut<Session>,
+) {
+    if !battle.active || !battle.integrated || battle.battle.winner != Some(1) {
+        return;
+    }
+    if !matches!(field.waiting, Some(Host::WildBattle)) {
+        return;
+    }
+    let current = field.wild_party_slot;
+    let Session { data, state, .. } = &mut *session;
+    let Some(next) = state.party.iter().enumerate().position(|(i, m)| i != current && m.hp > 0) else {
+        return; // nobody left: the whiteout follows as before
+    };
+    // The fainted one goes back to the team as it is (HP 0, experience kept).
+    if let Some(pmon) = state.party.get_mut(current) {
+        battle.battle.mons[0].sync_to_pokemon(pmon);
+    }
+    let incoming = match firered_native_prototype::battle::Mon::from_pokemon(&battle.data, data, &state.party[next]) {
+        Ok(m) => m,
+        Err(_) => return, // a kind the battle code cannot run yet: the whiteout follows, as before
+    };
+    let fainted = battle.battle.mons[0].name.clone();
+    let name = incoming.name.to_uppercase();
+    let b = &mut battle.battle;
+    // The rules ended the battle with "X fainted. Wild Pokémon won!": it goes on instead.
+    if let Some(last) = b.log.iter_mut().rev().find(|l| l.starts_with(&format!("{fainted} fainted."))) {
+        *last = format!("{} fainted!", fainted.to_uppercase());
+    }
+    b.mons[0] = incoming;
+    b.winner = None;
+    b.log.push(format!("Go! {name}!"));
+    field.wild_party_slot = next;
+}
+
 pub(super) fn begin_wild_battle(
     species_name: &str,
     level: u8,

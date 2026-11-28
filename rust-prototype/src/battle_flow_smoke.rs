@@ -1,6 +1,7 @@
 //! `--battle-flow-smoke` (BL-2927 W4; design BATTLE-start-end-and-whiteout.md A5 tests 3, 5, 6), hidden
 //! and silent: plays a world battle to each ending in turn (win, catch, a failed catch, run, a failed run,
-//! lose) and checks after each that the battle returned to the field by itself, with the lines the
+//! a faint with another healthy Pokemon in the team that is sent in and wins (BL-2861 T4), lose with the
+//! whole team fainted) and checks after each that the battle returned to the field by itself, with the lines the
 //! director should have shown, and that the player can take a step within a second. The outcome is set
 //! up, not left to chance: the foe at 1 HP to win, catch rate 255 to catch, 1 to fail, speeds for the
 //! runs, the player at 1 HP to lose. Pictures of the beats go next to the exe
@@ -20,9 +21,11 @@ enum Case {
     FailCatch,
     Run,
     FailRun,
+    /// The lead faints; the caught Pidgey goes in and wins (T4).
+    SendIn,
     Lose,
 }
-const CASES: [Case; 7] = [Case::Win, Case::TwoTurns, Case::Catch, Case::FailCatch, Case::Run, Case::FailRun, Case::Lose];
+const CASES: [Case; 8] = [Case::Win, Case::TwoTurns, Case::Catch, Case::FailCatch, Case::Run, Case::FailRun, Case::SendIn, Case::Lose];
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 enum Stage {
@@ -124,7 +127,12 @@ pub(super) fn drive(
     };
     let tag = format!("{case:?}").to_lowercase();
     if sm.frames > 60_000 {
-        sm.failures.push(format!("{tag}: ran out of time in {:?}", sm.stage));
+        let state = format!(
+            "{tag}: ran out of time in {:?}; battle active {} winner {:?} hp {}/{} choosing {} lines {:?}",
+            sm.stage, battle.active, battle.battle.winner, battle.battle.mons[0].hp, battle.battle.mons[1].hp,
+            director.choosing(), director.player.shown
+        );
+        sm.failures.push(state);
         sm.case = CASES.len();
         return;
     }
@@ -153,6 +161,12 @@ pub(super) fn drive(
                 let persistence::Session { data, state, .. } = &mut *session;
                 let _ = state.heal_party(data);
                 state.party.truncate(5);
+                // Lose: the whole team has fainted but the lead (on 1 HP), so nobody can be sent in.
+                if case == Case::Lose {
+                    for m in state.party.iter_mut().skip(1) {
+                        m.hp = 0;
+                    }
+                }
             }
             sm.start_pos = Some((s.game.map.clone(), s.game.position, s.free.position));
             sm.then_run = false;
@@ -180,6 +194,10 @@ pub(super) fn drive(
                 Case::FailRun => {
                     b.mons[0].stats[3] = 1;
                     b.mons[1].stats[3] = 255;
+                }
+                Case::SendIn => {
+                    b.mons[0].hp = 1;
+                    b.mons[1].stats[1] = 200;
                 }
                 Case::Lose => {
                     b.mons[0].hp = 1;
@@ -224,11 +242,17 @@ pub(super) fn drive(
                 sm.then_run = true;
                 battle.battle.mons[0].stats[3] = 999;
             }
+            // Sent in: the newcomer wins at once (the foe on 1 HP, its attack back to normal).
+            if case == Case::SendIn && !sm.then_run && director.player.shown.iter().skip(2).any(|l| l.starts_with("Go! ")) {
+                sm.then_run = true;
+                battle.battle.mons[1].hp = 1;
+                battle.battle.mons[1].stats[1] = 5;
+            }
             if sm.stage_frames % 10 != 0 {
                 return;
             }
             keys.press(match (case, sm.then_run) {
-                (Case::TwoTurns, _) => KeyCode::Digit1,
+                (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
@@ -266,7 +290,9 @@ pub(super) fn drive(
                     Case::FailCatch => sm.lines.iter().any(|l| battle_director::catch_shakes(l).is_some_and(|n| n < 4)) && has("Got away safely!"),
                     Case::Run => has("Got away safely!"),
                     Case::FailRun => has("Can't escape!") && has("Got away safely!"),
-                    Case::Lose => has("fainted."),
+                    // The lead faints, the next goes in, and the battle is won.
+                    Case::SendIn => has("BULBASAUR fainted!") && has("Go! PIDGEY!") && has("fainted. You won!"),
+                    Case::Lose => has("fainted. Wild Pokémon won!"),
                 };
                 let opening = sm.lines.first().is_some_and(|l| l == "A wild PIDGEY appeared!");
                 let ok = moved && lines_ok && opening;
