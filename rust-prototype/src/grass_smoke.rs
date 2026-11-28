@@ -10,8 +10,13 @@
 //! `--grass-smoke whiteout` (BL-2926) plays in free movement, the default: the first wild battle is
 //! lost with the whole team fainted; after FireRed's two lines the player must be at the wake-up place
 //! with a healed team, free movement inside that tile, and able to walk away (it used to be stuck).
+//!
+//! `--grass-smoke stuck` (BL-2932): a script is left waiting (Route 1's sign, its message up), then
+//! Settings and I'm stuck: the script must be over, nothing locked, the player at the last place they
+//! healed and able to walk away (before, I'm stuck moved the player but the waiting script kept them
+//! from acting).
 
-use super::{Simulation, battle_screen, music, persistence};
+use super::{Simulation, battle_screen, field_screen, music, persistence};
 use bevy::prelude::*;
 use firered_native_prototype::Cell;
 use std::path::PathBuf;
@@ -32,6 +37,7 @@ pub(super) enum Mode {
     Path,
     Indoor,
     Whiteout,
+    Stuck,
 }
 
 impl Mode {
@@ -41,6 +47,7 @@ impl Mode {
             Some("path") => Self::Path,
             Some("indoor") => Self::Indoor,
             Some("whiteout") => Self::Whiteout,
+            Some("stuck") => Self::Stuck,
             _ => Self::Battle,
         }
     }
@@ -65,6 +72,12 @@ pub(super) struct GrassSmoke {
     woke: Option<(String, Cell, [f32; 2])>,
     walking: u32,
     inside_tile: bool,
+    /// Stuck mode: step (0 start the script, 1 it waits, 2 Settings open, 3 I'm stuck pressed, 4 walking),
+    /// frames in the step, whether the script was seen waiting, the state right after I'm stuck.
+    stuck_step: u8,
+    stuck_frames: u32,
+    script_seen: bool,
+    after: Option<(bool, bool, String, Cell, [f32; 2], Cell)>,
 }
 
 impl GrassSmoke {
@@ -104,13 +117,53 @@ pub(super) fn drive(
     mut s: ResMut<Simulation>,
     session: Res<persistence::Session>,
     battle: Res<battle_screen::Screen>,
+    field: Res<field_screen::Field>,
 ) {
     if !smoke.enabled() || battle.active {
         return;
     }
     smoke.frame += 1;
-    for k in [KeyCode::Digit1, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::Space] {
+    for k in [KeyCode::Digit1, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::Space, KeyCode::Tab, KeyCode::KeyU] {
         keys.release(k);
+    }
+    if smoke.mode == Mode::Stuck && !session.state.party.is_empty() {
+        smoke.stuck_frames += 1;
+        match smoke.stuck_step {
+            0 => {
+                s.game.pending_script = Some(("Route1_EventScript_RouteSign".into(), "smoke".into()));
+                smoke.stuck_step = 1;
+                smoke.stuck_frames = 0;
+            }
+            1 => {
+                if field.active() {
+                    smoke.script_seen = true;
+                }
+                if smoke.script_seen && smoke.stuck_frames > 30 {
+                    keys.press(KeyCode::Tab);
+                    smoke.stuck_step = 2;
+                    smoke.stuck_frames = 0;
+                }
+            }
+            2 => {
+                if smoke.stuck_frames > 5 {
+                    keys.press(KeyCode::KeyU);
+                    smoke.stuck_step = 3;
+                    smoke.stuck_frames = 0;
+                }
+            }
+            3 => {
+                if smoke.stuck_frames > 5 {
+                    smoke.after = Some((field.active(), s.game.script_locked, s.game.map.clone(), s.game.position, s.free.position, s.game.position));
+                    smoke.stuck_step = 4;
+                    smoke.stuck_frames = 0;
+                }
+            }
+            _ => {
+                smoke.walking += 1;
+                keys.press(KeyCode::ArrowDown);
+            }
+        }
+        return;
     }
     if smoke.lost {
         // Read FireRed's two lines, then walk away from the counter.
@@ -185,6 +238,28 @@ pub(super) fn check(
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(path) = smoke.result.clone() else { return };
+    if smoke.mode == Mode::Stuck {
+        smoke.frame = smoke.frame.max(1);
+        if smoke.walking < 90 && smoke.frame <= FRAME_BUDGET {
+            return;
+        }
+        let expected = s.world.respawn(session.state.respawn);
+        let (active, locked, map, cell, start, _) = smoke.after.clone().unwrap_or((true, true, String::new(), Cell(-1, -1), [0., 0.], Cell(-1, -1)));
+        let walked = (s.free.position[0] - start[0]).hypot(s.free.position[1] - start[1]).max(
+            ((s.game.position.0 - cell.0).abs() + (s.game.position.1 - cell.1).abs()) as f32);
+        let passed = smoke.script_seen && !active && !locked && (map.clone(), cell) == expected && walked > 0.5 && session.error.is_empty();
+        let json = serde_json::json!({
+            "passed": passed, "mode": "Stuck", "script_was_waiting": smoke.script_seen,
+            "script_still_running_after": active, "locked_after": locked,
+            "moved_to": [map, cell.0, cell.1], "expected": [expected.0, expected.1.0, expected.1.1],
+            "walked_after": walked, "frames": smoke.frame,
+            "error": (!session.error.is_empty()).then(|| session.error.clone()),
+        });
+        let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+        println!("grass smoke: {}", if passed { "PASS" } else { "FAIL" });
+        exit.write(if passed { AppExit::Success } else { AppExit::error() });
+        return;
+    }
     if smoke.mode == Mode::Whiteout {
         smoke.frame = smoke.frame.max(1);
         let done = smoke.walking >= 90;
