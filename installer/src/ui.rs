@@ -72,6 +72,7 @@ pub struct App {
     show_details: bool,
     message: Option<String>,
     exit_after_uninstall: bool,
+    close_when_done: bool,
     icon: Option<egui::TextureHandle>,
 }
 
@@ -84,6 +85,16 @@ impl App {
         };
         let installed = system::installed();
         let dir = installed.as_ref().map(|(d, _)| d.clone()).unwrap_or_else(system::default_install_dir);
+        // An existing install keeps the shortcuts the player chose (an unticked one stays away).
+        let (start_menu, desktop) = match &installed {
+            Some((d, _)) => {
+                let has = |folder: Option<PathBuf>| {
+                    folder.is_some_and(|f| system::shortcut_points_into(&f.join(format!("{APP_NAME}.lnk")), d))
+                };
+                (has(system::start_menu_dir()), has(system::desktop_dir()))
+            }
+            None => (true, true),
+        };
         let fullscreen = installed.as_ref().is_some_and(|(d, _)| system::config_value(d, "fullscreen").as_deref() == Some("1"));
         let icon = crate::icon().map(|(rgba, w, h)| {
             cc.egui_ctx.load_texture(
@@ -99,8 +110,8 @@ impl App {
             payload_error,
             installed,
             dir: dir.to_string_lossy().into_owned(),
-            start_menu: true,
-            desktop: true,
+            start_menu,
+            desktop,
             rom: Pick::default(),
             game: Pick::default(),
             update: Pick::default(),
@@ -112,6 +123,7 @@ impl App {
             show_details: false,
             message: None,
             exit_after_uninstall: uninstall,
+            close_when_done: false,
             icon,
         }
     }
@@ -192,6 +204,17 @@ fn style(ctx: &egui::Context) {
         s.visuals.panel_fill = Color32::from_rgb(30, 33, 40);
         s.visuals.extreme_bg_color = Color32::from_rgb(20, 22, 27);
     });
+}
+
+/// True when `candidate` (this setup) is a newer release than `installed` ("0.3.0" vs "0.2.0";
+/// "-dev..." suffixes are ignored). Never offers an older setup as an "update".
+fn version_newer(candidate: &str, installed: &str) -> bool {
+    let parse = |v: &str| -> Option<(u32, u32, u32)> {
+        let core = v.trim().split(['-', '+']).next()?;
+        let mut parts = core.split('.').map(|p| p.parse::<u32>().ok());
+        Some((parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0)))
+    };
+    matches!((parse(candidate), parse(installed)), (Some(c), Some(i)) if c > i)
 }
 
 fn primary(text: &str) -> egui::Button<'_> {
@@ -320,6 +343,23 @@ fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&st
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Closing the window mid-install cancels first and closes once the cleanup ran (temporary
+        // title keys and unpacked files removed, helper programs stopped).
+        let running = self.job.as_ref().is_some_and(|j| !j.status.lock().unwrap().finished);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if running {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                if let Some(job) = &self.job {
+                    job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                self.close_when_done = true;
+            } else if self.page == Page::Done {
+                self.save_fullscreen();
+            }
+        }
+        if self.close_when_done && !running {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         egui::Panel::left("steps")
             .exact_size(230.0)
             .resizable(false)
@@ -498,7 +538,8 @@ impl App {
         if lower.contains(r"\windows\") || lower.ends_with(r"\windows") || lower.contains("program files") {
             return Some("Windows protects that folder. Choose one in your user folder or on another drive.".into());
         }
-        if dir.exists() && dir.read_dir().is_ok_and(|mut d| d.next().is_some()) && !dir.join(GAME_EXE).exists() {
+        // Empty, an earlier install, or what "keep my save" left behind are all fine.
+        if !system::folder_is_ours_or_empty(&dir) {
             return Some("That folder already has other files in it. Choose an empty or new folder.".into());
         }
         None
@@ -547,8 +588,11 @@ impl App {
                 if ui.add(primary("Add or change game files")).clicked() {
                     self.page = Page::GameFiles;
                 }
-                let newer = !self.version.is_empty() && self.version != version;
-                let label = if newer { format!("Update to version {}", self.version) } else { "Repair the game".to_string() };
+                let label = if version_newer(&self.version, &version) {
+                    format!("Update to version {}", self.version)
+                } else {
+                    "Repair the game".to_string()
+                };
                 if ui.add(secondary(&label)).on_hover_text("Copies the game files again. Your save, settings and added files stay.").clicked() {
                     self.rom.clear();
                     self.game.clear();

@@ -18,6 +18,31 @@ mod ui;
 
 use std::path::PathBuf;
 
+/// Tests get a fresh temp folder each, deleted when the test ends (pass or fail).
+#[cfg(test)]
+pub mod testdir {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    pub struct TestDir(PathBuf);
+    impl TestDir {
+        pub fn new(tag: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("fr3d-{tag}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+        pub fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
 /// Raw 64x64 RGBA icon generated from the game's flame icon (assets/icon-64.rgba).
 pub fn icon() -> Option<(Vec<u8>, u32, u32)> {
     let bytes = include_bytes!("../assets/icon-64.rgba");
@@ -35,6 +60,17 @@ fn main() {
         Ok(s) => s,
         Err(_) => return,
     };
+    // One setup at a time: two would share (and wipe) the same work folder.
+    if !system::single_instance() {
+        if flag("--unattended") {
+            std::process::exit(2);
+        }
+        let _ = rfd::MessageDialog::new()
+            .set_title("FireRed Reforged 3D Setup")
+            .set_description("FireRed Reforged 3D Setup is already open. Finish or close that window first.")
+            .show();
+        return;
+    }
     if flag("--unattended") {
         std::process::exit(unattended(&args, source));
     }

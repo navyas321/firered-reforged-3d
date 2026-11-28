@@ -147,6 +147,7 @@ impl Ctx<'_> {
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
     let mut cx = Ctx { st, cancel, repaint, log: None };
     let mut index = 0;
+    let fresh_folder = !plan.dir.exists();
 
     cx.part(index, State::Running, "");
     let game = install_game(plan, &mut cx);
@@ -155,6 +156,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     if !game_ok {
         for i in index..cx.st.lock().unwrap().parts.len() {
             cx.part(i, State::Failed, "Skipped because the game could not be installed.");
+        }
+        // A new folder holding a half-copied game is removed again (an existing one is left alone).
+        if fresh_folder {
+            cx.log = None;
+            let _ = std::fs::remove_dir_all(&plan.dir);
         }
         return;
     }
@@ -181,7 +187,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     }
 
     cx.part(index, State::Running, "");
-    let result = if cx.cancelled() { Err(CANCELLED.to_string()) } else { finish_install(plan, &mut cx) };
+    // Once the game is installed it is always registered (shortcuts, Add/Remove Programs), even
+    // when an import failed or was cancelled, so it never sits on disk unremovable.
+    let result = finish_install(plan, &mut cx);
     finish_part(&mut cx, index, result, "");
     cx.activity("", None);
 }
@@ -239,13 +247,17 @@ fn install_game(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
         !cancel.load(Ordering::Relaxed)
     })
     .map_err(|e| if e == CANCELLED { e } else { cx_err("copying the game", &e) })?;
+    let names = payload_top_names(&mut archive);
+    std::fs::write(dir.join(system::MARKER), names.join("\n") + "\n").map_err(|e| cx_err("copying the game", &e.to_string()))?;
     cx.log("game files copied");
 
     // Keep a copy of this setup in the game folder so files can be added (or the game removed) later.
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let installed = dir.join(SETUP_EXE);
     if !same_file(&me, &installed) && plan.source.path == me {
-        std::fs::copy(&me, &installed).map_err(|e| cx_err("copying setup", &e.to_string()))?;
+        std::fs::copy(&me, &installed).map_err(|_| {
+            format!("Setup couldn't update its copy in {}. Close any other FireRed Reforged 3D Setup window and try again.", dir.display())
+        })?;
     }
     if let Some(full) = plan.fullscreen {
         system::set_config(dir, "fullscreen", if full { "1" } else { "0" })?;
@@ -300,6 +312,14 @@ fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> 
 /// so long steps can show real progress.
 fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &Path)) -> Result<(), String> {
     let out_path = std::env::temp_dir().join(format!("fr3d-setup-{}.out", std::process::id()));
+    // The raw tool output (hactool's may name keys) never outlives this call, whatever happens.
+    struct RemoveOnDrop<'a>(&'a Path);
+    impl Drop for RemoveOnDrop<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0);
+        }
+    }
+    let _cleanup = RemoveOnDrop(&out_path);
     let out = File::create(&out_path).map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     cmd.stdout(out).stderr(err).stdin(std::process::Stdio::null());
@@ -362,7 +382,9 @@ pub fn scrub(line: &str) -> String {
 
 fn python_cmd(work: &Path, script: &str) -> std::process::Command {
     let mut cmd = system::hidden(python(work));
-    cmd.arg(repo(work).join("rust-prototype").join(script))
+    // The embedded Python ignores PYTHON* variables (its ._pth file makes it isolated), so UTF-8
+    // mode and no-bytecode are passed as options.
+    cmd.args(["-X", "utf8", "-B"]).arg(repo(work).join("rust-prototype").join(script))
         .current_dir(repo(work).join("rust-prototype"))
         .env("PYTHONUTF8", "1")
         .env("PYTHONDONTWRITEBYTECODE", "1");
@@ -407,7 +429,13 @@ fn copy_range(nsp: &Path, offset: u64, size: u64, out: &Path, cx: &Ctx, done: &m
     let mut buf = vec![0u8; 4 << 20];
     while left > 0 {
         let n = (buf.len() as u64).min(left) as usize;
-        src.read_exact(&mut buf[..n]).map_err(|_| "Your Let's Go file is incomplete. Dump it again.".to_string())?;
+        src.read_exact(&mut buf[..n]).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                "Your Let's Go file is incomplete. Copy it from your Switch again.".to_string()
+            } else {
+                "Your Let's Go file can't be read any more. Is it on a drive that's still connected?".to_string()
+            }
+        })?;
         dst.write_all(&buf[..n]).map_err(|e| cx_err("unpacking Let's Go", &e.to_string()))?;
         left -= n as u64;
         *done += n as u64;
@@ -552,6 +580,10 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
 
 /// Removes the game. `keep_save` keeps config.ini and native-state.json in the folder.
 pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
+    // Never empty a folder that isn't an install of the game.
+    if !dir.join(GAME_EXE).exists() && !dir.join(system::MARKER).exists() {
+        return Err(format!("{} doesn't contain {APP_NAME}, so nothing was removed.", dir.display()));
+    }
     if system::in_use(&dir.join(GAME_EXE)) {
         return Err(format!("{APP_NAME} is running. Close the game and try again."));
     }
@@ -564,13 +596,21 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
     if system::installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
         system::unregister_uninstall();
     }
+    // Remove only what setup put there: the top-level names in the marker (the game files), the
+    // folders imports write into, setup's own files, and the save unless it is kept. Anything
+    // else the player put in the folder (screenshots, notes) stays.
+    let installed: Vec<String> = std::fs::read_to_string(dir.join(system::MARKER))
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_else(|_| fallback_install_names());
     let me = std::env::current_exe().ok();
-    let keep = |name: &str| keep_save && (name == "config.ini" || name == "native-state.json");
     let mut running_inside = false;
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if keep(&name) {
+        let save = system::is_save_file(&name);
+        let ours = installed.iter().any(|n| n.eq_ignore_ascii_case(&name)) || system::is_setup_file(&name) || save;
+        // The marker stays with a kept save, so the folder is recognised on the next install.
+        if !ours || (keep_save && (save || name == system::MARKER)) {
             continue;
         }
         if me.as_ref().is_some_and(|m| same_file(m, &path)) {
@@ -581,15 +621,35 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
         removed.map_err(|_| format!("Setup couldn't remove {}. Close any program using it and try again.", path.display()))?;
     }
     if running_inside {
-        if keep_save {
-            system::delete_file_after_exit(&dir.join(SETUP_EXE));
-        } else {
-            system::delete_after_exit(dir);
-        }
-    } else if !keep_save {
-        let _ = std::fs::remove_dir(dir);
+        // Waits for this window to close, then removes Setup.exe and the folder if it is empty.
+        system::delete_after_exit(&dir.join(SETUP_EXE), dir);
+    } else {
+        let _ = std::fs::remove_dir(dir); // only succeeds when nothing is left
     }
     Ok(())
+}
+
+/// What an install made before setup wrote its marker (none exist yet; kept as a safe default).
+fn fallback_install_names() -> Vec<String> {
+    [GAME_EXE, ICON_FILE, "data", "assets", "licenses", "libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Top-level names the payload installs (`game/<name>/...`), for the marker.
+fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
+    let mut names: Vec<String> = (0..archive.len())
+        .filter_map(|i| {
+            let f = archive.by_index(i).ok()?;
+            let name = f.name().ok()?.into_owned();
+            let rel = name.strip_prefix("game/")?;
+            rel.split('/').next().filter(|s| !s.is_empty()).map(str::to_owned)
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 #[cfg(test)]

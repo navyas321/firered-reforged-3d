@@ -230,7 +230,10 @@ pub fn identify_keys(path: &Path) -> Result<Keys, String> {
         .filter(|(_, v)| !v.is_empty() && v.chars().all(|c| c.is_ascii_hexdigit()))
         .map(|(k, _)| k)
         .collect();
-    let has = |prefix: &str| names.iter().any(|k| k.starts_with(prefix));
+    // Numbered keys only (titlekek_00, master_key_0a...): `titlekek_source` alone doesn't count.
+    let has = |prefix: &str| {
+        names.iter().any(|k| k.strip_prefix(prefix).is_some_and(|n| n.len() == 2 && n.chars().all(|c| c.is_ascii_hexdigit())))
+    };
     if !names.contains(&"header_key") || !has("titlekek_") || !has("master_key_") {
         return Err("This doesn't look like a complete keys file (prod.keys).".into());
     }
@@ -242,10 +245,8 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    fn temp(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("fr3d-setup-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(name);
+    fn temp(dir: &crate::testdir::TestDir, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.path().join(name);
         File::create(&path).unwrap().write_all(bytes).unwrap();
         path
     }
@@ -286,51 +287,57 @@ mod tests {
 
     #[test]
     fn recognises_lets_go_base_and_update_and_picks_the_program_nca() {
-        let base = identify_nsp(&temp("eevee.nsp", &nsp(EEVEE, 0))).unwrap();
+        let d = crate::testdir::TestDir::new("files");
+        let base = identify_nsp(&temp(&d, "eevee.nsp", &nsp(EEVEE, 0))).unwrap();
         assert_eq!((base.game, base.update, base.program.name.as_str()), (Game::Eevee, false, "big.nca"));
         assert_eq!(base.title_key, [0xAB; 16]);
-        let update = identify_nsp(&temp("pika-upd.nsp", &nsp(PIKACHU | 0x800, 0))).unwrap();
+        let update = identify_nsp(&temp(&d, "pika-upd.nsp", &nsp(PIKACHU | 0x800, 0))).unwrap();
         assert_eq!((update.game, update.update), (Game::Pikachu, true));
         // Pikachu works the same way and every message names the game that was detected.
-        let pikachu = identify_nsp(&temp("pikachu.nsp", &nsp(PIKACHU, 0))).unwrap();
+        let pikachu = identify_nsp(&temp(&d, "pikachu.nsp", &nsp(PIKACHU, 0))).unwrap();
         assert_eq!(pikachu.describe(), "Pokémon: Let's Go, Pikachu! (game)");
         assert_eq!(base.describe(), "Pokémon: Let's Go, Eevee! (game)");
-        assert!(identify_nsp(&temp("other.nsp", &nsp(0x0100_0000_0000_1000, 0))).is_err());
-        assert!(identify_nsp(&temp("personal.nsp", &nsp(EEVEE, 1))).unwrap_err().contains("personalized"));
-        assert!(identify_nsp(&temp("junk.nsp", b"not an nsp at all")).is_err());
+        assert!(identify_nsp(&temp(&d, "other.nsp", &nsp(0x0100_0000_0000_1000, 0))).is_err());
+        assert!(identify_nsp(&temp(&d, "personal.nsp", &nsp(EEVEE, 1))).unwrap_err().contains("personalized"));
+        assert!(identify_nsp(&temp(&d, "junk.nsp", b"not an nsp at all")).is_err());
     }
 
     #[test]
     fn update_version_comes_from_the_file_name_tag_and_is_named() {
-        let tagged = identify_nsp(&temp("Eevee update [0100187003A36800][US][v131072].nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
+        let d = crate::testdir::TestDir::new("files");
+        let tagged = identify_nsp(&temp(&d, "Eevee update [0100187003A36800][US][v131072].nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
         assert_eq!(tagged.version, Some(131072));
         assert_eq!(tagged.describe(), "Update 1.0.2 (v131072) for Pokémon: Let's Go, Eevee!");
         assert_eq!(tagged.version_note(), None);
-        let older = identify_nsp(&temp("Eevee update [v65536].nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
+        let older = identify_nsp(&temp(&d, "Eevee update [v65536].nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
         assert_eq!(older.describe(), "Update 1.0.1 (v65536) for Pokémon: Let's Go, Eevee!");
         assert!(older.version_note().unwrap().contains("1.0.2 (v131072)"));
-        let unknown = identify_nsp(&temp("upd.nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
+        let unknown = identify_nsp(&temp(&d, "upd.nsp", &nsp(EEVEE | 0x800, 0))).unwrap();
         assert!(unknown.describe().contains("version unknown") && unknown.version_note().is_some());
         assert_eq!(xml_version("<ContentMeta><Version>131072</Version></ContentMeta>"), Some(131072));
     }
 
     #[test]
     fn recognises_firered_and_explains_other_roms() {
+        let d = crate::testdir::TestDir::new("files");
         let mut rom = vec![0u8; 0x200];
         rom[0xAC..0xB0].copy_from_slice(b"BPRE");
-        assert!(identify_rom(&temp("hack.gba", &rom)).unwrap_err().contains("modified"));
+        assert!(identify_rom(&temp(&d, "hack.gba", &rom)).unwrap_err().contains("modified"));
         rom[0xAC..0xB0].copy_from_slice(b"BPRJ");
-        assert!(identify_rom(&temp("jp.gba", &rom)).unwrap_err().contains("another region"));
+        assert!(identify_rom(&temp(&d, "jp.gba", &rom)).unwrap_err().contains("another region"));
         rom[0xAC..0xB0].copy_from_slice(b"BPGE");
-        assert!(identify_rom(&temp("lg.gba", &rom)).unwrap_err().contains("LeafGreen"));
-        assert!(identify_rom(&temp("x.gba", b"hello")).unwrap_err().contains("isn't"));
+        assert!(identify_rom(&temp(&d, "lg.gba", &rom)).unwrap_err().contains("LeafGreen"));
+        assert!(identify_rom(&temp(&d, "x.gba", b"hello")).unwrap_err().contains("isn't"));
     }
 
     #[test]
     fn keys_file_needs_header_titlekek_and_master_keys() {
+        let d = crate::testdir::TestDir::new("files");
         let good = "header_key = 00112233\ntitlekek_00 = aabb\nmaster_key_00 = ccdd\n";
-        assert_eq!(identify_keys(&temp("prod.keys", good.as_bytes())).unwrap().count, 3);
-        assert!(identify_keys(&temp("bad.keys", b"header_key = 00\n")).is_err());
-        assert!(identify_keys(&temp("text.keys", b"hello world")).is_err());
+        assert_eq!(identify_keys(&temp(&d, "prod.keys", good.as_bytes())).unwrap().count, 3);
+        assert!(identify_keys(&temp(&d, "bad.keys", b"header_key = 00\n")).is_err());
+        let sources_only = "header_key = 00112233\ntitlekek_source = aabb\nmaster_key_source = ccdd\n";
+        assert!(identify_keys(&temp(&d, "sources.keys", sources_only.as_bytes())).is_err());
+        assert!(identify_keys(&temp(&d, "text.keys", b"hello world")).is_err());
     }
 }

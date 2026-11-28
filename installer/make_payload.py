@@ -41,6 +41,8 @@ GAME_EXE = 'FireRed Native 3D Prototype.exe'
 INSTALLED_EXE = 'FireRed Reforged 3D.exe'
 # Folders that only ever hold files made from the player's own games: never packed.
 PRIVATE_ASSETS = {'battle', 'music', 'letsgo', 'models'}
+# The only asset folders a release carries (an allowlist, so nothing else slips in).
+SHIPPED_ASSETS = {'shaders', 'textures'}
 DEFAULT_CONFIG = ('[Prototype]\nbattle_slice=1\nsource_textures=1\nmusic=0\nfree_movement=1\nthird_person=1\n'
                   'diagonal_movement=1\ncamera_rotation=1\nsmooth_movement=1\n')
 MAGIC = b'FR3DPAY1'
@@ -92,13 +94,15 @@ def stage_game(version):
     (game / 'data').mkdir()
     for f in (OUTPUT / 'data').glob('*.json'):
         shutil.copy2(f, game / 'data' / f.name)
-    for sub in (OUTPUT / 'assets').iterdir():
-        if sub.is_dir() and sub.name not in PRIVATE_ASSETS:
-            shutil.copytree(sub, game / 'assets' / sub.name)
+    for name in sorted(SHIPPED_ASSETS):
+        if not (OUTPUT / 'assets' / name).is_dir():
+            raise SystemExit(f'output/assets/{name} is missing')
+        shutil.copytree(OUTPUT / 'assets' / name, game / 'assets' / name)
     shutil.copy2(INST / 'assets' / 'icon.ico', game / 'FireRed Reforged 3D.ico')
     (game / 'config.ini').write_text(DEFAULT_CONFIG, encoding='utf-8')
     for private in PRIVATE_ASSETS:
         assert not (game / 'assets' / private).exists()
+    assert {p.name for p in (game / 'assets').iterdir()} == SHIPPED_ASSETS
     log('game staged')
 
 
@@ -171,18 +175,33 @@ def stage_import_tools():
 
 
 def write_notices():
-    text = """FireRed Reforged 3D setup - third-party components
+    """Licences and notices travel WITH the game (game/licenses), so players keep them after the
+    import tools' temporary folder is gone; the GPL audio library's full source is included."""
+    lic = STAGE / 'game' / 'licenses'
+    lic.mkdir(parents=True)
+    py = STAGE / 'importer' / 'python'
+    shutil.copy2(py / 'LICENSE.txt', lic / 'python-LICENSE.txt')
+    for info in (py / 'Lib' / 'site-packages').glob('*.dist-info'):
+        for f in list(info.glob('LICENSE*')) + list(info.glob('licenses/*')) + list(info.glob('COPYING*')):
+            if f.is_file():
+                shutil.copy2(f, lic / f"{info.name.split('-')[0]}-{f.name}")
+    shutil.copy2(STAGE / 'importer' / 'hactool' / 'LICENSE', lic / 'hactool-LICENSE.txt')
+    audio = STAGE / 'importer' / 'repo' / 'rust-prototype' / 'reference' / 'gba-audio-tools'
+    src = lic / 'gba-audio-tools-source'
+    shutil.copytree(audio, src, ignore=shutil.ignore_patterns('_native*', '__pycache__'))
+    text = f"""FireRed Reforged 3D - third-party components
 
-Python 3.12 (embedded)      PSF License        importer/python/LICENSE.txt
-numpy, pillow, lz4,         see each package's licence in importer/python/Lib/site-packages/*.dist-info
-texture2ddecoder
-gba-audio-tools             GPL-3.0-or-later   importer/repo/rust-prototype/reference/gba-audio-tools
-                            (full source of the bundled library is included alongside it)
-hactool 1.4.0               ISC                importer/hactool/LICENSE
+The game and its setup use these components. Their licence texts are in this folder.
 
-The import tools run only on files the player chooses. No game files are included.
+Python 3.12 (embedded, used by setup)   PSF License         python-LICENSE.txt
+numpy, pillow, lz4, texture2ddecoder    see their files     numpy-*, pillow-*, lz4-*, texture2ddecoder-*
+gba-audio-tools {GBA_AUDIO[1][:12]}       GPL-3.0-or-later    gba-audio-tools-source/ (full source of the
+                                                            library setup runs to record the music)
+hactool 1.4.0                           ISC                 hactool-LICENSE.txt
+
+Setup runs these tools only on files the player chooses. No game files are included.
 """
-    (STAGE / 'THIRD-PARTY-NOTICES.txt').write_text(text, encoding='utf-8')
+    (lic / 'THIRD-PARTY-NOTICES.txt').write_text(text, encoding='utf-8')
 
 
 def pack(version):

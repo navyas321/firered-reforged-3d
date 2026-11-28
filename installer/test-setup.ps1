@@ -55,6 +55,10 @@ try {
     foreach ($private in 'battle', 'music', 'letsgo', 'models') {
         Test-Check "no game-file folder assets\$private shipped" (-not (Test-Path (Join-Path $dir "assets\$private")))
     }
+    $assetSet = (@(Get-ChildItem (Join-Path $dir 'assets') -Directory | ForEach-Object { $_.Name }) | Sort-Object) -join ','
+    Test-Check 'exactly the shipped asset folders' ($assetSet -eq 'shaders,textures') "($assetSet)"
+    Test-Check 'licences and notices installed' ((Test-Path (Join-Path $dir 'licenses\THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\LICENSE')))
+    Test-Check 'install marker lists the game files' ((Get-Content (Join-Path $dir '.fr3d-install') -ErrorAction SilentlyContinue) -contains 'FireRed Reforged 3D.exe')
     $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D' -ErrorAction SilentlyContinue
     Test-Check 'Add/Remove Programs entry' ($null -ne $reg -and $reg.InstallLocation -eq $dir) "($($reg.DisplayName) $($reg.DisplayVersion))"
 

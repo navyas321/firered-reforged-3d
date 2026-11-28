@@ -168,9 +168,8 @@ mod tests {
 
     #[test]
     fn appended_payload_round_trips_and_keeps_existing_settings() {
-        let dir = std::env::temp_dir().join(format!("fr3d-payload-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let guard = crate::testdir::TestDir::new("payload");
+        let dir = guard.path().to_path_buf();
         let mut zip_bytes = Vec::new();
         {
             let mut w = zip::ZipWriter::new(io::Cursor::new(&mut zip_bytes));

@@ -102,7 +102,12 @@ pub fn shortcut_points_into(lnk: &Path, dir: &Path) -> bool {
         String::from_utf16_lossy(&units).to_lowercase()
     };
     let as_ansi = String::from_utf8_lossy(&bytes).to_lowercase();
-    wide_at(0).contains(&needle) || wide_at(1).contains(&needle) || as_ansi.contains(&needle)
+    // The folder must end at a path boundary: "...\FireRed Reforged 3D" must not match
+    // "...\FireRed Reforged 3D 2". Stored strings end in '\' (a file inside) or a NUL.
+    let bounded = |hay: &str| {
+        hay.match_indices(&needle).any(|(at, _)| matches!(hay[at + needle.len()..].chars().next(), Some('\\') | Some('\0')))
+    };
+    bounded(&wide_at(0)) || bounded(&wide_at(1)) || bounded(&as_ansi)
 }
 
 /// Every shortcut setup may create, so uninstall removes exactly these.
@@ -159,16 +164,63 @@ pub fn in_use(exe: &Path) -> bool {
     exe.exists() && std::fs::OpenOptions::new().write(true).open(exe).is_err()
 }
 
-/// Deletes `dir` a moment after this process exits (a running exe can't delete itself).
-pub fn delete_after_exit(dir: &Path) {
-    let script = format!("ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display());
-    let _ = hidden("cmd.exe").arg("/C").raw_arg(script).current_dir(std::env::temp_dir()).spawn();
+/// A running exe can't delete itself: once THIS process has exited (however long the player keeps
+/// the window open), a hidden helper deletes `file`, then `dir` if nothing else is left in it.
+pub fn delete_after_exit(file: &Path, dir: &Path) {
+    let quote = |p: &Path| p.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500; \
+         Remove-Item -LiteralPath '{file}' -Force -ErrorAction SilentlyContinue; \
+         if (-not (Get-ChildItem -LiteralPath '{dir}' -Force -ErrorAction SilentlyContinue)) \
+         {{ Remove-Item -LiteralPath '{dir}' -Force -ErrorAction SilentlyContinue }}",
+        pid = std::process::id(),
+        file = quote(file),
+        dir = quote(dir)
+    );
+    let _ = hidden("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .current_dir(std::env::temp_dir())
+        .spawn();
 }
 
-/// Deletes one file (this running setup) a moment after this process exits.
-pub fn delete_file_after_exit(file: &Path) {
-    let script = format!("ping -n 3 127.0.0.1 >nul & del /f /q \"{}\"", file.display());
-    let _ = hidden("cmd.exe").arg("/C").raw_arg(script).current_dir(std::env::temp_dir()).spawn();
+/// Name of the file setup writes into the game folder: marks the folder as ours and lists the
+/// top-level files and folders setup installed, so uninstall removes exactly those.
+pub const MARKER: &str = ".fr3d-install";
+
+/// The player's own settings and save (kept on request when uninstalling).
+pub fn is_save_file(name: &str) -> bool {
+    name == "config.ini" || name == "native-state.json" || (name.starts_with("native-state") && name.ends_with(".bak"))
+}
+
+/// Files setup itself adds besides the game files.
+pub fn is_setup_file(name: &str) -> bool {
+    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == ".setup-work"
+}
+
+/// True when `dir` can take an install: missing, empty, an existing install, or only the save and
+/// setup files a "keep my save" uninstall leaves behind.
+pub fn folder_is_ours_or_empty(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return true };
+    if dir.join(GAME_EXE).exists() || dir.join(MARKER).exists() {
+        return true;
+    }
+    entries.flatten().all(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        is_save_file(&name) || is_setup_file(&name)
+    })
+}
+
+/// Only one setup runs at a time (two would share the work folder). Returns false when another
+/// copy is already running; the guard lives for the rest of the process.
+pub fn single_instance() -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = "Local\\FireRedReforged3DSetup".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: valid NUL-terminated name; the handle is intentionally kept open until exit.
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        !(handle.is_null() || GetLastError() == ERROR_ALREADY_EXISTS)
+    }
 }
 
 pub fn launch_game(dir: &Path) -> Result<(), String> {
@@ -236,8 +288,8 @@ mod tests {
 
     #[test]
     fn config_lines_are_replaced_or_added() {
-        let dir = std::env::temp_dir().join(format!("fr3d-config-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let guard = crate::testdir::TestDir::new("config");
+        let dir = guard.path().to_path_buf();
         std::fs::write(dir.join("config.ini"), "[Prototype]\nmusic=0\nthird_person=1\n").unwrap();
         set_config(&dir, "music", "1").unwrap();
         set_config(&dir, "fullscreen", "1").unwrap();
@@ -248,8 +300,8 @@ mod tests {
 
     #[test]
     fn shortcuts_of_another_install_are_left_alone() {
-        let dir = std::env::temp_dir().join(format!("fr3d-lnk-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let guard = crate::testdir::TestDir::new("lnk");
+        let dir = guard.path().to_path_buf();
         let mine = dir.join("Mine FireRed Reforged 3D");
         std::fs::create_dir_all(&mine).unwrap();
         std::fs::write(mine.join(GAME_EXE), b"MZ").unwrap();
@@ -259,5 +311,29 @@ mod tests {
         assert!(shortcut_points_into(&lnk, Path::new(&mine.to_string_lossy().to_uppercase())));
         assert!(!shortcut_points_into(&lnk, &dir.join("Other FireRed Reforged 3D")));
         assert!(!shortcut_points_into(&dir.join("missing.lnk"), &mine));
+        // A sibling folder whose name only starts with ours is not ours.
+        let longer = dir.join("Mine FireRed Reforged 3D 2");
+        std::fs::create_dir_all(&longer).unwrap();
+        std::fs::write(longer.join(GAME_EXE), b"MZ").unwrap();
+        let other = dir.join("other.lnk");
+        shortcut(&other, &longer.join(GAME_EXE), "", &longer.join(ICON_FILE), "Play").unwrap();
+        assert!(!shortcut_points_into(&other, &mine));
+        assert!(shortcut_points_into(&other, &longer));
+    }
+
+    #[test]
+    fn a_folder_left_by_keep_my_save_can_take_the_game_again() {
+        let guard = crate::testdir::TestDir::new("folder");
+        let dir = guard.path().to_path_buf();
+        assert!(folder_is_ours_or_empty(&dir.join("not-there-yet")), "missing folder");
+        assert!(folder_is_ours_or_empty(&dir), "empty folder");
+        for f in ["config.ini", "native-state.json", "native-state.reset-1.bak", "Setup.exe", "setup-log.txt"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        assert!(folder_is_ours_or_empty(&dir), "save + setup files only");
+        std::fs::write(dir.join("holiday.jpg"), b"x").unwrap();
+        assert!(!folder_is_ours_or_empty(&dir), "someone else's files");
+        std::fs::write(dir.join(MARKER), b"data\n").unwrap();
+        assert!(folder_is_ours_or_empty(&dir), "marked as ours");
     }
 }
