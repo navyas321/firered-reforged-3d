@@ -555,7 +555,7 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
 
 #[cfg(test)]
 mod older_save_tests {
-    /// Fable's release review: the first 0.4.0 save keeps a byte-identical copy of a format-1 save,
+    /// The first 0.4.0 save keeps a byte-identical copy of a format-1 save,
     /// once; a later save never replaces it; a current save makes none.
     #[test]
     fn an_older_save_is_copied_once_before_it_is_rewritten() {

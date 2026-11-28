@@ -791,7 +791,7 @@ impl App {
                 Ok(None) => {}
             }
         });
-        // Games Setup does not read (Fable's wording for the owner's request, BL-2955).
+        // The games Setup does not read (BL-2955).
         ui.add_space(10.0);
         ui.add(egui::Label::new(RichText::new(OTHER_GAMES).color(DIM)).wrap());
     }
