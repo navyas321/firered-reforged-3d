@@ -579,10 +579,10 @@ pub(super) fn draw(
     // battle text, which both the panel and the 3D battle view show.
     let prompt = picking.as_ref().map(|team| {
         let help = match (ui, team.forced) {
-            (true, true) => format!("D-pad + {}: Send out", n(Gb::South)),
-            (true, false) => format!("D-pad + {}: Send out   {}: Back", n(Gb::South), n(Gb::East)),
-            (false, true) => "1-6, or arrows + Space: Send out".into(),
-            (false, false) => "1-6, or arrows + Space: Send out   Shift: Back".into(),
+            (true, true) => format!("D-pad + {}: Send in", n(Gb::South)),
+            (true, false) => format!("D-pad + {}: Send in   {}: Back", n(Gb::South), n(Gb::East)),
+            (false, true) => "1-6, or arrows + Space: Send in".into(),
+            (false, false) => "1-6, or arrows + Space: Send in   Shift: Back".into(),
         };
         let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
         format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
