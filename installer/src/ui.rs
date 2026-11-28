@@ -415,6 +415,9 @@ impl eframe::App for App {
     }
 }
 
+/// Under the game files list (BL-2955): the games Setup does not read.
+pub(crate) const OTHER_GAMES: &str = "You do not need Pokémon Colosseum, Pokémon XD or Pokémon Stadium 2. Setup does not use them. They are only for Pokémon beyond the first 151, which the game does not have yet.";
+
 impl App {
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
@@ -788,6 +791,9 @@ impl App {
                 Ok(None) => {}
             }
         });
+        // Games Setup does not read (Fable's wording for the owner's request, BL-2955).
+        ui.add_space(10.0);
+        ui.add(egui::Label::new(RichText::new(OTHER_GAMES).color(DIM)).wrap());
     }
 
     fn working(&mut self, ui: &mut egui::Ui) {
@@ -905,6 +911,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::version_newer;
+
+    #[test]
+    fn setup_and_the_readme_say_the_same_about_the_games_setup_does_not_read() {
+        // BL-2955: once in the README, right after the line about playing without any game files.
+        let readme = include_str!("../../README.md");
+        assert_eq!(readme.matches(super::OTHER_GAMES).count(), 1);
+        let at = readme.find(super::OTHER_GAMES).unwrap();
+        assert!(readme[..at].trim_end().ends_with("without battle sprites or music."));
+    }
 
     #[test]
     fn only_a_newer_release_is_offered_as_an_update() {
