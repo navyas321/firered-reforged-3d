@@ -558,19 +558,16 @@ pub(super) fn draw(
             "Original FireRed trainer AI and four opening moves. Fixed test starter and random seed.".into()
         };
     }
+    // FireRed's battle boxes (D-51): name, level and status; your own Pokémon also shows its HP numbers,
+    // the foe only its bar. Stats and stat stages are not shown: the battle text says when they change.
     for (label, mut text) in &mut labels {
         let m = &screen.battle.mons[label.0];
-        text.0 = format!(
-            "{}  Lv. {}\nHP  {} / {}\nAtk {}   Def {}\nStages {:+} / {:+}",
-            m.name,
-            m.level,
-            m.hp,
-            m.stats[0],
-            m.stats[1],
-            m.stats[2],
-            m.stages[0] as i8 - 6,
-            m.stages[1] as i8 - 6
-        );
+        let status = m.status_label().map(|s| format!("  {s}")).unwrap_or_default();
+        text.0 = if label.0 == 0 {
+            format!("{}  Lv. {}{status}\nHP  {} / {}", m.name, m.level, m.hp, m.stats[0])
+        } else {
+            format!("{}  Lv. {}{status}", m.name, m.level)
+        };
     }
     for (bar, mut node) in &mut bars {
         let m = &screen.battle.mons[bar.0];
