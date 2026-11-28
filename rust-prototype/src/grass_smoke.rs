@@ -3,7 +3,7 @@
 //! until the game starts a real wild battle. Writes grass-smoke-result.json next to the exe and exits
 //! 1 if no battle starts within the step budget or the encounter reports an error.
 
-use super::{Simulation, battle_screen, persistence};
+use super::{Simulation, battle_screen, music, persistence};
 use bevy::prelude::*;
 use firered_native_prototype::Cell;
 use std::path::PathBuf;
@@ -21,6 +21,8 @@ pub(super) struct GrassSmoke {
     strip: Option<(Cell, Cell)>,
     last: Option<Cell>,
     steps: u32,
+    /// Frames since the wild battle started (the music system may run a frame later).
+    since_battle: u32,
 }
 
 impl GrassSmoke {
@@ -90,30 +92,36 @@ pub(super) fn drive(
 
 /// Passes as soon as a wild battle starts; fails on an encounter error or the budget.
 pub(super) fn check(
-    smoke: Res<GrassSmoke>,
+    mut smoke: ResMut<GrassSmoke>,
+    music: Res<music::Music>,
     battle: Res<battle_screen::Screen>,
     session: Res<persistence::Session>,
     s: Res<Simulation>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let Some(path) = &smoke.result else { return };
+    let Some(path) = smoke.result.clone() else { return };
     let started = battle.active && battle.integrated;
+    if started {
+        smoke.since_battle += 1;
+    }
+    let battle_music = music.wanted == Some("battle_wild");
     let error = (!session.error.is_empty()).then(|| session.error.clone());
-    let out_of_budget = smoke.steps > STEP_BUDGET || smoke.frame > FRAME_BUDGET;
-    if !(started || error.is_some() || out_of_budget) {
+    let out_of_budget = smoke.steps > STEP_BUDGET || smoke.frame > FRAME_BUDGET || smoke.since_battle > 10;
+    if !((started && battle_music) || error.is_some() || out_of_budget) {
         return;
     }
-    let passed = started && error.is_none();
+    let passed = started && battle_music && error.is_none();
     let json = serde_json::json!({
         "passed": passed,
         "wild_battle_started": started,
+        "music": music.wanted,
         "steps_in_grass": smoke.steps,
         "frames": smoke.frame,
         "map": s.game.map,
         "strip": smoke.strip.map(|(a, b)| [[a.0, a.1], [b.0, b.1]]),
         "error": error,
     });
-    let _ = std::fs::write(path, serde_json::to_string_pretty(&json).unwrap_or_default());
+    let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
     println!("grass smoke: {}", if passed { "PASS" } else { "FAIL" });
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
 }

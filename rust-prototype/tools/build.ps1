@@ -13,8 +13,8 @@ try {
     cargo test --lib --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
     # Controller mapping/prompt and display (fullscreen, render size) unit tests (binary crate).
-    if ($Release) { cargo test --release --bin firered-native-prototype --locked -- gamepad:: display:: }
-    else { cargo test --bin firered-native-prototype --locked -- gamepad:: display:: }
+    if ($Release) { cargo test --release --bin firered-native-prototype --locked -- gamepad:: display:: music:: }
+    else { cargo test --bin firered-native-prototype --locked -- gamepad:: display:: music:: }
     if ($LASTEXITCODE) { throw 'Controller and display unit tests failed' }
     if ($Release) { cargo build --release --locked; $profile='release' }
     else { cargo build --locked; $profile='debug' }

@@ -88,6 +88,8 @@ try {
         Test-Check 'FireRed import' ($r.Code -eq 0 -and $r.Json.ok) "(exit $($r.Code))"
         Test-Check 'battle sprites imported' ((Get-ChildItem (Join-Path $dir 'assets\battle') -File -ErrorAction SilentlyContinue).Count -gt 0)
         Test-Check 'music imported and switched on' ((Test-Path (Join-Path $dir 'assets\music\pallet.wav')) -and ((Get-Content (Join-Path $dir 'config.ini')) -contains 'music=1'))
+        $themes = 'battle_wild', 'battle_trainer', 'victory_wild', 'victory_trainer' | Where-Object { -not (Test-Path (Join-Path $dir "assets\music\$_.wav")) }
+        Test-Check 'battle and victory music imported' ($themes.Count -eq 0) "(missing: $($themes -join ', '))"
         $g = Invoke-Game @('--check')
         Test-Check 'installed game data check with ROM assets' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code))"
         Test-Check 'no ROM copy left behind' (@(Get-ChildItem $dir -Recurse -Filter '*.gba').Count -eq 0)
