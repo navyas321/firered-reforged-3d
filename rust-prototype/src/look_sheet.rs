@@ -24,8 +24,8 @@ const SETTLE: f32 = 1.2;
 const AFTER: f32 = 0.3;
 /// Seconds the whole run may take.
 const RUN_LIMIT: f32 = 900.;
-/// Where the player stands on Route 1.
-const FIELD_SPOT: Cell = Cell(14, 14);
+/// Where the player stands on Route 1: open behind him for the camera, open ahead for the kind.
+const FIELD_SPOT: Cell = Cell(11, 6);
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 enum Stage {
@@ -70,12 +70,13 @@ impl LookSheet {
     }
 }
 
-/// The square around a model of height `h` standing at `at`, in the scene picture's pixels.
+/// The square around a model of height `h` whose feet are at `at`, in the scene picture's pixels, with
+/// room for a wide kind (Muk's slime) and its shadow.
 fn frame(camera: &Camera, eye: &GlobalTransform, at: Vec3, h: f32) -> Option<(f32, f32, f32)> {
     let low = camera.world_to_viewport(eye, at).ok()?;
     let high = camera.world_to_viewport(eye, at + Vec3::Y * h.max(0.3)).ok()?;
     let centre = (low + high) / 2.;
-    Some((centre.x, centre.y, ((low - high).length() * 0.8).max(70.)))
+    Some((centre.x, centre.y, ((low - high).length() * 0.95).max(80.)))
 }
 
 /// Plays the keys and takes the pictures (PreUpdate, after the controller translation).
@@ -144,7 +145,9 @@ pub(super) fn drive(
     let shot = |c: &mut Commands, sheet: &mut LookSheet, view: &str, at: Vec3| {
         let Ok((camera, eye)) = cameras.single() else { return };
         let file = format!("{key}-{view}.png");
-        let (x, y, half) = frame(camera, eye, at, catalog.height(&key)).unwrap_or((0., 0., 0.));
+        // A floating kind is framed where it floats; people by their own height.
+        let h = if person { catalog.height(&key).max(1.6) } else { catalog.height(&key) };
+        let (x, y, half) = frame(camera, eye, at + Vec3::Y * catalog.float_height(&key), h).unwrap_or((0., 0., 0.));
         sheet.pictures.push(serde_json::json!({"key": key, "view": view, "file": file, "x": x, "y": y, "half": half}));
         c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(file)));
     };
@@ -158,8 +161,7 @@ pub(super) fn drive(
                 return;
             }
             std::fs::create_dir_all(&dir).ok();
-            // Route 1's open ground below the big grass patch, facing north: the kind stands with the
-            // tall grass behind it.
+            // Route 1's tall grass by the path, facing north up the route (the sun from the left).
             s.place("route1", FIELD_SPOT, Some(Cell(FIELD_SPOT.0, FIELD_SPOT.1 - 1)));
             sheet.next(if sheet.crowd { Stage::Crowd } else { Stage::Field });
             sheet.since = -1.5;

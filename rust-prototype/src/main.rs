@@ -707,6 +707,13 @@ fn main() {
                         title: "FireRed Reforged 3D".into(),
                         resolution: (1280, 720).into(),
                         mode: start_mode,
+                        // `--no-vsync` (hidden): frames not held to the display's refresh, so a frame-time
+                        // measurement sees the real cost (the look sheet's `--crowd`).
+                        present_mode: if args.iter().any(|a| a == "--no-vsync") {
+                            bevy::window::PresentMode::AutoNoVsync
+                        } else {
+                            bevy::window::PresentMode::default()
+                        },
                         // Test runs keep the window hidden so they never flash up or take focus
                         // on a PC someone is using (the controller smoke feeds synthetic input and
                         // needs no focus). A test run asked to be fullscreen has to be shown.
