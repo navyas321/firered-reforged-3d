@@ -50,6 +50,11 @@ jobs:
           $version = (Get-Content ../VERSION).Trim()
           # The owner calls 1.0 when the game is stable; until then every version stays 0.x.
           if ([int]($version.Split('.')[0]) -ge 1) { throw "VERSION ${version}: versions stay below 1.0 until the project is declared stable." }
+          # The two programs carry the same version (the release pull request bumps all three).
+          foreach ($toml in 'Cargo.toml', '../installer/Cargo.toml') {
+            $crate = (Select-String -Path $toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+            if ($crate -ne $version) { throw "$toml says version $crate but VERSION is $version; bump them together." }
+          }
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version). Bump VERSION first." }
           } else {
@@ -66,6 +71,10 @@ jobs:
           C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
           if ($LASTEXITCODE) { throw 'pacman install failed' }
           C:\msys64\mingw64\bin\gcc.exe --version
+          # The runtime DLLs that ship with the game must be the recorded versions (see the file).
+          $want = Get-Content ../installer/mingw-runtime.txt | Where-Object { $_ -and -not $_.StartsWith('#') }
+          $have = C:\msys64\usr\bin\pacman.exe -Q mingw-w64-x86_64-libgcc mingw-w64-x86_64-libstdc++ mingw-w64-x86_64-libwinpthread
+          if (Compare-Object $want $have) { throw "MinGW runtime changed: now '$($have -join ', ')'. Test it, then update installer/mingw-runtime.txt." }
 
       - name: Rust toolchain (stable GNU, project-local)
         run: |
