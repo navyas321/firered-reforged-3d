@@ -55,6 +55,9 @@ pub(super) struct Probe {
     /// Frames since the current model was drawn, and the longest of those frames.
     watch: u32,
     worst_frame_ms: f64,
+    /// The longest of the first frames of each model, in load order (D-14 / D-31 numbers).
+    first_frames: Vec<f64>,
+    current_worst: f64,
     load_ms: Vec<(String, f64)>,
     memory: Vec<(String, f64, f64)>,
     settle: f32,
@@ -103,8 +106,12 @@ pub(super) fn run(
                 let ready = roots.get(e).is_ok_and(|r| r.ready);
                 if ready {
                     probe.watch += 1;
-                    probe.worst_frame_ms = probe.worst_frame_ms.max(time.delta_secs_f64() * 1000.);
+                    let ms = time.delta_secs_f64() * 1000.;
+                    probe.worst_frame_ms = probe.worst_frame_ms.max(ms);
+                    probe.current_worst = probe.current_worst.max(ms);
                     if probe.watch >= 3 {
+                        let worst = std::mem::take(&mut probe.current_worst);
+                        probe.first_frames.push(worst);
                         c.entity(e).despawn();
                         probe.shown = None;
                         probe.index += 1;
@@ -184,6 +191,12 @@ pub(super) fn run(
                 "load_ms_worst": worst.map(|(k, ms)| serde_json::json!([k, ms])),
                 "failed_to_load": failed,
                 "longest_frame_while_a_model_first_appears_ms": probe.worst_frame_ms,
+                "first_appearance_frame_ms": {
+                    let mut v = probe.first_frames.clone();
+                    v.sort_by(f64::total_cmp);
+                    let at = |q: f64| v.get(((v.len() as f64 - 1.) * q).round() as usize).copied().unwrap_or(0.);
+                    serde_json::json!({"first_model": probe.first_frames.first(), "median": at(0.5), "p95": at(0.95), "over_8ms": v.iter().filter(|ms| **ms > 8.).count(), "models": v.len()})
+                },
                 "memory_mb": probe.memory.iter().map(|(l, ws, p)| serde_json::json!({"when": l, "working_set": ws, "private": p})).collect::<Vec<_>>(),
                 "load_ms": probe.load_ms.iter().map(|(k, ms)| serde_json::json!([k, ms])).collect::<Vec<_>>(),
             });

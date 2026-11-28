@@ -14,11 +14,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, char2glb, anim_names
 
 LAST_DEX = 151
-def drawn_height(dex_m):
-    """Drawn height in metres, one rule for every kind (decision D-16): below 0.7 m small kinds are
-    lifted (0.7 x sqrt(h / 0.7), so Pidgey is 0.46 m, not 0.3, next to Red's 1.75); from 0.7 m up the
-    true Pokedex height (Charizard 1.7, Snorlax 2.1); everything clamped to 0.35-2.2 m (Onix 2.2)."""
-    h = 0.7 * math.sqrt(dex_m / 0.7) if dex_m < 0.7 else dex_m
+def drawn_height(native_m):
+    """Drawn height in metres (decisions D-16 and D-33). The base is the model's own height as Let's Go
+    authored it (first Idle frame, whole body, the same 0.01 scale as the people, so Red is 1.47 m):
+    Let's Go's artists balanced those sizes against its people and doors. Below 0.7 m small kinds are
+    lifted (0.7 x sqrt(h / 0.7): Pidgey 0.27 -> 0.43); everything is clamped to 0.35-2.2 m (Charizard
+    2.36, Gyarados 2.33 and Onix 4.41 -> 2.2)."""
+    h = 0.7 * math.sqrt(native_m / 0.7) if native_m < 0.7 else native_m
     return round(min(2.2, max(0.35, h)), 2)
 
 
@@ -77,11 +79,11 @@ def main(romfs, only=None):
             # A few packs (Metapod, Mr. Mime, Ditto) have no readable animation names: let the
             # converter find Idle / Walk / Run by their motion instead (battle clips then use Idle).
             by_motion = clips['Idle'] is None
-            height = drawn_height(k['height_m'])
             dst = os.path.join(models, key, key + '.glb')
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + '.new'
-            info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, target_height=height)
+            info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height)
+            height = info['height']
             if 'Idle' not in info['clips']:
                 os.remove(tmp)
                 raise ValueError('no idle animation')
@@ -91,7 +93,8 @@ def main(romfs, only=None):
             if entry is None:
                 entry = by_key[key] = {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
                 manifest.append(entry)
-            entry.update(height=height, source='letsgo', letsgo_pack=rel, moves=moves, dex=k['dex'],
+            entry.update(height=height, native_m=round(info['native_m'], 3), pokedex_m=k['height_m'], source='letsgo',
+                         letsgo_pack=rel, moves=moves, dex=k['dex'],
                          roam_speed=roam_speed(k['base_speed']),
                          weight_kg=k['weight_kg'], clips=info['clips'],
                          clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],

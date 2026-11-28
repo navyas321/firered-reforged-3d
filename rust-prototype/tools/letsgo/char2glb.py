@@ -133,9 +133,11 @@ def travel_speed(a):
     (x0, _, z0), (x1, _, z1) = tr[0][1], tr[-1][1]
     return math.hypot(x1 - x0, z1 - z0) / max(1, a['frames'] - 1) * a['fps']
 
-def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True):
+def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None):
     """clips: optional {glTF clip name: parsed gfbanm}; default finds trainer Idle/Walk/Run.
-    target_height: optional height in tiles; overrides scale (used for battle previews)."""
+    target_height: optional height in tiles; overrides scale (used for battle previews).
+    size_rule: optional function from the native height (metres at `scale`, first Idle frame, whole
+    body) to the height to draw; overrides target_height (decision D-33)."""
     files = gfpak.read(pack)
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
     if not os.path.isdir(texdir):
@@ -246,7 +248,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         if 'JOINTS_0' in attrs: node['skin'] = 0
         g.j['nodes'].append(node)
         mesh_nodes.append(len(g.j['nodes']) - 1)
-    if target_height:
+    native_m = None
+    if target_height or size_rule:
         # Size from the main body mesh in the pose the game draws: the first frame of Idle. The bind
         # pose can be much taller or shorter (Bulbasaur's vines stand upright in it), which drew models
         # 18-30% off their intended height (look report, BL-2866 R5).
@@ -267,6 +270,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             parts.append(pos)
         pos = np.vstack(parts) if parts else np.zeros((1, 3))
         lo, hi = np.percentile(pos[:, 1], 0.5), np.percentile(pos[:, 1], 99.5)   # ignore stray verts
+        native_m = float((hi - lo) * scale)
+        if size_rule:
+            target_height = size_rule(native_m)
         scale = target_height / max(1e-3, hi - lo)
     g.j['nodes'].append(dict(name='letsgo_char', scale=[scale] * 3, children=roots + mesh_nodes))
     g.j['scenes'][0]['nodes'] = [len(g.j['nodes']) - 1]
@@ -301,7 +307,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     g.save(out)
     speeds = {k: round(v[1] * scale, 3) for k, v in clips.items()}
     info_scale = scale
-    return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5))
+    return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
+                native_m=native_m, height=target_height)
 
 if __name__ == '__main__':
     a = sys.argv[1:]
