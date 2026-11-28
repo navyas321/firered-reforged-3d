@@ -573,7 +573,14 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
         // import_all.py prints "== <script>" as it starts each of its five stages.
         run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
             if let Some((i, name)) = letsgo_stage(seen) {
-                cx.activity(&format!("Building Let's Go models: {name} ({i} of 5)"), Some((i - 1) as f32 / 5.0));
+                // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind.
+                match pokemon_progress(seen).filter(|_| i == 5) {
+                    Some((n, total)) => cx.activity(
+                        &format!("Building Let's Go models: Pokémon {n} of {total} (5 of 5)"),
+                        Some((4.0 + n as f32 / total as f32) / 5.0),
+                    ),
+                    None => cx.activity(&format!("Building Let's Go models: {name} ({i} of 5)"), Some((i - 1) as f32 / 5.0)),
+                }
             }
         })
         .map_err(|e| {
@@ -585,6 +592,15 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
     result
+}
+
+/// How far the Pokémon importer is: the last "pokemon <n>/<total> <key>: ..." line it printed.
+fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
+    let last = output.lines().rev().find(|l| l.starts_with("pokemon ") && l.contains('/'))?;
+    let (n, rest) = last["pokemon ".len()..].split_once('/')?;
+    let total = rest.split(' ').next()?;
+    let (n, total) = (n.parse().ok()?, total.parse().ok()?);
+    (total > 0).then_some((n, total))
 }
 
 /// The Let's Go import stage the output has reached: (1-based index, plain name).

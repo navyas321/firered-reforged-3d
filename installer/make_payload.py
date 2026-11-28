@@ -167,6 +167,8 @@ def stage_import_tools():
     data = repo / 'rust-prototype' / 'data'
     data.mkdir(parents=True)
     shutil.copy2(PROTO / 'data' / 'world.json', data / 'world.json')
+    # The Let's Go Pokemon importer takes its kinds, Pokedex numbers and sizes from core.json.
+    shutil.copy2(PROTO / 'data' / 'core.json', data / 'core.json')
     symbols = repo / 'FireRedLeafGreenRecomp' / 'variants' / 'firered' / 'symbols'
     symbols.mkdir(parents=True)
     for name in ('all_symbols.tsv', 'all_symbols_rev1.tsv'):

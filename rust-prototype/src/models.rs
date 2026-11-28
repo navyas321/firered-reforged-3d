@@ -30,15 +30,37 @@ pub(super) struct Character {
     action: Option<(usize, f32)>,
 }
 struct Model {
-    gltf: Handle<bevy::gltf::Gltf>,
-    scene: Handle<Scene>,
+    /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
+    /// few hundred MB in memory if all were loaded at start), and dropped when nothing shows it.
+    path: String,
+    /// Drawn height in tiles (metres), from the importer.
+    height: f32,
+    /// "walk", "hop" (no walking clip: it gets around on its idle animation) or "static".
+    moves: String,
     /// Tiles per second the Idle/Walk/Run clip covers at 1x (0 = unknown); used to
     /// pick the clip and playback rate so feet match ground speed.
     speeds: [f32; 3],
 }
 #[derive(Resource)]
-pub(super) struct Catalog(HashMap<String, Model>);
+pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
 impl Catalog {
+    fn scene(&self, key: &str) -> Handle<Scene> {
+        self.1.load(GltfAssetLabel::Scene(0).from_asset(self.0[key].path.clone()))
+    }
+    fn gltf(&self, key: &str) -> Handle<bevy::gltf::Gltf> {
+        self.1.load(self.0[key].path.clone())
+    }
+    /// How a roaming Pokémon with this model gets around (BL-2866). Bigger kinds walk a little faster.
+    pub(super) fn movement(&self, key: &str) -> Option<firered_native_prototype::roam::Movement> {
+        use firered_native_prototype::roam::Movement;
+        let m = self.0.get(key)?;
+        let speed = (1.0 + 0.5 * m.height).clamp(1.2, 2.2);
+        Some(match m.moves.as_str() {
+            "hop" => Movement::Hop(speed),
+            "static" => Movement::Static,
+            _ => Movement::Walk(speed),
+        })
+    }
     /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
     pub(super) fn has(&self, key: &str) -> bool {
         self.0.contains_key(key)
@@ -164,7 +186,7 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
         Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None },
-        SceneRoot(catalog.0[key].scene.clone()),
+        SceneRoot(catalog.scene(key)),
         Transform::from_translation(at),
         Visibility::Hidden,
     ))
@@ -185,7 +207,7 @@ pub(super) fn setup(
         .and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok())
         .filter(|m| m.iter().any(|e| e["key"] == "red"));
     let manifest: Vec<serde_json::Value> = runtime.unwrap_or_else(|| serde_json::from_str(include_str!("../models-default.json")).expect("Default model manifest"));
-    let mut catalog = Catalog(HashMap::new());
+    let mut catalog = Catalog(HashMap::new(), server.clone());
     for entry in manifest {
         let key = entry["key"].as_str().unwrap();
         let path = entry["file"].as_str().unwrap();
@@ -194,8 +216,9 @@ pub(super) fn setup(
             speeds[i] = v.as_f64().unwrap_or(0.) as f32;
         }
         catalog.0.insert(key.into(), Model {
-            gltf: server.load(path.to_owned()),
-            scene: server.load(GltfAssetLabel::Scene(0).from_asset(path.to_owned())),
+            path: path.to_owned(),
+            height: entry["height"].as_f64().unwrap_or(1.) as f32,
+            moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
             speeds,
         });
     }
@@ -251,11 +274,15 @@ fn scene_ready(
     eprintln!("[slice-model] ready {}", root.key);
     // Battle models are on the main layer too, for the 3D battle stage.
     let layers = match root.role { Role::Battle(i) => RenderLayers::from_layers(&[0, i + 1]), _ => RenderLayers::layer(0) };
-    let gltf = gltfs.get(&catalog.0[&root.key].gltf);
+    let gltf = gltfs.get(&catalog.gltf(&root.key));
     for child in children.iter_descendants(event.entity) {
         c.entity(child).insert(layers.clone());
         if let (Ok(mut player), Some(gltf)) = (players.get_mut(child), gltf) {
-            let Some(base) = ["Idle", "Walk", "Run"].into_iter().map(|name| gltf.named_animations.get(name).cloned()).collect::<Option<Vec<_>>>() else { continue };
+            // A model without a walking clip (moves "hop") uses its idle clip for walking and running.
+            let Some(idle) = gltf.named_animations.get("Idle").cloned() else { continue };
+            let walk = gltf.named_animations.get("Walk").cloned().unwrap_or_else(|| idle.clone());
+            let run = gltf.named_animations.get("Run").cloned().unwrap_or_else(|| walk.clone());
+            let base = vec![idle, walk, run];
             let extra: Vec<_> = ["Attack", "Hurt", "Faint"].into_iter()
                 .map(|name| gltf.named_animations.get(name).cloned().unwrap_or_else(|| base[0].clone())).collect();
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));

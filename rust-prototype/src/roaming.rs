@@ -121,9 +121,9 @@ pub(super) fn update(
             let modified = RateModifiers::from_party(&session.data, &session.state).threshold(t.rate, false).max(1);
             f32::from(t.rate) * 16. / f32::from(modified)
         });
-        // Every Let's Go model walks; the importer's per-kind class (walk / hop / static) and
-        // size-based speed arrive with R5.
-        let movement_of = |_: &str| roam::Movement::Walk(1.5);
+        // Walk / hop / static and speed from the imported model; a kind without one (drawn as a
+        // marker) walks at 1.5 tiles a second.
+        let movement_of = |species: &str| catalog.movement(&model_key(species)).unwrap_or(roam::Movement::Walk(1.5));
         let blocked = |_: Cell| false;
         // A model is ready once its scene has loaded; a marker at once.
         let entities = &roamers.entities;
