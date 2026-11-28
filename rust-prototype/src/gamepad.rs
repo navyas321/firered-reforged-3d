@@ -35,11 +35,29 @@ const MOUSE_SWITCH: f32 = 4.0;
 const STEAM_NOTICE_AFTER: u32 = 3;
 /// The one-time notice (D-29).
 pub(super) const STEAM_NOTICE: &str = "Steam is also sending your controller as a keyboard. If buttons act twice, turn off Steam's desktop controller layout (Steam > Settings > Controller).";
-const STEAM_DESKTOP_KEYS: [KeyCode; 13] = [
-    KeyCode::Enter, KeyCode::Space, KeyCode::PageUp, KeyCode::PageDown, KeyCode::Escape, KeyCode::Tab,
-    KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight,
-    KeyCode::ControlLeft, KeyCode::AltLeft, KeyCode::AltRight,
-];
+/// Frames after its controller input was last down that a key still counts as Steam's copy of it: Steam
+/// sends the copy as the button goes down, and it can arrive a frame or two late, after a quick tap.
+/// A key pressed later than that is the keyboard's own.
+const STEAM_COPY_FRAMES: u64 = 2;
+
+/// The keys Steam's desktop layout sends for one controller input (none for the others).
+fn steam_copy_of(source: Source) -> &'static [KeyCode] {
+    match source {
+        Source::Button(GamepadButton::South) => &[KeyCode::Enter],
+        Source::Button(GamepadButton::East) => &[KeyCode::Space],
+        Source::Button(GamepadButton::West) => &[KeyCode::PageUp],
+        Source::Button(GamepadButton::North) => &[KeyCode::PageDown],
+        Source::Button(GamepadButton::Select) => &[KeyCode::Escape],
+        Source::Button(GamepadButton::Start) => &[KeyCode::Tab],
+        Source::Button(GamepadButton::LeftTrigger) => &[KeyCode::ControlLeft],
+        Source::Button(GamepadButton::RightTrigger) => &[KeyCode::AltLeft, KeyCode::AltRight],
+        Source::Button(GamepadButton::DPadUp) | Source::Stick(Dir::Up) => &[KeyCode::ArrowUp],
+        Source::Button(GamepadButton::DPadDown) | Source::Stick(Dir::Down) => &[KeyCode::ArrowDown],
+        Source::Button(GamepadButton::DPadLeft) | Source::Stick(Dir::Left) => &[KeyCode::ArrowLeft],
+        Source::Button(GamepadButton::DPadRight) | Source::Stick(Dir::Right) => &[KeyCode::ArrowRight],
+        _ => &[],
+    }
+}
 
 /// Settings rows reachable with the D-pad: the key the settings menu already reads, and its label.
 /// The two-press save reset (R) is left keyboard-only on purpose.
@@ -155,6 +173,9 @@ pub(super) struct Pad {
     /// whether it was shown, and the seconds it still shows.
     steam_copies: u32,
     steam_notice_given: bool,
+    /// The frame each copy key's own controller input was last down (BL-2933), and this frame.
+    copy_source_seen: HashMap<KeyCode, u64>,
+    frame: u64,
     pub steam_notice_left: f32,
     /// One-frame key presses (the View gesture) released on the next frame.
     pulse: Vec<KeyCode>,
@@ -485,10 +506,21 @@ pub(super) fn translate(
 
     // Steam's desktop layout copies each controller input as a key press, so the game got both.
     // Taken as keyboard use, the copies flipped the prompts on every step, and View's Escape could
-    // close the game (BL-2921, BL-2923, BL-2924). While any controller input is down, those keys
-    // are copies: they neither count as keyboard use nor act (the controller's own mapping does).
-    if !down.is_empty() {
-        let copies: Vec<KeyCode> = typed.iter().copied().filter(|k| STEAM_DESKTOP_KEYS.contains(k)).collect();
+    // close the game (BL-2921, BL-2923, BL-2924). A key is a copy only when its own controller input
+    // (A Enter, B Space, X Page Up, Y Page Down, View Escape, Menu Tab, LB Ctrl, RB Alt, D-pad and
+    // stick arrows) is down or was a moment ago: copies neither count as keyboard use nor act (the
+    // controller's own mapping does). Any other key acts, even while the stick is held (BL-2933: Space
+    // on the keyboard used to be lost while walking with the stick).
+    pad.frame += 1;
+    let frame = pad.frame;
+    for (_, source) in &down {
+        for key in steam_copy_of(*source) {
+            pad.copy_source_seen.insert(*key, frame);
+        }
+    }
+    {
+        let seen = &pad.copy_source_seen;
+        let copies: Vec<KeyCode> = typed.iter().copied().filter(|k| seen.get(k).is_some_and(|f| frame - f <= STEAM_COPY_FRAMES)).collect();
         for k in &copies {
             if !pad.held.values().any(|v| v.contains(k)) {
                 keys.reset(*k);
@@ -695,7 +727,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 36;
+const EXPECTED_CHECKS: usize = 37;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -829,10 +861,16 @@ pub(super) fn pad_smoke(
         }
         5 => {
             kb.push(key_event(up, false));
+            kb.push(key_event(KeyCode::PageUp, true));
             t.wait = 3;
         }
         6 => {
             t.check("keyboard key-up does not drop a pad-held key", keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
+            // A keyboard key the controller is not pressing still acts while the D-pad is held
+            // (BL-2933): only a key matching a held or just-pressed controller input is Steam's copy.
+            let page_up = keys.pressed(KeyCode::PageUp);
+            t.check("a keyboard key the controller is not pressing still acts", page_up, format!("PageUp pressed = {page_up}"));
+            kb.push(key_event(KeyCode::PageUp, false));
             // A key arriving while the controller holds a direction is Steam Input's desktop layout
             // copying the controller (BL-2921): the prompts stay on the controller.
             t.check("a key the controller is also pressing keeps controller prompts", pad.active && hud.contains("A: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
