@@ -83,10 +83,40 @@ pub fn eligible(map: &Map, c: Cell) -> bool {
 
 /// A map can have roaming Pokémon: a 12-slot land table whose every kind can start a battle, and not
 /// a Pokémon Tower floor or the Safari Zone (their battles are not ported).
-pub fn roamable(map_id: &str, table: Option<&WildGroup>, battle_has: impl Fn(&str) -> bool) -> bool {
+/// `battle_ready(kind, min_level, max_level)` says a wild battle with that kind can start at every
+/// level in the range (the game passes [`battle_ready`]).
+pub fn roamable(map_id: &str, table: Option<&WildGroup>, battle_ready: impl Fn(&str, u8, u8) -> bool) -> bool {
     !map_id.starts_with("pokemon_tower")
         && !map_id.starts_with("safari_zone")
-        && table.is_some_and(|t| t.slots.len() == 12 && t.slots.iter().all(|s| battle_has(&s.species)))
+        && table.is_some_and(|t| t.slots.len() == 12 && t.slots.iter().all(|s| battle_ready(&s.species, s.min_level, s.max_level)))
+}
+
+/// A wild battle with `kind` can start at every level from `min_level` to `max_level`: the battle
+/// data has the kind and every move it knows at those levels (its last four level-up moves, as
+/// `Pokemon::create` gives it).
+pub fn battle_ready(core: &crate::core::Data, battle: &crate::battle::Data, kind: &str, min_level: u8, max_level: u8) -> bool {
+    if !battle.species.iter().any(|s| s.name.eq_ignore_ascii_case(kind)) {
+        return false;
+    }
+    let Some(info) = core.id(&format!("SPECIES_{}", kind.to_ascii_uppercase())).ok().and_then(|id| core.species.get(&id)) else {
+        return false;
+    };
+    let ported = |m: u16| core.ids.iter().any(|(name, &v)| v == m && name.starts_with("MOVE_") && battle.moves.contains_key(name));
+    (min_level..=max_level).all(|level| {
+        let mut known: Vec<u16> = Vec::new();
+        for &[learn_level, m] in &info.learnset {
+            if learn_level > u16::from(level) {
+                break;
+            }
+            if !known.contains(&m) {
+                if known.len() == 4 {
+                    known.remove(0);
+                }
+                known.push(m);
+            }
+        }
+        known.into_iter().all(ported)
+    })
 }
 
 /// Seconds between new roaming Pokémon: 3 s at FireRed rate 21, slower for rarer areas, clamped to
@@ -583,7 +613,7 @@ mod tests {
                 map_id: map,
                 map: self.world.map(map),
                 table,
-                roamable: roamable(map, table, |_| true),
+                roamable: roamable(map, table, |_, _, _| true),
                 enabled: true,
                 frozen: false,
                 player_pos: [player.0 as f32, player.1 as f32],
@@ -899,12 +929,18 @@ mod tests {
     fn roamable_maps() {
         let enc = Data::source();
         let battle = crate::battle::Data::source();
-        let has = |k: &str| battle.species.iter().any(|s| s.name.eq_ignore_ascii_case(k));
+        let core = crate::core::Data::source();
+        let has = |k: &str, lo: u8, hi: u8| battle_ready(&core, &battle, k, lo, hi);
         let table = |m: &str| enc.encounters.get(m).and_then(|e| e.land.as_ref());
         assert!(roamable("route1", table("route1"), has));
         assert!(!roamable("pokemon_tower_3f", table("pokemon_tower_3f"), has));
         assert!(!roamable("safari_zone_center", table("safari_zone_center"), has));
-        assert!(!roamable("route1", table("route1"), |k| k != "Rattata"), "a kind the battle data lacks");
+        assert!(!roamable("route1", table("route1"), |k, _, _| k != "Rattata"), "a kind the battle data lacks");
+        // A kind whose moves at its levels are not all in the battle data: the battle could not start.
+        let mut fewer = crate::battle::Data::source();
+        fewer.moves.remove("MOVE_TACKLE");
+        assert!(!battle_ready(&core, &fewer, "Rattata", 2, 4), "Rattata knows Tackle from level 1");
+        assert!(!roamable("route1", table("route1"), |k, lo, hi| battle_ready(&core, &fewer, k, lo, hi)));
         assert!(!roamable("pallet_town", table("pallet_town"), has), "no land table");
     }
 

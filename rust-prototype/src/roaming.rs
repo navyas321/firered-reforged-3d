@@ -28,6 +28,8 @@ pub(super) struct Roamers {
     pub battles: u32,
     /// CPU time of the last roaming update, in microseconds (design test 16).
     pub cost_us: f32,
+    /// `roam::roamable` for the current map, worked out once per map.
+    roamable: Option<(String, bool)>,
     marker: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
 }
 
@@ -43,6 +45,7 @@ impl Roamers {
             applies: false,
             battles: 0,
             cost_us: 0.,
+            roamable: None,
             marker: None,
         }
     }
@@ -100,7 +103,14 @@ pub(super) fn update(
     let events = {
         let map = s.world.map(&map_id);
         let table = field.encounter_data.encounters.get(&map_id).and_then(|m| m.land.as_ref());
-        let roamable = roam::roamable(&map_id, table, |k| battle.data.species.iter().any(|sp| sp.name.eq_ignore_ascii_case(k)));
+        let roamable = match &roamers.roamable {
+            Some((m, r)) if *m == map_id => *r,
+            _ => {
+                let r = roam::roamable(&map_id, table, |k, lo, hi| roam::battle_ready(&session.data, &battle.data, k, lo, hi));
+                roamers.roamable = Some((map_id.clone(), r));
+                r
+            }
+        };
         let enabled = p.wild_encounters && p.roaming;
         roamers.applies = enabled && roamable;
         let repel_lead_level = match session.state.events.var_get(0x4020) {

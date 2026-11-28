@@ -1,4 +1,4 @@
-//! `--roam-smoke [route1|route22|steps]` (BL-2866), hidden and silent:
+//! `--roam-smoke [route1|route22|steps|baseline|mtmoon|mtmoon-baseline]` (BL-2866), hidden and silent:
 //! - route1 / route22: picks a starter, stands in the grass and waits for roaming Pokémon; checks
 //!   they appear within 5 s, move, and only ever stand on eligible ground; then steps onto one and
 //!   checks the battle is with that kind and level and the music switches; runs away and checks the
@@ -6,6 +6,10 @@
 //!   Let's Go model, so its roaming Pokémon are drawn as markers.
 //! - steps: walks Route 1's grass for 500 steps with roaming on: no battle may start from a hidden
 //!   step roll (only from touching a roaming Pokémon, which is run from).
+//! - mtmoon: the route1 checks on Mt. Moon 1F (a cave floor instead of tall grass). Roaming applies
+//!   there only once the battles have every move its wild Pokémon know (Astonish, Encore, Mud Sport,
+//!   Stun Spore are missing today), so this mode fails until then.
+//! - baseline / mtmoon-baseline: the same watch with roaming off, for the frame-time comparison.
 //! Writes roam-smoke-result.json next to the exe; exit 1 on failure. Add `--roam-seed N` to vary.
 use super::{Simulation, battle_screen, music, persistence, roaming};
 use bevy::prelude::*;
@@ -20,6 +24,10 @@ pub(super) enum Mode {
     Steps,
     /// Route 1 with roaming off: the frame-time baseline (design test 16).
     Baseline,
+    /// The Route 1 checks on Mt. Moon 1F.
+    MtMoon,
+    /// Mt. Moon 1F with roaming off.
+    MtMoonBaseline,
 }
 
 impl Mode {
@@ -28,11 +36,21 @@ impl Mode {
             Some("route22") => Self::Route22,
             Some("steps") => Self::Steps,
             Some("baseline") => Self::Baseline,
+            Some("mtmoon") => Self::MtMoon,
+            Some("mtmoon-baseline") => Self::MtMoonBaseline,
             _ => Self::Route1,
         }
     }
     fn map(self) -> &'static str {
-        if self == Self::Route22 { "route22" } else { "route1" }
+        match self {
+            Self::Route22 => "route22",
+            Self::MtMoon | Self::MtMoonBaseline => "mt_moon_1f",
+            _ => "route1",
+        }
+    }
+    /// Roaming is off in this mode (a frame-time baseline).
+    pub fn baseline(self) -> bool {
+        matches!(self, Self::Baseline | Self::MtMoonBaseline)
     }
 }
 
@@ -265,7 +283,7 @@ pub(super) fn check(
     let error = (!session.error.is_empty()).then(|| session.error.clone());
     let mut finish: Option<bool> = None;
     match sm.mode {
-        Mode::Baseline => {
+        Mode::Baseline | Mode::MtMoonBaseline => {
             if sm.stage == Stage::Touch {
                 finish = Some(roamers.state.roamers.is_empty() && error.is_none());
             }

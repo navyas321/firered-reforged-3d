@@ -388,7 +388,7 @@ fn main() {
     if roam_smoke {
         prefs.path = base.join("roam-smoke-config.ini");
         prefs.wild_encounters = true;
-        prefs.roaming = roam_mode != roam_smoke::Mode::Baseline;
+        prefs.roaming = !roam_mode.baseline();
         prefs.quick_start = true;
         prefs.third_person = false;
         prefs.free_move = false;
