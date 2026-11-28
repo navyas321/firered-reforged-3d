@@ -16,6 +16,8 @@ mod motion_probe;
 mod grass_smoke;
 mod roaming;
 mod roam_smoke;
+mod model_sheet;
+mod model_probe;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -300,6 +302,8 @@ fn main() {
     let grass_smoke = args.iter().any(|a| a == "--grass-smoke");
     // Roaming Pokémon end to end, see roam_smoke.
     let roam_smoke = args.iter().any(|a| a == "--roam-smoke");
+    let model_sheet = args.iter().position(|a| a == "--model-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let roam_mode = roam_smoke::Mode::parse(args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 1)).map(String::as_str));
     let roam_seed: u32 = args.iter().position(|a| a == "--roam-seed").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok())
         .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() | 1));
@@ -369,6 +373,8 @@ fn main() {
         || probe.is_some()
         || grass_smoke
         || roam_smoke
+        || model_sheet.is_some()
+        || model_probe.is_some()
         || bot.enabled
         || smoke
         || field_smoke
@@ -416,9 +422,21 @@ fn main() {
         prefs.path = base.join("roam-smoke-config.ini");
         prefs.wild_encounters = true;
         prefs.roaming = !roam_mode.baseline();
+        // Route 22 checks the shaking-grass marker, which a player without Let's Go models sees; with
+        // all 151 imported no kind lacks a model, so this mode draws markers on purpose.
+        if roam_mode == roam_smoke::Mode::Route22 {
+            prefs.pokemon_models = false;
+        }
         prefs.quick_start = true;
         prefs.third_person = false;
         prefs.free_move = false;
+        prefs.menu = false;
+    }
+    if model_sheet.is_some() || model_probe.is_some() {
+        // The look report needs models and their idle animations, whatever the player's config says.
+        prefs.path = base.join("model-sheet-config.ini");
+        prefs.pokemon_models = true;
+        prefs.character_animation = true;
         prefs.menu = false;
     }
     if grass_smoke {
@@ -609,6 +627,8 @@ fn main() {
                                 && !pad_smoke
                                 && probe.is_none()
                                 && !grass_smoke
+                                && model_sheet.is_none()
+                                && model_probe.is_none()
                                 && !roam_smoke),
                         ..default()
                     }),
@@ -663,8 +683,18 @@ fn main() {
         .add_systems(Update, (grass_smoke::lose, grass_smoke::check))
         .insert_resource(roaming::Roamers::new(if roam_smoke { 1234 } else { roam_seed }))
         .insert_resource(roam_smoke::RoamSmoke::new(roam_smoke, roam_mode, base.join("roam-smoke-result.json")))
+        .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
+        .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
+        .add_systems(Update, model_sheet::run.after(models::update))
+        .init_resource::<models::ModelCache>()
+        .init_resource::<models::KindGraphs>()
+        .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
+        .add_systems(Update, models::cache.after(models::update))
+        .add_systems(Update, models::warm.after(models::cache))
+        .add_systems(Update, models::late_clips.before(models::update))
+        .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(

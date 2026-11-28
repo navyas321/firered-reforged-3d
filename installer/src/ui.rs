@@ -670,7 +670,7 @@ impl App {
             }
         });
         if let Some(free) = system::free_space(&self.dir()) {
-            ui.label(RichText::new(format!("Needs about 0.3 GB. {:.1} GB free on this drive.", free as f64 / (1u64 << 30) as f64)).small().color(DIM));
+            ui.label(RichText::new(format!("Needs about 0.6 GB. {:.1} GB free on this drive.", free as f64 / (1u64 << 30) as f64)).small().color(DIM));
         }
         if let Some(problem) = self.location_problem() {
             ui.label(RichText::new(problem).color(BAD));
@@ -755,7 +755,7 @@ impl App {
                 }
                 Ok(Some(lg)) => {
                     let gb = install::letsgo_space(&lg).div_ceil(1 << 30);
-                    marked(ui, Mark::Note, RichText::new(format!("Takes a few minutes, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.3 GB.")).color(DIM));
+                    marked(ui, Mark::Note, RichText::new(format!("Takes a few minutes, and needs about {gb} GB of free space while it unpacks. Afterwards it uses about 0.6 GB.")).color(DIM));
                 }
                 Ok(None) if lg_added => {
                     marked(ui, Mark::Done, RichText::new("Already added. Choose files only to add them again.").color(OK));

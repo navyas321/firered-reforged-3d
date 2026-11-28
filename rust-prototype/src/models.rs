@@ -4,7 +4,7 @@ use bevy::camera::{RenderTarget, visibility::RenderLayers};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::render::render_resource::TextureFormat;
 use bevy::scene::SceneInstanceReady;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
@@ -16,6 +16,26 @@ pub(super) enum Role {
     Wild(u32),
     /// The player's trainer standing behind their Pokemon on the 3D battle stage.
     Trainer,
+    /// Drawn alone for the look report (`--model-sheet`), on its own render layer.
+    Sheet,
+    /// The same, idling with the idle it roams with (the look report's field picture, D-37).
+    SheetField,
+    /// Drawn once off screen so its first appearance costs nothing (D-34), on its own render layer.
+    Warm,
+    /// Drawn in the main view where it was put (the load probe's first real appearance, D-35).
+    Shown,
+}
+/// Size factor for a battle model (D-31): one that was not ready when the stage appeared grows in over
+/// 0.3 s instead of popping in; one that was ready at once is full size. (The W2 battle director will
+/// also hold the opening line for it; this stays as the fallback.)
+fn grow(root: &mut Character, now: f32) -> f32 {
+    let seen = *root.first_seen.get_or_insert(now);
+    if !root.ready {
+        return 0.01;
+    }
+    let from = *root.grown_from.get_or_insert(if now - seen > 0.15 { now } else { f32::NEG_INFINITY });
+    let t = ((now - from) / 0.3).clamp(0., 1.);
+    (t * t * (3. - 2. * t)).max(0.01)
 }
 #[derive(Component)]
 pub(super) struct Character {
@@ -28,22 +48,348 @@ pub(super) struct Character {
     /// Battle reactions: HP seen last frame for (self, opponent) and the one-shot clip playing.
     last_hp: Option<(u16, u16)>,
     action: Option<(usize, f32)>,
+    /// When the update loop first saw it, and when it started growing in (D-31).
+    first_seen: Option<f32>,
+    grown_from: Option<f32>,
+    /// Its animation player has its clips (see attach_clips).
+    animated: bool,
+    /// Idle held still at this many seconds (the look report's measured pictures), else None.
+    hold: Option<f32>,
 }
 struct Model {
-    gltf: Handle<bevy::gltf::Gltf>,
-    scene: Handle<Scene>,
+    /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
+    /// few hundred MB in memory if all were loaded at start), and dropped when nothing shows it.
+    path: String,
+    /// Drawn height in tiles (metres), from the importer.
+    height: f32,
+    /// "walk", "hop" (no walking clip: it gets around on its idle animation) or "static".
+    moves: String,
+    /// Pokédex number (0 for people).
+    dex: u16,
+    /// Tiles per second when roaming, from the kind's base Speed (D-17); 1.5 for older imports.
+    roam_speed: f32,
     /// Tiles per second the Idle/Walk/Run clip covers at 1x (0 = unknown); used to
     /// pick the clip and playback rate so feet match ground speed.
     speeds: [f32; 3],
+    /// Length of the Idle clip in seconds, from the importer (1.4 for older imports).
+    idle_s: f32,
+    /// How high it usually floats above the ground in metres (0 on the ground), from the importer.
+    float_m: f32,
+    /// Roaming, it idles with Let's Go's field idle (else with the battle idle), from the importer (D-36).
+    field_idle: bool,
+    /// How high it usually floats in the field idle, metres.
+    field_low_m: f32,
 }
 #[derive(Resource)]
-pub(super) struct Catalog(HashMap<String, Model>);
+pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
 impl Catalog {
+    /// Every imported Pokémon, in Pokédex order (the look report's list).
+    pub(super) fn pokemon_keys(&self) -> Vec<String> {
+        let mut keys: Vec<(u16, String)> = self.0.iter().filter(|(_, m)| m.dex > 0).map(|(k, m)| (m.dex, k.clone())).collect();
+        keys.sort();
+        keys.into_iter().map(|(_, k)| k).collect()
+    }
+    /// Drawn height in metres (1 when unknown).
+    pub(super) fn height(&self, key: &str) -> f32 {
+        self.0.get(key).map_or(1., |m| m.height)
+    }
+    /// Length of the kind's Idle clip in seconds.
+    pub(super) fn idle_seconds(&self, key: &str) -> f32 {
+        self.0.get(key).map_or(1.4, |m| m.idle_s)
+    }
+    /// How high the kind usually floats, in metres (0 on the ground).
+    pub(super) fn float_height(&self, key: &str) -> f32 {
+        self.0.get(key).map_or(0., |m| m.float_m)
+    }
+    /// Roaming, it idles with Let's Go's field idle (not the battle one), and how high it floats in it.
+    pub(super) fn field_idle(&self, key: &str) -> Option<f32> {
+        self.0.get(key).filter(|m| m.field_idle).map(|m| m.field_low_m)
+    }
+    fn scene(&self, key: &str) -> Handle<Scene> {
+        self.1.load(GltfAssetLabel::Scene(0).from_asset(self.0[key].path.clone()))
+    }
+    /// The model file's asset path.
+    pub(super) fn path(&self, key: &str) -> String {
+        self.0[key].path.clone()
+    }
+    fn gltf(&self, key: &str) -> Handle<bevy::gltf::Gltf> {
+        self.1.load(self.0[key].path.clone())
+    }
+    /// How a roaming Pokémon with this model gets around (BL-2866), at its base-Speed pace (D-17).
+    pub(super) fn movement(&self, key: &str) -> Option<firered_native_prototype::roam::Movement> {
+        use firered_native_prototype::roam::Movement;
+        let m = self.0.get(key)?;
+        let speed = m.roam_speed.clamp(1.2, 2.2);
+        Some(match m.moves.as_str() {
+            "hop" => Movement::Hop(speed),
+            "static" => Movement::Static,
+            _ => Movement::Walk(speed),
+        })
+    }
     /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
     pub(super) fn has(&self, key: &str) -> bool {
         self.0.contains_key(key)
     }
 }
+/// Models kept loaded beyond the ones on screen (decision D-14).
+pub(super) const CACHE_SIZE: usize = 32;
+
+/// Which models stay loaded (D-14): load when the game first knows a model will be needed, never when
+/// it must already be on screen. The catalogue lists every model at start but loads none. The
+/// player's team is always loaded; every kind in the current map's wild table is warmed on entering
+/// the map, one per frame so their first upload never lands in one frame; anything shown is touched;
+/// and up to CACHE_SIZE models are kept, the least recently used dropped first, never the team or a
+/// model on screen. Spawning a model that is not held still works (Catalog::scene loads it): that is
+/// the last tier. One cache for every source.
+#[derive(Resource, Default)]
+pub(super) struct ModelCache {
+    held: HashMap<String, Handle<bevy::gltf::Gltf>>,
+    lru: Lru,
+    /// Waiting to be warmed, one per frame.
+    queue: VecDeque<String>,
+    /// The map whose wild kinds were last queued.
+    map: String,
+    /// Model key per species id, from the core data.
+    species: HashMap<u16, String>,
+    /// The current map's wild kinds, in table order without repeats.
+    wild: Vec<String>,
+    /// What the game expects to show soon: the team, then the current map's wild kinds (the warmer's list).
+    pub(super) wanted: Vec<String>,
+}
+
+/// Use order with a budget: most recently used first; trimming drops the least recently used key that
+/// is not pinned (the team, anything on screen) until the budget is met, or nothing unpinned is left.
+#[derive(Default)]
+pub(super) struct Lru {
+    order: VecDeque<String>,
+    pub pinned: HashSet<String>,
+}
+
+impl Lru {
+    pub(super) fn touch(&mut self, key: &str) {
+        self.order.retain(|k| k != key);
+        self.order.push_front(key.to_owned());
+    }
+    pub(super) fn first(&self) -> Option<&String> {
+        self.order.front()
+    }
+    /// The keys dropped to meet `budget`.
+    pub(super) fn trim(&mut self, budget: usize) -> Vec<String> {
+        let mut dropped = Vec::new();
+        while self.order.len() > budget {
+            let Some(pos) = self.order.iter().rposition(|k| !self.pinned.contains(k)) else { break };
+            dropped.extend(self.order.remove(pos));
+        }
+        dropped
+    }
+}
+
+impl ModelCache {
+    fn touch(&mut self, catalog: &Catalog, key: &str) {
+        if !catalog.has(key) {
+            return;
+        }
+        if !self.held.contains_key(key) {
+            self.held.insert(key.to_owned(), catalog.gltf(key));
+        }
+        self.lru.touch(key);
+    }
+    fn trim(&mut self) {
+        for key in self.lru.trim(CACHE_SIZE) {
+            self.held.remove(&key);
+        }
+    }
+    /// Models held right now (for the load probe and tests).
+    pub(super) fn held(&self) -> usize {
+        self.held.len()
+    }
+    pub(super) fn is_held(&self, key: &str) -> bool {
+        self.held.contains_key(key)
+    }
+}
+
+pub(super) fn cache(
+    mut cache: ResMut<ModelCache>,
+    catalog: Res<Catalog>,
+    session: Res<persistence::Session>,
+    s: Res<Simulation>,
+    field: Res<field_screen::Field>,
+    roots: Query<&Character>,
+) {
+    let cache = &mut *cache;
+    if cache.species.is_empty() {
+        for (name, id) in &session.data.ids {
+            if let Some(kind) = name.strip_prefix("SPECIES_") {
+                cache.species.entry(*id).or_insert_with(|| kind.to_lowercase());
+            }
+        }
+    }
+    // Team: always.
+    let team: Vec<String> = session.state.party.iter().filter_map(|m| cache.species.get(&m.species).cloned()).collect();
+    // On entering a map: every kind in its wild table, warmed one per frame.
+    if cache.map != s.game.map {
+        cache.map = s.game.map.clone();
+        cache.wild.clear();
+        if let Some(land) = field.encounter_data.encounters.get(&s.game.map).and_then(|m| m.land.as_ref()) {
+            for slot in &land.slots {
+                let key = slot.species.to_lowercase();
+                if !cache.queue.contains(&key) {
+                    cache.queue.push_back(key.clone());
+                }
+                if !cache.wild.contains(&key) {
+                    cache.wild.push(key);
+                }
+            }
+        }
+    }
+    let wanted: Vec<String> = team.iter().chain(&cache.wild).cloned().collect();
+    cache.wanted = wanted;
+    if let Some(key) = cache.queue.pop_front() {
+        cache.touch(&catalog, &key);
+    }
+    let shown: Vec<String> = roots.iter().map(|r| r.key.clone()).collect();
+    cache.lru.pinned = team.iter().chain(&shown).cloned().collect();
+    for key in team.iter().chain(&shown) {
+        if !cache.held.contains_key(key) || cache.lru.first() != Some(key) {
+            cache.touch(&catalog, key);
+        }
+    }
+    cache.trim();
+}
+
+/// A warming draw's size: the model at 2%, about a centimetre, for the one frame it is drawn.
+const WARM_SCALE: f32 = 0.02;
+
+/// Where a warming draw goes (D-35): a metre under the ground below `at` (the player, or the battle
+/// stage), in the scene camera's view but behind the ground, so the scene camera itself prepares
+/// everything its first real appearance needs (its own pipeline variants and shadow pass included).
+pub(super) fn spawn_warm(c: &mut Commands, catalog: &Catalog, key: &str, at: Vec3) -> Entity {
+    let spot = at - Vec3::Y;
+    let e = spawn(c, catalog, key, Role::Warm, spot);
+    c.entity(e).insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
+    e
+}
+
+/// Model warming (decisions D-34, D-35). The first time a kind is drawn costs 13-54 ms (its materials are
+/// made, its textures set up, its animation graph built): a stutter if it lands while the player walks.
+/// So each kind the game expects to show soon (the team, then the current map's wild kinds) is drawn
+/// once first where it can't be seen: by the scene camera, at about a centimetre, a metre under the
+/// ground (spawn_warm; a separate off-screen camera still left a 14 ms 95th percentile, D-35), then
+/// removed. In a moment a hitch cannot be seen (the first 3 s, the 0.6 s after a cut
+/// to a new map, a menu or text box) one kind per frame; outdoors while walking at most one every half
+/// second. In a battle only while nothing is animating (D-35): not during the stage's intro sweep or a
+/// hit shake, an attack, hurt or faint clip, or a model growing in; a dropped frame shows there. A kind
+/// already shown some other way counts as drawn. Off for the look report, the load probe
+/// and `--no-warm` (the felt-hitch comparison).
+#[derive(Resource)]
+pub(super) struct Warmer {
+    pub(super) enabled: bool,
+    warm: HashSet<String>,
+    current: Option<(String, Entity, f32)>,
+    cooldown: f32,
+    since_cut: f32,
+    map: String,
+    started: f32,
+    /// Warming draws made (smoke reports).
+    pub(super) drawn: u32,
+    /// Of those, made while walking outdoors (each one a possible felt hitch).
+    pub(super) drawn_outdoors: u32,
+}
+
+impl Warmer {
+    pub(super) fn new(enabled: bool) -> Self {
+        Self { enabled, warm: HashSet::new(), current: None, cooldown: 0., since_cut: 0., map: String::new(), started: 0., drawn: 0, drawn_outdoors: 0 }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn warm(
+    mut c: Commands,
+    mut warmer: ResMut<Warmer>,
+    catalog: Res<Catalog>,
+    cache: Res<ModelCache>,
+    server: Res<AssetServer>,
+    time: Res<Time>,
+    s: Res<Simulation>,
+    p: Res<Preferences>,
+    session: Res<persistence::Session>,
+    field: Res<field_screen::Field>,
+    battle: Res<battle_screen::Screen>,
+    stage: Res<battle_stage::StageState>,
+    roots: Query<(Entity, &Character, &GlobalTransform)>,
+    mut faints: Local<HashMap<Entity, f32>>,
+) {
+    let w = &mut *warmer;
+    if !w.enabled || !p.pokemon_models {
+        return;
+    }
+    let dt = time.delta_secs();
+    w.started += dt;
+    w.cooldown -= dt;
+    w.since_cut += dt;
+    if w.map != s.game.map {
+        w.map = s.game.map.clone();
+        w.since_cut = 0.;
+    }
+    let now = time.elapsed_secs();
+    let mut animating = battle.active && stage.animating(now);
+    let mut player = None;
+    for (e, r, at) in &roots {
+        if matches!(r.role, Role::Player) {
+            player = Some(at.translation());
+        }
+        if r.ready && !matches!(r.role, Role::Sheet | Role::Warm | Role::Shown) {
+            w.warm.insert(r.key.clone());
+        }
+        if matches!(r.role, Role::Battle(_)) {
+            let playing = match r.action {
+                Some((3 | 4, until)) => until > now,
+                // A faint holds its last pose for ever: count its first two seconds.
+                Some((5, _)) => now - *faints.entry(e).or_insert(now) < 2.,
+                _ => false,
+            };
+            if !matches!(r.action, Some((5, _))) {
+                faints.remove(&e);
+            }
+            animating |= playing || r.grown_from.is_some_and(|g| now - g < 0.35);
+        }
+    }
+
+    // The kind being drawn: two frames once its scene is ready, then it goes (or after 10 s, if never).
+    if let Some((key, e, age)) = &mut w.current {
+        *age += dt;
+        let ready = roots.get(*e).is_ok_and(|(_, r, _)| r.ready);
+        if !ready && *age < 10. {
+        } else if ready && *age < 10. && !w.warm.contains(key.as_str()) {
+            // First frame drawn: mark it, keep it one more frame.
+            w.warm.insert(key.clone());
+        } else {
+            c.entity(*e).despawn();
+            w.warm.insert(key.clone());
+            w.current = None;
+        }
+    }
+    if w.current.is_none() && !animating {
+        // In a battle only its calm moments count; there the half-second walking rule never applies.
+        let hidden = if battle.active { true } else { w.started < 3. || w.since_cut < 0.6 || super::text_box_needed(&p, &s, &session, &field) };
+        if hidden || w.cooldown <= 0. {
+            let next = cache.wanted.iter().find(|k| {
+                !w.warm.contains(k.as_str()) && catalog.has(k) && cache.is_held(k) && server.is_loaded_with_dependencies(&catalog.gltf(k))
+            });
+            if let Some(key) = next.cloned() {
+                let at = if battle.active { battle_stage::spot(1) } else { player.unwrap_or(Vec3::ZERO) };
+                let e = spawn_warm(&mut c, &catalog, &key, at);
+                w.current = Some((key, e, 0.));
+                w.drawn += 1;
+                if !hidden {
+                    w.drawn_outdoors += 1;
+                    w.cooldown = 0.5;
+                }
+            }
+        }
+    }
+}
+
 /// Let's Go field scenery per slice map id, imported locally by tools/letsgo/import_letsgo_field.py.
 /// Absent manifest = no scenery; the FireRed block scenery is used instead.
 #[derive(Resource, Default)]
@@ -163,8 +509,8 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None },
-        SceneRoot(catalog.0[key].scene.clone()),
+        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, first_seen: None, grown_from: None, animated: false, hold: None },
+        SceneRoot(catalog.scene(key)),
         Transform::from_translation(at),
         Visibility::Hidden,
     ))
@@ -185,7 +531,7 @@ pub(super) fn setup(
         .and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok())
         .filter(|m| m.iter().any(|e| e["key"] == "red"));
     let manifest: Vec<serde_json::Value> = runtime.unwrap_or_else(|| serde_json::from_str(include_str!("../models-default.json")).expect("Default model manifest"));
-    let mut catalog = Catalog(HashMap::new());
+    let mut catalog = Catalog(HashMap::new(), server.clone());
     for entry in manifest {
         let key = entry["key"].as_str().unwrap();
         let path = entry["file"].as_str().unwrap();
@@ -194,9 +540,16 @@ pub(super) fn setup(
             speeds[i] = v.as_f64().unwrap_or(0.) as f32;
         }
         catalog.0.insert(key.into(), Model {
-            gltf: server.load(path.to_owned()),
-            scene: server.load(GltfAssetLabel::Scene(0).from_asset(path.to_owned())),
+            path: path.to_owned(),
+            height: entry["height"].as_f64().unwrap_or(1.) as f32,
+            moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
+            roam_speed: entry["roam_speed"].as_f64().unwrap_or(1.5) as f32,
+            dex: entry["dex"].as_u64().unwrap_or(0) as u16,
             speeds,
+            idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
+            float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
+            field_idle: entry["field_idle"].as_bool().unwrap_or(false),
+            field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
         });
     }
     let args: Vec<String> = std::env::args().collect();
@@ -245,24 +598,97 @@ fn scene_ready(
     gltfs: Res<Assets<bevy::gltf::Gltf>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut players: Query<&mut AnimationPlayer>,
+    mut kinds: ResMut<KindGraphs>,
+    extras: Query<&bevy::gltf::GltfExtras>,
 ) {
     let Ok(mut root) = roots.get_mut(event.entity) else { return };
     root.ready = true;
     eprintln!("[slice-model] ready {}", root.key);
     // Battle models are on the main layer too, for the 3D battle stage.
-    let layers = match root.role { Role::Battle(i) => RenderLayers::from_layers(&[0, i + 1]), _ => RenderLayers::layer(0) };
-    let gltf = gltfs.get(&catalog.0[&root.key].gltf);
+    let layers = match root.role {
+        Role::Battle(i) => RenderLayers::from_layers(&[0, i + 1]),
+        Role::Sheet | Role::SheetField => RenderLayers::layer(super::model_sheet::LAYER),
+        _ => RenderLayers::layer(0),
+    };
     for child in children.iter_descendants(event.entity) {
         c.entity(child).insert(layers.clone());
-        if let (Ok(mut player), Some(gltf)) = (players.get_mut(child), gltf) {
-            let Some(base) = ["Idle", "Walk", "Run"].into_iter().map(|name| gltf.named_animations.get(name).cloned()).collect::<Option<Vec<_>>>() else { continue };
+        // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
+        if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
+            c.entity(child).insert(Visibility::Hidden);
+        }
+    }
+    let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
+    root.animated = attach_clips(&mut c, event.entity, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+}
+
+/// One animation graph per kind and idle (battle or field), shared by every model of it.
+#[derive(Resource, Default)]
+pub(super) struct KindGraphs(HashMap<(String, bool), (Handle<AnimationGraph>, [AnimationNodeIndex; 6])>);
+
+/// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
+/// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
+/// and floaters (Pidgey, Dragonair, Kadabra...) hover in it at the height they walk at, where the battle
+/// idle stands them on the ground, so they no longer land each time they stop.
+/// False while the model file's clip list is not loaded yet: its scene can be ready first (small
+/// models: Metapod, Magnemite, Voltorb...), and those then stood still in their bind pose for good,
+/// sitting on the ground instead of floating (look report). `late_clips` retries those.
+#[allow(clippy::too_many_arguments)]
+fn attach_clips(
+    c: &mut Commands,
+    owner: Entity,
+    key: &str,
+    field: bool,
+    children: &Query<&Children>,
+    catalog: &Catalog,
+    gltfs: &Assets<bevy::gltf::Gltf>,
+    graphs: &mut Assets<AnimationGraph>,
+    players: &mut Query<&mut AnimationPlayer>,
+    kinds: &mut KindGraphs,
+) -> bool {
+    let Some(gltf) = gltfs.get(&catalog.gltf(key)) else { return false };
+    let wanted = (key.to_owned(), field);
+    let shared = match kinds.0.get(&wanted).filter(|(h, _)| graphs.contains(h.id())) {
+        Some(found) => Some(found.clone()),
+        None => gltf.named_animations.get("Idle").cloned().map(|battle_idle| {
+            let idle = if field { gltf.named_animations.get("FieldIdle").cloned().unwrap_or(battle_idle) } else { battle_idle };
+            // A model without a walking clip (moves "hop") uses its idle clip for walking and running.
+            let walk = gltf.named_animations.get("Walk").cloned().unwrap_or_else(|| idle.clone());
+            let run = gltf.named_animations.get("Run").cloned().unwrap_or_else(|| walk.clone());
+            let base = vec![idle, walk, run];
             let extra: Vec<_> = ["Attack", "Hurt", "Faint"].into_iter()
                 .map(|name| gltf.named_animations.get(name).cloned().unwrap_or_else(|| base[0].clone())).collect();
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
+            let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
+            kinds.0.insert(wanted.clone(), made.clone());
+            made
+        }),
+    };
+    let Some((graph, clips)) = shared else { return true };
+    for child in children.iter_descendants(owner) {
+        if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
-            transitions.play(&mut player, indices[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graphs.add(graph)), transitions,
-                Playback { owner: event.entity, clips: std::array::from_fn(|i| indices[i]), current: 0 }));
+            transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
+            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0 }));
+        }
+    }
+    true
+}
+
+/// Models whose scene was ready before their clip list: attach the clips once it is loaded.
+pub(super) fn late_clips(
+    mut c: Commands,
+    mut roots: Query<(Entity, &mut Character)>,
+    children: Query<&Children>,
+    catalog: Res<Catalog>,
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut players: Query<&mut AnimationPlayer>,
+    mut kinds: ResMut<KindGraphs>,
+) {
+    for (e, mut root) in &mut roots {
+        if root.ready && !root.animated {
+            let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
+            root.animated = attach_clips(&mut c, e, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
         }
     }
 }
@@ -358,7 +784,7 @@ pub(super) fn update(
                     // On the stage: real clips only, facing the other side.
                     transform.translation = battle_stage::spot(i);
                     transform.rotation = battle_stage::facing(i);
-                    transform.scale = Vec3::ONE;
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()));
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
@@ -368,6 +794,8 @@ pub(super) fn update(
                 }
                 battle.active && p.pokemon_models
             }
+            // The look report places and turns it itself; warming and probe draws stay where they were put.
+            Role::Sheet | Role::SheetField | Role::Warm | Role::Shown => true,
             Role::Trainer => {
                 if !(battle.active && stage && p.red_model) {
                     c.entity(entity).despawn();
@@ -397,7 +825,7 @@ pub(super) fn update(
             Role::Wild(id) => roamers.state.get(id).is_some_and(|r| r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Walk(_)))
                 && !p.menu
                 && !battle.active,
-            Role::Battle(_) | Role::Trainer => false,
+            Role::Battle(_) | Role::Trainer | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown => false,
         };
         let grid_run = matches!(root.role, Role::Player) && !s.free_active
             && s.game.motion.as_ref().is_some_and(|m| m.duration <= 11 && !m.jump);
@@ -437,6 +865,11 @@ pub(super) fn update(
         let native = if playback.current < 3 { catalog.0.get(&root.key).map_or(0., |m| m.speeds[playback.current]) } else { 0. };
         let rate = if native > 0. && root.speed > 0.05 { (root.speed / native).clamp(0.6, 2.5) } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        if let Some(t) = root.hold {
+            if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(t); }
+            player.pause_all();
+            continue;
+        }
         let pause = !p.character_animation || p.menu || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer));
         if pause { player.pause_all(); } else { player.resume_all(); }
         if !p.character_animation {
@@ -447,6 +880,39 @@ pub(super) fn update(
 pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
 }
+impl Character {
+    /// Holds the Idle pose at `t` seconds (None plays it again).
+    pub(super) fn hold(&mut self, t: Option<f32>) {
+        self.hold = t;
+    }
+    /// Ready and playing its clips.
+    pub(super) fn animated(&self) -> bool {
+        self.ready && self.animated
+    }
+    /// The player's own model.
+    pub(super) fn is_player(&self) -> bool {
+        matches!(self.role, Role::Player)
+    }
+}
 pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Player) && r.ready)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lru;
+
+    #[test]
+    fn cache_keeps_recent_models_and_never_drops_the_team_or_one_on_screen() {
+        let mut lru = Lru::default();
+        for k in ["a", "b", "c", "d", "e"] {
+            lru.touch(k);
+        }
+        lru.touch("b"); // used again: now the most recent
+        assert_eq!(lru.trim(3), vec!["a".to_string(), "c".to_string()], "least recently used go first");
+        lru.pinned = ["d".to_string(), "e".to_string()].into();
+        assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
+        assert_eq!(lru.trim(0), Vec::<String>::new());
+        assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
 }

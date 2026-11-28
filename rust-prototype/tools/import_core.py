@@ -18,7 +18,7 @@ def read(path):
     sources[path] = hashlib.sha256(raw).hexdigest()
     return raw.decode()
 
-headers = ['global', 'pokemon', 'species', 'moves', 'items', 'abilities']
+headers = ['global', 'pokemon', 'species', 'moves', 'items', 'abilities', 'pokedex']
 prefix = '#define FIRERED 1\n#define TRUE 1\n#define FALSE 0\n' + ''.join(
     '#include "constants/' + h + '.h"\n' for h in headers)
 for h in headers:
@@ -67,6 +67,8 @@ items = json.loads(read('src/data/items.json'))['items']
 symbols = []
 for path in ['include/constants/species.h', 'include/constants/moves.h', 'include/constants/items.h']:
     symbols.extend(re.findall(r'^#define\s+((?:SPECIES|MOVE|ITEM)_\w+)\s', read(path), re.M))
+# National Pokedex numbers are enum members, so the authoring compiler resolves them too.
+symbols.extend(re.findall(r'^\s+(NATIONAL_DEX_\w+),', read('include/constants/pokedex.h'), re.M))
 experience_source = read('src/data/pokemon/experience_tables.h')
 # Let the authoring compiler evaluate original C table expressions and symbolic
 # aliases. This avoids duplicating growth formulas or losing reserved IDs.
@@ -84,6 +86,20 @@ ids = {name: int(value) for name, value in re.findall(r'^ID (\w+) (\d+)$', resol
 for sid, name in pointer_pairs:
     if sid in species and name in sets:
         species[sid]['learnset'] = [[level, ids[move]] for level, move in sets[name] if move in ids]
+# Pokedex number, height (decimetres) and weight (hectograms) per species, for model sizes and
+# movement styles (BL-2866) and the team screens (BL-2861).
+dex_entries = {name: (int(h), int(w)) for name, h, w in re.findall(
+    r'\[(NATIONAL_DEX_\w+)\]\s*=\s*\{[^}]*?\.height\s*=\s*(\d+),\s*\.weight\s*=\s*(\d+)',
+    read('src/data/pokemon/pokedex_entries.h'))}
+species_names = {}
+for name, value in ids.items():
+    if name.startswith('SPECIES_'):
+        species_names.setdefault(str(value), name[len('SPECIES_'):])
+for sid, s in species.items():
+    dex_name = 'NATIONAL_DEX_' + species_names.get(sid, '')
+    if dex_name in ids and dex_name in dex_entries:
+        s['dex'] = ids[dex_name]
+        s['height_dm'], s['weight_hg'] = dex_entries[dex_name]
 experience = [[0]*101 for _ in range(6)]
 for g, n, value in re.findall(r'^EXP (\d+) (\d+) (\d+)$', resolved, re.M):
     experience[int(g)][int(n)] = int(value)
@@ -99,6 +115,7 @@ for path in ['src/item.c', 'src/event_data.c', 'src/new_game.c', 'include/random
     read(path)
 assert len(species) == 411 and len(moves) == 356 and len(natures) == 25
 assert all('learnset' in s for s in species.values())
+assert sorted(s['dex'] for s in species.values() if 'dex' in s) == list(range(1, 387))
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids,
     natures=natures, experience=experience)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')

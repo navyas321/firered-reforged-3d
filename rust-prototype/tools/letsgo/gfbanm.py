@@ -1,5 +1,7 @@
 """Let's Go .gfbanm reader (schema/quaternion packing from Switch Toolbox gfbanim.cs / GFBANM.cs).
-Returns per-bone keyframe lists of local scale / rotation (quaternion xyzw) / translation."""
+Returns per-bone keyframe lists of local scale / rotation (quaternion xyzw) / translation, and which
+meshes the clip shows: table 3 holds one visibility track per mesh (kind 1: a fixed flag, left out of
+the file when false)."""
 import struct, math
 from gfbmdl import T
 
@@ -78,7 +80,18 @@ def load(d):
             rk, rt = _union(b, 3, 4)
             tk, tt = _union(b, 5, 6)
             bones[name] = dict(scale=_vec_track(sk, st, frames), rot=_rot_track(rk, rt), trans=_vec_track(tk, tt, frames))
-    return dict(frames=frames, fps=fps or 30, bones=bones)
+    # Mesh visibility: name -> shown (a fixed flag). Other track kinds (keyed flags) count as shown.
+    visible = {}
+    vl = root.table(3)
+    if vl:
+        for e in vl.tables(0):
+            name = e.string(0)
+            if not name:
+                continue
+            kind = e.scalar(1, 'B')
+            inner = e.table(2)
+            visible[name] = bool(inner.scalar(0, 'B')) if kind == 1 and inner else True
+    return dict(frames=frames, fps=fps or 30, bones=bones, visible=visible)
 
 def is_gfbanm(d):
     try:

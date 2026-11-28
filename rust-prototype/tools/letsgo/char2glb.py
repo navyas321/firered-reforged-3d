@@ -16,8 +16,12 @@ KIND_CHAR, KIND_FIRE = 8, 9
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""
     shader = mat['shader'] or ''
-    if shader.startswith('PokeFireMask'):
+    if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
         return None   # stencil-only pass
+    if shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']):
+        # Gastly, Koffing and Weezing draw gas with the fire shader through a smoke stencil; baked
+        # like a flame it became a large yellow blob (look report). Left out until gas is drawn properly.
+        return None
     def tex(sampler):
         t = tex_name(m, mat, sampler)
         if not t or t.startswith('dummy'): return -1
@@ -57,6 +61,52 @@ def flame_texture(m, mat, texdir):
         rgba = np.dstack([np.clip(rgb, 0, 1), np.clip(a * 1.15, 0, 1)])
         Image.fromarray((rgba * 255).astype(np.uint8), 'RGBA').save(path)
     return path
+
+def sample(keys, frame):
+    """A clip channel at `frame`: the first key when frame is None, else linear between the keys
+    around it (rotations renormalised), held before the first and after the last key."""
+    if not keys:
+        return None
+    keys = sorted(keys, key=lambda k: k[0])
+    if frame is None or frame <= keys[0][0]:
+        return tuple(keys[0][1])
+    for (f0, v0), (f1, v1) in zip(keys, keys[1:]):
+        if f0 <= frame <= f1:
+            t = 0.0 if f1 == f0 else (frame - f0) / (f1 - f0)
+            v = [a + (b - a) * t for a, b in zip(v0, v1)]
+            if len(v) == 4:
+                if sum(a * b for a, b in zip(v0, v1)) < 0:   # shortest way round
+                    v = [a - (b + a) * t for a, b in zip(v0, v1)]
+                l = math.sqrt(sum(x * x for x in v)) or 1.0
+                v = [x / l for x in v]
+            return tuple(v)
+    return tuple(keys[-1][1])
+
+def posed(pos, cols, bones, bind, ibm, skin_list, anim, frame=None):
+    """Vertex positions skinned to `frame` of `anim` (its first key when None; bones the clip does not
+    move keep their bind transform), with the same joints, weights and inverse bind matrices the GLB gets."""
+    local = []
+    for i, b in enumerate(bones):
+        t, q, sc = bind[i]
+        tr = anim['bones'].get(b['name'])
+        if tr:
+            t, q, sc = sample(tr['trans'], frame) or t, sample(tr['rot'], frame) or q, sample(tr['scale'], frame) or sc
+        local.append(trs_matrix(t, q, sc))
+    world = [None] * len(bones)
+    def w(i):
+        if world[i] is None:
+            par = bones[i]['parent']
+            world[i] = (w(par) @ local[i]) if 0 <= par < len(bones) and par != i else local[i]
+        return world[i]
+    skin = np.stack([w(i) @ ibm[i] for i in range(len(bones))])
+    joints = np.array([[skin_list[k] if k < len(skin_list) else 0 for k in ids] for ids in cols[11]])
+    weights = np.array(cols[12], dtype=np.float64)
+    weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-9)
+    homog = np.hstack([pos, np.ones((len(pos), 1))])
+    out = np.zeros_like(homog)
+    for k in range(joints.shape[1]):
+        out += weights[:, k, None] * np.einsum('nij,nj->ni', skin[joints[:, k]], homog)
+    return out[:, :3]
 
 def trs_matrix(t, q, s):
     x, y, z, w = q
@@ -101,9 +151,13 @@ def travel_speed(a):
     (x0, _, z0), (x1, _, z1) = tr[0][1], tr[-1][1]
     return math.hypot(x1 - x0, z1 - z0) / max(1, a['frames'] - 1) * a['fps']
 
-def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True):
+def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None):
     """clips: optional {glTF clip name: parsed gfbanm}; default finds trainer Idle/Walk/Run.
-    target_height: optional height in tiles; overrides scale (used for battle previews)."""
+    target_height: optional height in tiles; overrides scale (used for battle previews).
+    size_rule: optional function from the native height (metres at `scale`, first Idle frame, whole
+    body) to the height to draw; overrides target_height (decision D-33).
+    walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
+    for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking)."""
     files = gfpak.read(pack)
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
     if not os.path.isdir(texdir):
@@ -148,6 +202,15 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     g.j['accessors'].append(dict(bufferView=ibm_view, componentType=5126, count=len(bones), type='MAT4'))
     g.j['skins'] = [dict(joints=list(range(len(bones))), inverseBindMatrices=len(g.j['accessors']) - 1, skeleton=roots[0])]
     skin_list = [i for i, b in enumerate(bones) if not b['rigid']]
+    # Meshes Let's Go hides while idling are parts for special moves (Bulbasaur's vine whips, a second
+    # set of wings for Pidgeotto and Pidgeot, Sandslash's rolled-up ball, Gengar's mask). The game does
+    # not play visibility tracks yet: they stay in the file marked hidden (node extras lg_hidden), so a
+    # later attack clip can show them, and are left out of every measure; drawn, Sandslash's ball sat
+    # 0.6 m under the floor (D-36).
+    idle_anim = (clips.get('Idle') or (None,))[0]
+    hidden = {k for k, shown in (idle_anim or {}).get('visible', {}).items() if not shown}
+    def kept(grp):
+        return bones[grp['bone']]['name'] not in hidden
     mesh_nodes = []
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
@@ -193,7 +256,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 fm['emissiveFactor'] = [1.0, 0.85, 0.6]
                 fm['emissiveTexture'] = fm['pbrMetallicRoughness']['baseColorTexture']
             else:
-                mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, False, False, None, ex)
+                # Cut-out surfaces (Grimer's and Muk's slime, Muk's eyes): Let's Go alpha-tests them. Drawn
+                # opaque, the slime layer's clear texels covered the body almost black (look report, D-34).
+                cut = mat['switches'].get('TextureAlphaTestEnable', False) or mat['switches'].get('DiscardEnable', False)
+                mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, cut, cut, None, ex)
                 # The colour map's own wrap mode: Pokemon bodies mirror it across U (BL-2920).
                 pbr = g.j['materials'][mid]['pbrMetallicRoughness']
                 if 'baseColorTexture' in pbr:
@@ -211,16 +277,121 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)
+        if not kept(grp):
+            node['extras'] = dict(lg_hidden=True)
         if 'JOINTS_0' in attrs: node['skin'] = 0
         g.j['nodes'].append(node)
         mesh_nodes.append(len(g.j['nodes']) - 1)
-    if target_height:
-        # size from the main body mesh only (Bulbasaur's vines stand upright in the bind pose)
-        body = max((decode_vertices(m['meshes'][grp['mesh']])[1][0] for grp in m['groups']), key=len)
-        ys = sorted(v[1] for v in body)
-        lo, hi = ys[int(len(ys) * 0.01)], ys[int(len(ys) * 0.99) - 1]   # ignore stray vine / effect verts
-        scale = target_height / max(1e-3, hi - lo)
-    g.j['nodes'].append(dict(name='letsgo_char', scale=[scale] * 3, children=roots + mesh_nodes))
+    native_m = None
+    lift = 0.0
+    unraised = 0.0
+    walk_low = None
+    walk_touch = None
+    field_low = None
+    idle_s = None
+    float_m = 0.0
+    check_m = []
+    if clips.get('Idle') is not None:
+        a = clips['Idle'][0]
+        idle_s = round(max(1, a['frames'] - 1) / float(a['fps']), 4)
+    if target_height or size_rule:
+        # One height measure everywhere (D-34): the whole Pokemon (every PokeDefault mesh, not a flame,
+        # gas or other effect; the largest mesh alone is not always the body) posed at every frame of
+        # its Idle clip, and the median of those heights. The bind pose can be far off (Bulbasaur's vines
+        # stand upright in it), one frame catches fliers at one point of the wing beat, and a few evenly
+        # spaced frames can all land on the same phase (Golbat beats its wings four times per clip).
+        idle = clips.get('Idle')
+        def drawn(mat):
+            sh = mat['shader'] or ''
+            if sh.startswith('PokeFireMask') or sh.startswith('PokeSmokeMask'):
+                return False
+            gas = sh.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials'])
+            return not gas
+        groups = []
+        for grp in m['groups']:
+            if not kept(grp):
+                continue
+            mesh = m['meshes'][grp['mesh']]
+            mats = [m['materials'][q['material']] for q in mesh['polys']]
+            body = any((x['shader'] or '').startswith('PokeDefault') for x in mats)
+            shown = any(drawn(x) for x in mats)
+            if not (body or shown):
+                continue
+            _, cols = decode_vertices(mesh)
+            groups.append((np.array([v[:3] for v in cols[0]], dtype=np.float64), cols, body, shown))
+        def pose(f):
+            parts, every = [], []
+            for pos, cols, body, shown in groups:
+                if idle is not None and 11 in cols and 12 in cols:
+                    pos = posed(pos, cols, bones, bind, ibm, skin_list, idle[0], f)
+                if body:
+                    parts.append(pos)
+                if shown:
+                    every.append(pos)
+            body_pos = np.vstack(parts) if parts else np.zeros((1, 3))
+            all_pos = np.vstack(every) if every else body_pos
+            return body_pos, all_pos
+        last = max(0, int(idle[0]['frames']) - 1) if idle is not None else 0
+        step = max(1, -(-last // 90))   # every frame, or about 90 of a long clip
+        frames = list(range(0, last + 1, step)) if idle is not None else [None]
+        heights, lows = [], []
+        for f in frames:
+            pos, _ = pose(f)
+            lo, hi = np.percentile(pos[:, 1], 0.5), np.percentile(pos[:, 1], 99.5)   # ignore stray verts
+            heights.append(hi - lo)
+            lows.append(pos[:, 1].min())   # the real lowest point, for the ground
+        h = float(np.median(heights))
+        native_m = h * scale
+        if size_rule:
+            target_height = size_rule(native_m)
+        scale = target_height / max(1e-3, h)
+        # Feet on the ground (D-34, D-36): a kind that usually stands below the floor (Persian's and
+        # Arcanine's crouch) is raised so its usual lowest point (the median over the clip) is on it. Not
+        # by the deepest moment: Muk squashes 18 cm into the floor for a moment of its idle, and raised by
+        # that it hovered 22 cm the rest of the time. Raise only, and at most 10 cm: a part deeper than
+        # that is usually meant to be underground, so the kind is left as it is and named in the report.
+        # Kinds that stay above it (fliers, floaters) keep their Let's Go height.
+        usual = float(np.median(lows))
+        unraised = 0.0
+        if usual < 0:
+            if -usual * scale <= 0.10:
+                lift = -usual * scale
+            else:
+                unraised = round(-usual * scale, 3)
+        # How high it usually floats (0 for kinds on the ground), for framing the look report's pictures.
+        float_m = round(max(0.0, usual * scale + lift), 3)
+        # The field clips with the same raise (D-36): the usual lowest point of the walk and of the field
+        # idle, metres above the floor (negative is under). Roaming Pokemon play these; feet sinking or
+        # floating while roaming is where a player sees it.
+        def usual_low(clip, touch=False, pct=None):
+            last_f = max(0, int(clip['frames']) - 1)
+            fstep = max(1, -(-last_f // 60))
+            found = []
+            for f in range(0, last_f + 1, fstep):
+                parts = []
+                for pos, cols, body, _ in groups:
+                    if body:
+                        parts.append(posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (11 in cols and 12 in cols) else pos)
+                if parts:
+                    ys = np.vstack(parts)[:, 1]
+                    found.append(np.percentile(ys, pct) if pct else ys.min())
+            if not found:
+                return None
+            return round(float(min(found) if touch else np.median(found)) * scale + lift, 3)
+        if clips.get('Walk') is not None:
+            walk_low = usual_low(clips['Walk'][0], pct=walk_floor_pct)
+            walk_touch = usual_low(clips['Walk'][0], touch=True, pct=walk_floor_pct)
+        if clips.get('FieldIdle') is not None:
+            field_low = usual_low(clips['FieldIdle'][0])
+        # The look report's check (D-34): everything the game draws (flames too), at nine moments an
+        # eighth of the Idle clip apart; the sheet holds the pose at the same moments.
+        for i in range(9):
+            _, every = pose(i * last / 8 if idle is not None else None)
+            check_m.append(round(float(every[:, 1].max() - every[:, 1].min()) * scale, 3))
+    root = dict(name='letsgo_char', scale=[scale] * 3, children=roots + mesh_nodes)
+    if lift > 0:
+        root['translation'] = [0.0, lift, 0.0]
+    g.j['nodes'].append(root)
     g.j['scenes'][0]['nodes'] = [len(g.j['nodes']) - 1]
     index = {b['name']: i for i, b in enumerate(bones)}
     g.j['animations'] = []
@@ -253,7 +424,10 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     g.save(out)
     speeds = {k: round(v[1] * scale, 3) for k, v in clips.items()}
     info_scale = scale
-    return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5))
+    return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
+                native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
+                check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
+                walk_touch_m=walk_touch, field_low_m=field_low)
 
 if __name__ == '__main__':
     a = sys.argv[1:]
