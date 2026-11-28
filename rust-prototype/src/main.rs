@@ -243,6 +243,9 @@ fn main() {
     let probe = args.iter().position(|a| a == "--motion-probe").and_then(|i| args.get(i + 1)).cloned();
     // Walks Route 1 tall grass until a wild battle starts, see grass_smoke.
     let grass_smoke = args.iter().any(|a| a == "--grass-smoke");
+    let grass_mode = grass_smoke::Mode::parse(
+        args.iter().position(|a| a == "--grass-smoke").and_then(|i| args.get(i + 1)).map(String::as_str),
+    );
     let smoke = args
         .iter()
         .any(|a| a == "--smoke" || a == "--diagonal-smoke" || a == "--free-smoke");
@@ -347,7 +350,7 @@ fn main() {
     if grass_smoke {
         // Grid movement with the fixed camera, as the original: up is north.
         prefs.path = base.join("grass-smoke-config.ini");
-        prefs.wild_encounters = true;
+        prefs.wild_encounters = grass_mode != grass_smoke::Mode::Off;
         prefs.quick_start = true;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -574,7 +577,7 @@ fn main() {
         .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
         .add_systems(PostUpdate, motion_probe::record)
-        .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, base.join("grass-smoke-result.json")))
+        .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, grass_mode, base.join("grass-smoke-result.json")))
         .add_systems(PreUpdate, grass_smoke::drive.after(gamepad::translate))
         .add_systems(Update, grass_smoke::check)
         .add_systems(Update, display::apply)
