@@ -32,7 +32,7 @@ const MOUSE_SWITCH: f32 = 4.0;
 
 /// Settings rows reachable with the D-pad: the key the settings menu already reads, and its label.
 /// The two-press save reset (R) is left keyboard-only on purpose.
-pub(super) const MENU_ROWS: [(KeyCode, &str); 21] = [
+pub(super) const MENU_ROWS: [(KeyCode, &str); 22] = [
     (KeyCode::Digit1, "Camera rotation"),
     (KeyCode::Digit2, "Smooth movement"),
     (KeyCode::Digit3, "Third-person camera"),
@@ -43,6 +43,7 @@ pub(super) const MENU_ROWS: [(KeyCode, &str); 21] = [
     (KeyCode::Digit8, "Rival battle shortcut"),
     (KeyCode::Digit9, "Save my progress (after restart)"),
     (KeyCode::Digit0, "Map events and signs"),
+    (KeyCode::KeyN, "Wild Pokemon in tall grass"),
     (KeyCode::KeyV, "Red's Let's Go model"),
     (KeyCode::KeyM, "People and cutscenes"),
     (KeyCode::KeyA, "Character animations"),
@@ -320,6 +321,7 @@ fn key_label(key: KeyCode) -> &'static str {
         KeyCode::Digit9 => "9",
         KeyCode::Digit0 => "0",
         KeyCode::KeyV => "V",
+        KeyCode::KeyN => "N",
         KeyCode::KeyM => "M",
         KeyCode::KeyA => "A",
         KeyCode::KeyT => "T",
@@ -1113,7 +1115,7 @@ mod tests {
 
     #[test]
     fn left_and_right_jump_between_the_settings_columns() {
-        let n = MENU_ROWS.len(); // 21: left column rows 0-10, right column rows 11-20
+        let n = MENU_ROWS.len(); // 22: left column rows 0-10, right column rows 11-21
         let half = n.div_ceil(2);
         assert_eq!(menu_move(0, n, Dir::Right), half, "top left -> top right");
         assert_eq!(menu_move(half, n, Dir::Left), 0, "top right -> top left");
