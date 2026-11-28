@@ -883,6 +883,10 @@ pub struct Battle {
     pub is_wild: bool,
     #[serde(default)]
     pub caught: bool,
+    /// How many times the log started afresh (each move turn clears it); the battle director uses it to
+    /// tell a new turn's log from lines added to the last one (BL-2944).
+    #[serde(skip)]
+    pub log_starts: u32,
     #[serde(default)]
     pub fled: bool,
     #[serde(default)]
@@ -1004,6 +1008,7 @@ impl Battle {
             ],
             is_wild: false,
             caught: false,
+            log_starts: 0,
             fled: false,
             catch_rate: 0,
             run_tries: 0,
@@ -1032,6 +1037,7 @@ impl Battle {
             ],
             is_wild: false,
             caught: false,
+            log_starts: 0,
             fled: false,
             catch_rate: 0,
             run_tries: 0,
@@ -1056,6 +1062,7 @@ impl Battle {
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
             is_wild: true,
             caught: false,
+            log_starts: 0,
             fled: false,
             catch_rate,
             run_tries: 0,
@@ -1722,6 +1729,7 @@ impl Battle {
         self.last_ai = Some(ai);
         self.turn = (self.turn + 1).min(255);
         self.log.clear();
+        self.log_starts = self.log_starts.wrapping_add(1);
         let p_mv = &self.mons[0].moves[slots[0]];
         let e_mv = &self.mons[1].moves[slots[1]];
         let p_prio = if p_mv == "MOVE_QUICK_ATTACK" { 1 } else { 0 };

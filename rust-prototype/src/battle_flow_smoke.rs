@@ -14,13 +14,15 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Case {
     Win,
+    /// A win over two move turns: the second turn's whole log must be played (BL-2944).
+    TwoTurns,
     Catch,
     FailCatch,
     Run,
     FailRun,
     Lose,
 }
-const CASES: [Case; 6] = [Case::Win, Case::Catch, Case::FailCatch, Case::Run, Case::FailRun, Case::Lose];
+const CASES: [Case; 7] = [Case::Win, Case::TwoTurns, Case::Catch, Case::FailCatch, Case::Run, Case::FailRun, Case::Lose];
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 enum Stage {
@@ -44,6 +46,8 @@ pub(super) struct BattleFlowSmoke {
     shots: Vec<String>,
     results: Vec<serde_json::Value>,
     lines: Vec<String>,
+    /// The rules' log of the last turn, when the battle ended.
+    last_log: Vec<String>,
     music_in_battle: Option<&'static str>,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
@@ -162,6 +166,11 @@ pub(super) fn drive(
             let b = &mut battle.battle;
             match case {
                 Case::Win => b.mons[1].hp = 1,
+                // Survives the first turn; the second wins.
+                Case::TwoTurns => {
+                    b.mons[1].hp = 500;
+                    b.mons[1].stats[0] = 500;
+                }
                 Case::Catch => {
                     b.catch_rate = 255;
                     b.mons[1].hp = 1;
@@ -195,6 +204,7 @@ pub(super) fn drive(
             }
             if !battle.active {
                 sm.lines = director.player.shown.clone();
+                sm.last_log = battle.battle.log.clone();
                 sm.set(Stage::Back);
                 return;
             }
@@ -204,6 +214,10 @@ pub(super) fn drive(
             shot(&mut c, sm, format!("{tag}-buttons"));
             // The failed catch or run: once its line is shown, leave by running.
             let seen = |l: &str| director.player.shown.iter().any(|x| x == l);
+            if case == Case::TwoTurns && !sm.then_run && director.player.shown.len() > 2 {
+                sm.then_run = true;
+                battle.battle.mons[1].hp = 1;
+            }
             if (case == Case::FailCatch && director.player.shown.iter().any(|l| battle_director::catch_shakes(l).is_some_and(|n| n < 4)))
                 || (case == Case::FailRun && seen("Can't escape!"))
             {
@@ -214,6 +228,7 @@ pub(super) fn drive(
                 return;
             }
             keys.press(match (case, sm.then_run) {
+                (Case::TwoTurns, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
@@ -245,6 +260,8 @@ pub(super) fn drive(
                 let has = |p: &str| sm.lines.iter().any(|l| l.contains(p));
                 let lines_ok = match case {
                     Case::Win => has("fainted. You won!") && has("experience points"),
+                    // Every line of the winning turn was played, after the first turn's.
+                    Case::TwoTurns => has("fainted. You won!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("was added to your team."),
                     Case::FailCatch => sm.lines.iter().any(|l| battle_director::catch_shakes(l).is_some_and(|n| n < 4)) && has("Got away safely!"),
                     Case::Run => has("Got away safely!"),
