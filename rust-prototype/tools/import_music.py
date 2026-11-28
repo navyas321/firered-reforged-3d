@@ -1,4 +1,4 @@
-"""Offline MP2K rendering of two local-ROM themes; never opens an audio device."""
+"""Offline MP2K rendering of the local ROM's field, battle and victory themes; never opens an audio device."""
 import array, hashlib, json, os, pathlib, struct, subprocess, sys, wave
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 TOOL=ROOT/'reference/gba-audio-tools'
@@ -26,14 +26,19 @@ for line in (ROOT.parent/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYM
 SONG_TABLE=symbols['gSongTable']-0x08000000  # song table address from symbols, so it works for every revision
 out=ROOT/'assets/music';out.mkdir(parents=True,exist_ok=True)
 provenance={'renderer':'https://github.com/mudassarzahid/gba-audio-tools','revision':REV,'rom_sha1':hashlib.sha1(rom).hexdigest(),'songs':{}}
-for index,name,pointer in [(300,'pallet',symbols['mus_pallet']),(291,'route1',symbols['mus_route1'])]:
+# (song id from include/constants/songs.h, file name, symbol, shortest believable render in seconds)
+SONGS=[(300,'pallet','mus_pallet',10),(291,'route1','mus_route1',10),
+       (298,'battle_wild','mus_vs_wild',10),(297,'battle_trainer','mus_vs_trainer',10),
+       (311,'victory_wild','mus_victory_wild',3),(310,'victory_trainer','mus_victory_trainer',3)]
+for index,name,symbol,shortest in SONGS:
+    pointer=symbols[symbol]
     assert struct.unpack_from('<I',rom,SONG_TABLE+index*8)[0]==pointer
     pak,kind=extract_songs(rom,[index],SONG_TABLE);assert kind==FMT_MP2K
     path=out/(name+'.wav');seconds=render_pak_song(pak,0,str(path),loop_count=1,fade_ms=0,max_seconds=120)
     with wave.open(str(path),'rb') as w:
         assert w.getnchannels()==2 and w.getsampwidth()==2
         pcm=array.array('h',w.readframes(w.getnframes()));peak=max(abs(v) for v in pcm)
-        assert seconds>10 and peak>100
+        assert seconds>shortest and peak>100
         provenance['songs'][name]={'song_id':index,'seconds':seconds,'sample_rate':w.getframerate(),'peak':peak,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
     print(name,round(seconds,2),'seconds; non-silent stereo WAV rendered')
 (ROOT/'data/music-provenance.json').write_text(json.dumps(provenance,indent=2))
