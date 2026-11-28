@@ -88,6 +88,8 @@ pub(super) struct RoamSmoke {
     step_battles: u32,
     markers_used: bool,
     battle_seen: bool,
+    /// Frames a roaming Pokémon was out of the grass before its model was ready (must stay 0).
+    wandered_unready: u32,
     /// Design test 16: frame time and roaming cost while watching.
     watch_frames: u32,
     frame_ms_sum: f32,
@@ -214,6 +216,7 @@ pub(super) fn check(
     music: Res<music::Music>,
     session: Res<persistence::Session>,
     markers: Query<&roaming::Marker>,
+    characters: Query<&super::models::Character>,
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -245,6 +248,12 @@ pub(super) fn check(
     }
     if s.game.map == sm.mode.map() {
         for r in &roamers.state.roamers {
+            // D-14: a roaming Pokémon stays in the grass until its model is ready.
+            if !matches!(r.phase, roam::Phase::Emerging)
+                && roamers.entity(r.id).and_then(|e| characters.get(e).ok()).is_some_and(|ch| !ch.ready)
+            {
+                sm.wandered_unready += 1;
+            }
             if !roam::eligible(map, r.cell) || !roam::eligible(map, r.from) {
                 sm.bad_ground.push(format!("{} at {:?}", r.species, r.cell));
             }
@@ -315,6 +324,7 @@ pub(super) fn check(
                         sm.first_seen.is_some_and(|t| t <= 5.)
                             && sm.moved
                             && sm.bad_ground.is_empty()
+                            && sm.wandered_unready == 0
                             && target_ok
                             && sm.music == Some("battle_wild")
                             && sm.gone_after
@@ -347,6 +357,7 @@ pub(super) fn check(
         "step_battles": sm.step_battles,
         "roaming_battles": sm.roaming_battles,
         "frames": sm.frame,
+        "frames_wandering_before_model_ready": sm.wandered_unready,
         "watch_frame_ms_mean": sm.frame_ms_sum / sm.watch_frames.max(1) as f32,
         "watch_roamers_mean": sm.roamers_sum as f32 / sm.watch_frames.max(1) as f32,
         "roaming_update_us_mean": sm.cost_us_sum / sm.watch_frames.max(1) as f32,

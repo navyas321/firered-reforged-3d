@@ -19,6 +19,18 @@ pub(super) enum Role {
     /// Drawn alone for the look report (`--model-sheet`), on its own render layer.
     Sheet,
 }
+/// Size factor for a battle model (D-31): one that was not ready when the stage appeared grows in over
+/// 0.3 s instead of popping in; one that was ready at once is full size. (The W2 battle director will
+/// also hold the opening line for it; this stays as the fallback.)
+fn grow(root: &mut Character, now: f32) -> f32 {
+    let seen = *root.first_seen.get_or_insert(now);
+    if !root.ready {
+        return 0.01;
+    }
+    let from = *root.grown_from.get_or_insert(if now - seen > 0.15 { now } else { f32::NEG_INFINITY });
+    let t = ((now - from) / 0.3).clamp(0., 1.);
+    (t * t * (3. - 2. * t)).max(0.01)
+}
 #[derive(Component)]
 pub(super) struct Character {
     pub key: String,
@@ -30,6 +42,9 @@ pub(super) struct Character {
     /// Battle reactions: HP seen last frame for (self, opponent) and the one-shot clip playing.
     last_hp: Option<(u16, u16)>,
     action: Option<(usize, f32)>,
+    /// When the update loop first saw it, and when it started growing in (D-31).
+    first_seen: Option<f32>,
+    grown_from: Option<f32>,
 }
 struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -99,15 +114,40 @@ pub(super) const CACHE_SIZE: usize = 32;
 #[derive(Resource, Default)]
 pub(super) struct ModelCache {
     held: HashMap<String, Handle<bevy::gltf::Gltf>>,
-    /// Most recently used first.
-    order: VecDeque<String>,
+    lru: Lru,
     /// Waiting to be warmed, one per frame.
     queue: VecDeque<String>,
-    pinned: HashSet<String>,
     /// The map whose wild kinds were last queued.
     map: String,
     /// Model key per species id, from the core data.
     species: HashMap<u16, String>,
+}
+
+/// Use order with a budget: most recently used first; trimming drops the least recently used key that
+/// is not pinned (the team, anything on screen) until the budget is met, or nothing unpinned is left.
+#[derive(Default)]
+pub(super) struct Lru {
+    order: VecDeque<String>,
+    pub pinned: HashSet<String>,
+}
+
+impl Lru {
+    pub(super) fn touch(&mut self, key: &str) {
+        self.order.retain(|k| k != key);
+        self.order.push_front(key.to_owned());
+    }
+    pub(super) fn first(&self) -> Option<&String> {
+        self.order.front()
+    }
+    /// The keys dropped to meet `budget`.
+    pub(super) fn trim(&mut self, budget: usize) -> Vec<String> {
+        let mut dropped = Vec::new();
+        while self.order.len() > budget {
+            let Some(pos) = self.order.iter().rposition(|k| !self.pinned.contains(k)) else { break };
+            dropped.extend(self.order.remove(pos));
+        }
+        dropped
+    }
 }
 
 impl ModelCache {
@@ -118,15 +158,11 @@ impl ModelCache {
         if !self.held.contains_key(key) {
             self.held.insert(key.to_owned(), catalog.gltf(key));
         }
-        self.order.retain(|k| k != key);
-        self.order.push_front(key.to_owned());
+        self.lru.touch(key);
     }
     fn trim(&mut self) {
-        while self.order.len() > CACHE_SIZE {
-            let Some(pos) = self.order.iter().rposition(|k| !self.pinned.contains(k)) else { break };
-            if let Some(k) = self.order.remove(pos) {
-                self.held.remove(&k);
-            }
+        for key in self.lru.trim(CACHE_SIZE) {
+            self.held.remove(&key);
         }
     }
     /// Models held right now (for the load probe and tests).
@@ -172,9 +208,9 @@ pub(super) fn cache(
         cache.touch(&catalog, &key);
     }
     let shown: Vec<String> = roots.iter().map(|r| r.key.clone()).collect();
-    cache.pinned = team.iter().chain(&shown).cloned().collect();
+    cache.lru.pinned = team.iter().chain(&shown).cloned().collect();
     for key in team.iter().chain(&shown) {
-        if !cache.held.contains_key(key) || cache.order.front() != Some(key) {
+        if !cache.held.contains_key(key) || cache.lru.first() != Some(key) {
             cache.touch(&catalog, key);
         }
     }
@@ -300,7 +336,7 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None },
+        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, first_seen: None, grown_from: None },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at),
         Visibility::Hidden,
@@ -506,7 +542,7 @@ pub(super) fn update(
                     // On the stage: real clips only, facing the other side.
                     transform.translation = battle_stage::spot(i);
                     transform.rotation = battle_stage::facing(i);
-                    transform.scale = Vec3::ONE;
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()));
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
@@ -599,4 +635,23 @@ pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) 
 }
 pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Player) && r.ready)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Lru;
+
+    #[test]
+    fn cache_keeps_recent_models_and_never_drops_the_team_or_one_on_screen() {
+        let mut lru = Lru::default();
+        for k in ["a", "b", "c", "d", "e"] {
+            lru.touch(k);
+        }
+        lru.touch("b"); // used again: now the most recent
+        assert_eq!(lru.trim(3), vec!["a".to_string(), "c".to_string()], "least recently used go first");
+        lru.pinned = ["d".to_string(), "e".to_string()].into();
+        assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
+        assert_eq!(lru.trim(0), Vec::<String>::new());
+        assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
 }

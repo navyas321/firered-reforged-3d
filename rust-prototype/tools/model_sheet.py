@@ -156,8 +156,16 @@ def main(pics, models):
                                              '; '.join(c['detail'] for c in r['checks'].values() if c['detail'] not in ('ok',)),
                                              ('  [' + '; '.join(r['notes']) + ']') if r['notes'] else ''))
     passed = sum(r['passed'] for r in results)
-    head = 'Look report: %d of %d kinds pass (%.0f%%); Red measured %s px for 1.75 m' % (
-        passed, len(results), 100 * passed / max(1, len(results)), (rb[1] - rb[0] + 1) if rb else '?')
+    # Drawn height: the tolerance and the three kinds furthest from it, so a regression shows here.
+    sizes = []
+    for r in results:
+        d = r['checks'].get('size', {}).get('detail', '')
+        if '(' in d and '%)' in d:
+            sizes.append((abs(float(d.rsplit('(', 1)[1].rstrip('%)'))), r['key'], d))
+    worst = '; '.join('%s %s' % (k, d) for _, k, d in sorted(sizes, reverse=True)[:3])
+    head = ('Look report: %d of %d kinds pass (%.0f%%); Red measured %s px for 1.75 m\n'
+            'Drawn height tolerance: within 15%% of the catalogue height. Furthest: %s') % (
+        passed, len(results), 100 * passed / max(1, len(results)), (rb[1] - rb[0] + 1) if rb else '?', worst or '-')
     open(os.path.join(pics, 'report.txt'), 'w', encoding='utf-8').write(head + '\n\n' + '\n'.join(rows) + '\n')
     json.dump(dict(summary=head, kinds=results), open(os.path.join(pics, 'report.json'), 'w', encoding='utf-8'), indent=1)
     # Contact sheets of 20: front (framed) and three-quarter side by side, name and result underneath.

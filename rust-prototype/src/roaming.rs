@@ -50,6 +50,11 @@ impl Roamers {
         }
     }
 
+    /// The entity drawing roaming Pokémon `id` (its model or marker).
+    pub fn entity(&self, id: u32) -> Option<Entity> {
+        self.entities.get(&id).copied()
+    }
+
     /// Where roaming Pokémon `id` is drawn now (between game ticks), in tiles.
     pub fn drawn(&self, id: u32) -> Option<([f32; 2], &roam::Roamer)> {
         let r = self.state.get(id)?;

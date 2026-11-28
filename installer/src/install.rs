@@ -181,7 +181,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     if let Some(lg) = &plan.letsgo {
         cx.part(index, State::Running, "");
         let result = tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx));
-        finish_part(&mut cx, index, result, "Let's Go models, scenery and battle arenas are ready.");
+        let ok = match &result {
+            Ok(added) if !added.is_empty() => format!("Let's Go models, scenery and battle arenas are ready. {added}"),
+            _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
+        };
+        finish_part(&mut cx, index, result.map(|_| ()), &ok);
         index += 1;
     }
     if needs_tools {
@@ -506,7 +510,9 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
+/// Returns the importer's count line for the result, for example "148 of 151 Pokémon added."
+fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<String, String> {
+    let mut added = String::new();
     let need = letsgo_space(lg);
     if system::free_space(work).is_some_and(|free| free < need) {
         return Err(format!(
@@ -572,6 +578,9 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
         cmd.arg(&romfs);
         // import_all.py prints "== <script>" as it starts each of its five stages.
         run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
+            if let Some(line) = seen.lines().rev().find(|l| l.starts_with("pokemon: ")) {
+                added = pokemon_added(line);
+            }
             if let Some((i, name)) = letsgo_stage(seen) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind.
                 match pokemon_progress(seen).filter(|_| i == 5) {
@@ -591,7 +600,26 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
         replace_dir(&assets.join("models"), &dir.join("assets/models"))
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
-    result
+    result.map(|()| added)
+}
+
+/// The importer's last line, "pokemon: 148 of 151 Pokemon added (not added: mr_mime, ditto); ...",
+/// in plain words for the result: "148 of 151 Pokémon added. Not added: Mr Mime, Ditto."
+fn pokemon_added(line: &str) -> String {
+    let body = line.trim_start_matches("pokemon: ").split(';').next().unwrap_or("").trim();
+    let (count, missing) = match body.split_once(" (not added: ") {
+        Some((count, rest)) => (count, rest.trim_end_matches(')')),
+        None => (body, ""),
+    };
+    let mut out = format!("{}.", count.replace("Pokemon", "Pokémon"));
+    if !missing.is_empty() {
+        let names: Vec<String> = missing
+            .split(", ")
+            .map(|k| k.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect::<Vec<_>>().join(" "))
+            .collect();
+        out += &format!(" Not added: {}.", names.join(", "));
+    }
+    out
 }
 
 /// How far the Pokémon importer is: the last "pokemon <n>/<total> <key>: ..." line it printed.
@@ -772,6 +800,15 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pokemon_count_line_reads_plainly() {
+        assert_eq!(super::pokemon_added("pokemon: 151 of 151 Pokemon added; 213.0 MB of models; 61 s"), "151 of 151 Pokémon added.");
+        assert_eq!(
+            super::pokemon_added("pokemon: 148 of 151 Pokemon added (not added: metapod, mr_mime, ditto); 210.4 MB of models; 59 s"),
+            "148 of 151 Pokémon added. Not added: Metapod, Mr Mime, Ditto."
+        );
+    }
 
     #[test]
     fn lets_go_build_stage_is_read_from_the_importer_output() {
