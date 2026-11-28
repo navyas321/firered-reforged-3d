@@ -77,21 +77,32 @@ jobs:
           if (Compare-Object $want $have) { throw "MinGW runtime changed: now '$($have -join ', ')'. Test it, then update installer/mingw-runtime.txt." }
 
       - name: Rust toolchain (stable GNU, project-local)
+        id: rust
         run: |
           ./tools/setup.ps1
           Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
+          # The exact compiler goes into the build cache key: a new stable Rust rebuilds once.
+          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
 
       # Every run used to compile Bevy and the game from scratch (~16 min + ~3 min for setup).
-      # This keeps the compiled dependencies (and the crate downloads) between runs; it is keyed
-      # on the Rust version and the lock files. Release (tag) builds skip it and build clean.
+      # This keeps both build folders and the crate downloads between runs, keyed on the exact Rust
+      # version and the lock files; an older entry is used as a starting point when they change, and
+      # cargo rebuilds only what differs. (Swatinem/rust-cache cleaned the game's folder out of its
+      # cache, so the game still rebuilt in full; a plain cache keeps it.) Release (tag) builds skip
+      # it and build clean.
       - name: Cache compiled Rust builds
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: Swatinem/rust-cache@v2
+        uses: actions/cache@v6
         with:
-          workspaces: |
-            rust-prototype -> target
-            installer -> target
-          cache-on-failure: true
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+            installer/target
+          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Fetch the pinned pret/pokefirered decomp
         run: ./tools/fetch-reference.ps1
@@ -106,9 +117,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'battle reference vectors failed' }
 
       - name: Build and test the game (release)
-        # TEMPORARY (BL-2879 diagnosis): why does cargo rebuild the cached dependencies?
-        env:
-          CARGO_LOG: cargo::core::compiler::fingerprint=info
         run: ./tools/build.ps1 -Release -CI
 
       - name: Build and test the setup program
