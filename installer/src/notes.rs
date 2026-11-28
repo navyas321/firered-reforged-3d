@@ -17,6 +17,8 @@ pub struct Recipe {
     pub recipe: u32,
     /// One plain line per recipe number above 1: what that recipe added.
     pub changes: Vec<(u32, String)>,
+    /// Per recipe number above 1: what adding the files again gets ("all 151 Pokémon").
+    pub gains: Vec<(u32, String)>,
 }
 
 pub fn recipes() -> Vec<Recipe> {
@@ -31,6 +33,12 @@ pub fn recipes() -> Vec<Recipe> {
             from: r["from"].as_str().unwrap_or_default().into(),
             recipe: r["recipe"].as_u64().unwrap_or(1) as u32,
             changes: r["changes"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
+                .collect(),
+            gains: r["gains"]
                 .as_object()
                 .into_iter()
                 .flatten()
@@ -244,9 +252,75 @@ pub fn status(dir: &Path) -> Vec<(Recipe, State, u32)> {
         .collect()
 }
 
+/// What Setup's row for one source ("FireRed", "Let's Go") says when an import from it was made by an
+/// older version, or None when nothing from it can be improved (BL-2928, the A2 slice of decision D-45).
+/// One sentence: "Added by an older version. Choose your files again to get all 151 Pokémon." Several
+/// gains are joined with "and". A group made by a newer version is never stale (design S-5).
+pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String> {
+    let gains: Vec<String> = states
+        .iter()
+        .filter(|(r, _, _)| r.from == from)
+        .filter_map(|(r, s, have)| match s {
+            State::CanBeImproved(lines) => Some(if r.gains.is_empty() {
+                lines.clone()
+            } else {
+                r.gains.iter().filter(|(n, _)| n > have).map(|(_, g)| g.clone()).collect()
+            }),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let joined = match gains.as_slice() {
+        [] => return None,
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!("Added by an older version. Choose your files again to get {joined}."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D-45: the row line for an older import, by source; current and newer imports have none.
+    #[test]
+    fn an_older_import_gets_one_plain_line() {
+        let r = |group: &str, from: &str, recipe: u32, gain: &str| Recipe {
+            group: group.into(),
+            folder: String::new(),
+            from: from.into(),
+            recipe,
+            changes: vec![(recipe, gain.into())],
+            gains: vec![(recipe, gain.into())],
+        };
+        let pokemon = r("letsgo_pokemon", "Let's Go", 2, "all 151 Pokémon");
+        let music = r("firered_music", "FireRed", 2, "the missing music");
+        let scenery = r("letsgo_scenery", "Let's Go", 1, "");
+        let old = State::CanBeImproved(vec!["All 151 Pokémon, not 5".into()]);
+        let states = vec![
+            (pokemon.clone(), old.clone(), 1),
+            (music.clone(), State::UpToDate, 2),
+            (scenery.clone(), State::UpToDate, 1),
+        ];
+        assert_eq!(stale_line(&states, "Let's Go").as_deref(), Some("Added by an older version. Choose your files again to get all 151 Pokémon."));
+        assert_eq!(stale_line(&states, "FireRed"), None);
+        // Two gains from one source are joined with "and".
+        let sprites = r("firered_battle", "FireRed", 2, "the new battle sprites");
+        let both = vec![(music.clone(), State::CanBeImproved(vec![]), 1), (sprites, State::CanBeImproved(vec![]), 1)];
+        assert_eq!(
+            stale_line(&both, "FireRed").as_deref(),
+            Some("Added by an older version. Choose your files again to get the missing music and the new battle sprites.")
+        );
+        // Made by a newer version, or not added: never stale.
+        assert_eq!(stale_line(&[(pokemon.clone(), State::MadeByNewer, 3)], "Let's Go"), None);
+        assert_eq!(stale_line(&[(pokemon, State::NotAdded, 0)], "Let's Go"), None);
+        // The shipped table has a gain for every change, so no row falls back to the list wording.
+        for r in recipes() {
+            for (n, _) in &r.changes {
+                assert!(r.gains.iter().any(|(g, _)| g == n), "{} recipe {n} has no gain", r.group);
+            }
+        }
+    }
 
     #[test]
     fn notes_round_trip_and_status_follows_the_recipe_table() {
