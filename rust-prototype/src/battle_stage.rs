@@ -69,6 +69,47 @@ pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
     p.battle_3d && !stages.scenes.is_empty()
 }
 
+/// The ball a catch throws (W3; design B-8: drawn by the game, no asset): a red top, a white band.
+#[derive(Component)]
+pub(super) struct BallPart;
+
+/// Places the ball the director describes: in an arc from the player's side to the Pokemon, then on the
+/// ground in front of it, tilting as it rocks; gone when no catch plays.
+pub(super) fn ball(
+    director: Res<super::battle_director::Director>,
+    state: Res<StageState>,
+    mut balls: Query<(&mut Transform, &mut Visibility), With<BallPart>>,
+) {
+    use super::battle_director::Ball;
+    let Ok((mut t, mut v)) = balls.single_mut() else { return };
+    let Some(b) = director.player.ball.filter(|_| state.spawned) else {
+        *v = Visibility::Hidden;
+        return;
+    };
+    *v = Visibility::Inherited;
+    let from = spot(0) + Vec3::new(0.3, 1.1, 0.);
+    let rest = spot(1) + Vec3::new(0., 0.13, 0.35);
+    match b {
+        Ball::Flying(k) => {
+            let arc = (k * std::f32::consts::PI).sin() * 1.2;
+            t.translation = from.lerp(rest, k) + Vec3::Y * arc;
+            t.rotation = Quat::from_rotation_x(k * 9.);
+            t.scale = Vec3::ONE;
+        }
+        Ball::Resting(tilt) => {
+            t.translation = rest;
+            t.rotation = Quat::from_rotation_z(tilt);
+            t.scale = Vec3::ONE;
+        }
+        Ball::Opening(k) => {
+            t.translation = rest;
+            t.rotation = Quat::IDENTITY;
+            t.scale = Vec3::splat(1. + k * 0.6);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update(
     mut c: Commands,
     p: Res<Preferences>,
@@ -78,7 +119,23 @@ pub(super) fn update(
     mut state: ResMut<StageState>,
     parts: Query<Entity, With<StagePart>>,
     time: Res<Time>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    balls: Query<Entity, With<BallPart>>,
 ) {
+    // The ball exists once, hidden until a catch plays.
+    if balls.is_empty() {
+        let red = materials.add(StandardMaterial { base_color: Color::srgb_u8(214, 40, 40), perceptual_roughness: 0.5, ..default() });
+        let white = materials.add(StandardMaterial { base_color: Color::srgb_u8(240, 240, 236), perceptual_roughness: 0.5, ..default() });
+        let dark = materials.add(StandardMaterial { base_color: Color::srgb_u8(30, 30, 30), ..default() });
+        c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
+            b.spawn((Mesh3d(meshes.add(Sphere::new(0.12))), MeshMaterial3d(red)));
+            // The white lower half: a slightly larger flattened sphere below the middle.
+            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
+            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123, 0.018))), MeshMaterial3d(dark.clone())));
+            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035, 0.02))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+        });
+    }
     let want = screen.active && enabled(&p, &stages);
     if want && !state.spawned {
         let name = stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into());

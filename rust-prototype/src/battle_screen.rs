@@ -269,7 +269,7 @@ pub(super) fn draw(
     mut images: Query<(&MonImage, &mut ImageNode)>,
     portraits: (Res<super::models::Previews>, Query<&super::models::Character>),
     // The director's lines and buttons (W2), grouped to stay within Bevy's parameter limit.
-    directed: (Res<super::battle_director::Director>, Local<(usize, bool)>, Query<&mut Visibility, With<Button>>),
+    directed: (Res<super::battle_director::Director>, Local<(usize, bool)>, Query<(&Action, &mut Visibility), With<Button>>),
     mut buttons: Query<
         (&ButtonLabel, &mut Text),
         (
@@ -342,14 +342,16 @@ pub(super) fn draw(
     *played = now;
     if screen.active && screen.integrated {
         let up = director.choosing();
-        for mut v in &mut button_vis {
-            let want = if up { Visibility::Inherited } else { Visibility::Hidden };
+        for (action, mut v) in &mut button_vis {
+            // A world battle returns by itself and cannot restart: no Return or Restart button.
+            let shown = up && !matches!(action, Action::Close | Action::Reset);
+            let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
             if *v != want {
                 *v = want;
             }
         }
     } else {
-        for mut v in &mut button_vis {
+        for (_, mut v) in &mut button_vis {
             if *v != Visibility::Inherited {
                 *v = Visibility::Inherited;
             }

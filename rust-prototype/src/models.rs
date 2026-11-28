@@ -708,6 +708,7 @@ pub(super) fn update(
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
     roamers: Res<roaming::Roamers>,
+    director: Res<super::battle_director::Director>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
     for mut camera in &mut cameras {
@@ -788,7 +789,9 @@ pub(super) fn update(
                     // On the stage: real clips only, facing the other side.
                     transform.translation = battle_stage::spot(i);
                     transform.rotation = battle_stage::facing(i);
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()));
+                    // Inside the ball during a catch (W3), it shrinks away.
+                    let inside = if i == 1 { director.player.foe_hidden } else { 0. };
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001));
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
