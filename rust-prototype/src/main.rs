@@ -771,7 +771,7 @@ fn main() {
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .init_resource::<letsgo_material::LgImages>()
         .insert_resource(letsgo_material::CharShading {
-            classic: args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).is_some_and(|v| v == "classic"),
+            letsgo: args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).is_some_and(|v| v == "letsgo"),
         })
         .init_resource::<letsgo_material::LookPass>()
         // Controllers become key presses before any Update system reads input.

@@ -34,6 +34,7 @@ Checks per kind (a kind passes when every check passes; "note" lines never fail 
   (Muk was drawn almost black when its slime layer covered the body);
 - effects: materials drawn with a special Let's Go shader (fire, ...) are listed, and a character
   material without a texture fails;
+Measured, never failing a kind (D-48: the owner kept the classic look, whose shaded side this flags):
 - look (BL-2946, D-46; pictures `<key>_look*.png`, the same held pose drawn three ways): the side facing
   the light (0.5 + 0.5 N.L of at least 0.8) is drawn at its colour texture's lightness (CIELAB L*, within
   8) and saturation (chroma over lightness, 0.85-1.25 times), not washed out; the side facing away (at
@@ -293,7 +294,7 @@ def main(pics, models):
             ok('idle', change > 0.0005, '%.1f%% of its pixels change between idle moments' % (100 * change))
             look = look_check(pics, key, pal)
             if look is not None:
-                ok('look', look[0], look[1])
+                r['look'] = dict(within=bool(look[0]), detail=look[1])
                 r['notes'].extend(look[2])
         fpath = os.path.join(pics, '%s_field.png' % key)
         if os.path.exists(fpath):
@@ -340,6 +341,9 @@ def main(pics, models):
                                              '; '.join(c['detail'] for c in r['checks'].values() if c['detail'] not in ('ok',)),
                                              ('  [' + '; '.join(r['notes']) + ']') if r['notes'] else ''))
     passed = sum(r['passed'] for r in results)
+    looks = [r['look'] for r in results if 'look' in r]
+    look_line = ('\nLook measurement (not a check, D-48): %d of %d kinds draw their lit side at their texture and '
+                 'their shaded side darker and as saturated' % (sum(x['within'] for x in looks), len(looks))) if looks else ''
     # Drawn height: the tolerance and the three kinds furthest from it, so a regression shows here.
     sizes = []
     for r in results:
@@ -349,7 +353,7 @@ def main(pics, models):
     worst = '; '.join('%s %s' % (k, d) for _, k, d in sorted(sizes, reverse=True)[:3])
     head = ('Look report: %d of %d kinds pass (%.0f%%); Red measured %s px for his %.2f m\n'
             'Drawn height tolerance: within 15%% of the catalogue height. Furthest: %s') % (
-        passed, len(results), 100 * passed / max(1, len(results)), (rb[1] - rb[0] + 1) if rb else '?', red_m, worst or '-')
+        passed, len(results), 100 * passed / max(1, len(results)), (rb[1] - rb[0] + 1) if rb else '?', red_m, worst or '-') + look_line
     # Every kind the size rule touches (D-33): scaled up below 0.7 m, clamped above 2.2 m.
     touched = []
     for dex, key in kinds:

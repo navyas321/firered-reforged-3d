@@ -11,8 +11,8 @@
 // - honours the importer's alpha-test threshold (`discard`);
 // - draws the sky dome unlit (still through post-lighting processing);
 // - with Settings H (F_ON) adds the material's own rim colour and the overall gain (`tune`);
-// - with Settings H, people and Pokemon (KIND_CHAR) are shaded the Let's Go way instead of with PBR
-//   (BL-2946, decision D-46): the lit side is the colour texture, the shaded side the shadow-colour
+// - with `--char-shading letsgo` (hidden, off by default: the owner kept the classic look, D-48),
+//   people and Pokemon (KIND_CHAR) are shaded the Let's Go way instead of with PBR (BL-2946): the lit side is the colour texture, the shaded side the shadow-colour
 //   texture (t1), the back the shadow colour times the material's deep-shadow colour, blended by the
 //   material's light table (t3) at the sun's angle and shadow. A material without a shadow-colour
 //   texture (people) gets one derived from its colour: darker and more saturated, by the median
@@ -69,7 +69,7 @@ struct LgParams {
 const F_T1: u32 = 2u;
 const F_T3: u32 = 8u;
 const F_ON: u32 = 256u;
-const F_CLASSIC: u32 = 4096u;
+const F_LETSGO_CHAR: u32 = 4096u;
 const F_LOOK_ALBEDO: u32 = 8192u;
 const F_LOOK_LIGHT: u32 = 16384u;
 const KIND_SKY: u32 = 7u;
@@ -186,7 +186,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #else
     var out: FragmentOutput;
     let on = (lg.flags & F_ON) != 0u;
-    let toon = lg.kind == KIND_CHAR && on && (lg.flags & F_CLASSIC) == 0u;
+    let toon = lg.kind == KIND_CHAR && on && (lg.flags & F_LETSGO_CHAR) != 0u;
     if (lg.kind == KIND_CHAR && (lg.flags & F_LOOK_ALBEDO) != 0u) {
         // Look report (tools/model_sheet.py): the colour texture alone, unlit.
         out.color = vec4<f32>(pbr_input.material.base_color.rgb, 1.0);

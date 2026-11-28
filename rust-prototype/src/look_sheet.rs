@@ -3,13 +3,14 @@
 //! - `<key>-field.png`: on Route 1 in front of the player (the player's usual camera behind him);
 //! - `<key>-battle.png`: on the battle stage, in a wild battle against it (people stand beside the foe
 //!   of a wild battle against Pidgey, as they never fight there themselves).
-//! Pictures are of the 3D scene alone (no text or buttons). `--char-shading classic` takes the "before"
-//! pictures (the shading before BL-2946); `--only a,b` picks kinds (default: the D-46 list).
+//! Pictures are of the 3D scene alone (no text or buttons). They show the default (classic) shading;
+//! `--char-shading letsgo` takes the Let's Go-style ones to compare; `--only a,b` picks kinds (default:
+//! the D-46 list).
 //! look-sheet.json lists each picture with a square around the kind for tools/look_sheet.py. Pictures stay
 //! local: never committed, never in CI.
 //! `--crowd` instead measures frame time on Route 1 with eight Pokémon (the first eight kinds) standing in
 //! front of the player: 900 frames once all are drawn, mean, median, 95th and 99th percentile, into
-//! look-sheet.json (run it with and without `--char-shading classic` to compare).
+//! look-sheet.json (run it with and without `--char-shading letsgo` to compare).
 use super::{SceneCamera, Simulation, battle_director, battle_screen, battle_stage, display, field_screen, models, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -109,7 +110,7 @@ pub(super) fn drive(
         match sheet.stage {
             Stage::Field => sheet.next(Stage::Battle),
             _ => {
-                let classic = std::env::args().any(|a| a == "classic");
+                let letsgo = std::env::args().any(|a| a == "letsgo");
                 let mut ms = sheet.frame_ms.clone();
                 ms.sort_by(f32::total_cmp);
                 let at = |q: f32| ms.get(((ms.len() as f32 - 1.) * q).round() as usize).copied().unwrap_or(0.);
@@ -122,7 +123,7 @@ pub(super) fn drive(
                     "p99_ms": at(0.99),
                 }));
                 let json = serde_json::json!({
-                    "shading": if classic { "classic" } else { "toon" },
+                    "shading": if letsgo { "letsgo" } else { "classic" },
                     "pictures": sheet.pictures,
                     "crowd": crowd,
                     "notes": sheet.notes,

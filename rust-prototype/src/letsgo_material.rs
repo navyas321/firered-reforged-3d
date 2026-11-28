@@ -1,9 +1,10 @@
 //! Let's Go field shading (Settings H / `letsgo_shading`, default on).
 //! tools/letsgo/gf2glb.py writes each Let's Go material's real texture set and parameters
 //! into glTF material extras (`lg`); this swaps those glTF StandardMaterials for
-//! `FieldMaterial` (assets/shaders/letsgo_field.wgsl). People and Pokémon get Let's Go's own shading
-//! there (BL-2946): their colour and shadow-colour textures blended by their light table. Also gives every
-//! texture mipmaps and anisotropic filtering, which removes the distant shimmer.
+//! `FieldMaterial` (assets/shaders/letsgo_field.wgsl). With `--char-shading letsgo` (hidden, off by
+//! default: the owner kept the classic look, decision D-48) people and Pokémon get Let's Go's own shading
+//! there instead (BL-2946). Also gives every texture mipmaps and anisotropic filtering, which removes the
+//! distant shimmer.
 use super::*;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -18,9 +19,9 @@ const F_ON: u32 = 256;
 const F_BLEND5: u32 = 512;
 const F_SIDE_UV1: u32 = 1024;
 const F_CLOUD: u32 = 2048;
-/// People and Pokemon keep the PBR shading with a white rim, as before BL-2946 (`--char-shading classic`:
-/// the before pictures of the look sheet, and the look report's "before" run).
-const F_CLASSIC: u32 = 4096;
+/// People and Pokemon shaded the Let's Go way (`--char-shading letsgo`, BL-2946); without it they keep
+/// the PBR shading with a rim, the default (D-48).
+const F_LETSGO_CHAR: u32 = 4096;
 /// Look report pictures (tools/model_sheet.py): a character's colour texture unlit; how much each pixel
 /// faces the light.
 pub(super) const F_LOOK_ALBEDO: u32 = 8192;
@@ -36,15 +37,15 @@ const KIND_FIRE: u32 = 9;
 const LIGHT_REF: f32 = 1.2;
 /// x: shadow colour gain, y: rim gain, z: overall gain, w: vertex colour on plain objects.
 const TUNE: Vec4 = Vec4::new(1.7, 0.6, 0.93, 1.0);
-/// People and Pokemon (BL-2946, D-46). x: the lit side's level against LIGHT_REF (the field's sun and
+/// People and Pokemon with `--char-shading letsgo` (BL-2946, D-46). x: the lit side's level against LIGHT_REF (the field's sun and
 /// ambient light then draw the lit side at the colour texture's own lightness); y: rim gain (the rim is
 /// the surface's colour, as strong as the outline against grass needs); z: overall gain.
 const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 
-/// `--char-shading classic` (hidden): people and Pokemon drawn as before BL-2946.
+/// `--char-shading letsgo` (hidden, off by default, D-48): people and Pokemon shaded the Let's Go way.
 #[derive(Resource, Default, Clone, Copy)]
 pub(super) struct CharShading {
-    pub classic: bool,
+    pub letsgo: bool,
 }
 
 /// The look report's picture mode for every character material (0, F_LOOK_ALBEDO or F_LOOK_LIGHT).
@@ -181,7 +182,7 @@ pub(super) fn swap(
         if blend5 { flags |= F_BLEND5; }
         if lg["side_uv"].as_u64() == Some(1) { flags |= F_SIDE_UV1; }
         if cloud.is_some() { flags |= F_CLOUD; }
-        if kind == KIND_CHAR && shading.classic { flags |= F_CLASSIC; }
+        if kind == KIND_CHAR && shading.letsgo { flags |= F_LETSGO_CHAR; }
         if kind == KIND_CHAR { flags |= look.mode; }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
@@ -211,7 +212,7 @@ pub(super) fn swap(
                     deep: v4(&lg["deep_color"], 1.),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
-                    tune: if kind == KIND_CHAR && !shading.classic { CHAR_TUNE } else { TUNE },
+                    tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
