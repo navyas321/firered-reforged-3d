@@ -129,3 +129,17 @@ bumps `VERSION` to the next version (and updates NOTES.md for it).
 - Fill in the pull request's test checklist (build, smoke, regression, negative) with what you ran.
 - Keep the README a present-tense, non-technical description of what the game is and does; technical
   detail belongs here.
+
+## Writing for players
+
+README, release notes and every line setup or the game shows are read by players, not developers.
+CI runs `.github/scripts/check_wording.py` on them.
+
+- Say a fact once, plainly, where the reader needs it. "Setup only reads these files." is enough;
+  stacking reassurances ("Nothing is downloaded, your files never leave your PC, no files are
+  included") reads as machine-written filler.
+- Say what to do, not how easy it is: "Run a newer setup to update", not "Easy to update".
+- No sales words (seamless, effortless, out of the box, unleash, journey) and no emoji.
+- Name things by what the player sees: "Save my progress", not "Native save/load".
+- Release notes list what changed for the player, in the player's words, one line each.
+

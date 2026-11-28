@@ -15,7 +15,7 @@
 ## What makes this version different
 
 - **One-file setup.** Download one file and open it. A first-time setup screen, like the ones Switch emulators use, lets you point it at your own game files with **Browse** buttons and does the rest.
-- **Controller support.** Xbox and PlayStation controllers work out of the box, and every on-screen prompt shows the button on the controller you are holding.
+- **Controller support.** Xbox and PlayStation controllers work without any setup, and every on-screen prompt shows the button on the controller you are holding.
 - **Fullscreen and sharp graphics.** Switch to borderless fullscreen with one key, and the 3D world is drawn at 1080p, or at your screen's own resolution (up to 4K) in fullscreen.
 - **Hide the text box** with one key for clean screenshots. It comes back by itself whenever someone talks to you.
 - **The Let's Go look in one step.** Characters, scenery and battle arenas come from your own copy of Pokémon: Let's Go.
@@ -43,7 +43,7 @@
 
 ## Your game files
 
-Setup only reads these files. Nothing is downloaded, and your files never leave your PC.
+Setup only reads these files.
 
 | Choose | What it is | What it adds |
 |---|---|---|
