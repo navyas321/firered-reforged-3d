@@ -26,6 +26,9 @@ try {
     }
     Copy-Item "target/$profile/firered-core-check.exe" 'output/FireRed Native Core Check.exe'
     Copy-Item 'data/*.json' 'output/data/'
+    # Local (BL-2847): stand-in for the unpublished Let's Go field shader (assets/ is gitignored).
+    New-Item -ItemType Directory -Force 'assets/shaders' | Out-Null
+    Copy-Item -Force 'shaders/letsgo_field.wgsl' 'assets/shaders/'
     Copy-Item -Recurse -Force 'assets' 'output/'
     if (!(Test-Path 'output/config.ini')) {
         "[Prototype]`nbattle_slice=1`nsource_textures=1`nmusic=0`nfree_movement=1`nthird_person=1`ndiagonal_movement=1`ncamera_rotation=1`nsmooth_movement=1`n" | Set-Content 'output/config.ini'
