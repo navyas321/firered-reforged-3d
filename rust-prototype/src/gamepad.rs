@@ -243,6 +243,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
             B::RightThumb => vec![KeyCode::KeyR],
+            // Same as F1: hide or show the text box while exploring.
+            B::Select => vec![KeyCode::F1],
             _ => vec![],
         },
     }
@@ -458,10 +460,11 @@ pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pendi
         s.push('\n');
     }
     s.push_str(&format!(
-        "\nD-pad: select   {}: toggle   {} / {}: close     Changes save automatically.",
+        "\nD-pad: select   {}: toggle   {} / {}: close     Changes save automatically.\n{}: hide or show the text box while exploring",
         pad.name(B::South),
         pad.name(B::East),
-        pad.name(B::Start)
+        pad.name(B::Start),
+        pad.name(B::Select)
     ));
     s.push_str(if reset_pending {
         "\nReset all Rust progress? Press R on the keyboard again to confirm. Previous save backed up."
@@ -484,7 +487,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 31;
+const EXPECTED_CHECKS: usize = 33;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -537,7 +540,12 @@ pub(super) fn pad_smoke(
     pads: Query<(), With<Gamepad>>,
     keys: Res<ButtonInput<KeyCode>>,
     state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<persistence::Session>),
-    texts: (Query<&Text, With<super::Hud>>, Query<&Text, With<battle_screen::ButtonLabel>>),
+    texts: (
+        Query<&Text, With<super::Hud>>,
+        Query<&Text, With<battle_screen::ButtonLabel>>,
+        Query<&ChildOf, With<super::Hud>>,
+        Query<&Visibility>,
+    ),
     mut commands: Commands,
     mut w: Writers,
 ) {
@@ -558,6 +566,8 @@ pub(super) fn pad_smoke(
     let (p, s, battle, session) = state;
     let hud = texts.0.iter().next().map(|x| x.0.clone()).unwrap_or_default();
     let labels: Vec<String> = texts.1.iter().map(|x| x.0.clone()).collect();
+    // The field text box is the Hud text's parent node.
+    let box_shown = texts.2.iter().next().and_then(|c| texts.3.get(c.parent()).ok()).is_some_and(|v| *v != Visibility::Hidden);
     let pos = |s: &Simulation| format!("{:?} {:?} {:?}", s.game.map, s.game.position, s.free.position);
     let id = t.pad;
     let e = id.unwrap_or(Entity::PLACEHOLDER);
@@ -686,7 +696,7 @@ pub(super) fn pad_smoke(
         20 => {
             out.push(b(B::DPadDown, 0.0));
             t.check("D-pad moves the settings cursor", pad.row == 2, format!("row = {} ({})", pad.row, MENU_ROWS[pad.row].1));
-            t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: toggle") && !hud.contains("Tab / F1"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
+            t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: toggle") && !hud.contains("Tab / Esc: close"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-settings.png")));
             t.mark = p.third_person.to_string();
             out.push(b(B::South, 1.0));
@@ -786,6 +796,28 @@ pub(super) fn pad_smoke(
         }
         36 => {
             t.check("View returns from the rival battle", !battle.active, format!("battle.active = {}", battle.active));
+            t.wait = 10;
+        }
+        37 => {
+            // Exploring again: View is F1, which hides the text box.
+            out.push(b(B::Select, 1.0));
+            t.wait = 3;
+        }
+        38 => {
+            out.push(b(B::Select, 0.0));
+            t.wait = 5;
+        }
+        39 => {
+            t.check("View hides the text box while exploring", p.hud_hidden && !box_shown, format!("hud_hidden = {}, box shown = {box_shown}", p.hud_hidden));
+            out.push(b(B::Select, 1.0));
+            t.wait = 3;
+        }
+        40 => {
+            out.push(b(B::Select, 0.0));
+            t.wait = 5;
+        }
+        41 => {
+            t.check("View shows the text box again", !p.hud_hidden && box_shown, format!("hud_hidden = {}, box shown = {box_shown}", p.hud_hidden));
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;
         }
@@ -870,6 +902,9 @@ mod tests {
         assert!(map(fight, B::DPadUp).is_empty());
         assert_eq!(map(Ctx::Battle { over: true }, B::South), [K::Escape]);
         assert_eq!(map(Ctx::Menu, B::East), [K::Tab]);
+        // View hides/shows the text box while exploring; in battle it still leaves the battle.
+        assert_eq!(map(Ctx::Field, B::Select), [K::F1]);
+        assert_eq!(map(Ctx::Starter, B::Select), [K::F1]);
         for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::Choice, fight, Ctx::Menu] {
             assert_eq!(map(ctx, B::Start), [K::Tab], "{ctx:?}");
             // Nothing on a controller may reach Escape outside battle: at top level it quits the game.
