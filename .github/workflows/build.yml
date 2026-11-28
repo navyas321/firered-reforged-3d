@@ -107,7 +107,7 @@ jobs:
           python installer/make_payload.py --version "${{ steps.version.outputs.version }}"
           if ($LASTEXITCODE) { throw 'packaging failed' }
 
-      - name: Smoke-test setup (unattended install, launch check, uninstall)
+      - name: Smoke-test setup (unattended install, data check, leftover sweep, uninstall)
         working-directory: .
         run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
 

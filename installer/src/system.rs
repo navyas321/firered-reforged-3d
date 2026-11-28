@@ -156,7 +156,92 @@ pub fn installed() -> Option<(PathBuf, String)> {
     let dir: String = key.get_value("InstallLocation").ok()?;
     let version: String = key.get_value("DisplayVersion").unwrap_or_default();
     let dir = PathBuf::from(dir);
-    dir.join(GAME_EXE).exists().then_some((dir, version))
+    looks_installed(&dir).then_some((dir, version))
+}
+
+/// An install folder counts while it has the game or setup's marker: a removal that stopped
+/// halfway (a file in use) may already have deleted the exe, and the player must still be able
+/// to finish it from Add/Remove Programs.
+fn looks_installed(dir: &Path) -> bool {
+    dir.join(GAME_EXE).exists() || dir.join(MARKER).exists()
+}
+
+/// A Windows job object that ends every program in it when it is closed, which Windows also does
+/// when setup itself is ended in Task Manager. Each helper (hactool, Python and the scripts Python
+/// starts) runs in one, so a cancel or a killed setup never leaves one running and writing files.
+pub struct ProcessTree(windows_sys::Win32::Foundation::HANDLE);
+
+impl ProcessTree {
+    /// Puts a just-started program in a new job; its own children join it as they start.
+    /// None if Windows refuses (the caller then falls back to ending the program alone).
+    pub fn adopt(child: &std::process::Child) -> Option<Self> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: plain Win32 calls on a handle this function owns and a live child's handle.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of_val(&info) as u32,
+            ) != 0
+                && AssignProcessToJobObject(job, child.as_raw_handle() as _) != 0;
+            if !ok {
+                CloseHandle(job);
+                return None;
+            }
+            Some(Self(job))
+        }
+    }
+
+    /// Ends every program in the job and waits (up to two seconds each) until they have really
+    /// exited, so the files they held can be deleted. The job's own process count drops to zero
+    /// before that, so each program is waited on by its handle.
+    pub fn kill(&self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: two u32 counts (one usize here) then the ids.
+        let mut list = [0usize; 129];
+        // SAFETY: self.0 is a valid job handle until drop; the query fills a buffer of the size
+        // given; each opened process handle is closed after the wait.
+        unsafe {
+            let listed = QueryInformationJobObject(
+                self.0,
+                JobObjectBasicProcessIdList,
+                list.as_mut_ptr() as *mut _,
+                std::mem::size_of_val(&list) as u32,
+                std::ptr::null_mut(),
+            ) != 0;
+            let count = if listed { (list[0] >> 32) as usize } else { 0 };
+            let handles: Vec<_> = list[1..=count.min(128)]
+                .iter()
+                .map(|&pid| OpenProcess(PROCESS_SYNCHRONIZE, 0, pid as u32))
+                .filter(|h| !h.is_null())
+                .collect();
+            TerminateJobObject(self.0, 1);
+            for h in handles {
+                WaitForSingleObject(h, 2000);
+                CloseHandle(h);
+            }
+        }
+    }
+}
+
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        // SAFETY: closing the job handle this struct owns; this also ends anything still in it.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
 }
 
 /// True while the installed game (or anything else) holds `exe` open.
@@ -335,5 +420,62 @@ mod tests {
         assert!(!folder_is_ours_or_empty(&dir), "someone else's files");
         std::fs::write(dir.join(MARKER), b"data\n").unwrap();
         assert!(folder_is_ours_or_empty(&dir), "marked as ours");
+    }
+
+    #[test]
+    fn a_half_removed_install_is_still_found() {
+        let guard = crate::testdir::TestDir::new("half");
+        let dir = guard.path().to_path_buf();
+        assert!(!looks_installed(&dir), "empty folder");
+        std::fs::write(dir.join(MARKER), b"assets\n").unwrap();
+        assert!(looks_installed(&dir), "exe already deleted, marker kept");
+        std::fs::remove_file(dir.join(MARKER)).unwrap();
+        std::fs::write(dir.join(GAME_EXE), b"x").unwrap();
+        assert!(looks_installed(&dir), "exe only");
+    }
+
+    /// cmd starts ping, which holds the output file open: once the job ends, nothing does.
+    fn helper_with_a_child(out: &Path) -> (std::process::Child, Option<ProcessTree>) {
+        let mut cmd = hidden("cmd.exe");
+        cmd.raw_arg(format!("/c ping -n 30 127.0.0.1 > \"{}\"", out.display()));
+        let child = cmd.spawn().unwrap();
+        let tree = ProcessTree::adopt(&child);
+        for _ in 0..100 {
+            if out.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(std::fs::remove_file(out).is_err(), "the helper's child holds the file");
+        (child, tree)
+    }
+
+    fn deletable_soon(file: &Path) -> bool {
+        (0..40).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::remove_file(file).is_ok()
+        })
+    }
+
+    #[test]
+    fn cancelling_a_helper_ends_the_programs_it_started() {
+        let guard = crate::testdir::TestDir::new("job-kill");
+        let out = guard.path().join("held.txt");
+        let (mut child, tree) = helper_with_a_child(&out);
+        tree.as_ref().expect("job object").kill();
+        assert!(child.try_wait().unwrap().is_some(), "helper ended");
+        assert!(std::fs::remove_file(&out).is_ok(), "its child ended too");
+    }
+
+    #[test]
+    fn a_killed_setup_takes_its_helpers_with_it() {
+        // Windows closes a dead process's handles; dropping the job is the same event.
+        let guard = crate::testdir::TestDir::new("job-drop");
+        let out = guard.path().join("held.txt");
+        let (mut child, tree) = helper_with_a_child(&out);
+        drop(tree.expect("job object"));
+        assert!(deletable_soon(&out), "helper's child ended");
+        let _ = child.wait();
     }
 }

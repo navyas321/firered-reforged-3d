@@ -1,6 +1,6 @@
 # FireRed Reforged 3D
 
-**Pokémon FireRed, rebuilt as a 3D game for Windows.** Explore Pallet Town and Route 1 in 3D with the look of Pokémon: Let's Go, using a controller or keyboard and mouse, in a window or fullscreen.
+**Pokémon FireRed, rebuilt as a 3D game for Windows.** Explore Pallet Town, Route 1 and Viridian City in 3D with the look of Pokémon: Let's Go, using a controller or keyboard and mouse, in a window or fullscreen.
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -89,7 +89,7 @@ No. Setup and the game work entirely offline on your PC.
 Open Settings (Tab, or Menu on a controller), turn on **Native save/load** and restart the game once. From then on your progress is saved automatically.
 
 **How do I go fullscreen?**
-Press F12 (or hold View on a controller). The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
+Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
 
 **What doesn't work yet?**
 The story after the first rival battle, wild Pokémon in tall grass, and music during battles. Some building interiors and townspeople still use simple stand-in models. These are being worked on.

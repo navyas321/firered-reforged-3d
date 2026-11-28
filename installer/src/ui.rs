@@ -452,9 +452,15 @@ impl App {
             match self.page {
                 Page::Welcome => {
                     let ready = self.payload_error.is_none();
-                    if let Some((_, installed_version)) = self.installed.clone() {
-                        // A newer setup's main job is the update; Play would start the old version.
-                        if version_newer(&self.version, &installed_version) {
+                    if let Some((installed_dir, installed_version)) = self.installed.clone() {
+                        if !installed_dir.join(GAME_EXE).exists() {
+                            // A removal that stopped halfway (a file was in use) left the game
+                            // without its exe: offer to put it back; Uninstall stays in the sidebar.
+                            if ui.add_enabled(ready, primary("Repair")).clicked() {
+                                self.update_game(ctx);
+                            }
+                        } else if version_newer(&self.version, &installed_version) {
+                            // A newer setup's main job is the update; Play would start the old version.
                             if ui.add(primary("Update")).clicked() {
                                 self.update_game(ctx);
                             }

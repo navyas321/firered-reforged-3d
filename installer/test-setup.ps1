@@ -11,6 +11,10 @@ param(
 #   -> uninstall removes everything. Exit code 1 on any failed check.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 $ErrorActionPreference = 'Stop'
+# Two runs at once would restore each other's temporary Add/Remove entry over the real one.
+$lock = New-Object System.Threading.Mutex($false, 'Local\FireRedReforged3D-setup-test')
+try { $held = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $held = $true }
+if (-not $held) { Write-Host 'Another setup test is running; try again when it has finished.'; exit 1 }
 $Setup = (Resolve-Path $Setup).Path
 $root = Join-Path ([IO.Path]::GetTempPath()) ('fr3d-setup-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $dir = Join-Path $root 'FireRed Reforged 3D'
@@ -45,9 +49,21 @@ function Invoke-Game([string[]]$Arguments) {
 }
 
 try {
+    # 0. What a killed setup could leave (decoys, no real keys): the next start must remove it.
+    $temp = [IO.Path]::GetTempPath()
+    $staleWork = Join-Path $temp 'FireRed Reforged 3D setup'
+    New-Item -ItemType Directory -Force (Join-Path $staleWork 'letsgo\.switch') | Out-Null
+    Set-Content (Join-Path $staleWork 'letsgo\.switch\title.keys') 'decoy' -Encoding ASCII
+    Set-Content (Join-Path $temp 'fr3d-setup-1.out') 'decoy' -Encoding ASCII
+    $staleNext = Join-Path $root 'unregistered\.setup-work'
+    New-Item -ItemType Directory -Force $staleNext | Out-Null
+    Set-Content (Join-Path $staleNext 'game.nca') 'decoy' -Encoding ASCII
+    [IO.File]::WriteAllText((Join-Path $temp 'fr3d-setup-work.txt'), $staleNext)
+
     # 1. Install the game only.
     $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
     Test-Check 'install exits 0' ($r.Code -eq 0) "(exit $($r.Code))"
+    Test-Check 'leftovers of a killed setup removed' (-not (Test-Path $staleWork) -and -not (Test-Path (Join-Path $temp 'fr3d-setup-1.out')) -and -not (Test-Path $staleNext) -and -not (Test-Path (Join-Path $temp 'fr3d-setup-work.txt')))
     Test-Check 'install result ok' ([bool]$r.Json.ok) (($r.Json.parts | ForEach-Object { "$($_.part)=$($_.state)" }) -join ', ')
     foreach ($f in 'FireRed Reforged 3D.exe', 'Setup.exe', 'config.ini', 'FireRed Reforged 3D.ico', 'data\world.json', 'assets\shaders\letsgo_field.wgsl') {
         Test-Check "installed $f" (Test-Path (Join-Path $dir $f))

@@ -188,6 +188,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         cx.activity("Cleaning up", None);
         let _ = std::fs::remove_dir_all(&work);
     }
+    if !work.exists() {
+        let _ = std::fs::remove_file(work_note());
+    }
 
     cx.part(index, State::Running, "");
     // Once the game is installed it is always registered (shortcuts, Add/Remove Programs), even
@@ -218,8 +221,17 @@ fn work_dir(plan: &Plan) -> PathBuf {
     if system::free_space(&temp).is_some_and(|free| free >= need) {
         temp
     } else {
-        plan.dir.join(".setup-work")
+        // Noted in the temp folder (a few bytes) so the next start can remove it even if this
+        // run dies before the install is registered.
+        let work = plan.dir.join(".setup-work");
+        let _ = std::fs::write(work_note(), work.to_string_lossy().as_bytes());
+        work
     }
+}
+
+/// Where a work folder placed next to the install is noted while it exists.
+fn work_note() -> PathBuf {
+    std::env::temp_dir().join("fr3d-setup-work.txt")
 }
 
 pub fn letsgo_space(lg: &LetsGo) -> u64 {
@@ -327,6 +339,8 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).stdin(std::process::Stdio::null());
     cx.log(&format!("> {:?} {:?}", cmd.get_program(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()));
     let mut child = cmd.spawn().map_err(|e| format!("could not start a helper program ({e})"))?;
+    // Joined right after it starts, before it can start programs of its own.
+    let tree = system::ProcessTree::adopt(&child);
     let readers: Vec<_> = [
         child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
         child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
@@ -352,7 +366,10 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
             break status;
         }
         if cx.cancelled() {
-            let _ = child.kill();
+            match &tree {
+                Some(tree) => tree.kill(),
+                None => drop(child.kill()),
+            }
             let _ = child.wait();
             return Err(CANCELLED.into());
         }
@@ -498,8 +515,11 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
         ));
     }
     let lgdir = work.join("letsgo");
-    let home = lgdir.join("home");
-    std::fs::create_dir_all(home.join(".switch")).map_err(|e| e.to_string())?;
+    // hactool turns the paths it is given into UTF-16 assuming UTF-8, but Windows hands it the
+    // local code page, so any folder with a letter outside English broke it ("Failed to convert
+    // ... to UTF-16"). It runs inside lgdir and only ever sees these short relative paths.
+    let switch = lgdir.join(".switch");
+    std::fs::create_dir_all(&switch).map_err(|e| e.to_string())?;
     let base_nca = lgdir.join("game.nca");
     let update_nca = lgdir.join("update.nca");
     let romfs = lgdir.join("romfs");
@@ -511,30 +531,33 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(
         if let Some(u) = &lg.update {
             copy_range(&u.path, u.program.offset, u.program.size, &update_nca, cx, &mut done, total)?;
         }
-        // hactool reads title keys only from ~/.switch/title.keys; this private copy is deleted below.
+        // hactool reads title keys only from $HOME/.switch/title.keys, and HOME is lgdir; this
+        // private copy is deleted below, with the copy of the keys file.
         let mut keys = format!("{} = {}\n", hex(&lg.game.rights_id), hex(&lg.game.title_key));
         if let Some(u) = &lg.update {
             keys += &format!("{} = {}\n", hex(&u.rights_id), hex(&u.title_key));
         }
-        std::fs::write(home.join(".switch/title.keys"), keys).map_err(|e| e.to_string())?;
+        std::fs::write(switch.join("title.keys"), keys).map_err(|e| e.to_string())?;
 
         cx.activity("Unpacking Let's Go (this takes a few minutes)", Some(0.0));
         // The unpacked game is about the size of the program files copied out of the NSPs, so
         // progress is the data written so far against that (held just below 100% until done).
         let expected = lg.game.program.size.max(1);
+        std::fs::copy(&lg.keys.path, switch.join("prod.keys"))
+            .map_err(|_| "Your keys file can't be read. Is it on a drive that's still connected?".to_string())?;
         let mut cmd = system::hidden(work.join("importer/hactool/hactool.exe"));
-        cmd.arg("-k").arg(&lg.keys.path).arg("-t").arg("nca").env("HOME", &home).env("USERPROFILE", &home);
+        cmd.args(["-k", ".switch/prod.keys", "-t", "nca", "--romfsdir=romfs"]).env("HOME", ".").env("USERPROFILE", ".");
         if lg.update.is_some() {
-            cmd.arg(format!("--basenca={}", base_nca.display())).arg(format!("--romfsdir={}", romfs.display())).arg(&update_nca);
+            cmd.args(["--basenca=game.nca", "update.nca"]);
         } else {
-            cmd.arg(format!("--romfsdir={}", romfs.display())).arg(&base_nca);
+            cmd.arg("game.nca");
         }
         cmd.current_dir(&lgdir);
         let unpacked = run_tool_with(&mut cmd, cx, true, |cx, _: &str| {
             let written = system::folder_size(&romfs);
             cx.fraction((written as f32 / expected as f32).min(0.99));
         });
-        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&switch);
         let _ = std::fs::remove_file(&base_nca);
         let _ = std::fs::remove_file(&update_nca);
         if unpacked.as_ref().is_err_and(|e| e == CANCELLED) {
@@ -686,6 +709,16 @@ pub fn sweep_leftovers() {
     let _ = std::fs::remove_dir_all(temp.join(format!("{APP_NAME} setup")));
     if let Some((dir, _)) = system::installed() {
         let _ = std::fs::remove_dir_all(dir.join(".setup-work"));
+    }
+    // A work folder next to an install that never got registered (setup died first).
+    if let Ok(noted) = std::fs::read_to_string(work_note()) {
+        let noted = PathBuf::from(noted.trim());
+        if noted.file_name().is_some_and(|n| n == ".setup-work") {
+            let _ = std::fs::remove_dir_all(&noted);
+        }
+        if !noted.exists() {
+            let _ = std::fs::remove_file(work_note());
+        }
     }
     if let Ok(entries) = std::fs::read_dir(&temp) {
         for e in entries.flatten() {
