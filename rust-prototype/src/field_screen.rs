@@ -105,6 +105,10 @@ pub(super) struct Field {
     encounters: firered_native_prototype::encounter::EncounterState,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
+    /// Team slots that fought the current wild foe, as a bit set (D-42 shared experience).
+    participants: u8,
+    /// The benched participants' experience for the foe has been credited.
+    exp_credited: bool,
     trainer_party_slot: usize,
 }
 impl Field {
@@ -134,6 +138,8 @@ impl Field {
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             wild_mon: None,
             wild_party_slot: 0,
+            participants: 0,
+            exp_credited: false,
             trainer_party_slot: 0,
         }
     }
@@ -393,46 +399,128 @@ fn start_trainer_battle(
 }
 /// Starts a wild battle with `species_name` at `level` against the party Pokémon in `party_slot`
 /// (step encounters and roaming Pokémon, BL-2866). Same rules as the original encounter path.
-/// Team in battle, core (BL-2861 T4, design section 4.1 and 15): when the Pokemon in a world battle
-/// faints and another in the team is healthy, it is put back on the team fainted and the first healthy
-/// one in team order goes in ("Go! PIDGEY!"); the battle goes on. A whiteout only when the whole team has
-/// fainted. Experience goes to the Pokemon that is in when the foe faints. Runs after the battle
-/// controls and before the director, which then plays the new lines and brings the buttons back.
+/// The team in a world battle (BL-2861 T4, design section 4.1 and 15, decisions D-39 and D-42). Runs
+/// after the battle controls and before the director, which then plays the new lines and brings the
+/// buttons (or the chooser) back.
+/// - A switch the player chose: "X, come back!", "Go! Y!", and the foe moves against the newcomer (a
+///   switch costs the turn). Stat changes and confusion stay behind with the old battle state; bad
+///   poison stays (FireRed's SwitchInClearSetData does not touch it).
+/// - Yours faints with others healthy: "X fainted!" and the battle goes on. With two or more healthy:
+///   the chooser asks "Who will you send in?", no way back, its cursor on the first healthy one. With
+///   exactly one: it goes in by itself. A whiteout only when the whole team has fainted.
+/// - The foe faints: the experience is shared between the participants still standing (Cmd_getexp);
+///   the benched ones are credited here.
 pub(super) fn send_in(
     mut field: ResMut<Field>,
     mut battle: ResMut<super::battle_screen::Screen>,
     mut session: ResMut<Session>,
 ) {
-    if !battle.active || !battle.integrated || battle.battle.winner != Some(1) {
+    if !battle.active || !battle.integrated || !matches!(field.waiting, Some(Host::WildBattle)) {
         return;
     }
-    if !matches!(field.waiting, Some(Host::WildBattle)) {
-        return;
+    let screen = &mut *battle;
+    let Session { data, state, .. } = &mut *session;
+    let current = field.wild_party_slot;
+    if let Some((next, forced)) = screen.switch_to.take() {
+        if let Some(incoming) = state
+            .party
+            .get(next)
+            .and_then(|m| firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, m).ok())
+        {
+            if let Some(pmon) = state.party.get_mut(current) {
+                screen.battle.mons[0].sync_to_pokemon(pmon);
+            }
+            let name = incoming.name.to_uppercase();
+            if !forced {
+                let out = screen.battle.mons[0].name.to_uppercase();
+                screen.battle.log.push(format!("{out}, come back!"));
+            }
+            screen.battle.mons[0] = incoming;
+            screen.battle.log.push(format!("Go! {name}!"));
+            field.wild_party_slot = next;
+            screen.party_slot = next;
+            field.participants |= 1 << next;
+            // A switch by choice costs the turn: the foe moves, against the newcomer.
+            if !forced {
+                if let Err(e) = screen.battle.enemy_turn(&screen.data) {
+                    screen.error = e;
+                }
+            }
+        }
     }
     let current = field.wild_party_slot;
-    let Session { data, state, .. } = &mut *session;
-    let Some(next) = state.party.iter().enumerate().position(|(i, m)| i != current && m.hp > 0) else {
-        return; // nobody left: the whiteout follows as before
-    };
-    // The fainted one goes back to the team as it is (HP 0, experience kept).
-    if let Some(pmon) = state.party.get_mut(current) {
-        battle.battle.mons[0].sync_to_pokemon(pmon);
+    if screen.battle.winner == Some(1) {
+        let healthy: Vec<usize> = state
+            .party
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| {
+                *i != current && m.hp > 0 && firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, m).is_ok()
+            })
+            .map(|(i, _)| i)
+            .collect();
+        // Nobody left (or only kinds the battle code cannot run yet): the whiteout follows, as before.
+        if let Some(&first) = healthy.first() {
+            // The fainted one goes back to the team as it is (HP 0, experience kept).
+            if let Some(pmon) = state.party.get_mut(current) {
+                screen.battle.mons[0].sync_to_pokemon(pmon);
+            }
+            let fainted = screen.battle.mons[0].name.clone();
+            let b = &mut screen.battle;
+            // The rules ended the battle with "X fainted. Wild Pokémon won!": it goes on instead.
+            if let Some(last) = b.log.iter_mut().rev().find(|l| l.starts_with(&format!("{fainted} fainted."))) {
+                *last = format!("{} fainted!", fainted.to_uppercase());
+            }
+            b.winner = None;
+            if healthy.len() == 1 {
+                screen.switch_to = Some((first, true));
+                // Sent in at once, below, in this same frame.
+                return send_now(&mut field, screen, state, data);
+            }
+            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None });
+        }
     }
-    let incoming = match firered_native_prototype::battle::Mon::from_pokemon(&battle.data, data, &state.party[next]) {
-        Ok(m) => m,
-        Err(_) => return, // a kind the battle code cannot run yet: the whiteout follows, as before
+    // The foe fainted: the benched participants still standing get their share too.
+    if screen.battle.winner == Some(0) && !screen.battle.caught && !field.exp_credited && screen.battle.exp_share > 0 {
+        field.exp_credited = true;
+        let gain = screen.battle.exp_share;
+        for slot in 0..state.party.len() {
+            if slot == current || field.participants & (1 << slot) == 0 || state.party[slot].hp == 0 {
+                continue;
+            }
+            state.party[slot].experience += gain;
+            let name = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[slot])
+                .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name);
+            screen.battle.log.push(format!("{name} gained {gain} experience points!"));
+        }
+    }
+    // Who shares the next foe's experience: participants on the bench still standing.
+    screen.battle.benched_standing = (0..state.party.len())
+        .filter(|&slot| slot != current && field.participants & (1 << slot) != 0 && state.party[slot].hp > 0)
+        .count() as u32;
+}
+
+/// The one healthy Pokémon left goes in by itself after a faint (D-42 3b), with "Go! Y!".
+fn send_now(
+    field: &mut Field,
+    screen: &mut super::battle_screen::Screen,
+    state: &mut firered_native_prototype::core::State,
+    data: &firered_native_prototype::core::Data,
+) {
+    let Some((next, _)) = screen.switch_to.take() else { return };
+    let Ok(incoming) = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[next]) else {
+        return;
     };
-    let fainted = battle.battle.mons[0].name.clone();
     let name = incoming.name.to_uppercase();
-    let b = &mut battle.battle;
-    // The rules ended the battle with "X fainted. Wild Pokémon won!": it goes on instead.
-    if let Some(last) = b.log.iter_mut().rev().find(|l| l.starts_with(&format!("{fainted} fainted."))) {
-        *last = format!("{} fainted!", fainted.to_uppercase());
-    }
-    b.mons[0] = incoming;
-    b.winner = None;
-    b.log.push(format!("Go! {name}!"));
+    screen.battle.mons[0] = incoming;
+    screen.battle.log.push(format!("Go! {name}!"));
     field.wild_party_slot = next;
+    screen.party_slot = next;
+    field.participants |= 1 << next;
+    let current = next;
+    screen.battle.benched_standing = (0..state.party.len())
+        .filter(|&slot| slot != current && field.participants & (1 << slot) != 0 && state.party[slot].hp > 0)
+        .count() as u32;
 }
 
 /// How many Poke Balls a shop clerk tops the bag up to, for free, until the shop arrives (D-41).
@@ -519,6 +607,11 @@ pub(super) fn begin_wild_battle(
     simulation.game.script_locked = true;
     field.wild_mon = Some(wild);
     field.wild_party_slot = party_slot;
+    field.participants = 1 << party_slot;
+    field.exp_credited = false;
+    battle.party_slot = party_slot;
+    battle.team = None;
+    battle.switch_to = None;
     field.waiting = Some(Host::WildBattle);
     Ok(())
 }

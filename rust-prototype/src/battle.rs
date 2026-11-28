@@ -887,6 +887,14 @@ pub struct Battle {
     /// tell a new turn's log from lines added to the last one (BL-2944).
     #[serde(skip)]
     pub log_starts: u32,
+    /// Team members besides the one in battle that fought this foe and are still standing: experience
+    /// is shared with them (Cmd_getexp). Set by the field, which keeps the team (BL-2861, D-42).
+    #[serde(skip)]
+    pub benched_standing: u32,
+    /// Each standing participant's experience from the last foe that fainted, for the field to credit
+    /// the benched ones.
+    #[serde(skip)]
+    pub exp_share: u32,
     #[serde(default)]
     pub fled: bool,
     #[serde(default)]
@@ -952,6 +960,26 @@ impl Battle {
         true
     }
 
+    /// Why the player's Pokémon cannot be switched out, in FireRed's words, or None
+    /// (HandleTurnActionSelectionState: a foe's Shadow Tag, Arena Trap or Magnet Pull; wrapped, under
+    /// Mean Look or rooted by Ingrain). The same tests as running away, without Run Away or a Smoke Ball.
+    pub fn switch_blocked(&self) -> Option<String> {
+        let (own, foe) = (&self.mons[0], &self.mons[1]);
+        let ability = match foe.ability {
+            23 => Some("SHADOW TAG"),
+            71 if own.ability != 26 && !own.types.contains(&2) => Some("ARENA TRAP"),
+            42 if own.types.contains(&8) => Some("MAGNET PULL"),
+            _ => None,
+        };
+        if let Some(a) = ability {
+            return Some(format!("{}'s {a} prevents switching!", foe.name.to_uppercase()));
+        }
+        if own.status2 & ((0b111 << 13) | (1 << 26)) != 0 || own.status3 & (1 << 10) != 0 {
+            return Some(format!("{} can't be switched out!", own.name.to_uppercase()));
+        }
+        None
+    }
+
     fn teleport(&mut self, actor: usize) -> bool {
         if !self.is_wild {
             self.log.push("But it failed!".into());
@@ -1009,6 +1037,8 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            benched_standing: 0,
+            exp_share: 0,
             fled: false,
             catch_rate: 0,
             run_tries: 0,
@@ -1038,6 +1068,8 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            benched_standing: 0,
+            exp_share: 0,
             fled: false,
             catch_rate: 0,
             run_tries: 0,
@@ -1063,6 +1095,8 @@ impl Battle {
             is_wild: true,
             caught: false,
             log_starts: 0,
+            benched_standing: 0,
+            exp_share: 0,
             fled: false,
             catch_rate,
             run_tries: 0,
@@ -1503,7 +1537,8 @@ impl Battle {
         if winner != 0 {
             return;
         }
-        // Cmd_getexp: one participant, no traded bonus/Exp Share/item.
+        // Cmd_getexp: the yield split evenly between the participants still standing, at least 1 each;
+        // no traded bonus, Exp Share or item. The field credits the benched participants (D-42).
         let rival_idx = data
             .species
             .iter()
@@ -1515,11 +1550,18 @@ impl Battle {
             .position(|s| s.name.eq_ignore_ascii_case(&self.mons[0].name))
             .unwrap_or(0);
         let base_exp = data.species[rival_idx].exp_yield * self.mons[1].level as u32 / 7;
+        let standing = self.benched_standing + u32::from(self.mons[0].hp > 0);
+        let share = (base_exp / standing.max(1)).max(1);
         let gain = if self.is_wild {
-            base_exp
+            share
         } else {
-            (base_exp * 150) / 100
+            (share * 150) / 100
         };
+        self.exp_share = gain;
+        // A participant that fainted gets nothing.
+        if self.mons[0].hp == 0 {
+            return;
+        }
         self.mons[0].experience += gain;
         for i in 0..6 {
             self.mons[0].evs[i] += data.species[rival_idx].ev_yield[i];
@@ -2089,6 +2131,38 @@ mod tests {
         assert_eq!(b.mons[0].evs, [0, 0, 1, 0, 0, 0]);
         assert_eq!(b.mons[0].stats, [22, 13, 12, 14, 14, 12]);
         assert!(b.play(&d, 0).is_err());
+    }
+    /// D-42: experience is split evenly between the participants still standing (Cmd_getexp).
+    #[test]
+    fn experience_is_shared_between_standing_participants() {
+        let d = Data::source();
+        let mut b = Battle::new(&d, 0x1234);
+        let before = b.mons[0].experience;
+        b.benched_standing = 1;
+        while b.winner.is_none() {
+            b.play(&d, 0).unwrap();
+        }
+        assert_eq!(b.winner, Some(0));
+        let foe = d.species.iter().position(|s| s.name.eq_ignore_ascii_case(&b.mons[1].name)).unwrap();
+        let base = d.species[foe].exp_yield * u32::from(b.mons[1].level) / 7;
+        // Two standing: half each, then the trainer-battle bonus.
+        assert_eq!(b.exp_share, (base / 2).max(1) * 150 / 100);
+        assert_eq!(b.mons[0].experience, before + b.exp_share);
+    }
+    /// D-42: FireRed refuses a switch while trapped, in its own words.
+    #[test]
+    fn trapped_pokemon_cannot_be_switched_out() {
+        let d = Data::source();
+        let mut b = Battle::new(&d, 1);
+        assert_eq!(b.switch_blocked(), None);
+        b.mons[0].status2 |= 1 << 26; // Mean Look
+        assert!(b.switch_blocked().unwrap().ends_with("can't be switched out!"));
+        b.mons[0].status2 = 0;
+        b.mons[0].status3 |= 1 << 10; // Ingrain
+        assert!(b.switch_blocked().unwrap().ends_with("can't be switched out!"));
+        b.mons[0].status3 = 0;
+        b.mons[1].ability = 23;
+        assert!(b.switch_blocked().unwrap().ends_with("'s SHADOW TAG prevents switching!"));
     }
     #[test]
     fn player_can_lose_without_exp_or_ev_rewards() {

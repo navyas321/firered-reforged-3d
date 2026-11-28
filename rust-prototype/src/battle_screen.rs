@@ -10,6 +10,49 @@ pub(super) struct Screen {
     pub battle: Battle,
     pub data: Data,
     pub error: String,
+    /// The team chooser is open (BL-2861, D-42): by choice, or after a faint ("Who will you send in?").
+    pub team: Option<TeamPick>,
+    /// The team slot the player picked, and whether a faint forced the choice; the field does the swap.
+    pub switch_to: Option<(usize, bool)>,
+    /// The team slot of the Pokémon in battle (kept by the field).
+    pub party_slot: usize,
+}
+
+/// The open team chooser.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct TeamPick {
+    /// A faint: no way back, and no trap check.
+    pub forced: bool,
+    pub cursor: usize,
+    /// FireRed's answer to the last refused pick ("X has no energy left to battle!").
+    pub note: Option<String>,
+}
+
+/// A team member's name as the battle shows it: the nickname, or the kind ("PIDGEY").
+pub(super) fn party_name(session: &super::persistence::Session, slot: usize) -> String {
+    session.state.party.get(slot).map_or_else(String::new, |m| party_name_of(&session.data, m))
+}
+
+/// A Pokémon's name as the battle shows it: the nickname, or the kind ("PIDGEY").
+pub(super) fn party_name_of(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    m.nickname.clone().unwrap_or_else(|| {
+        data.ids
+            .iter()
+            .find(|(k, v)| **v == m.species && k.starts_with("SPECIES_"))
+            .map_or_else(|| format!("#{}", m.species), |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
+    })
+}
+
+/// The team slots the player can switch to now: healthy and not the one in battle.
+pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Session) -> Vec<usize> {
+    session
+        .state
+        .party
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| *i != screen.party_slot && m.hp > 0)
+        .map(|(i, _)| i)
+        .collect()
 }
 impl Screen {
     pub fn new(active: bool) -> Self {
@@ -21,11 +64,45 @@ impl Screen {
             battle,
             data,
             error: String::new(),
+            team: None,
+            switch_to: None,
+            party_slot: 0,
+        }
+    }
+    /// A pick in the open chooser: FireRed's refusals, else the switch is asked of the field.
+    fn pick(&mut self, slot: usize, session: &super::persistence::Session) {
+        let Some(team) = self.team.as_mut() else { return };
+        let Some(m) = session.state.party.get(slot) else { return };
+        team.cursor = slot;
+        let name = party_name(session, slot);
+        team.note = if m.hp == 0 {
+            Some(format!("{name} has no energy left to battle!"))
+        } else if slot == self.party_slot {
+            Some(format!("{name} is already in battle!"))
+        } else if firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_err() {
+            Some(format!("{name} can't battle yet."))
+        } else if !team.forced {
+            self.battle.switch_blocked()
+        } else {
+            None
+        };
+        if team.note.is_none() {
+            self.switch_to = Some((slot, team.forced));
+            self.team = None;
         }
     }
     fn act(&mut self, action: Action, session: &mut super::persistence::Session) {
         self.error.clear();
         match action {
+            // The "Pokémon" button: the chooser, when there is someone to switch to (D-42).
+            Action::Team => {
+                if self.integrated && self.battle.winner.is_none() && self.team.is_none() {
+                    if let Some(&first) = switch_targets(self, session).first() {
+                        self.team = Some(TeamPick { forced: false, cursor: first, note: None });
+                    }
+                }
+            }
+            Action::Slot(slot) => self.pick(slot, session),
             Action::Move(slot) => {
                 if let Err(e) = self.battle.play(&self.data, slot) {
                     self.error = e;
@@ -135,7 +212,17 @@ pub(super) enum Action {
     Run,
     Reset,
     Close,
+    /// "Pokémon": open the team chooser (D-42).
+    Team,
+    /// A slot in the team chooser.
+    Slot(usize),
 }
+/// The row of team slots shown instead of the actions while the chooser is open.
+#[derive(Component)]
+pub(super) struct SlotRow;
+/// The row of battle actions.
+#[derive(Component)]
+pub(super) struct ActionRow;
 
 pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     c.spawn((Panel,GlobalZIndex(200),Node {
@@ -161,7 +248,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         });
         panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(Color::srgb_u8(168,191,209))));
         panel.spawn((Log,Text::new(""),Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),TextFont{font_size:21.,..default()},TextColor(Color::srgb_u8(255,244,211))));
-        panel.spawn(Node{column_gap:px(10),height:px(54),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()}).with_children(|row| {
+        panel.spawn((ActionRow,Node{column_gap:px(10),height:px(54),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
             for (action,label) in [
                 (Action::Move(0),"1 Move 1"),
                 (Action::Move(1),"2 Move 2"),
@@ -169,11 +256,20 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 (Action::Move(3),"4 Move 4"),
                 (Action::Catch,"C Poké Ball"),
                 (Action::Run,"5 Run"),
+                (Action::Team,"6 Pokémon"),
                 (Action::Reset,"R Restart"),
                 (Action::Close,"Esc Return"),
             ] {
                 row.spawn((Button,action,Node{padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(Color::srgb_u8(48,76,91))))
                     .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(label),TextFont{font_size:18.,..default()},TextColor(Color::WHITE)));});
+            }
+        });
+        // The team chooser (D-42): one button per slot, in two rows of three.
+        panel.spawn((SlotRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
+            for slot in 0..6 {
+                let action = Action::Slot(slot);
+                row.spawn((Button,action,Node{width:percent(32),padding:UiRect::all(px(10)),..default()},BackgroundColor(Color::srgb_u8(48,76,91))))
+                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(Color::WHITE)));});
             }
         });
     });
@@ -198,7 +294,60 @@ pub(super) fn controls(
     if screen.integrated && !director.choosing() {
         return;
     }
-    let action = if keys.just_pressed(KeyCode::Digit1) {
+    // The team chooser has the keys while it is open (D-42): 1-6, or arrows and Space (D-pad and A);
+    // Shift (B) or Esc goes back, unless a faint forced the choice.
+    if let Some(team) = screen.team.clone() {
+        let len = session.state.party.len().max(1);
+        const DIGITS: [KeyCode; 6] =
+            [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+        let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
+        let step = if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft) {
+            len - 1
+        } else if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::ArrowRight) {
+            1
+        } else {
+            0
+        };
+        if step > 0 {
+            if let Some(t) = screen.team.as_mut() {
+                t.cursor = (t.cursor + step) % len;
+                t.note = None;
+            }
+        }
+        if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+            chosen = screen.team.as_ref().map(|t| t.cursor);
+        }
+        if !team.forced && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft)) {
+            screen.team = None;
+            return;
+        }
+        if let Some(slot) = chosen {
+            screen.act(Action::Slot(slot), &mut session);
+        }
+    } else {
+        let action = if keys.just_pressed(KeyCode::Digit6) {
+            Some(Action::Team)
+        } else {
+            battle_key(&keys, &screen)
+        };
+        if let Some(a) = action {
+            screen.act(a, &mut session);
+        }
+    }
+    for (interaction, action, mut color) in &mut interactions {
+        color.0 = match interaction {
+            Interaction::Hovered => Color::srgb_u8(67, 104, 119),
+            _ => Color::srgb_u8(48, 76, 91),
+        };
+        if *interaction == Interaction::Pressed {
+            screen.act(*action, &mut session);
+        }
+    }
+}
+
+/// The action a key asks for outside the team chooser.
+fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
+    if keys.just_pressed(KeyCode::Digit1) {
         Some(Action::Move(0))
     } else if keys.just_pressed(KeyCode::Digit2) {
         Some(Action::Move(1))
@@ -225,18 +374,6 @@ pub(super) fn controls(
         Some(Action::Close)
     } else {
         None
-    };
-    if let Some(a) = action {
-        screen.act(a, &mut session);
-    }
-    for (interaction, action, mut color) in &mut interactions {
-        color.0 = match interaction {
-            Interaction::Hovered => Color::srgb_u8(67, 104, 119),
-            _ => Color::srgb_u8(48, 76, 91),
-        };
-        if *interaction == Interaction::Pressed {
-            screen.act(*action, &mut session);
-        }
     }
 }
 pub(super) fn draw(
@@ -269,9 +406,15 @@ pub(super) fn draw(
     mut images: Query<(&MonImage, &mut ImageNode)>,
     portraits: (Res<super::models::Previews>, Query<&super::models::Character>),
     // The director's lines and buttons (W2), grouped to stay within Bevy's parameter limit.
-    directed: (Res<super::battle_director::Director>, Local<(usize, bool)>, Query<(&Action, &mut Visibility), With<Button>>),
+    directed: (
+        Res<super::battle_director::Director>,
+        Local<(usize, bool)>,
+        Query<(&Action, &mut Visibility, &mut BackgroundColor), With<Button>>,
+        Res<super::persistence::Session>,
+        Query<(&mut Node, Has<SlotRow>), (Or<(With<SlotRow>, With<ActionRow>)>, Without<Panel>, Without<HpBar>)>,
+    ),
     mut buttons: Query<
-        (&ButtonLabel, &mut Text),
+        (&ButtonLabel, &mut Text, &mut TextColor),
         (
             Without<MonLabel>,
             Without<Log>,
@@ -303,7 +446,16 @@ pub(super) fn draw(
         ),
     >,
 ) {
-    let (director, mut played, mut button_vis) = directed;
+    let (director, mut played, mut button_vis, session, mut rows) = directed;
+    // The team chooser (D-42), shown while the buttons are up.
+    let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
+    let can_switch = screen.integrated && !switch_targets(&screen, &session).is_empty();
+    for (mut node, slots) in &mut rows {
+        let want = if slots == picking.is_some() { Display::Flex } else { Display::None };
+        if node.display != want {
+            node.display = want;
+        }
+    }
     let (previews, models) = portraits;
     // Prompts name controller buttons while a controller is the last input used.
     use bevy::input::gamepad::GamepadButton as Gb;
@@ -342,16 +494,28 @@ pub(super) fn draw(
     *played = now;
     if screen.active && screen.integrated {
         let up = director.choosing();
-        for (action, mut v) in &mut button_vis {
+        let party = session.state.party.len();
+        for (action, mut v, mut bg) in &mut button_vis {
             // A world battle returns by itself and cannot restart: no Return or Restart button.
-            let shown = up && !matches!(action, Action::Close | Action::Reset);
+            let shown = match action {
+                Action::Close | Action::Reset => false,
+                Action::Slot(slot) => up && *slot < party,
+                _ => up,
+            };
             let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
             if *v != want {
                 *v = want;
             }
+            // The chooser's cursor.
+            if let (Action::Slot(slot), Some(team)) = (action, &picking) {
+                let c = if *slot == team.cursor { Color::srgb_u8(67, 104, 119) } else { Color::srgb_u8(48, 76, 91) };
+                if bg.0 != c {
+                    bg.0 = c;
+                }
+            }
         }
     } else {
-        for (_, mut v) in &mut button_vis {
+        for (_, mut v, _) in &mut button_vis {
             if *v != Visibility::Inherited {
                 *v = Visibility::Inherited;
             }
@@ -380,9 +544,14 @@ pub(super) fn draw(
     for mut text in &mut subtitles {
         text.0 = if screen.battle.is_wild {
             if ui {
-                format!("Wild battle. Throw Poké Balls with [{}], fight with [{moves}], or flee with [{}].", n(Gb::LeftTrigger), n(Gb::RightTrigger))
+                format!(
+                    "Wild battle. Throw Poké Balls with [{}], fight with [{moves}], switch with [{}], or flee with [{}].",
+                    n(Gb::LeftTrigger),
+                    n(Gb::RightTrigger2),
+                    n(Gb::RightTrigger)
+                )
             } else {
-                "Wild battle. Throw Poké Balls with [C], fight with [1-4], or flee with [5].".into()
+                "Wild battle. Throw Poké Balls with [C], fight with [1-4], switch with [6], or flee with [5].".into()
             }
         } else {
             "Original FireRed trainer AI and four opening moves. Fixed test starter and random seed.".into()
@@ -406,6 +575,18 @@ pub(super) fn draw(
         let m = &screen.battle.mons[bar.0];
         node.width = percent(100. * m.hp as f32 / m.stats[0] as f32);
     }
+    // The chooser's question, or FireRed's answer to a refused pick, and its keys: the last line of the
+    // battle text, which both the panel and the 3D battle view show.
+    let prompt = picking.as_ref().map(|team| {
+        let help = match (ui, team.forced) {
+            (true, true) => format!("D-pad + {}: Send in", n(Gb::South)),
+            (true, false) => format!("D-pad + {}: Send in   {}: Back", n(Gb::South), n(Gb::East)),
+            (false, true) => "1-6, or arrows + Space: Send in".into(),
+            (false, false) => "1-6, or arrows + Space: Send in   Shift: Back".into(),
+        };
+        let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
+        format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
+    });
     for mut text in &mut log {
         text.0 = if screen.integrated {
             // The lines played so far, the last six.
@@ -414,12 +595,17 @@ pub(super) fn draw(
         } else {
             screen.battle.log.join("\n")
         };
+        if let Some(p) = &prompt {
+            text.0.push_str(&format!("\n{p}"));
+        }
         if !screen.error.is_empty() {
             text.0.push_str(&format!("\n{}", screen.error));
         }
     }
     for mut text in &mut status {
-        text.0 = if screen.integrated && !director.choosing() {
+        text.0 = if picking.is_some() {
+            String::new()
+        } else if screen.integrated && !director.choosing() {
             // The director plays the lines and returns by itself.
             String::new()
         } else if screen.battle.winner.is_some() {
@@ -447,8 +633,34 @@ pub(super) fn draw(
                 .into()
         };
     }
-    for (label, mut text) in &mut buttons {
+    let grey = Color::srgb_u8(120, 132, 140);
+    for (label, mut text, mut color) in &mut buttons {
+        let mut c = Color::WHITE;
         match label.0 {
+            Action::Team => {
+                text.0 = if screen.integrated {
+                    format!("{}  Pokémon", if ui { n(Gb::RightTrigger2) } else { "6" })
+                } else {
+                    "-".into()
+                };
+                // Greyed, not hidden, when there is nobody to switch to: the row does not jump.
+                if !can_switch {
+                    c = grey;
+                }
+            }
+            Action::Slot(slot) => {
+                let Some(m) = session.state.party.get(slot) else {
+                    text.0.clear();
+                    continue;
+                };
+                let key = if ui { String::new() } else { format!("{}  ", slot + 1) };
+                let health = if m.hp == 0 { "fainted".to_string() } else { format!("HP {}/{}", m.hp, m.stats[0]) };
+                text.0 = format!("{key}{}  Lv {}  {health}", party_name(&session, slot), m.level);
+                // The one in battle and fainted ones cannot be picked.
+                if m.hp == 0 || slot == screen.party_slot {
+                    c = grey;
+                }
+            }
             Action::Move(slot) => {
                 let m = &screen.battle.mons[0];
                 if slot < m.moves.len() {
@@ -483,6 +695,9 @@ pub(super) fn draw(
             Action::Close => {
                 text.0 = if ui { format!("{}  Return", n(Gb::Select)) } else { "Esc Return".into() };
             }
+        }
+        if color.0 != c {
+            color.0 = c;
         }
     }
 }

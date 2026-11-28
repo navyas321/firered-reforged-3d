@@ -21,11 +21,34 @@ enum Case {
     FailCatch,
     Run,
     FailRun,
-    /// The lead faints; the caught Pidgey goes in and wins (T4).
+    /// The lead faints; the caught Pidgey, the only other healthy one, goes in by itself and wins (T4;
+    /// D-42 3b: no chooser).
     SendIn,
+    /// D-42: "Pokémon", switch to Pidgey (the foe moves against it), win; experience shared.
+    Switch,
+    /// D-42: the one in battle and a fainted one are refused with FireRed's lines; B goes back.
+    Refused,
+    /// D-42 3a: the lead faints with two healthy left: "Who will you send in?", no way back, the
+    /// cursor on the first healthy one; A sends it.
+    Choose,
+    /// D-42: a switch, the newcomer faints, the last one goes in by itself and faints: a loss.
+    LoseAfterSwitch,
     Lose,
 }
-const CASES: [Case; 8] = [Case::Win, Case::TwoTurns, Case::Catch, Case::FailCatch, Case::Run, Case::FailRun, Case::SendIn, Case::Lose];
+const CASES: [Case; 12] = [
+    Case::Win,
+    Case::TwoTurns,
+    Case::Catch,
+    Case::FailCatch,
+    Case::Run,
+    Case::FailRun,
+    Case::SendIn,
+    Case::Switch,
+    Case::Refused,
+    Case::Choose,
+    Case::LoseAfterSwitch,
+    Case::Lose,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 enum Stage {
@@ -52,6 +75,17 @@ pub(super) struct BattleFlowSmoke {
     /// The rules' log of the last turn, when the battle ended.
     last_log: Vec<String>,
     music_in_battle: Option<&'static str>,
+    /// D-42 cases: the step within the case, what the chooser showed, and the team's experience before.
+    sub: u32,
+    chooser_seen: bool,
+    forced_seen: bool,
+    forced_cursor: Option<usize>,
+    escape_ignored: bool,
+    backed_out: bool,
+    notes: Vec<String>,
+    exp_before: Vec<u32>,
+    /// The chooser's question was in the battle text on screen.
+    asked: bool,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
     step_secs: f32,
@@ -86,6 +120,7 @@ pub(super) fn drive(
     music: Res<music::Music>,
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
+    log: Query<&Text, With<battle_screen::Log>>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -94,7 +129,17 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.stage_frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::KeyC, KeyCode::Space] {
+    for k in [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::KeyC,
+        KeyCode::Space,
+        KeyCode::ShiftLeft,
+        KeyCode::Escape,
+    ] {
         keys.release(k);
     }
     // The step is a held key (a tap only turns the player), released once the step is judged.
@@ -167,7 +212,39 @@ pub(super) fn drive(
                         m.hp = 0;
                     }
                 }
+                // The switching cases: the starter and the Pidgey caught earlier, plus a Rattata where a
+                // third is needed (fainted for the refusals, healthy for the chooser after a faint).
+                if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch) {
+                    state.party.truncate(2);
+                    if matches!(case, Case::Refused | Case::Choose) {
+                        if let Ok(m) = firered_native_prototype::encounter::create_land_mon(data, state, "RATTATA", 3) {
+                            let _ = state.give_mon(data, m);
+                        }
+                        if case == Case::Refused {
+                            if let Some(m) = state.party.get_mut(2) {
+                                m.hp = 0;
+                            }
+                        }
+                    }
+                    if case == Case::LoseAfterSwitch {
+                        if let Some(m) = state.party.get_mut(1) {
+                            m.hp = 1;
+                        }
+                    }
+                }
             }
+            sm.sub = 0;
+            sm.chooser_seen = false;
+            sm.forced_seen = false;
+            sm.forced_cursor = None;
+            sm.escape_ignored = false;
+            sm.backed_out = false;
+            sm.notes.clear();
+            sm.asked = false;
+            sm.exp_before = session.state.party.iter().map(|m| m.experience).collect();
+            // Each case starts on the same tile: every step check walks one tile south, and twelve of
+            // them in a row would end against the route's scenery.
+            s.place("route1", Cell(10, 6), None);
             sm.start_pos = Some((s.game.map.clone(), s.game.position, s.free.position));
             sm.then_run = false;
             sm.music_in_battle = None;
@@ -195,8 +272,15 @@ pub(super) fn drive(
                     b.mons[0].stats[3] = 1;
                     b.mons[1].stats[3] = 255;
                 }
-                Case::SendIn => {
+                Case::SendIn | Case::Choose => {
                     b.mons[0].hp = 1;
+                    b.mons[1].stats[1] = 200;
+                }
+                Case::Switch | Case::Refused => {}
+                // Strong enough to knock out both, one after the other.
+                Case::LoseAfterSwitch => {
+                    b.mons[1].hp = 500;
+                    b.mons[1].stats[0] = 500;
                     b.mons[1].stats[1] = 200;
                 }
                 Case::Lose => {
@@ -229,7 +313,93 @@ pub(super) fn drive(
             if !director.choosing() {
                 return;
             }
+            if let Some(t) = &battle.team {
+                sm.chooser_seen = true;
+                if let Some(n) = &t.note {
+                    if !sm.notes.contains(n) {
+                        sm.notes.push(n.clone());
+                    }
+                }
+                let ask = if t.forced { "Who will you send in?" } else { "Choose a POK" };
+                if log.iter().any(|l| l.0.lines().last().is_some_and(|line| line.starts_with(ask))) {
+                    sm.asked = true;
+                }
+                if t.forced && !sm.forced_seen {
+                    sm.forced_seen = true;
+                    sm.forced_cursor = Some(t.cursor);
+                    shot(&mut c, sm, format!("{tag}-chooser"));
+                }
+            }
             shot(&mut c, sm, format!("{tag}-buttons"));
+            // The switching cases (D-42), one key every ten frames.
+            if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch) {
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                let open = battle.team.is_some();
+                if open && case != Case::Choose {
+                    shot(&mut c, sm, format!("{tag}-chooser"));
+                }
+                let key = match (case, sm.sub) {
+                    (Case::Switch | Case::LoseAfterSwitch | Case::Refused, 0) => {
+                        sm.sub = 1;
+                        KeyCode::Digit6
+                    }
+                    (Case::Switch | Case::LoseAfterSwitch, 1) if open => {
+                        sm.sub = 2;
+                        KeyCode::Digit2
+                    }
+                    (Case::Switch, 2) => {
+                        if !sm.then_run {
+                            sm.then_run = true;
+                            battle.battle.mons[1].hp = 1;
+                            battle.battle.mons[1].stats[1] = 5;
+                        }
+                        KeyCode::Digit1
+                    }
+                    (Case::LoseAfterSwitch, 2) => KeyCode::Digit1,
+                    (Case::Refused, 1) if open => {
+                        sm.sub = 2;
+                        KeyCode::Digit1
+                    }
+                    (Case::Refused, 2) => {
+                        sm.sub = 3;
+                        KeyCode::Digit3
+                    }
+                    (Case::Refused, 3) => {
+                        sm.sub = 4;
+                        KeyCode::ShiftLeft
+                    }
+                    (Case::Refused, 4) => {
+                        sm.backed_out |= !open;
+                        battle.battle.mons[0].stats[3] = 999;
+                        KeyCode::Digit5
+                    }
+                    // Attack; the foe knocks the lead out and the chooser comes up.
+                    (Case::Choose, 0) if !open => KeyCode::Digit1,
+                    // A faint's chooser has no way back.
+                    (Case::Choose, 0) => {
+                        sm.sub = 1;
+                        KeyCode::Escape
+                    }
+                    (Case::Choose, 1) => {
+                        sm.escape_ignored = open;
+                        sm.sub = 2;
+                        KeyCode::Space
+                    }
+                    (Case::Choose, 2) => {
+                        if !sm.then_run {
+                            sm.then_run = true;
+                            battle.battle.mons[1].hp = 1;
+                            battle.battle.mons[1].stats[1] = 5;
+                        }
+                        KeyCode::Digit1
+                    }
+                    _ => return,
+                };
+                keys.press(key);
+                return;
+            }
             // The failed catch or run: once its line is shown, leave by running.
             let seen = |l: &str| director.player.shown.iter().any(|x| x == l);
             if case == Case::TwoTurns && !sm.then_run && director.player.shown.len() > 2 {
@@ -256,6 +426,7 @@ pub(super) fn drive(
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
+                (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch, _) => KeyCode::Digit1,
             });
         }
         Stage::Back => {
@@ -291,7 +462,51 @@ pub(super) fn drive(
                     Case::Run => has("Got away safely!"),
                     Case::FailRun => has("Can't escape!") && has("Got away safely!"),
                     // The lead faints, the next goes in, and the battle is won.
-                    Case::SendIn => has("BULBASAUR fainted!") && has("Go! PIDGEY!") && has("fainted. You won!"),
+                    // With one healthy left no chooser comes up (D-42 3b).
+                    Case::SendIn => has("BULBASAUR fainted!") && has("Go! PIDGEY!") && has("fainted. You won!") && !sm.chooser_seen,
+                    Case::Switch => {
+                        // The foe moved against the newcomer, and both shared the experience equally.
+                        let go = sm.lines.iter().position(|l| l == "Go! PIDGEY!");
+                        let foe_moved = go.is_some_and(|i| sm.lines[i + 1..].iter().any(|l| l.contains(" used ")));
+                        let gains: Vec<i64> = session
+                            .state
+                            .party
+                            .iter()
+                            .zip(&sm.exp_before)
+                            .take(2)
+                            .map(|(m, b)| i64::from(m.experience) - i64::from(*b))
+                            .collect();
+                        sm.asked
+                            && has("BULBASAUR, come back!")
+                            && foe_moved
+                            && has("fainted. You won!")
+                            && has("Bulbasaur gained")
+                            && has("Pidgey gained")
+                            && gains.len() == 2
+                            && gains[0] > 0
+                            && gains[0] == gains[1]
+                    }
+                    Case::Refused => {
+                        let note = |p: &str| sm.notes.iter().any(|n| n.contains(p));
+                        note("BULBASAUR is already in battle!") && note("RATTATA has no energy left to battle!") && sm.backed_out && has("Got away safely!")
+                    }
+                    Case::Choose => {
+                        sm.forced_seen
+                            && sm.asked
+                            && sm.forced_cursor == Some(1)
+                            && sm.escape_ignored
+                            && has("BULBASAUR fainted!")
+                            && !has("come back")
+                            && has("Go! PIDGEY!")
+                            && has("fainted. You won!")
+                    }
+                    Case::LoseAfterSwitch => {
+                        has("BULBASAUR, come back!")
+                            && has("Go! PIDGEY!")
+                            && has("PIDGEY fainted!")
+                            && has("Go! BULBASAUR!")
+                            && has("fainted. Wild Pokémon won!")
+                    }
                     Case::Lose => has("fainted. Wild Pokémon won!"),
                 };
                 let opening = sm.lines.first().is_some_and(|l| l == "A wild PIDGEY appeared!");
@@ -301,7 +516,8 @@ pub(super) fn drive(
                 }
                 sm.results.push(serde_json::json!({
                     "case": tag, "passed": ok, "stepped_within_a_second": moved, "seconds_to_step": sm.step_secs,
-                    "lines": sm.lines, "battle_music": sm.music_in_battle, "back_on": [s.game.map, s.game.position.0, s.game.position.1],
+                    "lines": sm.lines, "battle_music": sm.music_in_battle, "chooser_seen": sm.chooser_seen,
+                    "forced_chooser": sm.forced_seen, "forced_cursor": sm.forced_cursor, "notes": sm.notes, "asked": sm.asked, "back_on": [s.game.map, s.game.position.0, s.game.position.1],
                 }));
                 sm.case += 1;
                 sm.set(Stage::Begin);

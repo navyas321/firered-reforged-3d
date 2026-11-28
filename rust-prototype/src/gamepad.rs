@@ -132,6 +132,8 @@ enum Source {
 enum Ctx {
     Menu,
     Battle { over: bool },
+    /// The battle's team chooser (D-42): D-pad and A pick, B goes back.
+    BattleTeam,
     Choice,
     Dialogue,
     Starter,
@@ -271,8 +273,14 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::North => vec![KeyCode::Digit4],
             B::LeftTrigger => vec![KeyCode::KeyC],
             B::RightTrigger => vec![KeyCode::Digit5],
+            B::RightTrigger2 => vec![KeyCode::Digit6],
             B::RightThumb => vec![KeyCode::KeyR],
             B::Select => vec![KeyCode::Escape],
+            _ => vec![],
+        },
+        Ctx::BattleTeam => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::ShiftLeft],
             _ => vec![],
         },
         Ctx::Choice => match button {
@@ -414,6 +422,8 @@ fn context(
 ) -> Ctx {
     if p.menu {
         Ctx::Menu
+    } else if battle.active && battle.team.is_some() {
+        Ctx::BattleTeam
     } else if battle.active {
         Ctx::Battle { over: battle.battle.winner.is_some() }
     } else if field.active() && field.wants_choice() {
@@ -568,7 +578,7 @@ pub(super) fn translate(
     let view = Source::Button(GamepadButton::Select);
     let view_held = down.iter().any(|(_, s)| *s == view);
     let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
-    let in_battle = matches!(ctx, Ctx::Battle { .. });
+    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattleTeam);
     if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
         keys.press(key);
         pad.pulse.push(key);
@@ -1183,6 +1193,11 @@ mod tests {
         assert_eq!(map(fight, B::RightThumb), [K::KeyR]);
         assert_eq!(map(fight, B::Select), [K::Escape]);
         assert!(map(fight, B::DPadUp).is_empty());
+        // RT opens the team chooser; in it the D-pad moves, A sends out, B goes back (D-42).
+        assert_eq!(map(fight, B::RightTrigger2), [K::Digit6]);
+        assert_eq!(map(Ctx::BattleTeam, B::South), [K::Space]);
+        assert_eq!(map(Ctx::BattleTeam, B::East), [K::ShiftLeft]);
+        assert_eq!(map(Ctx::BattleTeam, B::DPadDown), [K::ArrowDown]);
         assert_eq!(map(Ctx::Battle { over: true }, B::South), [K::Escape]);
         assert_eq!(map(Ctx::Menu, B::East), [K::Tab]);
         // Outside battle View is the tap/hold gesture (view_gesture), so it maps to nothing on
