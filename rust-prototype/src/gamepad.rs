@@ -291,6 +291,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::East if ctx == Ctx::Starter => vec![KeyCode::Digit3],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::ShiftLeft],
+            // The Team screen (T7, D-40); on it, B (Shift) puts back or closes and X closes again.
+            B::West => vec![KeyCode::KeyT],
             B::North if battle_slice => vec![KeyCode::KeyB],
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
@@ -636,11 +638,12 @@ pub(super) fn field_controls(pad: &Pad, battle_slice: bool) -> String {
     use GamepadButton as B;
     let mut s = format!(
         // Same items as the keyboard line (it lists no orbit keys either), so it stays on one line.
-        "L-stick: Move   Hold {}: Run   {}: Interact   R-stick: Look   {}: Speed   {}: Settings",
+        "L-stick: Move   Hold {}: Run   {}: Interact   R-stick: Look   {}: Speed   {}: Settings   {}: Team",
         pad.name(B::East),
         pad.name(B::South),
         pad.name(B::LeftThumb),
-        pad.name(B::Start)
+        pad.name(B::Start),
+        pad.name(B::West)
     );
     if battle_slice {
         s.push_str(&format!("   {}: Rival battle", pad.name(B::North)));
@@ -1159,6 +1162,7 @@ mod tests {
         assert_eq!(map(Ctx::Field, B::LeftTrigger), [K::KeyQ]);
         assert_eq!(map(Ctx::Field, B::RightTrigger), [K::KeyE]);
         assert_eq!(map(Ctx::Field, B::RightThumb), [K::KeyR]);
+        assert_eq!(map(Ctx::Field, B::West), [K::KeyT]);
         assert_eq!(map(Ctx::Field, B::DPadLeft), [K::ArrowLeft]);
         assert_eq!(keys_for(Ctx::Field, Source::Stick(Dir::Down), true, &mut 0), [K::ArrowDown]);
         assert_eq!(map(Ctx::Starter, B::West), [K::Digit1]);

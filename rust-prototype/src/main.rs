@@ -20,6 +20,8 @@ mod roaming;
 mod roam_smoke;
 mod model_sheet;
 mod model_probe;
+mod team_screen;
+mod team_smoke;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -183,6 +185,12 @@ struct PlayerPart(Vec3);
 struct SceneCamera;
 #[derive(Component)]
 struct Hud;
+/// Coloured lines after the text box's text (the Team screen's slots: a fainted one is greyed).
+#[derive(Component)]
+struct HudLine(usize);
+/// The text box's text colour, and the grey of a fainted Pokemon's line.
+const HUD_TEXT: Color = Color::srgb(1., 247. / 255., 215. / 255.);
+const HUD_GREY: Color = Color::srgb(150. / 255., 150. / 255., 140. / 255.);
 /// The corner badge shown while the game runs faster than 1x (D-24), and its text.
 #[derive(Component)]
 struct SpeedBadge;
@@ -313,6 +321,8 @@ fn main() {
     let roam_smoke = args.iter().any(|a| a == "--roam-smoke");
     // Every battle ending through the director, see battle_flow_smoke (W4).
     let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
+    // The Team screen end to end, see team_smoke (T7).
+    let team_smoke = args.iter().any(|a| a == "--team-smoke");
     let model_sheet = args.iter().position(|a| a == "--model-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let roam_mode = roam_smoke::Mode::parse(args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 1)).map(String::as_str));
@@ -390,6 +400,7 @@ fn main() {
         || smoke
         || field_smoke
         || scene_smoke
+        || team_smoke
         || args.iter().any(|a| a.starts_with("--battle"));
     if qa
         && !field_smoke
@@ -422,7 +433,7 @@ fn main() {
     );
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow;
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke;
     // A random wild battle would derail any other scripted test run.
     if qa && !grass_smoke && !roam_smoke {
         prefs.wild_encounters = false;
@@ -444,6 +455,17 @@ fn main() {
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
+    }
+    if team_smoke {
+        // Grid movement, nothing to start a battle meanwhile.
+        prefs.path = base.join("team-smoke-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.hud_hidden = false;
     }
     if battle_flow {
         prefs.path = base.join("battle-flow-config.ini");
@@ -650,7 +672,8 @@ fn main() {
                                 && model_sheet.is_none()
                                 && model_probe.is_none()
                                 && !roam_smoke
-                                && !battle_flow),
+                                && !battle_flow
+                                && !team_smoke),
                         ..default()
                     }),
                     ..default()
@@ -690,6 +713,7 @@ fn main() {
         .init_resource::<letsgo_material::LgImages>()
         // Controllers become key presses before any Update system reads input.
         .init_resource::<gamepad::Pad>()
+        .init_resource::<team_screen::Team>()
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -711,6 +735,8 @@ fn main() {
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
         .insert_resource(battle_flow_smoke::BattleFlowSmoke::new(battle_flow, base.join("battle-flow-smoke-result.json")))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
+        .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
+        .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -729,7 +755,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                input,
+                (team_screen::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -771,7 +797,14 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
+    team: Res<team_screen::Team>,
 ) {
+    // The Team screen is open, or closed this frame: it had the keys, and the world stands still (D-40).
+    if team.blocks_field() {
+        s.controls = Input::default();
+        s.free_vector = [0., 0.];
+        return;
+    }
     if keys.just_pressed(KeyCode::Tab) {
         p.menu = !p.menu;
         p.reset_pending = false;
@@ -1045,9 +1078,10 @@ fn advance(
     replay: Res<smoke::Replay>,
     battle: Res<battle_screen::Screen>,
     scenery: Res<models::Scenery>,
+    team: Res<team_screen::Team>,
 ) {
     s.ticks = 0;
-    if p.menu || battle.active {
+    if p.menu || battle.active || team.open {
         return;
     }
     let free_mode = p.free_move && p.third_person;
@@ -1159,9 +1193,10 @@ fn hud(
     session: Res<persistence::Session>,
     mut text: Single<&mut Text, With<Hud>>,
     pad: Res<gamepad::Pad>,
-    (field, mut shown): (Res<field_screen::Field>, ResMut<TextBoxShown>),
+    (field, mut shown, team): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>),
+    mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
 ) {
-    let show = !p.hud_hidden || text_box_needed(&p, &s, &session, &field) || pad.steam_notice_left > 0.;
+    let show = !p.hud_hidden || text_box_needed(&p, &s, &session, &field) || pad.steam_notice_left > 0. || team.open;
     if shown.0 != show {
         shown.0 = show;
     }
@@ -1169,6 +1204,8 @@ fn hud(
     let pad_ui = pad.shows_pad();
     let mut body = if p.menu {
         gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending, !pad_ui)
+    } else if team.open {
+        team_screen::lines(&team, &session, pad_ui, &pad).0
     } else if slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none() {
         format!(
             "{}\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: Settings",
@@ -1194,7 +1231,7 @@ fn hud(
             if pad_ui {
                 gamepad::field_controls(&pad, p.battle_slice)
             } else {
-                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Tab: Settings   B: Rival battle".into()
+                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Tab: Settings   T: Team   B: Rival battle".into()
             },
             if s.world.map(&s.game.map).indoor {
                 "Explore the rooms. Doors and stairs connect the original maps."
@@ -1231,6 +1268,18 @@ fn hud(
     }
     if text.0 != body {
         text.0 = body;
+    }
+    // The Team screen's slots and PC line follow, each in its own colour.
+    let lines = if team.open && !p.menu { team_screen::lines(&team, &session, pad_ui, &pad).1 } else { Vec::new() };
+    for (line, mut span, mut color) in &mut spans {
+        let (want, grey) = lines.get(line.0).map_or((String::new(), false), |(t, g)| (format!("\n{t}"), *g));
+        if span.0 != want {
+            span.0 = want;
+        }
+        let c = if grey { HUD_GREY } else { HUD_TEXT };
+        if color.0 != c {
+            color.0 = c;
+        }
     }
 }
 /// Shows the speed badge in the top-right corner while the field runs faster than 1x (D-24).

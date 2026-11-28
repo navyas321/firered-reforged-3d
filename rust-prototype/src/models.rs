@@ -707,10 +707,11 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    roamers: Res<roaming::Roamers>,
-    director: Res<super::battle_director::Director>,
+    (roamers, director, team): (Res<roaming::Roamers>, Res<super::battle_director::Director>, Res<super::team_screen::Team>),
 ) {
     let stage = battle_stage::enabled(&p, &stages);
+    // The settings panel or the Team screen is open: the world stands still (D-40).
+    let still = p.menu || team.open;
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
@@ -826,11 +827,11 @@ pub(super) fn update(
             Role::Player => {
                 let moving = if s.free_active && !s.game.script_locked { s.free.moving }
                     else { s.game.motion.as_ref().is_some_and(|m| m.from != m.to) || (s.game.script_locked && distance > 0.00001 && distance <= 0.5) };
-                moving && !p.menu && !battle.active
+                moving && !still && !battle.active
             }
-            Role::Npc(_) => distance > 0.00001 && !p.menu && !battle.active,
+            Role::Npc(_) => distance > 0.00001 && !still && !battle.active,
             Role::Wild(id) => roamers.state.get(id).is_some_and(|r| r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Walk(_)))
-                && !p.menu
+                && !still
                 && !battle.active,
             Role::Battle(_) | Role::Trainer | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown => false,
         };
@@ -877,7 +878,7 @@ pub(super) fn update(
             player.pause_all();
             continue;
         }
-        let pause = !p.character_animation || p.menu || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer));
+        let pause = !p.character_animation || still || (battle.active && !matches!(root.role, Role::Battle(_) | Role::Trainer));
         if pause { player.pause_all(); } else { player.resume_all(); }
         if !p.character_animation {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }

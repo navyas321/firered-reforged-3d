@@ -89,6 +89,7 @@ pub(super) fn update(
     scenery: Res<models::Scenery>,
     mut markers: Query<(Entity, &Marker, &mut Transform, &mut Visibility)>,
     characters: Query<&models::Character>,
+    team: Res<super::team_screen::Team>,
 ) {
     let started = std::time::Instant::now();
     let roamers = &mut *roamers;
@@ -144,6 +145,7 @@ pub(super) fn update(
             roamable,
             enabled,
             frozen: p.menu
+                || team.open
                 || battle.active
                 || roamers.in_battle.is_some()
                 || roamers.contact.is_some()

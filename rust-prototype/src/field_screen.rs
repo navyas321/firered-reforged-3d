@@ -524,9 +524,10 @@ pub(super) fn update(
     replay: Res<Replay>,
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
+    team: Res<super::team_screen::Team>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
-    if prefs.menu {
+    if prefs.menu || team.open {
         return;
     }
     // battle_setup.c resets immunity when entering any battle.
