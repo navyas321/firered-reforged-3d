@@ -520,7 +520,7 @@ for m in maps:
 
 # Independently compare all imported map cells and used behavior attributes against Ben's local rev0 ROM.
 project=ROOT.parent;rom_path=project/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba'
-rom=rom_path.read_bytes();assert hashlib.sha1(rom).hexdigest()=='41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc'
+rom=rom_path.read_bytes();assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # local: accept USA Rev 1
 symbols={}
 for line in (project/'FireRedLeafGreenRecomp/variants/firered/symbols/all_symbols.tsv').read_text().splitlines():
     f=line.split('\t')

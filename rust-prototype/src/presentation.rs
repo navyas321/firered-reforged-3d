@@ -1169,7 +1169,7 @@ pub(super) fn rebuild(
         if n.invisible {
             continue;
         }
-        let model = models::npc_key(&n.graphics).map(|key| {
+        let model = models::npc_key(&n.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(n.local_id), cell_position(n.at) + Vec3::Y * (0.025 + scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32)));
             c.entity(entity).insert(Geometry);
             entity

@@ -36,6 +36,12 @@ struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>);
+impl Catalog {
+    /// Local fix: NPC spawns must skip models that are not in the manifest (no Let's Go dump present).
+    pub(super) fn has(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+}
 /// Let's Go field scenery per slice map id, imported locally by tools/letsgo/import_letsgo_field.py.
 /// Absent manifest = no scenery; the FireRed block scenery is used instead.
 #[derive(Resource, Default)]

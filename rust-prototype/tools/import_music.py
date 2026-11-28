@@ -13,12 +13,17 @@ sys.path.insert(0,str(TOOL/'src'))
 from gba_audio.native import extract_songs, FMT_MP2K
 from gba_audio.wav import render_pak_song
 rom=(ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba').read_bytes()
-assert hashlib.sha1(rom).hexdigest()=='41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc'
+assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # local: accept USA Rev 1
+symbols={}
+for line in (ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/symbols/all_symbols.tsv').read_text().splitlines():
+    f=line.split('	')
+    if len(f)>=6 and not line.startswith('#'):symbols[f[5]]=int(f[0],16)
+SONG_TABLE=symbols['gSongTable']-0x08000000  # local: rev-independent song table
 out=ROOT/'assets/music';out.mkdir(parents=True,exist_ok=True)
 provenance={'renderer':'https://github.com/mudassarzahid/gba-audio-tools','revision':REV,'rom_sha1':hashlib.sha1(rom).hexdigest(),'songs':{}}
-for index,name,pointer in [(300,'pallet',0x086dd844),(291,'route1',0x086d1ddc)]:
-    assert struct.unpack_from('<I',rom,0x4a32cc+index*8)[0]==pointer
-    pak,kind=extract_songs(rom,[index],0x4a32cc);assert kind==FMT_MP2K
+for index,name,pointer in [(300,'pallet',symbols['mus_pallet']),(291,'route1',symbols['mus_route1'])]:
+    assert struct.unpack_from('<I',rom,SONG_TABLE+index*8)[0]==pointer
+    pak,kind=extract_songs(rom,[index],SONG_TABLE);assert kind==FMT_MP2K
     path=out/(name+'.wav');seconds=render_pak_song(pak,0,str(path),loop_count=1,fade_ms=0,max_seconds=120)
     with wave.open(str(path),'rb') as w:
         assert w.getnchannels()==2 and w.getsampwidth()==2

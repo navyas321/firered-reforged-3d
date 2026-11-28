@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/pret/pokefirered",
   "revision": "037335f4c725d7c9aecdac87066f2002b4bd7e14",
-  "rom_sha1": "41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc",
+  "rom_sha1": "dd5945db9b930750cb39d00c84da8571feebf417",
   "rom_verified_tilesets": [
     "gTileset_General",
     "gTileset_PalletTown",
@@ -954,7 +954,7 @@
     "lab_roof.png": "82a14f4f3366ce3dde9d6b3fb605982dfc669236e0e0a4ad7da7b6c5522de69e",
     "wall.png": "31cb4e4a7a221848e57b17a95b8d7f0684681ba57d7eb333256756de9df032f7",
     "lab_wall.png": "e692fca5ce10e535be3820c792163d219036e41dd5efbcb12acd5b5eeefe1899",
-    "window.png": "2f90f0958854b67f32753b5e1a63a0dfe36bef4f24b9b5c3d90edb8fa1a961c2",
+    "window.png": "2970b1ace33f1e783090005daefb87934fe16fad7c1def61fe5e9409e7da1754",
     "door.png": "ea3af2758e93d6d415487ce15c03d95b3be18c37a25e69d6ecea29fb92520f4f",
     "route1_ground.png": "2557a2f187b5745319d4662d3c4eb23400b2a482364a2f429c873ea0977af2a7",
     "home_ground.png": "0a1a71fdf53d614b3df2324bec0804bf7ddecca1bd8556d11291fd64a122e374",

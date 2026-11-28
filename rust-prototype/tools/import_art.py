@@ -57,7 +57,7 @@ def read(path):
     data=(REF/path).read_bytes();hashes[str(path)]=hashlib.sha256(data).hexdigest();return data
 def rgb555(v):return tuple(((v>>s)&31)*255//31 for s in [0,5,10])
 rom=(ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba').read_bytes()
-assert hashlib.sha1(rom).hexdigest()=='41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc'
+assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # local: accept USA Rev 1
 symbols={}
 for line in (ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/symbols/all_symbols.tsv').read_text().splitlines():
     fields=line.split('\t')
