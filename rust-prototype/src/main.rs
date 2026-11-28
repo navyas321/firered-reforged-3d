@@ -22,6 +22,7 @@ mod model_sheet;
 mod model_probe;
 mod team_screen;
 mod team_smoke;
+mod service_smoke;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -323,6 +324,8 @@ fn main() {
     let battle_flow = args.iter().any(|a| a == "--battle-flow-smoke");
     // The Team screen end to end, see team_smoke (T7).
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
+    // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
+    let service_smoke = args.iter().any(|a| a == "--service-smoke");
     let model_sheet = args.iter().position(|a| a == "--model-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let roam_mode = roam_smoke::Mode::parse(args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 1)).map(String::as_str));
@@ -401,6 +404,7 @@ fn main() {
         || field_smoke
         || scene_smoke
         || team_smoke
+        || service_smoke
         || args.iter().any(|a| a.starts_with("--battle"));
     if qa
         && !field_smoke
@@ -433,7 +437,7 @@ fn main() {
     );
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke;
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke;
     // A random wild battle would derail any other scripted test run.
     if qa && !grass_smoke && !roam_smoke {
         prefs.wild_encounters = false;
@@ -459,6 +463,17 @@ fn main() {
     if team_smoke {
         // Grid movement, nothing to start a battle meanwhile.
         prefs.path = base.join("team-smoke-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.hud_hidden = false;
+    }
+    if service_smoke {
+        // Grid movement (the smoke switches to free movement for one talk), nothing to start a battle.
+        prefs.path = base.join("service-smoke-config.ini");
         prefs.quick_start = true;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -673,7 +688,8 @@ fn main() {
                                 && model_probe.is_none()
                                 && !roam_smoke
                                 && !battle_flow
-                                && !team_smoke),
+                                && !team_smoke
+                                && !service_smoke),
                         ..default()
                     }),
                     ..default()
@@ -737,6 +753,8 @@ fn main() {
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
+        .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
+        .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1302,12 +1320,123 @@ fn speed_badge(
 fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
     for mut t in &mut q {
         if !t.0.is_ascii() {
-            let fixed = t.0.replace('é', "e").replace('É', "E").replace('…', "...")
-                .replace(['“', '”'], "\"").replace(['‘', '’'], "'");
+            let fixed = font_safe(&t.0);
             if fixed != t.0 {
                 t.0 = fixed;
             }
         }
+    }
+}
+/// The text with the characters the UI font lacks replaced. An é inside a capitalised word becomes
+/// E ("POKéMON" -> "POKEMON", as the game's own text shows it), elsewhere e ("Pokémon" -> "Pokemon").
+fn font_safe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev = ' ';
+    for c in text.chars() {
+        match c {
+            'é' if prev.is_ascii_uppercase() => out.push('E'),
+            'é' => out.push('e'),
+            'É' => out.push('E'),
+            // Money in the original texts reads like the game's own (D-43, see money()).
+            '¥' => out.push('$'),
+            // Stopgaps until a font with the signs: "NIDORAN F", "NIDORAN M".
+            '\u{2640}' => out.push_str(" F"),
+            '\u{2642}' => out.push_str(" M"),
+            '…' => out.push_str("..."),
+            '“' | '”' => out.push('"'),
+            '‘' | '’' => out.push('\''),
+            _ => out.push(c),
+        }
+        prev = c;
+    }
+    out
+}
+#[cfg(test)]
+mod font_safe_tests {
+    /// The string literals on one line of Rust, comments and char literals left out.
+    fn literals(line: &str) -> Vec<String> {
+        let chars: Vec<char> = line.chars().collect();
+        let (mut out, mut cur, mut in_str, mut esc, mut i) = (Vec::new(), String::new(), false, false, 0);
+        while i < chars.len() {
+            let c = chars[i];
+            if in_str {
+                if esc {
+                    esc = false;
+                    cur.push(c);
+                } else if c == '\\' {
+                    esc = true;
+                } else if c == '"' {
+                    in_str = false;
+                    out.push(std::mem::take(&mut cur));
+                } else {
+                    cur.push(c);
+                }
+            } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+                break;
+            } else if c == '\'' && chars.get(i + 1) == Some(&'\\') {
+                i += 3;
+            } else if c == '\'' && chars.get(i + 2) == Some(&'\'') {
+                i += 2;
+            } else if c == '"' {
+                in_str = true;
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// D-43: the bundled UI font has ASCII only, so whatever font_safe leaves of a text the game can
+    /// show must be ASCII. Checks the strings in the game's code, the exploration lines in world.json
+    /// and every original field text the game can show. (It would have caught the yen sign's box.)
+    #[test]
+    fn every_character_the_game_shows_has_a_glyph() {
+        let mut bad: std::collections::BTreeMap<char, String> = Default::default();
+        let mut check = |text: &str, from: &str| {
+            for c in super::font_safe(text).chars().filter(|c| !c.is_ascii()) {
+                bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
+            }
+        };
+        for entry in std::fs::read_dir("src").unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                for line in std::fs::read_to_string(&path).unwrap().lines() {
+                    for s in literals(line) {
+                        check(&s, &path.display().to_string());
+                    }
+                }
+            }
+        }
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        for m in &world.maps {
+            for line in m.npcs.iter().flat_map(|n| &n.lines).chain(m.signs.iter().flat_map(|s| &s.lines)) {
+                check(line, &format!("world.json {}", m.id));
+            }
+        }
+        let field = firered_native_prototype::field::Data::source();
+        let mut shown = 0;
+        // The decompilation keeps unused Japanese debug messages; the English game never shows them.
+        let japanese = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
+        for (address, raw) in &field.texts {
+            if raw.chars().any(japanese) {
+                continue;
+            }
+            if let Ok(pages) = super::field_screen::decode_pages(raw, &[]) {
+                shown += 1;
+                for page in pages {
+                    check(&page, &format!("field text {address}"));
+                }
+            }
+        }
+        assert!(shown > 1000, "only {shown} field texts decoded");
+        assert!(bad.is_empty(), "characters the UI font lacks: {bad:#?}");
+    }
+
+    #[test]
+    fn capitalised_words_keep_a_capital_e() {
+        assert_eq!(super::font_safe("Here, take some POKé BALLS."), "Here, take some POKE BALLS.");
+        assert_eq!(super::font_safe("POKéMON and Pokémon…"), "POKEMON and Pokemon...");
+        assert_eq!(super::font_safe("“Hi” ‘there’"), "\"Hi\" 'there'");
+        assert_eq!(super::font_safe("It cost ¥500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost $500! NIDORAN F and NIDORAN M");
     }
 }
 /// `--no-hud` (screenshots, store art): hide every UI panel (text box, battle panels) so only the

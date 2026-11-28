@@ -917,6 +917,40 @@ mod tests {
         assert_eq!(state.events.var_get(0x4054).unwrap(), 1); // VAR_MAP_SCENE_ROUTE22
     }
 
+    /// BL-2861 T6 (D-41): Mom's "rest a while" branch runs to its end through the engine and heals.
+    /// With the story scripts off it is started directly: her script's story gate (the rival battle in
+    /// Oak's lab) is part of the story the player turned off.
+    #[test]
+    fn mom_heal_branch_heals_party() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let squirtle = core.ids["SPECIES_SQUIRTLE"];
+        let mut mon = crate::core::Pokemon::create(&core, &mut state.rng, squirtle, 5, 32, None, crate::core::OtId::Player, state.trainer_id).unwrap();
+        let max_hp = mon.hp;
+        mon.hp = 1;
+        state.add_party(mon).unwrap();
+        let mut vm = Vm::start(&field, "PalletTown_PlayersHouse_1F_EventScript_MomHeal").unwrap();
+        let mut hosts = Vec::new();
+        for _ in 0..200 {
+            match vm.run(&field, &core, &mut state, 32) {
+                Ok(Step::End) => break,
+                Ok(Step::Budget) => {}
+                Ok(Step::Host(host)) => {
+                    if let Host::Special { name, .. } = &host {
+                        if name == "HealPlayerParty" {
+                            state.heal_party(&core).unwrap();
+                        }
+                    }
+                    hosts.push(format!("{host:?}"));
+                }
+                Err(e) => panic!("Mom's heal stopped: {e}; hosts so far {hosts:?}"),
+            }
+        }
+        eprintln!("mom heal hosts: {hosts:?}");
+        assert_eq!(state.party[0].hp, max_hp);
+    }
+
     #[test]
     fn viridian_pokemon_center_nurse_heals_party() {
         let field = Data::source();
