@@ -731,7 +731,7 @@ fn main() {
                 field_screen::replay,
                 input,
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
                 field_screen::update,
                 roaming::update,
