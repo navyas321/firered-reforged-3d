@@ -56,6 +56,14 @@ def glb_json(path):
     return json.loads(b[20:20 + n]), b, 20 + n + 8
 
 
+def glb_height(path):
+    """Bind-pose height in metres: the position bounds times the root scale."""
+    j, _, _ = glb_json(path)
+    root = next((n for n in j['nodes'] if n.get('name') == 'letsgo_char'), {})
+    ys = [v for mesh in j['meshes'] for p in mesh['primitives'] for v in (j['accessors'][p['attributes']['POSITION']]['min'][1], j['accessors'][p['attributes']['POSITION']]['max'][1])]
+    return (max(ys) - min(ys)) * root.get('scale', [1, 1, 1])[1]
+
+
 def geometry_and_effects(path):
     j, b, off = glb_json(path)
     effects, untextured, inside_out = [], [], []
@@ -105,7 +113,9 @@ def main(pics, models):
     pal = palette(plate)
     red = mask(load(os.path.join(pics, '_red_scale.png')), pal)
     rb = bbox(red)
-    ppm = (rb[1] - rb[0] + 1) / RED_HEIGHT if rb else None
+    # Red's real drawn height, from his model (he stands in his bind pose in the scale picture).
+    red_m = glb_height(os.path.join(models, manifest['red']['file'].split('/', 1)[1])) if 'red' in manifest else RED_HEIGHT
+    ppm = (rb[1] - rb[0] + 1) / red_m if rb else None
     feet = rb[1] if rb else None
     rows, results = [], []
     for dex, key in kinds:
@@ -163,9 +173,9 @@ def main(pics, models):
         if '(' in d and '%)' in d:
             sizes.append((abs(float(d.rsplit('(', 1)[1].rstrip('%)'))), r['key'], d))
     worst = '; '.join('%s %s' % (k, d) for _, k, d in sorted(sizes, reverse=True)[:3])
-    head = ('Look report: %d of %d kinds pass (%.0f%%); Red measured %s px for 1.75 m\n'
+    head = ('Look report: %d of %d kinds pass (%.0f%%); Red measured %s px for his %.2f m\n'
             'Drawn height tolerance: within 15%% of the catalogue height. Furthest: %s') % (
-        passed, len(results), 100 * passed / max(1, len(results)), (rb[1] - rb[0] + 1) if rb else '?', worst or '-')
+        passed, len(results), 100 * passed / max(1, len(results)), (rb[1] - rb[0] + 1) if rb else '?', red_m, worst or '-')
     open(os.path.join(pics, 'report.txt'), 'w', encoding='utf-8').write(head + '\n\n' + '\n'.join(rows) + '\n')
     json.dump(dict(summary=head, kinds=results), open(os.path.join(pics, 'report.json'), 'w', encoding='utf-8'), indent=1)
     # Contact sheets of 20: front (framed) and three-quarter side by side, name and result underneath.

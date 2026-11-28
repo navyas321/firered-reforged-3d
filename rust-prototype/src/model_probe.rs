@@ -93,7 +93,8 @@ pub(super) fn run(
             if probe.settle > 3. {
                 probe.keys = catalog.pokemon_keys();
                 probe.snap("0 models");
-                probe.phase = 1;
+                // The cache first, in a fresh process; then every model one at a time.
+                probe.phase = 3;
             }
         }
         // One model at a time: request, wait until it and its parts are loaded, draw it, watch frames.
@@ -140,14 +141,12 @@ pub(super) fn run(
                 }
             }
         }
-        // All loaded.
+        // All loaded: the last memory reading, then the report.
         2 => {
             if probe.settle > 1. {
                 let n = probe.held.len();
-                probe.snap(&format!("{n} models"));
-                probe.held.clear();
-                probe.settle = 0.;
-                probe.phase = 3;
+                probe.snap(&format!("{n} models (on top of the cache)"));
+                probe.phase = 4;
             }
         }
         // The six roaming maps twice, through the game's own cache.
@@ -161,21 +160,12 @@ pub(super) fn run(
                 probe.snap(&label);
             }
             if probe.maps_done == MAPS.len() * 2 {
-                let loads: Vec<f64> = probe.load_ms.iter().map(|(_, ms)| *ms).filter(|ms| ms.is_finite()).collect();
-                let failed: Vec<&str> = probe.load_ms.iter().filter(|(_, ms)| !ms.is_finite()).map(|(k, _)| k.as_str()).collect();
-                let worst = probe.load_ms.iter().filter(|(_, ms)| ms.is_finite()).max_by(|a, b| a.1.total_cmp(&b.1));
-                let json = serde_json::json!({
-                    "models": probe.load_ms.len(),
-                    "load_ms_average": loads.iter().sum::<f64>() / loads.len().max(1) as f64,
-                    "load_ms_worst": worst.map(|(k, ms)| serde_json::json!([k, ms])),
-                    "failed_to_load": failed,
-                    "longest_frame_while_a_model_first_appears_ms": probe.worst_frame_ms,
-                    "memory_mb": probe.memory.iter().map(|(l, ws, p)| serde_json::json!({"when": l, "working_set": ws, "private": p})).collect::<Vec<_>>(),
-                    "load_ms": probe.load_ms.iter().map(|(k, ms)| serde_json::json!([k, ms])).collect::<Vec<_>>(),
-                });
-                let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap_or_default());
-                println!("model load probe: written");
-                exit.write(AppExit::Success);
+                probe.maps_done += 1;
+                probe.settle = 0.;
+                probe.phase = 1;
+                return;
+            }
+            if probe.maps_done > MAPS.len() * 2 {
                 return;
             }
             let map = MAPS[probe.maps_done % MAPS.len()];
@@ -183,6 +173,24 @@ pub(super) fn run(
             s.place(map, spawn, None);
             probe.maps_done += 1;
             probe.settle = 0.;
+        }
+        4 => {
+            let loads: Vec<f64> = probe.load_ms.iter().map(|(_, ms)| *ms).filter(|ms| ms.is_finite()).collect();
+            let failed: Vec<&str> = probe.load_ms.iter().filter(|(_, ms)| !ms.is_finite()).map(|(k, _)| k.as_str()).collect();
+            let worst = probe.load_ms.iter().filter(|(_, ms)| ms.is_finite()).max_by(|a, b| a.1.total_cmp(&b.1));
+            let json = serde_json::json!({
+                "models": probe.load_ms.len(),
+                "load_ms_average": loads.iter().sum::<f64>() / loads.len().max(1) as f64,
+                "load_ms_worst": worst.map(|(k, ms)| serde_json::json!([k, ms])),
+                "failed_to_load": failed,
+                "longest_frame_while_a_model_first_appears_ms": probe.worst_frame_ms,
+                "memory_mb": probe.memory.iter().map(|(l, ws, p)| serde_json::json!({"when": l, "working_set": ws, "private": p})).collect::<Vec<_>>(),
+                "load_ms": probe.load_ms.iter().map(|(k, ms)| serde_json::json!([k, ms])).collect::<Vec<_>>(),
+            });
+            let _ = std::fs::write(&out, serde_json::to_string_pretty(&json).unwrap_or_default());
+            println!("model load probe: written");
+            exit.write(AppExit::Success);
+            probe.phase = 5;
         }
         _ => {}
     }

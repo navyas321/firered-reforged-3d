@@ -16,8 +16,12 @@ KIND_CHAR, KIND_FIRE = 8, 9
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""
     shader = mat['shader'] or ''
-    if shader.startswith('PokeFireMask'):
+    if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
         return None   # stencil-only pass
+    if shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']):
+        # Gastly, Koffing and Weezing draw gas with the fire shader through a smoke stencil; baked
+        # like a flame it became a large yellow blob (look report). Left out until gas is drawn properly.
+        return None
     def tex(sampler):
         t = tex_name(m, mat, sampler)
         if not t or t.startswith('dummy'): return -1
@@ -246,13 +250,23 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         # Size from the main body mesh in the pose the game draws: the first frame of Idle. The bind
         # pose can be much taller or shorter (Bulbasaur's vines stand upright in it), which drew models
         # 18-30% off their intended height (look report, BL-2866 R5).
-        body_cols = max((decode_vertices(m['meshes'][grp['mesh']])[1] for grp in m['groups']), key=lambda c: len(c[0]))
-        pos = np.array([v[:3] for v in body_cols[0]], dtype=np.float64)
+        # Every mesh of the Pokemon itself (not a flame, gas or other effect), together: the largest
+        # mesh alone is not always the body (Vileplume's petals, Venusaur's flower), which drew
+        # them about three times too big (look report).
         idle = clips.get('Idle')
-        if idle is not None and 11 in body_cols and 12 in body_cols:
-            pos = posed(pos, body_cols, bones, bind, ibm, skin_list, idle[0])
-        ys = np.sort(pos[:, 1])
-        lo, hi = ys[int(len(ys) * 0.01)], ys[int(len(ys) * 0.99) - 1]   # ignore stray vine / effect verts
+        parts = []
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            shaders = {m['materials'][q['material']]['shader'] or '' for q in mesh['polys']}
+            if not any(sh.startswith('PokeDefault') for sh in shaders):
+                continue
+            _, cols = decode_vertices(mesh)
+            pos = np.array([v[:3] for v in cols[0]], dtype=np.float64)
+            if idle is not None and 11 in cols and 12 in cols:
+                pos = posed(pos, cols, bones, bind, ibm, skin_list, idle[0])
+            parts.append(pos)
+        pos = np.vstack(parts) if parts else np.zeros((1, 3))
+        lo, hi = np.percentile(pos[:, 1], 0.5), np.percentile(pos[:, 1], 99.5)   # ignore stray verts
         scale = target_height / max(1e-3, hi - lo)
     g.j['nodes'].append(dict(name='letsgo_char', scale=[scale] * 3, children=roots + mesh_nodes))
     g.j['scenes'][0]['nodes'] = [len(g.j['nodes']) - 1]
