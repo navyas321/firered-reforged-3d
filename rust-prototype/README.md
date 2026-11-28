@@ -90,6 +90,7 @@ Run `run.bat` or `output/FireRed Native 3D Prototype.exe`.
 - Tab (or F1): settings; 1 toggles orbit, 2 toggles smoothing, 3 switches third-person/classic view, 4 toggles diagonal grid movement, 5 toggles free movement, 6 toggles original textures, 7 toggles music, 8 toggles the opening-battle slice, V toggles Red's imported playable model; saved in output/config.ini.
 - B: open the isolated opening rival battle. In a walking wild battle, 1-4 use moves, C throws one Poke Ball from the native bag, and 5 tries to run. Buttons also accept mouse clicks. R restarts only the fixed rival fixture; Escape returns after a wild battle is resolved.
 - Escape closes dialogue/settings/battle, releases the cursor, then quits when already released. Music is optional (Tab then 7), off by default. Exploration music pauses during the battle; battle audio is not implemented.
+- Controller (Xbox or PlayStation pad): left stick or D-pad moves, A interacts and continues, hold B runs, the right stick and LB/RB move the camera, Menu (Start) opens settings (D-pad selects, A toggles, B closes), Y opens the rival battle, X/Y/B pick a starter. In battle A/B/X/Y use moves 1-4, LB throws a Poke Ball, RB runs, RS restarts the fixture and View (Back) returns, as does A once the battle is over. On-screen prompts name controller buttons whenever the controller was used last. Implemented in `src/gamepad.rs`; `--pad-smoke` checks it with a virtual controller.
 
 ## What is authentic, and what is unfinished
 

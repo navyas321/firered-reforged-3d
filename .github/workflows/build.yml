@@ -1,0 +1,97 @@
+name: Build and release
+
+# Builds the Windows 3D remake (rust-prototype) from the pinned pret/pokefirered decomp alone.
+# No ROM, BIOS or Let's Go files are used or published.
+# - push / pull request / manual run: build, test, upload the zip as a workflow artifact
+# - push a tag like v0.1.0: the same build, then publish it as a GitHub release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  # Never cancel a tag (release) build; newer pushes to a branch replace older runs.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-prototype
+    env:
+      PACKAGE: FireRed-Reforged-3D
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Python packages for the importers
+        run: python -m pip install --disable-pip-version-check pillow
+
+      - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64)
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+          if ($LASTEXITCODE) { throw 'pacman install failed' }
+          C:\msys64\mingw64\bin\gcc.exe --version
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry
+            rust-prototype/tools/cargo/git
+          key: cargo-registry-${{ hashFiles('rust-prototype/Cargo.lock') }}
+
+      - name: Rust toolchain (stable GNU, project-local)
+        run: ./tools/setup.ps1
+
+      - name: Fetch the pinned pret/pokefirered decomp
+        run: ./tools/fetch-reference.ps1
+
+      - name: Generate game data from the decomp (no ROM)
+        run: |
+          foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle') {
+            python "tools/import_$step.py"
+            if ($LASTEXITCODE) { throw "import_$step failed" }
+          }
+          python tools/check_battle_source.py
+          if ($LASTEXITCODE) { throw 'battle reference vectors failed' }
+
+      - name: Build and test (release)
+        run: ./tools/build.ps1 -Release -CI
+
+      - name: Package
+        run: |
+          $name = "$env:PACKAGE-windows-x64"
+          $stage = Join-Path $env:RUNNER_TEMP $env:PACKAGE
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item -Recurse -Force output/* $stage
+          Copy-Item ../.github/release/README.txt (Join-Path $stage 'README.txt')
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          Compress-Archive -Path $stage -DestinationPath "../dist/$name.zip" -Force
+          Get-Item "../dist/$name.zip" | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FireRed-Reforged-3D-windows-x64
+          path: dist/*.zip
+          retention-days: 30
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" ../dist/*.zip --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file ../.github/release/NOTES.md
