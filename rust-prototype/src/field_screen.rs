@@ -14,7 +14,7 @@ use firered_native_prototype::{
 /// money by FireRed's rule, the team healed, the player moved to the last place they healed (or
 /// home, if that place is not in the game yet) through Simulation::place, and FireRed's two lines.
 /// It never fails: a healing problem is returned for the text box, and the player is still moved.
-fn white_out(
+pub(super) fn white_out(
     simulation: &mut Simulation,
     state: &mut firered_native_prototype::core::State,
     data: &firered_native_prototype::core::Data,
@@ -30,7 +30,7 @@ fn white_out(
     simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
     field.last_step_cell = Some((map, cell));
     let pages = vec![
-        format!("RED paid ¥{loss} as prize money… RED whited out!"),
+        format!("RED paid {} as prize money… RED whited out!", firered_native_prototype::money(loss)),
         if home { "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…" } else { "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…" }.into(),
     ];
     (pages, problem)
@@ -315,31 +315,33 @@ impl Field {
         Ok(())
     }
     fn text(&self, address: u32) -> Result<Vec<String>, String> {
-        let mut text = self
-            .data
-            .text(address)?
-            .trim_end_matches('$')
-            .replace("{PLAYER}", "RED")
-            .replace("{RIVAL}", "BLUE");
         let vm = self.vm.as_ref().ok_or("No current script")?;
-        for (i, value) in vm.strings.iter().enumerate() {
-            text = text.replace(&format!("{{STR_VAR_{}}}", i + 1), value);
-        }
-        if text.contains('{') || text.contains('}') {
-            return Err("Unported original text placeholder/control".into());
-        }
-        // The current prototype font lacks the original accented Pokemon glyph.
-        text = text.replace("POK\u{e9}MON", "POKEMON");
-        // Existing native dialogue presents instant pages; print/fanfare timing is deferred.
-        Ok(text
-            .split("\\p")
-            .map(|page| {
-                page.replace("\\n", "\n")
-                    .replace("\\l", "\n")
-                    .replace("\\\"", "\"")
-            })
-            .collect())
+        decode_pages(self.data.text(address)?, &vm.strings)
     }
+}
+
+/// An original text as the field shows it: split into pages, line breaks, the player's and rival's
+/// names and the script's string variables filled in. Err for a placeholder or control code that is
+/// not ported (the game does not show those).
+pub(super) fn decode_pages(raw: &str, strings: &[String]) -> Result<Vec<String>, String> {
+    let mut text = raw.trim_end_matches('$').replace("{PLAYER}", "RED").replace("{RIVAL}", "BLUE");
+    for (i, value) in strings.iter().enumerate() {
+        text = text.replace(&format!("{{STR_VAR_{}}}", i + 1), value);
+    }
+    if text.contains('{') || text.contains('}') {
+        return Err("Unported original text placeholder/control".into());
+    }
+    // The current prototype font lacks the original accented Pokemon glyph.
+    text = text.replace("POK\u{e9}MON", "POKEMON");
+    // Existing native dialogue presents instant pages; print/fanfare timing is deferred.
+    Ok(text
+        .split("\\p")
+        .map(|page| {
+            page.replace("\\n", "\n")
+                .replace("\\l", "\n")
+                .replace("\\\"", "\"")
+        })
+        .collect())
 }
 
 fn start_trainer_battle(
@@ -431,6 +433,30 @@ pub(super) fn send_in(
     b.winner = None;
     b.log.push(format!("Go! {name}!"));
     field.wild_party_slot = next;
+}
+
+/// How many Poke Balls a shop clerk tops the bag up to, for free, until the shop arrives (D-41).
+pub(super) const FREE_BALLS: u16 = 10;
+
+/// Tops the bag's Poke Balls up to FREE_BALLS and returns the clerk's lines (D-41 wording).
+pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
+    let Session { data, state, .. } = session;
+    let Some(&ball) = data.ids.get("ITEM_POKE_BALL") else {
+        return vec!["Please come see us if you need\nPOKé BALLS for catching POKéMON.".into()];
+    };
+    let have = data
+        .pocket(ball)
+        .and_then(|p| state.bag.pockets[p].iter().find(|s| s.item == ball))
+        .map_or(0, |s| s.quantity);
+    if have >= FREE_BALLS {
+        return vec!["You have plenty of POKé BALLS.\nCome back when you run low.".into()];
+    }
+    let firered_native_prototype::core::State { bag, events, .. } = state;
+    if bag.add(data, events, ball, FREE_BALLS - have) {
+        vec![format!("Here, take some POKé BALLS.\nYou have {FREE_BALLS} now.")]
+    } else {
+        vec!["Your BAG has no room for POKé BALLS.".into()]
+    }
 }
 
 pub(super) fn begin_wild_battle(
@@ -542,6 +568,11 @@ pub(super) fn update(
     ) {
         session.error = format!("Original map scene unavailable: {e}");
         return;
+    }
+    // A shop clerk with story scripts off (BL-2861 T6, D-41): Poke Balls topped up to 10, free.
+    if let Some(name) = simulation.game.pending_clerk.take() {
+        let lines = top_up_balls(&mut session);
+        simulation.game.dialogue = Some((name, lines, 0));
     }
     let started = if let Some((script, name)) = simulation.game.pending_script.take() {
         field.before = Some(session.state.clone());
@@ -988,14 +1019,22 @@ pub(super) fn update(
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
                         if field.actors.map.is_empty() {
-                            return Err("Enable original actors and map scenes in Settings".into());
+                            // With the story scripts off only service scripts run (a nurse, Mom:
+                            // BL-2861 T6, D-41) and the original actors are not loaded: their turns
+                            // and bows are left out. With the scripts on, movement is the story.
+                            if prefs.field_scripts {
+                                return Err("Enable original actors and map scenes in Settings".into());
+                            }
+                        } else {
+                            field.actors.apply(id, address, &simulation.game);
                         }
-                        field.actors.apply(id, address, &simulation.game);
                     }
                     Host::WaitMovement { id, map } => {
                         field.target(map)?;
-                        field.waiting = Some(Host::WaitMovement { id, map });
-                        return Ok(());
+                        if !(field.actors.map.is_empty() && !prefs.field_scripts) {
+                            field.waiting = Some(Host::WaitMovement { id, map });
+                            return Ok(());
+                        }
                     }
                     Host::PlayerGender => {
                         session.state.events.var_set(0x800d, 0)?;
@@ -1168,6 +1207,15 @@ pub(super) fn update(
                         "HealPlayerParty" => {
                             let Session { data, state, .. } = &mut *session;
                             state.heal_party(data)?;
+                            // A Pokémon Center sets the wake-up place on entry in FireRed (its
+                            // OnTransition script, which the story-scripts-off game does not run);
+                            // here healing at its nurse sets it (D-41). Not at home: Mom's heal keeps it.
+                            let here = simulation.game.map.clone();
+                            if here != "home" {
+                                if let Some(i) = simulation.world.respawns.iter().position(|r| r.map.as_deref() == Some(here.as_str())) {
+                                    state.respawn = i as u16 + 1;
+                                }
+                            }
                         }
                         "GetQuestLogState" => {
                             let dest = destination.unwrap_or(0x800d);

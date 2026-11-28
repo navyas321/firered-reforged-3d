@@ -1,0 +1,321 @@
+//! `--service-smoke` (BL-2861 T6, decision D-41), hidden and silent, with the story scripts off:
+//! - a hurt team healed by the Viridian Pokemon Center nurse across her counter (her original script:
+//!   the yes/no, the heal), which also makes that Center the wake-up place;
+//! - healed again by Mom at home, who leaves the wake-up place as it is;
+//! - Poke Balls topped up to 10 by the Viridian Mart clerk across the counter, then "plenty" at 10,
+//!   and the clerk reached across the counter in free movement too;
+//! - a loss (the whiteout itself) waking the player at the last Center used.
+//!
+//! Pictures service-nurse.png, service-mom.png, service-clerk.png, service-wake.png next to the exe;
+//! the result to service-smoke-result.json; exit 1 on failure.
+use super::{Hud, Preferences, Simulation, field_screen, persistence};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use firered_native_prototype::Cell;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+enum Stage {
+    #[default]
+    Starter,
+    Nurse,
+    Mom,
+    Clerk,
+    ClerkAgain,
+    ClerkFree,
+    Wake,
+    Done,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct ServiceSmoke {
+    result: Option<PathBuf>,
+    stage: Stage,
+    /// Frames in this stage.
+    t: u32,
+    frames: u32,
+    talked: bool,
+    talk_at: u32,
+    healed_at: Option<u32>,
+    shot_taken: bool,
+    lines: Vec<String>,
+    checks: Vec<serde_json::Value>,
+    shots: Vec<String>,
+}
+
+impl ServiceSmoke {
+    pub fn new(enabled: bool, result: PathBuf) -> Self {
+        Self { result: enabled.then_some(result), ..default() }
+    }
+    fn check(&mut self, name: &str, ok: bool, detail: String) {
+        if !ok {
+            eprintln!("[service-smoke] FAIL {name}: {detail}");
+        }
+        self.checks.push(serde_json::json!({ "check": name, "passed": ok, "detail": detail }));
+    }
+    fn next(&mut self, stage: Stage) {
+        self.stage = stage;
+        self.t = 0;
+        self.talked = false;
+        self.healed_at = None;
+        self.shot_taken = false;
+        self.lines.clear();
+    }
+}
+
+fn balls(session: &persistence::Session) -> u16 {
+    let ball = session.data.ids["ITEM_POKE_BALL"];
+    session
+        .data
+        .pocket(ball)
+        .and_then(|p| session.state.bag.pockets[p].iter().find(|s| s.item == ball))
+        .map_or(0, |s| s.quantity)
+}
+
+fn hurt(session: &mut persistence::Session) {
+    for m in &mut session.state.party {
+        m.hp = 1;
+    }
+}
+
+fn healed(session: &persistence::Session) -> bool {
+    !session.state.party.is_empty() && session.state.party.iter().all(|m| m.hp == m.stats[0])
+}
+
+/// Plays the keys and checks each stage (PreUpdate, after the controller translation).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    mut c: Commands,
+    mut sm: ResMut<ServiceSmoke>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut s: ResMut<Simulation>,
+    mut p: ResMut<Preferences>,
+    mut session: ResMut<persistence::Session>,
+    mut field: ResMut<field_screen::Field>,
+    hud: Query<&Text, With<Hud>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(path) = sm.result.clone() else { return };
+    let sm = &mut *sm;
+    if sm.stage == Stage::Done {
+        return;
+    }
+    sm.frames += 1;
+    sm.t += 1;
+    for k in [KeyCode::Digit1, KeyCode::Space] {
+        keys.release(k);
+    }
+    let text = hud.single().map(|t| t.0.clone()).unwrap_or_default();
+    if let Some((_, pages, i)) = &s.game.dialogue {
+        let line = pages.get(*i).cloned().unwrap_or_default().replace('\n', " ");
+        if sm.lines.last() != Some(&line) {
+            sm.lines.push(line);
+        }
+    }
+    let shot = |sm: &mut ServiceSmoke, c: &mut Commands, name: &str| {
+        if !sm.shot_taken {
+            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+            sm.shots.push(format!("{name}.png"));
+            sm.shot_taken = true;
+        }
+    };
+    // Through a conversation: answer yes, move the text on every 20 frames.
+    let talking = field.active() || s.game.dialogue.is_some() || s.game.script_locked;
+    let converse = |keys: &mut ButtonInput<KeyCode>, field: &field_screen::Field, t: u32| {
+        if t % 20 == 0 {
+            keys.press(if field.wants_choice() { KeyCode::Digit1 } else { KeyCode::Space });
+        }
+    };
+    if sm.frames > 30_000 {
+        let stage = sm.stage;
+        sm.check("finishes in time", false, format!("stopped in {stage:?}"));
+        sm.stage = Stage::Wake;
+        sm.t = 1_000_000;
+    }
+    match sm.stage {
+        Stage::Starter => {
+            if session.state.party.is_empty() {
+                if sm.frames > 10 {
+                    keys.press(KeyCode::Digit1);
+                }
+                return;
+            }
+            if sm.t < 30 {
+                return;
+            }
+            session.state.respawn = 1;
+            s.place("viridian_center", Cell(7, 4), Some(Cell(0, -1)));
+            hurt(&mut session);
+            sm.next(Stage::Nurse);
+        }
+        // Across the counter: Space on the counter tile talks to the nurse behind it.
+        Stage::Nurse => {
+            if sm.t < 60 {
+                return;
+            }
+            if !sm.talked {
+                keys.press(KeyCode::Space);
+                sm.talked = true;
+                sm.talk_at = sm.t;
+                return;
+            }
+            if healed(&session) && sm.healed_at.is_none() {
+                sm.healed_at = Some(sm.t);
+            }
+            // The text after the heal stays up until its picture is taken.
+            let hold = sm.healed_at.is_some_and(|h| sm.t < h + 90) && !sm.shot_taken;
+            if sm.healed_at.is_some_and(|h| sm.t > h + 20) && s.game.dialogue.is_some() {
+                shot(sm, &mut c, "service-nurse");
+            }
+            if talking && sm.t < 3000 {
+                if !hold {
+                    converse(&mut *keys, &*field, sm.t);
+                }
+                return;
+            }
+            // The talk starts on the next game tick: wait for it before judging.
+            if sm.t < sm.talk_at + 40 {
+                return;
+            }
+            let lines = sm.lines.clone();
+            sm.check("the nurse is talked to across her counter, scripts off", !lines.is_empty() && !p.field_scripts, format!("{lines:?}"));
+            sm.check("the nurse heals the team", healed(&session), format!("{:?}", session.state.party.iter().map(|m| (m.hp, m.stats[0])).collect::<Vec<_>>()));
+            let (map, _) = s.world.respawn(session.state.respawn);
+            sm.check("healing at the nurse makes the Center the wake-up place", map == "viridian_center", format!("respawn {} -> {map}", session.state.respawn));
+            hurt(&mut session);
+            s.place("home", Cell(8, 5), Some(Cell(0, -1)));
+            sm.next(Stage::Mom);
+        }
+        Stage::Mom => {
+            if sm.t < 60 {
+                return;
+            }
+            if !sm.talked {
+                keys.press(KeyCode::Space);
+                sm.talked = true;
+                sm.talk_at = sm.t;
+                return;
+            }
+            if healed(&session) && sm.healed_at.is_none() {
+                sm.healed_at = Some(sm.t);
+            }
+            // The text after the heal stays up until its picture is taken.
+            let hold = sm.healed_at.is_some_and(|h| sm.t < h + 90) && !sm.shot_taken;
+            if sm.healed_at.is_some_and(|h| sm.t > h + 20) && s.game.dialogue.is_some() {
+                shot(sm, &mut c, "service-mom");
+            }
+            if talking && sm.t < 3000 {
+                if !hold {
+                    converse(&mut *keys, &*field, sm.t);
+                }
+                return;
+            }
+            // The talk starts on the next game tick: wait for it before judging.
+            if sm.t < sm.talk_at + 40 {
+                return;
+            }
+            let lines = sm.lines.clone();
+            sm.check("Mom heals the team, scripts off", healed(&session) && !lines.is_empty(), format!("{lines:?}"));
+            let (map, _) = s.world.respawn(session.state.respawn);
+            sm.check("Mom leaves the wake-up place at the Center", map == "viridian_center", format!("respawn {} -> {map}", session.state.respawn));
+            // Three balls left: the clerk tops them up to 10.
+            let ball = session.data.ids["ITEM_POKE_BALL"];
+            let have = balls(&session);
+            {
+                let persistence::Session { data, state, .. } = &mut *session;
+                if let Some(slot) = data.pocket(ball).and_then(|p| state.bag.pockets[p].iter_mut().find(|s| s.item == ball)) {
+                    slot.quantity = 3;
+                } else {
+                    let firered_native_prototype::core::State { bag, events, .. } = state;
+                    let _ = bag.add(data, events, ball, 3);
+                }
+            }
+            eprintln!("[service-smoke] balls before {have}, set to {}", balls(&session));
+            s.place("viridian_mart", Cell(4, 3), Some(Cell(-1, 0)));
+            sm.next(Stage::Clerk);
+        }
+        Stage::Clerk | Stage::ClerkAgain | Stage::ClerkFree => {
+            if sm.t < 60 {
+                return;
+            }
+            if !sm.talked {
+                keys.press(KeyCode::Space);
+                sm.talked = true;
+                sm.talk_at = sm.t;
+                return;
+            }
+            if s.game.dialogue.is_some() && sm.t > 80 && sm.stage == Stage::Clerk {
+                shot(sm, &mut c, "service-clerk");
+            }
+            if talking && sm.t < 3000 {
+                // Let the picture be taken before moving the text on.
+                if sm.t > 110 {
+                    converse(&mut *keys, &*field, sm.t);
+                }
+                return;
+            }
+            if sm.t < sm.talk_at + 40 {
+                return;
+            }
+            let lines = sm.lines.join(" | ");
+            let n = balls(&session);
+            match sm.stage {
+                Stage::Clerk => {
+                    sm.check("the clerk tops Poke Balls up to 10 across the counter", n == 10 && lines.contains("You have 10 now"), format!("{n} balls; {lines}"));
+                    s.place("viridian_mart", Cell(4, 3), Some(Cell(-1, 0)));
+                    sm.next(Stage::ClerkAgain);
+                }
+                Stage::ClerkAgain => {
+                    sm.check("at 10 the clerk says there are plenty", n == 10 && lines.contains("plenty"), format!("{n} balls; {lines}"));
+                    // Free movement (the player's default): face the clerk across the counter.
+                    p.third_person = true;
+                    p.free_move = true;
+                    s.place("viridian_mart", Cell(4, 3), Some(Cell(-1, 0)));
+                    s.free.yaw = -std::f32::consts::FRAC_PI_2;
+                    sm.next(Stage::ClerkFree);
+                }
+                _ => {
+                    sm.check("in free movement the clerk is reached across the counter", s.free_active && lines.contains("plenty"), format!("free {}; {lines}", s.free_active));
+                    p.third_person = false;
+                    p.free_move = false;
+                    sm.next(Stage::Wake);
+                }
+            }
+        }
+        // A loss: the whiteout wakes the player at the last Center used.
+        Stage::Wake => {
+            if sm.t == 30 {
+                let (pages, problem) = {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    field_screen::white_out(&mut *s, state, data, &mut *field)
+                };
+                s.game.dialogue = Some(("Whiteout".into(), pages, 0));
+                sm.check("the whiteout heals without a problem", problem.is_none(), format!("{problem:?}"));
+            }
+            if sm.t == 120 {
+                shot(sm, &mut c, "service-wake");
+            }
+            if sm.t < 160 {
+                return;
+            }
+            sm.check(
+                "a loss wakes the player at the last Center used",
+                s.game.map == "viridian_center" && s.game.position == Cell(7, 4) && !text.is_empty(),
+                format!("at {} {:?}; {}", s.game.map, s.game.position, sm.lines.join(" | ")),
+            );
+            let passed = sm.checks.iter().all(|c| c["passed"] == true);
+            let json = serde_json::json!({
+                "passed": passed,
+                "checks": sm.checks,
+                "pictures": sm.shots,
+                "frames": sm.frames,
+                "error": (!session.error.is_empty()).then(|| session.error.clone()),
+            });
+            let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+            println!("service smoke: {}", if passed { "PASS" } else { "FAIL" });
+            sm.stage = Stage::Done;
+            exit.write(if passed { AppExit::Success } else { AppExit::error() });
+        }
+        Stage::Done => {}
+    }
+}

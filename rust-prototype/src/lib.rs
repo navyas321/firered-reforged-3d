@@ -46,6 +46,42 @@ pub struct Npc {
     pub movement: String,
     pub graphics: String,
 }
+/// Money as the player reads it, everywhere (decision D-43): "$40". FireRed writes its own currency
+/// sign, which the bundled font lacks; this is the one place to change for amounts the game formats.
+/// The sign inside original texts ("It cost ¥500!") is swapped by the game's font_safe in main.rs.
+pub fn money(amount: u32) -> String {
+    format!("${amount}")
+}
+
+/// A counter tile (metatile_behaviors.h MB_COUNTER): the person behind it is talked to across it.
+pub const MB_COUNTER: u16 = 0x80;
+
+/// What a person does for the player without the story scripts (BL-2861 T6, decision D-41).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    /// A Pokémon Center nurse or Mom: their original script heals the team.
+    Heal,
+    /// A clerk behind a shop counter: Poké Balls topped up to 10, free, until the shop arrives.
+    Balls,
+}
+
+impl Map {
+    /// Whether a counter tile is next to `at` (the person stands behind a counter).
+    fn behind_counter(&self, at: Cell) -> bool {
+        [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| self.behavior(at.offset(*d)) == MB_COUNTER)
+    }
+    /// The service a person gives, decided by what they are (their sprite, a counter in front of them),
+    /// not by a list of towns, so every nurse and every shop clerk counts (D-41).
+    pub fn service(&self, npc: &Npc) -> Option<Service> {
+        match npc.graphics.as_str() {
+            "OBJ_EVENT_GFX_NURSE" if self.behind_counter(npc.at) => Some(Service::Heal),
+            "OBJ_EVENT_GFX_MOM" => Some(Service::Heal),
+            "OBJ_EVENT_GFX_CLERK" if self.behind_counter(npc.at) => Some(Service::Balls),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Sign {
     pub at: Cell,
@@ -417,6 +453,8 @@ pub struct Game {
     pub field_scripts: bool,
     pub script_locked: bool,
     pub pending_script: Option<(String, String)>,
+    /// A shop clerk was talked to with story scripts off: the field tops Poké Balls up (its name).
+    pub pending_clerk: Option<String>,
     pub allow_diagonal: bool,
     pub flags: HashSet<String>,
     pub inventory: HashMap<String, u16>,
@@ -440,6 +478,7 @@ impl Game {
             field_scripts: false,
             script_locked: false,
             pending_script: None,
+            pending_clerk: None,
             allow_diagonal: false,
             flags: HashSet::new(),
             inventory: HashMap::new(),
@@ -595,6 +634,9 @@ impl Game {
         {
             return;
         }
+        // field_control_avatar.c: with nobody on the tile ahead and a counter there, the person
+        // behind the counter is the one talked to (a nurse, a clerk).
+        let q = if m.behavior(q) == MB_COUNTER && !m.npcs.iter().any(|n| n.at == q) { q.offset(self.facing) } else { q };
         self.interact_at(world, q);
     }
     pub fn interact_at(&mut self, world: &World, q: Cell) {
@@ -603,9 +645,19 @@ impl Game {
         }
         let m = world.map(&self.map);
         if let Some(n) = m.npcs.iter().find(|n| n.at == q) {
-            if self.field_scripts {
-                self.pending_script = Some((n.script.clone(), n.name.clone()));
+            let service = m.service(n);
+            // A nurse and Mom run their original script even with story scripts off (D-41).
+            if self.field_scripts || service == Some(Service::Heal) {
+                // Mom with the story scripts off: straight to her "rest a while" branch. The story
+                // gate before it (the rival battle in Oak's lab) belongs to the story the player
+                // turned off (D-41).
+                let script = if !self.field_scripts && n.graphics == "OBJ_EVENT_GFX_MOM" { format!("{}Heal", n.script) } else { n.script.clone() };
+                self.pending_script = Some((script, n.name.clone()));
                 self.script_locked = true;
+                return;
+            }
+            if service == Some(Service::Balls) {
+                self.pending_clerk = Some(n.name.clone());
                 return;
             }
             let mut lines = n.lines.clone();
@@ -650,6 +702,48 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+    // BL-2861 T6 (D-41): services go by what the person is, and the person behind a counter is talked
+    // to across it, with the story scripts off.
+    #[test]
+    fn nurses_mom_and_shop_clerks_serve_and_are_reached_across_counters() {
+        let w = world();
+        let find = |map: &str, gfx: &str| {
+            let m = w.map(map);
+            (m, m.npcs.iter().find(|n| n.graphics == gfx).unwrap_or_else(|| panic!("{map} {gfx}")))
+        };
+        let (m, n) = find("viridian_center", "OBJ_EVENT_GFX_NURSE");
+        assert_eq!(m.service(n), Some(Service::Heal));
+        let (m, n) = find("home", "OBJ_EVENT_GFX_MOM");
+        assert_eq!(m.service(n), Some(Service::Heal));
+        let mut g = Game::new(&w, "home");
+        g.position = n.at.offset(Cell(0, 1));
+        g.facing = Cell(0, -1);
+        g.interact(&w);
+        assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("PalletTown_PlayersHouse_1F_EventScript_MomHeal"));
+        for map in ["viridian_mart", "pewter_mart", "cerulean_mart", "celadon_dept_store_2f"] {
+            let (m, n) = find(map, "OBJ_EVENT_GFX_CLERK");
+            assert_eq!(m.service(n), Some(Service::Balls), "{map}");
+        }
+        // Route 1's clerk hands a Potion out in the open: no counter, no service.
+        let m = w.map("route1");
+        let n = m.npcs.iter().find(|n| n.script == "Route1_EventScript_MartClerk").unwrap();
+        assert_eq!(m.service(n), None);
+        // Shoppers in a Mart are not clerks.
+        let m = w.map("viridian_mart");
+        assert!(m.npcs.iter().filter(|n| n.graphics != "OBJ_EVENT_GFX_CLERK").all(|n| m.service(n).is_none()));
+        // Facing the counter: the nurse behind it runs her script, the clerk tops up.
+        let mut g = Game::new(&w, "viridian_center");
+        g.position = Cell(7, 4);
+        g.facing = Cell(0, -1);
+        g.interact(&w);
+        assert_eq!(g.pending_script.as_ref().map(|s| s.0.as_str()), Some("ViridianCity_PokemonCenter_1F_EventScript_Nurse"));
+        let mut g = Game::new(&w, "viridian_mart");
+        g.position = Cell(4, 3);
+        g.facing = Cell(-1, 0);
+        g.interact(&w);
+        assert_eq!(g.pending_clerk.as_deref(), Some("Clerk"));
+        assert!(g.dialogue.is_none() && g.pending_script.is_none());
     }
     // BL-2926: every whiteout wakes the player on a walkable tile of a map the game has; the list is
     // the decompilation's 20 heal locations, and anything unknown (or not imported yet) is home.

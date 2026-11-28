@@ -282,7 +282,8 @@ impl Controller {
         for q in candidates {
             let target = [q.0 as f32, q.1 as f32];
             let dist = distance(self.position, target);
-            if dist > 1.3 || dist < 0.01 {
+            // Across a counter (a nurse, a clerk) the person is one tile further away.
+            if dist > 2.3 || dist < 0.01 {
                 continue;
             }
             let delta = [
@@ -293,12 +294,17 @@ impl Controller {
                 continue;
             }
             let mut visible = true;
+            let mut across_counter = false;
             for i in 1..=20 {
                 let t = i as f32 / 20.;
                 let sample = cell([
                     self.position[0] + (target[0] - self.position[0]) * t,
                     self.position[1] + (target[1] - self.position[1]) * t,
                 ]);
+                if sample != q && m.behavior(sample) == crate::MB_COUNTER {
+                    across_counter = true;
+                    continue;
+                }
                 if sample != q
                     && (!m.terrain_walkable(sample) || m.npcs.iter().any(|n| n.at == sample))
                 {
@@ -306,7 +312,7 @@ impl Controller {
                     break;
                 }
             }
-            if visible {
+            if visible && (dist <= 1.3 || across_counter) {
                 game.interact_at(world, q);
                 return;
             }
