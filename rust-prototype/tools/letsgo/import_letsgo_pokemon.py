@@ -14,15 +14,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, char2glb, anim_names
 
 LAST_DEX = 151
-# Heights the battle stage has used since v0.1.0, kept as the owner has seen them.
-KEEP_HEIGHT = {'bulbasaur': 0.7, 'charmander': 0.85, 'squirtle': 0.72, 'pidgey': 0.5, 'rattata': 0.45}
-
-
 def drawn_height(dex_m):
-    """Height drawn in the field, in metres: small kinds are drawn larger and big ones smaller than
-    their Pokedex height, so all of them read well next to Red (1.75 m). The curve matches the five
-    heights above within about 20% and keeps Onix (8.8 m) at 2.2 m."""
-    return round(min(2.2, max(0.35, math.sqrt(0.7 * dex_m))), 2)
+    """Drawn height in metres, one rule for every kind (decision D-16): below 0.7 m small kinds are
+    lifted (0.7 x sqrt(h / 0.7), so Pidgey is 0.46 m, not 0.3, next to Red's 1.75); from 0.7 m up the
+    true Pokedex height (Charizard 1.7, Snorlax 2.1); everything clamped to 0.35-2.2 m (Onix 2.2)."""
+    h = 0.7 * math.sqrt(dex_m / 0.7) if dex_m < 0.7 else dex_m
+    return round(min(2.2, max(0.35, h)), 2)
+
+
+def roam_speed(base_speed):
+    """Tiles per second a roaming Pokemon walks, from its base Speed stat (decision D-17): Geodude
+    (20) plods at 1.2, Pidgey (56) 1.56, Rattata (72) 1.72, Abra (90) 1.9; at most 2.2, always well
+    under the player's 3.7, so even the fastest can be walked around."""
+    return round(min(2.2, max(1.2, 1.2 + (base_speed - 20) / 100)), 2)
 
 
 def kinds(root):
@@ -34,7 +38,8 @@ def kinds(root):
     out = []
     for sid, s in core['species'].items():
         if 1 <= s.get('dex', 0) <= LAST_DEX:
-            out.append(dict(key=names[sid], dex=s['dex'], height_m=s['height_dm'] / 10, weight_kg=s['weight_hg'] / 10))
+            out.append(dict(key=names[sid], dex=s['dex'], height_m=s['height_dm'] / 10, weight_kg=s['weight_hg'] / 10,
+                            base_speed=s['base'][3]))
     out.sort(key=lambda k: k['dex'])
     assert [k['dex'] for k in out] == list(range(1, LAST_DEX + 1)), 'core.json is missing Pokedex numbers'
     return out
@@ -69,20 +74,25 @@ def main(romfs, only=None):
         pack = os.path.join(romfs, *rel.split('/'))
         try:
             clips = clips_for(gfpak.read(pack))
-            if clips['Idle'] is None:
-                raise ValueError('no idle animation')
-            moves = 'walk' if clips['Walk'] is not None else 'hop'
-            height = KEEP_HEIGHT.get(key) or drawn_height(k['height_m'])
+            # A few packs (Metapod, Mr. Mime, Ditto) have no readable animation names: let the
+            # converter find Idle / Walk / Run by their motion instead (battle clips then use Idle).
+            by_motion = clips['Idle'] is None
+            height = drawn_height(k['height_m'])
             dst = os.path.join(models, key, key + '.glb')
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + '.new'
-            info = char2glb.convert(pack, tmp, clips=clips, target_height=height)
+            info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, target_height=height)
+            if 'Idle' not in info['clips']:
+                os.remove(tmp)
+                raise ValueError('no idle animation')
+            moves = 'walk' if 'Walk' in info['clips'] else 'hop'
             os.replace(tmp, dst)
             entry = by_key.get(key)
             if entry is None:
                 entry = by_key[key] = {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
                 manifest.append(entry)
             entry.update(height=height, source='letsgo', letsgo_pack=rel, moves=moves, dex=k['dex'],
+                         roam_speed=roam_speed(k['base_speed']),
                          weight_kg=k['weight_kg'], clips=info['clips'],
                          clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
                          sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
@@ -95,8 +105,9 @@ def main(romfs, only=None):
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=2)
     os.replace(tmp, path)
-    print('pokemon: %d imported, %d failed%s; %.1f MB of models; %.0f s' % (
-        len(todo) - len(failed), len(failed), (' (' + ', '.join(failed) + ')') if failed else '',
+    # The line Setup shows at the end (D-21): the count in plain words; failures by name.
+    print('pokemon: %d of %d Pokemon added%s; %.1f MB of models; %.0f s' % (
+        len(todo) - len(failed), len(todo), (' (not added: ' + ', '.join(failed) + ')') if failed else '',
         sizes / 1e6, time.time() - started), flush=True)
     # The unpacked Pokemon textures are inside the models now; the other importers' textures stay.
     work = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex')

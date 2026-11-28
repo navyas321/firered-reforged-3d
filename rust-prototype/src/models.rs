@@ -4,7 +4,7 @@ use bevy::camera::{RenderTarget, visibility::RenderLayers};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::render::render_resource::TextureFormat;
 use bevy::scene::SceneInstanceReady;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
@@ -16,6 +16,8 @@ pub(super) enum Role {
     Wild(u32),
     /// The player's trainer standing behind their Pokemon on the 3D battle stage.
     Trainer,
+    /// Drawn alone for the look report (`--model-sheet`), on its own render layer.
+    Sheet,
 }
 #[derive(Component)]
 pub(super) struct Character {
@@ -37,6 +39,10 @@ struct Model {
     height: f32,
     /// "walk", "hop" (no walking clip: it gets around on its idle animation) or "static".
     moves: String,
+    /// Pokédex number (0 for people).
+    dex: u16,
+    /// Tiles per second when roaming, from the kind's base Speed (D-17); 1.5 for older imports.
+    roam_speed: f32,
     /// Tiles per second the Idle/Walk/Run clip covers at 1x (0 = unknown); used to
     /// pick the clip and playback rate so feet match ground speed.
     speeds: [f32; 3],
@@ -44,17 +50,31 @@ struct Model {
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
 impl Catalog {
+    /// Every imported Pokémon, in Pokédex order (the look report's list).
+    pub(super) fn pokemon_keys(&self) -> Vec<String> {
+        let mut keys: Vec<(u16, String)> = self.0.iter().filter(|(_, m)| m.dex > 0).map(|(k, m)| (m.dex, k.clone())).collect();
+        keys.sort();
+        keys.into_iter().map(|(_, k)| k).collect()
+    }
+    /// Drawn height in metres (1 when unknown).
+    pub(super) fn height(&self, key: &str) -> f32 {
+        self.0.get(key).map_or(1., |m| m.height)
+    }
     fn scene(&self, key: &str) -> Handle<Scene> {
         self.1.load(GltfAssetLabel::Scene(0).from_asset(self.0[key].path.clone()))
+    }
+    /// The model file's asset path.
+    pub(super) fn path(&self, key: &str) -> String {
+        self.0[key].path.clone()
     }
     fn gltf(&self, key: &str) -> Handle<bevy::gltf::Gltf> {
         self.1.load(self.0[key].path.clone())
     }
-    /// How a roaming Pokémon with this model gets around (BL-2866). Bigger kinds walk a little faster.
+    /// How a roaming Pokémon with this model gets around (BL-2866), at its base-Speed pace (D-17).
     pub(super) fn movement(&self, key: &str) -> Option<firered_native_prototype::roam::Movement> {
         use firered_native_prototype::roam::Movement;
         let m = self.0.get(key)?;
-        let speed = (1.0 + 0.5 * m.height).clamp(1.2, 2.2);
+        let speed = m.roam_speed.clamp(1.2, 2.2);
         Some(match m.moves.as_str() {
             "hop" => Movement::Hop(speed),
             "static" => Movement::Static,
@@ -66,6 +86,101 @@ impl Catalog {
         self.0.contains_key(key)
     }
 }
+/// Models kept loaded beyond the ones on screen (decision D-14).
+pub(super) const CACHE_SIZE: usize = 32;
+
+/// Which models stay loaded (D-14): load when the game first knows a model will be needed, never when
+/// it must already be on screen. The catalogue lists every model at start but loads none. The
+/// player's team is always loaded; every kind in the current map's wild table is warmed on entering
+/// the map, one per frame so their first upload never lands in one frame; anything shown is touched;
+/// and up to CACHE_SIZE models are kept, the least recently used dropped first, never the team or a
+/// model on screen. Spawning a model that is not held still works (Catalog::scene loads it): that is
+/// the last tier. One cache for every source.
+#[derive(Resource, Default)]
+pub(super) struct ModelCache {
+    held: HashMap<String, Handle<bevy::gltf::Gltf>>,
+    /// Most recently used first.
+    order: VecDeque<String>,
+    /// Waiting to be warmed, one per frame.
+    queue: VecDeque<String>,
+    pinned: HashSet<String>,
+    /// The map whose wild kinds were last queued.
+    map: String,
+    /// Model key per species id, from the core data.
+    species: HashMap<u16, String>,
+}
+
+impl ModelCache {
+    fn touch(&mut self, catalog: &Catalog, key: &str) {
+        if !catalog.has(key) {
+            return;
+        }
+        if !self.held.contains_key(key) {
+            self.held.insert(key.to_owned(), catalog.gltf(key));
+        }
+        self.order.retain(|k| k != key);
+        self.order.push_front(key.to_owned());
+    }
+    fn trim(&mut self) {
+        while self.order.len() > CACHE_SIZE {
+            let Some(pos) = self.order.iter().rposition(|k| !self.pinned.contains(k)) else { break };
+            if let Some(k) = self.order.remove(pos) {
+                self.held.remove(&k);
+            }
+        }
+    }
+    /// Models held right now (for the load probe and tests).
+    pub(super) fn held(&self) -> usize {
+        self.held.len()
+    }
+    pub(super) fn is_held(&self, key: &str) -> bool {
+        self.held.contains_key(key)
+    }
+}
+
+pub(super) fn cache(
+    mut cache: ResMut<ModelCache>,
+    catalog: Res<Catalog>,
+    session: Res<persistence::Session>,
+    s: Res<Simulation>,
+    field: Res<field_screen::Field>,
+    roots: Query<&Character>,
+) {
+    let cache = &mut *cache;
+    if cache.species.is_empty() {
+        for (name, id) in &session.data.ids {
+            if let Some(kind) = name.strip_prefix("SPECIES_") {
+                cache.species.entry(*id).or_insert_with(|| kind.to_lowercase());
+            }
+        }
+    }
+    // Team: always.
+    let team: Vec<String> = session.state.party.iter().filter_map(|m| cache.species.get(&m.species).cloned()).collect();
+    // On entering a map: every kind in its wild table, warmed one per frame.
+    if cache.map != s.game.map {
+        cache.map = s.game.map.clone();
+        if let Some(land) = field.encounter_data.encounters.get(&s.game.map).and_then(|m| m.land.as_ref()) {
+            for slot in &land.slots {
+                let key = slot.species.to_lowercase();
+                if !cache.queue.contains(&key) {
+                    cache.queue.push_back(key);
+                }
+            }
+        }
+    }
+    if let Some(key) = cache.queue.pop_front() {
+        cache.touch(&catalog, &key);
+    }
+    let shown: Vec<String> = roots.iter().map(|r| r.key.clone()).collect();
+    cache.pinned = team.iter().chain(&shown).cloned().collect();
+    for key in team.iter().chain(&shown) {
+        if !cache.held.contains_key(key) || cache.order.front() != Some(key) {
+            cache.touch(&catalog, key);
+        }
+    }
+    cache.trim();
+}
+
 /// Let's Go field scenery per slice map id, imported locally by tools/letsgo/import_letsgo_field.py.
 /// Absent manifest = no scenery; the FireRed block scenery is used instead.
 #[derive(Resource, Default)]
@@ -219,6 +334,8 @@ pub(super) fn setup(
             path: path.to_owned(),
             height: entry["height"].as_f64().unwrap_or(1.) as f32,
             moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
+            roam_speed: entry["roam_speed"].as_f64().unwrap_or(1.5) as f32,
+            dex: entry["dex"].as_u64().unwrap_or(0) as u16,
             speeds,
         });
     }
@@ -273,7 +390,11 @@ fn scene_ready(
     root.ready = true;
     eprintln!("[slice-model] ready {}", root.key);
     // Battle models are on the main layer too, for the 3D battle stage.
-    let layers = match root.role { Role::Battle(i) => RenderLayers::from_layers(&[0, i + 1]), _ => RenderLayers::layer(0) };
+    let layers = match root.role {
+        Role::Battle(i) => RenderLayers::from_layers(&[0, i + 1]),
+        Role::Sheet => RenderLayers::layer(super::model_sheet::LAYER),
+        _ => RenderLayers::layer(0),
+    };
     let gltf = gltfs.get(&catalog.gltf(&root.key));
     for child in children.iter_descendants(event.entity) {
         c.entity(child).insert(layers.clone());
@@ -395,6 +516,8 @@ pub(super) fn update(
                 }
                 battle.active && p.pokemon_models
             }
+            // The look report places and turns it itself.
+            Role::Sheet => true,
             Role::Trainer => {
                 if !(battle.active && stage && p.red_model) {
                     c.entity(entity).despawn();
@@ -424,7 +547,7 @@ pub(super) fn update(
             Role::Wild(id) => roamers.state.get(id).is_some_and(|r| r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Walk(_)))
                 && !p.menu
                 && !battle.active,
-            Role::Battle(_) | Role::Trainer => false,
+            Role::Battle(_) | Role::Trainer | Role::Sheet => false,
         };
         let grid_run = matches!(root.role, Role::Player) && !s.free_active
             && s.game.motion.as_ref().is_some_and(|m| m.duration <= 11 && !m.jump);

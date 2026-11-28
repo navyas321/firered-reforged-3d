@@ -58,6 +58,34 @@ def flame_texture(m, mat, texdir):
         Image.fromarray((rgba * 255).astype(np.uint8), 'RGBA').save(path)
     return path
 
+def posed(pos, cols, bones, bind, ibm, skin_list, anim):
+    """Vertex positions skinned to the first frame of `anim` (bones the clip does not move keep their
+    bind transform), with the same joints, weights and inverse bind matrices the GLB gets."""
+    def first(keys):
+        return tuple(min(keys, key=lambda k: k[0])[1]) if keys else None
+    local = []
+    for i, b in enumerate(bones):
+        t, q, sc = bind[i]
+        tr = anim['bones'].get(b['name'])
+        if tr:
+            t, q, sc = first(tr['trans']) or t, first(tr['rot']) or q, first(tr['scale']) or sc
+        local.append(trs_matrix(t, q, sc))
+    world = [None] * len(bones)
+    def w(i):
+        if world[i] is None:
+            par = bones[i]['parent']
+            world[i] = (w(par) @ local[i]) if 0 <= par < len(bones) and par != i else local[i]
+        return world[i]
+    skin = np.stack([w(i) @ ibm[i] for i in range(len(bones))])
+    joints = np.array([[skin_list[k] if k < len(skin_list) else 0 for k in ids] for ids in cols[11]])
+    weights = np.array(cols[12], dtype=np.float64)
+    weights /= np.maximum(weights.sum(axis=1, keepdims=True), 1e-9)
+    homog = np.hstack([pos, np.ones((len(pos), 1))])
+    out = np.zeros_like(homog)
+    for k in range(joints.shape[1]):
+        out += weights[:, k, None] * np.einsum('nij,nj->ni', skin[joints[:, k]], homog)
+    return out[:, :3]
+
 def trs_matrix(t, q, s):
     x, y, z, w = q
     r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
@@ -215,9 +243,15 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         g.j['nodes'].append(node)
         mesh_nodes.append(len(g.j['nodes']) - 1)
     if target_height:
-        # size from the main body mesh only (Bulbasaur's vines stand upright in the bind pose)
-        body = max((decode_vertices(m['meshes'][grp['mesh']])[1][0] for grp in m['groups']), key=len)
-        ys = sorted(v[1] for v in body)
+        # Size from the main body mesh in the pose the game draws: the first frame of Idle. The bind
+        # pose can be much taller or shorter (Bulbasaur's vines stand upright in it), which drew models
+        # 18-30% off their intended height (look report, BL-2866 R5).
+        body_cols = max((decode_vertices(m['meshes'][grp['mesh']])[1] for grp in m['groups']), key=lambda c: len(c[0]))
+        pos = np.array([v[:3] for v in body_cols[0]], dtype=np.float64)
+        idle = clips.get('Idle')
+        if idle is not None and 11 in body_cols and 12 in body_cols:
+            pos = posed(pos, body_cols, bones, bind, ibm, skin_list, idle[0])
+        ys = np.sort(pos[:, 1])
         lo, hi = ys[int(len(ys) * 0.01)], ys[int(len(ys) * 0.99) - 1]   # ignore stray vine / effect verts
         scale = target_height / max(1e-3, hi - lo)
     g.j['nodes'].append(dict(name='letsgo_char', scale=[scale] * 3, children=roots + mesh_nodes))
