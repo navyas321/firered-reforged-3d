@@ -10,6 +10,9 @@ try {
     if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
     cargo test --lib --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
+    # Local (BL-2846): controller mapping and prompt unit tests (binary crate, renderer feature).
+    cargo test --bin firered-native-prototype --locked gamepad
+    if ($LASTEXITCODE) { throw 'Controller mapping tests failed' }
     if ($Release) { cargo build --release --locked; $profile='release' }
     else { cargo build --locked; $profile='debug' }
     if ($LASTEXITCODE) { throw 'Build failed' }

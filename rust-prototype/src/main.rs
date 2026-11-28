@@ -297,6 +297,12 @@ fn main() {
     if pad_smoke {
         // Settings toggles in the smoke must never rewrite the player's config.ini.
         prefs.path = base.join("pad-smoke-config.ini");
+        // Force what the smoke exercises so no check can be skipped by the player's config.
+        prefs.battle_slice = true;
+        prefs.quick_start = true;
+        prefs.third_person = true;
+        prefs.orbit = true;
+        prefs.menu = false;
     }
     if args.iter().any(|a| a == "--classic") || smoke || field_smoke || scene_smoke {
         prefs.third_person = false;
@@ -495,7 +501,7 @@ fn main() {
                 models::update,
                 music::update,
                 hud,
-                (battle_screen::draw, battle_screen::pad_hint, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_stage::hud_style).chain(),
                 font_safe_text,
                 capture_frame,
             )
@@ -785,6 +791,32 @@ fn advance(
         }
     }
 }
+/// Local (BL-2846): current value of the setting a settings-menu key toggles (controller menu view).
+fn setting_on(p: &Preferences, key: KeyCode) -> bool {
+    match key {
+        KeyCode::Digit1 => p.orbit,
+        KeyCode::Digit2 => p.smooth,
+        KeyCode::Digit3 => p.third_person,
+        KeyCode::Digit4 => p.diagonal,
+        KeyCode::Digit5 => p.free_move,
+        KeyCode::Digit6 => p.source_art,
+        KeyCode::Digit7 => p.music,
+        KeyCode::Digit8 => p.battle_slice,
+        KeyCode::Digit9 => p.native_state,
+        KeyCode::Digit0 => p.field_scripts,
+        KeyCode::KeyV => p.red_model,
+        KeyCode::KeyM => p.actor_scenes,
+        KeyCode::KeyA => p.character_animation,
+        KeyCode::KeyT => p.trainer_models,
+        KeyCode::KeyP => p.pokemon_models,
+        KeyCode::KeyL => p.letsgo_scenery,
+        KeyCode::KeyK => p.effects,
+        KeyCode::KeyY => p.quick_start,
+        KeyCode::KeyG => p.battle_3d,
+        KeyCode::KeyH => p.letsgo_shading,
+        _ => false,
+    }
+}
 fn hud(
     s: Res<Simulation>,
     p: Res<Preferences>,
@@ -792,7 +824,11 @@ fn hud(
     mut text: Single<&mut Text, With<Hud>>,
     pad: Res<gamepad::Pad>,
 ) {
-    let mut body = if p.menu {
+    // Local (BL-2846): while a controller is the last input used, prompts name its buttons.
+    let pad_ui = pad.shows_pad();
+    let mut body = if p.menu && pad_ui {
+        gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending)
+    } else if p.menu {
         format!(
             "SETTINGS\n\n1   Camera rotation: {}\n2   Smooth movement: {}\n3   Third-person mouse camera: {}\n4   Diagonal grid movement: {}\n5   Free movement: {}\n6   Original surface textures: {}\n7   Music: {}\n8   Opening rival battle slice: {}\n9   Native save/load (restart): {}\n0   Original field scripts (partial): {}\nV   Imported Red playable model: {}\n\nTab / F1 / Esc: close     Changes save automatically.",
             if p.orbit { "ON" } else { "OFF" },
@@ -809,15 +845,30 @@ fn hud(
         )
     } else if slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none() {
         format!(
-            "{}   |   PLAYABLE SLICE\nChoose your partner:   1  Bulbasaur     2  Charmander     3  Squirtle\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. Tab: settings",
-            s.world.map(&s.game.map).name
+            "{}   |   PLAYABLE SLICE\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: settings",
+            s.world.map(&s.game.map).name,
+            if pad_ui {
+                gamepad::starter_choices(&pad)
+            } else {
+                "Choose your partner:   1  Bulbasaur     2  Charmander     3  Squirtle".into()
+            },
+            if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Start) } else { "Tab" }
         )
     } else if let Some((name, lines, i)) = &s.game.dialogue {
-        format!("{name}\n\n{}\n\nSpace / Enter: continue", lines[*i])
+        if pad_ui {
+            format!("{name}\n\n{}\n\n{}", gamepad::choice_text(&pad, &lines[*i]), gamepad::continue_hint(&pad))
+        } else {
+            format!("{name}\n\n{}\n\nSpace / Enter: continue", lines[*i])
+        }
     } else {
         format!(
-            "{}   |   NATIVE RUST SLICE\nWASD: move   Shift: run   Space: interact   Mouse: look   Esc: cursor   Tab: settings   B: rival battle\n{}",
+            "{}   |   NATIVE RUST SLICE\n{}\n{}",
             s.world.map(&s.game.map).name,
+            if pad_ui {
+                gamepad::field_controls(&pad, p.battle_slice)
+            } else {
+                "WASD: move   Shift: run   Space: interact   Mouse: look   Esc: cursor   Tab: settings   B: rival battle".into()
+            },
             if s.world.map(&s.game.map).indoor {
                 "Explore the rooms. Doors and stairs connect the original maps."
             } else if s.game.map == "route1" {
@@ -827,7 +878,7 @@ fn hud(
             }
         )
     };
-    if p.menu {
+    if p.menu && !pad_ui {
         body.push_str(&format!(
             "\nM: Original actors and map scenes (partial): {}\nA: Character animations: {}   T: Trainer models: {}   P: Pokemon models: {}   L: Let's Go scenery: {}   K: Effects: {}\nY: Slice quick start (pick a starter, skip story): {}   G: 3D battle stage: {}\nH: Let's Go shading (trees, ground, water): {}",
             if p.actor_scenes { "ON" } else { "OFF" },
@@ -846,8 +897,6 @@ fn hud(
             "\nR: reset Rust save and progress (keeps current location)"
         });
     }
-    let starter = slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none();
-    body.push_str(&gamepad::hud_hint(&pad, &p, &s, starter));
     if !session.error.is_empty() {
         body.push_str(&format!("\n{}", session.error));
     }

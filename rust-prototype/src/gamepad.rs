@@ -1,13 +1,23 @@
-//! Local addition (BL-2846): controller support through gilrs (XInput / Windows.Gaming.Input on Windows).
+//! Local addition (BL-2846): controller support through gilrs (Windows.Gaming.Input on Windows).
 //!
 //! Every screen in this prototype reads `ButtonInput<KeyCode>`, so a controller is translated into
 //! the same keys, chosen by what is on screen (walking, dialogue, script choice, starter pick,
 //! settings, battle). Keyboard and mouse keep working unchanged.
 //!
+//! Ownership: the controller and the physical keyboard share Bevy's single `ButtonInput<KeyCode>`.
+//! A key is only released when NEITHER side still holds it, and a pad-held key that Bevy dropped
+//! (physical key-up of the same key, or window focus loss) is put back without a new press edge.
 //! A button keeps the keys it pressed until it is released, so a press never leaks into the next
-//! screen: holding A while a battle opens does not pick move 1.
+//! screen: holding Y while a battle opens does not pick move 4.
+//!
+//! Prompts: while a controller is the last input used, every on-screen prompt that names a
+//! keyboard key names the matching controller button instead (Xbox or PlayStation names).
+use bevy::input::ButtonState;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
+use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
+use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use std::collections::{HashMap, HashSet};
 
 use super::{Preferences, Simulation, battle_screen, field_screen, persistence, slice_start};
@@ -17,6 +27,8 @@ const PRESS: f32 = 0.5;
 const RELEASE: f32 = 0.35;
 /// Right-stick deadzone for camera look.
 const LOOK_DEADZONE: f32 = 0.18;
+/// Mouse movement (pixels per frame, focused window only) that switches prompts back to keyboard.
+const MOUSE_SWITCH: f32 = 4.0;
 
 /// Settings rows reachable with the D-pad: the key the settings menu already reads, and its label.
 /// The two-press save reset (R) is left keyboard-only on purpose.
@@ -42,6 +54,10 @@ pub(super) const MENU_ROWS: [(KeyCode, &str); 20] = [
     (KeyCode::KeyG, "3D battle stage"),
     (KeyCode::KeyH, "Let's Go shading"),
 ];
+
+/// Battle move slots 1-4 in controller order.
+pub(super) const MOVE_BUTTONS: [GamepadButton; 4] =
+    [GamepadButton::South, GamepadButton::East, GamepadButton::West, GamepadButton::North];
 
 const BUTTONS: [GamepadButton; 16] = [
     GamepadButton::South,
@@ -86,16 +102,73 @@ enum Ctx {
     Field,
 }
 
+/// Which button names to show.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum Style {
+    #[default]
+    Xbox,
+    PlayStation,
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Pad {
-    /// At least one controller is connected (drives the on-screen controller hints).
+    /// At least one controller is connected.
     pub connected: bool,
+    /// The controller was the last input used, so prompts name controller buttons.
+    pub active: bool,
+    /// Button names for the controller last used.
+    pub style: Style,
     /// Right-stick look, already deadzoned; zero outside walking.
     pub look: Vec2,
     /// Highlighted settings row (index into MENU_ROWS).
     pub row: usize,
     held: HashMap<(Entity, Source), Vec<KeyCode>>,
     sticks: HashMap<Entity, [bool; 4]>,
+    /// Keys the physical keyboard currently holds (from real KeyboardInput messages only).
+    physical: HashSet<KeyCode>,
+}
+
+impl Pad {
+    /// Prompts should name controller buttons rather than keyboard keys.
+    pub fn shows_pad(&self) -> bool {
+        self.active && self.connected
+    }
+    /// On-screen name of a controller button for the controller in use.
+    pub fn name(&self, b: GamepadButton) -> &'static str {
+        button_name(self.style, b)
+    }
+}
+
+pub(super) fn button_name(style: Style, b: GamepadButton) -> &'static str {
+    use GamepadButton as B;
+    match (style, b) {
+        (_, B::DPadUp | B::DPadDown | B::DPadLeft | B::DPadRight) => "D-pad",
+        (Style::PlayStation, B::South) => "Cross",
+        (Style::PlayStation, B::East) => "Circle",
+        (Style::PlayStation, B::West) => "Square",
+        (Style::PlayStation, B::North) => "Triangle",
+        (Style::PlayStation, B::LeftTrigger) => "L1",
+        (Style::PlayStation, B::RightTrigger) => "R1",
+        (Style::PlayStation, B::LeftTrigger2) => "L2",
+        (Style::PlayStation, B::RightTrigger2) => "R2",
+        (Style::PlayStation, B::Select) => "Create",
+        (Style::PlayStation, B::Start) => "Options",
+        (Style::PlayStation, B::LeftThumb) => "L3",
+        (Style::PlayStation, B::RightThumb) => "R3",
+        (_, B::South) => "A",
+        (_, B::East) => "B",
+        (_, B::West) => "X",
+        (_, B::North) => "Y",
+        (_, B::LeftTrigger) => "LB",
+        (_, B::RightTrigger) => "RB",
+        (_, B::LeftTrigger2) => "LT",
+        (_, B::RightTrigger2) => "RT",
+        (_, B::Select) => "View",
+        (_, B::Start) => "Menu",
+        (_, B::LeftThumb) => "LS",
+        (_, B::RightThumb) => "RS",
+        _ => "?",
+    }
 }
 
 fn dir_of(source: Source) -> Option<Dir> {
@@ -121,19 +194,18 @@ fn arrow(d: Dir) -> KeyCode {
 /// Keys a newly pressed controller input stands for on the current screen.
 fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Vec<KeyCode> {
     use GamepadButton as B;
-    let Source::Button(button) = source else {
-        // Stick directions behave like the D-pad.
-        return dir_keys(ctx, dir_of(source).unwrap(), row);
-    };
     if let Some(d) = dir_of(source) {
         return dir_keys(ctx, d, row);
     }
+    let Source::Button(button) = source else {
+        return vec![];
+    };
     if button == B::Start {
         return vec![KeyCode::Tab];
     }
     match ctx {
         Ctx::Menu => match button {
-            B::South => vec![MENU_ROWS[*row].0],
+            B::South => vec![MENU_ROWS[*row % MENU_ROWS.len()].0],
             // Tab closes settings without the dialogue-cancel side effect Escape can have.
             B::East => vec![KeyCode::Tab],
             _ => vec![],
@@ -146,6 +218,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::North => vec![KeyCode::Digit4],
             B::LeftTrigger => vec![KeyCode::KeyC],
             B::RightTrigger => vec![KeyCode::Digit5],
+            B::RightThumb => vec![KeyCode::KeyR],
             B::Select => vec![KeyCode::Escape],
             _ => vec![],
         },
@@ -217,18 +290,40 @@ pub(super) fn translate(
     pads: Query<(Entity, &Gamepad)>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut pad: ResMut<Pad>,
-    p: Res<Preferences>,
-    s: Res<Simulation>,
-    battle: Res<battle_screen::Screen>,
-    field: Res<field_screen::Field>,
-    session: Res<persistence::Session>,
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>),
+    mut keyboard: MessageReader<KeyboardInput>,
+    mut focus_lost: MessageReader<KeyboardFocusLost>,
+    mouse: (Res<ButtonInput<MouseButton>>, Res<AccumulatedMouseMotion>),
+    window: Query<&Window, With<PrimaryWindow>>,
 ) {
+    let (p, s, battle, field, session) = state;
     let pad = &mut *pad;
     pad.connected = !pads.is_empty();
     let ctx = context(&p, &s, &battle, &field, &session);
 
+    // Physical keyboard state, from real key events only (synthetic presses never create them).
+    let mut keyboard_used = false;
+    for ev in keyboard.read() {
+        match ev.state {
+            ButtonState::Pressed => {
+                pad.physical.insert(ev.key_code);
+                keyboard_used = true;
+            }
+            ButtonState::Released => {
+                pad.physical.remove(&ev.key_code);
+            }
+        }
+    }
+    if focus_lost.read().count() > 0 {
+        pad.physical.clear();
+    }
+    let focused = window.iter().next().is_some_and(|w| w.focused);
+    let mouse_used = mouse.0.get_just_pressed().next().is_some()
+        || (focused && mouse.1.delta.length() > MOUSE_SWITCH);
+
     let mut down: HashSet<(Entity, Source)> = HashSet::new();
     let mut look = Vec2::ZERO;
+    let mut look_style = None;
     for (entity, gamepad) in &pads {
         for button in BUTTONS {
             if gamepad.pressed(button) {
@@ -252,61 +347,140 @@ pub(super) fn translate(
         let r = gamepad.right_stick();
         if r.length() > LOOK_DEADZONE {
             look += r;
+            look_style = Some(style_of(gamepad));
         }
     }
     pad.sticks.retain(|e, _| pads.contains(*e));
     pad.look = if matches!(ctx, Ctx::Field | Ctx::Starter) { look.clamp_length_max(1.0) } else { Vec2::ZERO };
 
-    // Release inputs that are no longer down (or whose controller disconnected).
+    // Release inputs that are no longer down (or whose controller disconnected). A key stays down
+    // while another held source or the physical keyboard still holds it.
     let gone: Vec<(Entity, Source)> = pad.held.keys().filter(|k| !down.contains(*k)).copied().collect();
     for k in gone {
         let released = pad.held.remove(&k).unwrap_or_default();
         for key in released {
-            if !pad.held.values().any(|v| v.contains(&key)) {
+            if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {
                 keys.release(key);
             }
         }
     }
+    // Keys still held by the pad that Bevy dropped (physical key-up of the same key, focus loss):
+    // put them back without a new just-pressed edge.
+    let restore: HashSet<KeyCode> = pad.held.values().flatten().copied().filter(|k| !keys.pressed(*k)).collect();
+    for key in restore {
+        keys.press(key);
+        keys.clear_just_pressed(key);
+        keys.clear_just_released(key);
+    }
     // Press inputs that just went down, mapped for the screen that is showing now.
     let mut fresh: Vec<(Entity, Source)> = down.into_iter().filter(|k| !pad.held.contains_key(k)).collect();
     fresh.sort_by_key(|(e, s)| (e.to_bits(), format!("{s:?}")));
+    let mut pad_style = None;
     for k in fresh {
+        if let Ok((_, gamepad)) = pads.get(k.0) {
+            pad_style = Some(style_of(gamepad));
+        }
         let mapped = keys_for(ctx, k.1, p.battle_slice, &mut pad.row);
         for key in &mapped {
             keys.press(*key);
         }
         pad.held.insert(k, mapped);
     }
+
+    // Prompt mode follows whichever input was used last.
+    if let Some(style) = pad_style.or(look_style) {
+        pad.active = true;
+        pad.style = style;
+    } else if keyboard_used || mouse_used || !pad.connected {
+        pad.active = false;
+    }
 }
 
-/// One HUD line of controller hints for the field/settings HUD (battle has its own, see battle_hint).
-pub(super) fn hud_hint(pad: &Pad, p: &Preferences, s: &Simulation, starter: bool) -> String {
-    if !pad.connected {
-        return String::new();
+fn style_of(gamepad: &Gamepad) -> Style {
+    // Sony's USB vendor id; everything else gets Xbox names (XInput / Windows.Gaming.Input pads).
+    if gamepad.vendor_id() == Some(0x054C) { Style::PlayStation } else { Style::Xbox }
+}
+
+// ------------------------------- on-screen prompts in controller mode -------------------------------
+
+pub(super) fn field_controls(pad: &Pad, battle_slice: bool) -> String {
+    use GamepadButton as B;
+    let mut s = format!(
+        // Same items as the keyboard line (it lists no orbit keys either), so it stays on one line.
+        "L-stick: move   Hold {}: run   {}: interact   R-stick: look   {}: settings",
+        pad.name(B::East),
+        pad.name(B::South),
+        pad.name(B::Start)
+    );
+    if battle_slice {
+        s.push_str(&format!("   {}: rival battle", pad.name(B::North)));
     }
-    if p.menu {
-        let (_, label) = MENU_ROWS[pad.row % MENU_ROWS.len()];
-        format!("\nController: D-pad up/down select, A toggle, B / Start close   >> {label}")
-    } else if s.game.dialogue.is_some() {
-        "\nController: A / B continue (Yes/No and choices: A = first, B = second)".into()
-    } else if starter {
-        "\nController: X Bulbasaur   Y Charmander   B Squirtle".into()
+    s
+}
+
+pub(super) fn starter_choices(pad: &Pad) -> String {
+    use GamepadButton as B;
+    format!(
+        "Choose your partner:   {}  Bulbasaur     {}  Charmander     {}  Squirtle",
+        pad.name(B::West),
+        pad.name(B::North),
+        pad.name(B::East)
+    )
+}
+
+pub(super) fn continue_hint(pad: &Pad) -> String {
+    format!("{}: continue", pad.name(GamepadButton::South))
+}
+
+/// Yes/No prompts are baked into the dialogue text as "1: Yes    2: No".
+pub(super) fn choice_text(pad: &Pad, text: &str) -> String {
+    text.replace(
+        "1: Yes    2: No",
+        &format!("{}: Yes    {}: No", pad.name(GamepadButton::South), pad.name(GamepadButton::East)),
+    )
+}
+
+/// Settings menu in controller mode: every row in two columns with a cursor, no key letters.
+pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pending: bool) -> String {
+    use GamepadButton as B;
+    let cell = |i: usize| {
+        let (key, label) = MENU_ROWS[i];
+        let mark = if pad.row % MENU_ROWS.len() == i { ">" } else { " " };
+        format!("{mark} {label}: {}", if on(key) { "ON" } else { "OFF" })
+    };
+    let half = MENU_ROWS.len() / 2;
+    let mut s = String::from("SETTINGS\n\n");
+    for i in 0..half {
+        s.push_str(&format!("{:<44}{}\n", cell(i), cell(i + half)));
+    }
+    s.push_str(&format!(
+        "\nD-pad: select   {}: toggle   {} / {}: close     Changes save automatically.",
+        pad.name(B::South),
+        pad.name(B::East),
+        pad.name(B::Start)
+    ));
+    s.push_str(if reset_pending {
+        "\nReset all Rust progress? Press R on the keyboard again to confirm. Previous save backed up."
     } else {
-        "\nController: L-stick / D-pad move   A interact   hold B run   R-stick look   LB / RB orbit   R3 reset view   Y rival battle   Start settings".into()
-    }
+        "\nKeyboard R: reset Rust save and progress (keeps current location)"
+    });
+    s
 }
-
-pub(super) const BATTLE_HINT: &str =
-    "\nController: A / B / X / Y = moves 1-4   LB Poke Ball   RB Run   Back return (A when over)";
 
 // ---------------------------------------------------------------------------------------------
 // `--pad-smoke`: drive a synthetic controller through Bevy's own gamepad pipeline (the same
-// connection / raw button / raw axis messages gilrs emits for a real pad) and check that each
-// mapping lands in the game. Writes pad-smoke-result.json next to the exe and exits (code 1 on
-// any failed check). Saves and config.ini are not touched (QA mode + scratch config path).
+// connection / raw button / raw axis messages gilrs emits for a real pad), plus synthetic
+// physical-keyboard messages, and check every mapping, the keyboard/pad key ownership and the
+// on-screen prompt switching. Writes pad-smoke-result.json next to the exe and exits 1 on any
+// failed or missing check. Saves and config.ini are not touched (QA mode + scratch config path),
+// and main() forces the settings it needs, so no check can be skipped.
 // ---------------------------------------------------------------------------------------------
 use bevy::input::gamepad::{GamepadAxis, GamepadConnection, GamepadConnectionEvent, RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent};
+use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+
+/// Every check the smoke must record; fewer means something was skipped, which fails the run.
+const EXPECTED_CHECKS: usize = 27;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -316,7 +490,6 @@ pub(super) struct PadSmoke {
     step: usize,
     wait: u32,
     pad: Option<Entity>,
-    starter: bool,
     mark: String,
     mark_f: f32,
     mark_n: usize,
@@ -325,7 +498,7 @@ pub(super) struct PadSmoke {
 
 impl PadSmoke {
     pub fn new(enabled: bool, report: std::path::PathBuf) -> Self {
-        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, starter: false, mark: String::new(), mark_f: 0., mark_n: 0, checks: vec![] }
+        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, mark: String::new(), mark_f: 0., mark_n: 0, checks: vec![] }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         eprintln!("[pad-smoke] {} {name}: {detail}", if ok { "PASS" } else { "FAIL" });
@@ -333,21 +506,36 @@ impl PadSmoke {
     }
 }
 
+fn key_event(key: KeyCode, pressed: bool) -> KeyboardInput {
+    KeyboardInput {
+        key_code: key,
+        logical_key: Key::Unidentified(bevy::input::keyboard::NativeKey::Unidentified),
+        state: if pressed { ButtonState::Pressed } else { ButtonState::Released },
+        text: None,
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    }
+}
+
+type Writers<'w> = (
+    MessageWriter<'w, GamepadConnectionEvent>,
+    MessageWriter<'w, RawGamepadButtonChangedEvent>,
+    MessageWriter<'w, RawGamepadAxisChangedEvent>,
+    MessageWriter<'w, RawGamepadEvent>,
+    MessageWriter<'w, KeyboardInput>,
+    MessageWriter<'w, KeyboardFocusLost>,
+    MessageWriter<'w, AppExit>,
+);
+
 pub(super) fn pad_smoke(
     mut t: ResMut<PadSmoke>,
     pad: Res<Pad>,
     pads: Query<(), With<Gamepad>>,
     keys: Res<ButtonInput<KeyCode>>,
-    p: Res<Preferences>,
-    s: Res<Simulation>,
-    battle: Res<battle_screen::Screen>,
-    session: Res<persistence::Session>,
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<persistence::Session>),
+    texts: (Query<&Text, With<super::Hud>>, Query<&Text, With<battle_screen::ButtonLabel>>),
     mut commands: Commands,
-    mut connect: MessageWriter<GamepadConnectionEvent>,
-    mut button: MessageWriter<RawGamepadButtonChangedEvent>,
-    mut axis: MessageWriter<RawGamepadAxisChangedEvent>,
-    mut raw: MessageWriter<RawGamepadEvent>,
-    mut exit: MessageWriter<AppExit>,
+    mut w: Writers,
 ) {
     use GamepadButton as B;
     // Plain &mut so t.check(..., t.mark) gets a two-phase borrow (ResMut's DerefMut does not).
@@ -363,16 +551,21 @@ pub(super) fn pad_smoke(
         t.wait -= 1;
         return;
     }
+    let (p, s, battle, session) = state;
+    let hud = texts.0.iter().next().map(|x| x.0.clone()).unwrap_or_default();
+    let labels: Vec<String> = texts.1.iter().map(|x| x.0.clone()).collect();
     let pos = |s: &Simulation| format!("{:?} {:?} {:?}", s.game.map, s.game.position, s.free.position);
     let id = t.pad;
     let e = id.unwrap_or(Entity::PLACEHOLDER);
     // Same messages bevy_gilrs sends for a real pad: the wrapped RawGamepadEvent plus the specific one.
     let mut out: Vec<RawGamepadEvent> = Vec::new();
+    let mut kb: Vec<KeyboardInput> = Vec::new();
+    let mut lose_focus = false;
     let b = |button: GamepadButton, v: f32| RawGamepadEvent::from(RawGamepadButtonChangedEvent::new(e, button, v));
     let a = |ax: GamepadAxis, v: f32| RawGamepadEvent::from(RawGamepadAxisChangedEvent::new(e, ax, v));
+    let up = KeyCode::ArrowUp;
     let step = t.step;
     t.step += 1;
-    let finished = 'run: {
     match step {
         0 => {
             let e = commands.spawn_empty().id();
@@ -387,10 +580,8 @@ pub(super) fn pad_smoke(
         1 => {
             let live = id.is_some_and(|e| pads.get(e).is_ok());
             t.check("controller connects", live && pad.connected, format!("virtual pad has Gamepad: {live}, Pad.connected = {}", pad.connected));
-            t.starter = slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none();
-            if t.starter {
-                out.push(b(B::West, 1.0));
-            }
+            t.check("prompts name keyboard keys before the pad is used", hud.contains("1  Bulbasaur") && !pad.active, format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
+            out.push(b(B::West, 1.0));
             t.wait = 4;
         }
         2 => {
@@ -398,128 +589,164 @@ pub(super) fn pad_smoke(
             t.wait = 10;
         }
         3 => {
-            if t.starter {
-                let party = session.state.party.len();
-                t.check("X picks the first starter", party > 0, format!("party size {party} after X"));
-            } else {
-                t.check("X picks the first starter", true, "skipped: no starter prompt in this session".into());
-            }
+            let party = session.state.party.len();
+            t.check("X picks the first starter", party > 0, format!("party size {party} after X"));
+            t.check("prompts switch to controller buttons", pad.active && hud.contains("A: interact") && !hud.contains("Space: interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-field.png")));
+            t.mark = pos(&s);
+            out.push(b(B::DPadUp, 1.0));
+            t.wait = 30;
+        }
+        4 => {
+            let now = pos(&s);
+            t.check("D-pad walks", now != t.mark, format!("before [{}] after [{now}]", t.mark));
+            // Physical Up pressed and released while the pad still holds Up.
+            kb.push(key_event(up, true));
+            t.wait = 3;
+        }
+        5 => {
+            kb.push(key_event(up, false));
+            t.wait = 3;
+        }
+        6 => {
+            t.check("keyboard key-up does not drop a pad-held key", keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
+            t.check("keyboard use switches prompts back to keys", !pad.active && hud.contains("Space: interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
+            lose_focus = true;
+            t.wait = 3;
+        }
+        7 => {
+            t.check("focus loss does not drop a pad-held key", keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
+            out.push(b(B::DPadUp, 0.0));
+            t.wait = 5;
+        }
+        8 => {
+            t.check("pad release frees its key", !keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
+            // Reverse overlap: physical Up held while the pad presses and releases Up.
+            kb.push(key_event(up, true));
+            t.wait = 3;
+        }
+        9 => {
+            out.push(b(B::DPadUp, 1.0));
+            t.wait = 3;
+        }
+        10 => {
+            out.push(b(B::DPadUp, 0.0));
+            t.wait = 3;
+        }
+        11 => {
+            t.check("pad release does not drop a keyboard-held key", keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
+            kb.push(key_event(up, false));
+            t.wait = 3;
+        }
+        12 => {
+            t.check("keyboard release frees it", !keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
             t.mark = pos(&s);
             out.push(a(GamepadAxis::LeftStickY, 1.0));
             t.wait = 45;
         }
-        4 => {
+        13 => {
             out.push(a(GamepadAxis::LeftStickY, 0.0));
             t.wait = 30;
         }
-        5 => {
+        14 => {
             let now = pos(&s);
-            let stuck = keys.pressed(KeyCode::ArrowUp);
-            t.check("left stick walks", now != t.mark && !stuck, format!("before [{}] after [{}]; ArrowUp still held: {stuck}", t.mark, now));
+            let stuck = keys.pressed(up);
+            t.check("left stick walks", now != t.mark && !stuck, format!("before [{}] after [{now}]; ArrowUp still held: {stuck}", t.mark));
             t.mark_f = p.angle;
             out.push(a(GamepadAxis::RightStickX, 1.0));
             t.wait = 30;
         }
-        6 => {
+        15 => {
             out.push(a(GamepadAxis::RightStickX, 0.0));
-            if p.third_person && p.orbit {
-                t.check("right stick turns the camera", p.angle < t.mark_f - 0.2, format!("angle {:.3} -> {:.3}", t.mark_f, p.angle));
-            } else {
-                t.check("right stick turns the camera", true, "skipped: third-person orbit is off in config".into());
-            }
+            t.check("right stick turns the camera", p.third_person && p.orbit && p.angle < t.mark_f - 0.2, format!("angle {:.3} -> {:.3}", t.mark_f, p.angle));
             t.wait = 5;
         }
-        7 => {
+        16 => {
             out.push(b(B::Start, 1.0));
             t.wait = 3;
         }
-        8 => {
+        17 => {
             out.push(b(B::Start, 0.0));
-            t.check("Start opens settings", p.menu, format!("menu = {}", p.menu));
+            t.check("Menu button opens settings", p.menu, format!("menu = {}", p.menu));
             out.push(b(B::DPadDown, 1.0));
             t.wait = 3;
         }
-        9 => {
+        18 => {
             out.push(b(B::DPadDown, 0.0));
             t.wait = 3;
         }
-        10 => {
+        19 => {
             out.push(b(B::DPadDown, 1.0));
             t.wait = 3;
         }
-        11 => {
+        20 => {
             out.push(b(B::DPadDown, 0.0));
-            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-settings.png")));
             t.check("D-pad moves the settings cursor", pad.row == 2, format!("row = {} ({})", pad.row, MENU_ROWS[pad.row].1));
+            t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: toggle") && !hud.contains("Tab / F1"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-settings.png")));
             t.mark = p.third_person.to_string();
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
-        12 => {
+        21 => {
             out.push(b(B::South, 0.0));
             let now = p.third_person.to_string();
             t.check("A toggles the selected setting", now != t.mark, format!("third_person {} -> {now}", t.mark));
             t.wait = 3;
         }
-        13 => {
+        22 => {
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
-        14 => {
+        23 => {
             out.push(b(B::South, 0.0));
             let now = p.third_person.to_string();
             t.check("A toggles it back", now == t.mark, format!("third_person restored to {now}"));
             out.push(b(B::East, 1.0));
             t.wait = 3;
         }
-        15 => {
+        24 => {
             out.push(b(B::East, 0.0));
             t.check("B closes settings", !p.menu, format!("menu = {}", p.menu));
             t.wait = 10;
         }
-        16 => {
-            if !p.battle_slice {
-                t.check("Y opens the rival battle", true, "skipped: battle slice off in config".into());
-                t.step = 22;
-                break 'run false;
-            }
+        25 => {
             t.mark_n = battle.battle.turn as usize;
             out.push(b(B::North, 1.0));
             // Keep Y held across the screen change: it must stay the battle key, not become move 4.
             t.wait = 20;
         }
-        17 => {
+        26 => {
             let turn = battle.battle.turn as usize;
             t.check("Y opens the rival battle", battle.active, format!("battle.active = {}", battle.active));
             t.check("held button does not leak into the battle", turn == t.mark_n, format!("turn {} -> {turn} while Y stayed held", t.mark_n));
+            let ok = labels.iter().any(|l| l.starts_with("A  ")) && labels.iter().any(|l| l == "View  Return") && !labels.iter().any(|l| l == "Esc Return");
+            t.check("battle buttons name controller buttons", ok, format!("labels: {labels:?}"));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-battle.png")));
             out.push(b(B::North, 0.0));
             t.wait = 10;
         }
-        18 => {
+        27 => {
             t.mark_n = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
-        19 => {
+        28 => {
             out.push(b(B::South, 0.0));
             t.wait = 60;
         }
-        20 => {
+        29 => {
             let now = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             t.check("A uses move 1 in battle", now > t.mark_n, format!("turn*10000+log {} -> {now}", t.mark_n));
             out.push(b(B::Select, 1.0));
             t.wait = 3;
         }
-        21 => {
+        30 => {
             out.push(b(B::Select, 0.0));
             t.wait = 10;
         }
-        22 => {
-            if p.battle_slice {
-                t.check("Back returns from the rival battle", !battle.active, format!("battle.active = {}", battle.active));
-            }
+        31 => {
+            t.check("View returns from the rival battle", !battle.active, format!("battle.active = {}", battle.active));
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;
         }
@@ -527,10 +754,13 @@ pub(super) fn pad_smoke(
             let stuck: Vec<String> = keys.get_pressed().map(|k| format!("{k:?}")).collect();
             let gone = t.pad.is_some_and(|e| pads.get(e).is_err());
             t.check("disconnect releases everything", gone && stuck.is_empty(), format!("virtual pad removed: {gone}, other pads connected: {}, keys still down: {stuck:?}", pad.connected));
+            t.check("disconnect switches prompts back to keys", !pad.shows_pad() && hud.contains("Space: interact"), format!("shows_pad = {}", pad.shows_pad()));
+            let n = t.checks.len();
+            t.check("every expected check ran", n == EXPECTED_CHECKS - 1, format!("{n} checks before this one, expected {}", EXPECTED_CHECKS - 1));
             let passed = t.checks.iter().all(|c| c["passed"] == true);
             let report = serde_json::json!({ "passed": passed, "frames": t.frame, "checks": t.checks });
             let _ = std::fs::write(&t.report, serde_json::to_string_pretty(&report).unwrap());
-            exit.write(if passed { AppExit::Success } else { AppExit::error() });
+            w.6.write(if passed { AppExit::Success } else { AppExit::error() });
             t.enabled = false;
             if !passed {
                 // main() drops App::run()'s exit code, so fail the process explicitly for build.ps1.
@@ -538,15 +768,97 @@ pub(super) fn pad_smoke(
             }
         }
     }
-    false
-    };
-    let _ = finished;
     for ev in out {
         match &ev {
-            RawGamepadEvent::Connection(c) => { connect.write(c.clone()); }
-            RawGamepadEvent::Button(x) => { button.write(x.clone()); }
-            RawGamepadEvent::Axis(x) => { axis.write(x.clone()); }
+            RawGamepadEvent::Connection(c) => {
+                w.0.write(c.clone());
+            }
+            RawGamepadEvent::Button(x) => {
+                w.1.write(x.clone());
+            }
+            RawGamepadEvent::Axis(x) => {
+                w.2.write(x.clone());
+            }
         }
-        raw.write(ev);
+        w.3.write(ev);
+    }
+    for ev in kb {
+        w.4.write(ev);
+    }
+    if lose_focus {
+        w.5.write(KeyboardFocusLost);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use GamepadButton as B;
+
+    fn map(ctx: Ctx, b: GamepadButton) -> Vec<KeyCode> {
+        keys_for(ctx, Source::Button(b), true, &mut 0)
+    }
+
+    #[test]
+    fn every_screen_maps_the_documented_buttons() {
+        use KeyCode as K;
+        assert_eq!(map(Ctx::Field, B::South), [K::Space]);
+        assert_eq!(map(Ctx::Field, B::East), [K::ShiftLeft]);
+        assert_eq!(map(Ctx::Field, B::North), [K::KeyB]);
+        assert!(keys_for(Ctx::Field, Source::Button(B::North), false, &mut 0).is_empty());
+        assert_eq!(map(Ctx::Field, B::LeftTrigger), [K::KeyQ]);
+        assert_eq!(map(Ctx::Field, B::RightTrigger), [K::KeyE]);
+        assert_eq!(map(Ctx::Field, B::RightThumb), [K::KeyR]);
+        assert_eq!(map(Ctx::Field, B::DPadLeft), [K::ArrowLeft]);
+        assert_eq!(keys_for(Ctx::Field, Source::Stick(Dir::Down), true, &mut 0), [K::ArrowDown]);
+        assert_eq!(map(Ctx::Starter, B::West), [K::Digit1]);
+        assert_eq!(map(Ctx::Starter, B::North), [K::Digit2]);
+        assert_eq!(map(Ctx::Starter, B::East), [K::Digit3]);
+        assert_eq!(map(Ctx::Starter, B::South), [K::Space]);
+        assert_eq!(map(Ctx::Dialogue, B::South), [K::Space]);
+        assert_eq!(map(Ctx::Dialogue, B::East), [K::Space]);
+        assert_eq!(map(Ctx::Choice, B::South), [K::Digit1]);
+        assert_eq!(map(Ctx::Choice, B::East), [K::Digit2]);
+        let fight = Ctx::Battle { over: false };
+        assert_eq!(map(fight, B::South), [K::Digit1]);
+        assert_eq!(map(fight, B::East), [K::Digit2]);
+        assert_eq!(map(fight, B::West), [K::Digit3]);
+        assert_eq!(map(fight, B::North), [K::Digit4]);
+        assert_eq!(map(fight, B::LeftTrigger), [K::KeyC]);
+        assert_eq!(map(fight, B::RightTrigger), [K::Digit5]);
+        assert_eq!(map(fight, B::RightThumb), [K::KeyR]);
+        assert_eq!(map(fight, B::Select), [K::Escape]);
+        assert!(map(fight, B::DPadUp).is_empty());
+        assert_eq!(map(Ctx::Battle { over: true }, B::South), [K::Escape]);
+        assert_eq!(map(Ctx::Menu, B::East), [K::Tab]);
+        for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::Choice, fight, Ctx::Menu] {
+            assert_eq!(map(ctx, B::Start), [K::Tab], "{ctx:?}");
+            // Nothing on a controller may reach Escape outside battle: at top level it quits the game.
+            for b in BUTTONS {
+                assert!(!map(ctx, b).contains(&K::Escape) || matches!(ctx, Ctx::Battle { .. }), "{ctx:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn settings_cursor_wraps_and_a_presses_the_selected_row() {
+        let mut row = 0;
+        keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
+        assert_eq!(row, MENU_ROWS.len() - 1);
+        keys_for(Ctx::Menu, Source::Stick(Dir::Down), true, &mut row);
+        assert_eq!(row, 0);
+        row = 12;
+        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [MENU_ROWS[12].0]);
+    }
+
+    #[test]
+    fn prompts_name_the_buttons_the_mapping_uses() {
+        let pad = Pad { connected: true, active: true, ..Default::default() };
+        assert_eq!(starter_choices(&pad), "Choose your partner:   X  Bulbasaur     Y  Charmander     B  Squirtle");
+        assert_eq!(choice_text(&pad, "Take it?\n\n1: Yes    2: No"), "Take it?\n\nA: Yes    B: No");
+        assert!(field_controls(&pad, true).contains("A: interact") && field_controls(&pad, true).contains("Y: rival battle"));
+        let ps = Pad { connected: true, active: true, style: Style::PlayStation, ..Default::default() };
+        assert_eq!(continue_hint(&ps), "Cross: continue");
+        assert_eq!(MOVE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["A", "B", "X", "Y"]);
     }
 }

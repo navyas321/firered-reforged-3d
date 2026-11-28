@@ -236,6 +236,7 @@ pub(super) fn controls(
 pub(super) fn draw(
     screen: Res<Screen>,
     p: Res<Preferences>,
+    pad: Res<super::gamepad::Pad>,
     mut panels: Query<&mut Node, With<Panel>>,
     mut labels: Query<(&MonLabel, &mut Text)>,
     mut bars: Query<(&HpBar, &mut Node), Without<Panel>>,
@@ -294,6 +295,20 @@ pub(super) fn draw(
         ),
     >,
 ) {
+    // Local (BL-2846): prompts name controller buttons while a controller is the last input used.
+    use bevy::input::gamepad::GamepadButton as Gb;
+    let ui = pad.shows_pad();
+    let n = |b: Gb| pad.name(b);
+    let moves = super::gamepad::MOVE_BUTTONS.map(|b| pad.name(b)).join("/");
+    let swap = |s: String| -> String {
+        if ui {
+            s.replace("[1-4]", &format!("[{moves}]"))
+                .replace("[C]", &format!("[{}]", n(Gb::LeftTrigger)))
+                .replace("[5]", &format!("[{}]", n(Gb::RightTrigger)))
+        } else {
+            s
+        }
+    };
     // Scene loading completes independently of turn changes. Update portraits
     // when ready while retaining stable text shaping between actions.
     if screen.active {
@@ -328,7 +343,11 @@ pub(super) fn draw(
     }
     for mut text in &mut subtitles {
         text.0 = if screen.battle.is_wild {
-            "Wild battle. Throw Poké Balls with [C], fight with [1-4], or flee with [5].".into()
+            if ui {
+                format!("Wild battle. Throw Poké Balls with [{}], fight with [{moves}], or flee with [{}].", n(Gb::LeftTrigger), n(Gb::RightTrigger))
+            } else {
+                "Wild battle. Throw Poké Balls with [C], fight with [1-4], or flee with [5].".into()
+            }
         } else {
             "Original FireRed trainer AI and four opening moves. Fixed test starter and random seed.".into()
         };
@@ -360,24 +379,24 @@ pub(super) fn draw(
     for mut text in &mut status {
         text.0 = if screen.battle.winner.is_some() {
             if screen.battle.caught {
-                "Pokémon caught! Press Esc to return to field".into()
+                if ui { format!("Pokémon caught! Press {} to return to field", n(Gb::South)) } else { "Pokémon caught! Press Esc to return to field".into() }
             } else if screen.battle.fled {
-                "Got away safely! Press Esc to return to field".into()
+                if ui { format!("Got away safely! Press {} to return to field", n(Gb::South)) } else { "Got away safely! Press Esc to return to field".into() }
             } else if screen.battle.winner == Some(0) {
-                "Battle ended - You won! Press Esc or R to return".into()
+                if ui { format!("Battle ended - You won! Press {} or {} to return", n(Gb::South), n(Gb::Select)) } else { "Battle ended - You won! Press Esc or R to return".into() }
             } else {
-                "Battle ended - Defeated! Press Esc or R to return".into()
+                if ui { format!("Battle ended - Defeated! Press {} or {} to return", n(Gb::South), n(Gb::Select)) } else { "Battle ended - Defeated! Press Esc or R to return".into() }
             }
         } else if let Some(_ai) = &screen.battle.last_ai {
-            format!(
+            swap(format!(
                 "Turn {}   |   Enemy move used   |   Choose your move [1-4], Catch [C], or Run [5]",
                 screen.battle.turn,
-            )
+            ))
         } else if screen.battle.is_wild {
-            format!(
+            swap(format!(
                 "Wild {} appeared! Lv. {}. Catch with [C] or attack with [1-4].",
                 screen.battle.mons[1].name, screen.battle.mons[1].level
-            )
+            ))
         } else {
             "Charmander: Hardy, IVs 31 / EVs 0. Rival Squirtle: original trainer-generated stats."
                 .into()
@@ -389,21 +408,22 @@ pub(super) fn draw(
                 let m = &screen.battle.mons[0];
                 if slot < m.moves.len() {
                     let move_name = m.moves[slot].trim_start_matches("MOVE_").replace('_', " ");
-                    text.0 = format!("{}  {}  PP {}", slot + 1, move_name, m.pp[slot]);
+                    let key = if ui { n(super::gamepad::MOVE_BUTTONS[slot]).to_string() } else { (slot + 1).to_string() };
+                    text.0 = format!("{key}  {}  PP {}", move_name, m.pp[slot]);
                 } else {
                     text.0 = "-".into();
                 }
             }
             Action::Catch => {
                 text.0 = if screen.battle.is_wild {
-                    "C  Poké Ball".into()
+                    format!("{}  Poké Ball", if ui { n(Gb::LeftTrigger) } else { "C" })
                 } else {
                     "-".into()
                 };
             }
             Action::Run => {
                 text.0 = if screen.battle.is_wild {
-                    "5  Run".into()
+                    format!("{}  Run", if ui { n(Gb::RightTrigger) } else { "5" })
                 } else {
                     "-".into()
                 };
@@ -412,10 +432,12 @@ pub(super) fn draw(
                 text.0 = if screen.integrated {
                     "-".into()
                 } else {
-                    "R  Restart".into()
+                    format!("{}  Restart", if ui { n(Gb::RightThumb) } else { "R" })
                 };
             }
-            _ => {}
+            Action::Close => {
+                text.0 = if ui { format!("{}  Return", n(Gb::Select)) } else { "Esc Return".into() };
+            }
         }
     }
 }
@@ -499,20 +521,5 @@ pub(super) fn replay(
     if replay.frame > 1500 {
         exit.write(AppExit::error());
         replay.enabled = false;
-    }
-}
-/// Local (BL-2846): controller hint under the battle status line, appended after draw() rewrites it.
-pub(super) fn pad_hint(
-    pad: Res<super::gamepad::Pad>,
-    screen: Res<Screen>,
-    mut status: Query<&mut Text, With<Status>>,
-) {
-    if !pad.connected || !screen.active {
-        return;
-    }
-    for mut text in &mut status {
-        if !text.0.ends_with(super::gamepad::BATTLE_HINT) {
-            text.0.push_str(super::gamepad::BATTLE_HINT);
-        }
     }
 }
