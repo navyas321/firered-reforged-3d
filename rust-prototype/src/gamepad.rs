@@ -295,7 +295,7 @@ fn dir_keys(ctx: Ctx, d: Dir, row: &mut usize) -> Vec<KeyCode> {
 /// The settings cursor after one step. The list shows in two columns (left: rows 0..half, right:
 /// the rest, side by side), so up/down walk the list and left/right jump to the row beside it in
 /// the other column, keeping the line; the left column's extra last row maps to the right's last.
-pub(super) fn menu_move(row: usize, n: usize, d: Dir) -> usize {
+fn menu_move(row: usize, n: usize, d: Dir) -> usize {
     let row = row % n;
     let half = n.div_ceil(2);
     match d {
