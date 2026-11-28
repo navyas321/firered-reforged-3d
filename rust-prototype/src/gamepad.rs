@@ -144,8 +144,10 @@ pub(super) struct Pad {
     speed_fired: bool,
     /// Which device is in use, and keyboard and mouse input held back or dropped (BL-2952, D-47).
     gate: Gate,
-    /// The input trail file (D-47 rule 5), opened on the first line to write.
+    /// The input trail file (D-47 rule 5), opened on the first line to write, and lines written to it
+    /// this session.
     trail: Option<std::fs::File>,
+    trail_lines: usize,
     /// One-frame mouse presses (a held-back click released before it acted), released next frame.
     mouse_pulse: Vec<MouseButton>,
     /// One-frame key presses (the View gesture) released on the next frame.
@@ -450,12 +452,13 @@ pub(super) fn translate(
     }
     if focus_lost.read().count() > 0 {
         pad.physical.clear();
+        pad.gate.focus_lost();
     }
     let focused = window.iter().next().is_some_and(|w| w.focused);
     events.extend(mouse.0.get_just_pressed().map(|b| Event::ButtonDown(*b)));
     events.extend(mouse.0.get_just_released().map(|b| Event::ButtonUp(*b)));
     if focused && mouse.1.delta != Vec2::ZERO {
-        events.push(Event::Motion(mouse.1.delta.length() / time.delta_secs().max(1e-4)));
+        events.push(Event::Motion(mouse.1.delta.length()));
     }
 
     let mut down: HashSet<(Entity, Source)> = HashSet::new();
@@ -468,7 +471,8 @@ pub(super) fn translate(
         for t in [GamepadButton::LeftTrigger2, GamepadButton::RightTrigger2] {
             reading.trigger = reading.trigger.max(gamepad.get(t).unwrap_or(0.));
         }
-        reading.sticks.extend([gamepad.left_stick(), gamepad.right_stick()]);
+        // Each stick with the deflection the game acts on it from: walking, and turning the camera.
+        reading.sticks.extend([(gamepad.left_stick(), RELEASE), (gamepad.right_stick(), LOOK_DEADZONE)]);
         for button in BUTTONS {
             if gamepad.pressed(button) {
                 down.insert((entity, Source::Button(button)));
@@ -532,7 +536,7 @@ pub(super) fn translate(
         }
     }
     if !out.trail.is_empty() {
-        write_trail(&mut pad.trail, &p.path, &out.trail);
+        write_trail(&mut pad.trail, &mut pad.trail_lines, &p.path, &out.trail);
     }
 
     // Release inputs that are no longer down (or whose controller disconnected). A key stays down
@@ -620,12 +624,25 @@ pub(super) fn trail_path(config: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// The trail is capped: past this size it is moved to `<name>.old` (replacing the older one) at the
-/// start of a session.
+/// start of a session, and a session writes at most TRAIL_SESSION_LINES lines (one long session with a
+/// mirror would otherwise grow it without limit).
 const TRAIL_CAP: u64 = 256 * 1024;
+const TRAIL_SESSION_LINES: usize = 2000;
+
+/// How many of `new` lines a session that already wrote `written` may still write, and whether the
+/// closing "stopped" line is due now.
+fn trail_budget(written: usize, new: usize) -> (usize, bool) {
+    let left = TRAIL_SESSION_LINES.saturating_sub(written);
+    (new.min(left), written < TRAIL_SESSION_LINES && new >= left)
+}
 
 /// Appends input_gate's lines (D-47 rule 5) with the time of day (UTC). Opens the file on the first
 /// line of a session, with a header line. Failing to write never affects the game.
-fn write_trail(file: &mut Option<std::fs::File>, config: &std::path::Path, lines: &[String]) {
+fn write_trail(file: &mut Option<std::fs::File>, written: &mut usize, config: &std::path::Path, lines: &[String]) {
+    let (take, stop) = trail_budget(*written, lines.len());
+    if take == 0 && !stop {
+        return;
+    }
     use std::io::Write;
     if file.is_none() {
         let path = trail_path(config);
@@ -638,10 +655,16 @@ fn write_trail(file: &mut Option<std::fs::File>, config: &std::path::Path, lines
         }
     }
     if let Some(f) = file.as_mut() {
-        for line in lines {
-            let _ = writeln!(f, "{} {line}", utc_now().split(' ').nth(1).unwrap_or(""));
+        let clock = utc_now();
+        let clock = clock.split(' ').nth(1).unwrap_or("");
+        for line in &lines[..take] {
+            let _ = writeln!(f, "{clock} {line}");
+        }
+        if stop {
+            let _ = writeln!(f, "{clock} trail stopped: {TRAIL_SESSION_LINES} lines this session, the rest of the session is not written");
         }
     }
+    *written += take;
 }
 
 /// "YYYY-MM-DD HH:MM:SS.mmm" in UTC, from the system clock.
@@ -1320,6 +1343,14 @@ mod tests {
 
     fn map(ctx: Ctx, b: GamepadButton) -> Vec<KeyCode> {
         keys_for(ctx, Source::Button(b), true, &mut 0)
+    }
+
+    #[test]
+    fn a_session_writes_a_bounded_trail() {
+        assert_eq!(trail_budget(0, 3), (3, false));
+        assert_eq!(trail_budget(TRAIL_SESSION_LINES - 2, 5), (2, true));
+        assert_eq!(trail_budget(TRAIL_SESSION_LINES - 2, 2), (2, true));
+        assert_eq!(trail_budget(TRAIL_SESSION_LINES, 4), (0, false));
     }
 
     #[test]

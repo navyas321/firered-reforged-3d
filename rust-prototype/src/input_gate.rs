@@ -7,18 +7,20 @@
 //! time instead of by the kind of event, and knows nothing about any particular mirror:
 //! 1. The controller is in use while any button is down, a trigger is past TOUCH, or a stick is past
 //!    TOUCH (raw, far below the walking threshold), and for IN_USE_SECS after. A stick resting between
-//!    TOUCH and RELEASE without moving for DRIFT_SECS stops counting, so a worn stick never locks the
-//!    keyboard out.
+//!    TOUCH and its own acting level (the left stick walks from 0.35, the right stick turns the camera
+//!    from 0.18) without moving for DRIFT_SECS stops counting, so a worn stick never locks the keyboard
+//!    out; a stick the game is acting on always counts.
 //! 2. While the controller is in use, a key press, mouse click or mouse movement does nothing (no
 //!    action, no camera, no prompt switch), and a dropped key stays ignored until it is released. Keys
 //!    held before the controller was touched keep working.
-//! 3. Prompts on the controller and the controller still: a key press or mouse input is held back for
-//!    HOLD_BACK_SECS. If the controller comes into use within that time it was a copy and is dropped;
+//! 3. Prompts on the controller and the controller still: a key press, a mouse click, or mouse movement
+//!    of MOUSE_DISTANCE pixels within HOLD_BACK_SECS is held back for HOLD_BACK_SECS. If the controller comes into use within that time it was a copy and is dropped;
 //!    otherwise it acts (once, even if it was already released) and the prompts switch to keyboard.
 //! 4. Prompts on keyboard: keys act at once; any controller use switches the prompts to the controller.
 //!    A controller connected at launch starts the game on controller prompts.
 //! 5. Every prompt switch, dropped key and held-back key leaves one line for the input trail file, with
 //!    the gap to the nearest controller input (ordinary typing leaves nothing).
+//! Losing the window's focus forgets dropped and held-back keys: their releases happen elsewhere.
 //! Known limit: the very first controller press after real keyboard use can act twice if a copy of it
 //! beats the game's reading of the controller (rule 4 lets keys act at once on keyboard prompts).
 use bevy::input::keyboard::KeyCode;
@@ -28,17 +30,16 @@ use std::collections::HashSet;
 
 /// Raw stick deflection and trigger pull that count as the controller being in use.
 pub(super) const TOUCH: f32 = 0.1;
-/// Stick deflection under which a stick counts as resting (the walking release level).
-pub(super) const RESTING: f32 = 0.35;
 /// Seconds after the controller was last in use that keyboard and mouse input is still taken as its copy.
 pub(super) const IN_USE_SECS: f32 = 0.25;
-/// A stick resting between TOUCH and RESTING, moving less than DRIFT_STEP, stops counting after this.
+/// A stick resting between TOUCH and its acting level, moving less than DRIFT_STEP, stops counting after this.
 pub(super) const DRIFT_SECS: f32 = 2.0;
 pub(super) const DRIFT_STEP: f32 = 0.03;
 /// With controller prompts and the controller still, a key or mouse input waits this long.
 pub(super) const HOLD_BACK_SECS: f32 = 0.05;
-/// Mouse speed (pixels a second, window focused) that counts as moving the mouse.
-pub(super) const MOUSE_SPEED: f32 = 600.;
+/// Mouse movement (pixels, window focused) within HOLD_BACK_SECS that counts as moving the mouse: judged
+/// over time, not per frame, so it is the same at 30 and 240 frames a second.
+pub(super) const MOUSE_DISTANCE: f32 = 30.;
 /// Seconds after start within which a connected controller starts the game on controller prompts.
 pub(super) const LAUNCH_SECS: f32 = 1.0;
 
@@ -49,8 +50,8 @@ pub(super) struct PadReading {
     pub buttons: bool,
     /// The strongest trigger pull, 0 to 1.
     pub trigger: f32,
-    /// Every stick of every pad, in a stable order.
-    pub sticks: Vec<Vec2>,
+    /// Every stick of every pad, in a stable order, with the deflection the game acts on it from.
+    pub sticks: Vec<(Vec2, f32)>,
 }
 
 /// Keyboard and mouse input this frame.
@@ -60,7 +61,7 @@ pub(super) enum Event {
     KeyUp(KeyCode),
     ButtonDown(MouseButton),
     ButtonUp(MouseButton),
-    /// Mouse movement, in pixels a second.
+    /// Mouse movement this frame, in pixels.
     Motion(f32),
 }
 
@@ -108,6 +109,8 @@ pub(super) struct Gate {
     /// Held-back inputs: what, when, and whether it was released meanwhile.
     held: Vec<(Held, f32, bool)>,
     launched: bool,
+    /// Recent mouse movement: when, and how far (pixels).
+    motion: Vec<(f32, f32)>,
 }
 
 fn ms(secs: f32) -> i64 {
@@ -119,16 +122,24 @@ impl Gate {
     fn touched(&mut self, now: f32, pad: &PadReading) -> bool {
         self.rest.resize(pad.sticks.len(), (Vec2::ZERO, now));
         let mut stick = false;
-        for (v, rest) in pad.sticks.iter().zip(self.rest.iter_mut()) {
+        for ((v, acting), rest) in pad.sticks.iter().zip(self.rest.iter_mut()) {
             let len = v.length();
-            if len <= TOUCH || len >= RESTING || v.distance(rest.0) > DRIFT_STEP {
+            if len <= TOUCH || len >= *acting || v.distance(rest.0) > DRIFT_STEP {
                 *rest = (*v, now);
             }
-            if len > TOUCH && (len >= RESTING || now - rest.1 < DRIFT_SECS) {
+            if len > TOUCH && (len >= *acting || now - rest.1 < DRIFT_SECS) {
                 stick = true;
             }
         }
         pad.buttons || pad.trigger > TOUCH || stick
+    }
+
+    /// The window lost focus: releases happen elsewhere, so nothing stays dropped or held back.
+    pub(super) fn focus_lost(&mut self) {
+        self.ignored_keys.clear();
+        self.ignored_buttons.clear();
+        self.held.clear();
+        self.motion.clear();
     }
 
     fn gap(&self, now: f32) -> String {
@@ -240,14 +251,17 @@ impl Gate {
                         out.trail.push(format!("{now:.3}s held back mouse {b:?}: controller prompts, {}", self.gap(now)));
                     }
                 }
-                Event::Motion(speed) => {
+                Event::Motion(px) => {
+                    self.motion.push((now, px));
+                    self.motion.retain(|(t, _)| now - *t <= HOLD_BACK_SECS);
+                    let moved: f32 = self.motion.iter().map(|(_, d)| d).sum();
                     if in_use {
                         out.hold_motion = true;
-                    } else if self.pad_prompts && speed > MOUSE_SPEED {
+                    } else if self.pad_prompts && moved >= MOUSE_DISTANCE {
                         out.hold_motion = true;
                         if !self.held.iter().any(|(w, _, _)| *w == Held::Motion) {
                             self.held.push((Held::Motion, now, true));
-                            out.trail.push(format!("{now:.3}s held back mouse movement ({speed:.0} px/s): controller prompts, {}", self.gap(now)));
+                            out.trail.push(format!("{now:.3}s held back mouse movement ({moved:.0} px in {} ms): controller prompts, {}", ms(HOLD_BACK_SECS), self.gap(now)));
                         }
                     } else if self.held.iter().any(|(w, _, _)| *w == Held::Motion) {
                         out.hold_motion = true;
@@ -277,8 +291,13 @@ mod tests {
         }
         frames
     }
+    const LEFT: f32 = 0.35;
+    const RIGHT: f32 = 0.18;
     fn stick(v: f32) -> PadReading {
-        PadReading { sticks: vec![Vec2::new(0., v), Vec2::ZERO], ..Default::default() }
+        PadReading { sticks: vec![(Vec2::new(0., v), LEFT), (Vec2::ZERO, RIGHT)], ..Default::default() }
+    }
+    fn look(v: f32) -> PadReading {
+        PadReading { sticks: vec![(Vec2::ZERO, LEFT), (Vec2::new(v, 0.), RIGHT)], ..Default::default() }
     }
     fn at(t: f32, e: Event) -> impl Fn(f32, f32) -> Vec<Event> {
         move |a, b| if a < t && t <= b { vec![e] } else { vec![] }
@@ -384,17 +403,55 @@ mod tests {
     fn copied_mouse_movement_during_a_look_does_nothing() {
         for fps in [30., 240.] {
             let mut g = on_controller();
-            let pad = |_| PadReading { sticks: vec![Vec2::ZERO, Vec2::new(0.8, 0.)], ..Default::default() };
-            let frames = run(&mut g, fps, 0.01, 1.0, pad, |_, _| vec![Event::Motion(2000.)]);
+            let frames = run(&mut g, fps, 0.01, 1.0, |_| look(0.8), |_, _| vec![Event::Motion(2000. / fps)]);
             assert!(frames.iter().all(|(_, o)| o.hold_motion), "{fps} fps: the camera got the copy");
             assert!(g.pad_prompts);
         }
     }
 
     #[test]
+    fn a_slow_camera_pan_held_steady_keeps_the_controller_in_use() {
+        // Fable's review of PR #37: the right stick at 0.25 (turning the camera, past its 0.18) held
+        // steady for 4 s, with copied mouse movement at 2000 px/s. The drift guard must not switch it off.
+        for fps in [30., 240.] {
+            let mut g = on_controller();
+            let frames = run(&mut g, fps, 0.01, 4.0, |_| look(0.25), |_, _| vec![Event::Motion(2000. / fps)]);
+            assert!(frames.iter().all(|(_, o)| o.hold_motion), "{fps} fps: the camera got the copied movement");
+            assert!(g.pad_prompts, "{fps} fps: prompts flipped during a pan");
+            assert!(acted(&frames).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_small_mouse_bump_does_not_switch_but_a_real_move_does() {
+        for fps in [30., 240.] {
+            // One 3 px bump: no switch, at either frame rate.
+            let mut g = on_controller();
+            run(&mut g, fps, 0.01, 1.0, |_| stick(0.0), at(0.5, Event::Motion(3.)));
+            assert!(g.pad_prompts, "{fps} fps: a 3 px bump switched the prompts");
+            // 40 px over 40 ms: held back, then the prompts switch to keyboard.
+            let mut g = on_controller();
+            let per_frame = 40. / (0.04 * fps).max(1.);
+            run(&mut g, fps, 0.01, 1.0, |_| stick(0.0), move |a, _| if (0.5..0.54).contains(&a) { vec![Event::Motion(per_frame)] } else { vec![] });
+            assert!(!g.pad_prompts, "{fps} fps: moving the mouse did not switch the prompts");
+        }
+    }
+
+    #[test]
+    fn losing_focus_forgets_dropped_and_held_back_keys() {
+        let mut g = on_controller();
+        // E is dropped while the controller is in use; its release then happens in another window.
+        assert_eq!(g.step(1.0, true, &stick(1.0), &[up(KeyCode::KeyE)]).drop_keys, [KeyCode::KeyE]);
+        g.focus_lost();
+        // Back in the game, the controller long still: the next E acts (held back first).
+        let frames = run(&mut g, 240., 1.0, 2.0, |_| stick(0.0), at(1.6, up(KeyCode::KeyE)));
+        assert_eq!(acted(&frames).len(), 1);
+    }
+
+    #[test]
     fn a_drifting_stick_stops_counting() {
         for fps in [30., 240.] {
-            // The stick rests at 0.15 (past TOUCH, under RESTING) for 3 s.
+            // The left stick rests at 0.15 (past TOUCH, under its walking level 0.35) for 3 s.
             let mut g = on_controller();
             run(&mut g, fps, 0.01, 3.0, |_| stick(0.15), |_, _| vec![]);
             let frames = run(&mut g, fps, 3.0, 3.5, |_| stick(0.15), at(3.1, up(KeyCode::KeyW)));
