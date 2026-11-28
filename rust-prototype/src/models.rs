@@ -176,7 +176,13 @@ pub(super) fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let manifest: Vec<serde_json::Value> = serde_json::from_str(include_str!("../assets/models/slice-models.json")).expect("Slice model manifest");
+    // Fork: assets/models/slice-models.json beside the exe (written by tools/letsgo importers from the
+    // player's own Let's Go RomFS) overrides the built-in default, so release builds can use imported models.
+    let asset_root = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
+    let runtime: Option<Vec<serde_json::Value>> = std::fs::read_to_string(asset_root.join("models/slice-models.json")).ok()
+        .and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok())
+        .filter(|m| m.iter().any(|e| e["key"] == "red"));
+    let manifest: Vec<serde_json::Value> = runtime.unwrap_or_else(|| serde_json::from_str(include_str!("../models-default.json")).expect("Default model manifest"));
     let mut catalog = Catalog(HashMap::new());
     for entry in manifest {
         let key = entry["key"].as_str().unwrap();

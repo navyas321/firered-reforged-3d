@@ -1,4 +1,6 @@
-param([switch]$Release)
+# -CI: GitHub runner mode. Runners have no GPU and no ROM, so the packaged-exe checks (they open a
+# window and need ROM-only sprites/music) are skipped; core check, tests and the build still run.
+param([switch]$Release, [switch]$CI)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'rustup'
@@ -11,7 +13,8 @@ try {
     cargo test --lib --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
     # Local (BL-2846): controller mapping and prompt unit tests (binary crate, renderer feature).
-    cargo test --bin firered-native-prototype --locked gamepad
+    if ($Release) { cargo test --release --bin firered-native-prototype --locked gamepad }
+    else { cargo test --bin firered-native-prototype --locked gamepad }
     if ($LASTEXITCODE) { throw 'Controller mapping tests failed' }
     if ($Release) { cargo build --release --locked; $profile='release' }
     else { cargo build --locked; $profile='debug' }
@@ -39,14 +42,16 @@ try {
     foreach ($dll in @('libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll')) {
         Copy-Item "C:/msys64/mingw64/bin/$dll" output
     }
-    $process=Start-Process -FilePath $packageExe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
-    if ($process.ExitCode) { throw 'Output data validation failed' }
-    $process=Start-Process -FilePath $packageExe -ArgumentList '--field-smoke' -WindowStyle Hidden -Wait -PassThru
-    if ($process.ExitCode) { throw 'Native field integration failed' }
-    $process=Start-Process -FilePath $packageExe -ArgumentList '--scene-smoke' -WindowStyle Hidden -Wait -PassThru
-    if ($process.ExitCode) { throw 'Native actor/scene integration failed' }
-    # Local (BL-2846): virtual-controller check of every gamepad mapping.
-    $process=Start-Process -FilePath $packageExe -ArgumentList '--pad-smoke' -WindowStyle Hidden -Wait -PassThru
-    if ($process.ExitCode) { throw 'Controller (gamepad) integration failed' }
+    if (-not $CI) {
+        $process=Start-Process -FilePath $packageExe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
+        if ($process.ExitCode) { throw 'Output data validation failed' }
+        $process=Start-Process -FilePath $packageExe -ArgumentList '--field-smoke' -WindowStyle Hidden -Wait -PassThru
+        if ($process.ExitCode) { throw 'Native field integration failed' }
+        $process=Start-Process -FilePath $packageExe -ArgumentList '--scene-smoke' -WindowStyle Hidden -Wait -PassThru
+        if ($process.ExitCode) { throw 'Native actor/scene integration failed' }
+        # Local (BL-2846): virtual-controller check of every gamepad mapping.
+        $process=Start-Process -FilePath $packageExe -ArgumentList '--pad-smoke' -WindowStyle Hidden -Wait -PassThru
+        if ($process.ExitCode) { throw 'Controller (gamepad) integration failed' }
+    }
 } finally { Pop-Location }
 

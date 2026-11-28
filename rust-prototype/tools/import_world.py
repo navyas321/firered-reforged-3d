@@ -518,29 +518,36 @@ for m in maps:
         target=next((v for v in maps if originals[v['id']]['id']==c['map']),None)
         if target:m['connections'].append(dict(direction=c['direction'],offset=c['offset'],map=target['id']))
 
-# Independently compare all imported map cells and used behavior attributes against Ben's local rev0 ROM.
+# Independently compare all imported map cells and used behavior attributes against a local
+# USA FireRed ROM (v1.0 or Rev 1) when one is present. Without a ROM (e.g. CI), the maps come from
+# the pinned pret source alone and the cross-check is skipped.
 project=ROOT.parent;rom_path=project/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba'
-rom=rom_path.read_bytes();assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # local: accept USA Rev 1
-symbols={}
-for line in (project/'FireRedLeafGreenRecomp/variants/firered/symbols/all_symbols.tsv').read_text().splitlines():
-    f=line.split('\t')
-    if len(f)>=6 and not line.startswith('#'):symbols[f[5]]=int(f[0],16)-0x08000000
-def u32(offset):return struct.unpack_from('<I',rom,offset)[0]
-for m in maps:
-    layout_name = layouts[originals[m['id']]['layout']]['name']
-    offset = symbols[layout_name]
-    w,h,_,ptr,prim,sec = struct.unpack_from('<6I',rom,offset)
-    assert [w,h]==[len(m['tiles'][0]),len(m['tiles'])]
-    assert list(struct.unpack_from(f'<{w*h}H',rom,ptr-0x08000000))==m['cells'],m['id']+' map mismatch'
-    for i,word in enumerate(m['cells']):
-        mid=word&1023;ts=(prim if mid<640 else sec)-0x08000000;idx=mid if mid<640 else mid-640
-        attr=u32(ts+20)-0x08000000
-        val=u32(attr+idx*4)
-        assert val&511==m['behaviors'][i],m['id']+' behavior mismatch'
-        assert (val>>24)&7==m['encounter_types'][i],m['id']+' encounter type mismatch'
+rom=rom_path.read_bytes() if rom_path.exists() else None
+if rom is None:
+    print('No ROM at', rom_path, '- skipping the ROM cross-check')
+else:
+    assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417'), 'unsupported ROM (needs USA FireRed v1.0 or Rev 1)'
+    SYMBOLS='all_symbols_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'all_symbols.tsv'  # Rev 1 addresses differ
+    symbols={}
+    for line in (project/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYMBOLS)).read_text().splitlines():
+        f=line.split('\t')
+        if len(f)>=6 and not line.startswith('#'):symbols[f[5]]=int(f[0],16)-0x08000000
+    def u32(offset):return struct.unpack_from('<I',rom,offset)[0]
+    for m in maps:
+        layout_name = layouts[originals[m['id']]['layout']]['name']
+        offset = symbols[layout_name]
+        w,h,_,ptr,prim,sec = struct.unpack_from('<6I',rom,offset)
+        assert [w,h]==[len(m['tiles'][0]),len(m['tiles'])]
+        assert list(struct.unpack_from(f'<{w*h}H',rom,ptr-0x08000000))==m['cells'],m['id']+' map mismatch'
+        for i,word in enumerate(m['cells']):
+            mid=word&1023;ts=(prim if mid<640 else sec)-0x08000000;idx=mid if mid<640 else mid-640
+            attr=u32(ts+20)-0x08000000
+            val=u32(attr+idx*4)
+            assert val&511==m['behaviors'][i],m['id']+' behavior mismatch'
+            assert (val>>24)&7==m['encounter_types'][i],m['id']+' encounter type mismatch'
 
 (ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps),ensure_ascii=False,indent=2),encoding='utf-8')
 (ROOT/'data/provenance.json').write_text(json.dumps(dict(repository='https://github.com/pret/pokefirered',revision=REV,
-    rom_sha1=hashlib.sha1(rom).hexdigest(),rom_verified_maps=[m['id'] for m in maps],source_hashes=source_hashes,
+    rom_sha1=hashlib.sha1(rom).hexdigest() if rom else None,rom_verified_maps=[m['id'] for m in maps] if rom else [],source_hashes=source_hashes,
     checkpoint='Post-intro exploration; running shoes granted; sign-lady scene complete. Static NPC snapshots; scripted progression and battles not yet ported.'),indent=2))
-print('Imported and ROM-verified',len(maps),'maps;',sum(len(m['cells']) for m in maps),'original cells')
+print('Imported and ROM-verified' if rom else 'Imported (no ROM check)',len(maps),'maps;',sum(len(m['cells']) for m in maps),'original cells')

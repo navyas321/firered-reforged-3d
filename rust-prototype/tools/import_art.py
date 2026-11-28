@@ -56,10 +56,14 @@ hashes={};outputs={}
 def read(path):
     data=(REF/path).read_bytes();hashes[str(path)]=hashlib.sha256(data).hexdigest();return data
 def rgb555(v):return tuple(((v>>s)&31)*255//31 for s in [0,5,10])
-rom=(ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba').read_bytes()
-assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # local: accept USA Rev 1
+# A local USA FireRed ROM (v1.0 or Rev 1) is optional: it only cross-checks the pret graphics.
+rom_file=ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba'
+rom=rom_file.read_bytes() if rom_file.exists() else None
+if rom is None:print('No ROM at',rom_file,'- skipping the ROM cross-check')
+else:assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417'), 'unsupported ROM (needs USA FireRed v1.0 or Rev 1)'
+SYMBOLS='all_symbols_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'all_symbols.tsv'  # Rev 1 addresses differ
 symbols={}
-for line in (ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/symbols/all_symbols.tsv').read_text().splitlines():
+for line in (ROOT.parent/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYMBOLS)).read_text().splitlines():
     fields=line.split('\t')
     if len(fields)>=6 and not line.startswith('#'):symbols[fields[5]]=int(fields[0],16)-0x08000000
 def lz(offset):
@@ -87,6 +91,8 @@ def tileset(symbol):
         palettes.append([tuple(map(int,line.split())) for line in lines if line.strip()])
     raw=read(path/'metatiles.bin');metatiles=list(struct.iter_unpack('<8H',raw))
     # Cross-check PNG indices, palettes and metatile definitions against the local ROM.
+    if rom is None:
+        cache[symbol]=(tiles,palettes,metatiles);return cache[symbol]
     offset=symbols[symbol];tp,pp,mp=struct.unpack_from('<3I',rom,offset+4)
     packed=lz(tp-0x08000000) if rom[offset] else rom[tp-0x08000000:tp-0x08000000+tiles.width*tiles.height//2]
     assert len(packed)<=tiles.width*tiles.height//2, (symbol,len(packed),tiles.size)
@@ -159,8 +165,12 @@ for m in world['maps']:
         save('window.png',windows.crop((4,0,20,10)))
         save('door.png',decode(primary,secondary,0x2a3))
 
-red=[rgb555(v) for v in struct.unpack_from('<16H',rom,symbols['gObjectEventPal_Player'])]
+if rom is not None:red=[rgb555(v) for v in struct.unpack_from('<16H',rom,symbols['gObjectEventPal_Player'])]
+else:
+    # pret's 8-bit JASC palette -> the ROM's 5-bit colour (gbagfx keeps the top 5 bits) -> 8-bit.
+    pal=read(pathlib.Path('graphics/object_events/palettes/player.pal')).decode().splitlines()[3:19]
+    red=[rgb555((r>>3)|((g>>3)<<5)|((b>>3)<<10)) for r,g,b in (map(int,l.split()) for l in pal)]
 # Sprite palette and General greenery colour the solid abstract character and trees.
 (ROOT/'data/art.json').write_text(json.dumps({'red_palette':red,'tree_palette':tileset('gTileset_General')[1][0]},indent=2))
-(ROOT/'data/art-provenance.json').write_text(json.dumps({'repository':'https://github.com/pret/pokefirered','revision':REV,'rom_sha1':hashlib.sha1(rom).hexdigest(),'rom_verified_tilesets':list(cache),'source_hashes':hashes,'textures':outputs},indent=2))
-print('Baked',len(outputs),'source textures; ROM-verified tiles, palettes and metatile definitions')
+(ROOT/'data/art-provenance.json').write_text(json.dumps({'repository':'https://github.com/pret/pokefirered','revision':REV,'rom_sha1':hashlib.sha1(rom).hexdigest() if rom else None,'rom_verified_tilesets':list(cache) if rom else [],'source_hashes':hashes,'textures':outputs},indent=2))
+print('Baked',len(outputs),'source textures;','ROM-verified tiles, palettes and metatile definitions' if rom else 'no ROM check (pret graphics only)')
