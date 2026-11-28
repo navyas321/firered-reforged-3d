@@ -26,6 +26,8 @@ const F_LETSGO_CHAR: u32 = 4096;
 /// faces the light.
 pub(super) const F_LOOK_ALBEDO: u32 = 8192;
 pub(super) const F_LOOK_LIGHT: u32 = 16384;
+/// Classic shading whose shaded side keeps its colour (`--char-shading classic-colour`, BL-2954, D-49).
+const F_CLASSIC_COLOUR: u32 = 32768;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -43,10 +45,22 @@ const TUNE: Vec4 = Vec4::new(1.7, 0.6, 0.93, 1.0);
 const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 
 /// `--char-shading letsgo` (hidden, off by default, D-48): people and Pokemon shaded the Let's Go way.
+/// `--char-shading classic-colour` (hidden, off by default, BL-2954 / D-49): classic lighting, colour
+/// from the texture.
 #[derive(Resource, Default, Clone, Copy)]
 pub(super) struct CharShading {
     pub letsgo: bool,
+    pub classic_colour: bool,
 }
+
+/// The look sheet's picture mode only for one model's materials (its glTF path), so the other people
+/// and Pokemon in the picture stay as they are and the subject can be told apart.
+#[derive(Resource, Default)]
+pub(super) struct LookOnly(pub Option<String>);
+
+/// Which glTF file each character material came from (for LookOnly).
+#[derive(Resource, Default)]
+pub(super) struct LgOwners(HashMap<AssetId<FieldMaterial>, String>);
 
 /// The look report's picture mode for every character material (0, F_LOOK_ALBEDO or F_LOOK_LIGHT).
 #[derive(Resource, Default)]
@@ -130,7 +144,7 @@ pub(super) fn swap(
     server: Res<AssetServer>,
     p: Res<Preferences>,
     mut lg_images: ResMut<LgImages>,
-    (shading, look): (Res<CharShading>, Res<LookPass>),
+    (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32)>>,
 ) {
     for (entity, material, extras) in &meshes {
@@ -183,6 +197,7 @@ pub(super) fn swap(
         if lg["side_uv"].as_u64() == Some(1) { flags |= F_SIDE_UV1; }
         if cloud.is_some() { flags |= F_CLOUD; }
         if kind == KIND_CHAR && shading.letsgo { flags |= F_LETSGO_CHAR; }
+        if kind == KIND_CHAR && shading.classic_colour { flags |= F_CLASSIC_COLOUR; }
         if kind == KIND_CHAR { flags |= look.mode; }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
@@ -223,6 +238,9 @@ pub(super) fn swap(
                 cloud,
             },
         });
+        if kind == KIND_CHAR {
+            owners.0.insert(handle.id(), path.to_string());
+        }
         cache.insert(material.0.id(), (handle.clone(), kind));
         c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
         if kind == KIND_SKY {
@@ -246,15 +264,20 @@ pub(super) fn toggle(p: Res<Preferences>, mut field: ResMut<Assets<FieldMaterial
     }
 }
 
-/// The look report's picture mode: set it on every character material when it changes.
-pub(super) fn look(look: Res<LookPass>, mut field: ResMut<Assets<FieldMaterial>>, mut last: Local<u32>) {
-    if *last == look.mode {
+/// The look report's picture mode: set it on every character material (or only on LookOnly's model's)
+/// when it changes.
+pub(super) fn look(look: Res<LookPass>, only: Res<LookOnly>, owners: Res<LgOwners>, mut field: ResMut<Assets<FieldMaterial>>, mut last: Local<(u32, Option<String>)>) {
+    if last.0 == look.mode && last.1 == only.0 {
         return;
     }
-    *last = look.mode;
-    for (_, m) in field.iter_mut() {
+    *last = (look.mode, only.0.clone());
+    let ids: Vec<AssetId<FieldMaterial>> = field.ids().collect();
+    for id in ids {
+        let mine = only.0.as_ref().is_none_or(|p| owners.0.get(&id) == Some(p));
+        let Some(m) = field.get_mut(id) else { continue };
         if m.extension.p.kind == KIND_CHAR {
-            m.extension.p.flags = (m.extension.p.flags & !(F_LOOK_ALBEDO | F_LOOK_LIGHT)) | look.mode;
+            let mode = if mine { look.mode } else { 0 };
+            m.extension.p.flags = (m.extension.p.flags & !(F_LOOK_ALBEDO | F_LOOK_LIGHT)) | mode;
         }
     }
 }

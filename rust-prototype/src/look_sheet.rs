@@ -4,14 +4,17 @@
 //! - `<key>-battle.png`: on the battle stage, in a wild battle against it (people stand beside the foe
 //!   of a wild battle against Pidgey, as they never fight there themselves).
 //! Pictures are of the 3D scene alone (no text or buttons). They show the default (classic) shading;
-//! `--char-shading letsgo` takes the Let's Go-style ones to compare; `--only a,b` picks kinds (default:
-//! the D-46 list).
+//! `--char-shading letsgo` or `--char-shading classic-colour` takes the other looks to compare; `--only
+//! a,b` picks kinds (default: the D-46 list). Each view is taken three times with the kind held still at
+//! the start of its idle (BL-2954): as drawn (`<key>-<view>.png`), its colour texture alone
+//! (`-albedo`), and how much each pixel faces the sun (`-light`); only the kind changes in the last two,
+//! so tools/look_sheet.py can find it and measure its lit and shaded sides.
 //! look-sheet.json lists each picture with a square around the kind for tools/look_sheet.py. Pictures stay
 //! local: never committed, never in CI.
 //! `--crowd` instead measures frame time on Route 1 with eight Pokémon (the first eight kinds) standing in
 //! front of the player: 900 frames once all are drawn, mean, median, 95th and 99th percentile, into
 //! look-sheet.json (run it with and without `--char-shading letsgo` to compare).
-use super::{SceneCamera, Simulation, battle_director, battle_screen, battle_stage, display, field_screen, models, persistence};
+use super::{SceneCamera, Simulation, battle_director, battle_screen, battle_stage, display, field_screen, letsgo_material, models, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -38,8 +41,18 @@ enum Stage {
     Done,
 }
 
+/// A view being taken three ways (BL-2954): which view, the kind's model and where it stands, and the step.
+#[derive(Clone, Copy, Debug)]
+struct Trio {
+    view: &'static str,
+    subject: Entity,
+    at: Vec3,
+    phase: u8,
+}
+
 #[derive(Resource, Default)]
 pub(super) struct LookSheet {
+    trio: Option<Trio>,
     dir: Option<PathBuf>,
     keys: Vec<String>,
     stage: Stage,
@@ -91,9 +104,11 @@ pub(super) fn drive(
     mut field: ResMut<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
     (director, catalog, target, time): (Res<battle_director::Director>, Res<models::Catalog>, Res<display::SceneTarget>, Res<Time>),
-    roots: Query<(&models::Character, &GlobalTransform)>,
+    mut roots: Query<(&mut models::Character, &GlobalTransform)>,
+    foes: Query<Entity, With<models::Character>>,
     cameras: Query<(&Camera, &GlobalTransform), With<SceneCamera>>,
     mut exit: MessageWriter<AppExit>,
+    (mut look, mut only): (ResMut<letsgo_material::LookPass>, ResMut<letsgo_material::LookOnly>),
 ) {
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
@@ -110,7 +125,8 @@ pub(super) fn drive(
         match sheet.stage {
             Stage::Field => sheet.next(Stage::Battle),
             _ => {
-                let letsgo = std::env::args().any(|a| a == "letsgo");
+                let args: Vec<String> = std::env::args().collect();
+                let shading = args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "classic".into());
                 let mut ms = sheet.frame_ms.clone();
                 ms.sort_by(f32::total_cmp);
                 let at = |q: f32| ms.get(((ms.len() as f32 - 1.) * q).round() as usize).copied().unwrap_or(0.);
@@ -123,7 +139,7 @@ pub(super) fn drive(
                     "p99_ms": at(0.99),
                 }));
                 let json = serde_json::json!({
-                    "shading": if letsgo { "letsgo" } else { "classic" },
+                    "shading": shading,
                     "pictures": sheet.pictures,
                     "crowd": crowd,
                     "notes": sheet.notes,
@@ -152,6 +168,42 @@ pub(super) fn drive(
         sheet.pictures.push(serde_json::json!({"key": key, "view": view, "file": file, "x": x, "y": y, "half": half}));
         c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(file)));
     };
+    // A view three ways, the kind held still (BL-2954): as drawn, its colour texture alone, its light.
+    if let Some(mut trio) = sheet.trio {
+        const SHOW: f32 = 0.25;
+        let wait = if trio.phase % 2 == 1 { SHOW } else if trio.phase == 0 { 0. } else { AFTER };
+        if sheet.since < wait {
+            return;
+        }
+        sheet.since = 0.;
+        match trio.phase {
+            0 => {
+                if let Ok((mut ch, _)) = roots.get_mut(trio.subject) {
+                    ch.hold(Some(0.));
+                }
+            }
+            1 => shot(&mut c, sheet, trio.view, trio.at),
+            2 => {
+                only.0 = Some(catalog.path(&key));
+                look.mode = letsgo_material::F_LOOK_ALBEDO;
+            }
+            3 => shot(&mut c, sheet, &format!("{}-albedo", trio.view), trio.at),
+            4 => look.mode = letsgo_material::F_LOOK_LIGHT,
+            5 => shot(&mut c, sheet, &format!("{}-light", trio.view), trio.at),
+            _ => {
+                look.mode = 0;
+                only.0 = None;
+                if let Ok((mut ch, _)) = roots.get_mut(trio.subject) {
+                    ch.hold(None);
+                }
+                sheet.trio = None;
+                return;
+            }
+        }
+        trio.phase += 1;
+        sheet.trio = Some(trio);
+        return;
+    }
     let ready = |e: Option<Entity>| e.and_then(|e| roots.get(e).ok()).is_some_and(|(r, _)| r.animated());
     match sheet.stage {
         Stage::Starter => {
@@ -225,8 +277,8 @@ pub(super) fn drive(
                 sheet.since = 0.;
             }
             1 if (ready(sheet.shown) && sheet.since > SETTLE) || sheet.since > LOAD_TIMEOUT => {
-                if let Some((_, t)) = sheet.shown.and_then(|e| roots.get(e).ok()) {
-                    shot(&mut c, sheet, "field", t.translation());
+                if let Some((e, t)) = sheet.shown.and_then(|e| roots.get(e).ok().map(|(_, t)| (e, t.translation()))) {
+                    sheet.trio = Some(Trio { view: "field", subject: e, at: t, phase: 0 });
                 } else {
                     sheet.notes.push(format!("{key}: not loaded on the field"));
                 }
@@ -277,11 +329,11 @@ pub(super) fn drive(
                 sheet.since = 0.;
             }
             2 if ((!person || ready(sheet.shown)) && sheet.since > SETTLE) || sheet.since > LOAD_TIMEOUT => {
-                let foe = roots.iter().find(|(r, _)| r.is_battle(1)).map(|(_, t)| t.translation());
-                let at = if person { sheet.shown.and_then(|e| roots.get(e).ok()).map(|(_, t)| t.translation()) } else { foe };
-                match at {
-                    Some(at) => shot(&mut c, sheet, "battle", at),
-                    None => sheet.notes.push(format!("{key}: not on the battle stage")),
+                let foe = foes.iter().find(|e| roots.get(*e).is_ok_and(|(r, _)| r.is_battle(1))).and_then(|e| roots.get(e).ok().map(|(_, t)| (Some(e), t.translation())));
+                let subject = if person { sheet.shown.and_then(|e| roots.get(e).ok().map(|(_, t)| (Some(e), t.translation()))) } else { foe };
+                match subject {
+                    Some((Some(e), at)) => sheet.trio = Some(Trio { view: "battle", subject: e, at, phase: 0 }),
+                    _ => sheet.notes.push(format!("{key}: not on the battle stage")),
                 }
                 sheet.sub = 3;
                 sheet.since = 0.;

@@ -18,6 +18,11 @@
 //   texture (people) gets one derived from its colour: darker and more saturated, by the median
 //   relation of Let's Go's own shadow textures to their colour textures. The rim is the surface's own
 //   colour times the material's rim colour, never plain white.
+// - with `--char-shading classic-colour` (hidden, off by default, BL-2954 / D-49), people and Pokemon
+//   keep the classic lighting's brightness at every pixel, so shadows fall exactly as in classic, but
+//   take their colour from their own texture: on the lit side its hue and saturation, on the shaded side
+//   the same hue with the saturation raised as Let's Go's own shadow textures raise it. Classic greys the
+//   shade because colourless light (the white rim, the reflections) is added on top of a dimmed texture.
 // It does not reproduce Let's Go's water scrolling or multi-layer blends.
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
@@ -72,6 +77,7 @@ const F_ON: u32 = 256u;
 const F_LETSGO_CHAR: u32 = 4096u;
 const F_LOOK_ALBEDO: u32 = 8192u;
 const F_LOOK_LIGHT: u32 = 16384u;
+const F_CLASSIC_COLOUR: u32 = 32768u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
 const PI: f32 = 3.141592653589793;
@@ -132,6 +138,22 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
     out.facing = select(0.5, facing / weight, weight > 0.0);
     out.full = full * view_bindings::view.exposure;
     return out;
+}
+
+// Classic with coloured shade (BL-2954): the classic colour `c` keeps its brightness (luminance) at
+// every pixel and takes its hue and saturation from the colour texture, richer where the surface turns
+// from the sun.
+fn classic_colour(c: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
+    let col = pbr_input.material.base_color.rgb;
+    let shade = smoothstep(0.35, 0.6, char_light(pbr_input).turn);
+    let grey = dot(col, LUMA);
+    let rich = max(vec3<f32>(grey) + (col - vec3<f32>(grey)) * DERIVED_SAT, vec3<f32>(0.0));
+    let tint = mix(col, rich, shade);
+    let t = dot(tint, LUMA);
+    if (t < 1e-4) {
+        return c;
+    }
+    return tint * (dot(c, LUMA) / t);
 }
 
 // Let's Go character shading (BL-2946): see the top of this file.
@@ -211,6 +233,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y;
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
         out.color = vec4<f32>((out.color.rgb + rim) * lg.tune.z, out.color.a);
+    }
+    if (lg.kind == KIND_CHAR && on && !toon && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
+        out.color = vec4<f32>(classic_colour(out.color.rgb, pbr_input), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif
