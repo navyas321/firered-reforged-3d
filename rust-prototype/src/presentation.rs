@@ -315,15 +315,22 @@ pub(super) fn setup(
         BorderRadius::all(px(8)),
     ))
     .with_children(|panel| {
-        panel.spawn((
-            Hud,
-            Text::new(""),
-            TextFont {
-                font_size: 19.,
-                ..default()
-            },
-            TextColor(Color::srgb_u8(255, 247, 215)),
-        ));
+        panel
+            .spawn((
+                Hud,
+                Text::new(""),
+                TextFont {
+                    font_size: 19.,
+                    ..default()
+                },
+                TextColor(HUD_TEXT),
+            ))
+            .with_children(|text| {
+                // Six team slots and the PC line (team_screen), empty otherwise.
+                for i in 0..7 {
+                    text.spawn((HudLine(i), TextSpan::new(""), TextFont { font_size: 19., ..default() }, TextColor(HUD_TEXT)));
+                }
+            });
     });
 }
 fn tree(c: &mut Commands, a: &Art, x: f32, z: f32) {

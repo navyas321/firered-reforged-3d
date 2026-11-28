@@ -524,9 +524,10 @@ pub(super) fn update(
     replay: Res<Replay>,
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
+    team: Res<super::team_screen::Team>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
-    if prefs.menu {
+    if prefs.menu || team.open {
         return;
     }
     // battle_setup.c resets immunity when entering any battle.
@@ -1465,6 +1466,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(Replay::new(false, Default::default(), false))
     .insert_resource(super::battle_screen::Screen::new(false))
     .insert_resource(super::roaming::Roamers::new(1))
+    .init_resource::<super::team_screen::Team>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
