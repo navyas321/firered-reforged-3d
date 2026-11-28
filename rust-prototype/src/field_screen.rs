@@ -1466,6 +1466,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(Replay::new(false, Default::default(), false))
     .insert_resource(super::battle_screen::Screen::new(false))
     .insert_resource(super::roaming::Roamers::new(1))
+    .init_resource::<super::team_screen::Team>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
