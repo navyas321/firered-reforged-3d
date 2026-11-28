@@ -14,6 +14,9 @@ pub struct Species {
     pub moves: Vec<String>,
     pub exp_yield: u32,
     pub ev_yield: [u16; 6],
+    /// The kind's growth curve (gExperienceTables index), from the core data.
+    #[serde(default)]
+    pub growth: usize,
 }
 #[derive(Clone, Deserialize)]
 pub struct Move {
@@ -37,6 +40,9 @@ pub struct Data {
     pub rival_personality: u32,
     pub ai_roots: Vec<String>,
     pub experience: Vec<u32>,
+    /// FireRed's six growth curves (experience needed per level), from the core data.
+    #[serde(default)]
+    pub growth_tables: Vec<Vec<u32>>,
 }
 impl Data {
     pub fn source() -> Self {
@@ -47,6 +53,7 @@ impl Data {
             let symbol = format!("SPECIES_{}", species.name.to_ascii_uppercase());
             if let Some(info) = core.ids.get(&symbol).and_then(|id| core.species.get(id)) {
                 species.abilities = info.abilities;
+                species.growth = info.growth;
                 if let Some(raw) = info.fields.get("types") {
                     let values: Vec<u8> = raw
                         .trim_matches(|c: char| c == '{' || c == '}' || c.is_whitespace())
@@ -59,6 +66,7 @@ impl Data {
                 }
             }
         }
+        data.growth_tables = core.experience.clone();
         for (name, mv) in &mut data.moves {
             if let Some(value) = core
                 .ids
@@ -189,6 +197,22 @@ impl Mon {
                 || species.types.contains(&8),
             last_move: None,
         }
+    }
+    /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
+    /// recalculates the stats and raises HP by the gain. Returns the levels reached. No new moves or
+    /// evolution yet (BL-2861 T2, plain levelling for 0.4.0, decision D-44).
+    pub fn gain_levels(&mut self, data: &Data, index: usize) -> Vec<u16> {
+        let table = data
+            .growth_tables
+            .get(data.species[index].growth)
+            .unwrap_or(&data.experience);
+        let mut reached = Vec::new();
+        while self.level < 100 && table.get(usize::from(self.level) + 1).is_some_and(|&need| self.experience >= need) {
+            self.level += 1;
+            self.recalculate(data, index);
+            reached.push(self.level);
+        }
+        reached
     }
     pub fn recalculate(&mut self, data: &Data, index: usize) {
         let old_max = self.stats[0];
@@ -1569,10 +1593,8 @@ impl Battle {
         let p_name = self.mons[0].name.clone();
         self.log
             .push(format!("{p_name} gained {gain} experience points!"));
-        if self.mons[0].experience >= data.experience[6] && self.mons[0].level < 6 {
-            self.mons[0].level = 6;
-            self.mons[0].recalculate(data, player_idx);
-            self.log.push(format!("{p_name} grew to level 6!"));
+        for level in self.mons[0].gain_levels(data, player_idx) {
+            self.log.push(format!("{p_name} grew to level {level}!"));
         }
     }
     fn end_turn_status_damage(&mut self, data: &Data) {
@@ -2148,6 +2170,25 @@ mod tests {
         // Two standing: half each, then the trainer-battle bonus.
         assert_eq!(b.exp_share, (base / 2).max(1) * 150 / 100);
         assert_eq!(b.mons[0].experience, before + b.exp_share);
+    }
+    /// D-44: levels follow the kind's growth curve, one at a time, stats and HP with them.
+    #[test]
+    fn levels_follow_the_kinds_growth_curve() {
+        let d = Data::source();
+        let kinds: std::collections::HashSet<usize> = d.species.iter().map(|s| s.growth).collect();
+        assert!(kinds.len() > 1, "every kind on one curve: growth not imported");
+        let mut b = Battle::new(&d, 0x1234);
+        let index = d.species.iter().position(|s| s.name.eq_ignore_ascii_case(&b.mons[0].name)).unwrap();
+        let table = d.growth_tables[d.species[index].growth].clone();
+        let m = &mut b.mons[0];
+        let (level, hp, max) = (m.level, m.hp, m.stats[0]);
+        // Banked experience for three more levels.
+        m.experience = table[usize::from(level) + 3] + 1;
+        assert_eq!(m.gain_levels(&d, index), vec![level + 1, level + 2, level + 3]);
+        assert!(m.stats[0] > max);
+        assert_eq!(m.hp, hp + (m.stats[0] - max));
+        // Nothing more until the next threshold.
+        assert!(m.gain_levels(&d, index).is_empty());
     }
     /// D-42: FireRed refuses a switch while trapped, in its own words.
     #[test]
