@@ -8,7 +8,7 @@
 ![Pallet Town in FireRed Reforged 3D](docs/screenshots/reforged-pallet.jpg)
 
 > [!IMPORTANT]
-> **This is a work in progress.** You can explore Pallet Town, Route 1 and Viridian City, choose a starter and battle your rival. The rest of the story isn't playable yet.
+> **This is a work in progress.** You can explore Pallet Town, Route 1 and Viridian City, choose a starter, battle your rival and the wild Pokémon in the grass. The rest of the story isn't playable yet.
 >
 > **No game files are included.** To get the battle sprites, the music and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
@@ -17,6 +17,8 @@
 - **One-file setup.** Download one file and open it. A first-time setup screen, like the ones Switch emulators use, lets you point it at your own game files with **Browse** buttons and does the rest.
 - **Controller support.** Xbox and PlayStation controllers work without any setup, and every on-screen prompt shows the button on the controller you are holding.
 - **Fullscreen and sharp graphics.** Switch to borderless fullscreen with one key, and the 3D world is drawn at 1080p, or at your screen's own resolution (up to 4K) in fullscreen.
+- **Wild Pokémon you can see.** In the tall grass of Routes 1 to 4, Route 22 and Viridian Forest, wild Pokémon walk around; walk into one to battle it. To play with FireRed's hidden encounters instead, turn off *Wild Pokemon walk around* in Settings.
+- **Battle music** from your own FireRed file, and a game speed of 1x, 2x or 4x for walking around.
 - **Hide the text box** with one key for clean screenshots. It comes back by itself whenever someone talks to you.
 - **The Let's Go look in one step.** Characters, scenery and battle arenas come from your own copy of Pokémon: Let's Go.
 - **Both FireRed (USA) cartridge versions work:** the original release and the later Rev 1.
@@ -95,8 +97,14 @@ Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, us
 **My controller's buttons act twice, or the game leaves fullscreen when I press Menu.**
 Steam is also sending your controller to the game as a keyboard (its desktop layout, used for programs that aren't Steam games), so each button arrives twice, and Menu with RB held becomes Alt+Tab. Turn off Steam's desktop controller layout (Steam > Settings > Controller), or start the game from Steam with Steam Input turned off for it.
 
+**I'm stuck and can't move.**
+Open Settings and choose **I'm stuck** (U): you go back to the last Pokémon Center you used, or home, at no cost.
+
+**I updated, but there's no battle music and Charmander's flame is missing.**
+Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
+
 **What doesn't work yet?**
-The story after the first rival battle, wild Pokémon in tall grass, and music during battles. Some building interiors and townspeople still use simple stand-in models. These are being worked on.
+The story after the first rival battle. You have the five Poké Balls from the start and no way to get more. Pokémon Centers and Mom don't heal yet: your team is healed only after you lose a battle. Only your first healthy Pokémon fights, and if it faints you lose the battle even when others could still fight. Your Pokémon don't grow past level 6, and past Route 4 some wild Pokémon know moves the battles can't run yet. Only Bulbasaur, Charmander, Squirtle, Pidgey and Rattata have Let's Go models; other wild Pokémon show as a shaking tuft of grass. Some building interiors and townspeople still use simple stand-in models. These are being worked on.
 
 ## Credits and legal
 
