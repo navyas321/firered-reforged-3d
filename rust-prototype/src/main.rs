@@ -198,7 +198,14 @@ struct SpeedHint {
 struct TextBoxShown(bool);
 /// The text box always shows while it carries something to read or answer.
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
-    p.menu || s.game.dialogue.is_some() || field.active() || slice_start::needs_starter(p, session) || !session.error.is_empty() || p.speed_hint.left > 0.
+    p.menu
+        || s.game.dialogue.is_some()
+        || field.active()
+        || slice_start::needs_starter(p, session)
+        || !session.error.is_empty()
+        || p.speed_hint.left > 0.
+        || session.question.is_some()
+        || session.notice.is_some()
 }
 impl Simulation {
     /// Moves the player to another place (BL-2926): map, tile, facing and height. A movement in
@@ -401,11 +408,13 @@ fn main() {
         prefs.third_person = !args.iter().any(|a| a == "--bot-classic"); // same mouse camera as the real game
         prefs.menu = false;
     }
-    let mut persistence = persistence::Session::open(
+    // Progress loads on start, always (T1); test runs never touch the player's save.
+    let mut persistence = persistence::Session::open_with_seed(
         base.join("native-state.json"),
-        prefs.native_state && !qa,
+        !qa,
         &mut game,
         &world,
+        persistence::new_game_seed(&args),
     );
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
@@ -688,6 +697,7 @@ fn main() {
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
+        .add_systems(Last, persistence::on_exit)
         .init_resource::<models::ModelCache>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
@@ -811,11 +821,35 @@ fn input(
         interact: s.controls.interact,
         ..Default::default()
     };
+    // The start question (T1): the recovery point is newer than the save. 1 continues from it.
+    if session.question.is_some() {
+        s.controls = Input::default();
+        s.free_vector = [0., 0.];
+        let answer = if keys.just_pressed(KeyCode::Digit1) {
+            Some(true)
+        } else if keys.just_pressed(KeyCode::Digit2) {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(from_recovery) = answer {
+            let world = s.world.clone();
+            session.answer(from_recovery, &mut s.game, &world);
+            let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+            s.place(&map, cell, Some(facing));
+        }
+        return;
+    }
+    // F5 saves while exploring.
+    if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
+        let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+        session.notice = Some((line, 4.));
+    }
     if p.menu {
         s.controls = Input::default();
         if keys.just_pressed(KeyCode::KeyR) {
             if p.reset_pending {
-                match session.reset(&mut s.game, p.native_state) {
+                match session.reset(&mut s.game, true) {
                     Ok(()) => {
                         field.reset_world(&mut s);
                         *field = field_screen::Field::new(session.state.rng.next16());
@@ -870,9 +904,11 @@ fn input(
             }
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit9) {
-            p.native_state = !p.native_state;
-            p.save();
+        // Save (T1): an action, not a switch.
+        if keys.just_pressed(KeyCode::Digit9) && !battle.active {
+            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+            session.notice = Some((line, 4.));
+            p.menu = false;
         }
         if keys.just_pressed(KeyCode::KeyJ) {
             p.roaming = !p.roaming;
@@ -1156,6 +1192,20 @@ fn hud(
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
         body.push_str(&format!("\nGame speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
+    }
+    if let Some(q) = &session.question {
+        let (one, two) = if pad_ui {
+            (pad.name(bevy::input::gamepad::GamepadButton::South), pad.name(bevy::input::gamepad::GamepadButton::East))
+        } else {
+            ("1", "2")
+        };
+        body = match &q.saved {
+            Some(saved) => format!("You stopped at {} at {} without saving.\n\n{one}: Continue from there    {two}: Go back to your save from {saved}", q.place, q.stopped),
+            None => format!("You stopped at {} at {} without saving.\n\n{one}: Continue from there    {two}: Start a new game", q.place, q.stopped),
+        };
+    }
+    if let Some((line, _)) = &session.notice {
+        body.push_str(&format!("\n{line}"));
     }
     if !session.error.is_empty() {
         body.push_str(&format!("\n{}", session.error));

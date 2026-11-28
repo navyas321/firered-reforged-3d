@@ -118,6 +118,9 @@ pub struct Pokemon {
     pub status: u32,
     #[serde(default = "default_poke_ball")]
     pub poke_ball: u16,
+    /// The player's name for it (save format 2, BL-2917; nothing sets or shows it yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
 }
 impl Pokemon {
     /// Core subset of CreateBoxMon/CreateMon; met/OT text metadata deferred.
@@ -177,6 +180,7 @@ impl Pokemon {
             held_item: 0,
             status: 0,
             poke_ball: data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4),
+            nickname: None,
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order.
         for &[learn_level, move_id] in &info.learnset {
@@ -270,6 +274,9 @@ pub struct BoxPokemon {
     pub held_item: u16,
     #[serde(default = "default_poke_ball")]
     pub poke_ball: u16,
+    /// The player's name for it (save format 2, BL-2917; nothing sets or shows it yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nickname: Option<String>,
 }
 impl From<Pokemon> for BoxPokemon {
     fn from(mon: Pokemon) -> Self {
@@ -287,6 +294,7 @@ impl From<Pokemon> for BoxPokemon {
             ability_num: mon.ability_num,
             held_item: mon.held_item,
             poke_ball: mon.poke_ball,
+            nickname: mon.nickname,
         }
     }
 }

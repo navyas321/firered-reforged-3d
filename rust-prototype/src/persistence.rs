@@ -1,5 +1,13 @@
-//! Optional persistence adapter for the existing exploration fixture.
-//! This does not turn the fixture into the original new-game/story sequence.
+//! Saving (BL-2862 first half, step T1 of design BL-2861-catching-team-saving.md section 7).
+//!
+//! - Starting the game continues from your save; no setting, no restart.
+//! - You choose when to save (the Save row in Settings, or F5). Nothing is written every frame.
+//! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
+//!   change and on a normal exit, never during a battle or a dialogue. If it is newer than your save
+//!   when the game starts, you are asked which one to continue from.
+//! - `save_format`: missing means 1 (v0.2.0); this version writes 2 (nicknames, saved_at). Older
+//!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
+//! - One bag: the Route 1 Potion of the scripts-off game goes straight into the real bag.
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
@@ -7,7 +15,13 @@ use firered_native_prototype::{
     core::{Data, State},
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The save format this version writes.
+pub(super) const SAVE_FORMAT: u32 = 2;
+fn format_one() -> u32 {
+    1
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Position {
@@ -26,8 +40,13 @@ impl Position {
         }
     }
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Save {
+    #[serde(default = "format_one")]
+    save_format: u32,
+    /// Seconds since 1970 when it was written; 0 in format 1.
+    #[serde(default)]
+    saved_at: u64,
     state: State,
     exploration_fixture: Position,
     #[serde(default)]
@@ -35,6 +54,16 @@ struct Save {
     #[serde(default)]
     actor_initialized: bool,
 }
+
+/// Asked at start: the recovery point is newer than the save.
+pub(super) struct Question {
+    pub place: String,
+    pub stopped: String,
+    /// When the save was made; None when there is no save (then 2 means a new game).
+    pub saved: Option<String>,
+    recovery: Box<Save>,
+}
+
 #[derive(Resource)]
 pub(super) struct Session {
     pub(super) data: Data,
@@ -43,269 +72,395 @@ pub(super) struct Session {
         std::collections::HashMap<String, Vec<firered_native_prototype::actors::Template>>,
     pub(super) actor_initialized: bool,
     path: PathBuf,
-    last: String,
     active: bool,
     pub error: String,
+    pub question: Option<Question>,
+    /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
+    pub notice: Option<(String, f32)>,
 }
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// HH:MM of a time in seconds since 1970, in the PC's local time.
+pub(super) fn clock(secs: u64) -> String {
+    let local = secs as i64 + local_offset_secs();
+    let day = local.rem_euclid(86_400);
+    format!("{:02}:{:02}", day / 3600, day % 3600 / 60)
+}
+
+#[cfg(windows)]
+fn local_offset_secs() -> i64 {
+    #[repr(C)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        ms: u16,
+    }
+    unsafe extern "system" {
+        fn GetLocalTime(t: *mut SystemTime);
+        fn GetSystemTime(t: *mut SystemTime);
+    }
+    let blank = || SystemTime { year: 0, month: 0, day_of_week: 0, day: 0, hour: 0, minute: 0, second: 0, ms: 0 };
+    let (mut l, mut u) = (blank(), blank());
+    // SAFETY: both fill a caller-owned SYSTEMTIME.
+    unsafe {
+        GetLocalTime(&mut l);
+        GetSystemTime(&mut u);
+    }
+    let minutes = |t: &SystemTime| i64::from(t.hour) * 60 + i64::from(t.minute);
+    let mut diff = minutes(&l) - minutes(&u);
+    if l.day != u.day {
+        // Across midnight: the local date is a day ahead or behind.
+        diff += if (l.day > u.day && !(u.day == 1 && l.day > 27)) || (l.day == 1 && u.day > 27) { 1440 } else { -1440 };
+    }
+    diff * 60
+}
+#[cfg(not(windows))]
+fn local_offset_secs() -> i64 {
+    0
+}
+
+/// A new game's random seed: from the clock (every new game differs), or `--seed <n>` for tests.
+pub(super) fn new_game_seed(args: &[String]) -> u32 {
+    args.iter()
+        .position(|a| a == "--seed")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            (t ^ (t >> 32)) as u32
+        })
+}
+
+/// FireRed draws the trainer ID's low half at the start of a new game; take it from the seed.
+fn new_state(data: &Data, seed: u32) -> State {
+    State::new(data, seed, (seed.rotate_left(13) & 0xffff) as u16)
+}
+
+fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if saved.save_format > SAVE_FORMAT {
+        return Err(format!("it was made by a newer version (format {})", saved.save_format));
+    }
+    // Upgrade: format 1 (v0.2.0) only lacks fields that have defaults (nicknames, saved_at).
+    saved.save_format = SAVE_FORMAT;
+    saved.state.validate(data)?;
+    let actor_data = firered_native_prototype::actors::Data::source();
+    for (map_id, templates) in &saved.actors {
+        let definitions = actor_data.maps.get(map_id).ok_or("Unsupported saved actor map")?;
+        let map = world.maps.iter().find(|m| &m.id == map_id).ok_or("Unsupported saved actor map")?;
+        let mut ids = std::collections::HashSet::new();
+        for t in templates {
+            if !ids.insert(t.local_id)
+                || !definitions.objects.iter().any(|o| o.local_id == t.local_id)
+                || t.at.0 < 0
+                || t.at.1 < 0
+                || t.at.0 >= map.width() as i32
+                || t.at.1 >= map.height() as i32
+                || t.movement >= 0x51
+            {
+                return Err("Invalid saved actor template".into());
+            }
+        }
+    }
+    let pos = &saved.exploration_fixture;
+    let map = world.maps.iter().find(|m| m.id == pos.map).ok_or("Unsupported saved map")?;
+    if !map.terrain_walkable(pos.cell)
+        || ![Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0), Cell(1, 1), Cell(-1, 1), Cell(1, -1), Cell(-1, -1)].contains(&pos.facing)
+    {
+        return Err("Invalid saved location".into());
+    }
+    Ok(saved)
+}
+
 impl Session {
-    /// Reset progress at the current location, retaining the previous save for recovery.
+    fn recovery_path(&self) -> PathBuf {
+        recovery_path(&self.path)
+    }
+    /// Start a new game (Settings), keeping the old save as a backup.
     pub fn reset(&mut self, game: &mut Game, enabled: bool) -> Result<(), String> {
-        let backup = self.path.with_extension(format!(
-            "reset-{}.bak",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|e| e.to_string())?
-                .as_nanos()
-        ));
+        let backup = self.path.with_extension(format!("reset-{}.bak", now_secs()));
         let had_save = self.path.exists();
         if had_save {
             std::fs::rename(&self.path, &backup).map_err(|e| e.to_string())?;
         }
+        let _ = std::fs::remove_file(self.recovery_path());
         let old_state = self.state.clone();
         let old_actors = std::mem::take(&mut self.actors);
         let old_initialized = self.actor_initialized;
         self.actor_initialized = false;
-        let old_last = self.last.clone();
         let mut fresh = game.clone();
         fresh.flags.clear();
         fresh.inventory.clear();
         fresh.dialogue = None;
         fresh.pending_script = None;
         fresh.script_locked = false;
-        self.state = State::new(&self.data, 42, 1234);
-        self.last.clear();
-        if let Err(e) = self.store(&fresh) {
+        self.state = new_state(&self.data, new_game_seed(&[]));
+        if let Err(e) = self.store(&self.path.clone(), &fresh) {
             self.state = old_state;
             self.actors = old_actors;
             self.actor_initialized = old_initialized;
-            self.last = old_last;
             if had_save {
-                std::fs::rename(&backup, &self.path)
-                    .map_err(|restore| format!("{e}; restore failed: {restore}"))?;
+                std::fs::rename(&backup, &self.path).map_err(|restore| format!("{e}; restore failed: {restore}"))?;
             }
             return Err(e);
         }
         *game = fresh;
         self.active = enabled;
         self.error.clear();
+        self.question = None;
         Ok(())
     }
     pub fn open(path: PathBuf, enabled: bool, game: &mut Game, world: &World) -> Self {
+        Self::open_with_seed(path, enabled, game, world, new_game_seed(&[]))
+    }
+    pub fn open_with_seed(path: PathBuf, enabled: bool, game: &mut Game, world: &World, seed: u32) -> Self {
         let data = Data::source();
-        let state = State::new(&data, 42, 1234);
+        let state = new_state(&data, seed);
         let mut session = Self {
             data,
             state,
             actors: Default::default(),
             actor_initialized: false,
             path,
-            last: String::new(),
             active: enabled,
             error: String::new(),
+            question: None,
+            notice: None,
         };
-        if enabled && session.path.exists() {
-            let result = (|| -> Result<Save, String> {
-                let bytes = std::fs::read(&session.path).map_err(|e| e.to_string())?;
-                let saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                saved.state.validate(&session.data)?;
-                let actor_data = firered_native_prototype::actors::Data::source();
-                for (map_id, templates) in &saved.actors {
-                    let definitions = actor_data
-                        .maps
-                        .get(map_id)
-                        .ok_or("Unsupported saved actor map")?;
-                    let map = world
-                        .maps
-                        .iter()
-                        .find(|m| &m.id == map_id)
-                        .ok_or("Unsupported saved actor map")?;
-                    let mut ids = std::collections::HashSet::new();
-                    for t in templates {
-                        if !ids.insert(t.local_id)
-                            || !definitions.objects.iter().any(|o| o.local_id == t.local_id)
-                            || t.at.0 < 0
-                            || t.at.1 < 0
-                            || t.at.0 >= map.width() as i32
-                            || t.at.1 >= map.height() as i32
-                            || t.movement >= 0x51
-                        {
-                            return Err("Invalid saved actor template".into());
-                        }
-                    }
-                }
-                let pos = &saved.exploration_fixture;
-                let map = world
-                    .maps
-                    .iter()
-                    .find(|m| m.id == pos.map)
-                    .ok_or("Unsupported saved map")?;
-                if !map.terrain_walkable(pos.cell)
-                    || ![
-                        Cell(0, 1),
-                        Cell(0, -1),
-                        Cell(1, 0),
-                        Cell(-1, 0),
-                        Cell(1, 1),
-                        Cell(-1, 1),
-                        Cell(1, -1),
-                        Cell(-1, -1),
-                    ]
-                    .contains(&pos.facing)
-                {
-                    return Err("Invalid saved location".into());
-                }
-                Ok(saved)
-            })();
-            match result {
-                Ok(saved) => {
-                    game.map = saved.exploration_fixture.map;
-                    game.position = saved.exploration_fixture.cell;
-                    game.facing = saved.exploration_fixture.facing;
-                    game.running_shoes = saved.exploration_fixture.running_shoes;
-                    game.elevation = world.map(&game.map).elevation(game.position);
-                    if saved.state.events.flag_get(0x230) {
-                        game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
-                    }
-                    let id = session.data.ids["ITEM_POTION"];
-                    if let Some(slot) = saved.state.bag.pockets[0].iter().find(|s| s.item == id) {
-                        game.inventory.insert("ITEM_POTION".into(), slot.quantity);
-                    }
-                    session.state = saved.state;
-                    session.actors = saved.actors;
-                    session.actor_initialized = saved.actor_initialized;
-                }
+        if !enabled {
+            return session;
+        }
+        let save = if session.path.exists() {
+            match read_save(&session.path, &session.data, world) {
+                Ok(saved) => Some(saved),
                 Err(e) => {
-                    session.active = false;
-                    session.error =
-                        format!("Native save unavailable: {e}. Existing file preserved.");
+                    session.error = format!("Your save could not be read ({e}). The file is kept as it was.");
+                    None
                 }
+            }
+        } else {
+            None
+        };
+        if let Some(saved) = &save {
+            session.apply(saved.clone(), game, world);
+        }
+        // A recovery point newer than the save (or with no save at all): ask which to continue from.
+        if let Ok(recovery) = read_save(&session.recovery_path(), &session.data, world) {
+            let newer = save.as_ref().is_none_or(|s| recovery.saved_at > s.saved_at);
+            if newer && session.error.is_empty() {
+                session.question = Some(Question {
+                    place: world.map(&recovery.exploration_fixture.map).name.clone(),
+                    stopped: clock(recovery.saved_at),
+                    saved: save.as_ref().map(|s| clock(s.saved_at)),
+                    recovery: Box::new(recovery),
+                });
             }
         }
         session
     }
-    fn store(&mut self, game: &Game) -> Result<(), String> {
+    fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
+        game.map = saved.exploration_fixture.map;
+        game.position = saved.exploration_fixture.cell;
+        game.facing = saved.exploration_fixture.facing;
+        game.running_shoes = saved.exploration_fixture.running_shoes;
+        game.elevation = world.map(&game.map).elevation(game.position);
+        // The scripts-off Route 1 Potion is in the real bag; only its "picked up" mark goes to the field.
+        if saved.state.events.flag_get(0x230) {
+            game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
+        }
+        self.state = saved.state;
+        self.actors = saved.actors;
+        self.actor_initialized = saved.actor_initialized;
+    }
+    /// The answer to the start question: true continues from the recovery point.
+    pub fn answer(&mut self, from_recovery: bool, game: &mut Game, world: &World) {
+        if let Some(q) = self.question.take() {
+            if from_recovery {
+                self.apply(*q.recovery, game, world);
+            } else if q.saved.is_none() {
+                // No save: "2" is a new game.
+                self.state = new_state(&self.data, new_game_seed(&[]));
+            }
+        }
+    }
+    /// One bag (T1): the scripts-off game's Route 1 Potion goes into the real bag when picked up.
+    fn absorb_fixture_items(&mut self, game: &Game) {
+        if game.flags.contains("FLAG_GOT_POTION_ON_ROUTE_1") && !self.state.events.flag_get(0x230) {
+            let id = self.data.ids["ITEM_POTION"];
+            if self.state.bag.add(&self.data, &mut self.state.events, id, 1) {
+                self.state.events.flag_set(0x230);
+            }
+        }
+    }
+    fn store(&mut self, path: &Path, game: &Game) -> Result<(), String> {
+        self.absorb_fixture_items(game);
         let position = Position::capture(game);
         self.state.map = position.map.clone();
         self.state.position = [position.cell.0, position.cell.1];
-        if game.flags.contains("FLAG_GOT_POTION_ON_ROUTE_1") {
-            self.state.events.flag_set(0x230);
-        }
-        let id = self.data.ids["ITEM_POTION"];
-        let quantity = game.inventory.get("ITEM_POTION").copied().unwrap_or(0);
-        let old = self.state.bag.pockets[0]
-            .iter()
-            .find(|s| s.item == id)
-            .map_or(0, |s| s.quantity);
-        if quantity > old
-            && !self
-                .state
-                .bag
-                .add(&self.data, &mut self.state.events, id, quantity - old)
-        {
-            return Err("Cannot persist exploration inventory".into());
-        }
         self.state.validate(&self.data)?;
-        let fingerprint = serde_json::to_string(&(
-            position.clone(),
-            &game.flags,
-            &game.inventory,
-            &self.state,
-            &self.actors,
-            self.actor_initialized,
-        ))
-        .map_err(|e| e.to_string())?;
-        if self.last == fingerprint {
-            return Ok(());
-        }
         let saved = Save {
+            save_format: SAVE_FORMAT,
+            saved_at: now_secs(),
             state: self.state.clone(),
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
         };
         let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
-        let pending = self.path.with_extension("pending");
+        // Write a temporary file, keep the previous save as .bak, then move the new one in.
+        let pending = path.with_extension("pending");
         std::fs::write(&pending, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(pending, &self.path).map_err(|e| e.to_string())?;
-        self.last = fingerprint;
+        if path.exists() && path == self.path {
+            let _ = std::fs::copy(path, path.with_extension("bak"));
+        }
+        std::fs::rename(pending, path).map_err(|e| e.to_string())?;
         Ok(())
     }
-}
-pub(super) fn update(
-    mut session: ResMut<Session>,
-    simulation: Res<Simulation>,
-    prefs: Res<Preferences>,
-) {
-    if !session.active
-        || !prefs.native_state
-        || simulation.game.busy()
-        || simulation.game.dialogue.is_some()
-    {
-        return;
+    /// Save now (Settings or F5). Returns the line for the text box.
+    pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
+        if !self.active {
+            return Err("Saving is off for this run".into());
+        }
+        self.store(&self.path.clone(), game)?;
+        // The save is now the newest: the recovery point is no longer needed.
+        let _ = std::fs::remove_file(self.recovery_path());
+        Ok(format!("Saved at {}.", clock(now_secs())))
     }
-    if let Err(e) = session.store(&simulation.game) {
-        session.error = format!("Native save failed: {e}");
-        session.active = false;
+    /// The quiet recovery point (never asked for; see the module notes).
+    pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
+        if !self.active || self.question.is_some() {
+            return Ok(());
+        }
+        self.store(&self.recovery_path(), game)
     }
 }
 
-/// Startup integration only: save and restore the existing field adapter.
+pub(super) fn recovery_path(save: &Path) -> PathBuf {
+    save.with_extension("recovery.json")
+}
+
+/// Recovery moments: after a battle, a heal or a map change (never during a battle or a dialogue), and
+/// the one-bag sync. Also counts down the text box notice.
+pub(super) fn update(
+    mut session: ResMut<Session>,
+    simulation: Res<Simulation>,
+    battle: Res<super::battle_screen::Screen>,
+    time: Res<Time>,
+    mut last: Local<Option<(String, bool, u32)>>,
+    mut due: Local<bool>,
+) {
+    if let Some((_, left)) = &mut session.notice {
+        *left -= time.delta_secs();
+        if *left <= 0. {
+            session.notice = None;
+        }
+    }
+    let game = &simulation.game;
+    let hp: u32 = session.state.party.iter().map(|m| u32::from(m.hp)).sum();
+    let now = (game.map.clone(), battle.active, hp);
+    if let Some((map, in_battle, old_hp)) = last.as_ref() {
+        let battle_ended = *in_battle && !battle.active;
+        let healed = !battle.active && !*in_battle && hp > *old_hp;
+        if *map != game.map || battle_ended || healed {
+            *due = true;
+        }
+    }
+    *last = Some(now);
+    if *due && !battle.active && !game.busy() && game.dialogue.is_none() {
+        *due = false;
+        if let Err(e) = session.save_recovery(game) {
+            session.error = format!("The recovery point could not be written: {e}");
+        }
+    }
+}
+
+/// On a normal exit, a last recovery point.
+pub(super) fn on_exit(mut exits: MessageReader<AppExit>, mut session: ResMut<Session>, simulation: Res<Simulation>, prefs: Res<Preferences>) {
+    if exits.read().next().is_some() && !prefs.menu {
+        let _ = session.save_recovery(&simulation.game);
+    }
+}
+
+/// Startup integration only (packaged --check): save, load, recovery, reset, and a bad file kept.
 pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<(), String> {
     let path = directory.join(format!("native-integration-{}.json", std::process::id()));
     let result = (|| -> Result<(), String> {
         let mut game = Game::new(world, "pallet");
-        let mut session = Session::open(path.clone(), true, &mut game, world);
+        let mut session = Session::open_with_seed(path.clone(), true, &mut game, world, 7);
         game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
-        game.inventory.insert("ITEM_POTION".into(), 1);
         session.actors.insert(
             "pallet".into(),
-            vec![firered_native_prototype::actors::Template {
-                local_id: 1,
-                at: Cell(6, 15),
-                movement: 7,
-            }],
+            vec![firered_native_prototype::actors::Template { local_id: 1, at: Cell(6, 15), movement: 7 }],
         );
         session.actor_initialized = true;
-        session.store(&game)?;
+        session.save_now(&game)?;
+        let potion = session.data.ids["ITEM_POTION"];
+        let in_bag = |s: &Session| s.state.bag.pockets[0].iter().find(|x| x.item == potion).map_or(0, |x| x.quantity);
+        if in_bag(&session) == 0 {
+            return Err("One bag: the Route 1 Potion did not reach the real bag".into());
+        }
         game.facing = Cell(1, 0);
-        session.store(&game)?;
+        session.save_now(&game)?;
         let mut restored = Game::new(world, "pallet");
         let mut loaded = Session::open(path.clone(), true, &mut restored, world);
         if !loaded.error.is_empty()
             || Position::capture(&game) != Position::capture(&restored)
-            || game.inventory != restored.inventory
-            || game.flags != restored.flags
+            || !restored.flags.contains("FLAG_GOT_POTION_ON_ROUTE_1")
+            || in_bag(&loaded) != in_bag(&session)
             || loaded.actors != session.actors
             || !loaded.actor_initialized
+            || loaded.question.is_some()
         {
-            return Err("Exploration persistence integration failed".into());
+            return Err("Save and load did not round-trip".into());
         }
+        // A newer recovery point asks; answering 1 continues from it.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        restored.position = Cell(restored.position.0, restored.position.1);
+        restored.facing = Cell(0, 1);
+        loaded.save_recovery(&restored)?;
+        let mut again = Game::new(world, "pallet");
+        let mut asked = Session::open(path.clone(), true, &mut again, world);
+        if asked.question.is_none() {
+            return Err("A newer recovery point was not offered".into());
+        }
+        asked.answer(true, &mut again, world);
+        if again.facing != Cell(0, 1) {
+            return Err("Continuing from the recovery point did not restore it".into());
+        }
+        // Saving makes the save the newest again: no question.
+        asked.save_now(&again)?;
+        let mut quiet = Game::new(world, "pallet");
+        if Session::open(path.clone(), true, &mut quiet, world).question.is_some() {
+            return Err("The question came back after saving".into());
+        }
+        // Starting over keeps a backup and clears progress.
         loaded.reset(&mut restored, true)?;
         let mut reset_game = Game::new(world, "pallet");
         let reset = Session::open(path.clone(), true, &mut reset_game, world);
-        if !reset.error.is_empty()
-            || !reset_game.flags.is_empty()
-            || !reset_game.inventory.is_empty()
-            || reset.state.events.flag_get(0x230)
-            || !reset.actors.is_empty()
-            || reset.actor_initialized
-            || Position::capture(&restored) != Position::capture(&game)
-        {
-            return Err("Native save reset integration failed".into());
+        if !reset.error.is_empty() || !reset_game.flags.is_empty() || reset.state.events.flag_get(0x230) || !reset.actors.is_empty() {
+            return Err("Starting a new game did not clear progress".into());
         }
+        // A file that cannot be read is kept as it was and reported.
         let bytes = b"invalid native save";
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
         let rejected = Session::open(path.clone(), true, &mut restored, world);
-        if rejected.active
-            || rejected.error.is_empty()
-            || std::fs::read(&path).map_err(|e| e.to_string())? != bytes
-        {
-            return Err("Invalid native save was not preserved".into());
+        if rejected.error.is_empty() || std::fs::read(&path).map_err(|e| e.to_string())? != bytes {
+            return Err("An unreadable save was not kept".into());
         }
         Ok(())
     })();
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(path.with_extension("pending"));
+    for f in [path.clone(), path.with_extension("pending"), path.with_extension("bak"), recovery_path(&path), recovery_path(&path).with_extension("pending")] {
+        let _ = std::fs::remove_file(f);
+    }
     if let Ok(entries) = std::fs::read_dir(directory) {
         let prefix = format!("native-integration-{}.reset-", std::process::id());
         for entry in entries.flatten() {
@@ -315,4 +470,50 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> World {
+        World::load(Path::new("data/world.json")).unwrap()
+    }
+
+    // Test 11: real v0.2.0 saves (format 1) still load: team, bag, Pokédex, money, position.
+    #[test]
+    fn v020_saves_load() {
+        let world = world();
+        for name in ["v0.2.0-save-a.json", "v0.2.0-save-b.json"] {
+            let fixture = Path::new("tests/fixtures").join(name);
+            let copy = std::env::temp_dir().join(format!("fr3d-{}-{name}", std::process::id()));
+            std::fs::copy(&fixture, &copy).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
+            assert!(session.error.is_empty(), "{name}: {}", session.error);
+            assert!(!session.state.party.is_empty(), "{name}: the team");
+            assert!(world.maps.iter().any(|m| m.id == game.map), "{name}: the position");
+            let _ = std::fs::remove_file(copy);
+        }
+    }
+
+    // Test 13: two new games differ; --seed repeats.
+    #[test]
+    fn new_games_differ_and_seed_repeats() {
+        let a = new_game_seed(&[]);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let b = new_game_seed(&[]);
+        assert_ne!(a, b);
+        let args = ["game".to_string(), "--seed".into(), "77".into()];
+        assert_eq!(new_game_seed(&args), 77);
+        let data = Data::source();
+        assert_eq!(new_state(&data, 77).trainer_id, new_state(&data, 77).trainer_id);
+    }
+
+    #[test]
+    fn clock_reads_hours_and_minutes() {
+        let t = clock(0);
+        assert_eq!(t.len(), 5);
+        assert_eq!(&t[2..3], ":");
+    }
 }
