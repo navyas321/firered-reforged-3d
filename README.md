@@ -101,10 +101,10 @@ Steam is also sending your controller to the game as a keyboard (its desktop lay
 Open Settings and choose **I'm stuck** (U): you go back to the last Pokémon Center you used, or home, at no cost.
 
 **I updated, but there's no battle music and Charmander's flame is missing.**
-Run this version's setup again and add your FireRed and Let's Go files. Battle music and the fixed Let's Go models are made from your files during setup, so an older import doesn't have them.
+Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story after the first rival battle. Your Pokémon don't grow past level 6 yet, and past Route 4 some wild Pokémon know moves the battles can't run yet. Only Bulbasaur, Charmander, Squirtle, Pidgey and Rattata have Let's Go models; other wild Pokémon show as a shaking tuft of grass. Some building interiors and townspeople still use simple stand-in models. These are being worked on.
+The story after the first rival battle. You have the five Poké Balls from the start and no way to get more. Pokémon Centers and Mom don't heal yet: your team is healed only after you lose a battle. Only your first healthy Pokémon fights, and if it faints you lose the battle even when others could still fight. Your Pokémon don't grow past level 6, and past Route 4 some wild Pokémon know moves the battles can't run yet. Only Bulbasaur, Charmander, Squirtle, Pidgey and Rattata have Let's Go models; other wild Pokémon show as a shaking tuft of grass. Some building interiors and townspeople still use simple stand-in models. These are being worked on.
 
 ## Credits and legal
 

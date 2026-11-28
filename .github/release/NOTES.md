@@ -9,6 +9,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 ### What's new in 0.3.0
 
 - **Wild Pokémon in the grass.** On Routes 1 to 4, Route 22 and Viridian Forest, wild Pokémon walk around in the tall grass; walk into one to battle it. Prefer FireRed's hidden encounters? Turn off *Wild Pokemon walk around* in Settings. *Wild Pokemon in tall grass* turns wild battles off.
+  **Your progress isn't kept unless you turn saving on:** open Settings, turn on **Save my progress**, then restart the game once. Without it, the Pokémon you catch are gone when you close the game.
 - **Battle and victory music** from your own FireRed file.
 - **Smoother movement** on screens faster than 60 Hz: no more doubled edges while walking.
 - **Game speed** 1x, 2x or 4x: press Z, or hold L3 (the left stick) on a controller. Every start is at 1x.
@@ -18,8 +19,17 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Settings:** plain names, and left and right move between the two columns.
 - **Setup:** a smaller download, and licence notices for everything it includes.
 
-**Updating from 0.2.0:** run this setup; your save and settings are kept. To get battle music and the fixed Let's Go models, add your FireRed and Let's Go files again when setup asks for them.
+**Updating from 0.2.0:** open the new setup and click **Update to version 0.3.0**; your save and settings are kept. For battle music and the fixed Let's Go models, then click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
-**Not yet:** your Pokémon don't grow past level 6; only five Pokémon have Let's Go models (the others show as a shaking tuft of grass); and past Route 4 some wild Pokémon know moves the battles can't run yet, so they can't be battled. Models for all 151, simpler saving and a real team are next.
+**Not yet:**
+
+- You have the five Poké Balls from the start, and there is no way to get more yet.
+- Pokémon Centers and Mom don't heal yet. Your team is healed only after you lose a battle.
+- Only your first healthy Pokémon fights. If it faints, you lose the battle even when others could still fight.
+- Your Pokémon don't grow past level 6.
+- Only five Pokémon have Let's Go models; the others show as a shaking tuft of grass.
+- Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled.
+
+Models for all 151, saving that needs no setting, and a real team are next.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.
