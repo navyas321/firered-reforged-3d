@@ -63,6 +63,7 @@ Without any of them you can still play: the towns and routes show with simpler 3
 | Run | Hold Shift | Hold B |
 | Look around | Mouse (click the game first; Esc frees the mouse), Q / E | Right stick, LB / RB |
 | Settings | Tab | Menu |
+| Game speed 1x / 2x / 4x | Z | Hold L3 (press the left stick in) |
 | Fullscreen on or off | F12 (or F11, or Alt+Enter) | Hold View |
 | Hide or show the text box | F1 | Tap View |
 | Choose a starter | 1 / 2 / 3 | X / Y / B |
@@ -90,6 +91,9 @@ Open Settings (Tab, or Menu on a controller), turn on **Save my progress** and r
 
 **How do I go fullscreen?**
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
+
+**My controller's buttons act twice, or the game leaves fullscreen when I press Menu.**
+Steam is also sending your controller to the game as a keyboard (its desktop layout, used for programs that aren't Steam games), so each button arrives twice, and Menu with RB held becomes Alt+Tab. Turn off Steam's desktop controller layout (Steam > Settings > Controller), or start the game from Steam with Steam Input turned off for it.
 
 **What doesn't work yet?**
 The story after the first rival battle, wild Pokémon in tall grass, and music during battles. Some building interiors and townspeople still use simple stand-in models. These are being worked on.

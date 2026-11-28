@@ -22,17 +22,41 @@ def char_extras(g, m, mat, texdir, base_tex):
         t = tex_name(m, mat, sampler)
         if not t or t.startswith('dummy'): return -1
         path = os.path.join(texdir, t + '.png')
-        return g.image(path) if os.path.exists(path) else -1
+        return g.wrapped(g.image(path), mat.get('wraps', {}).get(sampler)) if os.path.exists(path) else -1
     c = mat['colors']
     if shader.startswith('PokeFireCore'):
         return dict(kind=KIND_FIRE, shader=shader, tex=[tex('Blend0Tex'), tex('Blend1Tex'), tex('LerpTex'), -1, -1, -1], cloud=-1,
                     discard=0.0, blend5=True, side_uv=0, rim=[0, 0, 0], shadow=[1, 1, 1], rim_color=[0, 0, 0],
                     base_color=list(c.get('BaseColor0', (1, 0.1, 0))), deep_color=list(c.get('LayerColor0', (1, 0.6, 0))), scroll=[0] * 8)
     base = g.image(os.path.join(texdir, base_tex + '.png')) if base_tex and os.path.exists(os.path.join(texdir, base_tex + '.png')) else -1
+    base = g.wrapped(base, mat.get('wraps', {}).get('L0ColTex') or mat.get('wraps', {}).get('Col0Tex'))
     return dict(kind=KIND_CHAR, shader=shader, tex=[base, tex('ColSdw0Tex'), tex('AmbientTex'), tex('LightTblTex'), -1, -1], cloud=-1,
                 discard=0.0, blend5=False, side_uv=0, rim=[0.55, 1.0, 0.35], shadow=list(c.get('ShadowColor', (0.5, 0.5, 0.5))),
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
+
+def flame_texture(m, mat, texdir):
+    """Let's Go draws a Pokemon's flame (Charmander's tail and the like) with a fire shader over a
+    grey mask that the game has no counterpart for, so the flame mesh came out as a flat white
+    shape (BL-2920). Bake the mask into a flame picture instead: the material's outer colour at the
+    edge, its inner colour toward the core, the mask as transparency. Returns the PNG path or None."""
+    from PIL import Image
+    mask_name = next((tex_name(m, mat, s) for s in ('Blend0Tex', 'Blend1Tex', 'LerpTex') if tex_name(m, mat, s)), None)
+    if not mask_name or mask_name.startswith('dummy'):
+        return None
+    src = os.path.join(texdir, mask_name + '.png')
+    if not os.path.exists(src):
+        return None
+    path = os.path.join(texdir, mask_name + '__flame.png')
+    if not os.path.exists(path):
+        c = mat['colors']
+        outer = np.array(c.get('BaseColor0', (1.0, 0.25, 0.0))[:3], dtype=np.float32)
+        inner = np.array(c.get('LayerColor0', (1.0, 0.8, 0.2))[:3], dtype=np.float32)
+        a = np.asarray(Image.open(src).convert('L'), dtype=np.float32) / 255.0
+        rgb = outer[None, None, :] * (1.0 - a[..., None]) + inner[None, None, :] * a[..., None]
+        rgba = np.dstack([np.clip(rgb, 0, 1), np.clip(a * 1.15, 0, 1)])
+        Image.fromarray((rgba * 255).astype(np.uint8), 'RGBA').save(path)
+    return path
 
 def trs_matrix(t, q, s):
     x, y, z, w = q
@@ -159,7 +183,22 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
-            mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, False, False, None, ex)
+            if ex['kind'] == KIND_FIRE:
+                flame = flame_texture(m, mat, texdir)
+                if flame is None:
+                    continue  # no mask to shape it: leave the flame out rather than draw a white shape
+                mid = g.material(mat['name'], flame, False, True, None, ex)
+                fm = g.j['materials'][mid]
+                fm['alphaMode'] = 'BLEND'
+                fm['emissiveFactor'] = [1.0, 0.85, 0.6]
+                fm['emissiveTexture'] = fm['pbrMetallicRoughness']['baseColorTexture']
+            else:
+                mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, False, False, None, ex)
+                # The colour map's own wrap mode: Pokemon bodies mirror it across U (BL-2920).
+                pbr = g.j['materials'][mid]['pbrMetallicRoughness']
+                if 'baseColorTexture' in pbr:
+                    wrap = mat.get('wraps', {}).get('L0ColTex') or mat.get('wraps', {}).get('Col0Tex')
+                    pbr['baseColorTexture']['index'] = g.wrapped(pbr['baseColorTexture']['index'], wrap)
             pa = attrs
             su, sv = mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0)
             tu, tv = mat['values'].get('ColorUVTranslateU', 0.0), mat['values'].get('ColorUVTranslateV', 0.0)

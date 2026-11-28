@@ -60,9 +60,15 @@ def load(d):
     m = dict(textures=root.strings(2), shaders=root.strings(3), material_names=root.strings(5))
     mats = []
     for t in root.tables(6):
-        mat = dict(name=t.string(0), shader=t.string(1), maps=[], switches={}, values={}, colors={})
+        mat = dict(name=t.string(0), shader=t.string(1), maps=[], wraps={}, switches={}, values={}, colors={})
         for tm in t.tables(11):
             mat['maps'].append((tm.string(0), tm.scalar(1, 'i', 0)))
+            # Sampler parameters: fields 1 and 2 are the U and V wrap modes (0 repeat, 1 clamp,
+            # 2 mirror). Pokemon colour maps mirror across U: one half of the texture covers both
+            # sides of the body.
+            params = tm.table(2)
+            if params:
+                mat['wraps'][tm.string(0)] = (params.scalar(1, 'I', 0) or 0, params.scalar(2, 'I', 0) or 0)
         for s in t.tables(12):
             mat['switches'][s.string(0)] = bool(s.scalar(1, 'B'))
         for s in t.tables(13):

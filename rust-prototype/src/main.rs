@@ -52,6 +52,8 @@ struct Preferences {
     wild_encounters: bool,
     /// Field speed: 1, 2 or 4 (Z / left stick click cycles it; saved).
     game_speed: u8,
+    /// The one-time "how to change it back" line after the first speed change (D-24).
+    speed_hint: SpeedHint,
     /// Wild Pokémon walk in the grass (on, the default) or appear by classic random steps (off).
     roaming: bool,
     actor_scenes: bool,
@@ -87,15 +89,6 @@ struct Preferences {
     saved_fullscreen: bool,
     path: PathBuf,
 }
-/// The saved field speed (1, 2 or 4); anything else is 1.
-fn game_speed_from(ini: &str) -> u8 {
-    ini.lines()
-        .find_map(|l| l.trim().strip_prefix("game_speed="))
-        .and_then(|v| v.trim().parse().ok())
-        .filter(|v| [1, 2, 4].contains(v))
-        .unwrap_or(1)
-}
-
 /// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
     match speed {
@@ -111,7 +104,10 @@ impl Preferences {
         Self {
             field_scripts: ini.contains("field_scripts=1"),
             wild_encounters: !ini.contains("wild_encounters=0"),
-            game_speed: game_speed_from(&ini),
+            // Every launch starts at 1x: a saved 4x left players stuck fast without knowing why
+            // (D-24). An old game_speed= line is ignored, and dropped on the next save.
+            game_speed: 1,
+            speed_hint: SpeedHint::default(),
             roaming: !ini.contains("roaming=0"),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
@@ -166,7 +162,7 @@ impl Preferences {
         let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
         let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
-        let text = format!("{text}fullscreen={}\nwild_encounters={}\ngame_speed={}\nroaming={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters), self.game_speed, u8::from(self.roaming));
+        let text = format!("{text}fullscreen={}\nwild_encounters={}\nroaming={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters), u8::from(self.roaming));
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -183,12 +179,24 @@ struct PlayerPart(Vec3);
 struct SceneCamera;
 #[derive(Component)]
 struct Hud;
+/// The corner badge shown while the game runs faster than 1x (D-24), and its text.
+#[derive(Component)]
+struct SpeedBadge;
+#[derive(Component)]
+struct SpeedBadgeText;
+/// After the first game-speed change in a session, the text box says once how to change it back.
+#[derive(Default, Clone, Copy)]
+struct SpeedHint {
+    given: bool,
+    /// Seconds the line still shows.
+    left: f32,
+}
 /// Whether the field text box is on screen this frame (hud() decides, battle_stage::hud_style applies).
 #[derive(Resource)]
 struct TextBoxShown(bool);
 /// The text box always shows while it carries something to read or answer.
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
-    p.menu || s.game.dialogue.is_some() || field.active() || slice_start::needs_starter(p, session) || !session.error.is_empty()
+    p.menu || s.game.dialogue.is_some() || field.active() || slice_start::needs_starter(p, session) || !session.error.is_empty() || p.speed_hint.left > 0.
 }
 fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
@@ -636,7 +644,7 @@ fn main() {
         .insert_resource(roam_smoke::RoamSmoke::new(roam_smoke, roam_mode, base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
-        .add_systems(Update, display::apply)
+        .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
             Update,
@@ -726,7 +734,12 @@ fn input(
     }
     if keys.just_pressed(KeyCode::KeyZ) && !p.menu && !battle.active {
         p.game_speed = next_game_speed(p.game_speed);
-        p.save();
+        if !p.speed_hint.given {
+            p.speed_hint = SpeedHint { given: true, left: 6. };
+        }
+    }
+    if p.speed_hint.left > 0. {
+        p.speed_hint.left -= time.delta_secs();
     }
     if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
         *battle = battle_screen::Screen::new(true);
@@ -1032,7 +1045,7 @@ fn hud(
     pad: Res<gamepad::Pad>,
     (field, mut shown): (Res<field_screen::Field>, ResMut<TextBoxShown>),
 ) {
-    let show = !p.hud_hidden || text_box_needed(&p, &s, &session, &field);
+    let show = !p.hud_hidden || text_box_needed(&p, &s, &session, &field) || pad.steam_notice_left > 0.;
     if shown.0 != show {
         shown.0 = show;
     }
@@ -1059,9 +1072,8 @@ fn hud(
         }
     } else {
         format!(
-            "{}{}   |   {}: Hide this box\n{}\n{}",
+            "{}   |   {}: Hide this box\n{}\n{}",
             s.world.map(&s.game.map).name,
-            if p.game_speed > 1 { format!("   |   Speed {}x", p.game_speed) } else { String::new() },
             if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Select) } else { "F1" },
             if pad_ui {
                 gamepad::field_controls(&pad, p.battle_slice)
@@ -1077,11 +1089,34 @@ fn hud(
             }
         )
     };
+    if pad.steam_notice_left > 0. && !p.menu {
+        body.push_str(&format!("\n{}", gamepad::STEAM_NOTICE));
+    }
+    if p.speed_hint.left > 0. && !p.menu {
+        let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
+        body.push_str(&format!("\nGame speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
+    }
     if !session.error.is_empty() {
         body.push_str(&format!("\n{}", session.error));
     }
     if text.0 != body {
         text.0 = body;
+    }
+}
+/// Shows the speed badge in the top-right corner while the field runs faster than 1x (D-24).
+fn speed_badge(
+    p: Res<Preferences>,
+    battle: Res<battle_screen::Screen>,
+    mut badge: Single<&mut Visibility, With<SpeedBadge>>,
+    mut text: Single<&mut Text, With<SpeedBadgeText>>,
+) {
+    let want = if p.game_speed > 1 && !battle.active { Visibility::Inherited } else { Visibility::Hidden };
+    if **badge != want {
+        **badge = want;
+    }
+    let label = format!("{}x", p.game_speed);
+    if text.0 != label {
+        text.0 = label;
     }
 }
 /// The bundled UI font has no accented glyphs; show "Pokemon" instead of a missing box.
