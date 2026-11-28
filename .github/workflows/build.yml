@@ -41,6 +41,10 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Player-facing wording (README, release notes, setup and game text)
+        working-directory: .
+        run: python .github/scripts/check_wording.py
+
       - name: Version
         id: version
         run: |

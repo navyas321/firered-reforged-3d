@@ -649,7 +649,7 @@ impl App {
             ui.label("3.  Play.");
         });
         ui.add_space(12.0);
-        ui.label(RichText::new("Nothing is downloaded. Your game files stay on your PC, and setup only reads them.").color(DIM));
+        ui.label(RichText::new("Setup only reads these files.").color(DIM));
     }
 
     fn location(&mut self, ui: &mut egui::Ui) {
