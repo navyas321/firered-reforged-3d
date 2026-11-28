@@ -272,9 +272,13 @@ pub fn delete_after_exit(file: &Path, dir: &Path) {
 /// top-level files and folders setup installed, so uninstall removes exactly those.
 pub const MARKER: &str = ".fr3d-install";
 
-/// The player's own settings and save (kept on request when uninstalling).
+/// The player's own settings and save (kept on request when uninstalling): the save, its recovery point
+/// (written when the game closes without saving, BL-2862) and its backups.
 pub fn is_save_file(name: &str) -> bool {
-    name == "config.ini" || name == "native-state.json" || (name.starts_with("native-state") && name.ends_with(".bak"))
+    name == "config.ini"
+        || name == "native-state.json"
+        || name == "native-state.recovery.json"
+        || (name.starts_with("native-state") && name.ends_with(".bak"))
 }
 
 /// Files setup itself adds besides the game files.
@@ -412,7 +416,7 @@ mod tests {
         let dir = guard.path().to_path_buf();
         assert!(folder_is_ours_or_empty(&dir.join("not-there-yet")), "missing folder");
         assert!(folder_is_ours_or_empty(&dir), "empty folder");
-        for f in ["config.ini", "native-state.json", "native-state.reset-1.bak", "Setup.exe", "setup-log.txt"] {
+        for f in ["config.ini", "native-state.json", "native-state.recovery.json", "native-state.bak", "native-state.reset-1.bak", "Setup.exe", "setup-log.txt"] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         assert!(folder_is_ours_or_empty(&dir), "save + setup files only");
