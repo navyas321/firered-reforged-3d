@@ -39,5 +39,8 @@ try {
     if ($process.ExitCode) { throw 'Native field integration failed' }
     $process=Start-Process -FilePath $packageExe -ArgumentList '--scene-smoke' -WindowStyle Hidden -Wait -PassThru
     if ($process.ExitCode) { throw 'Native actor/scene integration failed' }
+    # Local (BL-2846): virtual-controller check of every gamepad mapping.
+    $process=Start-Process -FilePath $packageExe -ArgumentList '--pad-smoke' -WindowStyle Hidden -Wait -PassThru
+    if ($process.ExitCode) { throw 'Controller (gamepad) integration failed' }
 } finally { Pop-Location }
 

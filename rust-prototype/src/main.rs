@@ -3,6 +3,7 @@ mod battle_screen;
 mod battle_stage;
 mod letsgo_material;
 mod field_screen;
+mod gamepad;
 mod music;
 mod models;
 mod persistence;
@@ -196,6 +197,8 @@ fn main() {
         .position(|a| a == "--capture")
         .and_then(|i| args.get(i + 1))
         .cloned();
+    // Local (BL-2846): scripted virtual-controller check, see gamepad::pad_smoke.
+    let pad_smoke = args.iter().any(|a| a == "--pad-smoke");
     let smoke = args
         .iter()
         .any(|a| a == "--smoke" || a == "--diagonal-smoke" || a == "--free-smoke");
@@ -255,6 +258,7 @@ fn main() {
         game.facing = Cell(1, 0);
     }
     let qa = capture.is_some()
+        || pad_smoke
         || bot.enabled
         || smoke
         || field_smoke
@@ -289,7 +293,11 @@ fn main() {
     );
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled;
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke;
+    if pad_smoke {
+        // Settings toggles in the smoke must never rewrite the player's config.ini.
+        prefs.path = base.join("pad-smoke-config.ini");
+    }
     if args.iter().any(|a| a == "--classic") || smoke || field_smoke || scene_smoke {
         prefs.third_person = false;
     }
@@ -399,6 +407,8 @@ fn main() {
             path: capture.clone(),
             frame: 0,
         })
+        .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
+        .add_systems(Update, gamepad::pad_smoke)
         .insert_resource(smoke::Replay::new(
             smoke,
             base.join("smoke-result.json"),
@@ -461,6 +471,9 @@ fn main() {
         .add_systems(Startup, battle_stage::setup)
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .init_resource::<letsgo_material::LgImages>()
+        // Local (BL-2846): controllers become key presses before any Update system reads input.
+        .init_resource::<gamepad::Pad>()
+        .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
             Update,
@@ -482,7 +495,7 @@ fn main() {
                 models::update,
                 music::update,
                 hud,
-                (battle_screen::draw, battle_stage::hud_style).chain(),
+                (battle_screen::draw, battle_screen::pad_hint, battle_stage::hud_style).chain(),
                 font_safe_text,
                 capture_frame,
             )
@@ -502,6 +515,7 @@ fn input(
     mut battle: ResMut<battle_screen::Screen>,
     mut field: ResMut<field_screen::Field>,
     mut session: ResMut<persistence::Session>,
+    pad: Res<gamepad::Pad>,
 ) {
     if keys.just_pressed(KeyCode::F1) || keys.just_pressed(KeyCode::Tab) {
         p.menu = !p.menu;
@@ -676,6 +690,11 @@ fn input(
         let turn = u8::from(keys.pressed(KeyCode::KeyE)) as f32
             - u8::from(keys.pressed(KeyCode::KeyQ)) as f32;
         p.angle += turn * time.delta_secs() * 1.6;
+        // Local (BL-2846): right stick looks around like the mouse (same signs), no cursor capture needed.
+        if p.third_person && pad.look != Vec2::ZERO {
+            p.angle -= pad.look.x * time.delta_secs() * 2.4;
+            p.pitch = (p.pitch - pad.look.y * time.delta_secs() * 1.2).clamp(0.05, 1.2);
+        }
         if keys.just_pressed(KeyCode::KeyR) {
             p.angle = 0.;
             p.pitch = 0.42;
@@ -771,6 +790,7 @@ fn hud(
     p: Res<Preferences>,
     session: Res<persistence::Session>,
     mut text: Single<&mut Text, With<Hud>>,
+    pad: Res<gamepad::Pad>,
 ) {
     let mut body = if p.menu {
         format!(
@@ -826,6 +846,8 @@ fn hud(
             "\nR: reset Rust save and progress (keeps current location)"
         });
     }
+    let starter = slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none();
+    body.push_str(&gamepad::hud_hint(&pad, &p, &s, starter));
     if !session.error.is_empty() {
         body.push_str(&format!("\n{}", session.error));
     }

@@ -130,6 +130,10 @@ impl Field {
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
+    /// Local (BL-2846): a Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
+    pub fn wants_choice(&self) -> bool {
+        matches!(self.waiting, Some(Host::YesNo(..)) | Some(Host::Multichoice { .. }))
+    }
     pub fn reset_world(&mut self, simulation: &mut Simulation) {
         if let Some(world) = self.fixture.take() {
             simulation.world = world;

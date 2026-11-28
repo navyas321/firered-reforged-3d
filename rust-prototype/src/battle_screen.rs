@@ -501,3 +501,18 @@ pub(super) fn replay(
         replay.enabled = false;
     }
 }
+/// Local (BL-2846): controller hint under the battle status line, appended after draw() rewrites it.
+pub(super) fn pad_hint(
+    pad: Res<super::gamepad::Pad>,
+    screen: Res<Screen>,
+    mut status: Query<&mut Text, With<Status>>,
+) {
+    if !pad.connected || !screen.active {
+        return;
+    }
+    for mut text in &mut status {
+        if !text.0.ends_with(super::gamepad::BATTLE_HINT) {
+            text.0.push_str(super::gamepad::BATTLE_HINT);
+        }
+    }
+}
