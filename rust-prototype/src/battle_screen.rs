@@ -95,8 +95,9 @@ impl Screen {
         self.error.clear();
         match action {
             // The "Pokémon" button: the chooser, when there is someone to switch to (D-42).
+            // Wild battles only for now: trainer battles (story scripts on) don't use the team yet.
             Action::Team => {
-                if self.integrated && self.battle.winner.is_none() && self.team.is_none() {
+                if self.integrated && self.battle.is_wild && self.battle.winner.is_none() && self.team.is_none() {
                     if let Some(&first) = switch_targets(self, session).first() {
                         self.team = Some(TeamPick { forced: false, cursor: first, note: None });
                     }
@@ -449,7 +450,7 @@ pub(super) fn draw(
     let (director, mut played, mut button_vis, session, mut rows) = directed;
     // The team chooser (D-42), shown while the buttons are up.
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
-    let can_switch = screen.integrated && !switch_targets(&screen, &session).is_empty();
+    let can_switch = screen.integrated && screen.battle.is_wild && !switch_targets(&screen, &session).is_empty();
     for (mut node, slots) in &mut rows {
         let want = if slots == picking.is_some() { Display::Flex } else { Display::None };
         if node.display != want {

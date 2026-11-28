@@ -24,11 +24,13 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 - There is no start menu yet, so there are no Bag, Pokédex or Trainer Card screens, and items can't be used. Settings, the Team screen and saving have their own keys.
 - Pokémon level up but don't learn new moves yet, and they don't evolve.
+- The team works in wild battles. In trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights, and the Pokémon button is greyed.
 - The PC only counts the Pokémon sent to it; it can't be opened yet.
 - There is no shop: Poké Balls come free from Mart clerks.
 - Healing plays no jingle, and the game has no other sound effects outside the music yet.
 - Nicknames can't be set yet.
 - Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled.
+- Gastly, Koffing and Weezing are shown without their gas.
 - Some letters show plainly until a font with them arrives: "POKE BALL" without its accent, and NIDORAN F and NIDORAN M without their signs.
 
 The start menu with the Bag and the Pokédex, new moves, evolution and the shop are next.

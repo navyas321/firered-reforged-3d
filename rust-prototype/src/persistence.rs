@@ -11,6 +11,9 @@
 //! - The first save over a file an older version wrote (format 1: v0.2.0, v0.3.0) first keeps a copy
 //!   of it as `native-state.format1.bak`, made once and never overwritten: an update must never cost a
 //!   player their save. Setup keeps it with the save (it is a `native-state*.bak` file).
+//! - A save that cannot be read (damaged, or made by a newer version) is kept as it was; the first save
+//!   after it sets it aside as `native-state.unreadable-<time>.bak`, a name never reused, instead of
+//!   writing over it. Its recovery point, if readable, is still offered at start.
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
@@ -35,6 +38,19 @@ pub(super) fn keep_older_save(path: &Path) -> Result<bool, String> {
     }
     std::fs::write(&copy, &bytes).map_err(|e| format!("could not keep a copy of the older save: {e}"))?;
     Ok(true)
+}
+
+/// Before the first write over a save that could not be read: moves it aside under a name that is never
+/// reused (`<name>.unreadable-<time>.bak`), so no later save can write over it. Returns where it went.
+pub(super) fn set_aside_unreadable(path: &Path) -> Result<PathBuf, String> {
+    let stem = path.file_stem().map_or_else(|| "native-state".to_string(), |s| s.to_string_lossy().into_owned());
+    let base = format!("{stem}.unreadable-{}", now_secs());
+    let aside = (0..)
+        .map(|n| path.with_file_name(if n == 0 { format!("{base}.bak") } else { format!("{base}-{n}.bak") }))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| path.with_extension("unreadable.bak"));
+    std::fs::rename(path, &aside).map_err(|e| format!("could not set the unreadable save aside: {e}"))?;
+    Ok(aside)
 }
 
 /// The save format this version writes.
@@ -93,6 +109,8 @@ pub(super) struct Session {
     pub(super) actor_initialized: bool,
     path: PathBuf,
     active: bool,
+    /// The save file could not be read at start: the first save sets it aside instead of writing over it.
+    unreadable: bool,
     pub error: String,
     pub question: Option<Question>,
     /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
@@ -235,6 +253,8 @@ impl Session {
         }
         *game = fresh;
         self.active = enabled;
+        // The old file, readable or not, is now the reset backup.
+        self.unreadable = false;
         self.error.clear();
         self.question = None;
         Ok(())
@@ -252,6 +272,7 @@ impl Session {
             actor_initialized: false,
             path,
             active: enabled,
+            unreadable: false,
             error: String::new(),
             question: None,
             notice: None,
@@ -263,7 +284,8 @@ impl Session {
             match read_save(&session.path, &session.data, world) {
                 Ok(saved) => Some(saved),
                 Err(e) => {
-                    session.error = format!("Your save could not be read ({e}). The file is kept as it was.");
+                    session.error = format!("Your save could not be read ({e}). The file is kept as it was, and set aside when you next save.");
+                    session.unreadable = true;
                     None
                 }
             }
@@ -276,7 +298,8 @@ impl Session {
         // A recovery point newer than the save (or with no save at all): ask which to continue from.
         if let Ok(recovery) = read_save(&session.recovery_path(), &session.data, world) {
             let newer = save.as_ref().is_none_or(|s| recovery.saved_at > s.saved_at);
-            if newer && session.error.is_empty() {
+            // Offered too when the save itself could not be read: the recovery point may be all there is.
+            if newer {
                 session.question = Some(Question {
                     place: world.map(&recovery.exploration_fixture.map).name.clone(),
                     stopped: clock(recovery.saved_at),
@@ -340,9 +363,15 @@ impl Session {
         let pending = path.with_extension("pending");
         std::fs::write(&pending, bytes).map_err(|e| e.to_string())?;
         if path.exists() && path == self.path {
-            // Never write over an older version's save without its one-time copy.
-            keep_older_save(path)?;
-            let _ = std::fs::copy(path, path.with_extension("bak"));
+            if self.unreadable {
+                // A save that could not be read is never written over: it goes aside first.
+                set_aside_unreadable(path)?;
+                self.unreadable = false;
+            } else {
+                // Never write over an older version's save without its one-time copy.
+                keep_older_save(path)?;
+                let _ = std::fs::copy(path, path.with_extension("bak"));
+            }
         }
         std::fs::rename(pending, path).map_err(|e| e.to_string())?;
         Ok(())
@@ -580,6 +609,53 @@ mod tests {
             assert!(world.maps.iter().any(|m| m.id == game.map), "{name}: the position");
             let _ = std::fs::remove_file(copy);
         }
+    }
+
+    // Fable's release review: a save that cannot be read is set aside at the first save, byte-identical,
+    // under its own name, and never written over; its recovery point is offered at start.
+    #[test]
+    fn an_unreadable_save_is_set_aside_and_its_recovery_point_offered() {
+        let world = world();
+        let dir = std::env::temp_dir().join(format!("fr3d-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("native-state.json");
+        // A recovery point from an earlier session, then a save file that cannot be read.
+        let mut game = Game::new(&world, "pallet");
+        let mut earlier = Session::open_with_seed(path.clone(), true, &mut game, &world, 3);
+        game.facing = Cell(1, 0);
+        earlier.save_recovery(&game).unwrap();
+        let bad = b"not a save".to_vec();
+        std::fs::write(&path, &bad).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 3);
+        assert!(!session.error.is_empty());
+        assert!(session.question.is_some(), "the recovery point is offered");
+        session.answer(true, &mut game, &world);
+        assert_eq!(game.facing, Cell(1, 0));
+        let aside = |dir: &Path| {
+            let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("native-state.unreadable-"))
+                .collect();
+            v.sort();
+            v
+        };
+        // The first save sets the unreadable file aside, byte-identical; the save is readable again.
+        session.save_now(&game).unwrap();
+        let first = aside(&dir);
+        assert_eq!(first.len(), 1);
+        assert_eq!(std::fs::read(&first[0]).unwrap(), bad);
+        let mut reload = Game::new(&world, "pallet");
+        assert!(Session::open_with_seed(path.clone(), true, &mut reload, &world, 3).error.is_empty());
+        // Later saves never touch it and make no second one.
+        session.save_now(&game).unwrap();
+        session.save_now(&game).unwrap();
+        assert_eq!(aside(&dir), first);
+        assert_eq!(std::fs::read(&first[0]).unwrap(), bad);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // Test 13: two new games differ; --seed repeats.
