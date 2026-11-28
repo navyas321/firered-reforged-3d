@@ -182,6 +182,13 @@ pub(super) fn run(
             probe.settle = 0.;
         }
         4 => {
+            let mut v = probe.first_frames.clone();
+            v.sort_by(f64::total_cmp);
+            let at = |q: f64| v.get(((v.len() as f64 - 1.) * q).round() as usize).copied().unwrap_or(0.);
+            let first_appearance = serde_json::json!({
+                "first_model": probe.first_frames.first(), "median": at(0.5), "p95": at(0.95),
+                "over_8ms": v.iter().filter(|ms| **ms > 8.).count(), "models": v.len(),
+            });
             let loads: Vec<f64> = probe.load_ms.iter().map(|(_, ms)| *ms).filter(|ms| ms.is_finite()).collect();
             let failed: Vec<&str> = probe.load_ms.iter().filter(|(_, ms)| !ms.is_finite()).map(|(k, _)| k.as_str()).collect();
             let worst = probe.load_ms.iter().filter(|(_, ms)| ms.is_finite()).max_by(|a, b| a.1.total_cmp(&b.1));
@@ -191,12 +198,7 @@ pub(super) fn run(
                 "load_ms_worst": worst.map(|(k, ms)| serde_json::json!([k, ms])),
                 "failed_to_load": failed,
                 "longest_frame_while_a_model_first_appears_ms": probe.worst_frame_ms,
-                "first_appearance_frame_ms": {
-                    let mut v = probe.first_frames.clone();
-                    v.sort_by(f64::total_cmp);
-                    let at = |q: f64| v.get(((v.len() as f64 - 1.) * q).round() as usize).copied().unwrap_or(0.);
-                    serde_json::json!({"first_model": probe.first_frames.first(), "median": at(0.5), "p95": at(0.95), "over_8ms": v.iter().filter(|ms| **ms > 8.).count(), "models": v.len()})
-                },
+                "first_appearance_frame_ms": first_appearance,
                 "memory_mb": probe.memory.iter().map(|(l, ws, p)| serde_json::json!({"when": l, "working_set": ws, "private": p})).collect::<Vec<_>>(),
                 "load_ms": probe.load_ms.iter().map(|(k, ms)| serde_json::json!([k, ms])).collect::<Vec<_>>(),
             });
