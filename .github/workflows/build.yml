@@ -46,7 +46,7 @@ jobs:
         run: |
           $version = (Get-Content ../VERSION).Trim()
           # The owner calls 1.0 when the game is stable; until then every version stays 0.x.
-          if ([int]($version.Split('.')[0]) -ge 1) { throw "VERSION $version: versions stay below 1.0 until the project is declared stable." }
+          if ([int]($version.Split('.')[0]) -ge 1) { throw "VERSION ${version}: versions stay below 1.0 until the project is declared stable." }
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version). Bump VERSION first." }
           } else {
