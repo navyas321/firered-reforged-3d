@@ -1,7 +1,7 @@
 //! The Team screen (BL-2861 T7 core; design BL-2861-catching-team-saving.md 4.3 and 15; decision D-40):
 //! the six slots with level and HP, and changing their order, since the order now decides who fights
 //! first (D-39: the first healthy one goes in when the lead faints). A line says how many Pokemon are in
-//! the PC. T on the keyboard or X on a controller opens and closes it, only where you can walk; the
+//! the PC, once there is one. T on the keyboard or X on a controller opens and closes it, only where you can walk; the
 //! world stands still while it is open, as with the settings panel. A on a slot picks it up, A on another
 //! swaps the two; B puts a picked-up slot back, or closes; Esc always closes. Shown in the field text
 //! box. The start menu (BL-2871) will open this same screen from Menu > Pokemon.
@@ -84,8 +84,11 @@ pub(super) fn lines(team: &Team, session: &persistence::Session, pad_ui: bool, p
         let first = if lead == Some(i) { "   goes first" } else { "" };
         lines.push((format!("{marker} {}  {name:<12} Lv {:<3} {health}{first}", i + 1, m.level), m.hp == 0));
     }
+    // From 1 up only: "0 in the PC" would tell a new player about something they do not have yet.
     let in_pc = session.state.storage.boxes.iter().flatten().filter(|s| s.is_some()).count();
-    lines.push((format!("{in_pc} in the PC"), false));
+    if in_pc > 0 {
+        lines.push((format!("{in_pc} in the PC"), false));
+    }
     (help, lines)
 }
 

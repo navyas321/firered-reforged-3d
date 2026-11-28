@@ -143,8 +143,8 @@ pub(super) fn drive(
             let one = text.lines().filter(|l| l.contains(" Lv ")).count();
             sm.check("opens with T", team.open, format!("open = {}", team.open));
             sm.check(
-                "one-Pokemon team: one slot, goes first, PC line",
-                one == 1 && text.contains("goes first") && text.contains("0 in the PC"),
+                "one-Pokemon team: one slot, goes first, no PC line while the PC is empty",
+                one == 1 && text.contains("goes first") && !text.contains("in the PC"),
                 text.replace('\n', " | "),
             );
             fits(sm, "one-Pokemon team", &text, &layout);
