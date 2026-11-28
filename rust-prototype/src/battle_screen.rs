@@ -144,7 +144,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         display:Display::None,..default()
     },BackgroundColor(Color::srgb_u8(19,31,44))))
     .with_children(|panel| {
-        panel.spawn((Header,Text::new("FIRST RIVAL BATTLE  |  NATIVE RUST"),TextFont{font_size:28.,..default()},TextColor(Color::WHITE)));
+        panel.spawn((Header,Text::new("FIRST RIVAL BATTLE"),TextFont{font_size:28.,..default()},TextColor(Color::WHITE)));
         panel.spawn((Subtitle,Text::new("Original FireRed trainer AI and four opening moves. Fixed test starter and random seed."),TextFont{font_size:17.,..default()},TextColor(Color::srgb_u8(168,191,209))));
         panel.spawn(Node{width:percent(100),height:px(255),column_gap:px(24),..default()}).with_children(|row| {
             for (index,name) in [(0,"charmander"),(1,"squirtle")] {
@@ -341,9 +341,9 @@ pub(super) fn draw(
     }
     for mut text in &mut headers {
         text.0 = if screen.battle.is_wild {
-            "WILD POKÉMON BATTLE  |  NATIVE RUST".into()
+            "WILD POKÉMON BATTLE".into()
         } else {
-            "FIRST RIVAL BATTLE  |  NATIVE RUST".into()
+            "FIRST RIVAL BATTLE".into()
         };
     }
     for mut text in &mut subtitles {

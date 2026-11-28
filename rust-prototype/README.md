@@ -244,7 +244,7 @@ into the Rust runtime. Full remaining table fields are retained for later ports,
 but importing a move/item does not implement its effect. Provenance and source
 hashes are in `data/core-provenance.json`.
 
-Settings **9: Native save/load (restart)** persists `native_state=1/0` in this
+Settings **9: Save my progress (after a restart)** persists `native_state=1/0` in this
 application's config.ini (default off). Enable it, then restart to load/save
 exploration location/facing, running-shoes fixture state, the Route 1 Potion
 and its event flag via `output/native-state.json`. Saves occur at completed

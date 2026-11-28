@@ -86,7 +86,7 @@ Pokémon FireRed, USA version (original or Rev 1), as a .gba file. Pokémon: Let
 No. Setup and the game work entirely offline on your PC.
 
 **How do I keep my progress?**
-Open Settings (Tab, or Menu on a controller), turn on **Native save/load** and restart the game once. From then on your progress is saved automatically.
+Open Settings (Tab, or Menu on a controller), turn on **Save my progress** and restart the game once. From then on your progress is saved automatically.
 
 **How do I go fullscreen?**
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
