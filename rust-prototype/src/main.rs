@@ -46,6 +46,8 @@ struct Preferences {
     field_scripts: bool,
     /// Wild Pokémon appear in tall grass (on unless config.ini says wild_encounters=0).
     wild_encounters: bool,
+    /// Field speed: 1, 2 or 4 (Z / left stick click cycles it; saved).
+    game_speed: u8,
     actor_scenes: bool,
     red_model: bool,
     character_animation: bool,
@@ -79,12 +81,31 @@ struct Preferences {
     saved_fullscreen: bool,
     path: PathBuf,
 }
+/// The saved field speed (1, 2 or 4); anything else is 1.
+fn game_speed_from(ini: &str) -> u8 {
+    ini.lines()
+        .find_map(|l| l.trim().strip_prefix("game_speed="))
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v| [1, 2, 4].contains(v))
+        .unwrap_or(1)
+}
+
+/// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
+pub(crate) fn next_game_speed(speed: u8) -> u8 {
+    match speed {
+        1 => 2,
+        2 => 4,
+        _ => 1,
+    }
+}
+
 impl Preferences {
     fn load(path: PathBuf) -> Self {
         let ini = std::fs::read_to_string(&path).unwrap_or_default();
         Self {
             field_scripts: ini.contains("field_scripts=1"),
             wild_encounters: !ini.contains("wild_encounters=0"),
+            game_speed: game_speed_from(&ini),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
@@ -138,7 +159,7 @@ impl Preferences {
         let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
         let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
-        let text = format!("{text}fullscreen={}\nwild_encounters={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters));
+        let text = format!("{text}fullscreen={}\nwild_encounters={}\ngame_speed={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters), self.game_speed);
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -355,6 +376,9 @@ fn main() {
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
+    }
+    if let Some(speed) = args.iter().position(|a| a == "--game-speed").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()) {
+        prefs.game_speed = speed;
     }
     if probe.is_some() {
         // The movement a player has by default (free, third-person camera), or the grid with --grid.
@@ -667,6 +691,10 @@ fn input(
     if buttons.just_pressed(MouseButton::Left) && !p.menu {
         p.captured = true;
     }
+    if keys.just_pressed(KeyCode::KeyZ) && !p.menu && !battle.active {
+        p.game_speed = next_game_speed(p.game_speed);
+        p.save();
+    }
     if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
         *battle = battle_screen::Screen::new(true);
     }
@@ -864,7 +892,7 @@ fn advance(
     s.accumulator += if replay.enabled {
         1. / TICK_HZ
     } else {
-        time.delta_secs_f64().min(0.25)
+        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
     };
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
@@ -991,13 +1019,14 @@ fn hud(
         }
     } else {
         format!(
-            "{}   |   {}: Hide this box\n{}\n{}",
+            "{}{}   |   {}: Hide this box\n{}\n{}",
             s.world.map(&s.game.map).name,
+            if p.game_speed > 1 { format!("   |   Speed {}x", p.game_speed) } else { String::new() },
             if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Select) } else { "F1" },
             if pad_ui {
                 gamepad::field_controls(&pad, p.battle_slice)
             } else {
-                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Esc: Cursor   Tab: Settings   B: Rival battle".into()
+                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Tab: Settings   B: Rival battle".into()
             },
             if s.world.map(&s.game.map).indoor {
                 "Explore the rooms. Doors and stairs connect the original maps."
