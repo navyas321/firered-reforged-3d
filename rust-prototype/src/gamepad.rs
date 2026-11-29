@@ -30,37 +30,6 @@ const PRESS: f32 = 0.5;
 const RELEASE: f32 = 0.35;
 /// Right-stick deadzone for camera look.
 const LOOK_DEADZONE: f32 = 0.18;
-/// Settings rows reachable with the D-pad: the key the settings menu already reads, and its label.
-/// The two-press save reset (R) is left keyboard-only on purpose.
-pub(super) const MENU_ROWS: [(KeyCode, &str); 24] = [
-    (KeyCode::Digit1, "Camera rotation"),
-    (KeyCode::Digit2, "Smooth movement"),
-    (KeyCode::Digit3, "Third-person camera"),
-    (KeyCode::Digit4, "Diagonal grid movement"),
-    (KeyCode::Digit5, "Free movement"),
-    (KeyCode::Digit6, "FireRed tile textures"),
-    (KeyCode::Digit7, "Music"),
-    (KeyCode::Digit8, "Rival battle shortcut"),
-    (KeyCode::Digit9, "Save"),
-    (KeyCode::Digit0, "Map events and signs"),
-    (KeyCode::KeyN, "Wild Pokemon in tall grass"),
-    (KeyCode::KeyJ, "Wild Pokemon walk around (off: hidden)"),
-    (KeyCode::KeyV, "Red's Let's Go model"),
-    (KeyCode::KeyM, "People and cutscenes"),
-    (KeyCode::KeyA, "Character animations"),
-    (KeyCode::KeyT, "Trainer models"),
-    (KeyCode::KeyP, "Pokemon models"),
-    (KeyCode::KeyL, "Let's Go scenery"),
-    (KeyCode::KeyK, "Effects"),
-    (KeyCode::KeyY, "Quick start"),
-    (KeyCode::KeyG, "3D battle stage"),
-    (KeyCode::KeyH, "Let's Go shading"),
-    (KeyCode::KeyF, "Fullscreen"),
-    // An action, not a switch (BL-2926): takes you to the last place you healed, free of charge.
-    (KeyCode::KeyU, "I'm stuck: back to last heal"),
-];
-/// Settings rows that do something once instead of switching on and off: no ON / OFF is shown.
-pub(super) const ACTION_ROWS: [KeyCode; 2] = [KeyCode::Digit9, KeyCode::KeyU];
 
 /// Battle move slots 1-4 in controller order.
 pub(super) const MOVE_BUTTONS: [GamepadButton; 4] =
@@ -133,7 +102,7 @@ pub(super) struct Pad {
     pub style: Style,
     /// Right-stick look, already deadzoned; zero outside walking.
     pub look: Vec2,
-    /// Highlighted settings row (index into MENU_ROWS).
+    /// Highlighted OPTION row (an index into option_screen's rows, all groups in order).
     pub row: usize,
     held: HashMap<(Entity, Source), Vec<KeyCode>>,
     sticks: HashMap<Entity, [bool; 4]>,
@@ -156,6 +125,9 @@ pub(super) struct Pad {
     mouse_pulse: Vec<MouseButton>,
     /// One-frame key presses (the View gesture) released on the next frame.
     pulse: Vec<KeyCode>,
+    /// This frame's OPTION row to change (its settings key), from A, left, right, Space or Enter. Only
+    /// OPTION changes settings: the old Settings screen's number and letter keys are gone (D-101).
+    pub option_pick: Option<KeyCode>,
 }
 
 impl Pad {
@@ -241,7 +213,15 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
     }
     match ctx {
         Ctx::Menu => match button {
-            B::South => vec![MENU_ROWS[*row % MENU_ROWS.len()].0],
+            B::South => vec![super::option_screen::at(*row).key],
+            B::LeftTrigger => {
+                *row = super::option_screen::change_group(*row, -1);
+                vec![]
+            }
+            B::RightTrigger => {
+                *row = super::option_screen::change_group(*row, 1);
+                vec![]
+            }
             // Tab closes settings without the dialogue-cancel side effect Escape can have.
             B::East => vec![KeyCode::Tab],
             _ => vec![],
@@ -350,58 +330,20 @@ fn view_gesture(since: &mut Option<f32>, fired: &mut bool, pressed_now: bool, he
 
 fn dir_keys(ctx: Ctx, d: Dir, row: &mut usize) -> Vec<KeyCode> {
     match ctx {
-        Ctx::Menu => {
-            let n = MENU_ROWS.len();
-            *row = menu_move(*row, n, d);
-            vec![]
-        }
+        // OPTION: up and down move in the group; left and right change the value.
+        Ctx::Menu => match d {
+            Dir::Up => {
+                *row = super::option_screen::step(*row, -1);
+                vec![]
+            }
+            Dir::Down => {
+                *row = super::option_screen::step(*row, 1);
+                vec![]
+            }
+            Dir::Left | Dir::Right => vec![super::option_screen::at(*row).key],
+        },
         Ctx::Battle { .. } => vec![],
         _ => vec![arrow(d)],
-    }
-}
-
-/// The settings cursor after one step. The list shows in two columns (left: rows 0..half, right:
-/// the rest, side by side), so up/down walk the list and left/right jump to the row beside it in
-/// the other column, keeping the line; the left column's extra last row maps to the right's last.
-fn menu_move(row: usize, n: usize, d: Dir) -> usize {
-    let row = row % n;
-    let half = n.div_ceil(2);
-    match d {
-        Dir::Up => (row + n - 1) % n,
-        Dir::Down => (row + 1) % n,
-        Dir::Left | Dir::Right if row < half => (row + half).min(n - 1),
-        Dir::Left | Dir::Right => row - half,
-    }
-}
-
-/// What a settings key is called on screen.
-fn key_label(key: KeyCode) -> &'static str {
-    match key {
-        KeyCode::Digit1 => "1",
-        KeyCode::Digit2 => "2",
-        KeyCode::Digit3 => "3",
-        KeyCode::Digit4 => "4",
-        KeyCode::Digit5 => "5",
-        KeyCode::Digit6 => "6",
-        KeyCode::Digit7 => "7",
-        KeyCode::Digit8 => "8",
-        KeyCode::Digit9 => "9",
-        KeyCode::Digit0 => "0",
-        KeyCode::KeyV => "V",
-        KeyCode::KeyN => "N",
-        KeyCode::KeyJ => "J",
-        KeyCode::KeyM => "M",
-        KeyCode::KeyA => "A",
-        KeyCode::KeyT => "T",
-        KeyCode::KeyP => "P",
-        KeyCode::KeyL => "L",
-        KeyCode::KeyK => "K",
-        KeyCode::KeyY => "Y",
-        KeyCode::KeyG => "G",
-        KeyCode::KeyH => "H",
-        KeyCode::KeyF => "F",
-        KeyCode::KeyU => "U",
-        _ => "?",
     }
 }
 
@@ -458,6 +400,7 @@ pub(super) fn translate(
 ) {
     let (p, s, battle, field, session, menu) = state;
     let pad = &mut *pad;
+    pad.option_pick = None;
     pad.connected = !pads.is_empty() && !controllers_ignored();
     let ctx = context(&p, &s, &battle, &field, &session, &menu);
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
@@ -549,12 +492,10 @@ pub(super) fn translate(
     if out.hold_motion {
         mouse.1.delta = Vec2::ZERO;
     }
-    let mut typed = out.passed.clone();
     for act in &out.act {
         match *act {
             Act::Key { key, still_down } => {
                 keys.press(key);
-                typed.push(key);
                 if still_down {
                     pad.physical.insert(key);
                 } else {
@@ -608,26 +549,6 @@ pub(super) fn translate(
         keys.press(KeyCode::KeyZ);
         pad.pulse.push(KeyCode::KeyZ);
     }
-    // Settings on the keyboard: arrows move the same cursor as the D-pad, Enter toggles its row
-    // (each row's own key still works too). Held arrows repeat, like a text cursor.
-    if ctx == Ctx::Menu {
-        for key in typed {
-            let d = match key {
-                KeyCode::ArrowUp => Some(Dir::Up),
-                KeyCode::ArrowDown => Some(Dir::Down),
-                KeyCode::ArrowLeft => Some(Dir::Left),
-                KeyCode::ArrowRight => Some(Dir::Right),
-                _ => None,
-            };
-            if let Some(d) = d {
-                pad.row = menu_move(pad.row, MENU_ROWS.len(), d);
-            } else if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter) {
-                let row_key = MENU_ROWS[pad.row % MENU_ROWS.len()].0;
-                keys.press(row_key);
-                pad.pulse.push(row_key);
-            }
-        }
-    }
     // Press inputs that just went down, mapped for the screen that is showing now.
     let mut fresh: Vec<(Entity, Source)> = down.into_iter().filter(|k| !pad.held.contains_key(k)).collect();
     fresh.sort_by_key(|(e, s)| (e.to_bits(), format!("{s:?}")));
@@ -636,7 +557,12 @@ pub(super) fn translate(
         if let Ok((_, gamepad)) = pads.get(k.0) {
             pad_style = Some(style_of(gamepad));
         }
-        let mapped = keys_for(ctx, k.1, p.battle_slice, &mut pad.row);
+        let mut mapped = keys_for(ctx, k.1, p.battle_slice, &mut pad.row);
+        if ctx == Ctx::Menu {
+            if let Some(i) = mapped.iter().position(|key| super::option_screen::all().any(|r| r.key == *key)) {
+                pad.option_pick = Some(mapped.remove(i));
+            }
+        }
         for key in &mapped {
             keys.press(*key);
         }
@@ -766,53 +692,6 @@ pub(super) fn choice_text(pad: &Pad, text: &str) -> String {
     )
 }
 
-/// The settings menu: every row in two columns with a cursor. On the keyboard each row also
-/// shows its own key; with a controller the footer names the controller's buttons.
-pub(super) fn settings_text(pad: &Pad, on: impl Fn(KeyCode) -> bool, reset_pending: bool, keyboard: bool) -> String {
-    use GamepadButton as B;
-    let cell = |i: usize| {
-        let (key, label) = MENU_ROWS[i];
-        let mark = if pad.row % MENU_ROWS.len() == i { ">" } else { " " };
-        let state = if ACTION_ROWS.contains(&key) { String::new() } else if on(key) { ": ON".into() } else { ": OFF".into() };
-        if keyboard { format!("{mark} {}  {label}{state}", key_label(key)) } else { format!("{mark} {label}{state}") }
-    };
-    // Left column takes the extra row when the count is odd, so every row is listed.
-    let half = MENU_ROWS.len().div_ceil(2);
-    let width = (0..half).map(|i| cell(i).chars().count()).max().unwrap_or(0) + 4;
-    let mut s = String::from("SETTINGS\n\n");
-    for i in 0..half {
-        let right = if i + half < MENU_ROWS.len() { cell(i + half) } else { String::new() };
-        s.push_str(format!("{:<width$}{right}", cell(i)).trim_end());
-        s.push('\n');
-    }
-    if keyboard {
-        s.push_str(
-            "\nArrows: Select   Enter: Toggle   Tab / Esc: Close     Changes save automatically.\n\
-             F1: Hide or show the text box while exploring     F12, F11 or Alt+Enter: Fullscreen",
-        );
-        s.push_str(if reset_pending {
-            "\nStart a new game? Press R again to confirm. Your current save is kept as a backup."
-        } else {
-            "\nR: Start a new game   F5: save while exploring"
-        });
-        return s;
-    }
-    s.push_str(&format!(
-        "\nD-pad: Select   {}: Toggle   {} / {}: Close     Changes save automatically.\n{}: Hide or show the text box while exploring     Hold {}: Fullscreen",
-        pad.name(B::South),
-        pad.name(B::East),
-        pad.name(B::Start),
-        pad.name(B::Select),
-        pad.name(B::Select)
-    ));
-    s.push_str(if reset_pending {
-        "\nReset all saved progress? Press R on the keyboard again to confirm. Your previous save is backed up."
-    } else {
-        "\nKeyboard R: Reset saved progress (keeps where you are)"
-    });
-    s
-}
-
 // ---------------------------------------------------------------------------------------------
 // `--pad-smoke`: drive a synthetic controller through Bevy's own gamepad pipeline (the same
 // connection / raw button / raw axis messages gilrs emits for a real pad), plus synthetic
@@ -898,7 +777,7 @@ pub(super) fn pad_smoke(
     ),
     mut commands: Commands,
     mut w: Writers,
-    time: Res<Time>,
+    (time, option): (Res<Time>, Res<super::option_screen::OptionScreen>),
 ) {
     use GamepadButton as B;
     // Plain &mut so t.check(..., t.mark) gets a two-phase borrow (ResMut's DerefMut does not).
@@ -1108,22 +987,26 @@ pub(super) fn pad_smoke(
         }
         21 => {
             out.push(b(B::South, 0.0));
-            t.check("A on OPTION opens settings", p.menu && !menu.open, format!("settings {} start menu {}", p.menu, menu.open));
-            out.push(b(B::DPadDown, 1.0));
+            t.check("A on OPTION opens OPTION on GAME", p.menu && !menu.open && option.shown.group == 0, format!("option {} start menu {} group {}", p.menu, menu.open, option.shown.group));
+            out.push(b(B::RightTrigger, 1.0));
             t.wait = 3;
         }
         22 => {
-            out.push(b(B::DPadDown, 0.0));
+            out.push(b(B::RightTrigger, 0.0));
             t.wait = 3;
         }
         23 => {
-            out.push(b(B::DPadDown, 1.0));
+            out.push(b(B::RightTrigger, 1.0));
             t.wait = 3;
         }
         24 => {
-            out.push(b(B::DPadDown, 0.0));
-            t.check("D-pad moves the settings cursor", pad.row == 2, format!("row = {} ({})", pad.row, MENU_ROWS[pad.row].1));
-            t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: Toggle") && !hud.contains("Tab / Esc: Close"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
+            out.push(b(B::RightTrigger, 0.0));
+            let row = super::option_screen::at(pad.row);
+            t.check("RB twice: CONTROLS, on its first row", option.shown.group == 2 && row.key == KeyCode::Digit3, format!("group {}, row {} ({})", option.shown.group, pad.row, row.label));
+            let sh = &option.shown;
+            let named = sh.prompts.iter().any(|(g, a)| g == "A" && a == "CHANGE") && !sh.prompts.iter().any(|(g, _)| g.contains("Tab"));
+            let first = sh.rows.first().is_some_and(|r| r.0 == "Camera with the mouse or stick" && r.2);
+            t.check("OPTION shows the highlighted row, its help line and controller buttons", first && named && !sh.help.is_empty() && !hud.contains("SETTINGS"), format!("{sh:?}"));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-settings.png")));
             t.mark = p.third_person.to_string();
             out.push(b(B::South, 1.0));
@@ -1511,14 +1394,22 @@ mod tests {
     }
 
     #[test]
-    fn settings_cursor_wraps_and_a_presses_the_selected_row() {
+    fn option_cursor_stays_in_its_group_and_a_changes_the_row() {
+        use super::super::option_screen::{at, change_group};
         let mut row = 0;
+        // Up from GAME's first row wraps to GAME's last.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        assert_eq!(row, MENU_ROWS.len() - 1);
+        assert_eq!(row, 1);
         keys_for(Ctx::Menu, Source::Stick(Dir::Down), true, &mut row);
         assert_eq!(row, 0);
-        row = 12;
-        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [MENU_ROWS[12].0]);
+        // RB: the next group; A, left and right change the highlighted row.
+        assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
+        assert_eq!(row, change_group(0, 1));
+        assert_eq!(at(row).key, KeyCode::KeyF);
+        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [KeyCode::KeyF]);
+        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::DPadRight), true, &mut row), [KeyCode::KeyF]);
+        assert!(keys_for(Ctx::Menu, Source::Button(B::LeftTrigger), true, &mut row).is_empty());
+        assert_eq!(row, 0);
     }
 
     #[test]
@@ -1538,63 +1429,6 @@ mod tests {
         assert_eq!(view_gesture(&mut since, &mut fired, true, true, true, 30.0), None);
         assert_eq!(view_gesture(&mut since, &mut fired, false, true, false, 32.0), None);
         assert_eq!(view_gesture(&mut since, &mut fired, false, false, false, 32.1), None);
-    }
-
-    #[test]
-    fn settings_screen_lists_every_row_once_and_fullscreen_is_reachable() {
-        let pad = Pad { connected: true, active: true, ..Default::default() };
-        for keyboard in [false, true] {
-            let text = settings_text(&pad, |_| false, false, keyboard);
-            for (key, label) in MENU_ROWS {
-                // Action rows (I'm stuck) show no ON / OFF.
-                let want = if ACTION_ROWS.contains(&key) { format!(" {label}") } else { format!(" {label}: OFF") };
-                assert_eq!(text.matches(&want).count(), 1, "{label} (keyboard: {keyboard})");
-            }
-        }
-        let text = settings_text(&pad, |_| false, false, false);
-        for (key, label) in MENU_ROWS {
-            let want = if ACTION_ROWS.contains(&key) { format!(" {label}") } else { format!(" {label}: OFF") };
-            assert_eq!(text.matches(&want).count(), 1, "{label}");
-        }
-        let row = MENU_ROWS.iter().position(|(k, _)| *k == KeyCode::KeyF).expect("fullscreen row");
-        let mut cursor = row;
-        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut cursor), [KeyCode::KeyF]);
-    }
-
-    #[test]
-    fn left_and_right_jump_between_the_settings_columns() {
-        let n = MENU_ROWS.len(); // 23: left column rows 0-11, right column rows 12-22
-        let half = n.div_ceil(2);
-        assert_eq!(menu_move(0, n, Dir::Right), half, "top left -> top right");
-        assert_eq!(menu_move(half, n, Dir::Left), 0, "top right -> top left");
-        assert_eq!(menu_move(3, n, Dir::Left), 3 + half, "left from the left column wraps to the right");
-        assert_eq!(menu_move(half - 1, n, Dir::Right), n - 1, "the left column's extra row -> right's last");
-        assert_eq!(menu_move(n - 1, n, Dir::Right), n - 1 - half, "same line, other column");
-        assert_eq!(menu_move(0, n, Dir::Up), n - 1, "up from the top wraps");
-        assert_eq!(menu_move(n - 1, n, Dir::Down), 0, "down from the bottom wraps");
-        for row in 0..n {
-            for d in [Dir::Left, Dir::Right] {
-                let there = menu_move(row, n, d);
-                assert!(there < n);
-                if row != half - 1 || n % 2 == 0 {
-                    assert_eq!(menu_move(there, n, d), row, "two jumps come back (row {row})");
-                }
-            }
-        }
-        // The controller's D-pad left/right go through the same step and press no key.
-        let mut cursor = 2;
-        assert!(keys_for(Ctx::Menu, Source::Button(B::DPadRight), false, &mut cursor).is_empty());
-        assert_eq!(cursor, 2 + half);
-    }
-
-    #[test]
-    fn keyboard_settings_show_each_rows_key() {
-        let pad = Pad::default();
-        let text = settings_text(&pad, |k| k == KeyCode::Digit7, false, true);
-        assert!(text.contains("> 1  Camera rotation: OFF"), "{text}");
-        assert!(text.contains("7  Music: ON") && text.contains("F  Fullscreen: OFF"));
-        assert!(text.contains("Arrows: Select   Enter: Toggle   Tab / Esc: Close"));
-        assert!(text.contains("R: Start a new game"));
     }
 
     #[test]

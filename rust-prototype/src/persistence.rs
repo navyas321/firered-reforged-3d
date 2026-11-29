@@ -1,7 +1,7 @@
 //! Saving (BL-2862 first half, step T1 of design BL-2861-catching-team-saving.md section 7).
 //!
 //! - Starting the game continues from your save; no setting, no restart.
-//! - You choose when to save (the Save row in Settings, or F5). Nothing is written every frame.
+//! - You choose when to save (SAVE in the start menu, or F5). Nothing is written every frame.
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
 //!   change and on a normal exit, never during a battle or a dialogue. If it is newer than your save
 //!   when the game starts, you are asked which one to continue from.

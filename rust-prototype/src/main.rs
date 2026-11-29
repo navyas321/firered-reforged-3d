@@ -31,6 +31,7 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod name_entry;
+mod option_screen;
 mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
@@ -828,7 +829,8 @@ fn main() {
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
         .init_resource::<pokedex_screen::PokedexScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw).chain())
+        .init_resource::<option_screen::OptionScreen>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -883,7 +885,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, start_menu::controls, input).chain(),
+                (team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -1027,6 +1029,9 @@ fn input(
     }
     if p.menu {
         s.controls = Input::default();
+        // OPTION's row changed this frame (option_screen; the gamepad module reads the keys).
+        let pick = pad.option_pick;
+        // R (twice) starts a new game: the one keyboard-only key left here until the launcher's NEW GAME (D-101).
         if keys.just_pressed(KeyCode::KeyR) {
             if p.reset_pending {
                 match session.reset(&mut s.game, true) {
@@ -1047,112 +1052,106 @@ fn input(
             }
             return;
         }
-        if keys.just_pressed(KeyCode::Digit1) {
+        if pick == Some(KeyCode::Digit1) {
             p.orbit = !p.orbit;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit2) {
+        if pick == Some(KeyCode::Digit2) {
             p.smooth = !p.smooth;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit3) {
+        if pick == Some(KeyCode::Digit3) {
             p.third_person = !p.third_person;
             p.captured = true;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit4) {
+        if pick == Some(KeyCode::Digit4) {
             p.diagonal = !p.diagonal;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit5) {
+        if pick == Some(KeyCode::Digit5) {
             p.free_move = !p.free_move;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit6) {
+        if pick == Some(KeyCode::Digit6) {
             p.source_art = !p.source_art;
             s.dirty = true;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit7) {
+        if pick == Some(KeyCode::Digit7) {
             p.music = !p.music;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit8) {
+        if pick == Some(KeyCode::Digit8) {
             p.battle_slice = !p.battle_slice;
             if !p.battle_slice {
                 battle.active = false;
             }
             p.save();
         }
-        // Save (T1): an action, not a switch.
-        if keys.just_pressed(KeyCode::Digit9) && !battle.active {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
-            p.menu = false;
-        }
-        if keys.just_pressed(KeyCode::KeyJ) {
+        if pick == Some(KeyCode::KeyJ) {
             p.roaming = !p.roaming;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyN) {
+        if pick == Some(KeyCode::KeyN) {
             p.wild_encounters = !p.wild_encounters;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit0) {
+        if pick == Some(KeyCode::Digit0) {
             p.field_scripts = !p.field_scripts;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyM) {
+        if pick == Some(KeyCode::KeyM) {
             p.actor_scenes = !p.actor_scenes;
             if p.actor_scenes {
                 p.field_scripts = true;
             }
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyV) {
+        if pick == Some(KeyCode::KeyV) {
             p.red_model = !p.red_model;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyA) {
+        if pick == Some(KeyCode::KeyA) {
             p.character_animation = !p.character_animation;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyT) {
+        if pick == Some(KeyCode::KeyT) {
             p.trainer_models = !p.trainer_models;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyP) {
+        if pick == Some(KeyCode::KeyP) {
             p.pokemon_models = !p.pokemon_models;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyY) {
+        if pick == Some(KeyCode::KeyY) {
             p.quick_start = !p.quick_start;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyH) {
+        if pick == Some(KeyCode::KeyH) {
             p.letsgo_shading = !p.letsgo_shading;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyG) {
+        if pick == Some(KeyCode::KeyG) {
             p.battle_3d = !p.battle_3d;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyK) {
+        if pick == Some(KeyCode::KeyK) {
             p.effects = !p.effects;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyL) {
+        if pick == Some(KeyCode::KeyL) {
             p.letsgo_scenery = !p.letsgo_scenery;
             s.dirty = true;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyF) {
+        if pick == Some(KeyCode::KeyF) {
             p.toggle_fullscreen();
         }
         // I'm stuck (BL-2926): the last place you healed, with no money lost, through the same move
         // a whiteout uses, so any future way of getting stuck has a way out. A script that is running
         // or waiting ends first (BL-2932): moved but still locked was no way out.
-        if keys.just_pressed(KeyCode::KeyU) && !battle.active {
+        if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s);
             let (map, cell) = s.world.respawn(session.state.respawn);
             let home = map == "home";
@@ -1326,17 +1325,18 @@ fn hud(
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
 ) {
     // The start menu and the POKéMON screen cover the text box (BL-2977, BL-2978).
-    let show = (!p.hud_hidden || text_box_needed(&p, &s, &session, &field)) && !menu.open && !team.open;
+    let show = (!p.hud_hidden || text_box_needed(&p, &s, &session, &field)) && !menu.open && !team.open && !p.menu;
     if shown.0 != show {
         shown.0 = show;
     }
     // While a controller is the last input used, prompts name its buttons.
     let pad_ui = pad.shows_pad();
     let mut body = if p.menu {
-        gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending, !pad_ui)
+        // OPTION draws its own screen (option_screen); the text box is hidden.
+        String::new()
     } else if slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none() {
         format!(
-            "{}\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: Settings",
+            "{}\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: OPTION",
             s.world.map(&s.game.map).name,
             if pad_ui {
                 gamepad::starter_choices(&pad)
@@ -1359,7 +1359,7 @@ fn hud(
             if pad_ui {
                 gamepad::field_controls(&pad, p.battle_slice)
             } else {
-                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Enter: Menu   Tab: Settings   T: Team   B: Rival battle".into()
+                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Enter: Menu   Tab: OPTION   T: Team   B: Rival battle".into()
             },
             if s.world.map(&s.game.map).indoor {
                 "Explore the rooms. Doors and stairs connect the original maps."

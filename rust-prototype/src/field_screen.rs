@@ -796,7 +796,7 @@ pub(super) fn update(
             Err(e) => {
                 eprintln!("Original script unavailable: {e}");
                 simulation.game.script_locked = false;
-                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not ported yet. Turn off original field scripts in Settings to use the exploration fixture.".into()], 0));
+                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not ported yet. Turn off Story scripts in OPTION (ADVANCED) to use the exploration fixture.".into()], 0));
                 field.stop();
                 return;
             }
@@ -1214,7 +1214,7 @@ pub(super) fn update(
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
                             // and bows are left out. With the scripts on, movement is the story.
                             if prefs.field_scripts {
-                                return Err("Enable original actors and map scenes in Settings".into());
+                                return Err("Turn on Map scenes in OPTION (ADVANCED)".into());
                             }
                         } else {
                             field.actors.apply(id, address, &simulation.game);
@@ -1546,7 +1546,7 @@ pub(super) fn update(
         simulation.game.script_locked = false;
         simulation.game.dialogue = Some((
             "Original field script".into(),
-            vec!["This event is not ported yet. Its state changes were discarded.\nTurn off original field scripts in Settings to use the exploration fixture.".into()],
+            vec!["This event is not ported yet. Its state changes were discarded.\nTurn off Story scripts in OPTION (ADVANCED) to use the exploration fixture.".into()],
             0,
         ));
     }

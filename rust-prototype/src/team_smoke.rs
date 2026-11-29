@@ -15,7 +15,7 @@
 //! team-summary-skills, team-summary-moves and team-nickname (.png, with -no-models or -one-missing
 //! added in those runs) next to the exe; the result to team-smoke-result.json; exit 1 on failure.
 use super::ui_parts::Portrait;
-use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, persistence, pokedex_screen, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
+use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, option_screen, persistence, pokedex_screen, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::text::TextLayoutInfo;
@@ -95,6 +95,7 @@ pub(super) fn drive(
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
+    (option, prefs): (Res<option_screen::OptionScreen>, Res<super::Preferences>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -102,7 +103,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab] {
         keys.release(k);
     }
     // Down is held on purpose in two steps; a tap everywhere else.
@@ -781,6 +782,48 @@ pub(super) fn drive(
             session.save_for_test(None);
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_file(persistence::recovery_path(&path));
+            keys.press(KeyCode::Enter);
+            sm.step = 110;
+            sm.step_frames = 0;
+            sm.wait = 20;
+        }
+        // OPTION (D-101): every group in turn, then back to the start menu.
+        110 => {
+            sm.step_frames += 1;
+            if menu.current(true, true) != Some(start_menu::Entry::Option) && sm.step_frames < 12 {
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+                return;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 111;
+            sm.step_frames = 0;
+            sm.wait = 20;
+        }
+        111 => {
+            let g = sm.step_frames as usize;
+            let o = &option.shown;
+            let ok = prefs.menu && !menu.open && o.group == g && !o.rows.is_empty() && o.rows.iter().filter(|r| r.2).count() == 1 && !o.help.is_empty();
+            sm.check(&format!("OPTION {}: its rows, one highlighted, and a help line", option_screen::GROUPS[g].0), ok, format!("option {}, {o:?}", prefs.menu));
+            let wide = overflow(option.root);
+            sm.check(&format!("OPTION {}: no text wider than its box", option_screen::GROUPS[g].0), wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, &format!("option-{}", option_screen::GROUPS[g].0.to_lowercase()));
+            sm.step = 112;
+            sm.wait = 10;
+        }
+        112 => {
+            if (sm.step_frames as usize) + 1 < option_screen::GROUPS.len() {
+                keys.press(KeyCode::KeyE);
+                sm.step_frames += 1;
+                sm.step = 111;
+            } else {
+                keys.press(KeyCode::Tab);
+                sm.step = 113;
+            }
+            sm.wait = 20;
+        }
+        113 => {
+            sm.check("Tab closes OPTION and the start menu comes back", !prefs.menu && menu.open, format!("option {}, start menu {}", prefs.menu, menu.open));
             sm.step = 99;
             sm.wait = 5;
         }
