@@ -408,6 +408,14 @@ impl Session {
             "error": self.error, "asks_recovery": self.question.is_some(),
         })
     }
+    /// Test runs only: saving on, to a file of the run's own, so the Team smoke can show the overwrite
+    /// question and the saved line (`None` turns saving off again).
+    pub fn save_for_test(&mut self, path: Option<PathBuf>) {
+        self.active = path.is_some();
+        if let Some(p) = path {
+            self.path = p;
+        }
+    }
     /// A saved file exists (SAVE then asks FireRed's overwrite question, BL-2862).
     pub fn has_save(&self) -> bool {
         self.active && self.path.is_file()
