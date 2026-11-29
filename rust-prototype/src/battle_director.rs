@@ -369,7 +369,8 @@ pub(super) fn run(
         if let Some(new) = added {
             d.log_seen = screen.battle.log.len();
             d.starts_seen = screen.battle.log_starts;
-            let over = screen.battle.winner.is_some();
+            // A move waiting to be learned keeps the battle open for its question (BL-2967).
+            let over = screen.battle.winner.is_some() && screen.learn.is_empty();
             // A caught Pokemon joins the team if there is room (the field adds it after the battle).
             let to_team = session.state.party.len() < 6;
             let foe = screen.battle.mons[1].name.clone();

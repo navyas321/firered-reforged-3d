@@ -109,6 +109,8 @@ pub(super) struct Field {
     participants: u8,
     /// The benched participants' experience for the foe has been credited.
     exp_credited: bool,
+    /// The one in battle has been offered its level-up moves at the battle's end (BL-2967).
+    learned: bool,
     trainer_party_slot: usize,
 }
 impl Field {
@@ -140,6 +142,7 @@ impl Field {
             wild_party_slot: 0,
             participants: 0,
             exp_credited: false,
+            learned: false,
             trainer_party_slot: 0,
         }
     }
@@ -395,6 +398,8 @@ fn start_trainer_battle(
     battle.active = true;
     battle.integrated = true;
     field.trainer_party_slot = party_slot;
+    field.learned = false;
+    battle.learn.clear();
     Ok(())
 }
 /// Starts a wild battle with `species_name` at `level` against the party Pokémon in `party_slot`
@@ -415,7 +420,24 @@ pub(super) fn send_in(
     mut battle: ResMut<super::battle_screen::Screen>,
     mut session: ResMut<Session>,
 ) {
-    if !battle.active || !battle.integrated || !matches!(field.waiting, Some(Host::WildBattle)) {
+    if !battle.active || !battle.integrated {
+        return;
+    }
+    // A trainer battle won: the one that fought is offered its level-up moves (BL-2967); the rest of
+    // the team doesn't take part in trainer battles yet.
+    if matches!(field.waiting, Some(Host::TrainerBattle { .. })) {
+        let screen = &mut *battle;
+        let Session { data, state, .. } = &mut *session;
+        if screen.battle.winner == Some(0) && !field.learned {
+            field.learned = true;
+            let slot = field.trainer_party_slot;
+            if learn_in_battle(screen, state, data, slot) {
+                ask_first(screen, data);
+            }
+        }
+        return;
+    }
+    if !matches!(field.waiting, Some(Host::WildBattle)) {
         return;
     }
     let screen = &mut *battle;
@@ -480,10 +502,17 @@ pub(super) fn send_in(
             screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None });
         }
     }
-    // The foe fainted: the benched participants still standing get their share too.
+    // The foe fainted: the one in battle is offered its level-up moves (BL-2967), then the benched
+    // participants still standing get their share too, and theirs.
+    let mut taught = false;
+    if screen.battle.winner == Some(0) && !screen.battle.caught && !field.learned {
+        field.learned = true;
+        taught = learn_in_battle(screen, state, data, current);
+    }
     if screen.battle.winner == Some(0) && !screen.battle.caught && !field.exp_credited && screen.battle.exp_share > 0 {
         field.exp_credited = true;
         let gain = screen.battle.exp_share;
+        let runnable = super::battle_screen::runnable_moves(data, &screen.data);
         for slot in 0..state.party.len() {
             if slot == current || field.participants & (1 << slot) == 0 || state.party[slot].hp == 0 {
                 continue;
@@ -500,19 +529,70 @@ pub(super) fn send_in(
                 }
             }
             screen.battle.log.push(format!("{name} gained {gain} experience points!"));
-            // Plain levelling (D-44): the level from experience, stats and HP with it.
+            // Plain levelling (D-44): the level from experience, stats and HP with it; then its new
+            // moves (BL-2967).
             let before = m.level;
             if m.recalculate(data).is_ok() {
                 for level in before + 1..=m.level {
                     screen.battle.log.push(format!("{name} grew to level {level}!"));
                 }
+                match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
+                    Ok(steps) => {
+                        let lines = super::battle_screen::learn_lines(data, slot, &name, &steps, &mut screen.learn);
+                        screen.battle.log.extend(lines);
+                        taught = true;
+                    }
+                    Err(e) => screen.error = e,
+                }
             }
         }
+    }
+    if taught {
+        ask_first(screen, data);
     }
     // Who shares the next foe's experience: participants on the bench still standing.
     screen.battle.benched_standing = (0..state.party.len())
         .filter(|&slot| slot != current && field.participants & (1 << slot) != 0 && state.party[slot].hp > 0)
         .count() as u32;
+}
+
+/// The one in battle at a won battle's end: its levels from this battle are on its battle copy; the team
+/// copy takes them, and the moves of those levels are learned, owed or asked (BL-2967, D-57).
+fn learn_in_battle(
+    screen: &mut super::battle_screen::Screen,
+    state: &mut firered_native_prototype::core::State,
+    data: &firered_native_prototype::core::Data,
+    slot: usize,
+) -> bool {
+    let Some(m) = state.party.get_mut(slot) else { return false };
+    let before = m.level;
+    if u16::from(before) >= screen.battle.mons[0].level || screen.battle.mons[0].hp == 0 {
+        return false;
+    }
+    screen.battle.mons[0].sync_to_pokemon(m);
+    let runnable = super::battle_screen::runnable_moves(data, &screen.data);
+    let name = screen.battle.mons[0].name.clone();
+    match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
+        Ok(steps) => {
+            let lines = super::battle_screen::learn_lines(data, slot, &name, &steps, &mut screen.learn);
+            screen.battle.log.extend(lines);
+            // Its battle copy keeps the same moves (the field copies PP back when the battle ends).
+            if let Ok(fresh) = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, m) {
+                screen.battle.mons[0].moves = fresh.moves;
+                screen.battle.mons[0].pp = fresh.pp;
+            }
+        }
+        Err(e) => screen.error = e,
+    }
+    true
+}
+
+/// The first waiting question's lines, once every level-up line has been added; the director then
+/// brings up "Forget which move?" instead of ending the battle.
+fn ask_first(screen: &mut super::battle_screen::Screen, data: &firered_native_prototype::core::Data) {
+    let Some(ask) = screen.learn.front() else { return };
+    let intro = super::battle_screen::learn_intro(&ask.name, &firered_native_prototype::learn::move_label(data, ask.move_id));
+    screen.battle.log.extend(intro);
 }
 
 /// The one healthy Pokémon left goes in by itself after a faint (D-42 3b), with "Go! Y!".
@@ -624,6 +704,8 @@ pub(super) fn begin_wild_battle(
     field.wild_party_slot = party_slot;
     field.participants = 1 << party_slot;
     field.exp_credited = false;
+    field.learned = false;
+    battle.learn.clear();
     battle.party_slot = party_slot;
     battle.team = None;
     battle.switch_to = None;
