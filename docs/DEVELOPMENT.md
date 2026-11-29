@@ -103,6 +103,20 @@ Every change is checked at four levels before it reaches main (the PR template a
 | Regression | Capture the same scenes before and after (`--capture <png>` with `--classic`, `--settings`, `--battle`, `--interior`, `--route`, `--fullscreen`, `--no-hud`) and compare; captures must not log `panicked` |
 | Negative | What happens without the precondition: no ROM files, wrong files, a running game, a minimised window |
 
+### README pictures
+
+Taken hidden and silent from a release build's own folder (as `tools/run-smoke.ps1` prepares one), 1280x720:
+
+| Picture | Arguments after `--capture <png> --ignore-controllers` |
+|---|---|
+| `reforged-wild.jpg`: wild Pokémon around Red | `--map route1 --at 18 11.4 3.0 --roaming --roam-seed 23 --capture-after 39 --no-hud` |
+| `reforged-pallet.jpg` | `--no-hud` |
+| `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
+
+`--roaming` keeps the wild Pokémon walking in a capture run (test runs otherwise switch them off) and gives
+Red his starter, since they only come out for a player with a team. `--capture-after <seconds>` takes the
+picture after that much real time instead of on frame 160.
+
 Rules that hold for every change:
 
 - **Independent review only at milestones, right before a release.** Someone other than the author

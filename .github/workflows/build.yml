@@ -65,7 +65,9 @@ jobs:
           if [[ -z "$from" || "$from" =~ ^0+$ ]] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then
             say true 'nothing to compare with'; exit 0
           fi
+          # README.md counts as a change that needs the build: its reach table is checked against the game.
           code=$(git diff --name-only "$from" "$HEAD" | grep -Ev '(\.md$|^docs/)' || true)
+          code="$code$(git diff --name-only "$from" "$HEAD" | grep -Ex 'README\.md' || true)"
           if [[ -z "$code" ]]; then say false 'documentation only'; exit 0; fi
           if [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then
             tree=$(git rev-parse "$HEAD^{tree}")

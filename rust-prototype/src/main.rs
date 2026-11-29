@@ -188,6 +188,10 @@ impl Preferences {
 struct Capture {
     path: Option<String>,
     frame: u32,
+    /// Seconds of real time before the picture (--capture-after), else frame 160.
+    after: Option<f32>,
+    /// The frame the picture was asked for.
+    shot_frame: Option<u32>,
 }
 #[derive(Component)]
 struct PlayerPart(Vec3);
@@ -468,13 +472,21 @@ fn main() {
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
     prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && look_sheet.is_none() && style_sheet.is_none();
+    // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
+    // them on, as a player has them by default. A touch would start a battle, so the picture is taken
+    // standing still.
+    let capture_roaming = capture.is_some() && args.iter().any(|a| a == "--roaming");
     // A random wild battle would derail any other scripted test run.
-    if qa && !grass_smoke && !roam_smoke {
+    if qa && !grass_smoke && !roam_smoke && !capture_roaming {
         prefs.wild_encounters = false;
     }
     // Roaming Pokémon only in the roaming smoke; the grass smoke tests the classic path.
-    if qa && !roam_smoke {
+    if qa && !roam_smoke && !capture_roaming {
         prefs.roaming = false;
+    }
+    if capture_roaming {
+        prefs.wild_encounters = true;
+        prefs.roaming = true;
     }
     if roam_smoke {
         prefs.path = base.join("roam-smoke-config.ini");
@@ -703,6 +715,10 @@ fn main() {
         .insert_resource(Capture {
             path: capture.clone(),
             frame: 0,
+            // --capture-after <seconds>: the picture after that much time (wild Pokémon take a few
+            // seconds to come out of the grass); otherwise on frame 160.
+            after: args.iter().position(|a| a == "--capture-after").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()),
+            shot_frame: None,
         })
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
         .add_systems(Update, gamepad::pad_smoke)
@@ -1576,19 +1592,24 @@ fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (Wi
         }
     }
 }
-fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
+fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>) {
     if c.path.is_none() {
         return;
     }
     c.frame += 1;
-    if c.frame == 160 {
+    let due = match c.after {
+        Some(secs) => time.elapsed_secs() >= secs && c.frame >= 160,
+        None => c.frame == 160,
+    };
+    if due && c.shot_frame.is_none() {
+        c.shot_frame = Some(c.frame);
         let path = c.path.clone().unwrap();
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path));
     }
     // Leave enough frames for GPU readback and PNG writing.
-    if c.frame == 200 {
+    if c.shot_frame.is_some_and(|f| c.frame == f + 40) {
         exit.write(AppExit::Success);
     }
 }
