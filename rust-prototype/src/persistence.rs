@@ -128,7 +128,6 @@ fn now_secs() -> u64 {
 /// The one-time line when a save from before 0.6.0 moves to the Modern rules.
 pub(super) const RULES_LINE: &str = "This game now uses the Modern rules. OPTION, RULES changes them.";
 
-/// HH:MM of a time in seconds since 1970, in the PC's local time.
 /// When something happened, as the start question says it (BL-2950): "today at 03:40", "yesterday at
 /// 21:10", "on 27 Nov at 09:00", or with the year when it is not this year ("on 27 Nov 2025 at 09:00"), in
 /// the PC's local time.
@@ -163,11 +162,6 @@ fn civil(days: i64) -> (i64, i64, i64) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
-pub(super) fn clock(secs: u64) -> String {
-    let local = secs as i64 + local_offset_secs();
-    let day = local.rem_euclid(86_400);
-    format!("{:02}:{:02}", day / 3600, day % 3600 / 60)
 }
 
 #[cfg(windows)]
@@ -815,12 +809,5 @@ mod tests {
         // Local time: one hour ahead moves 23:30 UTC on the 28th into the 29th.
         assert_eq!(when_at(now - 12 * 3600 - 1800, now, 3600), "today at 00:30");
         assert_eq!(civil(0), (1970, 1, 1));
-    }
-
-    #[test]
-    fn clock_reads_hours_and_minutes() {
-        let t = clock(0);
-        assert_eq!(t.len(), 5);
-        assert_eq!(&t[2..3], ":");
     }
 }
