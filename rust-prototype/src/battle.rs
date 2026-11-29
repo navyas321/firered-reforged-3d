@@ -1252,6 +1252,18 @@ pub struct Battle {
     /// side's STATUS3_ALWAYS_HITS bits.
     #[serde(default)]
     pub sure_hit_by: [Option<usize>; 2],
+    /// gProtectStructs[].physicalDmg / specialDmg and who dealt them (physicalBattlerId, specialBattlerId): the HP
+    /// the last physical and special hit of this turn took from each side (COUNTER, MIRROR COAT, REVENGE). Today's
+    /// rules record them at their damage too. Physical or special by the move's type (IS_TYPE_PHYSICAL), or by
+    /// its category under the split. Cleared as the turn starts and with a send-in.
+    #[serde(default)]
+    pub physical_dmg: [u16; 2],
+    #[serde(default)]
+    pub physical_by: [usize; 2],
+    #[serde(default)]
+    pub special_dmg: [u16; 2],
+    #[serde(default)]
+    pub special_by: [usize; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1413,6 +1425,10 @@ impl Battle {
             protect_uses: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
+            physical_dmg: [0; 2],
+            physical_by: [1, 0],
+            special_dmg: [0; 2],
+            special_by: [1, 0],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1464,6 +1480,10 @@ impl Battle {
             protect_uses: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
+            physical_dmg: [0; 2],
+            physical_by: [1, 0],
+            special_dmg: [0; 2],
+            special_by: [1, 0],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1511,6 +1531,10 @@ impl Battle {
             protect_uses: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
+            physical_dmg: [0; 2],
+            physical_by: [1, 0],
+            special_dmg: [0; 2],
+            special_by: [1, 0],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1936,6 +1960,8 @@ impl Battle {
         // TurnValuesCleanUp: the protect structs start each turn empty.
         self.protected = [false; 2];
         self.endured = [false; 2];
+        self.physical_dmg = [0; 2];
+        self.special_dmg = [0; 2];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -1999,6 +2025,8 @@ impl Battle {
         self.locked_move[side] = None;
         self.protected[side] = false;
         self.endured[side] = false;
+        self.physical_dmg[side] = 0;
+        self.special_dmg[side] = 0;
     }
     /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed sets it to 2 at
     /// every send-in and counts it down at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the
@@ -2011,6 +2039,17 @@ impl Battle {
     pub fn switch_in(&mut self, side: usize, mon: Mon) {
         self.send_in(side, mon);
         self.first_turn[side] = 3;
+    }
+    /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
+    /// by `by`, as physical or special.
+    pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {
+        if physical {
+            self.physical_dmg[side] = dealt;
+            self.physical_by[side] = by;
+        } else {
+            self.special_dmg[side] = dealt;
+            self.special_by[side] = by;
+        }
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
@@ -2310,6 +2349,7 @@ impl Battle {
             self.taken_damage[0] += u32::from(damage);
             self.taken_by[0] = 1;
             let dealt = hp_before - self.mons[0].hp;
+            self.record_hit(0, 1, dealt, is_physical(self.split, mv));
             self.log.push(format!(
                 "{} damage{}",
                 damage,
@@ -2544,6 +2584,7 @@ impl Battle {
                 self.taken_damage[foe] += u32::from(damage);
                 self.taken_by[foe] = actor;
                 let dealt = hp_before - self.mons[foe].hp;
+                self.record_hit(foe, actor, dealt, is_physical(self.split, mv));
                 self.log.push(format!(
                     "{} damage{}",
                     damage,

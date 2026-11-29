@@ -1643,6 +1643,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         b.mons[side].hp = before.saturating_sub(damage);
                         r.hp_dealt = before - b.mons[side].hp;
                         let passive = hit_marker_bit("HITMARKER_PASSIVE_DAMAGE").unwrap_or(0);
+                        // physicalDmg / specialDmg (1824-1853): not for passive damage or PAIN SPLIT.
+                        if r.hit_marker & passive == 0 && r.move_id != "MOVE_PAIN_SPLIT" {
+                            let by = if arg(0) == "BS_TARGET" { r.actor } else { r.foe };
+                            b.record_hit(side, by, r.hp_dealt, battle::is_physical(b.split, &r.mv));
+                        }
                         if side == r.foe && side != r.actor && r.hit_marker & passive == 0 {
                             r.out.damage += r.hp_dealt;
                             r.out.hit = true;
@@ -2109,6 +2114,24 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     b.mons[actor].status3 |= STATUS3_ROOTED;
                 }
             }
+            // Cmd_counterdamagecalculator and mirrorcoatdamagecalculator: twice the HP the last physical (COUNTER)
+            // or special (MIRROR COAT) hit of this turn took, back at the foe that dealt it, if it is on the other
+            // side and still standing; else they fail. No FOLLOW ME in a single battle.
+            "counterdamagecalculator" | "mirrorcoatdamagecalculator" => {
+                let (dmg, by) = if op == "counterdamagecalculator" { (b.physical_dmg[actor], b.physical_by[actor]) } else { (b.special_dmg[actor], b.special_by[actor]) };
+                if dmg != 0 && by != actor && b.mons[by].hp != 0 {
+                    r.damage = i64::from(dmg) * 2;
+                    r.foe = by;
+                } else {
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // Cmd_doubledamagedealtifdamaged: REVENGE at twice the damage when the target hit the user this turn.
+            "doubledamagedealtifdamaged" => {
+                if (b.physical_dmg[actor] != 0 && b.physical_by[actor] == r.foe) || (b.special_dmg[actor] != 0 && b.special_by[actor] == r.foe) {
+                    r.multiplier = 2;
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2256,6 +2279,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: COUNTER, MIRROR COAT, REVENGE.
+    "counterdamagecalculator", "mirrorcoatdamagecalculator", "doubledamagedealtifdamaged",
     // M3: INGRAIN.
     "trysetroots",
     // M3: HIDDEN POWER, BELLY DRUM, HAZE, FAKE OUT.
@@ -5050,6 +5075,49 @@ old {:?}", new.log, old.log);
         assert!(b.log.is_empty(), "{:?}", b.log);
         // Rooted: no switch, no escape.
         assert!(b.switch_blocked().is_some_and(|l| l.contains("can't be switched out")));
+    }
+
+    /// M3: COUNTER, MIRROR COAT and REVENGE, in whole turns with the engine on (all move last by priority).
+    /// COUNTER sends back twice the HP a physical hit took this turn, MIRROR COAT a special one; each fails
+    /// against the other kind or with no hit. REVENGE hits twice as hard after being hit by the target.
+    #[test]
+    fn counter_mirror_coat_and_revenge() {
+        let (d, all) = data();
+        for m in ["MOVE_COUNTER", "MOVE_MIRROR_COAT", "MOVE_REVENGE"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        // The first seed on which nothing misses (both moves' accuracy draws).
+        let turn = |mine: &str, theirs: &str| {
+            (1..50)
+                .map(|seed| {
+                    let (mut b, d2) = engine_battle(&d, &all, seed, &[mine], &[theirs]);
+                    b.mons[0].stats[0] = 999;
+                    b.mons[0].hp = 999;
+                    b.mons[1].stats[0] = 999;
+                    b.mons[1].hp = 999;
+                    b.mons[1].types = [0, 0];
+                    b.play(&d2, 0).unwrap();
+                    (999 - b.mons[0].hp, 999 - b.mons[1].hp, b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>())
+                })
+                .find(|(_, _, log)| !log.iter().any(|l| l.ends_with("missed!")))
+                .unwrap()
+        };
+        let (taken, dealt, log) = turn("MOVE_COUNTER", "MOVE_TACKLE");
+        assert!(taken > 0 && dealt == taken * 2, "{taken} {dealt} {log:?}");
+        assert!(log[0].starts_with("Foe PIDGEY used"), "COUNTER moves last: {log:?}");
+        let (taken, dealt, log) = turn("MOVE_COUNTER", "MOVE_EMBER");
+        assert!(taken > 0 && dealt == 0 && log.last().map(String::as_str) == Some("But it failed!"), "{log:?}");
+        let (taken, dealt, log) = turn("MOVE_MIRROR_COAT", "MOVE_EMBER");
+        assert!(taken > 0 && dealt == taken * 2, "{taken} {dealt} {log:?}");
+        let (_, dealt, log) = turn("MOVE_MIRROR_COAT", "MOVE_GROWL");
+        assert!(dealt == 0 && log.last().map(String::as_str) == Some("But it failed!"), "{log:?}");
+        // REVENGE: the same draws, hit first or not.
+        let (_, hit, _) = turn("MOVE_REVENGE", "MOVE_TACKLE");
+        let (_, not_hit, _) = turn("MOVE_REVENGE", "MOVE_SPLASH");
+        assert!(hit > not_hit * 3 / 2, "{hit} {not_hit}");
+        set_on(false);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
