@@ -12,7 +12,7 @@ use super::*;
 use bevy::image::ImageSampler;
 use bevy::render::render_resource::Extent3d;
 use bevy::ui::UiScale;
-use bevy::window::{MonitorSelection, WindowMode, WindowPosition};
+use bevy::window::{CursorGrabMode, CursorOptions, MonitorSelection, PrimaryWindow, WindowMode, WindowPosition};
 
 /// Smallest scene height in pixels (1080p).
 pub(super) const MIN_HEIGHT: u32 = 1080;
@@ -85,6 +85,30 @@ pub(super) fn hotkeys(mut keys: ResMut<ButtonInput<KeyCode>>, mut p: ResMut<Pref
     }
 }
 
+/// Whether the mouse pointer is drawn, and whether this rule is the one hiding it (owner, 2026-11-29: the
+/// pointer showed when a battle started while playing with a controller). While a controller is the device
+/// in use the pointer is hidden on every screen. When the keyboard or mouse takes over again it comes back,
+/// unless it is held for the camera. Otherwise whatever the screen set stands.
+pub(super) fn pointer_shown(pad_in_use: bool, was_hiding: bool, shown: bool, held_for_camera: bool) -> (bool, bool) {
+    if pad_in_use {
+        (false, true)
+    } else if was_hiding {
+        (!held_for_camera, false)
+    } else {
+        (shown, false)
+    }
+}
+
+/// PostUpdate, after every screen has had its say and before the window takes the change: the pointer
+/// follows the device in use (`pointer_shown`).
+pub(super) fn pointer(pad: Res<gamepad::Pad>, mut window: Single<&mut CursorOptions, With<PrimaryWindow>>, mut hiding: Local<bool>) {
+    let (shown, now) = pointer_shown(pad.shows_pad(), *hiding, window.visible, window.grab_mode != CursorGrabMode::None);
+    if window.visible != shown {
+        window.visible = shown;
+    }
+    *hiding = now;
+}
+
 /// Applies the fullscreen setting to the window, sizes the scene render target to the window and
 /// scales the HUD. Only touches the window, image and scale when something actually changed.
 pub(super) fn apply(
@@ -145,6 +169,22 @@ pub(super) fn apply(
 
 #[cfg(test)]
 mod tests {
+    /// The pointer follows the device in use: hidden with a controller on every screen (a battle, a menu,
+    /// the first screen), back with the mouse unless the camera holds it.
+    #[test]
+    fn the_pointer_hides_while_a_controller_is_in_use() {
+        // A battle starts while playing with a controller: the screen asks for the pointer, the rule hides it.
+        assert_eq!(pointer_shown(true, false, true, false), (false, true));
+        assert_eq!(pointer_shown(true, true, false, false), (false, true));
+        // The mouse takes over in a menu or a battle: the pointer comes back.
+        assert_eq!(pointer_shown(false, true, false, false), (true, false));
+        // The mouse takes over while exploring with the camera held: it stays hidden, as before.
+        assert_eq!(pointer_shown(false, true, false, true), (false, false));
+        // No controller in use: whatever the screen set stands.
+        assert_eq!(pointer_shown(false, false, true, false), (true, false));
+        assert_eq!(pointer_shown(false, false, false, true), (false, false));
+    }
+
     use super::*;
 
     #[test]

@@ -967,6 +967,7 @@ fn main() {
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
+        .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
             Update,
