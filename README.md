@@ -85,9 +85,10 @@ Setup only reads these files.
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery and battle arenas.
 - **Let's Go update** (.nsp): the game's update 1.0.2 (v131072), copied the same way. Recommended: it's the version setup was tested with. Other versions may work too.
 - **Keys** (prod.keys): the keys file from your own Switch, the same file Switch emulators ask for. Needed to open the Let's Go files.
-- **Pokémon Brilliant Diamond or Shining Pearl** (.nsp): optional, not used yet. It is planned as the source of Pokémon beyond the first 151.
 
 Without any of them you can still play: the towns and routes show with simpler 3D characters and textures, without battle sprites or music.
+
+Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.
 
 ## Controls
 
