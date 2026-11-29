@@ -544,7 +544,7 @@ pub(super) fn translate(
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
-    (window, time): (Query<&Window, With<PrimaryWindow>>, Res<Time>),
+    (window, time, report): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>),
 ) {
     let (p, s, battle, field, session, menu, launcher) = state;
     let pad = &mut *pad;
@@ -552,7 +552,8 @@ pub(super) fn translate(
     let own = *SMOKE_PAD.lock().unwrap_or_else(|e| e.into_inner());
     let read = |e: Entity| pad_is_read(e, controllers_ignored(), own_pad_only(), own);
     pad.connected = pads.iter().any(|(e, _)| read(e));
-    let ctx = context(&p, &s, &battle, &field, &session, &menu, &launcher);
+    // The report screen (RP-7) reads the controller as the start menu does: D-pad, A, B.
+    let ctx = if report.open { Ctx::StartMenu } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {

@@ -132,10 +132,10 @@ pub(super) fn press(
     s: Res<Simulation>,
     p: Res<Preferences>,
     battle: Res<battle_screen::Screen>,
-    (menu, pad, log): (Res<start_menu::StartMenu>, Res<gamepad::Pad>, Res<GameLog>),
+    (menu, pad, log, mut screen): (Res<start_menu::StartMenu>, Res<gamepad::Pad>, Res<GameLog>, ResMut<ReportScreen>),
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
-    if !keys.just_pressed(KeyCode::F8) || !session.active {
+    if !keys.just_pressed(KeyCode::F8) || !session.active || screen.open {
         return;
     }
     let stamp = persistence::local_stamp();
@@ -177,10 +177,276 @@ pub(super) fn press(
         Ok(()) => {
             c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(FILES[0])));
             prune(&saves.join("reports"));
-            session.notice = Some((format!("A report was saved: reports\\{stamp}"), 4.));
+            // The small screen asks what kind of problem it is (RP-7); the game waits behind it.
+            *screen = ReportScreen { open: true, just_changed: true, dir, stamp, ..default() };
         }
         Err(e) => session.notice = Some((format!("The report could not be saved: {e}"), 4.)),
     }
+}
+
+/// The kinds of problem (RP-7), in capitals as the game's choices are.
+pub(super) const KINDS: [&str; 6] = ["LOOKS WRONG", "STUCK OR CANNOT GO ON", "WRONG TEXT OR NUMBER", "SOUND", "CONTROLS", "SOMETHING ELSE"];
+/// The longest line a player may add (RP-7).
+pub(super) const LINE_MAX: usize = 80;
+/// DONE's two buttons (RP-8; SEND IT comes with RP3).
+pub(super) const DONE_CHOICES: [&str; 2] = ["OPEN THE FOLDER", "CLOSE"];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Page {
+    #[default]
+    Kind,
+    Line,
+    Done,
+}
+
+/// One press on the report screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Press {
+    Up,
+    Down,
+    Choose,
+    Back,
+}
+
+/// What a press leads to beside the page and highlight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Then {
+    Stay,
+    Close,
+    OpenFolder,
+}
+
+/// The screen's rule (RP-7, RP-8): on the kinds, A picks one and goes to the line; on the line, A goes on
+/// to DONE; on DONE, A takes the highlighted button. B at any point closes, keeping the report as it is.
+pub(super) fn step(page: Page, cursor: usize, p: Press) -> (Page, usize, Then) {
+    let n = match page {
+        Page::Kind => KINDS.len(),
+        Page::Line => 1,
+        Page::Done => DONE_CHOICES.len(),
+    };
+    match (page, p) {
+        (_, Press::Back) => (page, cursor, Then::Close),
+        (_, Press::Up) => (page, (cursor + n - 1) % n, Then::Stay),
+        (_, Press::Down) => (page, (cursor + 1) % n, Then::Stay),
+        (Page::Kind, Press::Choose) => (Page::Line, 0, Then::Stay),
+        (Page::Line, Press::Choose) => (Page::Done, 0, Then::Stay),
+        (Page::Done, Press::Choose) if cursor == 0 => (Page::Done, cursor, Then::OpenFolder),
+        (Page::Done, Press::Choose) => (Page::Done, cursor, Then::Close),
+    }
+}
+
+/// report.txt with the kind and the player's line in place of "Kind: not chosen yet".
+pub(super) fn with_answers(text: &str, kind: Option<usize>, line: &str) -> String {
+    let kind = kind.and_then(|k| KINDS.get(k)).copied().unwrap_or("not chosen");
+    let mut answer = format!("Kind: {kind}");
+    if !line.trim().is_empty() {
+        answer.push_str(&format!("\nThe player's line: {}", line.trim()));
+    }
+    text.replacen("Kind: not chosen yet", &answer, 1)
+}
+
+/// The report screen (RP-7, RP-8).
+#[derive(Resource, Default)]
+pub(super) struct ReportScreen {
+    pub open: bool,
+    pub just_changed: bool,
+    pub page: Page,
+    pub cursor: usize,
+    pub kind: Option<usize>,
+    pub line: String,
+    pub dir: PathBuf,
+    pub stamp: String,
+    root: Option<Entity>,
+    drawn: Option<String>,
+    /// The folders "opened" in a test run, where nothing is ever opened (RP test 7).
+    pub opened: Vec<PathBuf>,
+}
+
+impl ReportScreen {
+    /// The game waits behind the screen.
+    pub fn blocks_field(&self) -> bool {
+        self.open || self.just_changed
+    }
+    /// Writes the answers into report.txt (the picture and the state are not touched).
+    fn save_answers(&self) {
+        let path = self.dir.join(FILES[1]);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let _ = std::fs::write(&path, with_answers(&text, self.kind, &self.line));
+        }
+    }
+}
+
+/// OPEN THE FOLDER (RP-8): the one way the game opens anything for a report. A test run only records it, so
+/// no window opens on the test PC (the owner streams it).
+fn open_folder(screen: &mut ReportScreen) {
+    if test_run(&std::env::args().collect::<Vec<_>>()) {
+        screen.opened.push(screen.dir.clone());
+    } else {
+        let _ = std::process::Command::new("explorer.exe").arg(&screen.dir).spawn();
+    }
+}
+
+/// PreUpdate, after the controller is read: the screen takes every key while it is up, so nothing behind it
+/// moves (RP-7: the game waits and goes on exactly where it was).
+pub(super) fn controls(mut keys: ResMut<ButtonInput<KeyCode>>, mut typed: MessageReader<bevy::input::keyboard::KeyboardInput>, mut screen: ResMut<ReportScreen>) {
+    let typed: Vec<bevy::input::keyboard::KeyboardInput> = typed.read().cloned().collect();
+    if !screen.open {
+        if screen.just_changed {
+            // The key that closed the screen is not also a key for what is behind it.
+            screen.just_changed = false;
+            keys.reset_all();
+        }
+        return;
+    }
+    if screen.just_changed {
+        // F8 is not also an answer.
+        screen.just_changed = false;
+        keys.reset_all();
+        return;
+    }
+    let screen = &mut *screen;
+    // On the line the keyboard types; Enter goes on and Esc keeps it as it is. A controller's A (Space with no
+    // letter typed) goes on, its B (Backspace with no key typed) keeps it as it is.
+    if screen.page == Page::Line {
+        use bevy::input::keyboard::Key;
+        let mut typed_space = false;
+        let mut typed_backspace = false;
+        for ev in typed.iter().filter(|e| e.state.is_pressed()) {
+            match &ev.logical_key {
+                Key::Backspace => {
+                    typed_backspace = true;
+                    screen.line.pop();
+                }
+                Key::Space => {
+                    typed_space = true;
+                    if screen.line.chars().count() < LINE_MAX {
+                        screen.line.push(' ');
+                    }
+                }
+                Key::Character(t) => {
+                    for ch in t.chars().filter(|c| !c.is_control()) {
+                        if screen.line.chars().count() < LINE_MAX {
+                            screen.line.push(ch);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let went_on = keys.just_pressed(KeyCode::Enter) || (keys.just_pressed(KeyCode::Space) && !typed_space);
+        let close = keys.just_pressed(KeyCode::Escape) || (keys.just_pressed(KeyCode::Backspace) && !typed_backspace);
+        keys.reset_all();
+        if went_on || close {
+            screen.save_answers();
+            if close {
+                screen.open = false;
+                screen.just_changed = true;
+            } else {
+                let (page, cursor, _) = step(screen.page, screen.cursor, Press::Choose);
+                screen.page = page;
+                screen.cursor = cursor;
+            }
+        }
+        return;
+    }
+    let pressed = [
+        (KeyCode::ArrowUp, Press::Up),
+        (KeyCode::KeyW, Press::Up),
+        (KeyCode::ArrowDown, Press::Down),
+        (KeyCode::KeyS, Press::Down),
+        (KeyCode::Space, Press::Choose),
+        (KeyCode::Enter, Press::Choose),
+        (KeyCode::Escape, Press::Back),
+        (KeyCode::Backspace, Press::Back),
+        (KeyCode::ShiftLeft, Press::Back),
+    ]
+    .into_iter()
+    .find(|(k, _)| keys.just_pressed(*k));
+    keys.reset_all();
+    let Some((_, p)) = pressed else { return };
+    if screen.page == Page::Kind && p == Press::Choose {
+        screen.kind = Some(screen.cursor);
+        screen.save_answers();
+    }
+    let (page, cursor, then) = step(screen.page, screen.cursor, p);
+    screen.page = page;
+    screen.cursor = cursor;
+    match then {
+        Then::Stay => {}
+        Then::OpenFolder => open_folder(screen),
+        Then::Close => {
+            screen.save_answers();
+            screen.open = false;
+            screen.just_changed = true;
+        }
+    }
+}
+
+/// Draws the screen in the menus' look (RP-7).
+pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Option<Res<ui_tokens::Fonts>>, icons: Option<Res<ui_icons::Icons>>, pad: Res<gamepad::Pad>) {
+    use ui_parts as parts;
+    use ui_tokens as t;
+    let screen = &mut *screen;
+    if !screen.open {
+        if let Some(root) = screen.root.take() {
+            c.entity(root).despawn();
+        }
+        screen.drawn = None;
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let pad_ui = pad.shows_pad();
+    let state = format!("{:?} {} {:?} {} {pad_ui}", screen.page, screen.cursor, screen.kind, screen.line);
+    if screen.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = screen.root.take() {
+        c.entity(root).despawn();
+    }
+    screen.drawn = Some(state);
+    let kit = parts::Kit { fonts: &fonts, icons: &icons, mock: false };
+    use bevy::input::gamepad::GamepadButton as Gb;
+    let (ok, back) = if pad_ui { (pad.name(Gb::South), pad.name(Gb::East)) } else { (prompt_keys::OK, prompt_keys::BACK) };
+    let (question, help, prompts): (&str, String, Vec<(&str, &str)>) = match screen.page {
+        Page::Kind => ("WHAT KIND OF PROBLEM?", format!("Saved in reports\\{}. Nothing is sent by itself.", screen.stamp), vec![(ok, "OK"), (back, "KEEP AS IT IS")]),
+        Page::Line => (
+            "ADD A LINE (YOU MAY LEAVE IT EMPTY)",
+            if pad_ui { "Type on the keyboard if you like, or go on.".to_string() } else { format!("Type what happened, up to {LINE_MAX} letters.") },
+            if pad_ui { vec![(ok, "GO ON"), (back, "KEEP AS IT IS")] } else { vec![("Enter", "GO ON"), ("Esc", "KEEP AS IT IS")] },
+        ),
+        Page::Done => ("THE REPORT IS SAVED", format!("In reports\\{} beside your saves. Nothing is sent by itself.", screen.stamp), vec![(ok, "OK"), (back, "CLOSE")]),
+    };
+    let page = screen.page;
+    let cursor = screen.cursor;
+    let shown = if screen.line.is_empty() { "-".to_string() } else { format!("{}_", screen.line) };
+    let root = c
+        .spawn((Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, GlobalZIndex(t::MENU_Z + 20)))
+        .with_children(|root| {
+            parts::dim(root);
+            parts::panel(root, Node { width: px(t::DIALOG_W + 120.), flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(t::PANEL_ROW_GAP), ..default() }, |b| {
+                b.spawn(kit.text(t::ROW_NAME, "REPORT A PROBLEM", t::INK));
+                b.spawn(kit.text(t::BODY, question, t::INK));
+                match page {
+                    Page::Kind => {
+                        for (i, k) in KINDS.iter().enumerate() {
+                            parts::panel_button(b, &kit, k, i == cursor, t::Accent::Flame);
+                        }
+                    }
+                    Page::Line => {
+                        b.spawn(kit.text(t::BODY, shown.clone(), t::INK));
+                    }
+                    Page::Done => {
+                        for (i, k) in DONE_CHOICES.iter().enumerate() {
+                            parts::panel_button(b, &kit, k, i == cursor, t::Accent::Flame);
+                        }
+                    }
+                }
+            });
+            parts::help_line(root, &kit, &help);
+            parts::prompt_bar(root, &kit, &prompts);
+        })
+        .id();
+    screen.root = Some(root);
 }
 
 /// The game's last lines (RP-4), kept in memory as they are written: everything the game prints to its
@@ -286,6 +552,24 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         assert!(!reports.join("2026-11-29 10.00.01").exists(), "the oldest report goes");
         assert!(reports.join("2026-11-29 10.00.11").join("state.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// RP-7, RP-8: A walks kinds -> line -> DONE; DONE's A opens the folder or closes; B closes anywhere.
+    #[test]
+    fn the_screen_goes_kind_line_done_and_b_always_closes() {
+        assert_eq!(step(Page::Kind, 0, Press::Up), (Page::Kind, KINDS.len() - 1, Then::Stay));
+        assert_eq!(step(Page::Kind, 2, Press::Choose), (Page::Line, 0, Then::Stay));
+        assert_eq!(step(Page::Line, 0, Press::Choose), (Page::Done, 0, Then::Stay));
+        assert_eq!(step(Page::Done, 0, Press::Choose), (Page::Done, 0, Then::OpenFolder));
+        assert_eq!(step(Page::Done, 1, Press::Choose), (Page::Done, 1, Then::Close));
+        for page in [Page::Kind, Page::Line, Page::Done] {
+            assert_eq!(step(page, 0, Press::Back).2, Then::Close);
+        }
+        assert!(KINDS.iter().chain(DONE_CHOICES.iter()).all(|k| !k.chars().any(|c| c.is_ascii_lowercase())), "choices in capitals (D-185)");
+        let text = "FireRed Reforged 3D: a report of a problem\n\nKind: not chosen yet\n\nVersion: 0.8.0\n";
+        let out = with_answers(text, Some(1), "  fell through the bridge ");
+        assert!(out.contains("Kind: STUCK OR CANNOT GO ON\nThe player's line: fell through the bridge\n"), "{out}");
+        assert!(with_answers(text, None, "").contains("Kind: not chosen\n"));
     }
 
     #[test]
