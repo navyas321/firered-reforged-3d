@@ -722,22 +722,6 @@ fn style_of(gamepad: &Gamepad) -> Style {
 
 // ------------------------------- on-screen prompts in controller mode -------------------------------
 
-pub(super) fn field_controls(pad: &Pad, battle_slice: bool) -> String {
-    use GamepadButton as B;
-    let mut s = format!(
-        // Same items as the keyboard line (it lists no orbit keys either), so it stays on one line.
-        "L-stick: Move   Hold {}: Run   {}: Interact   R-stick: Look   {}: Speed   {}: Menu   {}: Team",
-        pad.name(B::East),
-        pad.name(B::South),
-        pad.name(B::LeftThumb),
-        pad.name(B::Start),
-        pad.name(B::West)
-    );
-    if battle_slice {
-        s.push_str(&format!("   {}: Rival battle", pad.name(B::North)));
-    }
-    s
-}
 
 pub(super) fn starter_choices(pad: &Pad) -> String {
     use GamepadButton as B;
@@ -855,7 +839,7 @@ pub(super) fn pad_smoke(
     ),
     mut commands: Commands,
     mut w: Writers,
-    (time, option): (Res<Time>, Res<super::option_screen::OptionScreen>),
+    (time, option, field_hud): (Res<Time>, Res<super::option_screen::OptionScreen>, Res<super::field_hud::FieldHud>),
     shown_texts: Query<(&Text, &InheritedVisibility, &ComputedNode)>,
 ) {
     use GamepadButton as B;
@@ -891,7 +875,10 @@ pub(super) fn pad_smoke(
     let hud = texts.0.iter().next().map(|x| x.0.clone()).unwrap_or_default();
     let labels: Vec<String> = texts.1.iter().map(|x| x.0.clone()).collect();
     // The field text box is the Hud text's parent node.
-    let box_shown = texts.2.iter().next().and_then(|c| texts.3.get(c.parent()).ok()).is_some_and(|v| *v != Visibility::Hidden);
+    // The field's place chip and prompt bar (field_hud, D-102); `talk` is the bar's TALK key.
+    let bar_shown = field_hud.shown.visible;
+    let talk = field_hud.shown.prompts.iter().find(|x| x.1 == "TALK").map_or(String::new(), |x| x.0.clone());
+    let bar = format!("{:?}", field_hud.shown.prompts);
     let pos = |s: &Simulation| format!("{:?} {:?} {:?}", s.game.map, s.game.position, s.free.position);
     let id = t.pad;
     let e = id.unwrap_or(Entity::PLACEHOLDER);
@@ -933,7 +920,7 @@ pub(super) fn pad_smoke(
         3 => {
             let party = session.state.party.len();
             t.check("X picks the first starter", party > 0, format!("party size {party} after X"));
-            t.check("prompts switch to controller buttons", pad.active && hud.contains("A: Interact") && !hud.contains("Space: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
+            t.check("prompts switch to controller buttons", pad.active && talk == "A", format!("pad.active = {}; bar: {bar}", pad.active));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-field.png")));
             t.mark = pos(&s);
             out.push(b(B::DPadUp, 1.0));
@@ -959,7 +946,7 @@ pub(super) fn pad_smoke(
             t.check("a key pressed while the controller is in use does nothing", !page_up, format!("PageUp pressed = {page_up}"));
             kb.push(key_event(KeyCode::PageUp, false));
             // Nor does it switch the prompts (D-47).
-            t.check("a key the controller is also pressing keeps controller prompts", pad.active && hud.contains("A: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
+            t.check("a key the controller is also pressing keeps controller prompts", pad.active && talk == "A", format!("pad.active = {}; bar: {bar}", pad.active));
             lose_focus = true;
             t.wait = 3;
         }
@@ -986,7 +973,7 @@ pub(super) fn pad_smoke(
             t.step = step;
         }
         9 => {
-            t.check("keyboard use switches prompts back to keys", !pad.active && hud.contains("Space: Interact"), format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
+            t.check("keyboard use switches prompts back to keys", !pad.active && talk == "Space", format!("pad.active = {}; bar: {bar}", pad.active));
             out.push(b(B::DPadUp, 1.0));
             t.wait = 3;
         }
@@ -1240,7 +1227,7 @@ pub(super) fn pad_smoke(
             t.wait = 5;
         }
         45 => {
-            t.check("View hides the text box while exploring", p.hud_hidden && !box_shown, format!("hud_hidden = {}, box shown = {box_shown}", p.hud_hidden));
+            t.check("View hides the place chip and the prompt bar while exploring", p.hud_hidden && !bar_shown, format!("hud_hidden = {}, bar shown = {bar_shown}", p.hud_hidden));
             out.push(b(B::Select, 1.0));
             t.wait = 3;
         }
@@ -1249,7 +1236,7 @@ pub(super) fn pad_smoke(
             t.wait = 5;
         }
         47 => {
-            t.check("View shows the text box again", !p.hud_hidden && box_shown, format!("hud_hidden = {}, box shown = {box_shown}", p.hud_hidden));
+            t.check("View shows the chip and the bar again", !p.hud_hidden && bar_shown, format!("hud_hidden = {}, bar shown = {bar_shown}", p.hud_hidden));
             // Hold View: fullscreen switches (the hidden smoke window itself never changes mode).
             t.mark = p.fullscreen.to_string();
             t.mark_f = time.elapsed_secs();
@@ -1264,7 +1251,7 @@ pub(super) fn pad_smoke(
                 t.wait = 5;
             } else {
                 let name = if step == 48 { "holding View switches fullscreen, not the text box" } else { "holding View again switches it back" };
-                t.check(name, now != t.mark && box_shown && !p.hud_hidden, format!("fullscreen {} -> {now} after {held_for:.2}s; box shown = {box_shown}", t.mark));
+                t.check(name, now != t.mark && bar_shown && !p.hud_hidden, format!("fullscreen {} -> {now} after {held_for:.2}s; bar shown = {bar_shown}", t.mark));
                 out.push(b(B::Select, 0.0));
                 t.wait = 10;
             }
@@ -1301,10 +1288,10 @@ pub(super) fn pad_smoke(
             t.mark_f = time.elapsed_secs();
         }
         54 => {
-            if !(pad.shows_pad() && hud.contains("A: Interact")) {
+            if !(pad.shows_pad() && talk == "A") {
                 t.bad += 1;
                 if t.first_bad.is_empty() {
-                    t.first_bad = hud.lines().nth(1).unwrap_or("").to_string();
+                    t.first_bad = bar.clone();
                 }
             }
             let now = time.elapsed_secs();
@@ -1380,7 +1367,7 @@ pub(super) fn pad_smoke(
             let stuck: Vec<String> = keys.get_pressed().map(|k| format!("{k:?}")).collect();
             let gone = t.pad.is_some_and(|e| pads.get(e).is_err());
             t.check("disconnect releases everything", gone && stuck.is_empty(), format!("virtual pad removed: {gone}, other pads connected: {}, keys still down: {stuck:?}", pad.connected));
-            t.check("disconnect switches prompts back to keys", !pad.shows_pad() && hud.contains("Space: Interact"), format!("shows_pad = {}", pad.shows_pad()));
+            t.check("disconnect switches prompts back to keys", !pad.shows_pad() && talk == "Space", format!("shows_pad = {}; bar: {bar}", pad.shows_pad()));
             let named: Vec<String> = t.named.iter().take(8).cloned().collect();
             let screens: Vec<&str> = t.screens.iter().copied().collect();
             t.check(
@@ -1586,7 +1573,6 @@ mod tests {
         assert_eq!(multi(false, B::East), [KeyCode::Digit2]);
         assert_eq!(multi(true, B::West), [KeyCode::Digit2]);
         assert_eq!(multi(true, B::South), [KeyCode::Digit1]);
-        assert!(field_controls(&pad, true).contains("A: Interact") && field_controls(&pad, true).contains("Y: Rival battle"));
         let ps = Pad { connected: true, active: true, style: Style::PlayStation, ..Default::default() };
         assert_eq!(continue_hint(&ps), "Cross: Continue");
         assert_eq!(MOVE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["A", "B", "X", "Y"]);

@@ -7,6 +7,7 @@ mod battle_screen;
 mod battle_stage;
 mod display;
 mod letsgo_material;
+mod field_hud;
 mod field_screen;
 mod gamepad;
 mod input_gate;
@@ -831,7 +832,8 @@ fn main() {
         .init_resource::<trainer_card::TrainerCard>()
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw).chain())
+        .init_resource::<field_hud::FieldHud>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -1316,6 +1318,13 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
+/// One more line for the text box (no empty first line when the box holds only this one).
+fn add_line(body: &mut String, line: &str) {
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    body.push_str(line);
+}
 fn hud(
     s: Res<Simulation>,
     p: Res<Preferences>,
@@ -1325,8 +1334,9 @@ fn hud(
     (field, mut shown, team, menu): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>, Res<start_menu::StartMenu>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
 ) {
-    // The start menu and the POKéMON screen cover the text box (BL-2977, BL-2978).
-    let show = (!p.hud_hidden || text_box_needed(&p, &s, &session, &field)) && !menu.open && !team.open && !p.menu;
+    // The text box shows only while there is something to read (D-102); the field's place, keys and hint
+    // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
+    let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu;
     if shown.0 != show {
         shown.0 = show;
     }
@@ -1353,27 +1363,11 @@ fn hud(
             format!("{name}\n\n{}\n\nSpace / Enter: Continue", lines[*i])
         }
     } else {
-        format!(
-            "{}   |   {}: Hide this box\n{}\n{}",
-            s.world.map(&s.game.map).name,
-            if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Select) } else { "F1" },
-            if pad_ui {
-                gamepad::field_controls(&pad, p.battle_slice)
-            } else {
-                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Enter: Menu   Tab: OPTION   T: Team   B: Rival battle".into()
-            },
-            if s.world.map(&s.game.map).indoor {
-                "Explore the rooms. Doors and stairs connect the original maps."
-            } else if s.game.map == "route1" {
-                "South: Pallet Town. Talk to the Mart clerk. Jump ledges heading south."
-            } else {
-                "North: Route 1. Enter the houses and lab. Read signs and talk to neighbours."
-            }
-        )
+        String::new()
     };
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
-        body.push_str(&format!("\nGame speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
+        add_line(&mut body, &format!("Game speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
     }
     if let Some(q) = &session.question {
         let (one, two) = if pad_ui {
@@ -1387,10 +1381,10 @@ fn hud(
         };
     }
     if let Some((line, _)) = &session.notice {
-        body.push_str(&format!("\n{line}"));
+        add_line(&mut body, line);
     }
     if !session.error.is_empty() {
-        body.push_str(&format!("\n{}", session.error));
+        add_line(&mut body, &session.error);
     }
     if text.0 != body {
         text.0 = body;

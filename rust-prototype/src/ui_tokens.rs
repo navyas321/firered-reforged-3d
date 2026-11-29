@@ -319,6 +319,10 @@ pub const CHIP_TOP: f32 = 28.;
 pub const COLUMN_TOP: f32 = 84.;
 /// The menus draw above the HUD and the battle screen.
 pub const MENU_Z: i32 = 300;
+/// The field's chip, prompt bar and hint (D-102): under the text box and the menus.
+pub const FIELD_HUD_Z: i32 = 90;
+/// The field's place chip: as high as the start menu's chips.
+pub const FIELD_CHIP_TOP: f32 = 24.;
 /// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.
 pub const SHEET_W: f32 = 1200.;
 pub const SHEET_GAP: f32 = 14.;

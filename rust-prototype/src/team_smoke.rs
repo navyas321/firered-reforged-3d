@@ -95,7 +95,7 @@ pub(super) fn drive(
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
-    (option, prefs): (Res<option_screen::OptionScreen>, Res<super::Preferences>),
+    (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -103,7 +103,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1] {
         keys.release(k);
     }
     // Down is held on purpose in two steps; a tap everywhere else.
@@ -187,9 +187,35 @@ pub(super) fn drive(
         }
         // The field prompt names T; open the screen with one Pokemon.
         1 => {
-            let ok = text.contains("T: Team");
-            sm.check("the field prompt names T: Team", ok, text.lines().nth(1).unwrap_or("").to_string());
-            fits(sm, "field prompt", &text, &layout);
+            // The field (D-102): the place chip and the prompt bar, no text box while nothing is to read.
+            let fh = &field_hud.shown;
+            let ok = fh.visible && fh.prompts.iter().any(|x| x.0 == "T" && x.1 == "TEAM") && !fh.place.is_empty() && text.is_empty();
+            sm.check("the field shows its place and a prompt bar naming T: TEAM, and no text box", ok, format!("{fh:?}; box text {text:?}"));
+            let wide = overflow(field_hud.root);
+            sm.check("the field's chip and bar: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "field-at-rest");
+            sm.step = 200;
+            sm.wait = 10;
+        }
+        // F1 hides the chip and the bar together (D-102); F1 again shows them.
+        200 => {
+            keys.press(KeyCode::F1);
+            sm.step = 201;
+            sm.wait = 10;
+        }
+        201 => {
+            sm.check("F1 hides the field's chip and bar", !field_hud.shown.visible && field_hud.root.is_none(), format!("{:?}", field_hud.shown));
+            shot(sm, &mut c, "field-hidden");
+            sm.step = 202;
+            sm.wait = 10;
+        }
+        202 => {
+            keys.press(KeyCode::F1);
+            sm.step = 203;
+            sm.wait = 10;
+        }
+        203 => {
+            sm.check("F1 again shows them", field_hud.shown.visible && field_hud.root.is_some(), format!("{:?}", field_hud.shown));
             keys.press(KeyCode::KeyT);
             sm.step = 2;
             sm.wait = 20;
@@ -777,6 +803,7 @@ pub(super) fn drive(
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
             let path = std::env::temp_dir().join(format!("fr3d-team-smoke-{}.json", std::process::id()));
             let written = std::fs::metadata(&path).map_or(0, |m| m.len());
+            fits(sm, "the text box with the saved line", &text, &layout);
             sm.check("YES again saves: RED saved the game.", !menu.open && notice == "RED saved the game." && written > 2, format!("open {}, notice {notice:?}, file {written} bytes", menu.open));
             shot(sm, &mut c, "team-menu-saved");
             session.save_for_test(None);
