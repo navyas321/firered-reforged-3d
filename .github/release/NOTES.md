@@ -20,7 +20,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **The version** is shown on the first screen, the start menu and OPTION.
 - **Route 1 and Pallet Town look more like one world.** Route 1's ledges are Let's Go terraces that sit exactly where FireRed's ledges are, in place of stone boxes. Fences and signs are Let's Go's own and stand where FireRed has them, so the invisible wall by Pallet Town's sign is gone. Trees come in three kinds.
 - **Doors and stairs:** going through one fades out and in, and each way out of a room has one doormat in Let's Go's look.
-- **The camera:** RED is no longer drawn inside the camera when scenery pushes it right up to him.
+- **The camera:** RED is no longer drawn inside the camera when scenery pushes it right up to him. Near a border the camera now stops at the next area's trees and walls too.
 - **Bulbasaur has its eyes again:** an update adds them from your Let's Go files.
 - **Setup has the game's look**, and Enter and Esc do what its bar says. It adds every Kanto Pokémon's battle picture from FireRed.
 - **An update adds again by itself what an older version made** from your game files, when they are still where they were. The game says once when something is still missing.
