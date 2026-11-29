@@ -111,6 +111,7 @@ Taken hidden and silent from a release build's own folder (as `tools/run-smoke.p
 |---|---|
 | `reforged-wild.jpg`: wild Pokémon around Red | `--map route1 --at 18 11.4 3.0 --roaming --roam-seed 23 --capture-after 39 --no-hud` |
 | `reforged-pallet.jpg` | `--no-hud` |
+| `reforged-battle.jpg`: the rival battle, Charmander's flame lit | `--battle --capture-after 8` |
 | `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
 | `reforged-rules.jpg` | the Team smoke's `option-rules.png` |
 
@@ -166,6 +167,13 @@ The tag build publishes a GitHub release with only the setup exe and the notes f
 [`.github/release/NOTES.md`](../.github/release/NOTES.md). `VERSION` is bumped only in the release
 pull request, once the wave's planned items are done and tested (that PR also updates NOTES.md).
 Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
+
+**The update test runs in CI, not on the development PC.** On every release pull request and tag
+build, CI downloads the last published release, lets that version's own game write a save, updates
+over it with the file just built, and fails unless the save and settings come through byte-identical
+and read the same in the new game (`installer\test-update.ps1`). Nobody has to fetch a file or
+approve a download for a release. To carry a real save through as well, run the same script locally:
+`installer\test-update.ps1 -Previous <last release's setup> -Setup <new setup> -Save <native-state.json> -Config <config.ini>`.
 
 **Every release pull request also brings the README up to date.** Read it from the first line to the
 last, every section, and change whatever this release adds, changes or removes: what is new moves from

@@ -6,7 +6,17 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.6.0: a real menu and a growing team
+### What's new in 0.6.1: the battle screen
+
+- **The battle text and buttons are dark and see-through again**, as they were before 0.5.0, so the battle shows behind them. The text no longer sits against the edge of its box.
+- **Only what you can press is shown.** A move your Pokémon doesn't have no longer shows as a "-" button, and there is no Poké Ball or Run button against a trainer.
+- **The buttons are taller and sit at the bottom**, with room between them and the text.
+- **Each button starts with its key or controller button**, drawn as in the menus. On a controller the move prompt and the team chooser use the D-pad and show no numbers; they use the same buttons as the rest of the battle.
+- The two Pokémon boxes keep their look from 0.6.0, and the menus are unchanged. Keys, buttons and battle rules are the same.
+
+**Updating from 0.6.0:** open the new setup and click **Update to version 0.6.1**. Your save and settings are kept, and the save format is unchanged.
+
+### In 0.6.0: a real menu and a growing team
 
 - **Modern rules or FireRed's original.** OPTION has a RULES group: MODERN or FIRERED ORIGINAL sets every rule at once, and each rule can also be set by itself (the row then shows CUSTOM). The rules: BOXES FROM THE MENU, REMEMBER MOVES, and PHYSICAL / SPECIAL (each move is physical or special by itself, as in later games, with a chip on the move lists; off, by its type as in FireRed). The rules belong to your save. A new game starts on Modern.
 - **Pokémon evolve** when they reach their level, after the battle. B stops it, as in FireRed.
@@ -25,7 +35,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **After a whiteout** the nurse heals your team with FireRed's own lines, or Mom at home. Healing at home makes home the place you wake up after a whiteout.
 - **AUTOSAVE is a setting** (OPTION, GAME), **off unless you turn it on.** On, the game keeps a copy after each battle, heal and new area, and never in the middle of a battle or a conversation. The question at start says the day as well as the time.
 
-**Updating from 0.5.0:** open the new setup and click **Update to version 0.6.0**. Your save and settings are kept. Your save moves to the Modern rules, and the game says so once; OPTION, RULES changes them. AUTOSAVE starts off: an autosave left by 0.5.0 is offered once at start, then kept beside your save and not offered again.
+**Updating from 0.5.0:** open the new setup and click **Update to version 0.6.1**. Your save and settings are kept. Your save moves to the Modern rules, and the game says so once; OPTION, RULES changes them. AUTOSAVE starts off: an autosave left by 0.5.0 is offered once at start, then kept beside your save and not offered again.
 
 **Not yet:**
 
