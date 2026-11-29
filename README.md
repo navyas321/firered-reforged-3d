@@ -1,6 +1,6 @@
 # FireRed Reforged 3D
 
-**Pokémon FireRed rebuilt as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
+**Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
 ![Red on Route 1 with wild Pidgey walking and flying around him](docs/screenshots/reforged-wild.jpg)
 
@@ -16,11 +16,14 @@
 
 ## What makes it special
 
-- **It is FireRed underneath.** The same towns and routes, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code.
+Other ways to play FireRed on a PC are mostly one of two things: the original game made to run on a PC, still flat, or a new 3D game with battle rules of its own. This is FireRed's own game, rule for rule, in a 3D world.
+
+- **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code.
+- **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
+- **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's scenery and people where they have been fitted, made from your own copy of the game.
+- **Wild Pokémon you can see.** They walk in the tall grass; walk into one to battle it. FireRed's hidden encounters are one setting away.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
-- **The look of Let's Go.** All 151 Pokémon as animated 3D models, with Let's Go's scenery and people where they have been fitted, made from your own copy of the game.
-- **Wild Pokémon you can see.** They walk in the tall grass; walk into one to battle it. FireRed's hidden encounters are one setting away.
 - **A team that grows.** Catch Pokémon, level them up, teach them FireRed's moves as they grow, switch them in battle, and save whenever you like.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures, the place, your play time and money, and FireRed's own words.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
@@ -57,10 +60,11 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 
 ## What's coming
 
-- **A real menu and a growing team:** the Bag, Pokédex and Trainer Card, evolution, the PC's boxes, more moves, and modern rules you can switch on or off.
-- **Battles worth watching:** move animations and the real Poké Ball.
+- **A real menu and a growing team:** the Bag, Pokédex and Trainer Card, evolution, the PC's boxes, trainer battles, and one Rules setting that switches the game between Modern rules and FireRed's original ones.
+- **Battles worth watching:** every move in the game, modern battle rules, move animations and the real Poké Ball.
 - **A real world:** rooms with their own doors and stairs, real people everywhere, and Let's Go scenery beyond Route 1.
 - **The story:** from Professor Oak's welcome to the first badge.
+- **More Pokémon:** Alolan forms and Mega Evolution.
 
 ## Install
 

@@ -1,6 +1,6 @@
 ## FireRed Reforged 3D for Windows
 
-Pokémon FireRed, rebuilt as a 3D game for your PC.
+Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 **Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own copies of the games if you have them (none are included), and click **Install**, then **Play now**.
 
