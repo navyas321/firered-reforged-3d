@@ -166,6 +166,12 @@ The tag build publishes a GitHub release with only the setup exe and the notes f
 pull request, once the wave's planned items are done and tested (that PR also updates NOTES.md).
 Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
 
+**Every release pull request also brings the README up to date.** Read it from the first line to the
+last, every section, and change whatever this release adds, changes or removes: what is new moves from
+"What's coming" into "What makes it special", and controls, questions, pictures and captions that the
+release changed are redone. The pull request's text lists each section with what changed, or "read,
+nothing to change". A release is not tagged without that list.
+
 ## Contributing
 
 - One feature or fix per branch and pull request, against `main` of this repository only.
