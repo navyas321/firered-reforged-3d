@@ -3,7 +3,7 @@
 usage: python import_letsgo_kit.py <Let's Go RomFS root> <out assets dir>
 Writes <out>/kit/<name>.glb (centred on the tile, base at y=0, 0.01 scale) and
 <out>/kit/kit.json. Pieces: one canopy tree split out of Pallet's tree cluster,
-encounter grass, flowers, the cut-able tree, signpost and the ground textures.
+encounter grass, flowers, the cut-able tree, Route 1's signpost and the ground textures.
 """
 import os, sys, json, math, shutil, struct
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -82,6 +82,35 @@ def whole_model(d, texdir, out):
     piece_from_tris(m, texdir, tris, out, ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2))
     return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)])
 
+def cut_material(mdl, texdir, out, material, first_along_x=None):
+    """Every triangle of one material in an area model, as a piece standing on y=0 (BL-3047 W1: Route 1's
+    signpost, which the area import drops, is placed on FireRed's sign cells instead). With
+    `first_along_x`, only the first mesh of that material running along x at least that long (one fence
+    section)."""
+    m = gfbmdl.load(mdl)
+    tris = []
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        if not any(m['materials'][p['material']]['name'] == material for p in mesh['polys']):
+            continue
+        n, cols = decode_vertices(mesh)
+        if first_along_x is not None:
+            xs_, zs_ = [p[0] for p in cols[0]], [p[2] for p in cols[0]]
+            if tris or max(xs_) - min(xs_) < first_along_x or max(zs_) - min(zs_) > 50:
+                continue
+        nr = norms(cols, n)
+        for poly in mesh['polys']:
+            if m['materials'][poly['material']]['name'] != material:
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                tris.append((poly['material'], (f[t], f[t + 1], f[t + 2]), cols, nr))
+    assert tris, material + ' not found'
+    ps = [t[2][0][v] for t in tris for v in t[1]]
+    xs, ys, zs = [p[0] for p in ps], [p[1] for p in ps], [p[2] for p in ps]
+    piece_from_tris(m, texdir, tris, out, ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2))
+    return dict(triangles=len(tris), size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)])
+
 def one_tree(mdl, texdir, out, materials, near):
     """Split the clustered tree mesh into single trees by connectivity + proximity, keep the one nearest `near`."""
     m = gfbmdl.load(mdl)
@@ -105,7 +134,8 @@ def one_tree(mdl, texdir, out, materials, near):
         return ((cols[0][a][0] + cols[0][b][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b][2] + cols[0][c][2]) / 3)
     # trees are ~2-3 m apart: take every triangle within 130 units (XZ) of the trunk nearest `near`
     canopy = [t for t in tris if 'miki' not in m['materials'][t[0]]['name']]
-    seed = min(canopy, key=lambda t: math.dist(xz(t), near))
+    # near=None: the first tree of its kind in the model
+    seed = canopy[0] if near is None else min(canopy, key=lambda t: math.dist(xz(t), near))
     near_c = [xz(t) for t in canopy if math.dist(xz(t), xz(seed)) < 150]
     bx = sum(p[0] for p in near_c) / len(near_c)
     bz = sum(p[1] for p in near_c) / len(near_c)
@@ -146,6 +176,20 @@ def main(romfs, out):
     mdl = max(tfiles, key=lambda f: len(f[1]))[1]
     manifest['tree'] = dict(path='letsgo/kit/tree.glb', source='area02/town001_00 tree cluster',
                             **one_tree(mdl, area, os.path.join(kit, 'tree.glb'), {'tree001_newsha1', 'area02_tree2_tree_miki'}, (0, 1500)))
+    # Two more of Pallet's tree kinds, so a row of trees is not one tree repeated (LS-14, D-190)
+    for name, leaf in (('tree2', 'tree002_newsha'), ('tree3', 'tree006_sha')):
+        mats = {leaf, 'area02_tree2_tree_miki'}
+        manifest[name] = dict(path='letsgo/kit/%s.glb' % name, source='area02/town001_00 ' + leaf,
+                              **one_tree(mdl, area, os.path.join(kit, name + '.glb'), mats, None))
+    # Route 1's signpost (LS-6): the wooden post Let's Go stands at its route signs and tips
+    rfiles = gfpak.read(os.path.join(field, 'area02', 'road001_00.gfpak'))
+    rmdl = max(rfiles, key=lambda f: len(f[1]))[1]
+    manifest['signpost'] = dict(path='letsgo/kit/signpost.glb', source='area02/road001_00 bm_signboard01_01',
+                                **cut_material(rmdl, area, os.path.join(kit, 'signpost.glb'), 'bm_signboard01_01'))
+    # Pallet Town's white fence, one section along x (LS-5): laid along FireRed's fence runs where an area
+    # model has none (Route 1)
+    manifest['fence'] = dict(path='letsgo/kit/fence.glb', source='area02/town001_00 fence01_01_area02',
+                             **cut_material(mdl, area, os.path.join(kit, 'fence.glb'), 'fence01_01_area02', first_along_x=300))
     # ground textures for tiles
     for name in ('grass01_com', 'soil01_com', 'cliff01_com', 'rock01_com'):
         shutil.copy2(os.path.join(area, name + '.png'), os.path.join(kit, name + '.png'))

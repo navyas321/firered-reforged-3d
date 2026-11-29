@@ -57,13 +57,20 @@ impl Entry {
             Entry::Player => "Check your money and other game data.",
             Entry::Save => "Save your game with a complete record of your progress to take a break.",
             Entry::Option => "Adjust various game settings such as text speed, game rules, etc.",
-            Entry::Exit => "Close this MENU window.",
+            Entry::Exit => "Go to the title screen or quit the game.",
         }
     }
 }
 
 /// The entries shown: FireRed's order, each once it is earned (POKéDEX once the player has it, POKéMON
 /// with a team).
+impl StartMenu {
+    /// The highlighted row (for the smokes).
+    pub(super) fn highlighted(&self) -> usize {
+        self.cursor
+    }
+}
+
 pub(super) fn menu_entries(has_team: bool, has_dex: bool) -> Vec<Entry> {
     let mut v = if has_dex { vec![Entry::Pokedex] } else { Vec::new() };
     v.extend(entries(has_team));
@@ -110,12 +117,38 @@ pub(super) fn press(entries: &[Entry], cursor: usize, p: Press) -> (usize, Actio
         Press::Up => ((cursor + n - 1) % n, Action::Stay),
         Press::Down => ((cursor + 1) % n, Action::Stay),
         Press::Choose => match entries.get(cursor) {
-            Some(Entry::Exit) | None => (cursor, Action::Close),
+            None => (cursor, Action::Close),
             Some(e) => (cursor, Action::Open(*e)),
         },
         Press::Back => (cursor, Action::Close),
         Press::PartyOrder if entries.contains(&Entry::Pokemon) => (cursor, Action::Open(Entry::Pokemon)),
         Press::PartyOrder => (cursor, Action::Stay),
+    }
+}
+
+/// EXIT's question (BL-3060, D-178) and its three answers, top to bottom.
+pub(super) const LEAVE_QUESTION: &str = "Leave the game?";
+pub(super) const LEAVE_CHOICES: [&str; 3] = ["TO THE TITLE SCREEN", "QUIT THE GAME", "CANCEL"];
+
+/// An answer to EXIT's question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Leave {
+    Title,
+    Quit,
+    /// CANCEL or B: back to the menu.
+    Stay,
+}
+
+/// One press on EXIT's question: the highlighted answer after it, and the answer given (A on the
+/// highlighted one, B as CANCEL). Up and down wrap.
+pub(super) fn leave_press(cursor: usize, p: Press) -> (usize, Option<Leave>) {
+    let n = LEAVE_CHOICES.len();
+    match p {
+        Press::Up => ((cursor + n - 1) % n, None),
+        Press::Down => ((cursor + 1) % n, None),
+        Press::Choose => (cursor, Some([Leave::Title, Leave::Quit, Leave::Stay][cursor.min(n - 1)])),
+        Press::Back => (cursor, Some(Leave::Stay)),
+        Press::PartyOrder => (cursor, None),
     }
 }
 
@@ -178,12 +211,15 @@ pub(super) struct StartMenu {
     drawn: Option<String>,
     /// The kinds the portraits were drawn for.
     portrait_keys: Vec<String>,
+    portraits_drawn: bool,
     /// Seconds of play not yet counted into the save.
     play_fraction: f32,
     /// SAVE's question is open, with YES (true) or NO highlighted.
     pub asking: Option<bool>,
     /// The question asked is the overwrite one (a save exists).
     pub overwriting: bool,
+    /// EXIT's question is open, with this answer highlighted (BL-3060).
+    pub leaving: Option<usize>,
 }
 
 impl StartMenu {
@@ -193,14 +229,19 @@ impl StartMenu {
         list.get(self.cursor.min(list.len().saturating_sub(1))).copied()
     }
     /// The field leaves the keys alone while the menu is open or changed this frame.
+    /// The menu's drawn screen, for the smoke's fit check.
+    pub fn root(&self) -> Option<Entity> {
+        self.root
+    }
     pub fn blocks_field(&self) -> bool {
         self.open || self.just_changed
     }
 }
 
 /// Where the menu may open: where you can walk (as the Team screen, D-40), not on the Team screen.
-fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, returning: bool, field: &field_screen::Field, session: &persistence::Session, team: &team_screen::Team) -> bool {
+fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, returning: bool, field: &field_screen::Field, _session: &persistence::Session, team: &team_screen::Team) -> bool {
     !p.menu
+        && !p.title
         && !team.open
         && !team.just_closed
         && !battle.active
@@ -208,7 +249,6 @@ fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, ret
         && s.game.dialogue.is_none()
         && !field.active()
         && !s.game.busy()
-        && session.question.is_none()
 }
 
 /// Before the field's input: opens and closes the menu, moves the cursor, acts on a choice, comes back
@@ -228,12 +268,12 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut card: ResMut<super::trainer_card::TrainerCard>,
     mut dex: ResMut<super::pokedex_screen::PokedexScreen>,
-    boxes: Res<super::boxes_screen::BoxesScreen>,
+    (boxes, mut title): (Res<super::boxes_screen::BoxesScreen>, ResMut<super::launcher::Launcher>),
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
     // Play time (the top-left chip; saved with the game), once a game is under way.
-    if session.question.is_none() && !session.state.party.is_empty() {
+    if !session.state.party.is_empty() {
         menu.play_fraction += time.delta_secs();
         let whole = menu.play_fraction.floor();
         if whole >= 1. {
@@ -290,8 +330,53 @@ pub(super) fn controls(
         menu.just_changed = true;
         return;
     }
+    // EXIT's question (BL-3060): A, Space or Enter takes the highlighted answer (as on SAVE's question), B is
+    // CANCEL. Both ways of leaving ask FireRed's save question first, as RETURN TO TITLE does.
+    if let Some(cursor) = menu.leaving {
+        let pressed = [
+            (KeyCode::ArrowUp, Press::Up),
+            (KeyCode::KeyW, Press::Up),
+            (KeyCode::ArrowDown, Press::Down),
+            (KeyCode::KeyS, Press::Down),
+            (KeyCode::Space, Press::Choose),
+            (KeyCode::Enter, Press::Choose),
+            (KeyCode::Escape, Press::Back),
+            (KeyCode::Backspace, Press::Back),
+            (KeyCode::ShiftLeft, Press::Back),
+        ]
+        .into_iter()
+        .find(|(k, _)| keys.just_pressed(*k));
+        if let Some((_, pr)) = pressed {
+            let (cursor, answer) = leave_press(cursor, pr);
+            menu.leaving = Some(cursor);
+            match answer {
+                Some(Leave::Stay) => menu.leaving = None,
+                Some(leave) => {
+                    menu.leaving = None;
+                    menu.open = false;
+                    menu.just_changed = true;
+                    if leave == Leave::Title { title.ask_return() } else { title.ask_quit() }
+                }
+                None => {}
+            }
+        }
+        return;
+    }
     // SAVE's question (ask_key): A, Space or Enter answers what is highlighted; B is NO.
     if let Some(yes) = menu.asking {
+        // Q and E (LB and RB) choose the save SAVE writes (the launcher design, H-6; not Left and Right, which
+        // move between YES and NO here); FireRed's questions follow.
+        let side = keys.get_just_pressed().find_map(|k| match k {
+            KeyCode::KeyQ => Some(-1),
+            KeyCode::KeyE => Some(1),
+            _ => None,
+        });
+        if let (Some(d), Some(n)) = (side, session.manual()) {
+            let count = super::files::MANUAL as i32;
+            session.choose_manual(((n as i32 - 1 + d).rem_euclid(count) + 1) as usize);
+            menu.overwriting = false;
+            return;
+        }
         if let Some(pr) = keys.get_just_pressed().find_map(|k| ask_key(*k)) {
             let (yes, answer) = ask(yes, pr);
             menu.asking = Some(yes);
@@ -376,7 +461,7 @@ pub(super) fn controls(
                 menu.back_to = Some(Back::Settings);
             }
             Action::Open(Entry::Save) => menu.asking = Some(true),
-            Action::Open(_) => {}
+            Action::Open(Entry::Exit) => menu.leaving = Some(0),
         }
         break;
     }
@@ -412,8 +497,9 @@ pub(super) fn draw(
     let cursor = menu.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
     let state = format!(
-        "{cursor} {list:?} {:?} {} {} {} {} {pad_ui} {}",
-        (menu.asking, menu.overwriting),
+        "{cursor} {list:?} {:?} {:?} {} {} {} {} {pad_ui} {}",
+        (menu.asking, menu.overwriting, menu.leaving),
+        session.manual(),
         session.state.money,
         session.state.play_seconds / 60,
         place(&s),
@@ -447,13 +533,32 @@ pub(super) fn draw(
     let time = play_clock(session.state.play_seconds);
     let money = format!("${}", group_thousands(session.state.money));
     use bevy::input::gamepad::GamepadButton as Gb;
-    let prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some()) {
+    let mut prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some() || menu.leaving.is_some()) {
         (true, false) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")],
         (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
-        (false, false) => vec![("Space", "OK"), ("Esc", "BACK"), ("T", "PARTY ORDER")],
-        (false, true) => vec![("Space / Enter", "OK"), ("Esc", "BACK")],
+        // On the list Enter closes the menu (it opened it), so OK is Space alone here.
+        (false, false) => vec![("Space", "OK"), (super::prompt_keys::BACK, "BACK"), ("T", "PARTY ORDER")],
+        (false, true) => vec![(super::prompt_keys::OK, "OK"), (super::prompt_keys::BACK, "BACK")],
     };
+    // SAVE's save to write (H-6), when saving is on.
+    let switch = if pad_ui { format!("{} / {}", pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { "Q / E".into() };
+    if menu.asking.is_some() && session.manual().is_some() {
+        prompts.insert(1, (switch.as_str(), "SAVE"));
+    }
     let help = list.get(cursor).map_or("", |e| e.help());
+    // SAVE's box: the manual save it writes and what that save holds now.
+    let save_box = menu.asking.and(session.manual()).map(|n| {
+        let slot = super::files::Slot::Manual(n);
+        let card = super::files::card(&session.folder(), slot, &s.world);
+        let holds = match &card {
+            super::files::Card::Empty => "NO SAVE".to_string(),
+            _ => super::launcher::summary(slot, &card),
+        };
+        let st = &session.state;
+        let badges = (0..8u16).filter(|i| st.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + i)).count();
+        let pokedex = usize::from(st.pokedex.count(true, st.national_pokedex_enabled()));
+        (slot.name(), holds, save_facts(badges, pokedex, st.play_seconds))
+    });
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
@@ -496,21 +601,70 @@ pub(super) fn draw(
             });
             parts::help_line(root, &kit, help);
             parts::prompt_bar(root, &kit, &prompts);
-            // SAVE's question, in the middle of the screen.
+            parts::version_mark(root, &kit);
+            // EXIT's question (BL-3060), where SAVE's stands: the question and its three answers.
+            if let Some(cursor) = menu.leaving {
+                root.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100.),
+                    height: percent(100.),
+                    padding: UiRect::right(px(t::MARGIN + t::MENU_W + t::GAP_BUTTONS)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|q| {
+                    parts::panel(q, Node { width: px(t::DIALOG_W), flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(t::PANEL_ROW_GAP), ..default() }, |b| {
+                        b.spawn(kit.text(t::BODY, LEAVE_QUESTION, t::INK));
+                        for (i, choice) in LEAVE_CHOICES.iter().enumerate() {
+                            parts::panel_button(b, &kit, choice, i == cursor, Accent::Flame);
+                        }
+                    });
+                });
+            }
+            // SAVE's question, in the middle of the space left of the menu column, so it never covers the
+            // highlighted SAVE row (Fable's review).
             if let Some(yes) = menu.asking {
                 root.spawn(Node {
                     position_type: PositionType::Absolute,
                     width: percent(100.),
                     height: percent(100.),
+                    padding: UiRect::right(px(t::MARGIN + t::MENU_W + t::GAP_BUTTONS)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     ..default()
                 })
-                .with_children(|q| parts::dialog(q, &kit, if menu.overwriting { OVERWRITE_QUESTION } else { SAVE_QUESTION }, yes, None, Accent::Teal));
+                .with_children(|q| {
+                    q.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::GAP_BUTTONS), ..default() }).with_children(|col| {
+                        // The save SAVE writes, with arrows, and what it holds now (H-6).
+                        if let Some((name, holds, facts)) = &save_box {
+                            parts::panel(col, Node { width: px(t::DIALOG_W), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(4.), ..default() }, |b| {
+                                b.spawn(kit.text(t::ROW_NAME, format!("‹  {name}  ›"), t::INK));
+                                // FireRed's box beside its question: this game's player, badges, Pokédex and
+                                // time (BL-3025 point 6), then what the save holds now.
+                                b.spawn(Node { width: percent(100.), flex_direction: FlexDirection::Column, row_gap: px(2.), padding: UiRect::vertical(px(6.)), ..default() }).with_children(|rows| {
+                                    for (label, value) in facts {
+                                        rows.spawn(Node { width: percent(100.), justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|r| {
+                                            r.spawn(kit.text(t::BODY, *label, t::INK_SOFT));
+                                            r.spawn(kit.text(t::BODY, value.clone(), t::INK));
+                                        });
+                                    }
+                                });
+                                b.spawn(kit.text(t::BODY_SMALL, holds.clone(), t::INK_SOFT));
+                            });
+                        }
+                        parts::dialog(col, &kit, if menu.overwriting { OVERWRITE_QUESTION } else { SAVE_QUESTION }, yes, None, Accent::Teal);
+                    });
+                });
             }
         })
         .id();
     menu.root = Some(root);
+}
+
+/// FireRed's facts beside SAVE's question, for the game being saved: PLAYER, BADGES, POKéDEX, TIME.
+pub(super) fn save_facts(badges: usize, pokedex: usize, play_seconds: u64) -> Vec<(&'static str, String)> {
+    vec![("PLAYER", "RED".into()), ("BADGES", badges.to_string()), ("POKéDEX", pokedex.to_string()), ("TIME", play_clock(play_seconds))]
 }
 
 /// Play time as hours and minutes ("3:42"), as FireRed's Trainer Card writes it.
@@ -547,12 +701,14 @@ pub(super) fn portraits_for_team(
     }
     // By kind, whatever the player named them (a nickname is not a model).
     let keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
-    if keys == menu.portrait_keys && !portraits.redraw {
+    // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.
+    if keys == menu.portrait_keys && menu.portraits_drawn && !portraits.redraw {
         return;
     }
     let Some(catalog) = catalog else { return };
     portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
     menu.portrait_keys = keys;
+    menu.portraits_drawn = true;
 }
 
 /// FireRed's battle-box word for a status (D-51).
@@ -589,6 +745,37 @@ pub(super) fn group_thousands(n: u32) -> String {
 mod tests {
     use super::*;
 
+    /// D-185 (BL-3067): the menu's entries and SAVE's YES / NO are in capitals, as FireRed has them.
+    #[test]
+    fn entries_are_in_capitals() {
+        let all = [Entry::Pokedex, Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit];
+        for e in all {
+            assert!(!e.label().chars().any(|c| c.is_ascii_lowercase()), "{:?}", e.label());
+        }
+    }
+
+    /// FireRed's box beside SAVE's question (BL-3025 point 6): the game being saved, in FireRed's order.
+    #[test]
+    fn save_s_box_shows_firered_s_four_facts() {
+        let f = save_facts(2, 15, 3 * 3600 + 42 * 60 + 9);
+        let want: Vec<(&str, String)> = vec![("PLAYER", "RED".into()), ("BADGES", "2".into()), ("POKéDEX", "15".into()), ("TIME", "3:42".into())];
+        assert_eq!(f, want);
+    }
+
+    /// BL-3060 (D-178): EXIT asks; A takes the highlighted answer, B is CANCEL, up and down wrap.
+    #[test]
+    fn exit_asks_title_quit_or_cancel() {
+        let e = entries(true);
+        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Open(Entry::Exit)), "EXIT asks instead of closing");
+        assert_eq!(press(&e, 5, Press::Back), (5, Action::Close), "B still just closes the menu");
+        assert_eq!(leave_press(0, Press::Choose), (0, Some(Leave::Title)));
+        assert_eq!(leave_press(0, Press::Down), (1, None));
+        assert_eq!(leave_press(1, Press::Choose), (1, Some(Leave::Quit)));
+        assert_eq!(leave_press(2, Press::Choose), (2, Some(Leave::Stay)));
+        assert_eq!(leave_press(0, Press::Up), (2, None));
+        assert_eq!(leave_press(1, Press::Back), (1, Some(Leave::Stay)));
+    }
+
     #[test]
     fn entries_appear_in_firered_order_once_earned() {
         // BL-2871 test 2: no POKéMON before a team.
@@ -607,7 +794,7 @@ mod tests {
         assert_eq!(press(&e, 2, Press::Choose), (2, Action::Open(Entry::Player)));
         assert_eq!(press(&e, 3, Press::Choose), (3, Action::Open(Entry::Save)));
         assert_eq!(press(&e, 4, Press::Choose), (4, Action::Open(Entry::Option)));
-        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Close));
+        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Open(Entry::Exit)));
         for c in 0..e.len() {
             assert_eq!(press(&e, c, Press::Back), (c, Action::Close));
             assert_eq!(press(&e, c, Press::PartyOrder), (c, Action::Open(Entry::Pokemon)));

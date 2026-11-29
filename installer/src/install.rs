@@ -249,6 +249,10 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             if let Err(e) = written {
                 cx.log(&format!("import note not written: {e}"));
             }
+            // D-58: where the file was, so an update can add from it again by itself.
+            if let Err(e) = crate::choices::remember_firered(&plan.dir, &rom.path) {
+                cx.log(&format!("file location not remembered: {e}"));
+            }
         }
         finish_part(&mut cx, index, result, "Battle sprites and music are ready.");
         index += 1;
@@ -269,6 +273,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             ]);
             if let Err(e) = written {
                 cx.log(&format!("import note not written: {e}"));
+            }
+            if let Err(e) = crate::choices::remember_letsgo(&plan.dir, lg) {
+                cx.log(&format!("file locations not remembered: {e}"));
             }
         }
         let ok = match &result {
@@ -358,6 +365,15 @@ fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String>
     let cancel = cx.cancel;
     let st = cx.st.clone();
     let repaint = cx.repaint;
+    // BL-2891: what an older version put here that this one no longer ships goes first (its list says
+    // which files were its own; an install from before the list has none, and nothing is removed).
+    let new_files = payload::files(&mut archive, "game/");
+    if let Ok(text) = std::fs::read_to_string(dir.join(system::FILE_LIST)) {
+        let old: Vec<String> = text.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect();
+        let gone = payload::dropped(&old, &new_files);
+        let removed = payload::remove_dropped(dir, &gone);
+        cx.log(&format!("removed {removed} of {} files the older version had and this one does not", gone.len()));
+    }
     // The player's settings and save stay as they are on an update.
     payload::extract(&mut archive, "game/", dir, |rel| rel == "config.ini", |done| {
         st.lock().unwrap().fraction = Some(done as f32 / total as f32);
@@ -367,6 +383,7 @@ fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String>
     .map_err(|e| if e == CANCELLED { e } else { cx_err("copying the game", &e) })?;
     let names = payload_top_names(&mut archive);
     std::fs::write(dir.join(system::MARKER), names.join("\n") + "\n").map_err(|e| cx_err("copying the game", &e.to_string()))?;
+    std::fs::write(dir.join(system::FILE_LIST), new_files.join("\n") + "\n").map_err(|e| cx_err("copying the game", &e.to_string()))?;
     cx.log("game files copied");
 
     // Keep a copy of this setup in the game folder so files can be added (or the game removed) later.
@@ -554,7 +571,8 @@ fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
 
 fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
     let repo = repo(work);
-    let roms = repo.join("FireRedLeafGreenRecomp/variants/firered/roms");
+    // The importers read the player's file here (BL-2990: inside the project, not the third-party folder).
+    let roms = repo.join("rust-prototype/rom");
     std::fs::create_dir_all(&roms).map_err(|e| e.to_string())?;
     let copy = roms.join("firered_usa.gba");
     std::fs::copy(&rom.path, &copy).map_err(|_| "Your FireRed file can't be read. Is it on a drive that's still connected?".to_string())?;

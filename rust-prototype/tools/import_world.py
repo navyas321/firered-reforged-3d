@@ -202,6 +202,9 @@ TILESETS = {
 }
 assert subprocess.check_output(['git','-C',str(REF),'rev-parse','HEAD'], text=True).strip() == REV
 layouts = {x['id']:x for x in json.loads((REF/'data/layouts/layouts.json').read_text())['layouts'] if 'id' in x}
+# Each map's own song by its number (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by
+# FireRed's name for it (its "Fuchsia" song is Cerulean City's).
+SONGS = {m.group(1): int(m.group(2)) for m in re.finditer(r'#define\s+(MUS_\w+)\s+(\d+)', (REF/'include/constants/songs.h').read_text())}
 source_hashes = {}
 def read(path):
     data=(REF/path).read_bytes();source_hashes[path]=hashlib.sha256(data).hexdigest();return data
@@ -506,7 +509,7 @@ for name,id in NAMES.items():
         'safari_secret_house': 'Safari Zone Secret House',
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',allow_running=original['allow_running'],props=props,npcs=npcs,signs=signs,warps=[],connections=[],source=name))
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,warps=[],connections=[],source=name))
 for m in maps:
     original=originals[m['id']]
     for warp in original['warp_events']:
@@ -521,17 +524,17 @@ for m in maps:
 # Independently compare all imported map cells and used behavior attributes against a local
 # USA FireRed ROM (v1.0 or Rev 1) when one is present. Without a ROM (e.g. CI), the maps come from
 # the pinned pret source alone and the cross-check is skipped.
-project=ROOT.parent;rom_path=project/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba'
+project=ROOT.parent;rom_path=ROOT/'rom/firered_usa.gba'  # the player's own file (BL-2990)
 rom=rom_path.read_bytes() if rom_path.exists() else None
 if rom is None:
     print('No ROM at', rom_path, '- skipping the ROM cross-check')
 else:
     assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417'), 'unsupported ROM (needs USA FireRed v1.0 or Rev 1)'
-    SYMBOLS='all_symbols_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'all_symbols.tsv'  # Rev 1 addresses differ
+    SYMBOLS='firered_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'firered.tsv'  # Rev 1 addresses differ
     symbols={}
-    for line in (project/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYMBOLS)).read_text().splitlines():
+    for line in (ROOT/'data/symbols'/SYMBOLS).read_text().splitlines():
         f=line.split('\t')
-        if len(f)>=6 and not line.startswith('#'):symbols[f[5]]=int(f[0],16)-0x08000000
+        if len(f)>=3 and not line.startswith('#'):symbols[f[-1]]=int(f[0],16)-0x08000000
     def u32(offset):return struct.unpack_from('<I',rom,offset)[0]
     for m in maps:
         layout_name = layouts[originals[m['id']]['layout']]['name']

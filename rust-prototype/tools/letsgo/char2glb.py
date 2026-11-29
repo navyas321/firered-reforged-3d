@@ -145,6 +145,64 @@ def layered(texdir, base, top):
         Image.alpha_composite(b, l).save(path)
     return name
 
+def iris_baked(texdir, base, iris, mat, raw_uv, flip_v):
+    """Pokemon eyes (owner, 0.7.0: "why doesn't bulbasaur have eyes"): Let's Go multiplies the iris layer
+    (LyCol0Tex, opaque on white) over the eye's colour map, at its own UV transform of the same UVs
+    (Layer1UVScale / Layer1UVTranslate). Baked here into this material's own copy of the colour map, over
+    the texels its eye triangles use, so the eye is drawn with its iris without a second texture layer."""
+    from PIL import Image
+    v = mat['values']
+    cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
+    ct = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    ls = (v.get('Layer1UVScaleU', 1.0), v.get('Layer1UVScaleV', 1.0))
+    lt = (v.get('Layer1UVTranslateU', 0.0), v.get('Layer1UVTranslateV', 0.0))
+    name = '%s__%s__%s' % (base, iris, mat['name'])
+    path = os.path.join(texdir, name + '.png')
+    col = Image.open(os.path.join(texdir, base + '.png')).convert('RGBA')
+    lay = Image.open(os.path.join(texdir, iris + '.png')).convert('RGBA')
+    W, H = col.size
+    lw, lh = lay.size
+    lo = [min(uv[k] for uv in raw_uv) for k in (0, 1)]
+    hi = [max(uv[k] for uv in raw_uv) for k in (0, 1)]
+    cpx, lpx = col.load(), lay.load()
+
+    def raws(a, k):
+        # Every raw coordinate inside this eye's range that the colour map's repeat brings to `a`.
+        out = []
+        for i in range(-16, 17):
+            r = (a + i - ct[k]) / cs[k]
+            if lo[k] - 1e-3 <= r <= hi[k] + 1e-3:
+                out.append(r)
+        return out[:1]
+    # The iris itself in its layer: what is not white there.
+    ink = [(x, y) for y in range(lh) for x in range(lw) if min(lpx[x, y][:3]) < 230]
+    if ink:
+        ix0, ix1 = min(x for x, _ in ink), max(x for x, _ in ink)
+        iy0, iy1 = min(y for _, y in ink), max(y for _, y in ink)
+        icx, icy = (ix0 + ix1) / 2, (iy0 + iy1) / 2
+        # Every frame of the eye atlas (square cells, as many across as the colour transform repeats): Let's Go
+        # moves the iris by an animated offset and picks the frame by animation, so each frame with an open
+        # eye gets the iris in the middle of its white, as tall as the white, multiplied over the white only.
+        side = max(1, int(round(W / max(1.0, cs[0]))))
+        for cy0 in range(0, H, side):
+            for cx0 in range(0, W, side):
+                white = [(x, y) for y in range(cy0, min(H, cy0 + side)) for x in range(cx0, min(W, cx0 + side))
+                         if min(cpx[x, y][:3]) > 215]
+                if len(white) < 20:
+                    continue
+                wx0, wx1 = min(x for x, _ in white), max(x for x, _ in white)
+                wy0, wy1 = min(y for _, y in white), max(y for _, y in white)
+                k = (wy1 - wy0 + 1) / (iy1 - iy0 + 1)
+                cx, cy = (wx0 + wx1) / 2, (wy0 + wy1) / 2
+                for x, y in white:
+                    lx, ly = int(icx + (x - cx) / k), int(icy + (y - cy) / k)
+                    if 0 <= lx < lw and 0 <= ly < lh:
+                        ir, ig, ib, _ = lpx[lx, ly]
+                        r, g_, b_, a_ = cpx[x, y]
+                        cpx[x, y] = (r * ir // 255, g_ * ig // 255, b_ * ib // 255, a_)
+    col.save(path)
+    return name
+
 def travel_speed(a):
     tr = (a['bones'].get('Origin') or {}).get('trans')
     if not tr or len(tr) < 2: return 0.0
@@ -242,7 +300,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             mat = m['materials'][poly['material']]
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
             layer = tex_name(m, mat, 'LyCol0Tex')
-            # the iris layer has its own UV transform; the colour map already has painted eyes
+            # The iris layer has its own UV transform: baked into this eye's own copy of the colour map.
+            if tn and layer and not layer.startswith('dummy') and os.path.exists(os.path.join(texdir, layer + '.png')) and 3 in cols:
+                tn = iris_baked(texdir, tn, layer, mat, [cols[3][vx] for vx in set(poly['faces'])], flip_v)
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue

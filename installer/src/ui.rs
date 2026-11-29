@@ -9,12 +9,32 @@ use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Vec2};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-const ACCENT: Color32 = Color32::from_rgb(232, 65, 44);
-const OK: Color32 = Color32::from_rgb(92, 196, 120);
-const BAD: Color32 = Color32::from_rgb(240, 98, 98);
-const DIM: Color32 = Color32::from_rgb(150, 156, 168);
-const SIDEBAR: Color32 = Color32::from_rgb(24, 26, 32);
-const CARD: Color32 = Color32::from_rgb(38, 41, 49);
+// The game's menu look (SETUP-new-look.md L1, SL-1 and SL-9): the same numbers, from the shared palette.
+// Some of the palette is for the pages of step L2.
+#[allow(dead_code)]
+#[path = "../../rust-prototype/src/palette.rs"]
+mod palette;
+const fn c(v: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied_const(v[0], v[1], v[2], v[3])
+}
+const ACCENT: Color32 = c(palette::FLAME);
+const ACCENT_DARK: Color32 = c(palette::FLAME_DARK);
+const OK: Color32 = c(palette::LEAF);
+const BAD: Color32 = c(palette::REFUSE);
+const DIM: Color32 = c(palette::INK_SOFT);
+const INK: Color32 = c(palette::INK);
+const CARD: Color32 = c(palette::PAPER);
+const SCREEN: Color32 = c(palette::SCREEN_TOP);
+const BAR: Color32 = c(palette::BAR);
+const QUIET: Color32 = c(palette::PAPER_2);
+const TRACK: Color32 = c(palette::TRACK);
+const SHADOW: Color32 = c(palette::SHADOW_WARM);
+/// A step pill's height.
+const STEP_PILL_H: f32 = 30.0;
+/// A pill: half the 34 px button height.
+const PILL: u8 = 17;
+/// A card's corners (the game's panel radius, scaled to Setup's smaller window).
+const CARD_RADIUS: u8 = (palette::PANEL_RADIUS * 0.6) as u8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -77,17 +97,31 @@ pub struct App {
     icon: Option<egui::TextureHandle>,
     /// The installed groups' states against the recipe table (BL-2928), read once per install folder.
     imports: Option<Vec<(crate::notes::Recipe, crate::notes::State, u32)>>,
+    /// What this update could not add again by itself (D-58), one plain line per source.
+    not_added_again: Vec<String>,
+    /// `--pictures`: each page drawn and saved, nothing else done.
+    pictures: Option<crate::pictures::Pictures>,
+    /// The parts that drew wider than their panel last frame (the pictures' overflow check).
+    wide: Vec<&'static str>,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, source: Source, uninstall: bool) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, source: Source, uninstall: bool, pictures: Option<PathBuf>) -> Self {
         style(&cc.egui_ctx);
         let (version, payload_error) = match source.open() {
             Ok(mut a) => (crate::payload::version(&mut a), None),
+            // Pictures need no payload: the version is this build's own.
+            Err(_) if pictures.is_some() => (env!("CARGO_PKG_VERSION").to_string(), None),
             Err(e) => (String::new(), Some(e)),
         };
-        let installed = system::installed();
-        let dir = installed.as_ref().map(|(d, _)| d.clone()).unwrap_or_else(system::default_install_dir);
+        // Pictures show a first install in a made-up folder: never this PC's install or its user name.
+        let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+        let installed = if pictures.is_some() { None } else { system::installed_for(here.as_deref(), system::installed(), &version) };
+        let dir = match (&installed, pictures.is_some()) {
+            (_, true) => PathBuf::from(r"C:\Games\FireRed Reforged 3D"),
+            (Some((d, _)), _) => d.clone(),
+            (None, _) => system::default_install_dir(),
+        };
         // An existing install keeps the shortcuts the player chose (an unticked one stays away).
         let (start_menu, desktop) = match &installed {
             Some((d, _)) => {
@@ -130,6 +164,9 @@ impl App {
             message_page: None,
             icon,
             imports: None,
+            not_added_again: Vec::new(),
+            pictures: pictures.map(crate::pictures::Pictures::new),
+            wide: Vec::new(),
         }
     }
 
@@ -181,7 +218,11 @@ impl App {
     }
 
     fn start(&mut self, ctx: &egui::Context) {
-        match self.plan() {
+        // N6: a folder kept with its save keeps its fullscreen choice (the Done page shows and saves it).
+        if let Some(on) = system::fullscreen_in(&self.dir()) {
+            self.fullscreen = on;
+        }
+        match self.plan_with_remembered() {
             Ok(plan) => {
                 let ctx = ctx.clone();
                 self.job = Some(install::start(plan, move || ctx.request_repaint()));
@@ -195,7 +236,14 @@ impl App {
 }
 
 fn style(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Dark);
+    // The game's lettering: Poppins Medium for text, Bold for strong text and headings (SL-8).
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("poppins".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Medium.ttf"))));
+    fonts.font_data.insert("poppins-bold".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Bold.ttf"))));
+    fonts.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "poppins".into());
+    fonts.families.insert(egui::FontFamily::Name("bold".into()), vec!["poppins-bold".into(), "poppins".into()]);
+    ctx.set_fonts(fonts);
+    ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|s| {
         use egui::{FontFamily, FontId, TextStyle};
         s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, FontFamily::Proportional));
@@ -204,10 +252,34 @@ fn style(ctx: &egui::Context) {
         s.text_styles.insert(TextStyle::Small, FontId::new(12.5, FontFamily::Proportional));
         s.spacing.button_padding = Vec2::new(14.0, 7.0);
         s.spacing.item_spacing = Vec2::new(10.0, 9.0);
-        s.visuals.selection.bg_fill = ACCENT;
-        s.visuals.hyperlink_color = Color32::from_rgb(255, 140, 110);
-        s.visuals.panel_fill = Color32::from_rgb(30, 33, 40);
-        s.visuals.extreme_bg_color = Color32::from_rgb(20, 22, 27);
+        s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, FontFamily::Name("bold".into())));
+        // A thin bar beside a page that scrolls, always drawn while there is more (not only on hover).
+        s.spacing.scroll = egui::style::ScrollStyle { floating: false, bar_width: 6.0, foreground_color: true, ..egui::style::ScrollStyle::solid() };
+        let v = &mut s.visuals;
+        v.override_text_color = Some(INK);
+        v.selection.bg_fill = ACCENT;
+        v.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
+        v.hyperlink_color = ACCENT_DARK;
+        v.panel_fill = SCREEN;
+        v.window_fill = CARD;
+        v.extreme_bg_color = CARD;
+        v.faint_bg_color = QUIET;
+        // Pill buttons and fields in the game's quiet paper; the main action is the flame pill.
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+            w.corner_radius = CornerRadius::same(PILL);
+            w.fg_stroke.color = INK;
+        }
+        v.widgets.noninteractive.corner_radius = CornerRadius::same(CARD_RADIUS / 2);
+        v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, TRACK);
+        v.widgets.inactive.weak_bg_fill = QUIET;
+        v.widgets.inactive.bg_fill = QUIET;
+        // A thin edge so a quiet pill still reads on the paper behind it.
+        v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, TRACK);
+        v.widgets.hovered.weak_bg_fill = TRACK;
+        v.widgets.hovered.bg_fill = TRACK;
+        v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        v.widgets.active.weak_bg_fill = TRACK;
+        v.widgets.active.bg_fill = TRACK;
     });
 }
 
@@ -219,6 +291,18 @@ impl App {
         self.update.clear();
         self.keys.clear();
         self.start(ctx);
+    }
+
+    /// The plan, with what an update adds again by itself from the remembered files (D-58).
+    fn plan_with_remembered(&mut self) -> Result<Plan, String> {
+        let plan = self.plan()?;
+        if self.installed.is_none() {
+            self.not_added_again.clear();
+            return Ok(plan);
+        }
+        let (plan, missing) = crate::choices::with_remembered(plan);
+        self.not_added_again = missing;
+        Ok(plan)
     }
 }
 
@@ -234,7 +318,7 @@ fn version_newer(candidate: &str, installed: &str) -> bool {
 }
 
 fn primary(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(120.0, 34.0))
+    egui::Button::new(RichText::new(text).strong().color(Color32::WHITE)).fill(ACCENT).corner_radius(CornerRadius::same(PILL)).min_size(Vec2::new(120.0, 34.0))
 }
 
 fn secondary(text: &str) -> egui::Button<'_> {
@@ -244,7 +328,8 @@ fn secondary(text: &str) -> egui::Button<'_> {
 fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     Frame::new()
         .fill(CARD)
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(CARD_RADIUS))
+        .shadow(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: SHADOW })
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -264,10 +349,12 @@ enum Mark {
 }
 
 fn mark(ui: &mut egui::Ui, m: Mark) {
-    use egui::{Stroke, vec2};
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
-    let c = rect.center();
-    let p = ui.painter();
+    paint_mark(ui.painter(), rect.center(), m);
+}
+
+fn paint_mark(p: &egui::Painter, c: egui::Pos2, m: Mark) {
+    use egui::{Stroke, vec2};
     let white = Stroke::new(2.0, Color32::WHITE);
     match m {
         Mark::Done => {
@@ -290,6 +377,102 @@ fn mark(ui: &mut egui::Ui, m: Mark) {
             p.circle_filled(c, 3.5, DIM);
         }
     }
+}
+
+/// Working's bar in the look of the game's HP bar (SL-6): a rounded track, filled in flame, the share in
+/// words beside it; a moving piece when the step cannot measure itself.
+fn bar(ui: &mut egui::Ui, fraction: Option<f32>) {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 56.0).max(80.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 12.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(6), TRACK);
+        let (from, to) = match fraction {
+            Some(f) => (0.0, f.clamp(0.0, 1.0)),
+            None => {
+                let t = (ui.input(|i| i.time) * 0.6).fract() as f32;
+                ui.ctx().request_repaint();
+                ((t * 1.3 - 0.3).max(0.0), (t * 1.3).min(1.0))
+            }
+        };
+        if to > from {
+            let fill = egui::Rect::from_min_max(egui::pos2(rect.left() + rect.width() * from, rect.top()), egui::pos2(rect.left() + rect.width() * to, rect.bottom()));
+            p.rect_filled(fill, CornerRadius::same(6), ACCENT);
+        }
+        if let Some(f) = fraction {
+            ui.label(RichText::new(format!("{:.0}%", f * 100.0)).strong());
+        }
+    });
+}
+
+/// A running step's mark: three quarters of a flame ring, turning (a still picture shows a ring, not a
+/// stray tick).
+fn ring(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
+    let start = (ui.input(|i| i.time) * 4.0) as f32;
+    let points: Vec<egui::Pos2> = (0..=24).map(|k| {
+        let a = start + k as f32 / 24.0 * std::f32::consts::TAU * 0.75;
+        rect.center() + 7.0 * egui::vec2(a.cos(), a.sin())
+    }).collect();
+    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(2.5, ACCENT)));
+    ui.ctx().request_repaint();
+}
+
+/// A pill switch in the game's colours (SL-7): flame when on.
+fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) {
+    ui.horizontal(|ui| {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 22.0), egui::Sense::click());
+        if response.clicked() {
+            *on = !*on;
+        }
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(11), if *on { ACCENT } else { TRACK });
+        let x = if *on { rect.right() - 11.0 } else { rect.left() + 11.0 };
+        p.circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
+        if ui.add(egui::Label::new(label).sense(egui::Sense::click())).clicked() {
+            *on = !*on;
+        }
+    });
+}
+
+/// A game file card's state (SETUP-new-look.md SL-4), as the chip in its title row says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileChip {
+    Added,
+    AddedByOlder,
+    NotAdded,
+    NotChosen,
+    Chosen,
+    Problem,
+}
+
+/// The chip for a game file card: a problem with a chosen file first, then a choice, then what an
+/// install already has.
+fn file_chip(installed: bool, added: bool, older: bool, chosen: bool, problem: bool) -> FileChip {
+    match (problem, chosen, added, older) {
+        (true, _, _, _) => FileChip::Problem,
+        (_, true, _, _) => FileChip::Chosen,
+        (_, _, true, true) => FileChip::AddedByOlder,
+        (_, _, true, false) => FileChip::Added,
+        _ if installed => FileChip::NotAdded,
+        _ => FileChip::NotChosen,
+    }
+}
+
+/// A small pill with a state's word in it; none for a file not chosen on a first install (its row already
+/// says "Not chosen").
+fn chip(ui: &mut egui::Ui, state: FileChip) {
+    let (text, fill, ink) = match state {
+        FileChip::NotChosen => return,
+        FileChip::Added => ("Added", OK, Color32::WHITE),
+        FileChip::AddedByOlder => ("Added by an older version", ACCENT, Color32::WHITE),
+        FileChip::NotAdded => ("Not added", QUIET, DIM),
+        FileChip::Chosen => ("Chosen", QUIET, INK),
+        FileChip::Problem => ("Can't be used", BAD, Color32::WHITE),
+    };
+    Frame::new().fill(fill).corner_radius(CornerRadius::same(PILL)).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {
+        ui.label(RichText::new(text).small().color(ink));
+    });
 }
 
 /// A mark and a line of text, the text wrapping beside the mark.
@@ -348,7 +531,7 @@ fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&st
         let name_w = (ui.available_width() - 200.0).max(80.0);
         ui.allocate_ui_with_layout(Vec2::new(name_w, 34.0), left, |ui| {
             ui.set_min_width(name_w);
-            let color = if current.is_some() { Color32::WHITE } else { DIM };
+            let color = if current.is_some() { INK } else { DIM };
             ui.add(egui::Label::new(RichText::new(shown).color(color)).truncate());
         });
         if ui.add(secondary("Browse…")).clicked() {
@@ -368,6 +551,58 @@ fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&st
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(p) = self.pictures.as_mut() {
+            if let Some(page) = p.page() {
+                // Working and Done need an install to show: a made-up one, halfway or finished.
+                if page != self.page || p.current() == Some("game-files-long") {
+                    self.job = matches!(page, Page::Working | Page::Done).then(|| crate::pictures::sample_job(page == Page::Done));
+                    self.started = Some(Instant::now());
+                }
+                // The longest names and a problem on every row (L3): a 120-letter path for each file.
+                if p.current() == Some("game-files") {
+                    for pick in [&mut self.game, &mut self.update] {
+                        pick.clear();
+                    }
+                    self.rom.clear();
+                    self.keys.clear();
+                }
+                if p.current() == Some("game-files-long") && self.rom.path.is_none() {
+                    let long = |f: &str| PathBuf::from(format!(r"C:\{}\{f}", "Very long folder name ".repeat(5).trim_end().replace(' ', "-")));
+                    let problem = "This is not the file setup expected. Choose your own copy of the game, as it came from the cartridge or the eShop.".to_string();
+                    (self.rom.path, self.rom.result) = (Some(long("Pokemon - FireRed Version (USA, Europe) (Rev 1) copy.gba")), Some(Err(problem.clone())));
+                    (self.game.path, self.game.result) = (Some(long("Pokemon Lets Go Pikachu [0100187003A36000][v0] copy.nsp")), Some(Err(problem.clone())));
+                    (self.update.path, self.update.result) = (Some(long("Pokemon Lets Go Pikachu [0100187003A36800][v131072] copy.nsp")), Some(Err(problem.clone())));
+                    (self.keys.path, self.keys.result) = (Some(long("prod.keys")), Some(Err(problem)));
+                }
+                self.page = page;
+            }
+            // After the pictures, the keys do what the bar says (L3 test 4): Enter on Location goes on, Esc comes back.
+            if p.page().is_none() && p.key_step < crate::pictures::KEY_STEPS {
+                let step = p.key_step;
+                p.key_step += 1;
+                match step {
+                    0 => {
+                        self.page = Page::Location;
+                        crate::pictures::press(&ctx, egui::Key::Enter);
+                    }
+                    1 => {
+                        p.keys.push(format!("Enter on Location: {:?}", self.page));
+                        if self.page != Page::GameFiles {
+                            p.overflow.push("Enter did not do Next".into());
+                        }
+                        crate::pictures::press(&ctx, egui::Key::Escape);
+                    }
+                    _ => {
+                        p.keys.push(format!("Esc on Your game files: {:?}", self.page));
+                        if self.page != Page::Location {
+                            p.overflow.push("Esc did not do Back".into());
+                        }
+                    }
+                }
+            }
+            p.frame(&ctx, &self.wide);
+        }
+        self.wide.clear();
         // A message belongs to the page it was shown on.
         if self.message_page != Some(self.page) {
             self.message = None;
@@ -390,18 +625,37 @@ impl eframe::App for App {
         if self.close_when_done && !running {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        egui::Panel::left("steps")
-            .exact_size(230.0)
+        // SL-1, SL-3, SL-5: the header in the game's flame, the steps as pills under it, the prompt bar.
+        egui::Panel::top("header")
+            .exact_size(64.0)
             .resizable(false)
-            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::same(20)))
-            .show(ui, |ui| self.sidebar(ui));
+            .frame(Frame::new().fill(ACCENT).inner_margin(Margin::symmetric(24, 10)))
+            .show(ui, |ui| self.header(ui));
+        egui::Panel::top("steps")
+            .resizable(false)
+            .frame(Frame::new().fill(SCREEN).inner_margin(Margin { left: 28, right: 28, top: 14, bottom: 10 }))
+            .show(ui, |ui| self.steps(ui));
         egui::Panel::bottom("nav")
-            .frame(Frame::new().fill(Color32::from_rgb(30, 33, 40)).inner_margin(Margin::symmetric(24, 14)))
-            .show(ui, |ui| self.nav(ui, &ctx));
-        egui::CentralPanel::default()
-            .frame(Frame::new().fill(Color32::from_rgb(30, 33, 40)).inner_margin(Margin::symmetric(28, 24)))
+            .frame(Frame::new().fill(BAR).inner_margin(Margin::symmetric(24, 12)))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.page(ui, &ctx));
+                self.nav(ui, &ctx);
+                if ui.min_rect().width() > ui.max_rect().width() + 1.0 {
+                    self.wide.push("the bottom bar");
+                }
+            });
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(SCREEN).inner_margin(Margin::symmetric(28, 24)))
+            .show(ui, |ui| {
+                let out = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    self.page(ui, &ctx);
+                    if ui.min_rect().width() > ui.max_rect().width() + 1.0 {
+                        self.wide.push("the page");
+                    }
+                });
+                // A page with more below must show its bar (Fable's review): a floating bar hides until hovered.
+                if out.content_size.y > out.inner_rect.height() + 1.0 && ui.style().spacing.scroll.floating {
+                    self.wide.push("a page that scrolls without its bar");
+                }
             });
         if let Some(job) = &self.job {
             let s = job.status.lock().unwrap();
@@ -419,19 +673,25 @@ impl eframe::App for App {
 pub(crate) const OTHER_GAMES: &str = "Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.";
 
 impl App {
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+    /// The header: the game's icon and name, and the version on the right, white on flame.
+    fn header(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
             if let Some(icon) = &self.icon {
-                ui.add(egui::Image::new(icon).fit_to_exact_size(Vec2::splat(44.0)));
+                ui.add(egui::Image::new(icon).fit_to_exact_size(Vec2::splat(40.0)).corner_radius(CornerRadius::same(10)));
             }
-            ui.vertical(|ui| {
-                ui.label(RichText::new("FireRed").size(20.0).strong().color(ACCENT));
-                ui.label(RichText::new("Reforged 3D").size(20.0).strong());
+            ui.add_space(4.0);
+            ui.label(RichText::new("FireRed Reforged 3D").size(21.0).family(egui::FontFamily::Name("bold".into())).color(Color32::WHITE));
+            ui.label(RichText::new("Setup").size(21.0).color(Color32::WHITE));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !self.version.is_empty() {
+                    ui.label(RichText::new(format!("Version {}", self.version)).small().color(Color32::WHITE));
+                }
             });
         });
-        ui.add_space(6.0);
-        ui.label(RichText::new("Setup").color(DIM));
-        ui.add_space(22.0);
+    }
+
+    /// The steps as a row of pills (SL-3): the current one filled, finished ones with a tick.
+    fn steps(&mut self, ui: &mut egui::Ui) {
         let fresh = self.installed.is_none();
         let steps: Vec<(Page, &str)> = if matches!(self.page, Page::Uninstall | Page::Removed) {
             vec![(Page::Uninstall, "Remove"), (Page::Removed, "Done")]
@@ -441,28 +701,88 @@ impl App {
             vec![(Page::Welcome, "Welcome"), (Page::GameFiles, "Your game files"), (Page::Working, "Installing"), (Page::Done, "Ready to play")]
         };
         let current = steps.iter().position(|(p, _)| *p == self.page).unwrap_or(0);
-        for (i, (_, name)) in steps.iter().enumerate() {
-            let m = if i < current {
-                Mark::Done
-            } else if i == current {
-                Mark::Current
-            } else {
-                Mark::Waiting
-            };
-            ui.horizontal(|ui| {
-                mark(ui, m);
-                let text = RichText::new(*name);
-                ui.label(if i == current { text.strong().color(Color32::WHITE) } else { text.color(DIM) });
-            });
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            if !self.version.is_empty() {
-                ui.label(RichText::new(format!("Version {}", self.version)).small().color(DIM));
+        // Every pill one height on one centre line, in every state (Fable's review): drawn, not laid out.
+        let mut rects = Vec::new();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (i, (_, name)) in steps.iter().enumerate() {
+                let (fill, ink) = if i == current { (ACCENT, Color32::WHITE) } else { (CARD, if i < current { INK } else { DIM }) };
+                let family = if i == current { egui::FontFamily::Name("bold".into()) } else { egui::FontFamily::Proportional };
+                let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::new(15.0, family), ink);
+                let tick = if i < current { 22.0 } else { 0.0 };
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28.0 + tick, STEP_PILL_H), egui::Sense::hover());
+                let p = ui.painter();
+                let stroke = if i == current { egui::Stroke::NONE } else { egui::Stroke::new(1.0, TRACK) };
+                p.rect(rect, CornerRadius::same(PILL), fill, stroke, egui::StrokeKind::Inside);
+                if tick > 0.0 {
+                    paint_mark(p, egui::pos2(rect.left() + 19.0, rect.center().y), Mark::Done);
+                }
+                p.galley(egui::pos2(rect.left() + 14.0 + tick, rect.center().y - galley.size().y / 2.0), galley, ink);
+                rects.push(rect);
             }
         });
+        // The pictures' check: one height and one line for all of them.
+        if rects.windows(2).any(|w| (w[0].height() - w[1].height()).abs() > 0.5 || (w[0].center().y - w[1].center().y).abs() > 0.5) {
+            self.wide.push("the step pills");
+        }
     }
 
     fn nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // SL-5: going back (Back, Cancel) on the left, the page's actions on the right.
+        ui.horizontal(|ui| {
+            self.nav_back(ui, ctx);
+            self.nav_actions(ui, ctx);
+        });
+    }
+
+    /// The bar's left end: the way back from this page, if it has one.
+    fn nav_back(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Esc does what the left button says (SL-11).
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        match self.page {
+            Page::Location => {
+                if ui.add(secondary("Back")).clicked() || esc {
+                    self.page = Page::Welcome;
+                }
+            }
+            Page::GameFiles => {
+                if ui.add(secondary("Back")).clicked() || esc {
+                    self.page = if self.installed.is_some() { Page::Welcome } else { Page::Location };
+                }
+            }
+            Page::Working => {
+                if let Some(job) = &self.job {
+                    let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
+                    if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() || (esc && !stopping) {
+                        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
+            Page::Done => {
+                if ui.add(secondary("Back to game files")).clicked() || esc {
+                    self.installed = system::installed().or(self.installed.take());
+                    self.imports = None;
+                    self.page = Page::GameFiles;
+                }
+            }
+            Page::Uninstall => {
+                if ui.add(secondary("Cancel")).clicked() || esc {
+                    if self.exit_after_uninstall {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.page = Page::Welcome;
+                    }
+                }
+            }
+            Page::Welcome | Page::Removed => {}
+        }
+    }
+
+    /// The bar's right end: the page's main action (the filled pill) and any others.
+    fn nav_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Enter does what the filled pill says (SL-11); never Remove, which asks for the mouse or Tab.
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let main = |ui: &mut egui::Ui, enabled: bool, label: &str| ui.add_enabled(enabled, primary(label)).clicked() || (enabled && enter);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             match self.page {
                 Page::Welcome => {
@@ -471,68 +791,50 @@ impl App {
                         if !installed_dir.join(GAME_EXE).exists() {
                             // A removal that stopped halfway (a file was in use) left the game
                             // without its exe: offer to put it back; Uninstall stays in the sidebar.
-                            if ui.add_enabled(ready, primary("Repair")).clicked() {
+                            if main(ui, ready, "Repair") {
                                 self.update_game(ctx);
                             }
                         } else if version_newer(&self.version, &installed_version) {
                             // A newer setup's main job is the update; Play would start the old version.
-                            if ui.add(primary("Update")).clicked() {
+                            if main(ui, true, "Update") {
                                 self.update_game(ctx);
                             }
                             if ui.add(secondary("Play the installed version")).clicked() {
                                 self.play(ctx);
                             }
-                        } else if ui.add(primary("Play")).clicked() {
+                        } else if main(ui, true, "Play") {
                             self.play(ctx);
                         }
-                    } else if ui.add_enabled(ready, primary("Next")).clicked() {
+                    } else if main(ui, ready, "Next") {
                         self.page = Page::Location;
                     }
                 }
                 Page::Location => {
                     let ok = self.location_problem().is_none();
-                    if ui.add_enabled(ok, primary("Next")).clicked() {
+                    if main(ui, ok, "Next") {
                         self.page = Page::GameFiles;
-                    }
-                    if ui.add(secondary("Back")).clicked() {
-                        self.page = Page::Welcome;
                     }
                 }
                 Page::GameFiles => {
                     let ready = self.plan().is_ok();
                     let label = if self.installed.is_some() { "Add files" } else { "Install" };
-                    if ui.add_enabled(ready, primary(label)).clicked() {
+                    if main(ui, ready, label) {
                         self.start(ctx);
                     }
-                    if ui.add(secondary("Back")).clicked() {
-                        self.page = if self.installed.is_some() { Page::Welcome } else { Page::Location };
-                    }
                 }
-                Page::Working => {
-                    if let Some(job) = &self.job {
-                        let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
-                        if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() {
-                            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                    }
-                }
+                Page::Working => {}
                 Page::Done => {
                     let game_ok = self.job.as_ref().is_some_and(|j| j.status.lock().unwrap().parts.first().is_some_and(|p| p.state == State::Done));
-                    if game_ok && ui.add(primary("Play now")).clicked() {
+                    if game_ok && main(ui, true, "Play now") {
                         self.play(ctx);
                     }
                     if ui.add(secondary("Close")).clicked() {
                         self.save_fullscreen();
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
-                    if ui.add(secondary("Back to game files")).clicked() {
-                        self.installed = system::installed().or(self.installed.take());
-                        self.imports = None;
-                        self.page = Page::GameFiles;
-                    }
                 }
                 Page::Uninstall => {
-                    let remove = egui::Button::new(RichText::new("Remove").strong().color(Color32::WHITE)).fill(Color32::from_rgb(180, 50, 50)).min_size(Vec2::new(120.0, 34.0));
+                    let remove = egui::Button::new(RichText::new("Remove").strong().color(Color32::WHITE)).fill(BAD).corner_radius(CornerRadius::same(PILL)).min_size(Vec2::new(120.0, 34.0));
                     if ui.add(remove).clicked() {
                         if let Some((dir, _)) = &self.installed {
                             match install::uninstall(dir, self.keep_save) {
@@ -541,16 +843,9 @@ impl App {
                             }
                         }
                     }
-                    if ui.add(secondary("Cancel")).clicked() {
-                        if self.exit_after_uninstall {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        } else {
-                            self.page = Page::Welcome;
-                        }
-                    }
                 }
                 Page::Removed => {
-                    if ui.add(primary("Close")).clicked() {
+                    if main(ui, true, "Close") {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
@@ -634,6 +929,10 @@ impl App {
                 ui.label(RichText::new("What's added").strong());
                 status_line(ui, has("battle").then_some("Battle sprites and music from Pokémon FireRed"), None, "Battle sprites and music: not added yet");
                 status_line(ui, has("letsgo").then_some("Let's Go models, scenery and battle arenas"), None, "Let's Go models and scenery: not added yet");
+                // S-1: Setup remembers where the files were, so an update can add from them again.
+                if crate::choices::any(&dir) && ui.link("Forget where my game files are").clicked() {
+                    crate::choices::forget(&dir);
+                }
             });
             ui.add_space(16.0);
             ui.horizontal(|ui| {
@@ -692,8 +991,8 @@ impl App {
             ui.label(RichText::new(problem).color(BAD));
         }
         ui.add_space(14.0);
-        ui.checkbox(&mut self.start_menu, "Add it to the Start menu");
-        ui.checkbox(&mut self.desktop, "Add a shortcut on the desktop");
+        toggle(ui, &mut self.start_menu, "Add it to the Start menu");
+        toggle(ui, &mut self.desktop, "Add a shortcut on the desktop");
     }
 
     fn game_files(&mut self, ui: &mut egui::Ui) {
@@ -710,10 +1009,13 @@ impl App {
         let (rom_stale, lg_stale) = (stale("FireRed"), stale("Let's Go"));
 
         let rom_added = added("battle");
+        let installed = self.installed.is_some();
+        let rom_chip = file_chip(installed, rom_added, rom_stale.is_some(), self.rom.path.is_some(), self.rom.error().is_some());
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Pokémon FireRed").size(18.0).strong());
                 ui.label(RichText::new("adds battle sprites and music").color(DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, rom_chip));
             });
             let (picked, cleared) = file_row(ui, "Game file (.gba)", self.rom.path.as_deref(), ("Game Boy Advance game", &["gba"]), "Choose your Pokémon FireRed (USA) file");
             if cleared {
@@ -735,10 +1037,14 @@ impl App {
         ui.add_space(12.0);
 
         let lg_added = added("letsgo");
+        let lg_chosen = self.game.path.is_some() || self.update.path.is_some() || self.keys.path.is_some();
+        let lg_problem = self.game.error().is_some() || self.update.error().is_some() || self.keys.error().is_some() || self.letsgo().is_err();
+        let lg_chip = file_chip(installed, lg_added, lg_stale.is_some(), lg_chosen, lg_problem);
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Pokémon: Let's Go").size(18.0).strong());
                 ui.label(RichText::new("adds 3D models, scenery and battle arenas").color(DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, lg_chip));
             });
             ui.label(RichText::new("Use your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, and the keys file from your Switch (the same prod.keys file Switch emulators ask for).").color(DIM));
             ui.add_space(4.0);
@@ -775,7 +1081,7 @@ impl App {
             ui.add_space(4.0);
             match self.letsgo() {
                 Err(e) => {
-                    marked(ui, Mark::Bad, RichText::new(e).color(Color32::from_rgb(240, 190, 90)));
+                    marked(ui, Mark::Bad, RichText::new(e).color(ACCENT_DARK));
                 }
                 Ok(Some(lg)) => {
                     let gb = install::letsgo_space(&lg).div_ceil(1 << 30);
@@ -814,7 +1120,7 @@ impl App {
                     match part.state {
                         State::Waiting => mark(ui, Mark::Waiting),
                         State::Running => {
-                            ui.add(egui::Spinner::new().size(18.0));
+                            ring(ui);
                         }
                         State::Done => mark(ui, Mark::Done),
                         State::Failed => mark(ui, Mark::Bad),
@@ -834,11 +1140,7 @@ impl App {
         ui.add_space(12.0);
         if !s.finished {
             ui.label(&s.activity);
-            let bar = match s.fraction {
-                Some(f) => egui::ProgressBar::new(f).show_percentage(),
-                None => egui::ProgressBar::new(0.0).animate(true),
-            };
-            ui.add(bar.fill(ACCENT));
+            bar(ui, s.fraction);
             if let Some(t) = self.started {
                 let secs = t.elapsed().as_secs();
                 ui.label(RichText::new(format!("{}:{:02} elapsed", secs / 60, secs % 60)).small().color(DIM));
@@ -846,9 +1148,21 @@ impl App {
             return;
         }
         let game_ok = s.parts.first().is_some_and(|p| p.state == State::Done);
+        // D-58: a file this update could not use is named in one line, with one button to choose it.
+        if game_ok && !self.not_added_again.is_empty() {
+            card(ui, |ui| {
+                for line in &self.not_added_again {
+                    ui.add(egui::Label::new(RichText::new(line).color(DIM)).wrap());
+                }
+                if ui.add(secondary("Choose files")).clicked() {
+                    self.page = Page::GameFiles;
+                }
+            });
+            ui.add_space(8.0);
+        }
         if game_ok {
             ui.add_space(4.0);
-            ui.checkbox(&mut self.fullscreen, "Play in fullscreen (F12, or hold View on a controller, switches it any time)");
+            toggle(ui, &mut self.fullscreen, "Play in fullscreen (F12, or hold View on a controller, switches it any time)");
             ui.add_space(8.0);
             card(ui, |ui| {
                 ui.label(RichText::new("Controls").strong());
@@ -904,13 +1218,13 @@ impl App {
         }
         ui.label(RichText::new("Your own game files (FireRed, Let's Go, keys) are not touched.").color(DIM));
         ui.add_space(12.0);
-        ui.checkbox(&mut self.keep_save, "Keep my save and settings");
+        toggle(ui, &mut self.keep_save, "Keep my save and settings");
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::version_newer;
+    use super::{FileChip, file_chip, version_newer};
 
     #[test]
     fn setup_and_the_readme_say_the_same_about_the_games_setup_does_not_read() {
@@ -919,6 +1233,17 @@ mod tests {
         assert_eq!(readme.matches(super::OTHER_GAMES).count(), 1);
         let at = readme.find(super::OTHER_GAMES).unwrap();
         assert!(readme[..at].trim_end().ends_with("without battle sprites or music."));
+    }
+
+    #[test]
+    fn a_game_file_card_s_chip_says_its_state() {
+        // SL-4: a problem first, then a choice, then what the install already has.
+        assert_eq!(file_chip(false, false, false, false, false), FileChip::NotChosen);
+        assert_eq!(file_chip(true, false, false, false, false), FileChip::NotAdded);
+        assert_eq!(file_chip(true, true, false, false, false), FileChip::Added);
+        assert_eq!(file_chip(true, true, true, false, false), FileChip::AddedByOlder);
+        assert_eq!(file_chip(true, true, true, true, false), FileChip::Chosen);
+        assert_eq!(file_chip(false, false, false, true, true), FileChip::Problem);
     }
 
     #[test]

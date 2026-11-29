@@ -14,13 +14,15 @@ use bevy::prelude::*;
 pub(super) const BADGES: [&str; 8] =
     ["BOULDERBADGE", "CASCADEBADGE", "THUNDERBADGE", "RAINBOWBADGE", "SOULBADGE", "MARSHBADGE", "VOLCANOBADGE", "EARTHBADGE"];
 /// FLAG_BADGE01_GET (SYS_FLAGS + 0x20, SYS_FLAGS = 0x800).
-const FIRST_BADGE_FLAG: u16 = 0x820;
+pub(super) const FIRST_BADGE_FLAG: u16 = 0x820;
 
 /// What the card shows, as label and value, and the badges won.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Shown {
     pub rows: Vec<(String, String)>,
     pub badges: [bool; 8],
+    /// RED's picture is drawn beside the facts (BL-3025 point 4); without his model the card has none.
+    pub picture: bool,
 }
 
 #[derive(Resource, Default)]
@@ -54,6 +56,7 @@ pub(super) fn shown(session: &persistence::Session) -> Shown {
             ("TIME".into(), super::start_menu::play_clock(st.play_seconds)),
         ],
         badges,
+        picture: false,
     }
 }
 
@@ -77,6 +80,7 @@ pub(super) fn draw(
     fonts: Option<Res<Fonts>>,
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
+    portraits: Res<super::portraits::Portraits>,
 ) {
     let card = &mut *card;
     if !card.open {
@@ -87,7 +91,9 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let shown = shown(&session);
+    let mut shown = shown(&session);
+    let picture = portraits.trainer();
+    shown.picture = picture.is_some();
     let pad_ui = pad.shows_pad();
     let state = format!("{shown:?} {pad_ui}");
     if card.drawn.as_ref() == Some(&state) {
@@ -99,7 +105,7 @@ pub(super) fn draw(
     card.drawn = Some(state);
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Gold;
-    let back = if pad_ui { pad.name(Gb::East) } else { "Shift" };
+    let back = if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK };
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
@@ -114,9 +120,14 @@ pub(super) fn draw(
                 justify_content: JustifyContent::Center,
                 // The card is as tall as what it holds, as a card is.
                 align_items: AlignItems::Start,
+                column_gap: px(t::SCREEN_COLUMN_GAP),
                 ..default()
             })
             .with_children(|body| {
+                // RED's picture beside the card, as FireRed's card shows the player.
+                if let Some(picture) = picture.clone() {
+                    parts::big_disc(body, &kit, Some(picture));
+                }
                 parts::panel(
                     body,
                     Node { width: px(t::CARD_PANEL_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },

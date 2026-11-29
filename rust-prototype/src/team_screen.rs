@@ -206,12 +206,12 @@ pub(super) fn can_open(
     session: &persistence::Session,
 ) -> bool {
     !p.menu
+        && !p.title
         && !battle.active
         && !returning
         && s.game.dialogue.is_none()
         && !field.active()
         && !s.game.busy()
-        && session.question.is_none()
         && !session.state.party.is_empty()
 }
 

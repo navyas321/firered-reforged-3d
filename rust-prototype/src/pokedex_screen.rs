@@ -21,9 +21,6 @@ use firered_native_prototype::encounter::{WildGroup, whats_here};
 pub(super) const POKEDEX_FLAG: u16 = 0x829;
 /// Rows shown at once, and one page for left / right.
 pub(super) const ROWS: usize = 8;
-/// A held key repeats after this long, this often (151 rows in about 4 s).
-const REPEAT_AFTER: f32 = 0.3;
-const REPEAT_EVERY: f32 = 0.025;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Shown {
@@ -51,8 +48,8 @@ pub(super) struct PokedexScreen {
     pub just_closed: bool,
     pub cursor: usize,
     pub tab: usize,
-    held: f32,
-    repeat: f32,
+    /// The highlighted kind's model key while it is caught (dex_model.rs draws it live).
+    pub model_key: Option<String>,
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
@@ -103,7 +100,7 @@ pub(super) fn found_here(data: &Data, st: &State, map: &str, land: Option<&WildG
 }
 
 /// Opens or closes on its keys; up / down with repeat; left / right a page; LB / RB the tab.
-pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>, time: Res<Time<Real>>) {
+pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>, repeat: Res<super::menu_repeat::MenuRepeat>) {
     dex.just_closed = false;
     if !dex.open {
         return;
@@ -114,27 +111,11 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
         dex.just_closed = true;
         return;
     }
-    let up = keys.pressed(KeyCode::ArrowUp) || keys.pressed(KeyCode::KeyW);
-    let down = keys.pressed(KeyCode::ArrowDown) || keys.pressed(KeyCode::KeyS);
-    let fresh = keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::KeyS);
-    let mut steps = 0i32;
-    if up || down {
-        let dir = if up { -1 } else { 1 };
-        if fresh {
-            dex.held = 0.;
-            dex.repeat = 0.;
-            steps = dir;
-        } else {
-            dex.held += time.delta_secs();
-            if dex.held > REPEAT_AFTER {
-                dex.repeat += time.delta_secs();
-                while dex.repeat >= REPEAT_EVERY {
-                    dex.repeat -= REPEAT_EVERY;
-                    steps += dir;
-                }
-            }
-        }
-    }
+    // A held key repeats by the one rule for every list (menu_repeat.rs, BL-3025 point 8).
+    let up = keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::KeyW);
+    let down = keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::KeyS);
+    let mut steps = if up { -1i32 } else if down { 1 } else { 0 };
+    let fresh = !repeat.repeated;
     if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
         dex.tab = (dex.tab + 1) % TABS.len();
         return;
@@ -195,7 +176,7 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         prompts.push(p(if pad_ui { pad.name(Gb::DPadLeft) } else { "Left / Right" }, "PAGE"));
     }
     prompts.push(p(&tab_keys, if dex.tab == 0 { "FOUND HERE" } else { "LIST" }));
-    prompts.push(p(if pad_ui { pad.name(Gb::East) } else { "Shift" }, "BACK"));
+    prompts.push(p(if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK }, "BACK"));
     Shown {
         seen: st.pokedex.count(false, national),
         owned: st.pokedex.count(true, national),
@@ -219,7 +200,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     server: Res<AssetServer>,
-    (s, field, portraits): (Res<super::Simulation>, Res<super::field_screen::Field>, Res<super::portraits::Portraits>),
+    (s, field, portraits, live): (Res<super::Simulation>, Res<super::field_screen::Field>, Res<super::portraits::Portraits>, Res<super::dex_model::DexModel>),
 ) {
     let dex = &mut *dex;
     if !dex.open {
@@ -234,7 +215,11 @@ pub(super) fn draw(
     let place = super::start_menu::place(&s);
     let land = field.encounter_data.encounters.get(&map).and_then(|m| m.land.as_ref());
     let shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
-    let state = format!("{shown:?} {}", portraits.done);
+    // The highlighted kind, when caught: its live model (BL-3025 point 5) once it is framed.
+    let highlighted = dex_list(&session.data, session.state.national_pokedex_enabled()).iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
+    dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| super::models::species_key(&session.data, id));
+    let model = dex.model_key.as_deref().and_then(|k| live.picture(k));
+    let state = format!("{shown:?} {} {}", portraits.done, model.is_some());
     if dex.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -247,7 +232,7 @@ pub(super) fn draw(
     let data = &session.data;
     let list = dex_list(data, session.state.national_pokedex_enabled());
     let highlighted = list.iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
-    let picture = highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &super::models::species_key(data, id)));
+    let picture = model.or_else(|| highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &super::models::species_key(data, id))));
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },

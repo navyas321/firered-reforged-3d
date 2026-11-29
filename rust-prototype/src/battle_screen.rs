@@ -323,6 +323,9 @@ pub(super) enum Action {
     /// "Forget which move?": 0-3 a move, 4 "Do not learn" (BL-2967).
     Forget(usize),
 }
+/// What the battle's buttons say besides a move's or a Pokémon's name: in capitals, as FireRed writes its
+/// own choices (owner: "Do what pkmn actual uses", D-185; FireRed's own lower-case e with an accent kept).
+const CHOICES: [&str; 6] = ["POKéMON", "POKé BALL", "RUN", "RESTART", "RETURN", "DO NOT LEARN"];
 /// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
 #[derive(Component)]
 pub(super) struct LearnRow;
@@ -387,11 +390,11 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 (Action::Move(1),"2 Move 2"),
                 (Action::Move(2),"3 Move 3"),
                 (Action::Move(3),"4 Move 4"),
-                (Action::Catch,"C Poké Ball"),
-                (Action::Run,"5 Run"),
-                (Action::Team,"6 Pokémon"),
-                (Action::Reset,"R Restart"),
-                (Action::Close,"Esc Return"),
+                (Action::Catch,"C POKé BALL"),
+                (Action::Run,"5 RUN"),
+                (Action::Team,"6 POKéMON"),
+                (Action::Reset,"R RESTART"),
+                (Action::Close,"Esc RETURN"),
             ] {
                 battle_button(row, action, label);
             }
@@ -433,10 +436,19 @@ pub(super) fn controls(
         return;
     }
     // "Forget which move?" has the keys while a move waits (BL-2967): 1-4 forget that move, 5 does not
-    // learn; or arrows and Space (D-pad and A). Shift or Esc (B) moves the cursor to "Do not learn".
+    // learn; or arrows and Space (D-pad and A). Shift or Esc (B) moves the cursor to "Do not learn". A
+    // controller's direct buttons (X, Y, LB, RB) highlight a move, and the same button again forgets it.
     if !screen.learn.is_empty() {
         const DIGITS: [KeyCode; 5] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
         let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
+        let jumped = super::gamepad::FORGET_JUMP.iter().position(|k| keys.just_pressed(*k));
+        if let (Some(ask), Some(to)) = (screen.learn.front_mut(), jumped) {
+            let (cursor, forget) = forget_jump(ask.cursor, to);
+            ask.cursor = cursor;
+            if forget {
+                chosen = Some(to);
+            }
+        }
         if let Some(ask) = screen.learn.front_mut() {
             if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft) {
                 ask.cursor = (ask.cursor + 4) % 5;
@@ -500,6 +512,13 @@ pub(super) fn controls(
             screen.act(*action, &mut session);
         }
     }
+}
+
+/// A direct button on "Forget which move?" (CB-4): the first press moves the highlight to that move; the
+/// same button again, with the highlight already there, forgets it. Returns the highlight and whether to
+/// forget now.
+pub(super) fn forget_jump(cursor: usize, to: usize) -> (usize, bool) {
+    (to, cursor == to)
 }
 
 /// The action a key asks for outside the team chooser.
@@ -774,7 +793,7 @@ pub(super) fn draw(
     // The chooser's question, or FireRed's answer to a refused pick, and its keys: the last line of the
     // battle text, which both the panel and the 3D battle view show.
     let forget = learning.as_ref().map(|_| {
-        let help = if ui { format!("D-pad + {}: Choose", n(Gb::South)) } else { "1-5, or arrows + Space: Choose".into() };
+        let help = if ui { format!("D-pad + {}: Choose   or a move's own button twice", n(Gb::South)) } else { "1-5, or arrows + Space: Choose".into() };
         format!("Forget which move?   {help}")
     });
     let prompt = forget.or_else(|| picking.as_ref().map(|team| {
@@ -846,7 +865,7 @@ pub(super) fn draw(
                 if !can_switch {
                     c = grey;
                 }
-                if screen.integrated { ((if ui { n(Gb::RightTrigger2) } else { "6" }).to_string(), "Pokémon".into()) } else { none() }
+                if screen.integrated { ((if ui { n(Gb::RightTrigger2) } else { "6" }).to_string(), CHOICES[0].into()) } else { none() }
             }
             Action::Slot(slot) => {
                 let Some(m) = session.state.party.get(slot) else {
@@ -862,22 +881,33 @@ pub(super) fn draw(
                 } else if picking.as_ref().is_some_and(|t| t.cursor == slot) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
-                (if ui { String::new() } else { (slot + 1).to_string() }, format!("{}  Lv {}  {health}", party_name(&session, slot), m.level))
+                // On a controller each Pokémon has its own direct button (CB-3).
+                let key = if ui { super::gamepad::CHOICE_BUTTONS.get(slot).map(|b| n(*b).to_string()).unwrap_or_default() } else { (slot + 1).to_string() };
+                (key, format!("{}  Lv {}  {health}", party_name(&session, slot), m.level))
             }
             Action::Forget(choice) => {
                 if learning.as_ref().is_some_and(|a| a.cursor == choice) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
                 let words = match (&learning, choice) {
-                    (Some(_), 4) => "Do not learn".to_string(),
+                    (Some(_), 4) => CHOICES[5].to_string(),
                     (Some(ask), _) => session.state.party.get(ask.slot).map_or_else(String::new, |m| {
                         let id = m.moves[choice];
                         if id == 0 { "-".into() } else { firered_native_prototype::learn::move_label(&session.data, id) }
                     }),
                     (None, _) => String::new(),
                 };
-                let keyed = !ui && !words.is_empty() && words != "-";
-                (if keyed { (choice + 1).to_string() } else { String::new() }, words)
+                // On a controller: X, Y, LB, RB highlight a move; B is "Do not learn" (CB-4).
+                let key = if words.is_empty() || words == "-" {
+                    String::new()
+                } else if !ui {
+                    (choice + 1).to_string()
+                } else if choice == 4 {
+                    n(Gb::East).to_string()
+                } else {
+                    n(super::gamepad::CHOICE_BUTTONS[choice]).to_string()
+                };
+                (key, words)
             }
             Action::Move(slot) => {
                 let m = &screen.battle.mons[0];
@@ -890,15 +920,15 @@ pub(super) fn draw(
                 }
             }
             Action::Catch => {
-                if screen.battle.is_wild { ((if ui { n(Gb::LeftTrigger) } else { "C" }).to_string(), "Poké Ball".into()) } else { none() }
+                if screen.battle.is_wild { ((if ui { n(Gb::LeftTrigger) } else { "C" }).to_string(), CHOICES[1].into()) } else { none() }
             }
             Action::Run => {
-                if screen.battle.is_wild { ((if ui { n(Gb::RightTrigger) } else { "5" }).to_string(), "Run".into()) } else { none() }
+                if screen.battle.is_wild { ((if ui { n(Gb::RightTrigger) } else { "5" }).to_string(), CHOICES[2].into()) } else { none() }
             }
             Action::Reset => {
-                if screen.integrated { none() } else { ((if ui { n(Gb::RightThumb) } else { "R" }).to_string(), "Restart".into()) }
+                if screen.integrated { none() } else { ((if ui { n(Gb::RightThumb) } else { "R" }).to_string(), CHOICES[3].into()) }
             }
-            Action::Close => ((if ui { n(Gb::Select) } else { "Esc" }).to_string(), "Return".into()),
+            Action::Close => ((if ui { n(Gb::Select) } else { "Esc" }).to_string(), CHOICES[4].into()),
         };
         let said = if key.is_empty() { words.clone() } else { format!("{key}  {words}") };
         if text.0 != words {
@@ -1019,6 +1049,16 @@ pub(super) fn replay(
 mod tests {
     use super::{button_exists, Action};
 
+    /// CB-4: a direct button first moves the highlight; only the same button again forgets.
+    #[test]
+    fn a_direct_button_forgets_only_on_its_second_press() {
+        use super::forget_jump;
+        assert_eq!(forget_jump(0, 2), (2, false), "the first press only moves the highlight");
+        assert_eq!(forget_jump(2, 2), (2, true), "the same button again forgets");
+        assert_eq!(forget_jump(4, 0), (0, false), "from Do not learn, a move's button moves the highlight");
+        assert_eq!(forget_jump(1, 3), (3, false), "another move's button moves the highlight, forgets nothing");
+    }
+
     /// 0.6.1: a button is drawn only for something this battle has. No "-" pills.
     #[test]
     fn a_button_is_drawn_only_for_what_the_battle_has() {
@@ -1028,6 +1068,10 @@ mod tests {
         assert!(!wild(Action::Move(2)) && !wild(Action::Move(3)), "no button for a move the Pokemon does not have");
         assert!(wild(Action::Catch) && wild(Action::Run) && wild(Action::Team));
         assert!(!wild(Action::Reset) && !wild(Action::Close), "a world battle has no Restart or Return");
+        // D-185: every choice is in capitals, as FireRed's are (its accented e is its own).
+        for choice in super::CHOICES {
+            assert!(choice.chars().all(|c| !c.is_lowercase() || c == 'é'), "{choice} is not in capitals");
+        }
         // A trainer battle in the world: no ball, no running.
         let trainer = |a| button_exists(a, 4, false, true, 6);
         assert!((0..4).all(|s| trainer(Action::Move(s))));

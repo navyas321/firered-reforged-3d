@@ -57,15 +57,15 @@ def read(path):
     data=(REF/path).read_bytes();hashes[str(path)]=hashlib.sha256(data).hexdigest();return data
 def rgb555(v):return tuple(((v>>s)&31)*255//31 for s in [0,5,10])
 # A local USA FireRed ROM (v1.0 or Rev 1) is optional: it only cross-checks the pret graphics.
-rom_file=ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba'
+rom_file=ROOT/'rom/firered_usa.gba'  # the player's own file, copied here by Setup (BL-2990)
 rom=rom_file.read_bytes() if rom_file.exists() else None
 if rom is None:print('No ROM at',rom_file,'- skipping the ROM cross-check')
 else:assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417'), 'unsupported ROM (needs USA FireRed v1.0 or Rev 1)'
-SYMBOLS='all_symbols_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'all_symbols.tsv'  # Rev 1 addresses differ
+SYMBOLS='firered_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'firered.tsv'  # Rev 1 addresses differ
 symbols={}
-for line in (ROOT.parent/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYMBOLS)).read_text().splitlines():
+for line in (ROOT/'data/symbols'/SYMBOLS).read_text().splitlines():
     fields=line.split('\t')
-    if len(fields)>=6 and not line.startswith('#'):symbols[fields[5]]=int(fields[0],16)-0x08000000
+    if len(fields)>=3 and not line.startswith('#'):symbols[fields[-1]]=int(fields[0],16)-0x08000000
 def lz(offset):
     assert rom[offset]==0x10
     size=int.from_bytes(rom[offset+1:offset+4],'little');offset+=4;data=bytearray()

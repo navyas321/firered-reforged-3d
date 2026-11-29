@@ -159,6 +159,27 @@ pub fn installed() -> Option<(PathBuf, String)> {
     looks_installed(&dir).then_some((dir, version))
 }
 
+/// The install this setup acts on (BL-2893 N5): the folder it runs from when that is an install (the copy
+/// of Setup kept in each game folder, run from the Start menu), else the one Add/Remove Programs names.
+/// Two copies of the game each keep their own Setup, and each acts on its own folder.
+pub fn installed_for(exe_dir: Option<&Path>, registered: Option<(PathBuf, String)>, own_version: &str) -> Option<(PathBuf, String)> {
+    let tidy = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase();
+    let same = |a: &Path, b: &Path| tidy(a) == tidy(b);
+    match exe_dir.filter(|d| looks_installed(d)) {
+        Some(here) => match registered {
+            Some((r, v)) if same(&r, here) => Some((r, v)),
+            _ => Some((here.to_path_buf(), own_version.to_string())),
+        },
+        None => registered,
+    }
+}
+
+/// The fullscreen choice a folder's config.ini holds (BL-2893 N6), if it has one: a folder kept by "Keep
+/// my save and settings" keeps it on a new install.
+pub fn fullscreen_in(dir: &Path) -> Option<bool> {
+    config_value(dir, "fullscreen").map(|v| v.trim() == "1")
+}
+
 /// An install folder counts while it has the game or setup's marker: a removal that stopped
 /// halfway (a file in use) may already have deleted the exe, and the player must still be able
 /// to finish it from Add/Remove Programs.
@@ -271,19 +292,20 @@ pub fn delete_after_exit(file: &Path, dir: &Path) {
 /// Name of the file setup writes into the game folder: marks the folder as ours and lists the
 /// top-level files and folders setup installed, so uninstall removes exactly those.
 pub const MARKER: &str = ".fr3d-install";
+/// Every file the payload put in the game folder, one relative path a line (BL-2891): the next update
+/// removes the ones its own payload no longer has.
+pub const FILE_LIST: &str = ".fr3d-files";
 
 /// The player's own settings and save (kept on request when uninstalling): the save, its recovery point
 /// (written when the game closes without saving, BL-2862) and its backups.
 pub fn is_save_file(name: &str) -> bool {
     name == "config.ini"
-        || name == "native-state.json"
-        || name == "native-state.recovery.json"
-        || (name.starts_with("native-state") && name.ends_with(".bak"))
+        || (name.starts_with("native-state") && (name.ends_with(".json") || name.ends_with(".bak")))
 }
 
 /// Files setup itself adds besides the game files.
 pub fn is_setup_file(name: &str) -> bool {
-    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == ".setup-work"
+    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == FILE_LIST || name == ".setup-work" || name == crate::choices::FILE
 }
 
 /// True when `dir` can take an install: missing, empty, an existing install, or only the save and
@@ -375,6 +397,28 @@ pub fn config_value(dir: &Path, key: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// BL-2893: Setup acts on its own folder; the fullscreen choice comes from the chosen folder.
+    #[test]
+    fn setup_acts_on_its_own_copy_and_reads_its_folder_s_fullscreen() {
+        let guard = crate::testdir::TestDir::new("ownfolder");
+        let a = guard.path().join("A");
+        let b = guard.path().join("B");
+        for d in [&a, &b] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join(MARKER), "x\n").unwrap();
+        }
+        let registered = Some((b.clone(), "0.6.0".to_string()));
+        // Started from copy A's folder: copy A, at this setup's version, not the registered copy B.
+        assert_eq!(installed_for(Some(&a), registered.clone(), "0.7.0"), Some((a.clone(), "0.7.0".into())));
+        // Started from B's folder: B as registered, with its registered version.
+        assert_eq!(installed_for(Some(&b), registered.clone(), "0.7.0"), registered);
+        // Started from a download folder: the registered install.
+        assert_eq!(installed_for(Some(guard.path()), registered.clone(), "0.7.0"), registered);
+        std::fs::write(a.join("config.ini"), "[Prototype]\nfullscreen=1\n").unwrap();
+        assert_eq!(fullscreen_in(&a), Some(true));
+        assert_eq!(fullscreen_in(&b), None);
+    }
+
     #[test]
     fn config_lines_are_replaced_or_added() {
         let guard = crate::testdir::TestDir::new("config");
@@ -416,7 +460,7 @@ mod tests {
         let dir = guard.path().to_path_buf();
         assert!(folder_is_ours_or_empty(&dir.join("not-there-yet")), "missing folder");
         assert!(folder_is_ours_or_empty(&dir), "empty folder");
-        for f in ["config.ini", "native-state.json", "native-state.recovery.json", "native-state.bak", "native-state.reset-1.bak", "Setup.exe", "setup-log.txt"] {
+        for f in ["config.ini", "native-state.json", "native-state.recovery.json", "native-state.bak", "native-state.reset-1.bak", "native-state-2.json", "native-state-3.json", "Setup.exe", "setup-log.txt"] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         assert!(folder_is_ours_or_empty(&dir), "save + setup files only");

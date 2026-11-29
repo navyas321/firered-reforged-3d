@@ -25,7 +25,7 @@ pub(super) enum Beat {
     Flash,
     /// The screen fades to black (true) or back from black (false) over the given seconds.
     Fade(bool, f32),
-    /// A line of battle text, shown until confirm or for LINE_SECS.
+    /// A line of battle text, shown until confirm or for `line_secs` of its length.
     Line(String),
     /// The buttons: the queue waits here for the player's choice.
     Choose,
@@ -88,10 +88,22 @@ pub(super) fn catch_beats(line: &str, shakes: u8, foe: &str, to_team: bool) -> V
 
 /// How long a flash, a line and each half of the return take (seconds at 1x).
 const FLASH_SECS: f32 = 0.1;
-const LINE_SECS: f32 = 0.85;
+/// A line stays long enough to be read (owner, 2026-11-29: "Battles are still a bit too fast maybe add a
+/// delay between each action"): a base time plus a little per letter, up to a limit. Confirm still moves
+/// on at once. It was 0.85 s for every line.
+/// The opening's two lines keep the old time, so the start stays about 2.5 s (design A5).
+const OPENING_LINE_SECS: f32 = 0.85;
+const LINE_BASE_SECS: f32 = 1.0;
+const LINE_SECS_PER_LETTER: f32 = 0.03;
+const LINE_MAX_SECS: f32 = 2.4;
+pub(super) fn line_secs(line: &str) -> f32 {
+    (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
+}
 const RETURN_FADE_SECS: f32 = 0.3;
 /// Holding confirm runs through the lines, each shown at least this long.
 const HELD_LINE_SECS: f32 = 0.12;
+/// The longest a line waits for the stage's animation (the longest attack clips are about 2.4 s).
+const HOLD_MAX_SECS: f32 = 3.2;
 
 /// The opening (design A2): two flashes and a fade to black, the stage fades in, the opening lines,
 /// then the buttons.
@@ -157,6 +169,13 @@ pub(super) struct Player {
     pub white: f32,
     /// The return's second half is playing (on the field: movement waits for it).
     pub fading_in: bool,
+    /// The player has chosen at least once: the opening is over and lines take `line_secs`.
+    turns_begun: bool,
+    /// Counts the lines shown; a change means a new line has just come up (the stage animates by it).
+    pub serial: u32,
+    /// The stage is still playing the animation this line stands for: the line stays (BL-3059). Confirm
+    /// still moves on, and a line never waits longer than `HOLD_MAX_SECS`.
+    pub hold: bool,
     /// The ball, while a catch plays (W3), and how far the Pokemon is inside it (0 out, 1 in).
     pub ball: Option<Ball>,
     pub foe_hidden: f32,
@@ -180,6 +199,19 @@ impl Player {
     pub fn idle_or_done(&self) -> bool {
         self.current.is_none() && self.queue.is_empty() && !self.fading_in
     }
+    /// The ball is still in the air, on the ground or about to be: a catch has not been seen to succeed
+    /// or fail yet, although the battle already knows (the music waits for this, BL-3049).
+    pub fn ball_in_play(&self) -> bool {
+        let ball = |b: &Beat| matches!(b, Beat::Throw | Beat::Rock | Beat::BreakOut | Beat::Click);
+        self.current.as_ref().is_some_and(ball) || self.queue.iter().any(ball)
+    }
+    /// The line on screen now.
+    pub fn line(&self) -> Option<&str> {
+        match &self.current {
+            Some(Beat::Line(l)) => Some(l),
+            _ => None,
+        }
+    }
     /// A line is on screen (for model warming: a calm moment, D-35).
     pub fn showing_line(&self) -> bool {
         matches!(self.current, Some(Beat::Line(_)))
@@ -191,8 +223,10 @@ impl Player {
         if self.current.is_none() {
             self.current = self.queue.pop_front();
             self.t = 0.;
+            self.hold = false;
             if let Some(Beat::Line(l)) = &self.current {
                 self.shown.push(l.clone());
+                self.serial = self.serial.wrapping_add(1);
             }
         }
         let Some(beat) = self.current.clone() else {
@@ -214,7 +248,11 @@ impl Player {
                 self.black = if *out { k } else { 1. - k };
                 self.t >= *secs
             }
-            Beat::Line(_) => confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= LINE_SECS,
+            Beat::Line(line) => {
+                let stay = if self.turns_begun { line_secs(line) } else { OPENING_LINE_SECS };
+                let waiting = self.hold && self.t < HOLD_MAX_SECS;
+                confirm || (held && self.t >= HELD_LINE_SECS) || (self.t >= stay && !waiting)
+            }
             Beat::Choose => false,
             Beat::Throw => {
                 let k = (self.t / THROW_SECS).min(1.);
@@ -281,6 +319,7 @@ impl Player {
         if self.choosing() {
             self.current = None;
         }
+        self.turns_begun = true;
         self.queue.extend(beats);
     }
 }
@@ -491,6 +530,83 @@ mod tests {
         let (shown, cue) = play_until_choose(&mut r);
         assert_eq!(cue, Some(Cue::LeaveBattle));
         assert_eq!(shown.last().map(String::as_str), Some("Got away safely!"));
+    }
+
+    /// A line stays long enough to read, longer for a longer line, never past the limit; confirm still
+    /// moves on at once (owner, 2026-11-29).
+    #[test]
+    fn a_line_stays_by_its_length_and_confirm_moves_on() {
+        assert!((line_secs("Go! SKY!") - 1.24).abs() < 0.001);
+        assert!(line_secs("Bulbasaur used TACKLE!") > 1.6 && line_secs("Bulbasaur used TACKLE!") < 1.7);
+        assert_eq!(line_secs(&"x".repeat(200)), LINE_MAX_SECS);
+        let turn = || {
+            let mut p = Player::default();
+            p.begin(vec![Beat::Choose]);
+            p.step(0.01, false, false);
+            p.chosen(vec![Beat::Line("Bulbasaur used TACKLE!".into()), Beat::Choose]);
+            p.step(0.01, false, false);
+            p
+        };
+        let mut p = turn();
+        p.step(0.9, false, false);
+        assert!(p.showing_line(), "a turn's line is still on screen after 0.9 s (it left at 0.85 s before)");
+        p.step(0.9, false, false);
+        p.step(0.01, false, false);
+        assert!(p.choosing(), "gone by itself after its time");
+        let mut p = turn();
+        p.step(0.01, true, false);
+        p.step(0.01, false, false);
+        assert!(p.choosing(), "confirm moves on at once");
+    }
+
+    /// A line waits while the stage holds it, moves on at confirm, and never waits past the limit.
+    #[test]
+    fn a_held_line_waits_for_the_stage_but_not_for_ever() {
+        let turn = || {
+            let mut p = Player::default();
+            p.begin(vec![Beat::Choose]);
+            p.step(0.01, false, false);
+            p.chosen(vec![Beat::Line("Go!".into()), Beat::Choose]);
+            p.step(0.01, false, false);
+            p
+        };
+        let mut p = turn();
+        let first = p.serial;
+        assert_eq!(p.line(), Some("Go!"));
+        p.hold = true;
+        p.step(2.0, false, false);
+        assert!(p.showing_line(), "past its own time, still held");
+        p.hold = false;
+        p.step(0.01, false, false);
+        p.step(0.01, false, false);
+        assert!(p.choosing(), "released: it goes");
+        let mut p = turn();
+        assert_eq!(p.serial, first, "one line, one count");
+        p.hold = true;
+        p.step(0.01, true, false);
+        p.step(0.01, false, false);
+        assert!(p.choosing(), "confirm moves on although held");
+        let mut p = turn();
+        p.hold = true;
+        p.step(HOLD_MAX_SECS + 0.1, false, false);
+        p.hold = true;
+        p.step(0.01, false, false);
+        assert!(p.choosing(), "never past the limit");
+    }
+
+    /// The ball counts as in play from the throw to the click or the break-out, and not after.
+    #[test]
+    fn the_ball_is_in_play_until_it_clicks_or_breaks() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Throw, Beat::Rock, Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into()), Beat::Choose]);
+        assert!(p.ball_in_play(), "queued");
+        let mut steps = 0;
+        while p.ball_in_play() && steps < 2000 {
+            p.step(0.01, false, false);
+            steps += 1;
+        }
+        p.step(0.01, false, false);
+        assert!(p.showing_line() && !p.ball_in_play(), "the line after the click is on screen and the ball is done ({steps} steps)");
     }
 
     #[test]

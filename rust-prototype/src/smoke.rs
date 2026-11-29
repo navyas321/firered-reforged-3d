@@ -138,6 +138,7 @@ pub(super) fn replay(
     mut p: ResMut<Preferences>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
+    fade: Res<super::fade::Fade>,
 ) {
     if !r.enabled {
         return;
@@ -172,7 +173,9 @@ pub(super) fn replay(
         return;
     }
     if r.goal == r.goals.len() {
-        crate::smoke_report::write(&r.report,serde_json::json!({"passed":true,"moves":r.moves,"dialogues":r.dialogues,"simulation_ticks":s.game.ticks,"maps":["pallet","home","bedroom","route1"],"potions":1,"free_movement":r.free_mode,"arbitrary_heading_verified":r.free_mode}).to_string()).unwrap();
+        // Each door and stair on the way (into Red's house, up, down, out) was seen fading (BL-2859 V-6).
+        let fades = fade.count;
+        crate::smoke_report::write(&r.report,serde_json::json!({"passed":fades >= 4,"fades":fades,"moves":r.moves,"dialogues":r.dialogues,"simulation_ticks":s.game.ticks,"maps":["pallet","home","bedroom","route1"],"potions":1,"free_movement":r.free_mode,"arbitrary_heading_verified":r.free_mode}).to_string()).unwrap();
         exit.write(AppExit::Success);
         r.enabled = false;
         return;

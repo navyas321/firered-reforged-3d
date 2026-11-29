@@ -14,15 +14,46 @@ if not library.exists():
     sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
     subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
 sys.path.insert(0,str(TOOL/'src'))
-from gba_audio.native import extract_songs, FMT_MP2K
-from gba_audio.wav import render_pak_song
-rom=(ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba').read_bytes()
+from gba_audio.native import extract_songs, FMT_MP2K, Mp2kRenderer, MP2K_SAMPLE_RATE
+CHUNK=2048
+CAP=300*MP2K_SAMPLE_RATE  # the longest song with its opening and two passes is far shorter
+FADE=512  # frames (16 ms) at the repeat's end that are blended so the repeat joins without a click
+def level(a,start,end):
+    """How loud frames start..end are (left channel, every 16th frame)."""
+    v=a[2*start:2*end:32]
+    return (sum(x*x for x in v)/max(1,len(v)))**0.5
+def end_frame(pak,loops):
+    """The exact frame a looping song stops after `loops` full passes (no fade), or None for a song that
+    ends on its own: found by chunks, then frame by frame through the last chunk."""
+    r=Mp2kRenderer(pak,0,loop_count=loops,fade_ms=0);frames=0
+    while not r.ended and frames<CAP:
+        r.render(CHUNK);frames+=CHUNK
+    r.close()
+    if not r.ended:return None
+    r=Mp2kRenderer(pak,0,loop_count=loops,fade_ms=0);done=0
+    while done<frames-CHUNK:
+        r.render(CHUNK);done+=CHUNK
+    while True:
+        r.render(1)
+        if r.ended:break
+        done+=1
+    r.close()
+    return done
+def render(pak,frames):
+    """Exactly `frames` stereo frames of the song played twice through (MU-15: the second pass is the
+    repeat, its start already holding the notes still sounding from the first)."""
+    r=Mp2kRenderer(pak,0,loop_count=2,fade_ms=0);chunks=[];done=0
+    while done<frames:
+        n=min(CHUNK,frames-done);chunks.append(r.render(n));done+=n
+    r.close()
+    return b''.join(chunks)
+rom=(ROOT/'rom/firered_usa.gba').read_bytes()  # the player's own file, copied here by Setup (BL-2990)
 assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # also accept USA Rev 1
-SYMBOLS='all_symbols_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'all_symbols.tsv'  # Rev 1 addresses differ
+SYMBOLS='firered_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'firered.tsv'  # Rev 1 addresses differ
 symbols={}
-for line in (ROOT.parent/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYMBOLS)).read_text().splitlines():
+for line in (ROOT/'data/symbols'/SYMBOLS).read_text().splitlines():
     f=line.split('	')
-    if len(f)>=6 and not line.startswith('#'):symbols[f[5]]=int(f[0],16)
+    if len(f)>=3 and not line.startswith('#'):symbols[f[-1]]=int(f[0],16)
 SONG_TABLE=symbols['gSongTable']-0x08000000  # song table address from symbols, so it works for every revision
 out=ROOT/'assets/music';out.mkdir(parents=True,exist_ok=True)
 provenance={'renderer':'https://github.com/mudassarzahid/gba-audio-tools','revision':REV,'rom_sha1':hashlib.sha1(rom).hexdigest(),'songs':{}}
@@ -30,15 +61,50 @@ provenance={'renderer':'https://github.com/mudassarzahid/gba-audio-tools','revis
 SONGS=[(300,'pallet','mus_pallet',10),(291,'route1','mus_route1',10),
        (298,'battle_wild','mus_vs_wild',10),(297,'battle_trainer','mus_vs_trainer',10),
        (311,'victory_wild','mus_victory_wild',3),(310,'victory_trainer','mus_victory_trainer',3)]
+# U1: every song today's maps play, by its number in the song table (never by FireRed's name for it), as
+# music.rs MAP_SONGS names them; Pallet Town's and Route 1's are the two above.
+MAP_SONGS=[264,273,274,275,280,287,288,289,292,293,294,301,303,304,306,308,309,313,314]
+SONGS+=[(n,f'song-{n}',None,10) for n in MAP_SONGS]
 for index,name,symbol,shortest in SONGS:
-    pointer=symbols[symbol]
-    assert struct.unpack_from('<I',rom,SONG_TABLE+index*8)[0]==pointer
+    if symbol is not None:
+        pointer=symbols[symbol]
+        assert struct.unpack_from('<I',rom,SONG_TABLE+index*8)[0]==pointer
     pak,kind=extract_songs(rom,[index],SONG_TABLE);assert kind==FMT_MP2K
-    path=out/(name+'.wav');seconds=render_pak_song(pak,0,str(path),loop_count=1,fade_ms=0,max_seconds=120)
+    # MU-15 (BL-3051): the opening once, then the repeating stretch for as long as the theme plays. The song
+    # is rendered twice through; repeat_start..repeat_end (frames) is the second pass, which music.rs repeats.
+    once,twice=end_frame(pak,1),end_frame(pak,2)
+    path=out/(name+'.wav');loop_path=out/(name+'.loop.json')
+    if once is None or twice is None or twice-once<2*MP2K_SAMPLE_RATE:
+        # A song that ends on its own: rendered whole, played over as before.
+        twice=end_frame(pak,0) or CAP;once=None
+    pcm=render(pak,twice)
+    if once is not None:
+        # FireRed's sound keeps every note's own phase running across the repeat, so no two passes are the
+        # same samples and jumping from the second pass's end to its start would click. What follows the
+        # first pass's end without a click is the second pass's start: so the second pass's last frames are
+        # blended into the first pass's last frames, and the jump lands on the sample that always came next.
+        a=array.array('h',pcm)
+        for i in range(FADE):
+            t=(i+1)/FADE
+            for c in (0,1):
+                at,of=2*(twice-FADE+i)+c,2*(once-FADE+i)+c
+                a[at]=round(a[at]*(1-t)+a[of]*t)
+        assert a[2*twice-2:2*twice]==a[2*once-2:2*once]
+        pcm=a.tobytes()
+    with wave.open(str(path),'wb') as w:
+        w.setnchannels(2);w.setsampwidth(2);w.setframerate(MP2K_SAMPLE_RATE);w.writeframes(pcm)
+    seconds=twice/MP2K_SAMPLE_RATE
+    if once is not None:
+        # The two passes hold the same music, never the same samples: they must be about as loud.
+        first,second=level(a,max(0,2*once-twice),once),level(a,once,twice)
+        assert second>50 and 0.5<first/second<2,(name,'the second pass is not the first again',first,second)
+        loop_path.write_text(json.dumps({'repeat_start':once,'repeat_end':twice,'sample_rate':MP2K_SAMPLE_RATE}))
+    elif loop_path.exists():
+        loop_path.unlink()
     with wave.open(str(path),'rb') as w:
         assert w.getnchannels()==2 and w.getsampwidth()==2
         pcm=array.array('h',w.readframes(w.getnframes()));peak=max(abs(v) for v in pcm)
         assert seconds>shortest and peak>100
-        provenance['songs'][name]={'song_id':index,'seconds':seconds,'sample_rate':w.getframerate(),'peak':peak,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
+        provenance['songs'][name]={'song_id':index,'seconds':seconds,'repeat':None if once is None else [once,twice],'sample_rate':w.getframerate(),'peak':peak,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
     print(name,round(seconds,2),'seconds; non-silent stereo WAV rendered')
 (ROOT/'data/music-provenance.json').write_text(json.dumps(provenance,indent=2))

@@ -27,47 +27,52 @@ const fn row(key: KeyCode, label: &'static str, help: &'static str) -> Row {
 pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ("GAME", &[
         row(KeyCode::KeyO, "BATTLE STYLE", "SHIFT: when a trainer's POKéMON faints, you may change POKéMON before the next. SET: you may not."),
-        row(KeyCode::KeyJ, "Wild POKéMON walk around", "Wild POKéMON walk in the grass and touching one starts a battle. Off: FireRed's random encounters."),
-        row(KeyCode::KeyN, "Wild POKéMON in tall grass", "Off: no wild battles at all."),
-        row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
+        // BL-3046 (D-161): today's terms; what the two rows do is unchanged (both on by default).
+        row(KeyCode::KeyN, "WILD ENCOUNTERS", "Off: no wild battles at all."),
+        row(KeyCode::KeyJ, "ENCOUNTER STYLE", "OVERWORLD: wild POKéMON are seen walking, and touching one starts a battle. RANDOM: FireRed's encounters as you walk."),
+        row(KeyCode::KeyZ, "GAME SPEED", "How fast the game runs: 1x, 2x or 4x. Each time the game starts it is 1x."),
     ]),
     ("RULES", &[
         row(KeyCode::F13, "RULES", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
         row(KeyCode::F16, "PHYSICAL / SPECIAL", "Each move is physical or special by itself, as in later games. Off: by its type, as in FireRed."),
+        row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
     ]),
     ("DISPLAY", &[
-        row(KeyCode::KeyF, "Fullscreen", "Fill the screen, or play in a window."),
-        row(KeyCode::KeyH, "Let's Go shading", "Soft light and outlines in the style of Let's Go."),
-        row(KeyCode::KeyK, "Effects", "Bloom and haze."),
-        row(KeyCode::KeyG, "3D battle stage", "Battles on a 3D stage with models. Off: the flat battle screen."),
+        row(KeyCode::KeyF, "FULLSCREEN", "Fill the screen, or play in a window."),
+        row(KeyCode::KeyH, "LET'S GO SHADING", "Soft light and outlines in the style of Let's Go."),
+        row(KeyCode::KeyK, "EFFECTS", "Bloom and haze."),
+        row(KeyCode::KeyG, "3D BATTLE STAGE", "Battles on a 3D stage with models. Off: the flat battle screen."),
     ]),
     ("CONTROLS", &[
-        row(KeyCode::Digit3, "Camera with the mouse or stick", "Look around with the mouse or the right stick. Off: a fixed camera above."),
-        row(KeyCode::Digit1, "Camera turns with you", "The camera turns to follow the way you walk."),
-        row(KeyCode::Digit5, "Move freely", "Walk in any direction. Off: tile by tile, as in FireRed."),
-        row(KeyCode::Digit4, "Diagonal steps", "Tile by tile, also step diagonally."),
-        row(KeyCode::Digit2, "Smooth movement", "Glide between tiles instead of stepping."),
+        row(KeyCode::Digit3, "CAMERA WITH THE MOUSE OR STICK", "Look around with the mouse or the right stick. Off: a fixed camera above."),
+        row(KeyCode::Digit1, "CAMERA TURNS WITH YOU", "The camera turns to follow the way you walk."),
+        row(KeyCode::Digit5, "MOVE FREELY", "Walk in any direction. Off: tile by tile, as in FireRed."),
+        row(KeyCode::Digit4, "DIAGONAL STEPS", "Tile by tile, also step diagonally."),
+        row(KeyCode::Digit2, "SMOOTH MOVEMENT", "Glide between tiles instead of stepping."),
     ]),
-    ("SOUND", &[row(KeyCode::Digit7, "Music", "FireRed's music, made at Setup from your own FireRed file.")]),
-    ("HELP", &[row(KeyCode::KeyU, "I'm stuck", "Go back to the last place you healed. Nothing is lost.")]),
+    ("SOUND", &[row(KeyCode::Digit7, "MUSIC", "FireRed's music, made at Setup from your own FireRed file.")]),
+    ("HELP", &[
+        row(KeyCode::KeyU, "I'M STUCK", "Go back to the last place you healed. Nothing is lost."),
+        row(KeyCode::F18, "RETURN TO TITLE", "Back to the first screen. You are asked whether to save first."),
+    ]),
     ("ADVANCED", &[
-        row(KeyCode::Digit0, "Story scripts", "FireRed's scripts for people, signs and events."),
-        row(KeyCode::KeyM, "Map scenes", "People walk and scenes play out on the map."),
-        row(KeyCode::KeyY, "Quick start", "Start with a team, items and the POKéDEX, for testing."),
-        row(KeyCode::Digit8, "Practice battle", "B starts a battle anywhere, for testing."),
-        row(KeyCode::KeyL, "Let's Go scenery", "Trees, grass and houses drawn as 3D models."),
-        row(KeyCode::Digit6, "FireRed tile textures", "Ground drawn with FireRed's own tiles."),
-        row(KeyCode::KeyV, "Let's Go model for RED", "RED drawn as a 3D model."),
-        row(KeyCode::KeyT, "Trainer models", "People drawn as 3D models."),
-        row(KeyCode::KeyP, "POKéMON models", "POKéMON drawn as 3D models."),
-        row(KeyCode::KeyA, "Character animations", "People and POKéMON move as they walk."),
+        row(KeyCode::Digit0, "STORY SCRIPTS", "FireRed's scripts for people, signs and events."),
+        row(KeyCode::KeyM, "MAP SCENES", "People walk and scenes play out on the map."),
+        row(KeyCode::KeyY, "QUICK START", "Start with a team, items and the POKéDEX, for testing."),
+        row(KeyCode::Digit8, "PRACTICE BATTLE", "B starts a battle anywhere, for testing."),
+        row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),
+        row(KeyCode::Digit6, "FIRERED TILE TEXTURES", "Ground drawn with FireRed's own tiles."),
+        row(KeyCode::KeyV, "LET'S GO MODEL FOR RED", "RED drawn as a 3D model."),
+        row(KeyCode::KeyT, "TRAINER MODELS", "People drawn as 3D models."),
+        row(KeyCode::KeyP, "POKéMON MODELS", "POKéMON drawn as 3D models."),
+        row(KeyCode::KeyA, "CHARACTER ANIMATIONS", "People and POKéMON move as they walk."),
     ]),
 ];
 
 /// Rows that do something once instead of switching: no ON / OFF is shown.
-pub(super) const ACTIONS: [KeyCode; 1] = [KeyCode::KeyU];
+pub(super) const ACTIONS: [KeyCode; 2] = [KeyCode::KeyU, KeyCode::F18];
 /// Rows on screen at once (the ADVANCED group scrolls).
 pub(super) const ROWS_SHOWN: usize = 7;
 
@@ -157,7 +162,7 @@ pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&st
             p(pad.name(Gb::East), "BACK"),
         ]
     } else {
-        vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Tab", "BACK")]
+        vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Esc / Tab", "BACK")]
     };
     let more_below = top + ROWS_SHOWN < rows.len();
     Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below }
@@ -185,11 +190,13 @@ pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode
 }
 
 /// The rows whose value is not ON or OFF, and the rules' rows (they live in the save, not config.ini).
-pub(super) fn special_value(label: &str, battle_set: bool, rules: firered_native_prototype::core::Rules) -> Option<String> {
+pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overworld: bool, rules: firered_native_prototype::core::Rules) -> Option<String> {
     use firered_native_prototype::core::Preset;
     let on_off = |b: bool| if b { "ON" } else { "OFF" }.to_string();
     match label {
         "BATTLE STYLE" => Some(if battle_set { "SET" } else { "SHIFT" }.into()),
+        "GAME SPEED" => Some(format!("{}x", game_speed.max(1))),
+        "ENCOUNTER STYLE" => Some(if overworld { "OVERWORLD" } else { "RANDOM" }.into()),
         "RULES" => Some(match rules.preset() {
             Preset::Modern => "MODERN",
             Preset::FireRed => "FIRERED ORIGINAL",
@@ -199,6 +206,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, rules: firered_native
         "BOXES FROM THE MENU" => Some(on_off(rules.boxes_from_menu)),
         "REMEMBER MOVES" => Some(on_off(rules.remember_moves)),
         "PHYSICAL / SPECIAL" => Some(on_off(rules.split)),
+        "AUTOSAVE" => Some(on_off(rules.autosave())),
         _ => None,
     }
 }
@@ -223,7 +231,7 @@ pub(super) fn draw(
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let rules = session.state.rules();
-    let special = |label: &str| special_value(label, p.battle_set, rules);
+    let special = |label: &str| special_value(label, p.battle_set, p.game_speed, p.roaming, rules);
     let shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
     let state = format!("{shown:?}");
     if screen.drawn.as_ref() == Some(&state) {
@@ -265,6 +273,7 @@ pub(super) fn draw(
             parts::help_line(root, &kit, &shown.help);
             let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
             parts::prompt_bar(root, &kit, &pr);
+            parts::version_mark(root, &kit);
         })
         .id();
     screen.root = Some(root);
@@ -274,6 +283,17 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D-185 (BL-3067): every group and row name is in capitals, as FireRed has them.
+    #[test]
+    fn group_and_row_names_are_in_capitals() {
+        for (group, rows) in GROUPS {
+            assert!(!group.chars().any(|c| c.is_ascii_lowercase()), "{group:?}");
+            for r in rows {
+                assert!(!r.label.chars().any(|c| c.is_ascii_lowercase()), "{:?}", r.label);
+            }
+        }
+    }
 
     #[test]
     fn every_row_once_and_the_cursor_stays_in_its_group() {
@@ -286,12 +306,18 @@ mod tests {
         let (_, first) = group_of(4);
         assert_eq!(first, 4);
         // BATTLE STYLE shows SHIFT or SET, not ON or OFF.
-        let s = shown(0, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
+        let s = shown(0, |_| false, |l| special_value(l, false, 2, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
         assert_eq!(s.rows[0], ("BATTLE STYLE".to_string(), "SHIFT".to_string(), true));
-        // RULES (rows 4 to 7): up from its first row wraps to its last; it shows the preset's name.
-        assert_eq!(step(4, -1), 7);
-        assert_eq!(step(7, 1), 4);
-        let r = shown(4, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        // GAME SPEED shows the speed (D-24, BL-3025 point 10).
+        assert_eq!(s.rows[3], ("GAME SPEED".to_string(), "2x".to_string(), false));
+        // BL-3046 (D-161): WILD ENCOUNTERS above ENCOUNTER STYLE, whose values are OVERWORLD and RANDOM.
+        assert_eq!(s.rows[1].0, "WILD ENCOUNTERS");
+        assert_eq!(s.rows[2], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
+        assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
+        // RULES (rows 4 to 8): up from its first row wraps to its last; it shows the preset's name.
+        assert_eq!(step(4, -1), 8);
+        assert_eq!(step(8, 1), 4);
+        let r = shown(4, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.

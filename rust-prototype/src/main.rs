@@ -15,6 +15,18 @@ mod gamepad;
 mod input_gate;
 mod music;
 mod models;
+mod files;
+mod imports;
+mod launcher;
+mod launcher_smoke;
+mod menu_repeat;
+mod prompt_keys;
+// The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
+#[allow(dead_code)]
+mod palette;
+mod dex_model;
+mod fade;
+mod scenery_fit;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -54,6 +66,8 @@ use std::path::PathBuf;
 
 #[derive(Resource)]
 struct Simulation {
+    /// A door, stair or scripted warp was just taken: fade.rs darkens and lifts (BL-2859 V-6).
+    went_through: bool,
     free: firered_native_prototype::free::Controller,
     free_vector: [f32; 2],
     free_active: bool,
@@ -85,7 +99,9 @@ struct Preferences {
     /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
     /// (false, FireRed's default) does.
     battle_set: bool,
-    /// AUTOSAVE (BL-2960): off by default for new and existing configs (D-79).
+    /// The version whose line about the player's game files was shown (BL-2928 A3: once per version).
+    import_line: String,
+    /// 0.6.0's AUTOSAVE line, no longer read (AUTOSAVE is a rule, H-16): kept as it was in config.ini.
     autosave: bool,
     actor_scenes: bool,
     red_model: bool,
@@ -111,6 +127,8 @@ struct Preferences {
     angle: f32,
     menu: bool,
     reset_pending: bool,
+    /// The launcher is open or closed this frame (BL-3014): the start menu and the Team screen stay shut.
+    title: bool,
     /// Borderless fullscreen (display.rs).
     fullscreen: bool,
     /// The player hid the field text box with F1 / View. Not saved: every run starts with it shown.
@@ -142,6 +160,7 @@ impl Preferences {
             roaming: !ini.contains("roaming=0"),
             battle_set: ini.contains("battle_style=set"),
             autosave: ini.contains("autosave=1"),
+            import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
@@ -166,6 +185,7 @@ impl Preferences {
             angle: 0.,
             menu: false,
             reset_pending: false,
+            title: false,
             fullscreen: ini.contains("fullscreen=1"),
             hud_hidden: false,
             saved_fullscreen: ini.contains("fullscreen=1"),
@@ -203,6 +223,8 @@ impl Preferences {
             if self.battle_set { "set" } else { "shift" },
             u8::from(self.autosave)
         );
+        let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
+", self.import_line) };
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -258,21 +280,26 @@ fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Sessi
         || slice_start::needs_starter(p, session)
         || !session.error.is_empty()
         || p.speed_hint.left > 0.
-        || session.question.is_some()
         || session.notice.is_some()
 }
 impl Simulation {
     /// Moves the player to another place (BL-2926): map, tile, facing and height. A movement in
     /// progress is cancelled, the free-movement position is rebuilt from the tile (a whiteout that
     /// set only the tile left free movement on the old map, where every step was blocked), and the
-    /// screen cuts to the new place instead of sliding there.
+    /// screen cuts to the new place instead of sliding there. Every way to another place goes through
+    /// here (BL-2935): doors and stairs, scripted warps, whiteout, I'm stuck and loading a save.
     pub(crate) fn place(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
         self.game.map = map.into();
         self.game.position = cell;
         if let Some(f) = facing {
             self.game.facing = f;
         }
-        self.game.elevation = self.world.map(map).elevation(cell);
+        // FireRed's rule, as a step uses it: a tile of height 0 or 15 (any height, a bridge) keeps the
+        // height the player had.
+        let e = self.world.map(map).elevation(cell);
+        if e != 0 && e != 15 {
+            self.game.elevation = e;
+        }
         self.game.motion = None;
         self.free = firered_native_prototype::free::Controller::new(&self.game);
         self.free_prev = None;
@@ -281,10 +308,10 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 18] = [
+const TEST_FLAGS: [&str; 19] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
-    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke",
+    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke", "--launcher-smoke",
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -384,6 +411,9 @@ fn main() {
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
     let service_smoke = args.iter().any(|a| a == "--service-smoke");
+    // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
+    let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
+    let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
     let model_sheet = args.iter().position(|a| a == "--model-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Before/after pictures of the character shading, see look_sheet (BL-2946).
@@ -481,14 +511,15 @@ fn main() {
     // any window opens.
     let save_report = args.iter().position(|a| a == "--save-report").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Progress loads on start, always (T1); test runs never touch the player's save.
-    let mut persistence = persistence::Session::open_with_seed(
-        base.join("native-state.json"),
-        !qa || save_report.is_some(),
-        &mut game,
-        &world,
-        persistence::new_game_seed(&args),
-    );
-    persistence.autosave = prefs.autosave;
+    // The launcher's saves (BL-3014): the game opens on the newest save, behind the launcher; the update
+    // test (--save-report) and test runs on SAVE 1 as before.
+    let saves = if launcher_smoke { launcher_run.saves.clone() } else { base.clone() };
+    let start_save = if qa || save_report.is_some() { files::Slot::Manual(1) } else { files::newest(&saves, &world).unwrap_or(files::Slot::Manual(1)) };
+    let mut persistence = if start_save == files::Slot::Autosave {
+        persistence::Session::open_from_autosave(&files::path(&saves, files::Slot::Manual(1)), &mut game, &world)
+    } else {
+        persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke, &mut game, &world, persistence::new_game_seed(&args))
+    };
     if let Some(out) = save_report {
         let mut report = persistence.report(&game);
         if args.iter().any(|a| a == "--save-now") {
@@ -500,9 +531,22 @@ fn main() {
         let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
         return;
     }
+    // Players start on the launcher; test runs never see it (H-15), except with --launcher (its captures).
+    let mut title_screen = launcher::Launcher::default();
+    if !qa || launcher_smoke || args.iter().any(|a| a == "--launcher") {
+        title_screen.open_on(saves.clone(), &world);
+    }
+    // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
+    if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
+        if let Some(line) = imports::still_missing(&asset_root) {
+            persistence.notice = Some((line, 10.));
+            prefs.import_line = env!("CARGO_PKG_VERSION").into();
+            prefs.save();
+        }
+    }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -536,6 +580,16 @@ fn main() {
     if team_smoke {
         // Grid movement, nothing to start a battle meanwhile.
         prefs.path = base.join("team-smoke-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.hud_hidden = false;
+    }
+    if launcher_smoke {
+        prefs.path = base.join("launcher-smoke-config.ini");
         prefs.quick_start = true;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -717,12 +771,16 @@ fn main() {
         ))
         .insert_resource(field)
         .insert_resource(persistence)
+        .insert_resource(title_screen)
+        .insert_resource(launcher_run)
+        .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
         .insert_resource(battle)
         .insert_resource(battle_screen::Replay::new(
             battle_smoke,
             base.join("battle-smoke-result.json"),
         ))
         .insert_resource(Simulation {
+            went_through: false,
             free,
             free_vector: [0., 0.],
             free_active: prefs.free_move && prefs.third_person,
@@ -766,6 +824,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(Color::srgb_u8(137, 201, 225)))
         .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
             unfocused_mode: UpdateMode::Continuous,
@@ -807,7 +866,8 @@ fn main() {
                                 && !roam_smoke
                                 && !battle_flow
                                 && !team_smoke
-                                && !service_smoke),
+                                && !service_smoke
+                                && !launcher_smoke),
                         ..default()
                     }),
                     ..default()
@@ -862,7 +922,9 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
+        .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -903,13 +965,19 @@ fn main() {
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
         .init_resource::<models::ModelCache>()
+        .init_resource::<menu_repeat::MenuRepeat>()
+        .init_resource::<dex_model::DexModel>()
+        .init_resource::<fade::Fade>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
         .add_systems(Update, models::cache.after(models::update))
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
+        .add_systems(Update, models::fill_bases)
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
+        .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
+        .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
             Update,
@@ -917,7 +985,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, start_menu::controls, input).chain(),
+                (menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -960,7 +1028,77 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, menu, bag, card, dex, evo, boxes): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>),
+    mut title_screen: ResMut<launcher::Launcher>,
 ) {
+    // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
+    if let Some(launcher::Act::Title { save }) = title_screen.pending {
+        // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
+        title_screen.pending = None;
+        if save {
+            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+            session.notice = Some((line, 4.));
+        }
+        let world = s.world.clone();
+        title_screen.open_on(session.folder(), &world);
+    }
+    // QUIT THE GAME from EXIT (BL-3060): FireRed's YES saves first; then the game closes.
+    // A save that fails keeps the game open, with the reason shown.
+    if let Some(launcher::Act::Leave { save }) = title_screen.pending {
+        title_screen.pending = None;
+        match if save { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
+            Ok(()) => {
+                exit.write(AppExit::Success);
+            }
+            Err(e) => session.notice = Some((format!("Could not save: {e}"), 4.)),
+        }
+    }
+    if let Some(act) = title_screen.pending.take() {
+        let world = s.world.clone();
+        let base = title_screen.base.clone();
+        match act {
+            launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. } => {
+                exit.write(AppExit::Success);
+            }
+            launcher::Act::Load(files::Slot::Autosave) => {
+                *session = persistence::Session::open_from_autosave(&files::path(&base, files::Slot::Manual(1)), &mut s.game, &world);
+            }
+            launcher::Act::Load(slot) => {
+                *session = persistence::Session::open(files::path(&base, slot), true, &mut s.game, &world);
+            }
+            launcher::Act::New => {
+                // H-7: overwrites nothing. An autosave newer than every manual save is kept as an earlier copy
+                // before the new game's first autosave replaces it; SAVE proposes the first empty manual save.
+                if title_screen.newest == Some(files::Slot::Autosave) {
+                    let _ = files::remove(&base, files::Slot::Autosave);
+                }
+                let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
+                s.game = firered_native_prototype::Game::new(&world, "pallet");
+                *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);
+            }
+        }
+        if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
+            field.reset_world(&mut s);
+            *field = field_screen::Field::new(session.state.rng.next16());
+            battle.active = false;
+            s.free = firered_native_prototype::free::Controller::new(&s.game);
+            s.free_vector = [0., 0.];
+            let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+            s.place(&map, cell, Some(facing));
+            s.dirty = true;
+        }
+        title_screen.open = false;
+        title_screen.just_changed = true;
+    }
+    p.title = title_screen.blocks_field();
+    if title_screen.blocks_field() {
+        s.controls = Input::default();
+        s.free_vector = [0., 0.];
+        // The mouse is free on the launcher (H-14); a click into the game captures it again, as always.
+        p.captured = false;
+        window.1.visible = true;
+        window.1.grab_mode = CursorGrabMode::None;
+        return;
+    }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
     if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() {
@@ -1035,25 +1173,6 @@ fn input(
         interact: s.controls.interact,
         ..Default::default()
     };
-    // The start question (T1): the recovery point is newer than the save. 1 continues from it.
-    if session.question.is_some() {
-        s.controls = Input::default();
-        s.free_vector = [0., 0.];
-        let answer = if keys.just_pressed(KeyCode::Digit1) {
-            Some(true)
-        } else if keys.just_pressed(KeyCode::Digit2) {
-            Some(false)
-        } else {
-            None
-        };
-        if let Some(from_recovery) = answer {
-            let world = s.world.clone();
-            session.answer(from_recovery, &mut s.game, &world);
-            let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
-            s.place(&map, cell, Some(facing));
-        }
-        return;
-    }
     // F5 saves while exploring.
     if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
         let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
@@ -1063,27 +1182,6 @@ fn input(
         s.controls = Input::default();
         // OPTION's row changed this frame (option_screen; the gamepad module reads the keys).
         let pick = pad.option_pick;
-        // R (twice) starts a new game: the one keyboard-only key left here until the launcher's NEW GAME (D-101).
-        if keys.just_pressed(KeyCode::KeyR) {
-            if p.reset_pending {
-                match session.reset(&mut s.game, true) {
-                    Ok(()) => {
-                        field.reset_world(&mut s);
-                        *field = field_screen::Field::new(session.state.rng.next16());
-                        battle.active = false;
-                        s.free = firered_native_prototype::free::Controller::new(&s.game);
-                        s.free_vector = [0., 0.];
-                        s.dirty = true;
-                        p.menu = false;
-                    }
-                    Err(e) => session.error = format!("Save reset failed: {e}"),
-                }
-                p.reset_pending = false;
-            } else {
-                p.reset_pending = true;
-            }
-            return;
-        }
         if pick == Some(KeyCode::Digit1) {
             p.orbit = !p.orbit;
             p.save();
@@ -1113,6 +1211,10 @@ fn input(
         if pick == Some(KeyCode::Digit7) {
             p.music = !p.music;
             p.save();
+        }
+        // GAME SPEED (BL-3025 point 10): the same steps as Z on the field; never saved (D-24).
+        if pick == Some(KeyCode::KeyZ) {
+            p.game_speed = next_game_speed(p.game_speed);
         }
         if pick == Some(KeyCode::Digit8) {
             p.battle_slice = !p.battle_slice;
@@ -1146,10 +1248,12 @@ fn input(
             p.save();
         }
         if pick == Some(KeyCode::F17) {
-            p.autosave = !p.autosave;
-            session.autosave = p.autosave;
-            p.save();
+            let mut r = session.state.rules();
+            r.autosave = Some(!r.autosave());
+            session.state.rules = Some(r);
         }
+        // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
+        session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {
             p.roaming = !p.roaming;
             p.save();
@@ -1212,6 +1316,11 @@ fn input(
         // I'm stuck (BL-2926): the last place you healed, with no money lost, through the same move
         // a whiteout uses, so any future way of getting stuck has a way out. A script that is running
         // or waiting ends first (BL-2932): moved but still locked was no way out.
+        // RETURN TO TITLE (H-13): FireRed's save question over the game, then the launcher.
+        if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
+            p.menu = false;
+            title_screen.ask_return();
+        }
         if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s);
             let (map, cell) = s.world.respawn(session.state.respawn);
@@ -1304,6 +1413,25 @@ fn advance(
         if s.game.map != before {
             s.dirty = true;
             s.free_prev = None; // a warp is drawn as a cut, not a slide
+            // A door or stair (not a walk across a map's edge) ends in the one move function (BL-2935).
+            let seam = s.world.map(&before).connections.iter().any(|c| c.map == s.game.map);
+            if !seam {
+                let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+                s.place(&map, cell, Some(facing));
+                s.went_through = true;
+            }
+        }
+        // The move invariant (BL-2935), checked in every test run's build: free movement never leaves the
+        // player's tile behind (the whiteout fault left it on the old map, where every step was blocked).
+        if s.free_active {
+            let (f, g) = (s.free.position, s.game.position);
+            debug_assert!(
+                // The tile follows the position a step behind at a tile's edge (1.51 seen on Route 1), so
+                // two tiles: the fault this catches left free movement many tiles away or on another map.
+                (f[0] - g.0 as f32).abs() <= 2.0 && (f[1] - g.1 as f32).abs() <= 2.0,
+                "BL-2935 move invariant: free movement at {f:?}, the player's tile {g:?} on {}",
+                s.game.map
+            );
         }
     }
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
@@ -1363,7 +1491,6 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyN => p.wild_encounters,
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
-        KeyCode::F17 => p.autosave,
         KeyCode::KeyV => p.red_model,
         KeyCode::KeyM => p.actor_scenes,
         KeyCode::KeyA => p.character_animation,
@@ -1397,7 +1524,7 @@ fn hud(
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
-    let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu;
+    let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu && !p.title;
     if shown.0 != show {
         shown.0 = show;
     }
@@ -1426,22 +1553,6 @@ fn hud(
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
         add_line(&mut body, &format!("Game speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
-    }
-    if let Some(q) = &session.question {
-        let (one, two) = if pad_ui {
-            (pad.name(bevy::input::gamepad::GamepadButton::South), pad.name(bevy::input::gamepad::GamepadButton::East))
-        } else {
-            ("1", "2")
-        };
-        body = match &q.saved {
-            Some(saved) => format!(
-                "Continue from your autosave? You stopped at {} {} without saving.\n\n{one}: Continue from your autosave    {two}: Go back to your save from {}",
-                q.place,
-                q.stopped,
-                saved.trim_start_matches("on ")
-            ),
-            None => format!("Continue from your autosave? You stopped at {} {} without saving.\n\n{one}: Continue from your autosave    {two}: Start a new game", q.place, q.stopped),
-        };
     }
     if let Some((line, _)) = &session.notice {
         add_line(&mut body, line);
@@ -1713,5 +1824,37 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
     // Leave enough frames for GPU readback and PNG writing.
     if c.shot_frame.is_some_and(|f| c.frame == f + 40) {
         exit.write(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::{palette as p, ui_tokens as t};
+    use bevy::color::ColorToPacked;
+    use bevy::prelude::Color;
+
+    /// Setup draws with palette.rs; the game with ui_tokens.rs. They must be the same look (SL-9).
+    #[test]
+    fn setup_s_palette_is_the_game_s_look() {
+        let same = |a: [u8; 4], b: Color| {
+            let c = b.to_srgba().to_u8_array();
+            assert_eq!(a, c, "palette {a:?} vs token {c:?}");
+        };
+        same(p::INK, t::INK);
+        same(p::INK_SOFT, t::INK_SOFT);
+        same(p::PAPER, t::PAPER);
+        same(p::PAPER_2, t::PAPER_2);
+        same(p::SCREEN_TOP, t::SCREEN_TOP);
+        same(p::SCREEN_BOTTOM, t::SCREEN_BOTTOM);
+        same(p::FLAME, t::FLAME);
+        same(p::FLAME_2, t::FLAME_2);
+        same(p::FLAME_DARK, t::FLAME_DARK);
+        same(p::SLATE, t::SLATE);
+        same(p::LEAF, t::LEAF);
+        same(p::REFUSE, t::HP_LOW);
+        same(p::TRACK, t::TRACK);
+        same(p::BAR, t::BAR);
+        same(p::SHADOW_WARM, t::SHADOW_WARM);
+        assert_eq!(p::PANEL_RADIUS, t::PANEL_RADIUS);
     }
 }

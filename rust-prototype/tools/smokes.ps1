@@ -20,12 +20,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $root = Split-Path $PSScriptRoot -Parent
-# The battle-flow smoke plays 16 battles (about 2.6 minutes in one run); it is split into three parts that
+# The battle-flow smoke plays 18 battles (about 2.6 minutes in one run); it is split into three parts that
 # run side by side. A part plays its cases in order; each case sets up the team it needs.
 $flow = @(
     'win,twoturns,catch,failcatch,run,failrun',
     'sendin,switch,refused,choose,loseafterswitch,trainer',
-    'levelup,forget,keep,owed,lose'
+    'levelup,forget,jump,keep,owed,lose'
 )
 $smokes = @(
     @{ Label = 'check'; Mode = 'check'; NoResult = $true },
@@ -45,7 +45,9 @@ $smokes = @(
     # The start menu with no Let's Go models at all, and with one kind missing among five with models.
     @{ Label = 'team-smoke --no-models'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-models') },
     @{ Label = 'team-smoke --hide-model caterpie'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--hide-model', 'caterpie') },
-    @{ Label = 'service-smoke'; Mode = 'service-smoke' }
+    @{ Label = 'service-smoke'; Mode = 'service-smoke' },
+    # The launcher (BL-3014): a fresh folder, NEW GAME, SAVE, CONTINUE, LOAD GAME, deleting a save.
+    @{ Label = 'launcher-smoke'; Mode = 'launcher-smoke' }
 )
 if ($ListLabels) { $smokes | ForEach-Object { $_.Label }; return }
 if ($Only) {

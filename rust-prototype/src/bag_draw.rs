@@ -48,7 +48,7 @@ fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(Str
     let (a, b, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
     } else {
-        ("Space", "Shift", "Q", "E")
+        (super::prompt_keys::OK, super::prompt_keys::BACK, "Q", "E")
     };
     match bag.mode {
         Mode::Message(_) => vec![p(a, "OK")],

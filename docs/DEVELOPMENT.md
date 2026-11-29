@@ -114,6 +114,9 @@ Taken hidden and silent from a release build's own folder (as `tools/run-smoke.p
 | `reforged-battle.jpg`: the rival battle, Charmander's flame lit | `--battle --capture-after 8` |
 | `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
 | `reforged-rules.jpg` | the Team smoke's `option-rules.png` |
+| `screen-first.jpg`, `screen-load-game.jpg` ("The screens") | the launcher smoke's `launcher-continue.png` and `launcher-picker.png` |
+| `screen-option.jpg` | the Team smoke's `option-controls.png` |
+| `screen-start-menu.jpg`, `screen-pokemon.jpg`, `screen-pokedex.jpg` | the Team smoke run with `-Arguments '--team-smoke','--pad-prompts'` (controller prompts): `team-menu.png`, `team-actions.png`, `pokedex.png` |
 
 `--roaming` keeps the wild Pokémon walking in a capture run (test runs otherwise switch them off) and gives
 Red his starter, since they only come out for a player with a team. `--capture-after <seconds>` takes the

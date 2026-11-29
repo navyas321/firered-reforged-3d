@@ -10,10 +10,12 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod choices;
 mod notes;
 mod files;
 mod install;
 mod payload;
+mod pictures;
 mod system;
 mod ui;
 
@@ -61,6 +63,17 @@ fn main() {
         Ok(s) => s,
         Err(_) => return,
     };
+    // Pictures of every page, in a window that is never shown; installs nothing (SETUP-new-look.md L3).
+    if let Some(dir) = arg_value(&args, "--pictures") {
+        let viewport = eframe::egui::ViewportBuilder::default().with_inner_size([900.0, 640.0]).with_visible(false);
+        let options = eframe::NativeOptions { viewport, ..Default::default() };
+        let pictures = Some(PathBuf::from(&dir));
+        let _ = eframe::run_native("FireRed Reforged 3D Setup", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, false, pictures)))));
+        // Exit 3 when a page drew wider than its panel (L3's overflow check), so a script can fail on it.
+        let list: serde_json::Value = std::fs::read_to_string(PathBuf::from(&dir).join("setup-pictures.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let wide = list["overflow"].as_array().is_none_or(|o| !o.is_empty());
+        std::process::exit(if wide { 3 } else { 0 });
+    }
     // One setup at a time: two would share (and wipe) the same work folder.
     if !system::single_instance() {
         if flag("--unattended") {
@@ -92,7 +105,7 @@ fn main() {
     let opened = eframe::run_native(
         "FireRed Reforged 3D Setup",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, uninstall)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, uninstall, None)))),
     );
     // No usable graphics (a basic display driver, some remote sessions): say so instead of
     // closing without a word.
@@ -170,6 +183,8 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         fullscreen: flag("--fullscreen").then_some(true),
         source,
     };
+    // D-58: what an update can add again from the files Setup remembers, as the window does.
+    let (plan, _missing) = choices::with_remembered(plan);
     let job = install::start(plan, || {});
     // A run that stops changing for STALL is ended with a message instead of waiting for ever
     // (BL-2936): no import step goes that long without a line of progress.

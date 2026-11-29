@@ -50,6 +50,10 @@ pub(super) struct Character {
     /// Battle reactions: HP seen last frame for (self, opponent) and the one-shot clip playing.
     last_hp: Option<(u16, u16)>,
     action: Option<(usize, f32)>,
+    /// A hit (1) or a faint (2) the battle has already worked out but the stage has not shown yet, and
+    /// when to show it (BL-3059: the stage follows the battle's lines, not the instant the numbers change).
+    pending: u8,
+    react_at: Option<f32>,
     /// When the update loop first saw it, and when it started growing in (D-31).
     first_seen: Option<f32>,
     grown_from: Option<f32>,
@@ -430,6 +434,14 @@ pub(super) struct Scenery {
     /// Maps whose FireRed layout differs: kit pieces dress FireRed features on Let's Go terrain.
     pub overlay: std::collections::HashSet<String>,
     pub heights: HashMap<String, Heights>,
+    /// Maps whose ground is FireRed's own (D-184, LS-3b): the import dropped the model's ground, and the game
+    /// draws one from the height map, which follows FireRed's ledge rows.
+    pub own_ground: std::collections::HashSet<String>,
+    /// The base height of each outdoor map without a Let's Go height map (S2a, SW-15): the height of the edge
+    /// of the nearest connected map that has one, so the border is level (Viridian City stands where Route 1's
+    /// north edge is). Filled once the world is loaded (`spread`).
+    pub bases: HashMap<String, f32>,
+    bases_done: bool,
 }
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
 pub(super) struct Heights {
@@ -440,6 +452,10 @@ pub(super) struct Heights {
     pub trees: Vec<Vec2>,
 }
 impl Heights {
+    /// Samples per tile.
+    pub fn res(&self) -> f32 {
+        self.res
+    }
     pub fn at(&self, x: f32, z: f32) -> f32 {
         let (w, h) = (self.width as f32 * self.res, self.height as f32 * self.res);
         let gx = ((x + 0.5) * self.res - 0.5).clamp(0., w - 1.);
@@ -458,8 +474,53 @@ impl Scenery {
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
-        self.heights.get(map).map_or(0., |h| h.at(x, z))
+        self.heights.get(map).map_or_else(|| self.bases.get(map).copied().unwrap_or(0.), |h| h.at(x, z))
     }
+}
+
+/// The base heights of S2a: each map with a height map gives the maps beside it the mean height of the edge
+/// they meet; a map without one passes its base on to its own neighbours, breadth first.
+pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &HashMap<String, Heights>) -> HashMap<String, f32> {
+    let mut out: HashMap<String, f32> = HashMap::new();
+    let mut queue = std::collections::VecDeque::new();
+    for (id, h) in heights {
+        let m = world.map(id);
+        let (w, d) = (m.width() as i32, m.height() as i32);
+        for c in &m.connections {
+            if heights.contains_key(&c.map) || out.contains_key(&c.map) || world.map(&c.map).indoor {
+                continue;
+            }
+            let edge: Vec<(f32, f32)> = match c.direction.as_str() {
+                "up" => (0..w).map(|x| (x as f32, 0.)).collect(),
+                "down" => (0..w).map(|x| (x as f32, (d - 1) as f32)).collect(),
+                "left" => (0..d).map(|z| (0., z as f32)).collect(),
+                _ => (0..d).map(|z| ((w - 1) as f32, z as f32)).collect(),
+            };
+            let base = edge.iter().map(|(x, z)| h.at(*x, *z)).sum::<f32>() / edge.len().max(1) as f32;
+            out.insert(c.map.clone(), base);
+            queue.push_back(c.map.clone());
+        }
+    }
+    while let Some(id) = queue.pop_front() {
+        let base = out[&id];
+        for c in &world.map(&id).connections {
+            if heights.contains_key(&c.map) || out.contains_key(&c.map) || world.map(&c.map).indoor {
+                continue;
+            }
+            out.insert(c.map.clone(), base);
+            queue.push_back(c.map.clone());
+        }
+    }
+    out
+}
+
+/// Fills the base heights once the world is there (S2a).
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>) {
+    if scenery.bases_done {
+        return;
+    }
+    scenery.bases = spread_bases(&s.world, &scenery.heights);
+    scenery.bases_done = true;
 }
 /// Let's Go kit pieces (tree, grass, flowers, ground textures) present in assets/letsgo/kit.
 #[derive(Resource, Default)]
@@ -484,6 +545,9 @@ fn load_scenery(server: &AssetServer) -> Scenery {
         out.scenes.insert(map.clone(), scenes);
         if entry["overlay"].as_bool() == Some(true) {
             out.overlay.insert(map.clone());
+        }
+        if entry["ground"].as_str() == Some("firered") {
+            out.own_ground.insert(map.clone());
         }
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
@@ -541,7 +605,7 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, first_seen: None, grown_from: None, animated: false, hold: None },
+        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, pending: 0, react_at: None, first_seen: None, grown_from: None, animated: false, hold: None },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at),
         Visibility::Hidden,
@@ -748,9 +812,31 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, director, team): (Res<roaming::Roamers>, Res<super::battle_director::Director>, Res<super::team_screen::Team>),
+    (roamers, mut director, team, close): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>),
+    mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
+    // Which side's move the line that has just come up names, and whether it is a fainting line.
+    let now = time.elapsed_secs();
+    let directed = battle.active && director.directing();
+    let (mut attack_now, mut faint_line) = (None, false);
+    if !battle.active || battle.battle.used.len() < cue.next_used {
+        *cue = BattleCue::default();
+    }
+    if directed && director.player.serial != cue.serial {
+        cue.serial = director.player.serial;
+        let line = director.player.line().unwrap_or_default();
+        // The first "used" line not shown yet that reads as this one. One that was never shown is passed
+        // over, so a line the stage missed cannot stop every later attack of the battle from animating.
+        let used = &battle.battle.used;
+        if let Some(i) = (cue.next_used..used.len()).find(|i| battle.battle.log.get(used[*i].0).is_some_and(|l| l == line)) {
+            attack_now = Some(used[i].1);
+            cue.next_used = i + 1;
+        }
+        faint_line = line.contains("fainted");
+    }
+    let turn_shown = !directed || director.player.choosing();
+    let mut attacking = false;
     // The settings panel or the Team screen is open: the world stands still (D-40).
     let still = p.menu || team.open;
     for mut camera in &mut cameras {
@@ -772,7 +858,8 @@ pub(super) fn update(
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
-                p.red_model
+                // Not drawn while the camera is pushed right up to him (presentation::close_camera).
+                p.red_model && !close.0
             }
             Role::Npc(id) => {
                 if p.actor_scenes && id != 0 {
@@ -813,18 +900,37 @@ pub(super) fn update(
                 }
                 previews[i] = true;
                 let hp = (battle.battle.mons[i].hp, battle.battle.mons[1 - i].hp);
-                if let Some((own, other)) = root.last_hp {
-                    let now = time.elapsed_secs();
+                // The battle works a whole turn out at once; the stage shows it as the lines come up.
+                if let Some((own, _)) = root.last_hp {
                     if hp.0 == 0 && own > 0 {
-                        root.action = Some((5, f32::MAX));           // faint and stay down
+                        root.pending = 2;
                     } else if hp.0 < own {
-                        root.action = Some((4, now + 0.6));          // took a hit
-                    } else if hp.1 < other {
-                        root.action = Some((3, now + 1.0));          // our move landed
+                        root.pending = root.pending.max(1);
                     }
                 }
+                let (attack, react) = battle_cue(attack_now, i, root.pending, faint_line, turn_shown);
+                if attack {
+                    // Its whole clip: it ends by itself (`finished` below), or at this limit.
+                    root.action = Some((3, now + ATTACK_LIMIT_SECS));
+                }
+                match react {
+                    React::Now => root.react_at = Some(now),
+                    React::AtTheHit => root.react_at = Some(now + HIT_AFTER_SECS),
+                    React::Wait => {}
+                }
+                if root.react_at.is_some_and(|t| now >= t) {
+                    root.react_at = None;
+                    root.action = match std::mem::take(&mut root.pending) {
+                        2 => Some((5, f32::MAX)),                    // faint and stay down
+                        1 => Some((4, now + 0.67)),                  // took a hit
+                        _ => root.action,
+                    };
+                }
+                attacking |= root.action.is_some_and(|(clip, _)| clip == 3);
                 if hp.0 > 0 && root.action.is_some_and(|(m, _)| m == 5) {
                     root.action = None;                              // revived / new battle
+                    root.pending = 0;
+                    root.react_at = None;
                 }
                 root.last_hp = Some(hp);
                 if stage {
@@ -902,8 +1008,17 @@ pub(super) fn update(
             }
         }
     }
+    // The line that names a move stays while that move's clip plays.
+    if directed {
+        director.player.hold = attacking;
+    }
+    let mut finished = Vec::new();
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _)) = roots.get(playback.owner) else { continue };
+        // An attack clip that has played to its end hands back to the idle.
+        if playback.current == 3 && root.motion == 3 && player.animation(playback.clips[3]).is_some_and(|a| a.is_finished()) {
+            finished.push(playback.owner);
+        }
         if root.motion != playback.current {
             let duration = if p.character_animation { Duration::from_millis(140) } else { Duration::ZERO };
             let active = transitions.play(&mut player, playback.clips[root.motion], duration);
@@ -925,6 +1040,48 @@ pub(super) fn update(
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }
         }
     }
+    for owner in finished {
+        if let Ok((_, mut root, _, _)) = roots.get_mut(owner) {
+            if root.action.is_some_and(|(clip, _)| clip == 3) {
+                root.action = None;
+            }
+        }
+    }
+}
+/// What the battle's lines have told the stage so far (BL-3059).
+#[derive(Default)]
+pub(super) struct BattleCue {
+    /// The director's line count when last looked at.
+    serial: u32,
+    /// How many of the battle's "used" lines have been shown.
+    next_used: usize,
+}
+/// The longest an attack clip is given (they run 1.7 to 2.4 s), and how long after its start the other
+/// Pokemon reacts: about where the clips make contact.
+const ATTACK_LIMIT_SECS: f32 = 4.0;
+const HIT_AFTER_SECS: f32 = 0.8;
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(super) enum React {
+    Wait,
+    Now,
+    AtTheHit,
+}
+/// For the Pokemon on `side`: does it start its attack clip now, and when does it show a hit or a faint
+/// the battle has already worked out (`pending`: 1 a hit, 2 a faint)? `attack_now`: the side whose "used"
+/// line has just come up. `faint_line`: a fainting line has just come up. `turn_shown`: the turn's lines
+/// are over (or nobody is directing), so nothing may be left waiting.
+pub(super) fn battle_cue(attack_now: Option<usize>, side: usize, pending: u8, faint_line: bool, turn_shown: bool) -> (bool, React) {
+    let attack = attack_now == Some(side);
+    let react = if pending == 0 {
+        React::Wait
+    } else if attack_now == Some(1 - side) {
+        React::AtTheHit
+    } else if (pending == 2 && faint_line) || turn_shown {
+        React::Now
+    } else {
+        React::Wait
+    };
+    (attack, react)
 }
 pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
@@ -953,6 +1110,51 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{spread_bases, Heights};
+    use std::collections::HashMap;
+    /// S2a (SW-15): the maps beside a map with a height map take the height of the edge they meet, and pass
+    /// it on: with Route 1's north edge at 3.5, Viridian City and the maps beyond it stand at 3.5.
+    #[test]
+    fn a_map_without_terrain_stands_level_with_its_neighbour() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let r1 = world.map("route1");
+        let (w, h) = (r1.width(), r1.height());
+        let res = 4usize;
+        // Route 1 rising from 0.5 in the south to 3.5 in the north.
+        let grid: Vec<f32> = (0..h * res).flat_map(|j| std::iter::repeat(3.5 - 3.0 * j as f32 / (h * res - 1) as f32).take(w * res)).collect();
+        let mut heights = HashMap::new();
+        heights.insert("route1".to_string(), Heights { res: res as f32, width: w, height: h, grid, trees: vec![] });
+        let bases = spread_bases(&world, &heights);
+        let viridian = bases["viridian"];
+        assert!((viridian - 3.5).abs() < 0.1, "Viridian City at {viridian}");
+        assert!((bases["pallet"] - 0.5).abs() < 0.1, "Pallet Town (no height map here) at {}", bases["pallet"]);
+        let beyond = world.map("viridian").connections.iter().map(|c| c.map.clone()).find(|m| m != "route1").unwrap();
+        assert_eq!(bases[&beyond], viridian, "{beyond} carries Viridian City's base on");
+        assert!(!bases.contains_key("route1"));
+    }
+
+    /// BL-3059: the stage follows the battle's lines. The side whose "used" line comes up attacks; the
+    /// other shows its hit at the clip's contact; a faint waits for its own line; nothing is left
+    /// waiting once the turn's lines are over.
+    #[test]
+    fn the_stage_follows_the_battle_s_lines() {
+        use super::{battle_cue, React};
+        // Squirtle's line comes up: Squirtle (0) attacks, Pidgey (1), already hit by the numbers, reacts at the hit.
+        assert_eq!(battle_cue(Some(0), 0, 0, false, false), (true, React::Wait));
+        assert_eq!(battle_cue(Some(0), 1, 1, false, false), (false, React::AtTheHit));
+        // Pidgey's own line while it still has a hit pending from earlier: it attacks; the hit is not shown by its own move.
+        assert_eq!(battle_cue(Some(1), 1, 1, false, false), (true, React::Wait));
+        // A line that is nobody's move: nothing starts.
+        assert_eq!(battle_cue(None, 0, 1, false, false), (false, React::Wait));
+        // A faint waits for the fainting line, and a hit does not go off on it.
+        assert_eq!(battle_cue(None, 1, 2, true, false), (false, React::Now));
+        assert_eq!(battle_cue(None, 1, 1, true, false), (false, React::Wait));
+        // The turn's lines are over (or nobody directs the battle): whatever is pending shows now.
+        assert_eq!(battle_cue(None, 0, 1, false, true), (false, React::Now));
+        assert_eq!(battle_cue(None, 0, 2, false, true), (false, React::Now));
+        assert_eq!(battle_cue(None, 0, 0, false, true), (false, React::Wait));
+    }
+
     use super::Lru;
 
     #[test]

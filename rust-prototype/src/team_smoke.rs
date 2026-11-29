@@ -94,7 +94,7 @@ pub(super) fn drive(
     ),
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
-    (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
+    (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
     (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
     (mut fight, evo, boxes): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>),
 ) {
@@ -107,8 +107,8 @@ pub(super) fn drive(
     for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX] {
         keys.release(k);
     }
-    // Down is held on purpose in two steps; a tap everywhere else.
-    if !matches!(sm.step, 12 | 15) {
+    // Down is held on purpose in three steps; a tap everywhere else.
+    if !matches!(sm.step, 12 | 15 | 98) {
         keys.release(KeyCode::ArrowDown);
     }
     if sm.wait > 0 {
@@ -314,7 +314,8 @@ pub(super) fn drive(
         }
         11 => {
             sm.check("B puts a picked-up slot back", team.open && team.picked.is_none(), format!("open {}, picked {:?}", team.open, team.picked));
-            // Hold Down for half a second: the cursor moves once, the player does not.
+            // Hold Down: the cursor moves (once, or more if the hold outlasts the repeat delay of
+            // menu_repeat.rs on a slow frame rate), the player does not.
             keys.press(KeyCode::ArrowDown);
             sm.step = 12;
             sm.wait = 30;
@@ -322,7 +323,7 @@ pub(super) fn drive(
         12 => {
             keys.release(KeyCode::ArrowDown);
             let still = sm.position.is_some_and(|(cell, free)| cell == s.game.position && free == s.free.position);
-            sm.check("the world stands still: Down moved the cursor, not the player", still && team.cursor == 3, format!("cursor {}, player {:?}", team.cursor, s.game.position));
+            sm.check("the world stands still: Down moved the cursor, not the player", still && team.cursor >= 3, format!("cursor {}, player {:?}", team.cursor, s.game.position));
             // Esc closes; reaching the field it would close the game.
             keys.press(KeyCode::Escape);
             sm.step = 13;
@@ -410,9 +411,19 @@ pub(super) fn drive(
             sm.check("the first kind (the starter, caught): category, height, weight and FireRed's entry", caught_panel, format!("{:?}", d.panel));
             let wide = overflow(dex.root);
             sm.check("the Pokédex: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
-            shot(sm, &mut c, "pokedex");
-            sm.step = 91;
-            sm.wait = 10;
+            sm.step = 89;
+            sm.step_frames = 0;
+        }
+        // The caught kind's live model in the disc (BL-3025 point 5), once it is framed.
+        89 => {
+            sm.step_frames += 1;
+            if live.ready || sm.step_frames > 600 {
+                let key = dex.model_key.clone().unwrap_or_default();
+                sm.check("the Pokédex shows the caught kind's model, live", live.picture(&key).is_some() || sm.no_models, format!("key {key:?}, ready {}", live.ready));
+                shot(sm, &mut c, "pokedex");
+                sm.step = 91;
+                sm.wait = 10;
+            }
         }
         91 => {
             keys.press(KeyCode::ArrowRight);
@@ -429,8 +440,20 @@ pub(super) fn drive(
             let unseen = dex.shown.panel == ["-----"];
             sm.check("an unseen kind shows -----", dex.cursor == pokedex_screen::ROWS - 1 && unseen, format!("cursor {}, {:?}", dex.cursor, dex.shown.panel));
             shot(sm, &mut c, "pokedex-unseen");
-            sm.step = 94;
+            sm.step = 98;
+            sm.step_frames = 0;
             sm.wait = 10;
+        }
+        // Down held on the Pokédex (BL-3025 point 8, menu_repeat.rs): one step, then it repeats.
+        98 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step_frames += 1;
+            let moved = dex.cursor.saturating_sub(pokedex_screen::ROWS - 1);
+            if moved >= 6 || sm.step_frames > 900 {
+                sm.check("Down held on the Pokédex repeats", moved >= 6, format!("moved {moved} in {} frames", sm.step_frames));
+                sm.step = 94;
+                sm.wait = 10;
+            }
         }
         // FOUND HERE (BL-2910): a kind met in battle on this map (as a wild battle records it; the
         // battle-flow smoke checks that part) is listed with its levels.
@@ -487,7 +510,14 @@ pub(super) fn drive(
         41 => {
             let ok = team.mode == team_screen::Mode::Summary(0) && shown.panel.iter().any(|l| l.ends_with(" nature.")) && shown.panel.iter().any(|l| l.starts_with("No. "));
             sm.check("SUMMARY's first page: number, kind, trainer and nature", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            let wide = overflow(screen.root);
+            sm.check("INFO: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-info");
+            // The picture is taken at the end of a later frame: Right waits for it, or it shows SKILLS.
+            sm.step = 38;
+            sm.wait = 10;
+        }
+        38 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 42;
             sm.wait = 30;
@@ -498,7 +528,13 @@ pub(super) fn drive(
                 && shown.panel.iter().any(|l| l.starts_with("NEXT LV. "))
                 && shown.panel.iter().any(|l| l.contains(": "));
             sm.check("right: the stats, experience and ability", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            let wide = overflow(screen.root);
+            sm.check("SKILLS: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-skills");
+            sm.step = 39;
+            sm.wait = 10;
+        }
+        39 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 43;
             sm.wait = 30;
@@ -760,6 +796,8 @@ pub(super) fn drive(
             sm.check("RED in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
             let wide = overflow(card.root);
             sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            // RED's picture (BL-3025 point 4): there whenever his model is (the built-in list has it).
+            sm.check("the Trainer Card shows RED's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
             shot(sm, &mut c, "trainer-card");
             sm.step = 77;
             sm.wait = 10;
@@ -892,6 +930,36 @@ pub(super) fn drive(
             let wide = overflow(option.root);
             sm.check(&format!("OPTION {}: no text wider than its box", option_screen::GROUPS[g].0), wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, &format!("option-{}", option_screen::GROUPS[g].0.to_lowercase()));
+            // GAME's last row, GAME SPEED (BL-3025 point 10): Up wraps to it, Right steps 1x -> 2x.
+            if g == 0 {
+                keys.press(KeyCode::ArrowUp);
+                sm.step = 114;
+            } else {
+                sm.step = 112;
+            }
+            sm.wait = 10;
+        }
+        114 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 115;
+            sm.wait = 10;
+        }
+        115 => {
+            let row = option.shown.rows.iter().find(|r| r.2).cloned().unwrap_or_default();
+            sm.check("OPTION GAME SPEED: Right makes the game 2x", row.0 == "GAME SPEED" && row.1 == "2x" && prefs.game_speed == 2, format!("{row:?}, speed {}", prefs.game_speed));
+            // Twice more: 4x, then back to 1x for the rest of the run.
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 116;
+            sm.wait = 10;
+        }
+        116 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 117;
+            sm.wait = 10;
+        }
+        117 => {
+            sm.check("OPTION GAME SPEED: 4x, then back to 1x", prefs.game_speed == 1 && option.shown.rows.iter().any(|r| r.0 == "GAME SPEED" && r.1 == "1x"), format!("speed {}", prefs.game_speed));
+            keys.press(KeyCode::ArrowDown);
             sm.step = 112;
             sm.wait = 10;
         }

@@ -168,10 +168,98 @@ pub fn extract(
     Ok(())
 }
 
+/// Every file under `prefix` in the payload, as a path relative to the game folder ("data/world.json").
+pub fn files(archive: &mut Archive, prefix: &str) -> Vec<String> {
+    let mut out: Vec<String> = (0..archive.len())
+        .filter_map(|i| {
+            let f = archive.by_index(i).ok()?;
+            if f.is_dir() {
+                return None;
+            }
+            f.name().ok()?.strip_prefix(prefix).filter(|r| !r.is_empty()).map(str::to_owned)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The files an older payload put in the game folder that this one no longer has (BL-2891). Only files
+/// the old list names can be in it, so the player's imported files never are; the settings and saves
+/// never are either, whatever a list says.
+pub fn dropped(old: &[String], new: &[String]) -> Vec<String> {
+    let kept = |f: &str| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        f == "config.ini" || name.starts_with("native-state") || f.starts_with("saves/") || f.starts_with("reports/")
+    };
+    old.iter().filter(|f| !new.contains(f) && !kept(f) && !f.contains("..")).cloned().collect()
+}
+
+/// Removes the files in `gone` from `dir` (and folders they leave empty); one that cannot be removed is
+/// left, never an error: the update itself must not fail over an old file.
+pub fn remove_dropped(dir: &Path, gone: &[String]) -> usize {
+    let mut removed = 0;
+    for rel in gone {
+        let path = dir.join(rel);
+        if std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+            let mut up = path.parent();
+            while let Some(p) = up.filter(|p| *p != dir) {
+                if std::fs::remove_dir(p).is_err() {
+                    break;
+                }
+                up = p.parent();
+            }
+        }
+    }
+    removed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// BL-2891: an update removes what the newer payload dropped, and nothing else.
+    #[test]
+    fn an_update_removes_files_the_new_version_dropped() {
+        let guard = crate::testdir::TestDir::new("dropped");
+        let dir = guard.path().to_path_buf();
+        let zip_of = |files: &[(&str, &str)]| {
+            let mut bytes = Vec::new();
+            {
+                let mut w = zip::ZipWriter::new(io::Cursor::new(&mut bytes));
+                for (name, text) in files {
+                    w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+                    w.write_all(text.as_bytes()).unwrap();
+                }
+                w.finish().unwrap();
+            }
+            let path = dir.join(format!("p{}.zip", files.len()));
+            std::fs::write(&path, bytes).unwrap();
+            Source { path, appended: false }.open().unwrap()
+        };
+        let mut v1 = zip_of(&[("game/game.exe", "1"), ("game/data/old.json", "x"), ("game/data/keep.json", "k"), ("game/config.ini", "d")]);
+        let mut v2 = zip_of(&[("game/game.exe", "2"), ("game/data/keep.json", "k"), ("game/data/new.json", "n")]);
+        let out = dir.join("game");
+        extract(&mut v1, "game/", &out, |_| false, |_| true).unwrap();
+        // The player's own files: an imported picture and a save.
+        std::fs::create_dir_all(out.join("assets/battle")).unwrap();
+        std::fs::write(out.join("assets/battle/bulbasaur.png"), "png").unwrap();
+        std::fs::write(out.join("native-state.json"), "{}").unwrap();
+        let old = files(&mut v1, "game/");
+        let new = files(&mut v2, "game/");
+        let gone = dropped(&old, &new);
+        assert_eq!(gone, ["data/old.json"], "config.ini stays though v2 dropped it");
+        assert_eq!(remove_dropped(&out, &gone), 1);
+        extract(&mut v2, "game/", &out, |rel| rel == "config.ini", |_| true).unwrap();
+        assert!(!out.join("data/old.json").exists());
+        for kept in ["data/keep.json", "data/new.json", "config.ini", "assets/battle/bulbasaur.png", "native-state.json"] {
+            assert!(out.join(kept).exists(), "{kept}");
+        }
+        assert_eq!(std::fs::read_to_string(out.join("game.exe")).unwrap(), "2");
+        // A list written by hand cannot reach outside the folder or a save.
+        assert!(dropped(&["../x".into(), "saves/a.json".into(), "native-state-2.json".into()], &[]).is_empty());
+    }
 
     #[test]
     fn appended_payload_round_trips_and_keeps_existing_settings() {

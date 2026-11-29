@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const COMMIT: &str = env!("FR3D_COMMIT");
 
 /// Each smoke's flag and its result file, next to the exe.
-pub const RESULTS: [(&str, &str); 12] = [
+pub const RESULTS: [(&str, &str); 13] = [
     ("--smoke", "smoke-result.json"),
     ("--diagonal-smoke", "smoke-result.json"),
     ("--free-smoke", "smoke-result.json"),
@@ -25,6 +25,7 @@ pub const RESULTS: [(&str, &str); 12] = [
     ("--battle-flow-smoke", "battle-flow-smoke-result.json"),
     ("--team-smoke", "team-smoke-result.json"),
     ("--service-smoke", "service-smoke-result.json"),
+    ("--launcher-smoke", "launcher-smoke-result.json"),
 ];
 
 static STARTED: OnceLock<u64> = OnceLock::new();

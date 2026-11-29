@@ -98,6 +98,29 @@ try {
         Test-Check 'installed game data check with ROM assets' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code))"
         Test-Check 'no ROM copy left behind' (@(Get-ChildItem $dir -Recurse -Filter '*.gba').Count -eq 0)
         Test-Check 'temporary work folder removed after the import' (-not (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'FireRed Reforged 3D setup')))
+        # D-58 (BL-2928): an update adds again by itself what an older recipe made, from the remembered file.
+        $choices = Join-Path $dir 'setup-choices.json'
+        $note = Join-Path $dir 'assets\music\import.json'
+        $remembered = (Test-Path $choices) -and ((Get-Content $choices -Raw) -match [regex]::Escape((Split-Path $Rom -Leaf)))
+        Test-Check 'the FireRed file location is remembered' $remembered
+        # Recipe current: the update adds nothing again (the music note is not rewritten).
+        $before = (Get-Item $note).LastWriteTimeUtc
+        $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
+        Test-Check 'update with the recipe current: nothing added again' ($r.Code -eq 0 -and (Get-Item $note).LastWriteTimeUtc -eq $before -and @($r.Json.parts).Count -eq 2) "(exit $($r.Code), $(@($r.Json.parts).Count) parts)"
+        # An older music import (recipe 1, the battle themes missing), the file unchanged: added again.
+        $older = (Get-Content $note -Raw -Encoding UTF8) -replace '"recipe":\s*2', '"recipe": 1'
+        [IO.File]::WriteAllText($note, $older)
+        Remove-Item (Join-Path $dir 'assets\music\battle_wild.wav') -ErrorAction SilentlyContinue
+        $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
+        $again = ((Get-Content $note -Raw -Encoding UTF8) -match '"recipe":\s*2') -and (Test-Path (Join-Path $dir 'assets\music\battle_wild.wav'))
+        Test-Check 'update with an older recipe and the same file: added again, no question' ($r.Code -eq 0 -and $again) "(exit $($r.Code))"
+        # The remembered file has gone: the update still finishes, the old import stays, the trail names it.
+        [IO.File]::WriteAllText($note, $older)
+        $gone = (Get-Content $choices -Raw -Encoding UTF8).Replace((Split-Path $Rom -Leaf), 'moved-away.gba')
+        [IO.File]::WriteAllText($choices, $gone)
+        $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
+        $trail = Get-Content (Join-Path ([IO.Path]::GetTempPath()) 'fr3d-setup-last.txt') -Raw -ErrorAction SilentlyContinue
+        Test-Check 'update with the remembered file gone: finishes, old import kept, named' ($r.Code -eq 0 -and (Test-Path (Join-Path $dir 'assets\music\pallet.wav')) -and $trail -match 'not added again: Added by an older version') "(exit $($r.Code))"
     }
     if ($LetsGo) {
         $a = @('--unattended', '--no-shortcuts', '--dir', $dir, '--letsgo', $LetsGo, '--keys', $Keys, '--result', $result)

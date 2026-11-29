@@ -15,7 +15,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 
-/// Render layers 24 to 29 hold the six portrait models.
+/// Render layers 24 to 29 hold the six team models, and 30 RED's for the Trainer Card (BL-3025 point 4).
 pub const LAYER_BASE: usize = 24;
 /// Picture size in pixels: a card draws it at 86 px at 720p (172 at 1440p), the big disc at 274 (548).
 const SIZE: u32 = 512;
@@ -61,8 +61,11 @@ pub(super) struct Portraits {
     pub images: Vec<Handle<Image>>,
     /// The team slot each drawn picture belongs to (a kind with no model is not drawn).
     slots: Vec<usize>,
-    /// The kinds by team slot, and each slot's picture until (or unless) its model's is ready.
+    /// The kinds by team slot, and each slot's picture until (or unless) its model's is ready. RED comes
+    /// after the team (slot `team`) when his model is there.
     keys: Vec<String>,
+    /// How many of the slots are the team's.
+    team: usize,
     fallback: Vec<Portrait>,
     /// Drawn pictures whose model drew nothing at all.
     blank: Vec<bool>,
@@ -92,6 +95,9 @@ pub(super) struct Portraits {
     pub framing: Vec<String>,
 }
 
+/// The player's model key (the Trainer Card's picture).
+const TRAINER: &str = "red";
+
 /// Where portrait `i` stands, far from every map.
 fn origin(i: usize) -> Vec3 {
     Vec3::new(3000. + i as f32 * 20., 0., 3000.)
@@ -105,7 +111,13 @@ impl Portraits {
         }
         let failed = std::mem::take(&mut self.failed);
         *self = Portraits { failed, ..default() };
-        let keys = &keys[..keys.len().min(6)];
+        let mut all = keys[..keys.len().min(6)].to_vec();
+        self.team = all.len();
+        // RED, for the Trainer Card, drawn with the team (the same pass, one more camera).
+        if catalog.has(TRAINER) && !self.failed.contains(TRAINER) {
+            all.push(TRAINER.to_string());
+        }
+        let keys = &all[..];
         self.keys = keys.to_vec();
         self.images = vec![Handle::default(); keys.len()];
         self.fallback = keys.iter().map(|k| fallback(server, k)).collect();
@@ -162,7 +174,7 @@ impl Portraits {
     /// A kind's picture on any screen (BL-3025): the team's model picture when a team member is that kind
     /// and it is drawn, else the kind's fallback (FireRed's battle picture, else its letter).
     pub fn of_kind(&self, server: &AssetServer, key: &str) -> Portrait {
-        self.keys
+        self.keys[..self.team]
             .iter()
             .position(|k| k == key)
             .map(|i| self.picture(i))
@@ -172,7 +184,12 @@ impl Portraits {
 
     /// Every team slot's picture.
     pub fn pictures(&self) -> Vec<Portrait> {
-        (0..self.keys.len()).map(|i| self.picture(i)).collect()
+        (0..self.team).map(|i| self.picture(i)).collect()
+    }
+
+    /// RED's picture for the Trainer Card, once his model has been drawn (None without it).
+    pub fn trainer(&self) -> Option<Portrait> {
+        (self.keys.len() > self.team).then(|| self.picture(self.team)).filter(|p| matches!(p, Portrait::Model(_)))
     }
 
     fn ask_copies(&mut self, c: &mut Commands) {
@@ -380,7 +397,7 @@ mod tests {
         let slots = drawable(&keys, |k| k != "no-model");
         assert_eq!(slots, [0, 2]);
         let fallback: Vec<Portrait> = keys.iter().map(|k| letter(k)).collect();
-        let mut p = Portraits { images: vec![Handle::default(); 3], blank: vec![false; slots.len()], slots, keys, fallback, ..default() };
+        let mut p = Portraits { images: vec![Handle::default(); 3], blank: vec![false; slots.len()], slots, keys, fallback, team: 3, ..default() };
         assert_eq!(p.picture(0), Portrait::Letter('B'), "the fallback until every picture is ready");
         p.done = true;
         assert!(matches!(p.picture(0), Portrait::Model(_)) && matches!(p.picture(2), Portrait::Model(_)));
@@ -391,6 +408,9 @@ mod tests {
         assert_eq!(p.picture(2), Portrait::Letter('P'));
         assert_eq!(letter("nidoran_f"), Portrait::Letter('N'));
         assert_eq!(letter("#412"), Portrait::Letter('?'));
+        // No RED after the team: no Trainer Card picture, and the team's pictures are only the team's.
+        assert_eq!(p.trainer(), None);
+        assert_eq!(p.pictures().len(), 3);
     }
 
     #[test]

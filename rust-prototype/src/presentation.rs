@@ -23,15 +23,21 @@ pub(super) struct Art {
     kit_grass: Handle<StandardMaterial>,
     kit_path: Handle<StandardMaterial>,
     kit_tree: Handle<Scene>,
+    /// More of Pallet's tree kinds, mixed by cell with kit_tree (LS-14), when the import has them.
+    kit_trees_more: Vec<Handle<Scene>>,
+    /// Route 1's signpost (BL-3047 W1, LS-6), when the player's import has it (Setup's kit recipe 2).
+    kit_signpost: Option<Handle<Scene>>,
+    /// Pallet Town's white fence, one section along x, and its length in tiles (BL-3047, LS-5).
+    kit_fence: Option<(Handle<Scene>, f32)>,
     kit_grass_piece: Handle<Scene>,
     kit_flower: Handle<Scene>,
     kit_cliff: Handle<StandardMaterial>,
     kit_stone: Handle<StandardMaterial>,
     colors: Vec<Handle<StandardMaterial>>,
     textures: HashMap<String, Handle<StandardMaterial>>,
-    /// The ways-through markers (BL-3015), lit from within: flame for exits and stairs, paper for pads.
-    marker_flame: Handle<StandardMaterial>,
-    marker_paper: Handle<StandardMaterial>,
+    /// The doormats on the ways out (BL-3056): a warm red weave inside a lighter border.
+    mat_weave: Handle<StandardMaterial>,
+    mat_border: Handle<StandardMaterial>,
 }
 const GRASS: usize = 0;
 const PATH: usize = 1;
@@ -70,47 +76,87 @@ fn block(c: &mut Commands, a: &Art, p: Vec3, size: Vec3, color: usize) -> Entity
     ))
     .id()
 }
-/// One flat piece of a marker, turned `yaw` about the vertical.
-fn marker_piece(c: &mut Commands, material: &Handle<StandardMaterial>, a: &Art, p: Vec3, size: Vec3, yaw: f32) {
-    c.spawn((
-        Geometry,
-        Mesh3d(a.cube.clone()),
-        MeshMaterial3d(material.clone()),
-        Transform::from_translation(p + origin()).with_rotation(Quat::from_rotation_y(yaw)).with_scale(size),
-    ));
-}
-/// The markers on an indoor map's ways through (BL-3015, design BL-2859 V-2): a lit mat with an arrow
-/// pointing out at an exit, a stepped block with an arrow at a stair, a soft pad for every other kind.
-fn spawn_markers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map) {
-    use firered_native_prototype::Marker;
-    // An arrow on the floor at `p`, pointing along `yaw` (0 = towards +z).
-    let arrow = |c: &mut Commands, p: Vec3, yaw: f32, material: &Handle<StandardMaterial>| {
-        let along = Quat::from_rotation_y(yaw);
-        // The shaft runs from the back of the tile to the tip; each arm runs from the tip back to one side.
-        marker_piece(c, material, a, p + along * Vec3::new(0., 0., -0.03), Vec3::new(0.09, 0.02, 0.46), yaw);
-        for side in [-1., 1.] {
-            let arm = p + along * Vec3::new(side * 0.08, 0., 0.11);
-            marker_piece(c, material, a, arm, Vec3::new(0.09, 0.02, 0.26), yaw - side * std::f32::consts::FRAC_PI_4);
+/// A doormat's weave (BL-3056): a fine twill of warm reds (threads running on the diagonal, each pass a
+/// little lighter or darker), 16 pixels, repeated four times per tile.
+fn weave() -> Image {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const N: usize = 16;
+    let mut data = Vec::with_capacity(N * N * 4);
+    for y in 0..N {
+        for x in 0..N {
+            let shade = match (x + y) % 4 {
+                0 => 0.86,
+                1 | 2 => 1.,
+                _ => 0.93,
+            } * if y % 8 < 4 { 1. } else { 0.96 };
+            let [r, g, b] = [0.72 * shade, 0.22 * shade, 0.19 * shade];
+            data.extend([(r * 255.) as u8, (g * 255.) as u8, (b * 255.) as u8, 255]);
         }
-    };
-    for (cell, mark) in firered_native_prototype::markers(m) {
-        let p = Vec3::new(cell.0 as f32, 0., cell.1 as f32);
-        match mark {
-            Marker::Exit(d) => {
-                marker_piece(c, &a.marker_paper, a, p + Vec3::Y * 0.03, Vec3::new(0.86, 0.02, 0.86), 0.);
-                arrow(c, p + Vec3::Y * 0.05, (d.0 as f32).atan2(d.1 as f32), &a.marker_flame);
-            }
-            Marker::Stairs { up } => {
-                // Two steps rising (up) or falling (down) from the back of the tile to the front.
-                let (low, high) = if up { (0.06, 0.14) } else { (0.14, 0.06) };
-                marker_piece(c, &a.marker_paper, a, p + Vec3::new(0., low / 2., 0.2), Vec3::new(0.86, low, 0.4), 0.);
-                marker_piece(c, &a.marker_paper, a, p + Vec3::new(0., high / 2., -0.2), Vec3::new(0.86, high, 0.4), 0.);
-                // The arrow lies along the stair: towards the back going up, towards the front going down.
-                arrow(c, p + Vec3::Y * 0.17, if up { std::f32::consts::PI } else { 0. }, &a.marker_flame);
-            }
-            Marker::Pad => {
-                marker_piece(c, &a.marker_paper, a, p + Vec3::Y * 0.03, Vec3::new(0.7, 0.02, 0.7), std::f32::consts::FRAC_PI_4);
-            }
+    }
+    let mut image = Image::new(Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
+/// A flat rounded rectangle on the floor, `lo` to `hi` (x, z) at height `y`, its texture laid in world
+/// space (four repeats per tile), facing up.
+fn rounded_plate(lo: Vec2, hi: Vec2, radius: f32, y: f32) -> Mesh {
+    const STEPS: usize = 6;
+    let r = radius.min((hi.x - lo.x) / 2.).min((hi.y - lo.y) / 2.);
+    let mut ring = Vec::new();
+    // Corners in turn, each a quarter circle: (+x,+z), (-x,+z), (-x,-z), (+x,-z).
+    for (k, (cx, cz)) in [(hi.x - r, hi.y - r), (lo.x + r, hi.y - r), (lo.x + r, lo.y + r), (hi.x - r, lo.y + r)].into_iter().enumerate() {
+        for i in 0..=STEPS {
+            let t = (k as f32 + i as f32 / STEPS as f32) * std::f32::consts::FRAC_PI_2;
+            ring.push(Vec2::new(cx + r * t.cos(), cz + r * t.sin()));
+        }
+    }
+    let centre = (lo + hi) / 2.;
+    let points: Vec<Vec2> = std::iter::once(centre).chain(ring.iter().copied()).collect();
+    let n = ring.len() as u32;
+    // Wound so the face looks up (+y).
+    let indices: Vec<u32> = (0..n).flat_map(|i| [0, 1 + (i + 1) % n, 1 + i]).collect();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.iter().map(|p| [p.x, y, p.y]).collect::<Vec<_>>())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; points.len()])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p.x * 4., p.y * 4.]).collect::<Vec<_>>())
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// The doormats of an indoor map (BL-3056, design BL-2859 V-2a): one across all the cells of each way out,
+/// in Let's Go's look (rounded, a red weave inside a lighter border, flat on the floor); an exit's mat
+/// reaches the wall. No arrows.
+fn spawn_markers(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map) {
+    const INSET: f32 = 0.06;
+    const BORDER: f32 = 0.1;
+    for mat in firered_native_prototype::mats(m) {
+        let xs = mat.cells.iter().map(|c| c.0 as f32);
+        let zs = mat.cells.iter().map(|c| c.1 as f32);
+        let mut lo = Vec2::new(xs.clone().fold(f32::MAX, f32::min), zs.clone().fold(f32::MAX, f32::min)) - Vec2::splat(0.5 - INSET);
+        let mut hi = Vec2::new(xs.fold(f32::MIN, f32::max), zs.fold(f32::MIN, f32::max)) + Vec2::splat(0.5 - INSET);
+        match mat.out.map(|d| (d.0, d.1)) {
+            Some((1, _)) => hi.x += INSET,
+            Some((-1, _)) => lo.x -= INSET,
+            Some((_, 1)) => hi.y += INSET,
+            Some((_, -1)) => lo.y -= INSET,
+            _ => {}
+        }
+        for (material, lo, hi, radius, y) in [
+            (&a.mat_border, lo, hi, 0.16, 0.025),
+            (&a.mat_weave, lo + Vec2::splat(BORDER), hi - Vec2::splat(BORDER), 0.1, 0.035),
+        ] {
+            c.spawn((
+                Geometry,
+                Mesh3d(meshes.add(rounded_plate(lo, hi, radius, y))),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(origin()),
+                NotShadowCaster,
+            ));
         }
     }
 }
@@ -243,9 +289,16 @@ pub(super) fn setup(
             })
         })
         .collect();
-    let linear = |s: &mut bevy::image::ImageLoaderSettings| s.sampler = bevy::image::ImageSampler::linear();
+    // Kit ground textures repeat (the ground drawn from FireRed's layout lays them in world space).
+    let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+            address_mode_v: bevy::image::ImageAddressMode::Repeat,
+            ..bevy::image::ImageSamplerDescriptor::linear()
+        })
+    };
     let kit_material = |path: &str, materials: &mut Assets<StandardMaterial>| materials.add(StandardMaterial {
-        base_color_texture: Some(server.load_with_settings(path.to_owned(), linear)),
+        base_color_texture: Some(server.load_with_settings(path.to_owned(), repeat)),
         perceptual_roughness: 1.,
         reflectance: 0.,
         ..default()
@@ -260,14 +313,38 @@ pub(super) fn setup(
         kit_grass,
         kit_path,
         kit_tree: scene("letsgo/kit/tree.glb"),
+        kit_trees_more: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit");
+            ["tree2", "tree3"].iter().filter(|n| kit.join(format!("{n}.glb")).exists()).map(|n| scene(&format!("letsgo/kit/{n}.glb"))).collect()
+        },
+        kit_signpost: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/signpost.glb");
+            file.exists().then(|| scene("letsgo/kit/signpost.glb"))
+        },
+        kit_fence: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let manifest = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
+            std::fs::read_to_string(manifest)
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| v["fence"]["size"][0].as_f64())
+                .map(|len| (scene("letsgo/kit/fence.glb"), len as f32))
+        },
         kit_grass_piece: scene("letsgo/kit/grass.glb"),
         kit_flower: scene("letsgo/kit/flower.glb"),
         kit_cliff,
         kit_stone,
         colors,
         textures,
-        marker_flame: materials.add(StandardMaterial { base_color: super::ui_tokens::FLAME, unlit: true, ..default() }),
-        marker_paper: materials.add(StandardMaterial { base_color: super::ui_tokens::PAPER_2, unlit: true, ..default() }),
+        mat_weave: materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(weave())),
+            perceptual_roughness: 1.,
+            reflectance: 0.,
+            ..default()
+        }),
+        mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
     c.insert_resource(AmbientLight {
         color: Color::WHITE,
@@ -856,7 +933,73 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     }
 }
 /// FireRed block scenery for one map, offset by the current ORIGIN.
-fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, preferences: &Preferences, kit: &models::Kit, ground: Option<&models::Heights>) {
+/// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
+/// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
+/// rest, and its cliff on every steep face (the terrace faces at the ledges, and their sides by a ramp).
+fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights) {
+    /// A quad rising more than this (tiles) across its corners is a face.
+    const STEEP: f32 = 0.2;
+    let step = 1. / g.res();
+    let (w, h) = (m.width() as f32, m.height() as f32);
+    // East and west the ground runs on past the map (the backdrop's trees stand on it); north and south
+    // the neighbouring maps draw their own.
+    const BEYOND: f32 = 8.;
+    let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
+    // grass, soil, cliff: positions, normals, uvs, indices
+    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 3] = Default::default();
+    for j in 0..nz {
+        for i in 0..nx {
+            let (x0, z0) = (i as f32 * step - 0.5 - BEYOND, j as f32 * step - 0.5);
+            let (x1, z1) = (x0 + step, z0 + step);
+            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, g.at(x, z), z));
+            let ys = corners.map(|p| p.y);
+            let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
+            let path = on_path(m, (x0 + x1) / 2., (z0 + z1) / 2.);
+            let k = if rise > STEEP { 2 } else if path { 1 } else { 0 };
+            // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
+            // so a terrace face is lit from its open side.
+            let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
+            let dz = (ys[1] + ys[2] - ys[0] - ys[3]) / (2. * step);
+            let normal = Vec3::new(-dx, 1., -dz).normalize();
+            let part = &mut parts[k];
+            let first = part.0.len() as u32;
+            for p in corners {
+                part.0.push(p.to_array());
+                part.1.push(normal.to_array());
+                part.2.push(if k == 2 { [p.x + p.z, -p.y * 2.] } else { [p.x, p.z] });
+            }
+            part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+    }
+    for (k, (pos, nrm, uv, idx)) in parts.into_iter().enumerate() {
+        if idx.is_empty() {
+            continue;
+        }
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx));
+        let material = [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone();
+        c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
+    }
+}
+/// Whether a point of the ground is soil: within a little of FireRed's path cells, so a path has straight
+/// edges and rounded corners rather than square steps.
+fn on_path(m: &firered_native_prototype::Map, x: f32, z: f32) -> bool {
+    const HALF: f32 = 0.35;
+    const ROUND: f32 = 0.17;
+    let (cx, cz) = (x.round() as i32, z.round() as i32);
+    (-1..=1).any(|dz| {
+        (-1..=1).any(|dx| {
+            let c = Cell(cx + dx, cz + dz);
+            let path = m.in_bounds(c) && m.tiles[c.1 as usize].as_bytes().get(c.0 as usize) == Some(&b'p');
+            let (ox, oz) = (((x - c.0 as f32).abs() - HALF).max(0.), ((z - c.1 as f32).abs() - HALF).max(0.));
+            path && (ox * ox + oz * oz).sqrt() < ROUND
+        })
+    })
+}
+fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, preferences: &Preferences, kit: &models::Kit, ground: Option<&models::Heights>, own_ground: bool) {
     // On Let's Go terrain (overlay maps) the ground itself comes from the Let's Go scene;
     // only FireRed features are dressed, standing on the sampled terrain height.
     let terrain = ground.is_some();
@@ -970,11 +1113,18 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         if terrain && lg_tree_near(tx, tz) {
                             // a Let's Go tree already stands here
                         } else if kit {
-                            piece(c, &a.kit_tree, Vec3::new(tx, lift(tx, tz), tz), x * 31 + z * 17, 0.8, 0.012);
+                            // Kinds mixed by cell, so a row is not one tree repeated (LS-14).
+                            let seed = x * 31 + z * 17;
+                            let kinds = 1 + a.kit_trees_more.len();
+                            let kind = (seed / 7 + x / 2 * 3 + z / 2) % kinds;
+                            let tree = if kind == 0 { &a.kit_tree } else { &a.kit_trees_more[kind - 1] };
+                            piece(c, tree, Vec3::new(tx, lift(tx, tz), tz), seed, 0.8, 0.012);
                         } else {
                             tree(c, &a, x as f32 + 0.5, z as f32 + 0.5);
                         }
                     }
+                } else if tile == b'X' && !covered && kit && a.kit_fence.is_some() && super::scenery_fit::FENCES.contains(&mid) {
+                    // A fence cell: Let's Go's fence is laid along the whole run below.
                 } else if tile == b'X' && !covered && kit {
                     c.spawn((Geometry, Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
                         Transform::from_translation(p + Vec3::Y * (0.25 + lift(p.x, p.z)) + origin()).with_scale(Vec3::new(0.98, 0.5, 0.98))));
@@ -991,7 +1141,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         },
                     );
                 }
-                if tile == b'L' && kit {
+                if tile == b'L' && own_ground {
+                    // The ledge is the ground's own terrace face (spawn_own_ground).
+                } else if tile == b'L' && kit {
                     c.spawn((Geometry, Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_cliff.clone()),
                         Transform::from_translation(p + Vec3::Y * (0.12 + lift(p.x, p.z)) + origin()).with_scale(Vec3::new(1., 0.24, 0.8))));
                 } else if tile == b'L' {
@@ -1049,6 +1201,25 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             }
         }
     }
+    // FireRed's fence runs outdoors, as Let's Go's white fence (LS-5): whole sections, each stretched by
+    // the same factor so they start and end with the run (scenery_fit::spans), standing on the ground.
+    if let (true, Some((fence, len))) = (kit, &a.kit_fence) {
+        for run in super::scenery_fit::runs(m) {
+            let (factor, starts) = super::scenery_fit::spans(*len, &run);
+            let (from, to) = run.edges();
+            let each = (to - from) / starts.len() as f32;
+            for s in starts {
+                let mid = s + each / 2.;
+                let (x, z) = if run.along_x { (mid, run.line as f32) } else { (run.line as f32, mid) };
+                let turn = if run.along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
+                c.spawn((
+                    Geometry,
+                    SceneRoot(fence.clone()),
+                    Transform::from_translation(Vec3::new(x, lift(x, z), z) + origin()).with_rotation(turn).with_scale(Vec3::new(factor, 1., 1.)),
+                ));
+            }
+        }
+    }
     for p in &m.props {
         match p.kind.as_str() {
             "house" | "lab" => building(c, &a, meshes, p, preferences.source_art),
@@ -1073,6 +1244,13 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         );
                     }
                 }
+            }
+            // Outdoors with the Let's Go kit, a sign is Let's Go's wooden signpost, its face to the south where
+            // FireRed's player reads it (LS-6); otherwise the drawn board.
+            "sign" if kit && a.kit_signpost.is_some() => {
+                let at = cell_position(p.at);
+                let at = Vec3::new(at.x, lift(at.x, at.z), at.z);
+                c.spawn((Geometry, SceneRoot(a.kit_signpost.clone().unwrap()), Transform::from_translation(at + origin())));
             }
             "sign" => {
                 let p = cell_position(p.at);
@@ -1168,11 +1346,34 @@ pub(super) fn effects(
     }
 }
 #[derive(Component)]
-pub(super) struct LetsGoScene(String, usize);
+pub(super) struct LetsGoScene(pub String, pub usize);
 /// (offset of the previous map in the current map's frame, previous map id)
 #[derive(Resource, Default)]
 pub(super) struct WorldShift(pub Vec3, pub String);
+/// The third-person camera has been pushed so close to RED that it would look into him: he is not drawn
+/// this frame (owner, 2026-11-29: "clipping into red when too close to camera").
+#[derive(Resource, Default)]
+pub(super) struct CameraClose(pub bool);
+/// Below this boom length the camera starts to rise a little, by `CLOSE_LIFT` per unit. Only a little:
+/// what pushes the camera in is usually a tree, and a camera lifted over RED's head sits in its leaves.
+const CLOSE_FROM: f32 = 1.8;
+const CLOSE_LIFT: f32 = 0.2;
+/// Below this boom length RED is not drawn: at this distance his head fills the view.
+const CLOSE_HIDE: f32 = 0.95;
+/// What a short boom does: how far the eye rises, and whether RED is hidden. A full boom changes nothing.
+pub(super) fn close_camera(boom: f32) -> (f32, bool) {
+    ((CLOSE_FROM - boom).max(0.) * CLOSE_LIFT, boom < CLOSE_HIDE)
+}
 /// Connected outdoor maps around `start` with their offsets in start's tile frame.
+/// The map and cell under a point of the current map's frame (S3, SW-9): the current map's own, or, past its
+/// edge, the connected neighbour's that the point falls in. `near` is `neighbourhood(.., 1)`.
+pub(super) fn cell_anywhere<'a>(world: &'a firered_native_prototype::World, near: &[(String, Vec3)], x: f32, z: f32) -> Option<(&'a firered_native_prototype::Map, Cell, Vec3)> {
+    near.iter().find_map(|(id, o)| {
+        let m = world.map(id);
+        let cell = Cell((x - o.x).round() as i32, (z - o.z).round() as i32);
+        m.in_bounds(cell).then_some((m, cell, *o))
+    })
+}
 pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str, depth: usize) -> Vec<(String, Vec3)> {
     let mut out = vec![(start.to_string(), Vec3::ZERO)];
     let mut level = vec![0usize];
@@ -1255,13 +1456,19 @@ pub(super) fn rebuild(
             }
         }
         if !lg || scenery.overlay.contains(id.as_str()) {
-            ORIGIN.with(|v| v.set(*o));
+            // A map without a Let's Go height map stands at its base height (S2a), level with its neighbour.
+            let base = if scenery.heights.contains_key(id.as_str()) { 0. } else { scenery.ground(preferences.letsgo_scenery, id, 0., 0.) };
+            ORIGIN.with(|v| v.set(*o + Vec3::Y * base));
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
-            spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground);
+            let own = lg && scenery.own_ground.contains(id.as_str());
+            if let (true, Some(g)) = (own, ground) {
+                spawn_own_ground(&mut c, &a, &mut meshes, map, g);
+            }
+            spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own);
             ORIGIN.with(|v| v.set(Vec3::ZERO));
         }
     }
-    spawn_markers(&mut c, &a, m);
+    spawn_markers(&mut c, &a, &mut meshes, m);
     for n in &m.npcs {
         if n.invisible {
             continue;
@@ -1296,6 +1503,7 @@ pub(super) fn animate(
     mut rig: Local<(Option<Vec3>, f32, String)>,
     shift: Res<WorldShift>,
     scenery: Res<models::Scenery>,
+    mut close: ResMut<CameraClose>,
 ) {
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -1336,12 +1544,13 @@ pub(super) fn animate(
     for (part, mut t, mut visibility) in &mut actors {
         t.translation = s.displayed + rotation * part.0;
         t.rotation = rotation;
-        *visibility = if p.red_model && models::player_ready(&models) {
+        *visibility = if close.0 || (p.red_model && models::player_ready(&models)) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         };
     }
+    let mut near = false;
     let m = s.world.map(&s.game.map);
     if p.third_person {
         // Third-person rig: the look-at point trails the player slightly, the boom
@@ -1357,20 +1566,23 @@ pub(super) fn animate(
             p.pitch.sin(),
             p.angle.cos() * p.pitch.cos(),
         );
-        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings.
+        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings. Past the map's
+        // edge the neighbour's trees and walls count too (S3, SW-9).
+        let around = if m.indoor { vec![(s.game.map.clone(), Vec3::ZERO)] } else { neighbourhood(&s.world, &s.game.map, 1) };
         let mut distance = 4.6;
         for step in 3..47 {
             let t = step as f32 * 0.1;
             let point = target + direction * t;
-            let cell = Cell(point.x.round() as i32, point.z.round() as i32);
-            let ground = scenery.ground(p.letsgo_scenery, &s.game.map, point.x, point.z);
+            let (m, cell, o) = cell_anywhere(&s.world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
+            let ground = scenery.ground(p.letsgo_scenery, &m.id, point.x - o.x, point.z - o.z);
             let up = point.y - ground;
+            let (px, pz) = (point.x - o.x, point.z - o.z);
             let building = m.props.iter().any(|v| {
                 ["house", "lab"].contains(&v.kind.as_str())
-                    && point.x >= v.at.0 as f32 - 0.7
-                    && point.x <= (v.at.0 + v.size.0) as f32 - 0.3
-                    && point.z >= v.at.1 as f32 - 0.7
-                    && point.z <= (v.at.1 + v.size.1) as f32 - 0.3
+                    && px >= v.at.0 as f32 - 0.7
+                    && px <= (v.at.0 + v.size.0) as f32 - 0.3
+                    && pz >= v.at.1 as f32 - 0.7
+                    && pz <= (v.at.1 + v.size.1) as f32 - 0.3
                     && up < 3.9
             });
             // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
@@ -1395,6 +1607,13 @@ pub(super) fn animate(
         let mut eye = target + direction * boom;
         let floor = scenery.ground(p.letsgo_scenery, &s.game.map, eye.x, eye.z) + 0.6;
         eye.y = eye.y.max(floor);
+        // Pushed in against a tree or a wall: rise over RED, and stop drawing him before the view is inside him.
+        let (lift, hide) = close_camera(boom);
+        eye.y += lift;
+        near = hide;
+        if close.0 != near {
+            close.0 = near;
+        }
         *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
@@ -1402,6 +1621,9 @@ pub(super) fn animate(
             ..default()
         });
         return;
+    }
+    if close.0 != near {
+        close.0 = near;
     }
     if !matches!(&*camera.1, Projection::Orthographic(_)) {
         *camera.1 = Projection::Orthographic(OrthographicProjection::default_3d());
@@ -1428,3 +1650,36 @@ pub(super) fn animate(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Owner, 2026-11-29: the camera went inside RED when a tree stood right behind him. A full boom
+    /// changes nothing; a short one lifts the eye a little; the shortest hides him.
+    /// S3 (SW-9): past a map's edge the camera's probe reads the neighbour's cell, so a tree of Viridian City
+    /// stops the boom when RED stands at the top of Route 1.
+    #[test]
+    fn the_camera_probe_reads_the_neighbour_past_the_edge() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let near = neighbourhood(&world, "route1", 1);
+        let (m, cell, _) = cell_anywhere(&world, &near, 10., 5.).unwrap();
+        assert_eq!((m.id.as_str(), cell), ("route1", Cell(10, 5)));
+        let (m, cell, o) = cell_anywhere(&world, &near, 10., -1.).unwrap();
+        assert_eq!(m.id, "viridian", "one row north of Route 1");
+        assert_eq!(cell, Cell((10. - o.x).round() as i32, m.height() as i32 - 1));
+        assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
+    }
+
+    #[test]
+    fn a_short_boom_hides_red_before_the_view_is_inside_him() {
+        assert_eq!(close_camera(4.6), (0., false));
+        assert_eq!(close_camera(CLOSE_FROM), (0., false));
+        let (lift, hide) = close_camera(1.2);
+        assert!(lift > 0.05 && !hide, "at 1.2 the eye is lifted a little and RED is still drawn: {lift} {hide}");
+        let (lift, hide) = close_camera(0.25);
+        assert!(lift < 0.4 && hide, "at the shortest boom he is hidden and the eye stays under the leaves: {lift} {hide}");
+        // The lift never jumps: it grows evenly as the boom shortens.
+        let steps: Vec<f32> = (0..=20).map(|i| close_camera(CLOSE_FROM - i as f32 * 0.05).0).collect();
+        assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.05), "{steps:?}");
+    }
+}

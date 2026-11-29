@@ -63,7 +63,7 @@ pub const MB_PC: u16 = 0x83;
 /// (metatile_behaviors.h), drawn by the game because today's rooms only paint them on the floor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marker {
-    /// An exit mat: the arrow points the way out (MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP).
+    /// An exit mat: the side the way out lies (MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP).
     Exit(Cell),
     /// A stair (MB_UP_RIGHT .. MB_DOWN_LEFT_STAIR_WARP): up or down.
     Stairs { up: bool },
@@ -72,7 +72,7 @@ pub enum Marker {
 }
 
 /// The marker of every way through on an indoor map, one per warp; none outdoors (doors there are drawn
-/// on the buildings). A plain tile beside an exit mat (the second half of a wide mat) takes its arrow.
+/// on the buildings). A plain tile beside an exit mat (the second half of a wide mat) takes its side.
 pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
     if !map.indoor {
         return Vec::new();
@@ -100,6 +100,38 @@ pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
             (w.at, mark)
         })
         .collect()
+}
+
+/// A doormat on an indoor way out (BL-3056, design BL-2859 V-2a): one per way out, across all its cells.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mat {
+    /// The warp cells it covers, in the order of the map's warps.
+    pub cells: Vec<Cell>,
+    /// An exit mat's side towards the wall (where the mat reaches); none for stairs, ladders and the rest.
+    pub out: Option<Cell>,
+}
+
+/// The doormats of an indoor map: warp cells side by side with the same marker are one way out, so one
+/// mat (a wide exit is one mat, not two). None outdoors.
+pub fn mats(map: &Map) -> Vec<Mat> {
+    let mut mats: Vec<(Marker, Mat)> = Vec::new();
+    for (at, mark) in markers(map) {
+        let near = |c: &Cell| (c.0 - at.0).abs() + (c.1 - at.1).abs() == 1;
+        let joined: Vec<usize> = (0..mats.len()).filter(|i| mats[*i].0 == mark && mats[*i].1.cells.iter().any(near)).collect();
+        match joined.as_slice() {
+            [] => mats.push((mark, Mat { cells: vec![at], out: if let Marker::Exit(d) = mark { Some(d) } else { None } })),
+            [first, rest @ ..] => {
+                let first = *first;
+                mats[first].1.cells.push(at);
+                // A cell that joins two mats makes them one.
+                for i in rest.iter().rev() {
+                    let (_, other) = mats.remove(*i);
+                    mats[first].1.cells.extend(other.cells);
+                }
+            }
+        }
+    }
+    mats.into_iter().map(|(_, m)| m).collect()
 }
 
 /// What a person does for the player without the story scripts (BL-2861 T6, decision D-41).
@@ -158,6 +190,9 @@ pub struct Map {
     pub encounter_types: Vec<u8>,
     pub indoor: bool,
     pub allow_running: bool,
+    /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
+    #[serde(default)]
+    pub music: u16,
     pub props: Vec<Prop>,
     pub npcs: Vec<Npc>,
     pub signs: Vec<Sign>,
@@ -338,6 +373,7 @@ impl Map {
             encounter_types,
             indoor: false,
             allow_running: true,
+            music: 0,
             props: vec![],
             npcs: vec![],
             signs: vec![],
@@ -754,6 +790,51 @@ mod tests {
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
     }
+    /// The ways-through audit, data part (BL-2859 section 6, step W1): every one of FireRed's ways through
+    /// on all 180 maps leads to a map that exists, onto a tile in it where the player can stand (after the
+    /// door-threshold step `arrive` takes), and, where FireRed has a way back, it is there. A way through
+    /// indoors has its marker (the test below, BL-3015). 591 ways through today.
+    #[test]
+    fn every_way_through_leads_somewhere_you_can_stand() {
+        let w = world();
+        let ids: std::collections::HashSet<&str> = w.maps.iter().map(|m| m.id.as_str()).collect();
+        let (mut ways, mut one_way, mut problems) = (0, Vec::new(), Vec::new());
+        for m in &w.maps {
+            for warp in &m.warps {
+                ways += 1;
+                let here = format!("{} {:?} -> {} {:?}", m.id, warp.at, warp.map, warp.to);
+                if !ids.contains(warp.map.as_str()) {
+                    problems.push(format!("{here}: no such map"));
+                    continue;
+                }
+                // Where `arrive` puts the player: the arrival tile, or one step off a door threshold.
+                let mut g = Game::new(&w, &m.id);
+                g.position = warp.at;
+                g.arrive(&w);
+                let dest = w.map(&g.map);
+                if !dest.in_bounds(g.position) {
+                    problems.push(format!("{here}: arrives outside the map at {:?}", g.position));
+                } else if !dest.terrain_walkable(g.position) && !dest.warps.iter().any(|x| x.at == g.position) {
+                    problems.push(format!("{here}: arrives on a tile nobody can stand on, {:?}", g.position));
+                }
+                if !dest.warps.iter().any(|x| x.map == m.id) {
+                    one_way.push(here);
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{} of {ways} ways through:
+{}", problems.len(), problems.join("
+"));
+        eprintln!("audit: {ways} ways through, {} one-way: {one_way:?}", one_way.len());
+        assert!(ways > 400, "{ways} ways through");
+        // The only ways through with no way back in the data are into the two elevators (Celadon's store,
+        // the Rocket Hideout): FireRed picks their way out by floor while the game runs. Any other is a
+        // way back gone missing.
+        let lost: Vec<&String> = one_way.iter().filter(|w| !w.contains("_elevator ")).collect();
+        assert!(lost.is_empty(), "no way back:
+{lost:?}");
+    }
+
     /// BL-3015: every way through inside a building has a marker of its kind; none outdoors.
     #[test]
     fn every_indoor_way_through_has_a_marker() {
@@ -778,6 +859,33 @@ mod tests {
         assert_eq!(at("route11_gate_1f", Cell(11, 6)), Some(Marker::Exit(Cell(1, 0))));
         assert_eq!(at("route11_gate_1f", Cell(1, 6)), Some(Marker::Exit(Cell(-1, 0))));
         assert!(markers(w.map("pallet")).is_empty(), "outdoors: doors are on the buildings");
+    }
+
+    /// BL-3056 (V-2a): every way out of every room has exactly one doormat: each warp cell is under one mat,
+    /// a wide exit is one mat reaching the wall, and stairs get their own.
+    #[test]
+    fn every_way_out_has_exactly_one_mat() {
+        let w = world();
+        let (mut ways, mut wide) = (0, 0);
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let mats = mats(m);
+            for warp in &m.warps {
+                let under = mats.iter().filter(|mat| mat.cells.contains(&warp.at)).count();
+                assert_eq!(under, 1, "{} {:?}: under {under} mats", m.id, warp.at);
+            }
+            let cells: usize = mats.iter().map(|mat| mat.cells.len()).sum();
+            assert_eq!(cells, m.warps.len(), "{}: a cell twice", m.id);
+            ways += mats.len();
+            wide += mats.iter().filter(|mat| mat.cells.len() > 1).count();
+        }
+        assert!(ways > 250 && wide > 50, "{ways} mats, {wide} wide");
+        let home = mats(w.map("home"));
+        let front = home.iter().find(|mat| mat.cells.contains(&Cell(4, 8))).unwrap();
+        assert_eq!((front.cells.len(), front.out), (2, Some(Cell(0, 1))), "Red's house: one mat across the door, reaching south");
+        assert!(front.cells.contains(&Cell(5, 8)));
+        let stairs = home.iter().find(|mat| mat.cells.contains(&Cell(10, 2))).unwrap();
+        assert_eq!((stairs.cells.len(), stairs.out), (1, None), "the stairs: a mat of their own");
+        assert!(mats(w.map("pallet")).is_empty());
     }
     // BL-2861 T6 (D-41): services go by what the person is, and the person behind a counter is talked
     // to across it, with the story scripts off.

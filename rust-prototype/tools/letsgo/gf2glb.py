@@ -234,7 +234,7 @@ def choose(shader, mat, m, tri_n, tri_c):
 
 BUILDING_MATS = ('house', 'rooftile', 'window', 'doorway', 'tile01', 'lab')
 
-def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None):
+def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
@@ -274,6 +274,30 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         break
                 moved.append((x, y, z))
             pos = moved
+        if lift is not None:
+            # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
+            # middle, so a tree across a step is set down whole rather than sheared (BL-3047 option B).
+            parent = list(range(len(pos)))
+            def find(v):
+                while parent[v] != v:
+                    parent[v] = parent[parent[v]]
+                    v = parent[v]
+                return v
+            for poly in mesh['polys']:
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    ra = find(f[t])
+                    for v in (f[t + 1], f[t + 2]):
+                        rv = find(v)
+                        if rv != ra:
+                            parent[rv] = ra
+            sums = {}
+            for v, (x, y, z) in enumerate(pos):
+                r = find(v)
+                sx, sz, k = sums.get(r, (0.0, 0.0, 0))
+                sums[r] = (sx + x, sz + z, k + 1)
+            dy = {r: lift(sx / k, sz / k) for r, (sx, sz, k) in sums.items()}
+            pos = [(x, y + dy[find(v)], z) for v, (x, y, z) in enumerate(pos)]
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1

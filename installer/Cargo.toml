@@ -2,12 +2,14 @@
 name = "firered-setup"
 license = "PolyForm-Noncommercial-1.0.0"
 # Follows ../VERSION (CI checks it); the release pull request bumps both.
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 
 [dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 mslnk = "0.1.8"
+# --pictures: the page pictures (already in the build through eframe).
+png = "0.18.1"
 rfd = "0.18.0"
 serde_json = "1"
 sha1_smol = "1.0.1"

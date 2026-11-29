@@ -40,6 +40,10 @@ enum Case {
     /// BL-2967: the lead knows four moves and reaches level 10 (VINE WHIP): "Forget which move?", the
     /// cursor down to TAIL WHIP, A: it forgets TAIL WHIP and learns VINE WHIP.
     Forget,
+    /// BL-3035, CB-4: the same question answered with a controller's direct buttons (the keys they stand
+    /// for): TAIL WHIP's button once only highlights it, GROWL's button once only highlights GROWL, GROWL's
+    /// button again forgets GROWL. TAIL WHIP is still known afterwards.
+    Jump,
     /// BL-2967: the same question; B moves the cursor to "Do not learn", A: the moves stay as they were.
     Keep,
     /// BL-2967, D-57: level 25 teaches SWEET SCENT, which the battles can't run yet: one line, remembered
@@ -50,7 +54,7 @@ enum Case {
     /// CATERPIE!", the win, and FireRed's prize (3 x 6 x 4).
     Trainer,
 }
-const CASES: [Case; 17] = [
+const CASES: [Case; 18] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
@@ -64,6 +68,7 @@ const CASES: [Case; 17] = [
     Case::LoseAfterSwitch,
     Case::LevelUp,
     Case::Forget,
+    Case::Jump,
     Case::Keep,
     Case::Owed,
     Case::Lose,
@@ -131,6 +136,8 @@ pub(super) struct BattleFlowSmoke {
     level_before: u8,
     /// Forget / Keep: "Forget which move?" was on screen.
     forget_asked: bool,
+    /// Keys pressed while "Forget which move?" was open, this case.
+    forget_keys: u32,
     max_hp_before: u16,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
@@ -192,6 +199,10 @@ pub(super) fn drive(
         KeyCode::ShiftLeft,
         KeyCode::Escape,
     ] {
+        keys.release(k);
+    }
+    // The keys a controller's direct buttons stand for (the Jump case).
+    for k in super::gamepad::FORGET_JUMP {
         keys.release(k);
     }
     // The step is a held key (a tap only turns the player), released once the step is judged.
@@ -315,7 +326,7 @@ pub(super) fn drive(
                 }
             }
             // The move-learning cases (BL-2967): the starter alone, its experience one short of the level.
-            if matches!(case, Case::Forget | Case::Keep | Case::Owed) {
+            if matches!(case, Case::Forget | Case::Jump | Case::Keep | Case::Owed) {
                 let persistence::Session { data, state, .. } = &mut *session;
                 state.party.truncate(1);
                 let id = |n: &str| data.ids[n];
@@ -333,6 +344,7 @@ pub(super) fn drive(
                 let _ = state.heal_party(data);
             }
             sm.forget_asked = false;
+            sm.forget_keys = 0;
             sm.sub = 0;
             sm.chooser_seen = false;
             sm.forced_seen = false;
@@ -399,7 +411,7 @@ pub(super) fn drive(
                     b.mons[1].stages[5] = 12;
                 }
                 Case::Switch | Case::Refused | Case::LevelUp => {}
-                Case::Forget | Case::Keep | Case::Owed => b.mons[1].hp = 1,
+                Case::Forget | Case::Jump | Case::Keep | Case::Owed => b.mons[1].hp = 1,
                 // Strong enough to knock out both, one after the other.
                 Case::LoseAfterSwitch => {
                     b.mons[1].hp = 500;
@@ -468,12 +480,15 @@ pub(super) fn drive(
                 let key = match (case, sm.sub) {
                     (Case::Forget, 0..=2) => KeyCode::ArrowDown,
                     (Case::Forget, _) => KeyCode::Space,
+                    (Case::Jump, 0) => super::gamepad::FORGET_JUMP[3],
+                    (Case::Jump, _) => super::gamepad::FORGET_JUMP[1],
                     (Case::Keep, 0) => KeyCode::ShiftLeft,
                     (Case::Keep, _) => KeyCode::Space,
                     // Any other case: "Do not learn".
                     _ => KeyCode::Digit5,
                 };
                 sm.sub += 1;
+                sm.forget_keys += 1;
                 keys.press(key);
                 return;
             }
@@ -573,7 +588,7 @@ pub(super) fn drive(
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Keep | Case::Owed | Case::Trainer, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer, _) => KeyCode::Digit1,
             });
         }
         Stage::Back => {
@@ -670,7 +685,7 @@ pub(super) fn drive(
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
                             && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("Bulbasaur learned LEECH SEED!"))
                     }
-                    Case::Forget | Case::Keep | Case::Owed => {
+                    Case::Forget | Case::Jump | Case::Keep | Case::Owed => {
                         let d = &session.data;
                         let id = |n: &str| d.ids[n];
                         let lead = session.state.party.first();
@@ -687,6 +702,18 @@ pub(super) fn drive(
                                     && exact("Bulbasaur learned VINE WHIP!")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[3] == d.moves[&id("MOVE_VINE_WHIP")].pp)
+                                    && has("fainted. You won!")
+                            }
+                            // Three presses, not one: the first press of a move's button forgets nothing.
+                            Case::Jump => {
+                                asked_lines
+                                    && sm.forget_asked
+                                    && sm.forget_keys == 3
+                                    && exact("Bulbasaur forgot GROWL.")
+                                    && !exact("Bulbasaur forgot TAIL WHIP.")
+                                    && exact("Bulbasaur learned VINE WHIP!")
+                                    && moves(["MOVE_TACKLE", "MOVE_VINE_WHIP", "MOVE_LEECH_SEED", "MOVE_TAIL_WHIP"])
+                                    && lead.is_some_and(|m| m.level == 10 && m.pp[1] == d.moves[&id("MOVE_VINE_WHIP")].pp)
                                     && has("fainted. You won!")
                             }
                             Case::Keep => {

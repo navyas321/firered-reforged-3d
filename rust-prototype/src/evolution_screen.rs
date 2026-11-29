@@ -175,9 +175,9 @@ pub(super) fn draw(
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let pad_ui = pad.shows_pad();
     let prompts = match run.phase {
-        Phase::Hold(_) => vec![if pad_ui { p(pad.name(Gb::East), "STOP") } else { p("Shift", "STOP") }],
+        Phase::Hold(_) => vec![if pad_ui { p(pad.name(Gb::East), "STOP") } else { p(super::prompt_keys::BACK, "STOP") }],
         Phase::Change(_) => Vec::new(),
-        Phase::Done | Phase::Stopped => vec![if pad_ui { p(pad.name(Gb::South), "OK") } else { p("Space", "OK") }],
+        Phase::Done | Phase::Stopped => vec![if pad_ui { p(pad.name(Gb::South), "OK") } else { p(super::prompt_keys::OK, "OK") }],
     };
     let shown = Shown { line: line(&run, &into_name), kind, prompts };
     // The team's model picture once it is drawn (the evolved kind's after the team is drawn again).

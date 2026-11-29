@@ -897,7 +897,7 @@ pub(super) fn update(
             Err(e) => {
                 eprintln!("Original script unavailable: {e}");
                 simulation.game.script_locked = false;
-                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not ported yet. Turn off Story scripts in OPTION (ADVANCED) to use the exploration fixture.".into()], 0));
+                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not ported yet. Turn off STORY SCRIPTS in OPTION (ADVANCED) to use the exploration fixture.".into()], 0));
                 field.stop();
                 return;
             }
@@ -1314,7 +1314,7 @@ pub(super) fn update(
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
                             // and bows are left out. With the scripts on, movement is the story.
                             if prefs.field_scripts {
-                                return Err("Turn on Map scenes in OPTION (ADVANCED)".into());
+                                return Err("Turn on MAP SCENES in OPTION (ADVANCED)".into());
                             }
                         } else {
                             field.actors.apply(id, address, &simulation.game);
@@ -1460,10 +1460,9 @@ pub(super) fn update(
                         y,
                     } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
-                        simulation.game.map = target_map.clone();
-                        simulation.game.position =
-                            firered_native_prototype::Cell(x as i32, y as i32);
-                        simulation.game.facing = firered_native_prototype::Cell(0, -1);
+                        // The one move function (BL-2935): tile, facing, height and free movement together.
+                        simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+                        simulation.went_through = true;
                         {
                             let Field {
                                 actors, actor_data, ..
@@ -1476,9 +1475,6 @@ pub(super) fn update(
                             )?;
                         }
                         field.actors.sync(&mut simulation.world);
-                        simulation.free =
-                            firered_native_prototype::free::Controller::new(&simulation.game);
-                        simulation.dirty = true;
                         field.stop();
                         simulation.game.script_locked = false;
                         simulation.game.dialogue = None;
@@ -1649,7 +1645,7 @@ pub(super) fn update(
         simulation.game.script_locked = false;
         simulation.game.dialogue = Some((
             "Original field script".into(),
-            vec!["This event is not ported yet. Its state changes were discarded.\nTurn off Story scripts in OPTION (ADVANCED) to use the exploration fixture.".into()],
+            vec!["This event is not ported yet. Its state changes were discarded.\nTurn off STORY SCRIPTS in OPTION (ADVANCED) to use the exploration fixture.".into()],
             0,
         ));
     }
@@ -1700,6 +1696,7 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
         session.state.party.push(mon);
         session.state.respawn = respawn;
         let mut simulation = Simulation {
+            went_through: false,
             free: firered_native_prototype::free::Controller::new(&game),
             free_vector: [0.; 2],
             free_active,
@@ -1788,6 +1785,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     prefs.music = false;
     let mut app = App::new();
     app.insert_resource(Simulation {
+        went_through: false,
         free: firered_native_prototype::free::Controller::new(&game),
         free_vector: [0.; 2],
         free_active: false,

@@ -861,6 +861,10 @@ pub struct Rules {
     /// The physical / special split (BL-2989 G2): a move is physical or special by itself, not its type.
     #[serde(default = "yes")]
     pub split: bool,
+    /// AUTOSAVE (the launcher design v2, H-16): on in Modern, off in FireRed original. Missing from a save
+    /// made before 0.7.0; `fill_missing` gives it the preset the other rows match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autosave: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -877,10 +881,24 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false) }
+    }
+    /// AUTOSAVE's value (on until a save says otherwise).
+    pub fn autosave(self) -> bool {
+        self.autosave.unwrap_or(true)
+    }
+    /// A row missing from a save takes the value of the preset its present rows match; Custom takes
+    /// Modern's (the launcher design v2, H-16). True when a row was filled in.
+    pub fn fill_missing(&mut self) -> bool {
+        if self.autosave.is_some() {
+            return false;
+        }
+        let firered = Self { autosave: None, ..Self::firered() };
+        self.autosave = Some(*self != firered);
+        true
     }
     /// The preset row's value: a preset's name when every row matches it, else Custom.
     pub fn preset(self) -> Preset {

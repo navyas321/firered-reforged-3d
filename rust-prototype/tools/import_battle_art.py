@@ -1,14 +1,14 @@
-"""Extract two original battle sprites from Ben's verified USA rev0 ROM."""
+"""The battle pictures from the player's own FireRed file: the first ten, then every Kanto kind's front and back."""
 import hashlib, json, struct, zlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-rom=(ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba').read_bytes()
+rom=(ROOT/'rom/firered_usa.gba').read_bytes()  # the player's own file, copied here by Setup (BL-2990)
 assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # also accept USA Rev 1
-SYMBOLS='all_symbols_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'all_symbols.tsv'  # Rev 1 addresses differ
+SYMBOLS='firered_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'firered.tsv'  # Rev 1 addresses differ
 symbols={}
-for line in (ROOT.parent/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYMBOLS)).read_text().splitlines():
+for line in (ROOT/'data/symbols'/SYMBOLS).read_text().splitlines():
     f=line.split('\t')
-    if len(f)>=6 and not line.startswith('#'):symbols[f[5]]=int(f[0],16)-0x08000000
+    if len(f)>=3 and not line.startswith('#'):symbols[f[-1]]=int(f[0],16)-0x08000000
 def lz(offset):
     assert rom[offset]==0x10
     size=int.from_bytes(rom[offset+1:offset+4],'little');offset+=4;data=bytearray()
@@ -35,6 +35,14 @@ for name,species,table in [
     ('pidgey_front',16,'gMonFrontPicTable'),
     ('rattata',19,'gMonBackPicTable'),
     ('rattata_front',19,'gMonFrontPicTable')
+]+[
+    # BL-3026: every Kanto kind's front and back picture, named by its species constant as the game looks for
+    # them (models::species_key, battle_screen::sprite_path), so no screen falls back to a letter.
+    (key+suffix,species,table)
+    for key,species in sorted((k[8:].lower(),v) for k,v in json.loads((ROOT/'data/core.json').read_text(encoding='utf-8'))['ids'].items() if k.startswith('SPECIES_') and 1<=v<=151)
+    for suffix,table in (('_front','gMonFrontPicTable'),('','gMonBackPicTable'))
+    # Squirtle's two came first under other names ('squirtle' is its front, 'squirtle_back' its back).
+    if key!='squirtle' and not (key,suffix) in {('charmander',''),('bulbasaur',''),('pidgey',''),('rattata',''),('charmander','_front'),('bulbasaur','_front'),('pidgey','_front'),('rattata','_front')}
 ]:
     ptr=struct.unpack_from('<I',rom,symbols[table]+8*species)[0]-0x08000000
     palptr=struct.unpack_from('<I',rom,symbols['gMonPaletteTable']+8*species)[0]-0x08000000
@@ -55,4 +63,4 @@ for name,species,table in [
         palette_pointer=hex(palptr+0x08000000),source_tiles_sha256=hashlib.sha256(tiles).hexdigest(),
         output_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
 (ROOT/'data/battle-art-provenance.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records),indent=2)+'\n')
-print('Extracted original Charmander back and Squirtle front sprites; transparent native UI art.')
+print(f'Extracted {len(records)} original battle pictures; transparent native UI art.')
