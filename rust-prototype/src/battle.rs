@@ -1173,6 +1173,18 @@ pub struct Battle {
     pub weather: u16,
     #[serde(default)]
     pub weather_turns: u8,
+    /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
+    /// starts (TurnValuesCleanUp) and with a send-in.
+    #[serde(default)]
+    pub protected: [bool; 2],
+    #[serde(default)]
+    pub endured: [bool; 2],
+    /// gDisableStructs[].protectUses: PROTECT, DETECT and ENDURE in a row that worked.
+    #[serde(default)]
+    pub protect_uses: [u8; 2],
+    /// gLastResultingMoves: the move each side last tried (MOVEEND_UPDATE_LAST_MOVES, a stopped one too).
+    #[serde(default)]
+    pub last_resulting_move: [Option<String>; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1329,6 +1341,10 @@ impl Battle {
             fury_cutter: [0; 2],
             weather: 0,
             weather_turns: 0,
+            protected: [false; 2],
+            endured: [false; 2],
+            protect_uses: [0; 2],
+            last_resulting_move: [None, None],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1375,6 +1391,10 @@ impl Battle {
             fury_cutter: [0; 2],
             weather: 0,
             weather_turns: 0,
+            protected: [false; 2],
+            endured: [false; 2],
+            protect_uses: [0; 2],
+            last_resulting_move: [None, None],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1417,6 +1437,10 @@ impl Battle {
             fury_cutter: [0; 2],
             weather: 0,
             weather_turns: 0,
+            protected: [false; 2],
+            endured: [false; 2],
+            protect_uses: [0; 2],
+            last_resulting_move: [None, None],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1839,6 +1863,9 @@ impl Battle {
             mon.status2 &= !(1 << 3);
         }
         self.unable = [false; 2];
+        // TurnValuesCleanUp: the protect structs start each turn empty.
+        self.protected = [false; 2];
+        self.endured = [false; 2];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -1875,6 +1902,10 @@ impl Battle {
         self.wrapped_move[side ^ 1] = None;
         self.locked_move[side] = None;
         self.recharge_timer[side] = 0;
+        self.protected[side] = false;
+        self.endured[side] = false;
+        self.protect_uses[side] = 0;
+        self.last_resulting_move[side] = None;
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
@@ -2097,6 +2128,9 @@ impl Battle {
         // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
         // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
         let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id));
+        if engine.is_none() {
+            self.last_resulting_move[1] = Some(id.clone());
+        }
         if engine.is_none()
             && (self.sleep_stops(1)
                 || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
@@ -2285,8 +2319,15 @@ impl Battle {
         self.log_starts = self.log_starts.wrapping_add(1);
         let p_mv = &self.mons[0].moves[slots[0]];
         let e_mv = &self.mons[1].moves[slots[1]];
-        let p_prio = if p_mv == "MOVE_QUICK_ATTACK" { 1 } else { 0 };
-        let e_prio = if e_mv == "MOVE_QUICK_ATTACK" { 1 } else { 0 };
+        // Today's rules know one priority move, QUICK ATTACK; with the new engine on, every move has FireRed's
+        // (gBattleMoves[].priority: PROTECT, DETECT and ENDURE +3, ...), whichever engine runs it.
+        let engine_on = crate::engine::active().filter(|_| self.flags & 3 == 3);
+        let priority = |id: &str| match engine_on {
+            Some(all) => all.moves.get(id).map_or(0, |m| m.priority),
+            None => i32::from(id == "MOVE_QUICK_ATTACK"),
+        };
+        let p_prio = priority(p_mv);
+        let e_prio = priority(e_mv);
         // Weather is only ever up on the new engine (its moves set it); today's rules see 0.
         let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
         let p_speed = weather_speed(&self.mons[0], weather);
@@ -2315,6 +2356,10 @@ impl Battle {
             // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
             // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
             let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id));
+            if engine.is_none() {
+                // gLastResultingMoves for today's rules (the engine's moveend sets it for its moves).
+                self.last_resulting_move[actor] = Some(id.clone());
+            }
             if engine.is_none()
                 && (self.sleep_stops(actor)
                     || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")

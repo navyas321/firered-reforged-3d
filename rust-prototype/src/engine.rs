@@ -58,7 +58,9 @@ pub const MISSED: u8 = 1 << 0;
 pub const SUPER_EFFECTIVE: u8 = 1 << 1;
 pub const NOT_VERY_EFFECTIVE: u8 = 1 << 2;
 pub const DOESNT_AFFECT_FOE: u8 = 1 << 3;
+pub const ONE_HIT_KO: u8 = 1 << 4;
 pub const FAILED: u8 = 1 << 5;
+pub const FOE_ENDURED: u8 = 1 << 6;
 /// MOVE_RESULT_NO_EFFECT.
 pub const NO_EFFECT: u8 = MISSED | DOESNT_AFFECT_FOE | FAILED;
 
@@ -87,6 +89,27 @@ pub const WEATHER_RAIN: u16 = 0b111;
 pub const WEATHER_SANDSTORM: u16 = 0b11 << 3;
 pub const WEATHER_SUN: u16 = 0b11 << 5;
 pub const WEATHER_HAIL: u16 = 1 << 7;
+
+/// DEFENDER_IS_PROTECTED: the target used PROTECT or DETECT this turn and the move has FLAG_PROTECT_AFFECTED.
+fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
+    b.protected[r.foe] && data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_PROTECT_AFFECTED"))
+}
+
+/// The end of Cmd_adjustnormaldamage, adjustnormaldamage2 (no FALSE SWIPE check) and adjustsetdamage: a hit that
+/// would faint the target leaves it 1 HP for FALSE SWIPE or ENDURE (MOVE_RESULT_FOE_ENDURED), not behind a
+/// substitute. FOCUS BAND waits for held items in battle.
+fn hang_on(b: &Battle, r: &mut Run, false_swipe: bool) {
+    let t = &b.mons[r.foe];
+    if t.status2 & (1 << 24) == 0
+        && ((false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE") || b.endured[r.foe])
+        && i64::from(t.hp) <= r.damage
+    {
+        r.damage = i64::from(t.hp) - 1;
+        if b.endured[r.foe] {
+            r.out.result |= FOE_ENDURED;
+        }
+    }
+}
 
 /// A B_WEATHER_* name a script tests.
 fn weather_bits(name: &str) -> Option<u16> {
@@ -298,6 +321,8 @@ fn args_built(op: &str, args: &[String]) -> bool {
         }
         "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER"),
         "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
+        // NO_ACC_CALC, NO_ACC_CALC_CHECK_LOCK_ON and FUTURE SIGHT's own moves take other paths (not built).
+        "accuracycheck" => a(1) == "ACC_CURR_MOVE",
         "copyarraywithindex" => a(0) == "gBattlerAttacker" && a(1) == "gBattlerByTurnOrder" && a(2) == "gBattleCommunication",
         "jumpifabilitypresent" => a(0).starts_with("ABILITY_"),
         "copyword" => a(0) == "gBattleMoveDamage" && matches!(a(1), "gHpDealt" | "sBIDE_DMG"),
@@ -379,6 +404,9 @@ struct Run {
     dynamic_power: u16,
     /// gBattleScripting.bideDmg: what BIDE gives back.
     bide_damage: i64,
+    /// gBattleCommunication[MISS_TYPE]: which line a miss gets (gMissStringIds: B_MSG_MISSED 0, PROTECTED 1,
+    /// AVOIDED_ATK 2, AVOIDED_DMG 3, GROUND_MISS 4).
+    miss_type: usize,
     /// gBattleCommunication[0] and sBATTLER as loop counters (the damaging weather's battler loop, the weather
     /// form changes' loop).
     comm0: usize,
@@ -956,6 +984,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         twoturn: 0,
         bide_damage: 0,
         dynamic_power: 0,
+        miss_type: 0,
         comm0: 0,
         scr_counter: 0,
         turn_order: [0, 1],
@@ -1056,6 +1085,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     {
                         b.mons[t].status &= !(1 << 5);
                         shown = true;
+                    }
+                    // MOVEEND_UPDATE_LAST_MOVES: gLastResultingMoves, for a move stopped before it too (the user
+                    // still in; not BATON PASS). gLastMoves, gLastLandedMoves and gLastHitBy are not read yet.
+                    if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
+                        b.last_resulting_move[r.actor] = Some(r.move_id.clone());
                     }
                     r.moveend_state += 1;
                     if (mode == 1 && !shown) || (mode == 2 && stop == r.moveend_state) {
@@ -1220,6 +1254,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // MoveValuesCleanUp.
             "movevaluescleanup" => {
                 r.typed = false;
+                r.miss_type = 0;
                 r.out.result = 0;
                 r.out.critical = false;
                 r.multiplier = 1;
@@ -1258,6 +1293,21 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     then(&mut r, t)?;
                     continue;
                 }
+                // The end of Cmd_attackcanceler (battle_script_commands.c 896-905): a protected target makes the
+                // move miss (CURSE only for a GHOST, a two-turn move only on its second turn); the multi-turn move
+                // ends. No double battle (LIGHTNING ROD), MAGIC COAT or SNATCH yet.
+                let two_turns = matches!(
+                    r.mv.effect.as_str(),
+                    "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE"
+                );
+                if protected_from(b, data, &r)
+                    && (r.move_id != "MOVE_CURSE" || b.mons[actor].types.contains(&7))
+                    && (!two_turns || b.mons[actor].status2 & (1 << 12) != 0)
+                {
+                    cancel_multi(b, actor);
+                    r.out.result |= MISSED;
+                    r.miss_type = 1; // B_MSG_PROTECTED
+                }
             }
             "cancelmultiturnmoves" => {
                 let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
@@ -1270,6 +1320,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
                 }
+                hang_on(b, &mut r, false);
             }
             "status2animation" | "nop" => {}
             // Cmd_playstatchangeanimation only chooses and plays the animation (the director's, M4).
@@ -1285,6 +1336,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "accuracycheck" => {
+                // JumpIfMoveAffectedByProtect (battle_script_commands.c 942), after the first battle's pass.
+                if !(actor == 0 && b.flags & 2 == 0) && protected_from(b, data, &r) {
+                    r.out.result |= MISSED;
+                    r.miss_type = 1; // B_MSG_PROTECTED
+                    jump(&mut r, arg(0))?;
+                    continue;
+                }
                 let weather = if weather_has_effect(b) { b.weather } else { 0 };
                 if !battle::accuracy_roll_in(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng, weather) {
                     r.out.result |= MISSED;
@@ -1319,6 +1377,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     let t = &b.mons[r.foe];
                     if t.ability == 26 && r.mv.move_type == 4 {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                        r.miss_type = 4; // B_MSG_GROUND_MISS
                         b.unable[actor] = true;
                     } else if !r.typed {
                         let mut e = battle::type_matchup(r.mv.move_type, t.types[0]);
@@ -1338,6 +1397,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "damagecalc" | "adjustnormaldamage" => {
+                if op == "adjustnormaldamage" {
+                    hang_on(b, &mut r, true);
+                }
                 if op == "damagecalc" {
                     r.typed = true;
                     let physical = battle::is_physical(b.split, &r.mv);
@@ -1462,14 +1524,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 _ => return Err(format!("{}: copyword {} {} is not built yet", r.move_id, arg(0), arg(1))),
             },
             // Cmd_adjustsetdamage: FOCUS BAND and ENDURE only, neither in a battle yet.
-            "adjustsetdamage" => {}
-            // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
+            "adjustsetdamage" => hang_on(b, &mut r, true),
             // Cmd_typecalc2: LEVITATE against GROUND, and "doesn't affect" (the other flags come with damagecalc).
             // WONDER GUARD waits for its ability.
             "typecalc2" => {
                 let t = &b.mons[r.foe];
                 if t.ability == 26 && r.mv.move_type == 4 {
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                    r.miss_type = 4; // B_MSG_GROUND_MISS
                 } else {
                     let first = battle::type_matchup(r.mv.move_type, t.types[0]);
                     let second = if t.types[1] != t.types[0] { battle::type_matchup(r.mv.move_type, t.types[1]) } else { 10 };
@@ -1614,6 +1676,34 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_negativedamage (battle_script_commands.c): half the HP the hit took back, at least 1 (ABSORB,
             // MEGA DRAIN, GIGA DRAIN, LEECH LIFE, DREAM EATER).
             "negativedamage" => r.damage = -(i64::from(r.hp_dealt / 2).max(1)),
+            // Cmd_setprotectlike (battle_script_commands.c 6221): the uses in a row start again unless the last
+            // move tried was PROTECT, DETECT or ENDURE; it works when a draw is at most sProtectSuccessRates[uses]
+            // and the user is not the turn's last to act (the draw is made either way). Past four uses FireRed
+            // reads beyond the table, into sMovesForbiddenToCopy (MOVE_METRONOME, STRUGGLE, SKETCH, MIMIC).
+            "setprotectlike" => {
+                let last = b.last_resulting_move[actor].as_deref();
+                if !matches!(last, Some("MOVE_PROTECT" | "MOVE_DETECT" | "MOVE_ENDURE")) {
+                    b.protect_uses[actor] = 0;
+                }
+                const RATES: [u16; 8] = [u16::MAX, u16::MAX / 2, u16::MAX / 4, u16::MAX / 8, 118, 165, 166, 102];
+                let rate = *RATES.get(usize::from(b.protect_uses[actor])).ok_or_else(|| format!("{}: protect used {} times in a row", r.move_id, b.protect_uses[actor]))?;
+                if rate >= b.rng.next() && r.foe_moves_later {
+                    if r.mv.effect == "EFFECT_PROTECT" {
+                        b.protected[actor] = true;
+                        r.chooser = 0; // B_MSG_PROTECTED_ITSELF
+                    }
+                    if r.mv.effect == "EFFECT_ENDURE" {
+                        b.endured[actor] = true;
+                        r.chooser = 1; // B_MSG_BRACED_ITSELF
+                    }
+                    b.protect_uses[actor] += 1;
+                } else {
+                    b.protect_uses[actor] = 0;
+                    r.chooser = 2; // B_MSG_PROTECT_FAILED
+                    r.out.result |= MISSED;
+                }
+            }
+            // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
                 b.locked_move[actor] = Some(r.move_id.clone());
@@ -1642,21 +1732,33 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     say(b, data, "STRINGID_CRITICALHIT", &r)?;
                 }
             }
+            // Cmd_resultmessage (battle_script_commands.c 1930): a miss gets gMissStringIds[MISS_TYPE] (a LEVITATE
+            // miss its own line); otherwise the one result flag, or with several: "doesn't affect", ENDURE's line
+            // (for a super effective hit too), "But it failed!". SE and NVE together say nothing.
             "resultmessage" => {
-                let id = if r.out.result & MISSED != 0 {
-                    "STRINGID_ATTACKMISSED"
-                } else if r.out.result & !MISSED == FAILED {
-                    "STRINGID_BUTITFAILED"
-                } else if r.out.result & DOESNT_AFFECT_FOE != 0 {
-                    "STRINGID_ITDOESNTAFFECT"
-                } else if r.out.result & SUPER_EFFECTIVE != 0 {
-                    "STRINGID_SUPEREFFECTIVE"
-                } else if r.out.result & NOT_VERY_EFFECTIVE != 0 {
-                    "STRINGID_NOTVERYEFFECTIVE"
+                let res = r.out.result;
+                let id = if res & MISSED != 0 && (res & DOESNT_AFFECT_FOE == 0 || r.miss_type > 2) {
+                    data.string_tables.get("gMissStringIds").and_then(|t| t.get(r.miss_type)).cloned().ok_or_else(|| format!("no miss line {}", r.miss_type))?
                 } else {
-                    ""
+                    let id = match res & !MISSED {
+                        SUPER_EFFECTIVE => "STRINGID_SUPEREFFECTIVE",
+                        NOT_VERY_EFFECTIVE => "STRINGID_NOTVERYEFFECTIVE",
+                        FOE_ENDURED => "STRINGID_PKMNENDUREDHIT",
+                        FAILED => "STRINGID_BUTITFAILED",
+                        DOESNT_AFFECT_FOE => "STRINGID_ITDOESNTAFFECT",
+                        x if x & ONE_HIT_KO != 0 => return Err(format!("{}: the OHKO line is not built yet", r.move_id)),
+                        x if x & DOESNT_AFFECT_FOE != 0 => "STRINGID_ITDOESNTAFFECT",
+                        x if x & FOE_ENDURED != 0 => {
+                            // BattleScript_EnduredMsg: the same line, the flag cleared.
+                            r.out.result &= !FOE_ENDURED;
+                            "STRINGID_PKMNENDUREDHIT"
+                        }
+                        x if x & FAILED != 0 => "STRINGID_BUTITFAILED",
+                        _ => "",
+                    };
+                    id.to_string()
                 };
-                say(b, data, id, &r)?;
+                say(b, data, &id, &r)?;
             }
             // M3: the added effects.
             "setmoveeffect" => r.effect = effect_byte(arg(0)).ok_or_else(|| format!("{}: the move effect {} is not built yet", r.move_id, arg(0)))?,
@@ -1733,6 +1835,8 @@ const BUILT: &[&str] = &[
     "playanimation_var", "jumpifbytenotequal", "recoverbasedonsunlight", "setweatherballtype",
     // M3: draining moves.
     "negativedamage",
+    // M3: PROTECT, DETECT, ENDURE.
+    "setprotectlike",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -3632,6 +3736,82 @@ old {:?}", new.log, old.log);
         assert!(dealt > 0);
         assert_eq!(b.mons[0].hp, 1 + dealt / 2);
         assert_eq!(flat(&b.log).last().map(String::as_str), Some("Foe PIDGEY's dream was eaten!"), "{:?}", b.log);
+    }
+
+    /// M3: PROTECT, DETECT and ENDURE. They go first (priority +3, with the engine on); PROTECT makes the foe's
+    /// move miss with "protected itself!"; again in a row it works half the time, then a quarter (a draw each
+    /// time), and a move in between starts the count again; the turn's last to act fails. ENDURE leaves 1 HP
+    /// with "ENDURED the hit!". FALSE SWIPE leaves 1 HP. LEVITATE's miss has its own line.
+    #[test]
+    fn protect_detect_and_endure_follow_firered() {
+        let (d, all) = data();
+        for m in ["MOVE_PROTECT", "MOVE_DETECT", "MOVE_ENDURE"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let flat = |log: &[String]| log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        // PROTECT goes first though slower, and the foe's TACKLE misses.
+        let (mut b, d2) = engine_battle(&d, &all, 1, &["MOVE_PROTECT", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+        b.mons[0].stats[3] = 1;
+        let hp = b.mons[0].hp;
+        b.play(&d2, 0).unwrap();
+        assert_eq!(
+            flat(&b.log),
+            vec!["BULBASAUR used PROTECT!", "BULBASAUR protected itself!", "Foe PIDGEY used TACKLE!", "BULBASAUR protected itself!"]
+        );
+        assert_eq!(b.mons[0].hp, hp);
+        assert_eq!(b.protect_uses[0], 1);
+        // Again: about half work; a failure says "But it failed!" and starts the count again.
+        let (mut worked, mut failed) = (0, 0);
+        for seed in 1..200 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_DETECT", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.play(&d2, 0).unwrap();
+            b.play(&d2, 0).unwrap();
+            if b.protect_uses[0] == 2 {
+                worked += 1;
+                assert!(b.mons[0].hp == b.mons[0].stats[0], "{:?}", b.log);
+            } else {
+                failed += 1;
+                assert_eq!(b.protect_uses[0], 0);
+                assert!(flat(&b.log).contains(&"But it failed!".to_string()), "{:?}", b.log);
+            }
+            // A GROWL between starts the count again: the next DETECT always works.
+            if seed < 20 {
+                b.play(&d2, 1).unwrap();
+                b.play(&d2, 0).unwrap();
+                assert_eq!(b.protect_uses[0], 1, "{:?}", b.log);
+            }
+        }
+        assert!((70..130).contains(&worked) && worked + failed == 199, "{worked} {failed}");
+        // The turn's last to act fails (gCurrentTurnActionNumber is the last): run as the turn's second move.
+        // (A foe cannot be given PROTECT yet: today's AI has no get_protect_count.)
+        let (mut b, _) = engine_battle(&d, &all, 3, &["MOVE_PROTECT"], &["MOVE_TACKLE"]);
+        b.log.clear();
+        run_move_in_turn(&mut b, &all, 0, 0, false).unwrap();
+        assert_eq!(flat(&b.log), vec!["BULBASAUR used PROTECT!", "But it failed!"]);
+        assert!(!b.protected[0]);
+        // ENDURE: a hit that would faint leaves 1 HP.
+        let (mut b, d2) = engine_battle(&d, &all, 2, &["MOVE_ENDURE"], &["MOVE_TACKLE"]);
+        b.mons[0].hp = 1;
+        b.play(&d2, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 1, "{:?}", b.log);
+        assert_eq!(flat(&b.log).last().map(String::as_str), Some("BULBASAUR ENDURED the hit!"), "{:?}", b.log);
+        set_on(false);
+        // FALSE SWIPE leaves 1 HP; LEVITATE's miss line.
+        let mut b = Battle::new(&d, 4);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 50, &["MOVE_FALSE_SWIPE", "MOVE_MUD_SLAP"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 5, &["MOVE_GROWL"], &all);
+        b.mons[1].hp = 3;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].hp, 1, "{:?}", b.log);
+        b.mons[1].ability = 26;
+        b.log.clear();
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_eq!(flat(&b.log), vec!["BULBASAUR used MUD-SLAP!", "Foe PIDGEY makes GROUND moves miss with LEVITATE!"]);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
