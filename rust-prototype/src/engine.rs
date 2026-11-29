@@ -82,6 +82,8 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_WRAP", 13),
     ("MOVE_EFFECT_THRASH", 53),
     ("MOVE_EFFECT_RECHARGE", 29),
+    ("MOVE_EFFECT_ALL_STATS_UP", 34),
+    ("MOVE_EFFECT_SP_ATK_TWO_DOWN", 59),
 ];
 
 /// gBattleWeather's groups (include/constants/battle.h).
@@ -934,6 +936,10 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             }
             return Ok(Then::Next);
         }
+        // ALL_STATS_UP (ANCIENT POWER, SILVER WIND) and SP_ATK_TWO_DOWN (OVERHEAT, PSYCHO BOOST): their scripts
+        // (battle_script_commands.c 2682, 2765), no status flag to test first.
+        34 => return Ok(Then::Call("BattleScript_AllStatsUp")),
+        59 => return Ok(Then::Call("BattleScript_SAtkDown2")),
         // RECOIL_25 (TAKE DOWN, STRUGGLE) and RECOIL_33 (DOUBLE-EDGE): a share of what the hit took, at least 1.
         14 | 38 => {
             r.damage = i64::from((r.hp_dealt / if effect == 14 { 4 } else { 3 }).max(1));
@@ -1887,6 +1893,20 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(1))?;
                 }
             }
+            // Cmd_damagetohalftargethp: half the target's HP, at least 1 (SUPER FANG).
+            "damagetohalftargethp" => r.damage = i64::from(b.mons[r.foe].hp / 2).max(1),
+            // Cmd_cureifburnedparalysedorpoisoned: REFRESH clears a poison, burn or paralysis (not sleep or a
+            // freeze); with none of them it jumps.
+            "cureifburnedparalysedorpoisoned" => {
+                let m = &mut b.mons[actor];
+                if m.status & ((1 << 3) | (1 << 4) | (1 << 6) | (1 << 7)) != 0 {
+                    m.status = 0;
+                } else {
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // Cmd_copyfoestats: PSYCH UP takes every stat stage of the target (the jump is never used).
+            "copyfoestats" => b.mons[actor].stages = b.mons[r.foe].stages,
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2034,6 +2054,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
+    "damagetohalftargethp", "cureifburnedparalysedorpoisoned", "copyfoestats",
     // M3: SWAGGER, FLATTER.
     "jumpifconfusedandstatmaxed",
     // M3: moves that hit every foe (EARTHQUAKE, MAGNITUDE), single battles.
@@ -4314,6 +4336,72 @@ old {:?}", new.log, old.log);
         let (stages, confused, log) = go("MOVE_SWAGGER", &|b| b.mons[1].ability = 20);
         assert_eq!((stages[0], confused), (8, 0));
         assert_eq!(log.last().map(String::as_str), Some("Foe PIDGEY's OWN TEMPO prevents confusion!"), "{log:?}");
+    }
+
+    /// M3: a bundle of single-turn effects. SUPER FANG takes half the target's HP (at least 1; not a GHOST).
+    /// REFRESH clears a poison, burn or paralysis with its line, and fails with none. PSYCH UP copies the
+    /// target's stages. OVERHEAT always lowers the user's SP. ATK by two after its hit. ANCIENT POWER raises
+    /// all five of the user's stats one in ten times.
+    #[test]
+    fn super_fang_refresh_psych_up_overheat_and_ancient_power() {
+        let (d, all) = data();
+        for m in ["MOVE_SUPER_FANG", "MOVE_REFRESH", "MOVE_PSYCH_UP", "MOVE_OVERHEAT", "MOVE_PSYCHO_BOOST", "MOVE_ANCIENT_POWER", "MOVE_SILVER_WIND"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let go = |m: &str, seed: u32, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+            (b, log)
+        };
+        let (b, _) = go("MOVE_SUPER_FANG", 2, &|_| {});
+        assert_eq!(b.mons[1].hp, 500);
+        let (b, _) = go("MOVE_SUPER_FANG", 2, &|b| b.mons[1].hp = 1);
+        assert_eq!(b.mons[1].hp, 0);
+        let (b, log) = go("MOVE_SUPER_FANG", 2, &|b| b.mons[1].types = [7, 7]);
+        assert_eq!(b.mons[1].hp, 999, "{log:?}");
+        // REFRESH.
+        let (b, log) = go("MOVE_REFRESH", 1, &|b| b.mons[0].status = 1 << 4);
+        assert_eq!((b.mons[0].status, log.last().map(String::as_str)), (0, Some("BULBASAUR's status returned to normal!")));
+        // With nothing to cure it fails (a frozen user never gets to it: the canceller stops it first).
+        let (b, log) = go("MOVE_REFRESH", 1, &|_| {});
+        assert_eq!((b.mons[0].status, log.last().map(String::as_str)), (0, Some("But it failed!")));
+        // PSYCH UP.
+        let (b, log) = go("MOVE_PSYCH_UP", 1, &|b| {
+            b.mons[1].stages = [8, 6, 4, 6, 6, 7, 5];
+            b.mons[0].stages = [3; 7];
+        });
+        assert_eq!(b.mons[0].stages, [8, 6, 4, 6, 6, 7, 5]);
+        assert_eq!(log.last().map(String::as_str), Some("BULBASAUR copied Foe PIDGEY's stat changes!"));
+        // OVERHEAT: always, after the hit.
+        for seed in 1..20 {
+            let (b, log) = go("MOVE_OVERHEAT", seed, &|_| {});
+            if b.mons[1].hp < 999 {
+                assert_eq!(b.mons[0].stages[3], 4, "{log:?}");
+                assert!(log.last().is_some_and(|l| l.contains("SP. ATK") && l.contains("fell")), "{log:?}");
+            }
+        }
+        // ANCIENT POWER: one in ten raises ATTACK to SP. DEF by one each.
+        let mut raised = 0;
+        for seed in 1..300 {
+            let (b, log) = go("MOVE_ANCIENT_POWER", seed, &|_| {});
+            match b.mons[0].stages {
+                [7, 7, 7, 7, 7, 6, 6] => {
+                    raised += 1;
+                    assert_eq!(log.iter().filter(|l| l.contains("rose")).count(), 5, "{log:?}");
+                }
+                [6, 6, 6, 6, 6, 6, 6] => {}
+                other => panic!("{other:?} {log:?}"),
+            }
+        }
+        assert!((10..55).contains(&raised), "{raised}");
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
