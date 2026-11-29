@@ -4,7 +4,7 @@
 
 ![Red on Route 1 with wild Pidgey walking and flying around him](docs/screenshots/reforged-wild.jpg)
 
-*Route 1, with wild Pidgey out of the grass around Red.*
+*Route 1, with wild Pidgey in and above the grass around Red.*
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -19,7 +19,7 @@
 - **It is FireRed underneath.** The same towns and routes, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
-- **The look of Let's Go.** All 151 Pokémon as animated 3D models, with Let's Go's people and its scenery where it has been fitted, made from your own copy of the game.
+- **The look of Let's Go.** All 151 Pokémon as animated 3D models, with Let's Go's scenery and people where they have been fitted, made from your own copy of the game.
 - **Wild Pokémon you can see.** They walk in the tall grass; walk into one to battle it. FireRed's hidden encounters are one setting away.
 - **A team that grows.** Catch Pokémon, level them up, teach them FireRed's moves as they grow, switch them in battle, and save whenever you like.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures, the place, your play time and money, and FireRed's own words.
@@ -29,11 +29,11 @@
 | | |
 |---|---|
 | ![Pallet Town](docs/screenshots/reforged-pallet.jpg) | ![Route 1](docs/screenshots/reforged-route1.jpg) |
-| *Pallet Town in Let's Go's scenery, laid out exactly as FireRed's map.* | *Route 1 runs straight on from Pallet Town, with no loading in between.* |
+| *Pallet Town in Let's Go's scenery, from Professor Oak's lab, laid out exactly as FireRed's map.* | *Route 1 runs straight on from Pallet Town, with no loading in between.* |
 | ![A battle](docs/screenshots/reforged-battle.jpg) | ![The start menu](docs/screenshots/reforged-menu.jpg) |
 | *Battles use FireRed's moves and numbers, with the Pokémon as 3D models.* | *FireRed's start menu with your team's pictures, in a modern look.* |
-| ![Controller prompts](docs/screenshots/reforged-controller.jpg) | ![Setup: your game files](docs/screenshots/reforged-setup-files.jpg) |
-| *Every prompt names the button on the controller you are holding.* | *Setup: browse to each game you own, and it makes the 3D models, sprites and music from them.* |
+| ![Learning a new move](docs/screenshots/reforged-learn.jpg) | ![Setup: your game files](docs/screenshots/reforged-setup-files.jpg) |
+| *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *Setup: browse to each game you own, and it makes the 3D models, sprites and music from them.* |
 
 ## How far you can go today
 
@@ -41,19 +41,19 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 
 | Area | Walk around | Let's Go scenery | Wild battles | Buildings | Story |
 |---|---|---|---|---|---|
-| Pallet Town | Yes | Yes | No wild Pokémon | Your home, your rival's house, Oak's lab | Choose your starter and battle your rival |
-| Route 1 | Yes | Yes | Yes | None on this route | Not yet |
+| Pallet Town | Yes | Yes | No wild Pokémon | Yes | Choose your starter and battle your rival |
+| Route 1 | Yes | Yes | Yes | None | Not yet |
 | Viridian City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
-| Route 22 | Yes | Not yet | Yes | None on this route | Not yet |
+| Route 22 | Yes | Not yet | Yes | None | Not yet |
 | Route 2 | Yes | Not yet | Yes | Yes | Not yet |
-| Viridian Forest | Yes | Not yet | Yes | None inside | Not yet |
+| Viridian Forest | Yes | Not yet | Yes | None | Not yet |
 | Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
-| Route 3 | Yes | Not yet | Yes | None on this route | Not yet |
-| Mt. Moon | Yes | Not yet | Not yet | None inside | Not yet |
+| Route 3 | Yes | Not yet | Yes | None | Not yet |
+| Mt. Moon | Yes | Not yet | Not yet | None | Not yet |
 | Route 4 | Yes | Not yet | Yes | Yes, with a Pokémon Center | Not yet |
-| The rest of Kanto: Cerulean, Vermilion, Lavender, Celadon and Fuchsia City and the routes, caves and buildings between them | Yes | Not yet | Not yet | Yes | Not yet |
+| The rest of Kanto | Most of it | Not yet | Not yet | Yes, with a Pokémon Center and Mart | Not yet |
 
-Saffron City isn't in the game yet. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map in 3D. Buildings open everywhere, with simple stand-in furniture and people for now. Pokémon Centers heal your team, and Mart clerks give you Poké Balls.
+"Most of it": Saffron City isn't in the game yet, and the Power Plant and the north and west of the Safari Zone can't be reached. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Buildings open everywhere, with simple stand-in furniture and people for now. Pokémon Centers heal your team, and Mart clerks give you Poké Balls.
 
 ## What's coming
 
@@ -128,7 +128,7 @@ No. Setup and the game work entirely offline on your PC.
 
 **How do I keep my progress?**
 Save whenever you like: press F5 while exploring, or open the start menu (Enter, or Menu on a controller) and choose **SAVE**. When the game starts, it continues from your save.
-If the game closes before you save, it keeps a recovery point from your last battle, heal or map change. Next time it asks whether to continue from there or go back to your save.
+If the game closes before you save, it keeps an autosave from your last battle, heal or map change. Next time it asks whether to continue from there or go back to your save.
 
 **I updated, and most Pokémon still show as a tuft of grass.**
 Your Let's Go files were added by an older version. Open **FireRed Reforged 3D Setup** from the Start menu and click **Add or change game files**: it says *Added by an older version. Choose your files again to get all 151 Pokémon.* Choose your Let's Go files and keys again and click **Add files**.

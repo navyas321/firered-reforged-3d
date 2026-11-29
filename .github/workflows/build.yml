@@ -124,6 +124,11 @@ jobs:
           python tools/check_battle_source.py
           if ($LASTEXITCODE) { throw 'battle reference vectors failed' }
 
+      - name: The README's "How far you can go today" table is what the game does
+        run: |
+          cargo test --release --no-default-features --locked --test readme_facts
+          if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
+
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI
 
