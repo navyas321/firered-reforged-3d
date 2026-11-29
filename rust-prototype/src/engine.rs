@@ -82,6 +82,35 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_RECHARGE", 29),
 ];
 
+/// gBattleWeather's groups (include/constants/battle.h).
+pub const WEATHER_RAIN: u16 = 0b111;
+pub const WEATHER_SANDSTORM: u16 = 0b11 << 3;
+pub const WEATHER_SUN: u16 = 0b11 << 5;
+pub const WEATHER_HAIL: u16 = 1 << 7;
+
+/// A B_WEATHER_* name a script tests.
+fn weather_bits(name: &str) -> Option<u16> {
+    Some(match name {
+        "B_WEATHER_RAIN" => WEATHER_RAIN,
+        "B_WEATHER_SANDSTORM" => WEATHER_SANDSTORM,
+        "B_WEATHER_SUN" => WEATHER_SUN,
+        "B_WEATHER_HAIL" => WEATHER_HAIL,
+        _ => return None,
+    })
+}
+
+/// WEATHER_HAS_EFFECT: no CLOUD NINE (13) or AIR LOCK (77) on the field (ABILITYEFFECT_CHECK_ON_FIELD: a battler
+/// with HP).
+pub fn weather_has_effect(b: &Battle) -> bool {
+    !b.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77))
+}
+
+/// WEATHER_HAS_EFFECT2, the damage's check: ABILITYEFFECT_FIELD_SPORT finds CLOUD NINE or AIR LOCK on any
+/// battler, fainted or not (battle_util.c 2342-2350), where WEATHER_HAS_EFFECT asks for HP.
+pub fn weather_has_effect2(b: &Battle) -> bool {
+    !b.mons.iter().any(|m| matches!(m.ability, 13 | 77))
+}
+
 /// sStatusFlagsForMoveEffects for the effects built so far: (status1, status2) bits.
 fn status_flags(effect: u8) -> Option<(u32, u32)> {
     Some(match effect {
@@ -223,6 +252,7 @@ fn chooser_value(arg: &str) -> Option<usize> {
         "TRUE" => Some(1),
         "B_MSG_STAT_WONT_INCREASE" | "B_MSG_STAT_WONT_DECREASE" => Some(2),
         "B_MSG_STAT_ROSE_EMPTY" | "B_MSG_STAT_FELL_EMPTY" => Some(3),
+        "B_MSG_RAIN_STOPPED" => Some(2),
         n => n.parse().ok(),
     }
 }
@@ -243,11 +273,13 @@ fn args_built(op: &str, args: &[String]) -> bool {
     match op {
         "setmoveeffect" => effect_byte(a(0)).is_some(),
         "orword" | "orbyte" | "bicword" | "bicbyte" => flag_target(op, a(0), a(1)).is_some(),
-        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER" | "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED")
+        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER" | "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED" | "gBattleCommunication" | "sBATTLER")
             || (a(0) == "sTWOTURN_STRINGID" && twoturn_value(a(1)).is_some()) || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
         "jumpifbyte" => {
             compare(a(0), 0, 0).is_some()
-                && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some()) || (a(1) == "gMoveResultFlags" && result_flag(a(2)).is_some()))
+                && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some())
+                    || (a(1) == "gMoveResultFlags" && result_flag(a(2)).is_some())
+                    || (a(1) == "gBattleOutcome" && a(2).parse::<usize>().is_ok()))
         }
         "jumpifstatus" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status1_bits(a(1)).is_some(),
         "jumpifstat" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && compare(a(1), 0, 0).is_some() && stat_id(a(2)).is_some_and(|s| s > 0) && stage_value(a(3)).is_some(),
@@ -255,8 +287,14 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "jumpifhasnohp" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER"),
         "jumpiftype" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && battle::type_value(a(1)).is_ok(),
         "jumpifsideaffecting" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && a(1) == "SIDE_STATUS_SAFEGUARD",
-        "jumpifhalfword" => (a(0) == "CMP_EQUAL" && a(1) == "gChosenMove") || (a(0) == "CMP_COMMON_BITS" && a(1) == "gBattleWeather"),
-        "jumpifword" => a(1) == "gHitMarker" && compare(a(0), 0, 0).is_some() && bits_of(a(2), hit_marker_bit).is_some(),
+        "jumpifhalfword" => (a(0) == "CMP_EQUAL" && a(1) == "gChosenMove") || (a(0) == "CMP_COMMON_BITS" && a(1) == "gBattleWeather" && weather_bits(a(2)).is_some()),
+        "jumpifword" => {
+            compare(a(0), 0, 0).is_some()
+                && ((a(1) == "gHitMarker" && bits_of(a(2), hit_marker_bit).is_some()) || (a(1) == "gBattleMoveDamage" && (a(2) == "NULL" || a(2).parse::<i64>().is_ok())))
+        }
+        "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER"),
+        "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
+        "copyarraywithindex" => a(0) == "gBattlerAttacker" && a(1) == "gBattlerByTurnOrder" && a(2) == "gBattleCommunication",
         "jumpifabilitypresent" => a(0).starts_with("ABILITY_"),
         "copyword" => a(0) == "gBattleMoveDamage" && matches!(a(1), "gHpDealt" | "sBIDE_DMG"),
         "manipulatedamage" => matches!(a(0), "0" | "1" | "2" | "DMG_CHANGE_SIGN" | "DMG_RECOIL_FROM_MISS" | "DMG_DOUBLED"),
@@ -265,7 +303,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
                 || (a(0) == "gEffectBattler" && a(1) == "gBattlerTarget")
                 || (a(0) == "cMULTISTRING_CHOOSER" && a(1) == "sTWOTURN_STRINGID")
         }
-        "addbyte" => a(0) == "sMULTIHIT_STRING + 4",
+
         "copyarray" => a(0) == "gBattleTextBuff1" && a(1) == "sMULTIHIT_STRING",
         "moveendto" | "moveendcase" | "moveendfrom" => moveend_case(a(0)).is_some(),
         "moveendfromto" => moveend_case(a(0)).is_some() && moveend_case(a(1)).is_some(),
@@ -337,6 +375,12 @@ struct Run {
     dynamic_power: u16,
     /// gBattleScripting.bideDmg: what BIDE gives back.
     bide_damage: i64,
+    /// gBattleCommunication[0] and sBATTLER as loop counters (the damaging weather's battler loop, the weather
+    /// form changes' loop).
+    comm0: usize,
+    scr_counter: usize,
+    /// gBattlerByTurnOrder at the end of the turn (ENDTURN_ORDER), for scripts that loop over it.
+    turn_order: [usize; 2],
     /// gBattleStruct->atkCancellerTracker: the next AtkCanceller step (it goes on from there when a step's
     /// script returns to attackcanceler).
     canceller: u8,
@@ -706,6 +750,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         return Ok(Then::Next); // fainted, or behind a substitute
     }
     let (status, ability) = (mon.status, mon.ability);
+    let sunny = weather_has_effect(b) && b.weather & WEATHER_SUN != 0;
     let changed = match effect {
         1 => {
             // An UPROAR keeps everyone awake but a SOUNDPROOF Pokémon.
@@ -728,8 +773,8 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             return Ok(Then::Call("BattleScript_BRNPrevention"));
         }
         3 => !of_type(10) && ability != 41 && status == 0,
-        // No weather yet, so never "harsh sunlight". A freeze ends a multi-turn move (below).
-        4 => !of_type(15) && status == 0 && ability != 40,
+        // Nothing freezes in sunlight (noSunCanFreeze). A freeze ends a multi-turn move (below).
+        4 => !sunny && !of_type(15) && status == 0 && ability != 40,
         5 if ability == 7 => {
             if sure {
                 r.chooser = 0; // LIMBER
@@ -907,6 +952,9 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         twoturn: 0,
         bide_damage: 0,
         dynamic_power: 0,
+        comm0: 0,
+        scr_counter: 0,
+        turn_order: [0, 1],
         canceller: 0,
     }
 }
@@ -1039,6 +1087,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 "sTWOTURN_STRINGID" => r.twoturn = twoturn_value(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))?,
                 // The animation's turn and whether the stats' animation has played: the director's (M4).
                 "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED" => {}
+                "gBattleCommunication" => r.comm0 = arg(1).parse().unwrap_or(0),
+                "sBATTLER" => r.scr_counter = arg(1).parse().unwrap_or(0),
                 "sMULTIHIT_EFFECT" => r.multihit_effect = if arg(1) == "0" { 0 } else { effect_byte(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))? },
                 other => return Err(format!("{}: setbyte {other} is not built yet", r.move_id)),
             },
@@ -1046,6 +1096,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let (x, y) = match arg(1) {
                     "cMULTISTRING_CHOOSER" => (r.chooser, chooser_value(arg(2))),
                     "gMoveResultFlags" => (usize::from(r.out.result), result_flag(arg(2)).map(usize::from)),
+                    // gBattleOutcome stays 0 in a script: the battle's result is worked out after (M4 note 10).
+                    "gBattleOutcome" => (0, arg(2).parse().ok()),
                     other => return Err(format!("{}: jumpifbyte on {other} is not built yet", r.move_id)),
                 };
                 let y = y.ok_or_else(|| format!("{}: jumpifbyte value {}", r.move_id, arg(2)))?;
@@ -1113,8 +1165,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         jump(&mut r, arg(3))?;
                     }
                 }
-                // There is no weather in a battle yet: gBattleWeather is 0, which has no bits in common with any.
-                "gBattleWeather" if arg(0) == "CMP_COMMON_BITS" => {}
+                // SOLAR BEAM's check for sun reads gBattleWeather as it is: CLOUD NINE does not stop it.
+                "gBattleWeather" if arg(0) == "CMP_COMMON_BITS" => {
+                    let bits = weather_bits(arg(2)).ok_or_else(|| format!("{}: {} is not built yet", r.move_id, arg(2)))?;
+                    if b.weather & bits != 0 {
+                        jump(&mut r, arg(3))?;
+                    }
+                }
                 other => return Err(format!("{}: jumpifhalfword {} {other} is not built yet", r.move_id, arg(0))),
             },
             "jumpifmovehadnoeffect" => {
@@ -1134,7 +1191,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 };
             }
             "initmultihitstring" => r.hits = 0,
-            "addbyte" => r.hits += 1,
+            "addbyte" => match arg(0) {
+                "sMULTIHIT_STRING + 4" => r.hits += 1,
+                "gBattleCommunication" => r.comm0 += 1,
+                "sBATTLER" => r.scr_counter += 1,
+                other => return Err(format!("{}: addbyte {other} is not built yet", r.move_id)),
+            },
             "copyarray" => r.buff1 = r.hits.to_string(),
             "copybyte" => {
                 if arg(0) == "cMULTISTRING_CHOOSER" {
@@ -1219,7 +1281,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "accuracycheck" => {
-                if !battle::accuracy_roll(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng) {
+                let weather = if weather_has_effect(b) { b.weather } else { 0 };
+                if !battle::accuracy_roll_in(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng, weather) {
                     r.out.result |= MISSED;
                     jump(&mut r, arg(0))?;
                 }
@@ -1274,7 +1337,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if op == "damagecalc" {
                     r.typed = true;
                     let physical = battle::is_physical(b.split, &r.mv);
-                    let (base, effectiveness) = battle::typed_damage_as(&b.mons[actor], &b.mons[r.foe], if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power }, r.mv.move_type, r.out.critical, physical);
+                    let weather = if weather_has_effect2(b) { b.weather } else { 0 };
+                    let power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
+                    let (base, effectiveness) = battle::typed_damage_in(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM");
                     // ApplyRandomDmgMultiplier: 85 to 100 percent, drawn here as today's rules draw it.
                     let random = 100 - u32::from(b.rng.next() % 16);
                     r.damage = if base == 0 { 0 } else { i64::from((base * random / 100).max(1) * r.multiplier) };
@@ -1350,6 +1415,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 b.mons[side].status2 &= !s2;
                 r.effect = 0;
                 r.multihit_effect = 0;
+            }
+            "jumpifword" if arg(1) == "gBattleMoveDamage" => {
+                let y: i64 = if arg(2) == "NULL" { 0 } else { arg(2).parse().unwrap_or(0) };
+                if compare(arg(0), r.damage.max(0) as usize, y as usize).ok_or_else(|| format!("{}: jumpifword {}", r.move_id, arg(0)))? {
+                    jump(&mut r, arg(3))?;
+                }
             }
             "jumpifword" => {
                 if arg(1) != "gHitMarker" {
@@ -1436,6 +1507,106 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_setdefensecurlbit (DEFENSE CURL; ROLLOUT reads it).
             "setdefensecurlbit" => b.mons[actor].status2 |= 1 << 30,
+            // Cmd_setrain, setsunny, setsandstorm, sethail (battle_script_commands.c): five turns of the weather, or
+            // "But it failed!" (MISSED, B_MSG_WEATHER_FAILED) when it is already that weather.
+            "setrain" | "setsunny" | "setsandstorm" | "sethail" => {
+                let (bits, set, chooser) = match op.as_str() {
+                    "setrain" => (WEATHER_RAIN, 1 << 0, 0),
+                    "setsunny" => (WEATHER_SUN, 1 << 5, 4),
+                    "setsandstorm" => (WEATHER_SANDSTORM, 1 << 3, 3),
+                    _ => (WEATHER_HAIL, 1 << 7, 5),
+                };
+                if b.weather & bits != 0 {
+                    r.out.result |= MISSED;
+                    r.chooser = 2; // B_MSG_WEATHER_FAILED
+                } else {
+                    b.weather = set;
+                    b.weather_turns = 5;
+                    r.chooser = chooser;
+                }
+            }
+            // Cmd_trycastformdatachange: only CASTFORM changes with the weather; its forms are not built yet.
+            "trycastformdatachange" => {
+                if b.mons.iter().any(|m| m.species.eq_ignore_ascii_case("castform")) {
+                    return Err(format!("{}: CASTFORM's weather forms are not built yet", r.move_id));
+                }
+            }
+            // Cmd_weatherdamage (battle_script_commands.c 7216): a sixteenth (at least 1) in a sandstorm (not
+            // ROCK, STEEL, GROUND or SAND VEIL) or hail (not ICE), not while underground (DIG) or underwater
+            // (DIVE), only while the weather has effect (no CLOUD NINE or AIR LOCK on the field). The ghost
+            // battle without the SILPH SCOPE (no damage to the foe) is not in the game yet.
+            "weatherdamage" => {
+                let m = &b.mons[r.actor];
+                let hidden = m.status3 & ((1 << 7) | (1 << 18)) != 0;
+                let sixteenth = i64::from((m.stats[0] / 16).max(1));
+                r.damage = 0;
+                if weather_has_effect(b) && !hidden {
+                    if b.weather & WEATHER_SANDSTORM != 0 && !m.types.iter().any(|t| matches!(t, 5 | 8 | 4)) && m.ability != 8 {
+                        r.damage = sixteenth;
+                    }
+                    if b.weather & WEATHER_HAIL != 0 && !m.types.contains(&15) {
+                        r.damage = sixteenth;
+                    }
+                }
+            }
+            // gBattlerAttacker = gBattlerByTurnOrder[gBattleCommunication[0]] (the damaging weather's loop).
+            "copyarraywithindex" => {
+                r.actor = r.turn_order[r.comm0.min(1)];
+                r.foe = 1 - r.actor;
+            }
+            "playanimation_var" => {}
+            // Two byte counters against gBattlersCount (2 in a single battle).
+            "jumpifbytenotequal" => {
+                let x = match arg(0) {
+                    "gBattleCommunication" => r.comm0,
+                    "sBATTLER" => r.scr_counter,
+                    other => return Err(format!("{}: jumpifbytenotequal {other} is not built yet", r.move_id)),
+                };
+                if arg(1) != "gBattlersCount" {
+                    return Err(format!("{}: jumpifbytenotequal against {} is not built yet", r.move_id, arg(1)));
+                }
+                if x != 2 {
+                    jump(&mut r, arg(2))?;
+                }
+            }
+            // Cmd_recoverbasedonsunlight (battle_script_commands.c 8478): at full HP, jump; else half the most HP
+            // back with no weather (or CLOUD NINE / AIR LOCK), two thirds in sun, a quarter in other weather.
+            "recoverbasedonsunlight" => {
+                r.foe = actor;
+                let m = &b.mons[actor];
+                if m.hp == m.stats[0] {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    let max = i64::from(m.stats[0]);
+                    let heal = if b.weather == 0 || !weather_has_effect(b) {
+                        max / 2
+                    } else if b.weather & WEATHER_SUN != 0 {
+                        20 * max / 30
+                    } else {
+                        max / 4
+                    };
+                    r.damage = -heal.max(1);
+                }
+            }
+            // Cmd_setweatherballtype: in weather with effect, double damage and the weather's type.
+            "setweatherballtype" => {
+                if weather_has_effect(b) {
+                    if b.weather != 0 {
+                        r.multiplier = 2;
+                    }
+                    r.mv.move_type = if b.weather & WEATHER_RAIN != 0 {
+                        11
+                    } else if b.weather & WEATHER_SANDSTORM != 0 {
+                        5
+                    } else if b.weather & WEATHER_SUN != 0 {
+                        10
+                    } else if b.weather & WEATHER_HAIL != 0 {
+                        15
+                    } else {
+                        0
+                    };
+                }
+            }
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
                 b.locked_move[actor] = Some(r.move_id.clone());
@@ -1550,6 +1721,9 @@ const BUILT: &[&str] = &[
     "nop",
     // M3: moves that change two stats (BULK UP, CALM MIND, COSMIC POWER, DRAGON DANCE, TICKLE).
     "jumpifstat", "playstatchangeanimation",
+    // M3: weather.
+    "setrain", "setsunny", "setsandstorm", "sethail", "trycastformdatachange", "weatherdamage", "copyarraywithindex",
+    "playanimation_var", "jumpifbytenotequal", "recoverbasedonsunlight", "setweatherballtype",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -1623,15 +1797,75 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             }
         }
     }
+    // ENDTURN_RAIN, SANDSTORM, SUN, HAIL (DoFieldEndTurnEffects, battle_util.c 624-711; after SAFEGUARD, and WISH
+    // is not built yet): a turn less unless the weather is permanent, then its line; a sandstorm or hail also
+    // hits each battler in the end of the turn's order (BattleScript_DamagingWeatherLoop).
+    let tick = |b: &mut Battle, permanent: u16| {
+        if b.weather & permanent == 0 {
+            b.weather_turns = b.weather_turns.saturating_sub(1);
+            b.weather_turns == 0
+        } else {
+            false
+        }
+    };
+    if b.weather & WEATHER_RAIN != 0 {
+        let chooser = if tick(b, 1 << 2) {
+            b.weather &= !0b011;
+            2 // B_MSG_RAIN_STOPPED
+        } else if b.weather & (1 << 1) != 0 {
+            1 // B_MSG_DOWNPOUR_CONTINUES
+        } else {
+            0 // B_MSG_RAIN_CONTINUES
+        };
+        let mut r = script_run(data, "BattleScript_RainContinuesOrEnds", order[0], 0)?;
+        r.chooser = chooser;
+        interpret(b, data, r, 0)?;
+    }
+    if b.weather & WEATHER_SANDSTORM != 0 {
+        let label = if tick(b, 1 << 4) {
+            b.weather &= !(1 << 3);
+            "BattleScript_SandStormHailEnds"
+        } else {
+            "BattleScript_DamagingWeatherContinues"
+        };
+        let mut r = script_run(data, label, order[0], 0)?;
+        r.chooser = 0; // B_MSG_SANDSTORM
+        r.turn_order = order;
+        interpret(b, data, r, 0)?;
+    }
+    if b.weather & WEATHER_SUN != 0 {
+        let label = if tick(b, 1 << 6) {
+            b.weather &= !(1 << 5);
+            "BattleScript_SunlightFaded"
+        } else {
+            "BattleScript_SunlightContinues"
+        };
+        run_script(b, data, label, order[0], 0)?;
+    }
+    if b.weather & WEATHER_HAIL != 0 {
+        let label = if tick(b, 0) {
+            b.weather &= !WEATHER_HAIL;
+            "BattleScript_SandStormHailEnds"
+        } else {
+            "BattleScript_DamagingWeatherContinues"
+        };
+        let mut r = script_run(data, label, order[0], 0)?;
+        r.chooser = 1; // B_MSG_HAIL
+        r.turn_order = order;
+        interpret(b, data, r, 0)?;
+    }
     // DoBattlerEndTurnEffects, each battler through every step before the next.
     for side in order {
         let max = i64::from(b.mons[side].stats[0]);
-        // ENDTURN_ABILITIES (after INGRAIN): RAIN DISH (no weather yet, so never), SHED SKIN (a third, drawn only
+        // ENDTURN_ABILITIES (after INGRAIN): RAIN DISH (a sixteenth back in rain), SHED SKIN (a third, drawn only
         // when there is a status), SPEED BOOST (not on the turn it came in), TRUANT's counter flips (the
         // canceller's TRUANT step reads it).
         if b.mons[side].hp != 0 {
             match b.mons[side].ability {
                 54 => b.truant[side] = !b.truant[side],
+                44 if weather_has_effect(b) && b.weather & WEATHER_RAIN != 0 && b.mons[side].hp < b.mons[side].stats[0] => {
+                    run_script(b, data, "BattleScript_RainDishActivates", side, -(max / 16).max(1))?;
+                }
                 61 if b.mons[side].status & 0xff != 0 && b.rng.next() % 3 == 0 => {
                     let status = b.mons[side].status;
                     // As the source: the buffer gets gStatusConditionString_*Jpn (battle_main.c 593 to 597); the line
@@ -1735,13 +1969,12 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     Ok(())
 }
 
-/// ENDTURN_ORDER: GetWhoStrikesFirst(0, 1) with this turn's chosen moves (their priority), speed with its stage
-/// and paralysis, and a draw on a tie. No held items (QUICK CLAW, MACHO BRACE), weather or badge boost yet.
+/// ENDTURN_ORDER: GetWhoStrikesFirst(0, 1) with this turn's chosen moves (their priority), speed with SWIFT SWIM
+/// or CHLOROPHYLL in their weather, its stage and paralysis, and a draw on a tie. No held items (QUICK CLAW,
+/// MACHO BRACE) or badge boost yet.
 fn end_turn_order(b: &mut Battle, data: &BattleData) -> [usize; 2] {
-    let speed = |m: &battle::Mon| {
-        let s = battle::stage(m.stats[3], m.stages[2]);
-        if m.status & (1 << 6) != 0 { s / 4 } else { s }
-    };
+    let weather = if weather_has_effect(b) { b.weather } else { 0 };
+    let speed = |m: &battle::Mon| battle::weather_speed(m, weather);
     let priority = |side: usize| b.chosen_move[side].as_ref().and_then(|m| data.moves.get(m)).map_or(0, |m| m.priority);
     let (p0, p1) = (priority(0), priority(1));
     let (s0, s1) = (speed(&b.mons[0]), speed(&b.mons[1]));
@@ -3036,6 +3269,8 @@ old {:?}", new.log, old.log);
                 }
             }
         }
+        let on = all.moves.keys().filter(|m| *m != "MOVE_NONE" && runs_today(&all, m)).count();
+        println!("{on} moves on the engine, {} still off", all.moves.len() - 1 - on);
         let mut v: Vec<_> = count.into_iter().collect();
         v.sort_by(|a, b| (b.1 .0, b.1 .1).cmp(&(a.1 .0, a.1 .1)));
         for (what, (all_n, alone)) in v.iter().take(30) {
@@ -3095,6 +3330,242 @@ old {:?}", new.log, old.log);
             b.mons[1].stages[1] = 0;
         });
         assert!(b.log.last().is_some_and(|l| l.contains("won't go") && l.contains("lower")), "{:?}", b.log);
+    }
+
+    /// M3: weather. RAIN DANCE, SUNNY DAY, SANDSTORM and HAIL set five turns of their weather with FireRed's line
+    /// ("But it failed!" when it is up already); each end of turn says it goes on, then that it ends on the
+    /// fifth; a sandstorm or hail takes a sixteenth from each battler it can hurt, in the end of the turn's order.
+    #[test]
+    fn weather_lasts_five_turns_with_firered_s_lines() {
+        let (d, all) = data();
+        for m in ["MOVE_RAIN_DANCE", "MOVE_SUNNY_DAY", "MOVE_SANDSTORM", "MOVE_HAIL"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let flat = |log: &[String]| log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let fresh = |m: &str| {
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[0].stats[3] = 999;
+            b.chosen_move = [Some(m.into()), Some("MOVE_GROWL".into())];
+            b.log.clear();
+            b
+        };
+        let ends = |b: &mut Battle| {
+            b.log.clear();
+            end_of_turn(b, &all).unwrap();
+            flat(&b.log)
+        };
+        let mut b = fresh("MOVE_RAIN_DANCE");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(flat(&b.log), vec!["BULBASAUR used RAIN DANCE!", "It started to rain!"]);
+        assert_eq!((b.weather, b.weather_turns), (1, 5));
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(String::as_str), Some("But it failed!"), "{:?}", b.log);
+        assert_eq!(b.weather_turns, 5, "a failed RAIN DANCE does not restart the count");
+        for _ in 0..4 {
+            assert_eq!(ends(&mut b), vec!["Rain continues to fall."]);
+        }
+        assert_eq!(ends(&mut b), vec!["The rain stopped."]);
+        assert_eq!(b.weather, 0);
+        assert!(ends(&mut b).is_empty());
+
+        let mut b = fresh("MOVE_SUNNY_DAY");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "The sunlight got bright!"), "{:?}", b.log);
+        for _ in 0..4 {
+            assert_eq!(ends(&mut b), vec!["The sunlight is strong."]);
+        }
+        assert_eq!(ends(&mut b), vec!["The sunlight faded."]);
+
+        // A sandstorm buffets both (the faster first); ROCK, STEEL, GROUND and SAND VEIL are spared.
+        let mut b = fresh("MOVE_SANDSTORM");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "A sandstorm brewed!"), "{:?}", b.log);
+        let hp = [b.mons[0].hp, b.mons[1].hp];
+        assert_eq!(
+            ends(&mut b),
+            vec!["The sandstorm rages.", "BULBASAUR is buffeted by the sandstorm!", "Foe PIDGEY is buffeted by the sandstorm!"]
+        );
+        assert_eq!(b.mons[0].hp, hp[0] - (b.mons[0].stats[0] / 16).max(1));
+        assert_eq!(b.mons[1].hp, hp[1] - (b.mons[1].stats[0] / 16).max(1));
+        b.mons[0].types = [5, 5]; // ROCK
+        b.mons[1].ability = 8; // SAND VEIL
+        assert_eq!(ends(&mut b), vec!["The sandstorm rages."]);
+        b.mons[0].types = [0, 0];
+        b.mons[1].ability = 77; // AIR LOCK: the weather has no effect, but its turns still count
+        assert_eq!(ends(&mut b), vec!["The sandstorm rages."]);
+        b.mons[1].ability = 0;
+        b.mons[0].types = [8, 8]; // STEEL
+        b.mons[1].types = [4, 4]; // GROUND
+        assert_eq!(ends(&mut b), vec!["The sandstorm rages."]);
+        assert_eq!(ends(&mut b), vec!["The sandstorm subsided."]);
+        assert_eq!(b.weather, 0);
+
+        // Hail spares ICE; a sixteenth is at least 1.
+        let mut b = fresh("MOVE_HAIL");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "It started to hail!"), "{:?}", b.log);
+        b.mons[0].types = [15, 15];
+        b.mons[1].stats[0] = 10;
+        b.mons[1].hp = 10;
+        assert_eq!(ends(&mut b), vec!["Hail continues to fall.", "Foe PIDGEY is pelted by HAIL!"]);
+        assert_eq!(b.mons[1].hp, 9);
+        for _ in 0..3 {
+            ends(&mut b);
+        }
+        assert_eq!(ends(&mut b), vec!["The hail stopped."]);
+        assert_eq!(b.weather, 0);
+    }
+
+    /// M3: what weather changes. In CalculateBaseDamage rain boosts WATER and halves FIRE, sun the reverse, and any
+    /// weather but sun halves SOLAR BEAM (CLOUD NINE or AIR LOCK anywhere stops it all). THUNDER cannot miss in
+    /// rain (no draw) and has 50 accuracy in sun; SAND VEIL takes a fifth off accuracy in a sandstorm. Nothing
+    /// freezes in sun. MORNING SUN heals a half, two thirds in sun, a quarter in other weather. WEATHER BALL
+    /// takes the weather's type at twice the damage. SOLAR BEAM fires at once in sun. RAIN DISH heals a
+    /// sixteenth in rain. SWIFT SWIM and CHLOROPHYLL double speed in their weather.
+    #[test]
+    fn weather_changes_damage_accuracy_healing_and_speed() {
+        let (d, all) = data();
+        for m in ["MOVE_MORNING_SUN", "MOVE_SYNTHESIS", "MOVE_MOONLIGHT", "MOVE_WEATHER_BALL", "MOVE_SOLAR_BEAM", "MOVE_THUNDER"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let a = mon(&d, "Bulbasaur", 30, &["MOVE_GROWL"], &all);
+        let t = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        let dmg = |ty: u8, w: u16, sb: bool| battle::base_damage_in(&a, &t, 80, ty, false, false, w, sb);
+        let (water, fire, grass) = (dmg(11, 0, false), dmg(10, 0, false), dmg(12, 0, true));
+        // base_damage_in is the formula plus 2; the weather acts on the part before the 2.
+        assert_eq!(dmg(11, 1, false), (water - 2) * 15 / 10 + 2);
+        assert_eq!(dmg(10, 1, false), (fire - 2) / 2 + 2);
+        assert_eq!(dmg(10, 1 << 5, false), (fire - 2) * 15 / 10 + 2);
+        assert_eq!(dmg(11, 1 << 5, false), (water - 2) / 2 + 2);
+        assert_eq!(dmg(12, 1 << 3, true), (grass - 2) / 2 + 2);
+        assert_eq!(dmg(12, 1 << 7, true), (grass - 2) / 2 + 2);
+        assert_eq!(dmg(12, 1 << 5, true), grass);
+        assert_eq!(dmg(13, 1, false), dmg(13, 0, false), "rain leaves ELECTRIC alone");
+        assert_eq!(dmg(11, 1 << 1, false), water, "a downpour without RAIN_TEMPORARY does not boost (FireRed's check)");
+        let mut b = Battle::new(&d, 1);
+        b.mons[1].ability = 13;
+        b.mons[1].hp = 0;
+        assert!(weather_has_effect(&b) && !weather_has_effect2(&b), "a fainted CLOUD NINE still stops weather's damage");
+
+        // THUNDER's accuracy.
+        let thunder = move_of(&all, "MOVE_THUNDER").unwrap();
+        let mut rng = battle::Rng { state: 5, calls: 0 };
+        let before = format!("{rng:?}");
+        for _ in 0..50 {
+            assert!(battle::accuracy_roll_in(&thunder, 1, 3, &a, &t, &mut rng, 1));
+        }
+        assert_eq!(format!("{rng:?}"), before, "no draw in rain");
+        let hits = |w: u16, ab: u8| {
+            let mut t = t.clone();
+            t.ability = ab;
+            let mut rng = battle::Rng { state: 9, calls: 0 };
+            (0..2000).filter(|_| battle::accuracy_roll_in(&thunder, 1, 3, &a, &t, &mut rng, w)).count()
+        };
+        let (plain, sun, veil) = (hits(0, 0), hits(1 << 5, 0), hits(1 << 3, 8));
+        assert!((1300..1500).contains(&plain) && (900..1100).contains(&sun) && (1020..1220).contains(&veil), "{plain} {sun} {veil}");
+
+        // Freezing: ICE BEAM's tenth never freezes in sun.
+        let frozen = |sun: bool| {
+            (1..300).any(|seed| {
+                let mut b = Battle::new(&d, seed);
+                b.flags = 3;
+                b.mons[0] = mon(&d, "Bulbasaur", 50, &["MOVE_ICE_BEAM"], &all);
+                b.mons[1] = mon(&d, "Pidgey", 60, &["MOVE_GROWL"], &all);
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                if sun {
+                    b.weather = 1 << 5;
+                    b.weather_turns = 5;
+                }
+                run_move(&mut b, &all, 0, 0).unwrap();
+                b.mons[1].status & (1 << 5) != 0
+            })
+        };
+        assert!(frozen(false) && !frozen(true));
+
+        // MORNING SUN.
+        let heal = |w: u16, ab: u8| {
+            let mut b = Battle::new(&d, 2);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_MORNING_SUN"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = ab;
+            b.mons[0].stats[0] = 90;
+            b.mons[0].hp = 1;
+            b.weather = w;
+            b.weather_turns = 5;
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.log.iter().any(|l| l.replace('\n', " ") == "BULBASAUR regained health!"), "{:?}", b.log);
+            b.mons[0].hp - 1
+        };
+        assert_eq!((heal(0, 0), heal(1 << 5, 0), heal(1, 0), heal(1 << 7, 0), heal(1 << 5, 13)), (45, 60, 22, 22, 45));
+        let mut b = Battle::new(&d, 2);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_MOONLIGHT"], &all);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(|l| l.replace('\n', " ")), Some("BULBASAUR's HP is full!".to_string()));
+
+        // WEATHER BALL: a WATER move in rain (super effective on a FIRE foe), NORMAL with no weather.
+        let ball = |w: u16| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_WEATHER_BALL"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [10, 10];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.weather = w;
+            b.weather_turns = 5;
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (999 - b.mons[1].hp, b.log.iter().any(|l| l == "It's super effective!"))
+        };
+        let ((plain, se0), (rain, se1)) = (ball(0), ball(1));
+        assert!(!se0 && se1 && rain > plain * 4, "{plain} {rain}");
+
+        // SOLAR BEAM: one turn in sun, two otherwise.
+        for (w, at_once) in [(1u16 << 5, true), (0, false)] {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_SOLAR_BEAM"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.weather = w;
+            b.weather_turns = 5;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.mons[1].hp < 999, at_once, "{:?}", b.log);
+        }
+
+        // RAIN DISH at the end of the turn.
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        b.chosen_move = [Some("MOVE_GROWL".into()), Some("MOVE_GROWL".into())];
+        b.mons[0].ability = 44;
+        b.mons[0].stats[0] = 64;
+        b.mons[0].hp = 10;
+        b.weather = 1;
+        b.weather_turns = 5;
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].hp, 14);
+        assert!(b.log.iter().any(|l| l.replace('\n', " ") == "BULBASAUR's RAIN DISH restored its HP a little!"), "{:?}", b.log);
+
+        // Speed.
+        let mut m = a.clone();
+        m.ability = 33;
+        assert_eq!(battle::weather_speed(&m, 1), battle::stage(m.stats[3] * 2, m.stages[2]));
+        assert_eq!(battle::weather_speed(&m, 1 << 5), battle::stage(m.stats[3], m.stages[2]));
+        m.ability = 34;
+        assert_eq!(battle::weather_speed(&m, 1 << 5), battle::stage(m.stats[3] * 2, m.stages[2]));
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

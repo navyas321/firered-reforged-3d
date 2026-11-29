@@ -473,6 +473,23 @@ pub fn base_damage_as(
     critical: bool,
     physical: bool,
 ) -> u32 {
+    base_damage_in(attacker, defender, power, move_type, critical, physical, 0, false)
+}
+/// `base_damage_as` in weather (the new engine's; today's rules know none): `weather` is gBattleWeather, or 0
+/// when CLOUD NINE or AIR LOCK is on the field (WEATHER_HAS_EFFECT2), and `solar_beam` says the move is SOLAR
+/// BEAM. CalculateBaseDamage (pokemon.c 2607-2640) applies weather in its special branch, which is chosen by
+/// the move's type (IS_TYPE_SPECIAL); with the split the stats follow `physical`, the weather still the type.
+#[allow(clippy::too_many_arguments)]
+pub fn base_damage_in(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+) -> u32 {
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if move_type == 9 {
         return 2;
     } else if physical {
@@ -494,6 +511,27 @@ pub fn base_damage_as(
     // CalculateBaseDamage halves only the physical branch, before its final +2.
     if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
         damage /= 2;
+    }
+    if move_type > 9 {
+        // Rain (B_WEATHER_RAIN_TEMPORARY only) weakens FIRE and boosts WATER; any weather but sun halves SOLAR
+        // BEAM; sun boosts FIRE and weakens WATER.
+        if weather & 1 != 0 {
+            match move_type {
+                10 => damage /= 2,
+                11 => damage = 15 * damage / 10,
+                _ => {}
+            }
+        }
+        if weather & (0b111 | 0b11 << 3 | 1 << 7) != 0 && solar_beam {
+            damage /= 2;
+        }
+        if weather & (0b11 << 5) != 0 {
+            match move_type {
+                10 => damage = 15 * damage / 10,
+                11 => damage /= 2,
+                _ => {}
+            }
+        }
     }
     (damage.max(1) + 2) * if critical { 2 } else { 1 }
 }
@@ -617,7 +655,21 @@ pub fn typed_damage_as(
     critical: bool,
     physical: bool,
 ) -> (u32, u32) {
-    let mut damage = base_damage_as(attacker, defender, power, move_type, critical, physical);
+    typed_damage_in(attacker, defender, power, move_type, critical, physical, 0, false)
+}
+/// `typed_damage_as` in weather (see `base_damage_in`).
+#[allow(clippy::too_many_arguments)]
+pub fn typed_damage_in(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+) -> (u32, u32) {
+    let mut damage = base_damage_in(attacker, defender, power, move_type, critical, physical, weather, solar_beam);
     if attacker.types.contains(&move_type) {
         damage = damage * 15 / 10;
     }
@@ -664,13 +716,28 @@ pub fn accuracy_roll(
     defender: &Mon,
     rng: &mut Rng,
 ) -> bool {
+    accuracy_roll_in(mv, actor, flags, attacker, defender, rng, 0)
+}
+/// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
+/// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
+/// SAND VEIL target in a sandstorm takes the result to 80% (battle_script_commands.c 993, 1062-1072).
+pub fn accuracy_roll_in(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+    weather: u16,
+) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
+    let thunder = mv.effect == "EFFECT_THUNDER";
     // Accuracy 0 moves use scripts without Cmd_accuracycheck.
     let script_skips_accuracy = matches!(
         mv.effect.as_str(),
         "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT"
-    );
+    ) || (thunder && weather & 0b111 != 0);
     if !bypass && mv.accuracy != 0 && !script_skips_accuracy {
         const RATIOS: [(u32, u32); 13] = [
             (33, 100),
@@ -690,7 +757,11 @@ pub fn accuracy_roll(
         let combined = (i16::from(attacker.stages[5]) + 6 - i16::from(defender.stages[6]))
             .clamp(0, 12) as usize;
         let (numerator, denominator) = RATIOS[combined];
-        let accuracy = u32::from(mv.accuracy) * numerator / denominator;
+        let move_accuracy = if thunder && weather & (0b11 << 5) != 0 { 50 } else { u32::from(mv.accuracy) };
+        let mut accuracy = move_accuracy * numerator / denominator;
+        if defender.ability == 8 && weather & (0b11 << 3) != 0 {
+            accuracy = accuracy * 80 / 100;
+        }
         if u32::from(rng.next() % 100 + 1) > accuracy {
             return false;
         }
@@ -804,7 +875,15 @@ fn stat_index(arg: &str) -> Result<usize, String> {
 }
 
 fn effective_speed(mon: &Mon) -> u32 {
-    let mut speed = stage(mon.stats[3], mon.stages[2]);
+    weather_speed(mon, 0)
+}
+/// GetWhoStrikesFirst's speed (battle_main.c 3409-3440): SWIFT SWIM in rain and CHLOROPHYLL in sun double it
+/// before its stage, when `weather` (gBattleWeather, or 0 when CLOUD NINE or AIR LOCK is out) says so;
+/// paralysis quarters it. No held items or badge boost yet.
+pub fn weather_speed(mon: &Mon, weather: u16) -> u32 {
+    let doubled = (mon.ability == 33 && weather & 0b111 != 0) || (mon.ability == 34 && weather & (0b11 << 5) != 0);
+    let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
+    let mut speed = stage(base, mon.stages[2]);
     if mon.status & (1 << 6) != 0 {
         speed /= 4;
     }
@@ -1088,6 +1167,12 @@ pub struct Battle {
     pub rollout_timer: [u8; 2],
     #[serde(default)]
     pub fury_cutter: [u8; 2],
+    /// gBattleWeather (B_WEATHER_* bits) and gWishFutureKnock.weatherDuration: the weather the new engine's moves
+    /// set (RAIN DANCE, SUNNY DAY, SANDSTORM, HAIL) and its turns left. Today's rules know no weather.
+    #[serde(default)]
+    pub weather: u16,
+    #[serde(default)]
+    pub weather_turns: u8,
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1242,6 +1327,8 @@ impl Battle {
             taken_by: [1, 0],
             rollout_timer: [0; 2],
             fury_cutter: [0; 2],
+            weather: 0,
+            weather_turns: 0,
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1286,6 +1373,8 @@ impl Battle {
             taken_by: [1, 0],
             rollout_timer: [0; 2],
             fury_cutter: [0; 2],
+            weather: 0,
+            weather_turns: 0,
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1326,6 +1415,8 @@ impl Battle {
             taken_by: [1, 0],
             rollout_timer: [0; 2],
             fury_cutter: [0; 2],
+            weather: 0,
+            weather_turns: 0,
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -2196,8 +2287,10 @@ impl Battle {
         let e_mv = &self.mons[1].moves[slots[1]];
         let p_prio = if p_mv == "MOVE_QUICK_ATTACK" { 1 } else { 0 };
         let e_prio = if e_mv == "MOVE_QUICK_ATTACK" { 1 } else { 0 };
-        let p_speed = effective_speed(&self.mons[0]);
-        let e_speed = effective_speed(&self.mons[1]);
+        // Weather is only ever up on the new engine (its moves set it); today's rules see 0.
+        let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
+        let p_speed = weather_speed(&self.mons[0], weather);
+        let e_speed = weather_speed(&self.mons[1], weather);
         let first = if p_prio != e_prio {
             if p_prio > e_prio {
                 0
