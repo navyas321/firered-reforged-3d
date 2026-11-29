@@ -1,4 +1,14 @@
 #![windows_subsystem = "windows"]
+/// Every line the game prints also goes into the memory of its last lines that a report of a problem
+/// carries (RP-4, report.rs). Defined before the modules, so it stands in for std's in all of them.
+macro_rules! eprintln {
+    () => { ::std::eprintln!() };
+    ($($t:tt)*) => {{
+        let line = format!($($t)*);
+        ::std::eprintln!("{line}");
+        $crate::report::log_line(&line);
+    }};
+}
 mod bag_draw;
 mod boxes_screen;
 mod bag_screen;
@@ -51,6 +61,7 @@ mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
 mod trainer_card;
+mod report;
 mod team_smoke;
 mod service_smoke;
 mod smoke_report;
@@ -136,7 +147,7 @@ struct Preferences {
     /// The fullscreen value config.ini holds. `--fullscreen` / `--windowed` change only
     /// `fullscreen` for that run, so saving another setting does not store the override.
     saved_fullscreen: bool,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 /// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
@@ -343,6 +354,17 @@ fn main() {
             std::process::exit(1)
         }
     };
+    // `--new-engine` (hidden, BL-3039 M2 to M4): moves whose whole FireRed script is built run on the new
+    // battle engine; the rest still on today's rules. Off unless asked for.
+    if args.iter().any(|a| a == "--new-engine") {
+        match firered_native_prototype::battle_data::BattleData::load(&path.with_file_name("battle_all.json")) {
+            Ok(all) => {
+                eprintln!("[engine] the new battle engine is on");
+                firered_native_prototype::engine::enable(all);
+            }
+            Err(e) => eprintln!("[engine] not on: {e}"),
+        }
+    }
     let asset_root = if base.join("assets").is_dir() {
         base.join("assets")
     } else {
@@ -831,6 +853,7 @@ fn main() {
         })
         .add_plugins(
             DefaultPlugins
+                .set(bevy::log::LogPlugin { custom_layer: report::log_layer, ..default() })
                 .set(AssetPlugin {
                     file_path: asset_root.to_string_lossy().into_owned(),
                     ..default()
@@ -974,6 +997,10 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::fill_bases)
+        .insert_resource(report::game_log().clone())
+        .add_systems(Update, (report::press, report::draw))
+        .init_resource::<report::ReportScreen>()
+        .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
@@ -1027,7 +1054,7 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, menu, bag, card, dex, evo, boxes): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>),
+    (team, menu, bag, card, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
     mut title_screen: ResMut<launcher::Launcher>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
@@ -1101,7 +1128,7 @@ fn input(
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || report_screen.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -1317,6 +1344,12 @@ fn input(
         // a whiteout uses, so any future way of getting stuck has a way out. A script that is running
         // or waiting ends first (BL-2932): moved but still locked was no way out.
         // RETURN TO TITLE (H-13): FireRed's save question over the game, then the launcher.
+        // REPORT A PROBLEM (RP-2): OPTION closes, and the report is made a few frames later, so its picture
+        // shows the game as it was before OPTION opened, not the menu.
+        if pick == Some(KeyCode::F19) {
+            p.menu = false;
+            report_screen.pending = 3;
+        }
         if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
             p.menu = false;
             title_screen.ask_return();

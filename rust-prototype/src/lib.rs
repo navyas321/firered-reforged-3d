@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
 pub mod battle;
+pub mod battle_data;
+pub mod engine;
 pub mod core;
 pub mod encounter;
 pub mod field;

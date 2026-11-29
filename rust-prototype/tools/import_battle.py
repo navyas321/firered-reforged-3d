@@ -94,3 +94,7 @@ data['experience']=[0,1]+[6*n**3//5-15*n*n+100*n-140 for n in range(2,101)]
     rival_personality=personality, rival_nature=personality % 25,
     runtime='Native Rust; source AI scripts are data, not ARM code'), indent=2) + '\n')
 print('Imported original opening-rival species, four moves, trainer personality and AI scripts.')
+# Every move, effect, script, kind, ability and hold effect for the new battle engine (BL-3039 M1), made with
+# the rest of the battle data wherever this importer runs (CI included).
+import runpy
+runpy.run_path(str(Path(__file__).with_name('import_battle_all.py')), run_name='__main__')

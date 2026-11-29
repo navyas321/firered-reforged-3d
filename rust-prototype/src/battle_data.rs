@@ -1,0 +1,125 @@
+//! FireRed's whole battle data for the new engine (BL-3039 M1, design BATTLE-every-move-in-one-go.md EM-1 to
+//! EM-3): every move, move effect and its battle script, every kind, ability and hold effect, as
+//! `tools/import_battle_all.py` reads them from the decompilation into `data/battle_all.json`. Nothing here
+//! plays a battle yet; today's rules still read `data/battle.json` (M2 runs the scripts, M4 switches over).
+use serde::Deserialize;
+use std::collections::HashMap;
+
+/// One move as FireRed's `gBattleMoves` has it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Move {
+    pub effect: String,
+    pub power: u32,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub accuracy: u32,
+    pub pp: u32,
+    #[serde(rename = "secondaryEffectChance")]
+    pub secondary_chance: u32,
+    pub target: String,
+    pub priority: i32,
+    /// The move's flags (contact, Protect, Mirror Move, King's Rock...); empty for none.
+    #[serde(default, deserialize_with = "flags")]
+    pub flags: Vec<String>,
+}
+
+fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    // One flag is a string, several a list, none the number 0.
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::String(s) => vec![s],
+        serde_json::Value::Array(a) => a.into_iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => vec![],
+    })
+}
+
+/// A move effect and the battle script that runs it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Effect {
+    pub name: String,
+    pub script: String,
+}
+
+/// FireRed's whole battle data.
+#[derive(Clone, Debug, Deserialize)]
+pub struct BattleData {
+    pub revision: String,
+    pub moves: HashMap<String, Move>,
+    pub effects: Vec<Effect>,
+    /// Script labels: the index of their first instruction.
+    pub labels: HashMap<String, usize>,
+    /// The battle scripts' instructions in order: the command and its arguments as written.
+    pub instructions: Vec<(String, Vec<String>)>,
+    /// Each kind's species info, field by field as the decompilation writes it.
+    pub species: HashMap<String, HashMap<String, serde_json::Value>>,
+    /// Level-up moves by the learnset's name (`Bulbasaur`, ...): (level, move).
+    pub learnsets: HashMap<String, Vec<(u32, String)>>,
+    pub abilities: Vec<String>,
+    pub hold_effects: Vec<String>,
+    /// Items with a hold effect: (hold effect, its parameter).
+    pub item_holds: HashMap<String, (String, i64)>,
+    /// The battle's lines by STRINGID, with FireRed's placeholders and control codes as written.
+    pub strings: HashMap<String, String>,
+    /// Each move's name as the battle shows it.
+    #[serde(default)]
+    pub move_names: HashMap<String, String>,
+    /// The id tables printfromtable picks from (gMissStringIds and the like).
+    pub string_tables: HashMap<String, Vec<String>>,
+}
+
+impl BattleData {
+    pub fn load(path: &std::path::Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+    /// The script a move runs: its effect's.
+    pub fn script_of(&self, move_name: &str) -> Option<&str> {
+        let effect = &self.moves.get(move_name)?.effect;
+        self.effects.iter().find(|e| &e.name == effect).map(|e| e.script.as_str())
+    }
+    /// The commands the scripts use, with how often (M2's list to build, EM-2).
+    pub fn commands(&self) -> Vec<(String, usize)> {
+        let mut n: HashMap<&str, usize> = HashMap::new();
+        for (op, _) in &self.instructions {
+            *n.entry(op.as_str()).or_default() += 1;
+        }
+        let mut out: Vec<(String, usize)> = n.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// M1: the import's counts equal the original's, and every move reaches a script that exists.
+    #[test]
+    fn every_move_effect_kind_ability_and_hold_effect_is_there() {
+        let d = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        assert_eq!(d.moves.len() - 1, 354, "moves (and MOVE_NONE)");
+        assert_eq!(d.effects.len(), 214, "move effects");
+        assert_eq!(d.species.len(), 386, "kinds");
+        assert_eq!(d.abilities.len() - 1, 77, "abilities (and ABILITY_NONE)");
+        assert_eq!(d.hold_effects.len(), 67, "hold effects");
+        for (name, m) in &d.moves {
+            let script = d.script_of(name).unwrap_or_else(|| panic!("{name}: effect {} has no script", m.effect));
+            assert!(d.labels.contains_key(script), "{name}: {script} is not a label");
+        }
+        // Spot checks against the original's table.
+        let tackle = &d.moves["MOVE_TACKLE"];
+        assert_eq!((tackle.power, tackle.accuracy, tackle.pp, tackle.kind.as_str()), (35, 95, 35, "TYPE_NORMAL"));
+        assert!(tackle.flags.contains(&"FLAG_MAKES_CONTACT".to_string()));
+        assert_eq!(d.script_of("MOVE_TACKLE"), Some("BattleScript_EffectHit"));
+        assert_eq!(d.species["SPECIES_BULBASAUR"]["baseHP"], 45);
+        assert!(d.learnsets["Bulbasaur"].contains(&(1, "MOVE_TACKLE".to_string())));
+        assert_eq!(d.item_holds["ITEM_LEFTOVERS"].0, "HOLD_EFFECT_LEFTOVERS");
+        // Every line a script prints is there: 374 in the table, and every id an id table names.
+        assert_eq!(d.strings.len(), 374);
+        assert_eq!(d.strings["STRINGID_ATTACKMISSED"], r"{B_ATK_NAME_WITH_PREFIX}'s\nattack missed!", "control codes as written");
+        assert_eq!(d.string_tables["gMissStringIds"][0], "STRINGID_ATTACKMISSED");
+        // The commands M2 has to build: the original has 249; the scripts use most of them.
+        let commands = d.commands();
+        assert!(commands.len() > 150 && commands.iter().any(|(c, _)| c == "attackcanceler"), "{} commands", commands.len());
+    }
+}

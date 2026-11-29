@@ -1,0 +1,672 @@
+//! Reporting a problem (RP1, design REPORT-a-problem-from-the-game.md). One press of F8 saves the moment: a
+//! folder `reports\<date time>\` beside the saves with exactly three files, `picture.png` (the screen),
+//! `report.txt` (plain words: where, what was open, the rules, the settings, which game files are in, the
+//! game's last lines) and `state.json` (the game at that instant in the save's own format). Nothing is sent:
+//! the game has no network call for this (RP-12). Nothing personal is written: every path is given as
+//! `<game folder>\...`, and the Windows user and PC names are replaced (RP-6). The newest ten are kept (RP-9).
+use super::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use std::path::{Path, PathBuf};
+
+/// The files a report holds, and no other (RP-3).
+pub(super) const FILES: [&str; 3] = ["picture.png", "report.txt", "state.json"];
+/// Reports kept; the oldest goes when one more is made (RP-9).
+pub(super) const KEEP: usize = 10;
+
+/// A report's folder: `reports\<stamp>` beside the saves.
+pub(super) fn folder(saves: &Path, stamp: &str) -> PathBuf {
+    saves.join("reports").join(stamp)
+}
+
+/// Text with nothing personal in it (RP-6): the game's folder becomes `<game folder>`, the Windows user's
+/// folder `<user folder>`, and the user and PC names `<user>` and `<pc>`.
+pub(super) fn scrub(text: &str, game: &Path, user_folder: Option<&str>, user: Option<&str>, pc: Option<&str>) -> String {
+    let mut out = text.to_string();
+    let game = game.to_string_lossy().to_string();
+    let mut swaps: Vec<(String, &str)> = Vec::new();
+    if !game.is_empty() {
+        swaps.push((game.clone(), "<game folder>"));
+        swaps.push((game.replace('\\', "/"), "<game folder>"));
+    }
+    if let Some(u) = user_folder.filter(|u| !u.is_empty()) {
+        swaps.push((u.to_string(), "<user folder>"));
+        swaps.push((u.replace('\\', "/"), "<user folder>"));
+    }
+    for (from, to) in swaps {
+        out = replace_ignore_case(&out, &from, to);
+    }
+    for (name, to) in [(user, "<user>"), (pc, "<pc>")] {
+        if let Some(n) = name.filter(|n| n.len() >= 2) {
+            out = replace_ignore_case(&out, n, to);
+        }
+    }
+    out
+}
+
+/// `text` with every `from` (any letter case: Windows paths and names ignore it) replaced by `to`.
+fn replace_ignore_case(text: &str, from: &str, to: &str) -> String {
+    let (low, find) = (text.to_lowercase(), from.to_lowercase());
+    if find.is_empty() || low.len() != text.len() {
+        return text.replace(from, to);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(i) = low[at..].find(&find) {
+        out.push_str(&text[at..at + i]);
+        out.push_str(to);
+        at += i + find.len();
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Removes the oldest reports so that `KEEP` remain, counting by folder name (the name is the date).
+pub(super) fn prune(reports: &Path) {
+    let Ok(read) = std::fs::read_dir(reports) else { return };
+    let mut names: Vec<PathBuf> = read.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    names.sort();
+    while names.len() > KEEP {
+        let old = names.remove(0);
+        // Only a report's own three files and its folder: nothing else is ever deleted.
+        for f in FILES {
+            let _ = std::fs::remove_file(old.join(f));
+        }
+        let _ = std::fs::remove_dir(&old);
+    }
+}
+
+/// What a report says, in the design's order (RP-4).
+pub(super) struct Facts {
+    pub version: String,
+    pub when: String,
+    pub place: String,
+    pub open: String,
+    pub rules: String,
+    pub settings: String,
+    pub device: String,
+    pub screen: String,
+    pub imports: Vec<(String, bool)>,
+    pub lines: Vec<String>,
+}
+
+/// report.txt (RP-4).
+pub(super) fn text(f: &Facts) -> String {
+    let mut out = String::new();
+    out.push_str("FireRed Reforged 3D: a report of a problem\n\n");
+    out.push_str("Kind: not chosen yet\n\n");
+    out.push_str(&format!("Version: {}\nWhen: {}\n", f.version, f.when));
+    out.push_str(&format!("Where: {}\nOpen: {}\n", f.place, f.open));
+    out.push_str(&format!("Rules: {}\n", f.rules));
+    out.push_str(&format!("Controls: {}\nScreen: {}\n", f.device, f.screen));
+    out.push_str("Game files brought in by Setup:\n");
+    for (what, yes) in &f.imports {
+        out.push_str(&format!("  {what}: {}\n", if *yes { "yes" } else { "no" }));
+    }
+    out.push_str("\nSettings (config.ini):\n");
+    for l in f.settings.lines() {
+        out.push_str(&format!("  {l}\n"));
+    }
+    out.push_str(&format!("\nThe game's last {} lines:\n", f.lines.len()));
+    for l in &f.lines {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
+/// The rules in plain words (RP-4): the preset as OPTION names it, and with CUSTOM each row that differs
+/// from MODERN.
+pub(super) fn rules_words(r: firered_native_prototype::core::Rules) -> String {
+    use firered_native_prototype::core::{Preset, Rules};
+    let on = |b: bool| if b { "ON" } else { "OFF" };
+    match r.preset() {
+        Preset::Modern => "MODERN".into(),
+        Preset::FireRed => "FIRERED ORIGINAL".into(),
+        Preset::Custom => {
+            let m = Rules::modern();
+            let mut rows = Vec::new();
+            for (name, mine, theirs) in [
+                ("BOXES FROM THE MENU", r.boxes_from_menu, m.boxes_from_menu),
+                ("REMEMBER MOVES", r.remember_moves, m.remember_moves),
+                ("PHYSICAL / SPECIAL", r.split, m.split),
+                ("AUTOSAVE", r.autosave.unwrap_or(true), m.autosave.unwrap_or(true)),
+            ] {
+                if mine != theirs {
+                    rows.push(format!("{name} {}", on(mine)));
+                }
+            }
+            format!("CUSTOM (from MODERN: {})", rows.join(", "))
+        }
+    }
+}
+
+/// The Windows version (RP-4), as the system reports it, without opening anything.
+#[cfg(windows)]
+pub(super) fn windows_version() -> String {
+    #[repr(C)]
+    struct Info {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        csd: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(info: *mut Info) -> i32;
+    }
+    let mut info = Info { size: std::mem::size_of::<Info>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
+    // SAFETY: RtlGetVersion fills a caller-owned OSVERSIONINFOW whose size is set.
+    if unsafe { RtlGetVersion(&mut info) } == 0 {
+        format!("Windows {}.{} build {}", info.major, info.minor, info.build)
+    } else {
+        "Windows (version not known)".into()
+    }
+}
+#[cfg(not(windows))]
+pub(super) fn windows_version() -> String {
+    std::env::consts::OS.to_string()
+}
+
+/// Which game files Setup has brought in, as yes or no per game (RP-4): by the folders the imports make.
+pub(super) fn imports(assets: &Path) -> Vec<(String, bool)> {
+    let some = |p: PathBuf| std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some());
+    vec![
+        ("FireRed (music, battle pictures)".into(), some(assets.join("music")) || some(assets.join("battle"))),
+        ("Let's Go (people, Pokémon, scenery)".into(), some(assets.join("models")) || some(assets.join("letsgo"))),
+    ]
+}
+
+/// F8 (RP-1): saves the moment. The picture is taken by the engine a frame later into the same folder.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn press(
+    mut c: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut session: ResMut<persistence::Session>,
+    s: Res<Simulation>,
+    p: Res<Preferences>,
+    battle: Res<battle_screen::Screen>,
+    (menu, pad, log, mut screen): (Res<start_menu::StartMenu>, Res<gamepad::Pad>, Res<GameLog>, ResMut<ReportScreen>),
+    (window, adapter): (Single<&Window, With<bevy::window::PrimaryWindow>>, Option<Res<bevy::render::renderer::RenderAdapterInfo>>),
+) {
+    // OPTION's REPORT A PROBLEM asks a few frames ahead, once OPTION is off the screen (RP-2).
+    let asked = screen.pending == 1;
+    screen.pending = screen.pending.saturating_sub(1);
+    if !(keys.just_pressed(KeyCode::F8) || asked) || !session.active || screen.open {
+        return;
+    }
+    let stamp = persistence::local_stamp();
+    let saves = session.folder();
+    let dir = folder(&saves, &stamp);
+    let game = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let map = s.world.map(&s.game.map);
+    let open = if battle.active {
+        format!("a battle, turn {}: {} against {}", battle.battle.turn, battle.battle.mons[0].name, battle.battle.mons[1].name)
+    } else if s.game.dialogue.is_some() {
+        "a conversation".into()
+    } else if p.menu {
+        "OPTION".into()
+    } else if menu.open {
+        "the start menu".into()
+    } else {
+        "the field".into()
+    };
+    let facts = Facts {
+        version: format!("{} (build {})", env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local")),
+        when: stamp.clone(),
+        place: format!("{} ({}), tile {}, {}, facing {}", map.name, map.source, s.game.position.0, s.game.position.1, match (s.game.facing.0, s.game.facing.1) {
+            (0, -1) => "north",
+            (0, 1) => "south",
+            (1, 0) => "east",
+            (-1, 0) => "west",
+            _ => "nowhere",
+        }),
+        open,
+        rules: rules_words(session.state.rules.unwrap_or_else(firered_native_prototype::core::Rules::modern)),
+        settings: std::fs::read_to_string(&p.path).unwrap_or_default(),
+        device: if pad.shows_pad() { "a controller".into() } else { "keyboard and mouse".into() },
+        screen: format!(
+            "{} x {}; graphics: {}; {}",
+            window.physical_width(),
+            window.physical_height(),
+            adapter.as_ref().map_or("not known yet".to_string(), |a| format!("{} ({:?}, driver {} {})", a.name, a.backend, a.driver, a.driver_info)),
+            windows_version()
+        ),
+        imports: imports(&game.join("assets")),
+        lines: log.lines(),
+    };
+    let user_folder = std::env::var("USERPROFILE").ok();
+    let text = scrub(&text(&facts), &game, user_folder.as_deref(), std::env::var("USERNAME").ok().as_deref(), std::env::var("COMPUTERNAME").ok().as_deref());
+    let written = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(dir.join(FILES[1]), text))
+        .map_err(|e| e.to_string())
+        .and_then(|_| session.snapshot(&s.game))
+        .and_then(|state| std::fs::write(dir.join(FILES[2]), state).map_err(|e| e.to_string()));
+    match written {
+        Ok(()) => {
+            c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(FILES[0])));
+            prune(&saves.join("reports"));
+            // The small screen asks what kind of problem it is (RP-7); the game waits behind it.
+            *screen = ReportScreen { open: true, just_changed: true, dir, stamp, ..default() };
+        }
+        Err(e) => session.notice = Some((format!("The report could not be saved: {e}"), 4.)),
+    }
+}
+
+/// The kinds of problem (RP-7), in capitals as the game's choices are.
+pub(super) const KINDS: [&str; 6] = ["LOOKS WRONG", "STUCK OR CANNOT GO ON", "WRONG TEXT OR NUMBER", "SOUND", "CONTROLS", "SOMETHING ELSE"];
+/// The longest line a player may add (RP-7).
+pub(super) const LINE_MAX: usize = 80;
+/// DONE's two buttons (RP-8; SEND IT comes with RP3).
+pub(super) const DONE_CHOICES: [&str; 2] = ["OPEN THE FOLDER", "CLOSE"];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Page {
+    #[default]
+    Kind,
+    Line,
+    Done,
+}
+
+/// One press on the report screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Press {
+    Up,
+    Down,
+    Choose,
+    Back,
+}
+
+/// What a press leads to beside the page and highlight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Then {
+    Stay,
+    Close,
+    OpenFolder,
+}
+
+/// The screen's rule (RP-7, RP-8): on the kinds, A picks one and goes to the line; on the line, A goes on
+/// to DONE; on DONE, A takes the highlighted button. B at any point closes, keeping the report as it is.
+pub(super) fn step(page: Page, cursor: usize, p: Press) -> (Page, usize, Then) {
+    let n = match page {
+        Page::Kind => KINDS.len(),
+        Page::Line => 1,
+        Page::Done => DONE_CHOICES.len(),
+    };
+    match (page, p) {
+        (_, Press::Back) => (page, cursor, Then::Close),
+        (_, Press::Up) => (page, (cursor + n - 1) % n, Then::Stay),
+        (_, Press::Down) => (page, (cursor + 1) % n, Then::Stay),
+        (Page::Kind, Press::Choose) => (Page::Line, 0, Then::Stay),
+        (Page::Line, Press::Choose) => (Page::Done, 0, Then::Stay),
+        (Page::Done, Press::Choose) if cursor == 0 => (Page::Done, cursor, Then::OpenFolder),
+        (Page::Done, Press::Choose) => (Page::Done, cursor, Then::Close),
+    }
+}
+
+/// report.txt with the kind and the player's line in place of "Kind: not chosen yet".
+pub(super) fn with_answers(text: &str, kind: Option<usize>, line: &str) -> String {
+    let kind = kind.and_then(|k| KINDS.get(k)).copied().unwrap_or("not chosen");
+    let mut answer = format!("Kind: {kind}");
+    if !line.trim().is_empty() {
+        answer.push_str(&format!("\nThe player's line: {}", line.trim()));
+    }
+    text.replacen("Kind: not chosen yet", &answer, 1)
+}
+
+/// The report screen (RP-7, RP-8).
+#[derive(Resource, Default)]
+pub(super) struct ReportScreen {
+    pub open: bool,
+    pub just_changed: bool,
+    pub page: Page,
+    pub cursor: usize,
+    pub kind: Option<usize>,
+    pub line: String,
+    pub dir: PathBuf,
+    pub stamp: String,
+    root: Option<Entity>,
+    drawn: Option<String>,
+    /// The folders "opened" in a test run, where nothing is ever opened (RP test 7).
+    pub opened: Vec<PathBuf>,
+    /// Frames until OPTION's REPORT A PROBLEM makes the report (0: none asked).
+    pub pending: u8,
+}
+
+impl ReportScreen {
+    /// The game waits behind the screen.
+    pub fn blocks_field(&self) -> bool {
+        self.open || self.just_changed
+    }
+    /// Writes the answers into report.txt (the picture and the state are not touched).
+    fn save_answers(&self) {
+        let path = self.dir.join(FILES[1]);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let _ = std::fs::write(&path, with_answers(&text, self.kind, &self.line));
+        }
+    }
+}
+
+/// OPEN THE FOLDER (RP-8): the one way the game opens anything for a report. A test run only records it, so
+/// no window opens on the test PC (the owner streams it).
+fn open_folder(screen: &mut ReportScreen) {
+    if test_run(&std::env::args().collect::<Vec<_>>()) {
+        screen.opened.push(screen.dir.clone());
+    } else {
+        let _ = std::process::Command::new("explorer.exe").arg(&screen.dir).spawn();
+    }
+}
+
+/// PreUpdate, after the controller is read: the screen takes every key while it is up, so nothing behind it
+/// moves (RP-7: the game waits and goes on exactly where it was).
+pub(super) fn controls(mut keys: ResMut<ButtonInput<KeyCode>>, mut typed: MessageReader<bevy::input::keyboard::KeyboardInput>, mut screen: ResMut<ReportScreen>) {
+    let typed: Vec<bevy::input::keyboard::KeyboardInput> = typed.read().cloned().collect();
+    if !screen.open {
+        if screen.just_changed {
+            // The key that closed the screen is not also a key for what is behind it.
+            screen.just_changed = false;
+            keys.reset_all();
+        }
+        return;
+    }
+    if screen.just_changed {
+        // F8 is not also an answer.
+        screen.just_changed = false;
+        keys.reset_all();
+        return;
+    }
+    let screen = &mut *screen;
+    // On the line the keyboard types; Enter goes on and Esc keeps it as it is. A controller's A (Space with no
+    // letter typed) goes on, its B (Backspace with no key typed) keeps it as it is.
+    if screen.page == Page::Line {
+        use bevy::input::keyboard::Key;
+        let mut typed_space = false;
+        let mut typed_backspace = false;
+        for ev in typed.iter().filter(|e| e.state.is_pressed()) {
+            match &ev.logical_key {
+                Key::Backspace => {
+                    typed_backspace = true;
+                    screen.line.pop();
+                }
+                Key::Space => {
+                    typed_space = true;
+                    if screen.line.chars().count() < LINE_MAX {
+                        screen.line.push(' ');
+                    }
+                }
+                Key::Character(t) => {
+                    for ch in t.chars().filter(|c| !c.is_control()) {
+                        if screen.line.chars().count() < LINE_MAX {
+                            screen.line.push(ch);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let went_on = keys.just_pressed(KeyCode::Enter) || (keys.just_pressed(KeyCode::Space) && !typed_space);
+        let close = keys.just_pressed(KeyCode::Escape) || (keys.just_pressed(KeyCode::Backspace) && !typed_backspace);
+        keys.reset_all();
+        if went_on || close {
+            screen.save_answers();
+            if close {
+                screen.open = false;
+                screen.just_changed = true;
+            } else {
+                let (page, cursor, _) = step(screen.page, screen.cursor, Press::Choose);
+                screen.page = page;
+                screen.cursor = cursor;
+            }
+        }
+        return;
+    }
+    let pressed = [
+        (KeyCode::ArrowUp, Press::Up),
+        (KeyCode::KeyW, Press::Up),
+        (KeyCode::ArrowDown, Press::Down),
+        (KeyCode::KeyS, Press::Down),
+        (KeyCode::Space, Press::Choose),
+        (KeyCode::Enter, Press::Choose),
+        (KeyCode::Escape, Press::Back),
+        (KeyCode::Backspace, Press::Back),
+        (KeyCode::ShiftLeft, Press::Back),
+    ]
+    .into_iter()
+    .find(|(k, _)| keys.just_pressed(*k));
+    keys.reset_all();
+    let Some((_, p)) = pressed else { return };
+    if screen.page == Page::Kind && p == Press::Choose {
+        screen.kind = Some(screen.cursor);
+        screen.save_answers();
+    }
+    let (page, cursor, then) = step(screen.page, screen.cursor, p);
+    screen.page = page;
+    screen.cursor = cursor;
+    match then {
+        Then::Stay => {}
+        Then::OpenFolder => open_folder(screen),
+        Then::Close => {
+            screen.save_answers();
+            screen.open = false;
+            screen.just_changed = true;
+        }
+    }
+}
+
+/// Draws the screen in the menus' look (RP-7).
+pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Option<Res<ui_tokens::Fonts>>, icons: Option<Res<ui_icons::Icons>>, pad: Res<gamepad::Pad>) {
+    use ui_parts as parts;
+    use ui_tokens as t;
+    let screen = &mut *screen;
+    if !screen.open {
+        if let Some(root) = screen.root.take() {
+            c.entity(root).despawn();
+        }
+        screen.drawn = None;
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let pad_ui = pad.shows_pad();
+    let state = format!("{:?} {} {:?} {} {pad_ui}", screen.page, screen.cursor, screen.kind, screen.line);
+    if screen.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = screen.root.take() {
+        c.entity(root).despawn();
+    }
+    screen.drawn = Some(state);
+    let kit = parts::Kit { fonts: &fonts, icons: &icons, mock: false };
+    use bevy::input::gamepad::GamepadButton as Gb;
+    let (ok, back) = if pad_ui { (pad.name(Gb::South), pad.name(Gb::East)) } else { (prompt_keys::OK, prompt_keys::BACK) };
+    let (question, help, prompts): (&str, String, Vec<(&str, &str)>) = match screen.page {
+        Page::Kind => ("WHAT KIND OF PROBLEM?", format!("Saved in reports\\{}. Nothing is sent by itself.", screen.stamp), vec![(ok, "OK"), (back, "KEEP AS IT IS")]),
+        Page::Line => (
+            "ADD A LINE (YOU MAY LEAVE IT EMPTY)",
+            if pad_ui { "Type on the keyboard if you like, or go on.".to_string() } else { format!("Type what happened, up to {LINE_MAX} letters.") },
+            if pad_ui { vec![(ok, "GO ON"), (back, "KEEP AS IT IS")] } else { vec![("Enter", "GO ON"), ("Esc", "KEEP AS IT IS")] },
+        ),
+        Page::Done => ("THE REPORT IS SAVED", format!("In reports\\{} beside your saves. Nothing is sent by itself.", screen.stamp), vec![(ok, "OK"), (back, "CLOSE")]),
+    };
+    let page = screen.page;
+    let cursor = screen.cursor;
+    let shown = if screen.line.is_empty() { "-".to_string() } else { format!("{}_", screen.line) };
+    let root = c
+        .spawn((Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }, GlobalZIndex(t::MENU_Z + 20)))
+        .with_children(|root| {
+            parts::dim(root);
+            parts::panel(root, Node { width: px(t::DIALOG_W + 120.), flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(t::PANEL_ROW_GAP), ..default() }, |b| {
+                b.spawn(kit.text(t::ROW_NAME, "REPORT A PROBLEM", t::INK));
+                b.spawn(kit.text(t::BODY, question, t::INK));
+                match page {
+                    Page::Kind => {
+                        for (i, k) in KINDS.iter().enumerate() {
+                            parts::panel_button(b, &kit, k, i == cursor, t::Accent::Flame);
+                        }
+                    }
+                    Page::Line => {
+                        b.spawn(kit.text(t::BODY, shown.clone(), t::INK));
+                    }
+                    Page::Done => {
+                        for (i, k) in DONE_CHOICES.iter().enumerate() {
+                            parts::panel_button(b, &kit, k, i == cursor, t::Accent::Flame);
+                        }
+                    }
+                }
+            });
+            parts::help_line(root, &kit, &help);
+            parts::prompt_bar(root, &kit, &prompts);
+        })
+        .id();
+    screen.root = Some(root);
+}
+
+/// The game's last lines (RP-4), kept in memory as they are written: everything the game prints to its
+/// error stream goes through `GameLog::tee` once at start.
+#[derive(Resource, Clone, Default)]
+pub(super) struct GameLog(pub std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
+
+/// Lines kept (RP-4).
+pub(super) const LINES: usize = 300;
+
+/// The one store of the game's last lines, filled from the first line on (before the app exists).
+static LOG: std::sync::OnceLock<GameLog> = std::sync::OnceLock::new();
+pub(crate) fn game_log() -> &'static GameLog {
+    LOG.get_or_init(GameLog::default)
+}
+/// One line the game printed (the crate's `eprintln!` comes through here).
+pub(crate) fn log_line(line: &str) {
+    for l in line.lines() {
+        game_log().push(l);
+    }
+}
+
+/// The engine's own log (warnings, errors and its info lines, as its filter lets through) into the same
+/// store, beside the screen output Bevy already writes.
+pub(super) fn log_layer(_app: &mut App) -> Option<bevy::log::BoxedLayer> {
+    Some(Box::new(Tee))
+}
+struct Tee;
+struct Message(String);
+impl bevy::log::tracing::field::Visit for Message {
+    fn record_debug(&mut self, field: &bevy::log::tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        } else {
+            self.0.push_str(&format!(" {}={value:?}", field.name()));
+        }
+    }
+}
+impl<S: bevy::log::tracing::Subscriber> bevy::log::tracing_subscriber::Layer<S> for Tee {
+    fn on_event(&self, event: &bevy::log::tracing::Event<'_>, _ctx: bevy::log::tracing_subscriber::layer::Context<'_, S>) {
+        let mut m = Message(String::new());
+        event.record(&mut m);
+        let meta = event.metadata();
+        log_line(&format!("{} {}: {}", meta.level(), meta.target(), m.0));
+    }
+}
+
+impl GameLog {
+    pub fn lines(&self) -> Vec<String> {
+        self.0.lock().map(|l| l.iter().cloned().collect()).unwrap_or_default()
+    }
+    /// Adds one line, dropping the oldest past `LINES`.
+    pub fn push(&self, line: &str) {
+        if let Ok(mut l) = self.0.lock() {
+            l.push_back(line.trim_end().to_string());
+            while l.len() > LINES {
+                l.pop_front();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RP test 1: nothing personal. Made-up paths and names never reach the text.
+    #[test]
+    fn a_report_names_no_person_and_no_pc() {
+        let game = Path::new(r"C:\Users\Somebody\Games\FireRed Reforged 3D");
+        let raw = r"Screenshot saved to C:\Users\Somebody\Games\FireRed Reforged 3D\saves\reports\x\picture.png
+asset c:/users/somebody/games/firered reforged 3d/assets/models/red.glb
+config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
+        let out = scrub(raw, game, Some(r"C:\Users\Somebody"), Some("Somebody"), Some("DESKTOP-ABC123"));
+        for gone in ["Somebody", "somebody", "DESKTOP-ABC123"] {
+            assert!(!out.contains(gone), "{gone} is still in:\n{out}");
+        }
+        assert!(out.contains(r"<game folder>\saves\reports\x\picture.png"), "{out}");
+        assert!(out.contains("<game folder>/assets/models/red.glb"), "{out}");
+        assert!(out.contains(r"<user folder>\AppData") && out.contains("<pc>") && out.contains("<user>"), "{out}");
+    }
+
+    /// RP test 2: a report holds its three files and no other; ten are kept and only their own files go.
+    #[test]
+    fn ten_reports_are_kept_and_only_their_files_are_removed() {
+        assert_eq!(FILES, ["picture.png", "report.txt", "state.json"]);
+        let dir = std::env::temp_dir().join(format!("fr3d-report-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let reports = dir.join("reports");
+        for i in 0..12 {
+            let f = reports.join(format!("2026-11-29 10.00.{i:02}"));
+            std::fs::create_dir_all(&f).unwrap();
+            for name in FILES {
+                std::fs::write(f.join(name), b"x").unwrap();
+            }
+        }
+        // Something that is not a report's file stays, and so does its folder.
+        std::fs::write(reports.join("2026-11-29 10.00.00").join("mine.txt"), b"keep").unwrap();
+        prune(&reports);
+        let left: Vec<String> = std::fs::read_dir(&reports).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(left.len(), KEEP + 1, "{left:?}");
+        assert!(reports.join("2026-11-29 10.00.00").join("mine.txt").exists());
+        assert!(!reports.join("2026-11-29 10.00.01").exists(), "the oldest report goes");
+        assert!(reports.join("2026-11-29 10.00.11").join("state.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// RP-7, RP-8: A walks kinds -> line -> DONE; DONE's A opens the folder or closes; B closes anywhere.
+    #[test]
+    fn the_screen_goes_kind_line_done_and_b_always_closes() {
+        assert_eq!(step(Page::Kind, 0, Press::Up), (Page::Kind, KINDS.len() - 1, Then::Stay));
+        assert_eq!(step(Page::Kind, 2, Press::Choose), (Page::Line, 0, Then::Stay));
+        assert_eq!(step(Page::Line, 0, Press::Choose), (Page::Done, 0, Then::Stay));
+        assert_eq!(step(Page::Done, 0, Press::Choose), (Page::Done, 0, Then::OpenFolder));
+        assert_eq!(step(Page::Done, 1, Press::Choose), (Page::Done, 1, Then::Close));
+        for page in [Page::Kind, Page::Line, Page::Done] {
+            assert_eq!(step(page, 0, Press::Back).2, Then::Close);
+        }
+        assert!(KINDS.iter().chain(DONE_CHOICES.iter()).all(|k| !k.chars().any(|c| c.is_ascii_lowercase())), "choices in capitals (D-185)");
+        let text = "FireRed Reforged 3D: a report of a problem\n\nKind: not chosen yet\n\nVersion: 0.8.0\n";
+        let out = with_answers(text, Some(1), "  fell through the bridge ");
+        assert!(out.contains("Kind: STUCK OR CANNOT GO ON\nThe player's line: fell through the bridge\n"), "{out}");
+        assert!(with_answers(text, None, "").contains("Kind: not chosen\n"));
+    }
+
+    /// RP-4: the rules in plain words, as OPTION names them.
+    #[test]
+    fn the_rules_read_as_option_names_them() {
+        use firered_native_prototype::core::Rules;
+        assert_eq!(rules_words(Rules::modern()), "MODERN");
+        assert_eq!(rules_words(Rules::firered()), "FIRERED ORIGINAL");
+        let mut r = Rules::modern();
+        r.remember_moves = !r.remember_moves;
+        let w = rules_words(r);
+        assert!(w.starts_with("CUSTOM (from MODERN: REMEMBER MOVES "), "{w}");
+        assert!(!w.contains('{') && !w.contains("Rules"), "{w}");
+        assert!(windows_version().starts_with("Windows"));
+    }
+
+    #[test]
+    fn the_log_keeps_its_last_lines() {
+        let log = GameLog::default();
+        for i in 0..LINES + 5 {
+            log.push(&format!("line {i}\n"));
+        }
+        let l = log.lines();
+        assert_eq!(l.len(), LINES);
+        assert_eq!(l[0], "line 5");
+        assert_eq!(l.last().unwrap(), &format!("line {}", LINES + 4));
+    }
+}

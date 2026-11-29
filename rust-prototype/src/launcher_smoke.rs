@@ -99,7 +99,7 @@ pub(super) fn drive(
         MessageWriter<bevy::window::CursorMoved>,
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
-    (texts, nodes, children): (Texts, Query<&ComputedNode>, Query<&Children>),
+    (texts, nodes, children, report): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -411,8 +411,47 @@ pub(super) fn drive(
                 _ => {
                     let asking = title.asking();
                     sm.check("Delete does nothing on an empty card", title.card_cursor() == 3 && !asking, format!("card {}, asking {asking}", title.card_cursor()));
-                    sm.step = 98;
+                    sm.step = 13;
+                    sm.t = 0;
                 }
+            }
+        }
+        // RP1: F8 saves a report beside the saves, with its three files and nothing personal in it; the small
+        // screen asks the kind, takes a line, and DONE's OPEN THE FOLDER is only recorded in a test run.
+        13 => {
+            match sm.t {
+                10 => keys.press(KeyCode::F8),
+                40 => {
+                    sm.check("F8 opens the report screen on its kinds", report.open && report.page == crate::report::Page::Kind, format!("open {}, {:?}", report.open, report.page));
+                    shot(sm, &mut c, "report-kind");
+                }
+                50 => keys.press(KeyCode::ArrowDown),
+                60 => keys.press(KeyCode::Space),
+                75 => {
+                    sm.check("A on STUCK OR CANNOT GO ON goes to the line", report.page == crate::report::Page::Line && report.kind == Some(1), format!("{:?}, kind {:?}", report.page, report.kind));
+                    keys.press(KeyCode::Enter);
+                }
+                90 => shot(sm, &mut c, "report-done"),
+                100 => keys.press(KeyCode::Space),
+                115 => {
+                    let opened = report.opened.len();
+                    sm.check("OPEN THE FOLDER is only recorded in a test run (nothing opens)", opened == 1 && report.open, format!("recorded {opened}"));
+                    keys.press(KeyCode::Escape);
+                }
+                140 => {
+                    let reports = session.folder().join("reports");
+                    let dirs: Vec<std::path::PathBuf> = std::fs::read_dir(&reports).into_iter().flatten().flatten().map(|e| e.path()).collect();
+                    let files: Vec<String> = dirs.first().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+                    let mut sorted = files.clone();
+                    sorted.sort();
+                    sm.check("the report has its three files and the screen closed", !report.open && dirs.len() == 1 && sorted == crate::report::FILES, format!("open {}, {} folder(s): {files:?}", report.open, dirs.len()));
+                    let text = dirs.first().and_then(|d| std::fs::read_to_string(d.join("report.txt")).ok()).unwrap_or_default();
+                    let named = [std::env::var("USERNAME").ok(), std::env::var("COMPUTERNAME").ok()].into_iter().flatten().filter(|n| n.len() >= 2).any(|n| text.to_lowercase().contains(&n.to_lowercase()));
+                    sm.check("report.txt holds the kind, names no user and no PC, and says where", !named && text.contains("Kind: STUCK OR CANNOT GO ON") && text.contains("Where: ") && text.contains("The game's last"), format!("{} letters; names the user or PC: {named}", text.len()));
+                    sm.step = 98;
+                    sm.t = 0;
+                }
+                _ => {}
             }
         }
         98 | 99 => {
@@ -428,6 +467,10 @@ pub(super) fn drive(
                 "error": (!session.error.is_empty()).then(|| session.error.clone()),
             });
             let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+            // The report the F8 step made stays readable after the run (RP-6 review): its text beside the result.
+            if let Some(report) = std::fs::read_dir(sm.saves.join("reports")).into_iter().flatten().flatten().map(|e| e.path().join("report.txt")).find(|p| p.exists()) {
+                let _ = std::fs::copy(report, path.with_file_name("launcher-smoke-report.txt"));
+            }
             let _ = std::fs::remove_dir_all(&sm.saves);
             exit.write(if passed { AppExit::Success } else { AppExit::from_code(1) });
             sm.result = None;

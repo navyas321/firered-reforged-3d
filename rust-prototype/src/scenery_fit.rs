@@ -206,7 +206,6 @@ pub(super) fn fit(
                 if let Some(cell) = nearest_sign(centre, &free) {
                     signs_used.push(cell);
                     let by = Vec3::new(cell.0 as f32 - centre.0, 0., cell.1 as f32 - centre.1);
-                    eprintln!("[fit] {} {name}: sign at {centre:.2?} -> cell {cell:?}", scene.0);
                     c.entity(e).insert(place(Affine3A::from_translation(by)));
                 }
                 continue;
@@ -220,14 +219,12 @@ pub(super) fn fit(
             let Some(i) = best_run(&fp, &all_runs) else { continue };
             if covered.contains(&i) {
                 // Its run is already covered by a longer part and its copies.
-                eprintln!("[fit] {} {name}: run {:?} is covered, hidden", scene.0, all_runs[i]);
                 c.entity(e).insert(Visibility::Hidden);
                 continue;
             }
             covered.push(i);
             let run = all_runs[i];
             let (factor, starts) = spans(fp.end - fp.start, &run);
-            eprintln!("[fit] {} {name}: {fp:?} -> {run:?}, {} part(s) at {factor:.3}", scene.0, starts.len());
             // In the world: stretch along the run about the part's own start, then carry that start to the
             // copy's place on the run's line.
             let start_world = if along_x { Vec3::new(fp.start, 0., fp.line) } else { Vec3::new(fp.line, 0., fp.start) } + origin;

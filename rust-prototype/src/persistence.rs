@@ -105,7 +105,7 @@ pub(super) struct Session {
         std::collections::HashMap<String, Vec<firered_native_prototype::actors::Template>>,
     pub(super) actor_initialized: bool,
     path: PathBuf,
-    active: bool,
+    pub(super) active: bool,
     /// The save file could not be read at start: the first save sets it aside instead of writing over it.
     unreadable: bool,
     /// Which file the unreadable one is (SAVE moves between saves, H-6).
@@ -163,6 +163,14 @@ fn civil(days: i64) -> (i64, i64, i64) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// The local date and time as a report's folder is named: "2026-11-29 14.03.22" (RP-3).
+pub fn local_stamp() -> String {
+    let t = now_secs() as i64 + local_offset_secs();
+    let (y, m, d) = civil(t.div_euclid(86_400));
+    let s = t.rem_euclid(86_400);
+    format!("{y:04}-{m:02}-{d:02} {:02}.{:02}.{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
 #[cfg(windows)]
@@ -513,6 +521,24 @@ impl Session {
         }
         self.path = super::files::path(&self.folder(), super::files::Slot::Manual(n));
         self.unreadable = self.unreadable_at.as_ref() == Some(&self.path);
+    }
+    /// The game's state at this instant in the save's own format, written nowhere and changing nothing (a
+    /// report's state.json, RP-5: a developer can start the game from it).
+    pub fn snapshot(&self, game: &Game) -> Result<Vec<u8>, String> {
+        let position = Position::capture(game);
+        let mut state = self.state.clone();
+        state.map = position.map.clone();
+        state.position = [position.cell.0, position.cell.1];
+        let saved = Save {
+            save_format: SAVE_FORMAT,
+            saved_at: now_secs(),
+            state,
+            exploration_fixture: position,
+            actors: self.actors.clone(),
+            actor_initialized: self.actor_initialized,
+            manual: None,
+        };
+        serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())
     }
     /// Save now (SAVE or F5). Returns FireRed's line for the text box (save.inc gText_PlayerSavedTheGame).
     pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
