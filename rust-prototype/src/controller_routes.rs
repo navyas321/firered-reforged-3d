@@ -19,7 +19,8 @@ enum Route {
     Gesture(&'static str),
     /// Done another way on the controller, named here.
     Via(&'static str),
-    /// Listed in `gamepad::KEYBOARD_ONLY`.
+    /// Listed in `gamepad::KEYBOARD_ONLY` (none since the launcher's NEW GAME, BL-3014).
+    #[allow(dead_code)]
     KeyboardOnly,
 }
 use Route::*;
@@ -70,6 +71,9 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("start_menu.rs", "choose", &[K::Space, K::Enter], Key(Ctx::StartMenu, b(B::South))),
     ("start_menu.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),
     ("start_menu.rs", "party order", &[K::KeyT], Key(Ctx::StartMenu, b(B::West))),
+    ("launcher.rs", "move the cursor", &MOVE, Key(Ctx::StartMenu, b(B::DPadUp))),
+    ("launcher.rs", "choose", &[K::Space, K::Enter], Key(Ctx::StartMenu, b(B::South))),
+    ("launcher.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),
     // Battle.
     ("battle_screen.rs", "a move", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4], Key(FIGHT, b(B::South))),
     ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(B::RightTrigger))),
@@ -90,9 +94,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("main.rs", "close OPTION; leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
     ("main.rs", "game speed", &[K::KeyZ], Gesture("hold L3")),
     ("main.rs", "the practice battle", &[K::KeyB], Key(FIELD, b(B::North))),
-    ("main.rs", "the start question", &[K::Digit1, K::Digit2], Key(Ctx::Choice, b(B::East))),
     ("main.rs", "save", &[K::F5], Via("SAVE in the start menu")),
-    ("main.rs", "start a new game", &[K::KeyR], KeyboardOnly),
+    ("main.rs", "reset the camera", &[K::KeyR], Key(FIELD, b(B::RightThumb))),
     ("main.rs", "turn the camera", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     ("main.rs", "talk, interact", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
     ("main.rs", "walk", &MOVE, Key(FIELD, Source::Stick(Dir::Left))),
@@ -112,6 +115,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("pokedex_screen.rs", include_str!("pokedex_screen.rs")),
     ("option_screen.rs", include_str!("option_screen.rs")),
     ("start_menu.rs", include_str!("start_menu.rs")),
+    ("launcher.rs", include_str!("launcher.rs")),
     ("battle_screen.rs", include_str!("battle_screen.rs")),
     ("field_screen.rs", include_str!("field_screen.rs")),
     ("main.rs", include_str!("main.rs")),

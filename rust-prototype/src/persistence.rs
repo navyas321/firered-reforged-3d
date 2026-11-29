@@ -97,15 +97,6 @@ struct Save {
     manual: Option<u8>,
 }
 
-/// Asked at start: the recovery point is newer than the save.
-pub(super) struct Question {
-    pub place: String,
-    pub stopped: String,
-    /// When the save was made; None when there is no save (then 2 means a new game).
-    pub saved: Option<String>,
-    recovery: Box<Save>,
-}
-
 #[derive(Resource)]
 pub(super) struct Session {
     pub(super) data: Data,
@@ -118,7 +109,6 @@ pub(super) struct Session {
     /// The save file could not be read at start: the first save sets it aside instead of writing over it.
     unreadable: bool,
     pub error: String,
-    pub question: Option<Question>,
     /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
     pub notice: Option<(String, f32)>,
     /// OPTION's AUTOSAVE (BL-2960, D-79): off by default; off, no autosave is written at all.
@@ -317,7 +307,6 @@ impl Session {
         // The old file, readable or not, is now the reset backup.
         self.unreadable = false;
         self.error.clear();
-        self.question = None;
         Ok(())
     }
     pub fn open(path: PathBuf, enabled: bool, game: &mut Game, world: &World) -> Self {
@@ -335,7 +324,6 @@ impl Session {
             active: enabled,
             unreadable: false,
             error: String::new(),
-            question: None,
             notice: None,
             autosave: false,
         };
@@ -356,40 +344,35 @@ impl Session {
         } else {
             None
         };
-        if let Some(saved) = &save {
-            session.apply(saved.clone(), game, world);
+        if let Some(saved) = save {
+            session.apply(saved, game, world);
         }
-        // A recovery point newer than the save (or with no save at all): ask which to continue from.
-        if let Ok(recovery) = read_save(&session.recovery_path(), &session.data, world) {
-            let newer = save.as_ref().is_none_or(|s| recovery.saved_at > s.saved_at);
-            // Offered too when the save itself could not be read: the recovery point may be all there is.
-            if newer {
-                session.question = Some(Question {
-                    place: world.map(&recovery.exploration_fixture.map).name.clone(),
-                    stopped: when(recovery.saved_at),
-                    saved: save.as_ref().map(|s| when(s.saved_at)),
-                    recovery: Box::new(recovery),
-                });
-            }
+        // No question at start any more (the launcher design v2, H-17): CONTINUE loads the newest save and
+        // LOAD GAME the others, the autosave among them.
+        session
+    }
+    /// LOAD GAME on the AUTOSAVE (H-5, H-9): the autosave beside `save` and its game. For SAVE 1 to SAVE 3
+    /// the game then saves to the manual save it last used (SAVE 1 when it never saved).
+    pub fn open_from_autosave(save: &Path, game: &mut Game, world: &World) -> Self {
+        use super::files::{MANUAL, Slot, manual_of, path};
+        let autosave = recovery_path(save);
+        let data = Data::source();
+        let found = read_save(&autosave, &data, world);
+        let target = match (manual_of(save), found.as_ref().ok().and_then(|s| s.manual)) {
+            (Some(_), Some(m)) => path(save.parent().unwrap_or(Path::new("")), Slot::Manual(usize::from(m).clamp(1, MANUAL))),
+            _ => save.to_path_buf(),
+        };
+        let mut session = Self::open(target, true, game, world);
+        match found {
+            Ok(saved) => session.apply(saved, game, world),
+            Err(e) => session.error = format!("The autosave could not be read ({e})."),
         }
         session
     }
-    /// LOAD GAME on the AUTOSAVE (H-5, H-9): the autosave's game, whose SAVE writes the manual save that game
-    /// last used (SAVE 1 when it never saved). Used by the launcher (T2).
-    #[allow(dead_code)]
-    pub fn open_autosave(base: &Path, game: &mut Game, world: &World) -> Self {
-        let autosave = super::files::path(base, super::files::Slot::Autosave);
-        let data = Data::source();
-        let found = read_save(&autosave, &data, world);
-        let manual = found.as_ref().ok().and_then(|s| s.manual).map_or(1, usize::from).clamp(1, super::files::MANUAL);
-        let mut session = Self::open(super::files::path(base, super::files::Slot::Manual(manual)), true, game, world);
-        match found {
-            Ok(saved) => {
-                session.apply(saved, game, world);
-                session.question = None;
-            }
-            Err(e) => session.error = format!("The autosave could not be read ({e})."),
-        }
+    /// NEW GAME (H-7): a new game that saves to `save` when the player chooses SAVE; nothing is read or written now.
+    pub fn new_game(save: PathBuf, game: &mut Game, world: &World) -> Self {
+        let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
+        session.active = true;
         session
     }
     fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
@@ -416,23 +399,6 @@ impl Session {
         self.autosave = self.state.rules().autosave();
         self.actors = saved.actors;
         self.actor_initialized = saved.actor_initialized;
-    }
-    /// The answer to the start question: true continues from the recovery point.
-    pub fn answer(&mut self, from_recovery: bool, game: &mut Game, world: &World) {
-        if let Some(q) = self.question.take() {
-            // With AUTOSAVE off, an autosave left by an earlier version is offered this once, then kept
-            // aside under its own name (never deleted) so it is not offered again (D-79).
-            if !self.autosave {
-                let aside = self.path.with_extension(format!("autosave-{}.bak", now_secs()));
-                let _ = std::fs::rename(self.recovery_path(), aside);
-            }
-            if from_recovery {
-                self.apply(*q.recovery, game, world);
-            } else if q.saved.is_none() {
-                // No save: "2" is a new game.
-                self.state = new_state(&self.data, new_game_seed(&[]));
-            }
-        }
     }
     /// One bag (T1): the scripts-off game's Route 1 Potion goes into the real bag when picked up.
     fn absorb_fixture_items(&mut self, game: &Game) {
@@ -503,7 +469,7 @@ impl Session {
         serde_json::json!({
             "party": party, "bag": bag, "money": self.state.money, "in_pc": in_pc,
             "map": game.map, "position": [game.position.0, game.position.1], "respawn": self.state.respawn,
-            "error": self.error, "asks_recovery": self.question.is_some(),
+            "error": self.error,
         })
     }
     /// Test runs only: saving on, to a file of the run's own, so the Team smoke can show the overwrite
@@ -530,7 +496,7 @@ impl Session {
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
-        if !self.active || !self.autosave || self.question.is_some() {
+        if !self.active || !self.autosave {
             return Ok(());
         }
         self.store(&self.recovery_path(), game)
@@ -630,30 +596,19 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
             || in_bag(&loaded) != in_bag(&session)
             || loaded.actors != session.actors
             || !loaded.actor_initialized
-            || loaded.question.is_some()
         {
             return Err("Save and load did not round-trip".into());
         }
-        // A newer recovery point asks; answering 1 continues from it.
-        std::thread::sleep(std::time::Duration::from_millis(1100));
-        restored.position = Cell(restored.position.0, restored.position.1);
+        // An autosave, then loading it (the launcher's LOAD GAME on the AUTOSAVE).
+        loaded.autosave = true;
         restored.facing = Cell(0, 1);
         loaded.save_recovery(&restored)?;
         let mut again = Game::new(world, "pallet");
-        let mut asked = Session::open(path.clone(), true, &mut again, world);
-        if asked.question.is_none() {
-            return Err("A newer recovery point was not offered".into());
+        let mut from_autosave = Session::open_from_autosave(&path, &mut again, world);
+        if again.facing != Cell(0, 1) || !from_autosave.error.is_empty() {
+            return Err("Loading the autosave did not restore it".into());
         }
-        asked.answer(true, &mut again, world);
-        if again.facing != Cell(0, 1) {
-            return Err("Continuing from the recovery point did not restore it".into());
-        }
-        // Saving makes the save the newest again: no question.
-        asked.save_now(&again)?;
-        let mut quiet = Game::new(world, "pallet");
-        if Session::open(path.clone(), true, &mut quiet, world).question.is_some() {
-            return Err("The question came back after saving".into());
-        }
+        from_autosave.save_now(&again)?;
         // Starting over keeps a backup and clears progress.
         loaded.reset(&mut restored, true)?;
         let mut reset_game = Game::new(world, "pallet");
@@ -763,10 +718,11 @@ mod tests {
         let bad = b"not a save".to_vec();
         std::fs::write(&path, &bad).unwrap();
         let mut game = Game::new(&world, "pallet");
-        let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 3);
+        let session = Session::open_with_seed(path.clone(), true, &mut game, &world, 3);
         assert!(!session.error.is_empty());
-        assert!(session.question.is_some(), "the recovery point is offered");
-        session.answer(true, &mut game, &world);
+        // The autosave can still be loaded (the launcher's LOAD GAME); saving then sets the bad file aside.
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_from_autosave(&path, &mut game, &world);
         assert_eq!(game.facing, Cell(1, 0));
         let aside = |dir: &Path| {
             let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -864,9 +820,9 @@ mod tests {
         session.save_recovery(&game).unwrap();
         assert!(path(&base, Slot::Autosave).exists());
         let mut game = Game::new(&world, "pallet");
-        let mut loaded = Session::open_autosave(&base, &mut game, &world);
+        let mut loaded = Session::open_from_autosave(&path(&base, Slot::Manual(1)), &mut game, &world);
         assert_eq!(game.facing, Cell(1, 0), "the autosave's game");
-        assert!(loaded.question.is_none() && loaded.error.is_empty(), "{}", loaded.error);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
         loaded.save_now(&game).unwrap();
         assert!(path(&base, Slot::Manual(2)).exists() && !path(&base, Slot::Manual(1)).exists(), "saves back to SAVE 2");
         let _ = std::fs::remove_dir_all(&base);

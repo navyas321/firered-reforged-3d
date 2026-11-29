@@ -65,7 +65,7 @@ enum Dir {
 /// D-50: the deliberate keyboard-only actions, in one place (each with its reason). Every other action of
 /// every screen has a controller route, checked by the tests in controller_routes.rs.
 #[cfg_attr(not(test), allow(dead_code))] // read by the tests in controller_routes.rs
-pub(super) const KEYBOARD_ONLY: [(KeyCode, &str); 1] = [(KeyCode::KeyR, "OPTION: R twice starts a new game, until the launcher's NEW GAME (D-101)")];
+pub(super) const KEYBOARD_ONLY: [(KeyCode, &str); 0] = [];
 
 #[cfg(test)]
 #[path = "controller_routes.rs"]
@@ -422,9 +422,16 @@ fn context(
     field: &field_screen::Field,
     session: &persistence::Session,
     menu: &super::start_menu::StartMenu,
+    launcher: &super::launcher::Launcher,
 ) -> Ctx {
     if p.menu {
         Ctx::Menu
+    } else if launcher.open && launcher.asking.is_some() {
+        // NEW GAME's question, as SAVE's: B and Menu never answer YES.
+        Ctx::SaveQuestion
+    } else if launcher.open {
+        // The launcher: D-pad moves, A or Menu chooses, B goes back.
+        Ctx::StartMenu
     } else if menu.open && menu.asking.is_some() {
         Ctx::SaveQuestion
     } else if menu.open {
@@ -438,9 +445,6 @@ fn context(
             Some(b_cancels) => Ctx::MultiChoice { b_cancels },
             None => Ctx::Choice,
         }
-    } else if session.question.is_some() {
-        // The start question (save or recovery point): A / B answer 1 / 2.
-        Ctx::Choice
     } else if field.active() || s.game.dialogue.is_some() {
         Ctx::Dialogue
     } else if slice_start::needs_starter(p, session) {
@@ -463,17 +467,17 @@ pub(super) fn translate(
     pads: Query<(Entity, &Gamepad)>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut pad: ResMut<Pad>,
-    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>, Res<super::start_menu::StartMenu>),
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>, Res<super::start_menu::StartMenu>, Res<super::launcher::Launcher>),
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
     (window, time): (Query<&Window, With<PrimaryWindow>>, Res<Time>),
 ) {
-    let (p, s, battle, field, session, menu) = state;
+    let (p, s, battle, field, session, menu, launcher) = state;
     let pad = &mut *pad;
     pad.option_pick = None;
     pad.connected = !pads.is_empty() && !controllers_ignored();
-    let ctx = context(&p, &s, &battle, &field, &session, &menu);
+    let ctx = context(&p, &s, &battle, &field, &session, &menu, &launcher);
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {

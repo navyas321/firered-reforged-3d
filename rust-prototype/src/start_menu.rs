@@ -199,8 +199,9 @@ impl StartMenu {
 }
 
 /// Where the menu may open: where you can walk (as the Team screen, D-40), not on the Team screen.
-fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, returning: bool, field: &field_screen::Field, session: &persistence::Session, team: &team_screen::Team) -> bool {
+fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, returning: bool, field: &field_screen::Field, _session: &persistence::Session, team: &team_screen::Team) -> bool {
     !p.menu
+        && !p.title
         && !team.open
         && !team.just_closed
         && !battle.active
@@ -208,7 +209,6 @@ fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, ret
         && s.game.dialogue.is_none()
         && !field.active()
         && !s.game.busy()
-        && session.question.is_none()
 }
 
 /// Before the field's input: opens and closes the menu, moves the cursor, acts on a choice, comes back
@@ -233,7 +233,7 @@ pub(super) fn controls(
     let menu = &mut *menu;
     menu.just_changed = false;
     // Play time (the top-left chip; saved with the game), once a game is under way.
-    if session.question.is_none() && !session.state.party.is_empty() {
+    if !session.state.party.is_empty() {
         menu.play_fraction += time.delta_secs();
         let whole = menu.play_fraction.floor();
         if whole >= 1. {

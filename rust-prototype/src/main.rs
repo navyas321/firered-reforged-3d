@@ -17,6 +17,7 @@ mod music;
 mod models;
 mod files;
 mod imports;
+mod launcher;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -115,6 +116,8 @@ struct Preferences {
     angle: f32,
     menu: bool,
     reset_pending: bool,
+    /// The launcher is open or closed this frame (BL-3014): the start menu and the Team screen stay shut.
+    title: bool,
     /// Borderless fullscreen (display.rs).
     fullscreen: bool,
     /// The player hid the field text box with F1 / View. Not saved: every run starts with it shown.
@@ -171,6 +174,7 @@ impl Preferences {
             angle: 0.,
             menu: false,
             reset_pending: false,
+            title: false,
             fullscreen: ini.contains("fullscreen=1"),
             hud_hidden: false,
             saved_fullscreen: ini.contains("fullscreen=1"),
@@ -265,7 +269,6 @@ fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Sessi
         || slice_start::needs_starter(p, session)
         || !session.error.is_empty()
         || p.speed_hint.left > 0.
-        || session.question.is_some()
         || session.notice.is_some()
 }
 impl Simulation {
@@ -488,13 +491,14 @@ fn main() {
     // any window opens.
     let save_report = args.iter().position(|a| a == "--save-report").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Progress loads on start, always (T1); test runs never touch the player's save.
-    let mut persistence = persistence::Session::open_with_seed(
-        base.join("native-state.json"),
-        !qa || save_report.is_some(),
-        &mut game,
-        &world,
-        persistence::new_game_seed(&args),
-    );
+    // The launcher's saves (BL-3014): the game opens on the newest save, behind the launcher; the update
+    // test (--save-report) and test runs on SAVE 1 as before.
+    let start_save = if qa || save_report.is_some() { files::Slot::Manual(1) } else { files::newest(&base, &world).unwrap_or(files::Slot::Manual(1)) };
+    let mut persistence = if start_save == files::Slot::Autosave {
+        persistence::Session::open_from_autosave(&files::path(&base, files::Slot::Manual(1)), &mut game, &world)
+    } else {
+        persistence::Session::open_with_seed(files::path(&base, start_save), !qa || save_report.is_some(), &mut game, &world, persistence::new_game_seed(&args))
+    };
     if let Some(out) = save_report {
         let mut report = persistence.report(&game);
         if args.iter().any(|a| a == "--save-now") {
@@ -505,6 +509,11 @@ fn main() {
         }
         let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
         return;
+    }
+    // Players start on the launcher; test runs never see it (H-15), except with --launcher (its captures).
+    let mut title_screen = launcher::Launcher::default();
+    if !qa || args.iter().any(|a| a == "--launcher") {
+        title_screen.open_on(base.clone(), &world);
     }
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
@@ -731,6 +740,7 @@ fn main() {
         ))
         .insert_resource(field)
         .insert_resource(persistence)
+        .insert_resource(title_screen)
         .insert_resource(battle)
         .insert_resource(battle_screen::Replay::new(
             battle_smoke,
@@ -876,7 +886,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -931,7 +941,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, start_menu::controls, input).chain(),
+                (boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::controls, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -974,7 +984,52 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, menu, bag, card, dex, evo, boxes): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>),
+    mut title_screen: ResMut<launcher::Launcher>,
 ) {
+    // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
+    if let Some(act) = title_screen.pending.take() {
+        let world = s.world.clone();
+        let base = title_screen.base.clone();
+        match act {
+            launcher::Act::Quit => {
+                exit.write(AppExit::Success);
+            }
+            launcher::Act::Load(files::Slot::Autosave) => {
+                *session = persistence::Session::open_from_autosave(&files::path(&base, files::Slot::Manual(1)), &mut s.game, &world);
+            }
+            launcher::Act::Load(slot) => {
+                *session = persistence::Session::open(files::path(&base, slot), true, &mut s.game, &world);
+            }
+            launcher::Act::New => {
+                // H-7: overwrites nothing. An autosave newer than every manual save is kept as an earlier copy
+                // before the new game's first autosave replaces it; SAVE proposes the first empty manual save.
+                if title_screen.newest == Some(files::Slot::Autosave) {
+                    let _ = files::remove(&base, files::Slot::Autosave);
+                }
+                let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
+                s.game = firered_native_prototype::Game::new(&world, "pallet");
+                *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);
+            }
+        }
+        if !matches!(act, launcher::Act::Quit) {
+            field.reset_world(&mut s);
+            *field = field_screen::Field::new(session.state.rng.next16());
+            battle.active = false;
+            s.free = firered_native_prototype::free::Controller::new(&s.game);
+            s.free_vector = [0., 0.];
+            let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+            s.place(&map, cell, Some(facing));
+            s.dirty = true;
+        }
+        title_screen.open = false;
+        title_screen.just_changed = true;
+    }
+    p.title = title_screen.blocks_field();
+    if title_screen.blocks_field() {
+        s.controls = Input::default();
+        s.free_vector = [0., 0.];
+        return;
+    }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
     if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() {
@@ -1049,25 +1104,6 @@ fn input(
         interact: s.controls.interact,
         ..Default::default()
     };
-    // The start question (T1): the recovery point is newer than the save. 1 continues from it.
-    if session.question.is_some() {
-        s.controls = Input::default();
-        s.free_vector = [0., 0.];
-        let answer = if keys.just_pressed(KeyCode::Digit1) {
-            Some(true)
-        } else if keys.just_pressed(KeyCode::Digit2) {
-            Some(false)
-        } else {
-            None
-        };
-        if let Some(from_recovery) = answer {
-            let world = s.world.clone();
-            session.answer(from_recovery, &mut s.game, &world);
-            let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
-            s.place(&map, cell, Some(facing));
-        }
-        return;
-    }
     // F5 saves while exploring.
     if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
         let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
@@ -1077,27 +1113,6 @@ fn input(
         s.controls = Input::default();
         // OPTION's row changed this frame (option_screen; the gamepad module reads the keys).
         let pick = pad.option_pick;
-        // R (twice) starts a new game: the one keyboard-only key left here until the launcher's NEW GAME (D-101).
-        if keys.just_pressed(KeyCode::KeyR) {
-            if p.reset_pending {
-                match session.reset(&mut s.game, true) {
-                    Ok(()) => {
-                        field.reset_world(&mut s);
-                        *field = field_screen::Field::new(session.state.rng.next16());
-                        battle.active = false;
-                        s.free = firered_native_prototype::free::Controller::new(&s.game);
-                        s.free_vector = [0., 0.];
-                        s.dirty = true;
-                        p.menu = false;
-                    }
-                    Err(e) => session.error = format!("Save reset failed: {e}"),
-                }
-                p.reset_pending = false;
-            } else {
-                p.reset_pending = true;
-            }
-            return;
-        }
         if pick == Some(KeyCode::Digit1) {
             p.orbit = !p.orbit;
             p.save();
@@ -1412,7 +1427,7 @@ fn hud(
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
-    let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu;
+    let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu && !p.title;
     if shown.0 != show {
         shown.0 = show;
     }
@@ -1441,22 +1456,6 @@ fn hud(
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
         add_line(&mut body, &format!("Game speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
-    }
-    if let Some(q) = &session.question {
-        let (one, two) = if pad_ui {
-            (pad.name(bevy::input::gamepad::GamepadButton::South), pad.name(bevy::input::gamepad::GamepadButton::East))
-        } else {
-            ("1", "2")
-        };
-        body = match &q.saved {
-            Some(saved) => format!(
-                "Continue from your autosave? You stopped at {} {} without saving.\n\n{one}: Continue from your autosave    {two}: Go back to your save from {}",
-                q.place,
-                q.stopped,
-                saved.trim_start_matches("on ")
-            ),
-            None => format!("Continue from your autosave? You stopped at {} {} without saving.\n\n{one}: Continue from your autosave    {two}: Start a new game", q.place, q.stopped),
-        };
     }
     if let Some((line, _)) = &session.notice {
         add_line(&mut body, line);
