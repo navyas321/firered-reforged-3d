@@ -22,6 +22,9 @@ enum Stage {
     Portraits,
     Sheet,
     Menu,
+    /// Wide and long kinds' portraits (whole, never cut by the picture's edge).
+    WidePortraits,
+    Wide,
     Done,
 }
 
@@ -71,6 +74,49 @@ const ENTRIES: [(&str, Icon, Accent); 7] = [
 
 /// FireRed's help sentence for POKéMON (the highlighted entry in the picture).
 const HELP_POKEMON: &str = "Check and organize POKéMON that are traveling with you in your party.";
+
+/// Saves a still picture from its CPU copy.
+fn save_picture(images: &Assets<Image>, handle: &Handle<Image>, path: &std::path::Path) {
+    if let Some(img) = images.get(handle) {
+        if let Ok(picture) = img.clone().try_into_dynamic() {
+            let _ = picture.to_rgba8().save(path);
+        }
+    }
+}
+
+/// Wide and long kinds, to see once that a portrait holds the whole Pokémon.
+const WIDE: [&str; 4] = ["BUTTERFREE", "ONIX", "GYARADOS", "DRAGONITE"];
+
+/// The wide and long kinds as cards and on big discs, over the screen backdrop.
+fn spawn_wide(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entity {
+    c.spawn((SheetRoot, full_screen(), GlobalZIndex(t::MENU_Z)))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: px(t::MARGIN),
+                right: px(t::MARGIN),
+                top: px(t::MARGIN / 2.),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(t::SHEET_SECTION_GAP),
+                ..default()
+            })
+            .with_children(|col| {
+                section(col, kit, "Portraits of wide and long kinds: whole, smaller in the disc, never cut", |r| {
+                    for (i, name) in WIDE.iter().enumerate() {
+                        let info = CardInfo { name: (*name).into(), level: 30, hp: 90, max_hp: 90, gender: None, status: None, portrait: pictures.get(i).cloned() };
+                        parts::card(r, kit, &info, CardState::Normal, Accent::Flame);
+                    }
+                });
+                section(col, kit, "The same on the big disc", |r| {
+                    for i in 0..WIDE.len() {
+                        parts::big_disc(r, pictures.get(i).cloned(), true);
+                    }
+                });
+            });
+        })
+        .id()
+}
 
 /// The picture's money (mock-up 1).
 const SAMPLE_MONEY: u32 = 1240;
@@ -147,17 +193,38 @@ pub(super) fn drive(
             if !portraits.done {
                 sheet.notes.push("portraits: not every model was ready in time".into());
             }
+            sheet.notes.extend(portraits.framing.iter().map(|f| format!("portrait framing: {f}")));
             // The portrait pictures themselves, for checking.
             for (i, img) in portraits.images.iter().enumerate() {
-                c.spawn(Screenshot::image(img.clone())).observe(save_to_disk(dir.join(format!("portrait-{i}.png"))));
+                save_picture(&images, img, &dir.join(format!("portrait-{i}.png")));
             }
             set_size(SHEET_SIZES[0]);
             sheet.root = Some(spawn_sheet(&mut c, &kit, &portraits.images));
             sheet.stage = Stage::Sheet;
             sheet.frames = 0;
         }
-        Stage::Sheet | Stage::Menu => {
-            let (sizes, name) = if sheet.stage == Stage::Sheet { (SHEET_SIZES, "style-sheet") } else { (MENU_SIZES, "start-menu") };
+        Stage::WidePortraits => {
+            if !portraits.done && sheet.frames < PORTRAIT_WAIT {
+                return;
+            }
+            if !portraits.done {
+                sheet.notes.push("wide portraits: not every model was ready in time".into());
+            }
+            sheet.notes.extend(portraits.framing.iter().map(|f| format!("wide portrait framing: {f}")));
+            for (i, img) in portraits.images.iter().enumerate() {
+                save_picture(&images, img, &dir.join(format!("portrait-{}.png", WIDE[i].to_lowercase())));
+            }
+            set_size(MENU_SIZES[0]);
+            sheet.root = Some(spawn_wide(&mut c, &kit, &portraits.images));
+            sheet.stage = Stage::Wide;
+            sheet.frames = 0;
+        }
+        Stage::Sheet | Stage::Menu | Stage::Wide => {
+            let (sizes, name) = match sheet.stage {
+                Stage::Sheet => (SHEET_SIZES, "style-sheet"),
+                Stage::Menu => (MENU_SIZES, "start-menu"),
+                _ => (MENU_SIZES, "portraits-wide"),
+            };
             if sheet.frames == SETTLE {
                 let file = format!("{name}-{}{}.png", if sheet.size == 0 { 720 } else { 1440 }, if sheet.mock { "-mock-colours" } else { "" });
                 c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(&file)));
@@ -180,6 +247,11 @@ pub(super) fn drive(
                 set_size(MENU_SIZES[0]);
                 sheet.root = Some(spawn_start_menu(&mut c, &kit, &session, &portraits.images));
                 sheet.stage = Stage::Menu;
+            } else if sheet.stage == Stage::Menu {
+                let Some(catalog) = catalog else { return };
+                let keys: Vec<String> = WIDE.iter().map(|k| k.to_lowercase()).collect();
+                portraits.draw(&mut c, &mut images, &catalog, &keys, &parts_q);
+                sheet.stage = Stage::WidePortraits;
             } else {
                 let json = serde_json::json!({
                     "pictures": sheet.pictures,
@@ -267,6 +339,9 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entit
             })
             .with_children(|col| {
                 col.spawn(kit.text(t::TITLE, "Menu parts (BL-2961 step L1)", t::INK));
+                section(col, kit, "The dim behind the start menu, over white (measured in the picture: left, middle, right)", |r| {
+                    r.spawn((Node { width: px(t::SHEET_W), height: px(t::SHEET_DIM_H), ..default() }, BackgroundColor(t::UNTINTED))).with_children(parts::dim);
+                });
                 section(col, kit, "Party cards: normal, selected, picked up, fainted; HP above half, a fifth to half, below a fifth", |r| {
                     parts::card(r, kit, &sample, CardState::Normal, Accent::Flame);
                     parts::card(r, kit, &poisoned, CardState::Selected, Accent::Flame);

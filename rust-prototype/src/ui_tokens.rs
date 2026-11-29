@@ -43,12 +43,17 @@ pub const HP_LOW_TOP: Color = Color::srgb_u8(0xFF, 0x7B, 0x6B);
 pub const EXP_TOP: Color = Color::srgb_u8(0x7C, 0xC4, 0xFF);
 /// An empty bar's track.
 pub const TRACK: Color = Color::srgb_u8(0xD9, 0xD2, 0xC3);
-/// The prompt bar (#101622 at 88%).
-pub const BAR: Color = Color::srgba_u8(0x10, 0x16, 0x22, 224);
-/// Over the game behind the start menu, left to right.
-pub const DIM_LEFT: Color = Color::srgba_u8(0x0E, 0x16, 0x26, 184);
-pub const DIM_MID: Color = Color::srgba_u8(0x14, 0x1C, 0x2E, 133);
-pub const DIM_RIGHT: Color = Color::srgba_u8(0x3C, 0x1A, 0x0E, 128);
+// Transparency: Bevy blends in linear light, the design's CSS in sRGB, so a dark overlay at the design's
+// alpha `a` looks much lighter here. For a dark colour the same look needs alpha 1 - (1 - a)^2.2 (exact
+// for black under a 2.2 curve); the tokens below carry that value, with the design's alpha named beside
+// it, and a test keeps the two tied (`overlay_alpha`).
+
+/// The prompt bar (#101622; design 88%).
+pub const BAR: Color = Color::srgba_u8(0x10, 0x16, 0x22, 253);
+/// Over the game behind the start menu, left to right (design 72%, 52%, 50%).
+pub const DIM_LEFT: Color = Color::srgba_u8(0x0E, 0x16, 0x26, 240);
+pub const DIM_MID: Color = Color::srgba_u8(0x14, 0x1C, 0x2E, 204);
+pub const DIM_RIGHT: Color = Color::srgba_u8(0x3C, 0x1A, 0x0E, 199);
 /// Full screens' backdrop, top left to bottom right.
 pub const SCREEN_TOP: Color = Color::srgb_u8(0xFF, 0xF7, 0xEA);
 pub const SCREEN_BOTTOM: Color = Color::srgb_u8(0xF6, 0xEC, 0xD9);
@@ -60,8 +65,8 @@ pub const FAINTED_INK: Color = Color::srgb_u8(0x6B, 0x74, 0x84);
 pub const DISC_LIGHT: Color = Color::WHITE;
 pub const DISC_MID: Color = Color::srgb_u8(0xFF, 0xE3, 0xC9);
 pub const DISC_EDGE: Color = Color::srgb_u8(0xFF, 0xD0, 0xA8);
-/// The big disc's ground shadow.
-pub const GROUND_SHADOW: Color = Color::srgba_u8(120, 60, 10, 56);
+/// The big disc's ground shadow (design 22%).
+pub const GROUND_SHADOW: Color = Color::srgba_u8(120, 60, 10, 107);
 /// Text and glyphs on an accent or on the prompt bar.
 pub const ON_ACCENT: Color = Color::WHITE;
 /// A picture drawn as it is (no tint), and nothing at all.
@@ -69,9 +74,10 @@ pub const UNTINTED: Color = Color::WHITE;
 pub const CLEAR: Color = Color::NONE;
 /// The tabs' unselected pill (white at 22%).
 pub const PILL: Color = Color::srgba_u8(255, 255, 255, 56);
-/// Shadows: under a card or button on the dimmed game, under a panel on a light screen.
-pub const SHADOW_DARK: Color = Color::srgba_u8(0, 0, 0, 71);
-pub const SHADOW_WARM: Color = Color::srgba_u8(60, 40, 10, 46);
+/// Shadows: under a card or button on the dimmed game (design 28%), under a panel on a light screen
+/// (design 18%).
+pub const SHADOW_DARK: Color = Color::srgba_u8(0, 0, 0, 131);
+pub const SHADOW_WARM: Color = Color::srgba_u8(60, 40, 10, 90);
 /// Status chips (FireRed's battle box words).
 pub const STATUS_PSN: Color = Color::srgb_u8(0x8E, 0x4B, 0xBD);
 pub const STATUS_PAR: Color = Color::srgb_u8(0xB8, 0x8A, 0x00);
@@ -255,9 +261,10 @@ pub const NAME_SLOT_H: f32 = 40.;
 pub const NAME_SLOT_LINE: f32 = 3.;
 /// The pointer sits this far left of the selected button's edge.
 pub const POINTER_LEFT: f32 = 30.;
-/// The card portrait: the model drawn slightly larger than its disc, offset up and left.
-pub const PORTRAIT: f32 = 74.;
-pub const PORTRAIT_OFFSET: (f32, f32) = (-6., -11.);
+/// The card portrait: the picture is larger than its disc and centred a little high, so the model can
+/// stand out of the disc on every side (the picture holds the whole model, framed from its bounds).
+pub const PORTRAIT: f32 = 86.;
+pub const PORTRAIT_OFFSET: (f32, f32) = (-12., -16.);
 /// A fainted card's portrait: dimmed and faded (UI images can be tinted, not turned grey).
 pub const FAINTED_PORTRAIT: Color = Color::srgba(0.62, 0.62, 0.62, 0.75);
 /// The big disc's light, its model and its ground shadow.
@@ -281,8 +288,8 @@ pub const SCREEN_ANGLE: f32 = 160.;
 /// The selected button's coloured glow (y offset, blur) and a smaller one for panel buttons and rows.
 pub const GLOW: (f32, f32) = (8., 22.);
 pub const GLOW_SMALL: (f32, f32) = (6., 16.);
-/// Under the top chips and the help line.
-pub const SHADOW_CHIP: Shadow = (4., 14., Color::srgba_u8(0, 0, 0, 64));
+/// Under the top chips and the help line (design 25%).
+pub const SHADOW_CHIP: Shadow = (4., 14., Color::srgba_u8(0, 0, 0, 120));
 
 /// Where the start menu's top chips and its two columns start, from the top.
 pub const CHIP_TOP: f32 = 28.;
@@ -300,6 +307,7 @@ pub const SHEET_ROW_W: f32 = 380.;
 pub const SHEET_BAR_W: f32 = 280.;
 pub const SHEET_TEXT_BOX_W: f32 = 420.;
 pub const SHEET_BAR_BLOCK_H: f32 = 110.;
+pub const SHEET_DIM_H: f32 = 60.;
 pub const SHEET_LABEL: Type = Type { bold: false, size: 15. };
 
 /// An icon disc's light tint of an entry's accent (unselected menu buttons).
@@ -436,7 +444,15 @@ pub fn large(t: Type) -> bool {
 pub const LARGE_BOLD: f32 = 18.66;
 #[cfg(test)]
 pub const LARGE_ANY: f32 = 24.;
-pub const GLOW_ALPHA: f32 = 0.5;
+/// The selected button's glow (design 50%).
+pub const GLOW_ALPHA: f32 = 0.78;
+
+/// The alpha that gives a dark overlay the design's look (`design` in sRGB blending) in Bevy's linear
+/// blending.
+#[cfg(test)]
+pub fn overlay_alpha(design: f32) -> f32 {
+    1. - (1. - design).powf(2.2)
+}
 
 #[cfg(test)]
 mod tests {
@@ -484,6 +500,24 @@ mod tests {
             let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
             !digits.is_empty() && digits.trim_end_matches('.').parse::<f32>().is_ok_and(|v| v != 0.)
         })
+    }
+
+    #[test]
+    fn overlays_carry_the_design_alpha_converted_for_linear_blending() {
+        let pairs = [
+            ("bar", BAR.alpha(), 0.88),
+            ("dim left", DIM_LEFT.alpha(), 0.72),
+            ("dim middle", DIM_MID.alpha(), 0.52),
+            ("dim right", DIM_RIGHT.alpha(), 0.50),
+            ("ground shadow", GROUND_SHADOW.alpha(), 0.22),
+            ("card shadow", SHADOW_DARK.alpha(), 0.28),
+            ("panel shadow", SHADOW_WARM.alpha(), 0.18),
+            ("chip shadow", SHADOW_CHIP.2.alpha(), 0.25),
+            ("glow", GLOW_ALPHA, 0.5),
+        ];
+        for (what, got, design) in pairs {
+            assert!((got - overlay_alpha(design)).abs() < 0.01, "{what}: {got} for design {design}");
+        }
     }
 
     #[test]
