@@ -29,9 +29,9 @@ pub(super) struct Art {
     kit_stone: Handle<StandardMaterial>,
     colors: Vec<Handle<StandardMaterial>>,
     textures: HashMap<String, Handle<StandardMaterial>>,
-    /// The ways-through markers (BL-3015), lit from within: flame for exits and stairs, paper for pads.
-    marker_flame: Handle<StandardMaterial>,
-    marker_paper: Handle<StandardMaterial>,
+    /// The doormats on the ways out (BL-3056): a warm red weave inside a lighter border.
+    mat_weave: Handle<StandardMaterial>,
+    mat_border: Handle<StandardMaterial>,
 }
 const GRASS: usize = 0;
 const PATH: usize = 1;
@@ -70,47 +70,87 @@ fn block(c: &mut Commands, a: &Art, p: Vec3, size: Vec3, color: usize) -> Entity
     ))
     .id()
 }
-/// One flat piece of a marker, turned `yaw` about the vertical.
-fn marker_piece(c: &mut Commands, material: &Handle<StandardMaterial>, a: &Art, p: Vec3, size: Vec3, yaw: f32) {
-    c.spawn((
-        Geometry,
-        Mesh3d(a.cube.clone()),
-        MeshMaterial3d(material.clone()),
-        Transform::from_translation(p + origin()).with_rotation(Quat::from_rotation_y(yaw)).with_scale(size),
-    ));
-}
-/// The markers on an indoor map's ways through (BL-3015, design BL-2859 V-2): a lit mat with an arrow
-/// pointing out at an exit, a stepped block with an arrow at a stair, a soft pad for every other kind.
-fn spawn_markers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map) {
-    use firered_native_prototype::Marker;
-    // An arrow on the floor at `p`, pointing along `yaw` (0 = towards +z).
-    let arrow = |c: &mut Commands, p: Vec3, yaw: f32, material: &Handle<StandardMaterial>| {
-        let along = Quat::from_rotation_y(yaw);
-        // The shaft runs from the back of the tile to the tip; each arm runs from the tip back to one side.
-        marker_piece(c, material, a, p + along * Vec3::new(0., 0., -0.03), Vec3::new(0.09, 0.02, 0.46), yaw);
-        for side in [-1., 1.] {
-            let arm = p + along * Vec3::new(side * 0.08, 0., 0.11);
-            marker_piece(c, material, a, arm, Vec3::new(0.09, 0.02, 0.26), yaw - side * std::f32::consts::FRAC_PI_4);
+/// A doormat's weave (BL-3056): a fine twill of warm reds (threads running on the diagonal, each pass a
+/// little lighter or darker), 16 pixels, repeated four times per tile.
+fn weave() -> Image {
+    use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    const N: usize = 16;
+    let mut data = Vec::with_capacity(N * N * 4);
+    for y in 0..N {
+        for x in 0..N {
+            let shade = match (x + y) % 4 {
+                0 => 0.86,
+                1 | 2 => 1.,
+                _ => 0.93,
+            } * if y % 8 < 4 { 1. } else { 0.96 };
+            let [r, g, b] = [0.72 * shade, 0.22 * shade, 0.19 * shade];
+            data.extend([(r * 255.) as u8, (g * 255.) as u8, (b * 255.) as u8, 255]);
         }
-    };
-    for (cell, mark) in firered_native_prototype::markers(m) {
-        let p = Vec3::new(cell.0 as f32, 0., cell.1 as f32);
-        match mark {
-            Marker::Exit(d) => {
-                marker_piece(c, &a.marker_paper, a, p + Vec3::Y * 0.03, Vec3::new(0.86, 0.02, 0.86), 0.);
-                arrow(c, p + Vec3::Y * 0.05, (d.0 as f32).atan2(d.1 as f32), &a.marker_flame);
-            }
-            Marker::Stairs { up } => {
-                // Two steps rising (up) or falling (down) from the back of the tile to the front.
-                let (low, high) = if up { (0.06, 0.14) } else { (0.14, 0.06) };
-                marker_piece(c, &a.marker_paper, a, p + Vec3::new(0., low / 2., 0.2), Vec3::new(0.86, low, 0.4), 0.);
-                marker_piece(c, &a.marker_paper, a, p + Vec3::new(0., high / 2., -0.2), Vec3::new(0.86, high, 0.4), 0.);
-                // The arrow lies along the stair: towards the back going up, towards the front going down.
-                arrow(c, p + Vec3::Y * 0.17, if up { std::f32::consts::PI } else { 0. }, &a.marker_flame);
-            }
-            Marker::Pad => {
-                marker_piece(c, &a.marker_paper, a, p + Vec3::Y * 0.03, Vec3::new(0.7, 0.02, 0.7), std::f32::consts::FRAC_PI_4);
-            }
+    }
+    let mut image = Image::new(Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 }, TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}
+
+/// A flat rounded rectangle on the floor, `lo` to `hi` (x, z) at height `y`, its texture laid in world
+/// space (four repeats per tile), facing up.
+fn rounded_plate(lo: Vec2, hi: Vec2, radius: f32, y: f32) -> Mesh {
+    const STEPS: usize = 6;
+    let r = radius.min((hi.x - lo.x) / 2.).min((hi.y - lo.y) / 2.);
+    let mut ring = Vec::new();
+    // Corners in turn, each a quarter circle: (+x,+z), (-x,+z), (-x,-z), (+x,-z).
+    for (k, (cx, cz)) in [(hi.x - r, hi.y - r), (lo.x + r, hi.y - r), (lo.x + r, lo.y + r), (hi.x - r, lo.y + r)].into_iter().enumerate() {
+        for i in 0..=STEPS {
+            let t = (k as f32 + i as f32 / STEPS as f32) * std::f32::consts::FRAC_PI_2;
+            ring.push(Vec2::new(cx + r * t.cos(), cz + r * t.sin()));
+        }
+    }
+    let centre = (lo + hi) / 2.;
+    let points: Vec<Vec2> = std::iter::once(centre).chain(ring.iter().copied()).collect();
+    let n = ring.len() as u32;
+    // Wound so the face looks up (+y).
+    let indices: Vec<u32> = (0..n).flat_map(|i| [0, 1 + (i + 1) % n, 1 + i]).collect();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.iter().map(|p| [p.x, y, p.y]).collect::<Vec<_>>())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; points.len()])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p.x * 4., p.y * 4.]).collect::<Vec<_>>())
+        .with_inserted_indices(Indices::U32(indices))
+}
+
+/// The doormats of an indoor map (BL-3056, design BL-2859 V-2a): one across all the cells of each way out,
+/// in Let's Go's look (rounded, a red weave inside a lighter border, flat on the floor); an exit's mat
+/// reaches the wall. No arrows.
+fn spawn_markers(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map) {
+    const INSET: f32 = 0.06;
+    const BORDER: f32 = 0.1;
+    for mat in firered_native_prototype::mats(m) {
+        let xs = mat.cells.iter().map(|c| c.0 as f32);
+        let zs = mat.cells.iter().map(|c| c.1 as f32);
+        let mut lo = Vec2::new(xs.clone().fold(f32::MAX, f32::min), zs.clone().fold(f32::MAX, f32::min)) - Vec2::splat(0.5 - INSET);
+        let mut hi = Vec2::new(xs.fold(f32::MIN, f32::max), zs.fold(f32::MIN, f32::max)) + Vec2::splat(0.5 - INSET);
+        match mat.out.map(|d| (d.0, d.1)) {
+            Some((1, _)) => hi.x += INSET,
+            Some((-1, _)) => lo.x -= INSET,
+            Some((_, 1)) => hi.y += INSET,
+            Some((_, -1)) => lo.y -= INSET,
+            _ => {}
+        }
+        for (material, lo, hi, radius, y) in [
+            (&a.mat_border, lo, hi, 0.16, 0.025),
+            (&a.mat_weave, lo + Vec2::splat(BORDER), hi - Vec2::splat(BORDER), 0.1, 0.035),
+        ] {
+            c.spawn((
+                Geometry,
+                Mesh3d(meshes.add(rounded_plate(lo, hi, radius, y))),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(origin()),
+                NotShadowCaster,
+            ));
         }
     }
 }
@@ -266,8 +306,13 @@ pub(super) fn setup(
         kit_stone,
         colors,
         textures,
-        marker_flame: materials.add(StandardMaterial { base_color: super::ui_tokens::FLAME, unlit: true, ..default() }),
-        marker_paper: materials.add(StandardMaterial { base_color: super::ui_tokens::PAPER_2, unlit: true, ..default() }),
+        mat_weave: materials.add(StandardMaterial {
+            base_color_texture: Some(images.add(weave())),
+            perceptual_roughness: 1.,
+            reflectance: 0.,
+            ..default()
+        }),
+        mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
     c.insert_resource(AmbientLight {
         color: Color::WHITE,
@@ -1275,7 +1320,7 @@ pub(super) fn rebuild(
             ORIGIN.with(|v| v.set(Vec3::ZERO));
         }
     }
-    spawn_markers(&mut c, &a, m);
+    spawn_markers(&mut c, &a, &mut meshes, m);
     for n in &m.npcs {
         if n.invisible {
             continue;
