@@ -192,7 +192,7 @@ pub(super) struct Pad {
 impl Pad {
     /// Prompts should name controller buttons rather than keyboard keys.
     pub fn shows_pad(&self) -> bool {
-        self.active && self.connected
+        (self.active && self.connected) || prompts_forced()
     }
     /// On-screen name of a controller button for the controller in use.
     pub fn name(&self, b: GamepadButton) -> &'static str {
@@ -454,6 +454,13 @@ fn context(
 /// `--ignore-controllers`: the game reads no controller at all. tools/run-smoke.ps1 passes it to every
 /// smoke but the controller smoke, so a controller on the test PC (a real one, or a streaming host's
 /// virtual one) can never change a test's result.
+/// `--pad-prompts` (pictures only): prompts name controller buttons although no controller is in use, so a
+/// hidden run can show every battle state as a controller player sees it.
+pub(super) fn prompts_forced() -> bool {
+    static FORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FORCED.get_or_init(|| std::env::args().any(|a| a == "--pad-prompts"))
+}
+
 pub(super) fn controllers_ignored() -> bool {
     static IGNORED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *IGNORED.get_or_init(|| std::env::args().any(|a| a == "--ignore-controllers"))
@@ -822,7 +829,7 @@ pub(super) fn pad_smoke(
     state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<persistence::Session>, Res<super::start_menu::StartMenu>),
     texts: (
         Query<&Text, With<super::Hud>>,
-        Query<&Text, With<battle_screen::ButtonLabel>>,
+        Query<&battle_screen::ButtonSpoken>,
         Query<&ChildOf, With<super::Hud>>,
         Query<&Visibility>,
     ),
@@ -1147,7 +1154,7 @@ pub(super) fn pad_smoke(
             let turn = battle.battle.turn as usize;
             t.check("Y opens the rival battle", battle.active, format!("battle.active = {}", battle.active));
             t.check("held button does not leak into the battle", turn == t.mark_n, format!("turn {} -> {turn} while Y stayed held", t.mark_n));
-            let ok = labels.iter().any(|l| l.starts_with("A  ")) && labels.iter().any(|l| l == "View  Return") && !labels.iter().any(|l| l == "Esc Return");
+            let ok = labels.iter().any(|l| l.starts_with("A  ")) && labels.iter().any(|l| l == "View  Return") && !labels.iter().any(|l| l == "Esc  Return");
             t.check("battle buttons name controller buttons", ok, format!("labels: {labels:?}"));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-battle.png")));
             out.push(b(B::North, 0.0));
@@ -1161,7 +1168,7 @@ pub(super) fn pad_smoke(
             t.wait = 30;
         }
         34 => {
-            let ok = labels.iter().any(|l| l == "Esc Return") && labels.iter().any(|l| l.starts_with("1  ")) && !labels.iter().any(|l| l == "View  Return");
+            let ok = labels.iter().any(|l| l == "Esc  Return") && labels.iter().any(|l| l.starts_with("1  ")) && !labels.iter().any(|l| l == "View  Return");
             t.check("battle prompts follow a switch to the keyboard", ok, format!("labels: {labels:?}"));
             // A keyboard move: the battle redraws in keyboard mode whether or not the prompt-mode
             // trigger works, so the pad-return check below depends only on that trigger.

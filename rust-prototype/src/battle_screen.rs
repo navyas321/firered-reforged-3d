@@ -300,6 +300,15 @@ pub(super) struct HpBar(usize);
 pub(super) struct MonImage(usize);
 #[derive(Component)]
 pub(super) struct ButtonLabel(Action);
+/// The key or controller button a battle button answers to, drawn as a glyph at its start (0.6.1): round
+/// for one letter, a pill for a longer name. Not drawn when the button has no key of its own.
+#[derive(Component)]
+pub(super) struct KeyCap(Action);
+#[derive(Component)]
+pub(super) struct KeyText(Action);
+/// What a battle button says, key and words together ("A  TACKLE  PP 35"): what the controller smoke reads.
+#[derive(Component, Default)]
+pub(super) struct ButtonSpoken(pub String);
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Move(usize),
@@ -324,6 +333,28 @@ pub(super) struct SlotRow;
 #[derive(Component)]
 pub(super) struct ActionRow;
 
+/// A battle button: its key as a glyph, then its words.
+fn battle_button(row: &mut ChildSpawnerCommands, action: Action, label: &str) {
+    use super::ui_tokens as t;
+    row.spawn((
+        Button,
+        action,
+        Node { height: px(t::BATTLE_BUTTON_HEIGHT), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        BackgroundColor(t::BATTLE_BUTTON),
+        BorderRadius::all(px(t::BATTLE_BUTTON_RADIUS)),
+    ))
+    .with_children(|button| {
+        button
+            .spawn((
+                KeyCap(action),
+                Node { min_width: px(t::GLYPH), height: px(t::GLYPH), align_items: AlignItems::Center, justify_content: JustifyContent::Center, display: Display::None, ..default() },
+                BackgroundColor(t::ON_ACCENT),
+                BorderRadius::all(px(t::GLYPH / 2.)),
+            ))
+            .with_child((KeyText(action), Text::new(""), TextFont { font_size: 14., ..default() }, TextColor(t::INK)));
+        button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: 18., ..default() }, TextColor(t::BATTLE_INK)));
+    });
+}
 pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
     c.spawn((Panel,GlobalZIndex(200),Node {
         position_type:PositionType::Absolute,width:percent(100),height:percent(100),
@@ -362,24 +393,21 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 (Action::Reset,"R Restart"),
                 (Action::Close,"Esc Return"),
             ] {
-                row.spawn((Button,action,Node{padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(label),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));});
+                battle_button(row, action, label);
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
         panel.spawn((SlotRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
             for slot in 0..6 {
                 let action = Action::Slot(slot);
-                row.spawn((Button,action,Node{height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));});
+                battle_button(row, action, "");
             }
         });
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
         panel.spawn((LearnRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
             for choice in 0..5 {
                 let action = Action::Forget(choice);
-                row.spawn((Button,action,Node{height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));});
+                battle_button(row, action, "");
             }
         });
     });
@@ -555,9 +583,11 @@ pub(super) fn draw(
         Query<(&Action, &mut Visibility, &mut BackgroundColor, &mut Node), With<Button>>,
         Res<super::persistence::Session>,
         Query<(&mut Node, Has<SlotRow>, Has<LearnRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>)>, Without<Panel>, Without<HpBar>, Without<Button>)>,
+        Query<(&KeyText, &mut Text), (Without<ButtonLabel>, Without<MonLabel>, Without<Log>, Without<Status>, Without<Header>, Without<Subtitle>)>,
+        Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>)>,
     ),
     mut buttons: Query<
-        (&ButtonLabel, &mut Text, &mut TextColor),
+        (&ButtonLabel, &mut Text, &mut TextColor, &mut ButtonSpoken),
         (
             Without<MonLabel>,
             Without<Log>,
@@ -589,7 +619,7 @@ pub(super) fn draw(
         ),
     >,
 ) {
-    let (director, mut played, mut button_vis, session, mut rows) = directed;
+    let (director, mut played, mut button_vis, session, mut rows, mut key_texts, mut key_caps) = directed;
     // The team chooser (D-42), shown while the buttons are up.
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
     // "Forget which move?" (BL-2967), shown while the buttons are up.
@@ -804,86 +834,101 @@ pub(super) fn draw(
         };
     }
     let grey = super::ui_tokens::BATTLE_INK_OFF;
-    for (label, mut text, mut color) in &mut buttons {
+    // Each button's key (a glyph at its start) and its words. A button with no key of its own (the chooser
+    // and the learning prompt on a controller, which use the D-pad) has no glyph.
+    let mut keys: Vec<(Action, String)> = Vec::new();
+    let none = || (String::new(), String::from("-"));
+    for (label, mut text, mut color, mut spoken) in &mut buttons {
         let mut c = super::ui_tokens::BATTLE_INK;
-        match label.0 {
+        let (key, words): (String, String) = match label.0 {
             Action::Team => {
-                text.0 = if screen.integrated {
-                    format!("{}  Pokémon", if ui { n(Gb::RightTrigger2) } else { "6" })
-                } else {
-                    "-".into()
-                };
                 // Greyed, not hidden, when there is nobody to switch to: the row does not jump.
                 if !can_switch {
                     c = grey;
                 }
+                if screen.integrated { ((if ui { n(Gb::RightTrigger2) } else { "6" }).to_string(), "Pokémon".into()) } else { none() }
             }
             Action::Slot(slot) => {
                 let Some(m) = session.state.party.get(slot) else {
                     text.0.clear();
+                    spoken.0.clear();
+                    keys.push((label.0, String::new()));
                     continue;
                 };
-                let key = if ui { String::new() } else { format!("{}  ", slot + 1) };
                 let health = if m.hp == 0 { "fainted".to_string() } else { format!("HP {}/{}", m.hp, m.stats[0]) };
-                text.0 = format!("{key}{}  Lv {}  {health}", party_name(&session, slot), m.level);
                 // The one in battle and fainted ones cannot be picked.
                 if m.hp == 0 || slot == screen.party_slot {
                     c = grey;
                 } else if picking.as_ref().is_some_and(|t| t.cursor == slot) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
+                (if ui { String::new() } else { (slot + 1).to_string() }, format!("{}  Lv {}  {health}", party_name(&session, slot), m.level))
             }
             Action::Forget(choice) => {
                 if learning.as_ref().is_some_and(|a| a.cursor == choice) {
                     c = super::ui_tokens::ON_ACCENT;
                 }
-                let key = if ui { String::new() } else { format!("{}  ", choice + 1) };
-                text.0 = match (&learning, choice) {
-                    (Some(_), 4) => format!("{key}Do not learn"),
+                let words = match (&learning, choice) {
+                    (Some(_), 4) => "Do not learn".to_string(),
                     (Some(ask), _) => session.state.party.get(ask.slot).map_or_else(String::new, |m| {
                         let id = m.moves[choice];
-                        if id == 0 { "-".into() } else { format!("{key}{}", firered_native_prototype::learn::move_label(&session.data, id)) }
+                        if id == 0 { "-".into() } else { firered_native_prototype::learn::move_label(&session.data, id) }
                     }),
                     (None, _) => String::new(),
                 };
+                let keyed = !ui && !words.is_empty() && words != "-";
+                (if keyed { (choice + 1).to_string() } else { String::new() }, words)
             }
             Action::Move(slot) => {
                 let m = &screen.battle.mons[0];
                 if slot < m.moves.len() {
                     let move_name = m.moves[slot].trim_start_matches("MOVE_").replace('_', " ");
                     let key = if ui { n(super::gamepad::MOVE_BUTTONS[slot]).to_string() } else { (slot + 1).to_string() };
-                    text.0 = format!("{key}  {}  PP {}", move_name, m.pp[slot]);
+                    (key, format!("{}  PP {}", move_name, m.pp[slot]))
                 } else {
-                    text.0 = "-".into();
+                    none()
                 }
             }
             Action::Catch => {
-                text.0 = if screen.battle.is_wild {
-                    format!("{}  Poké Ball", if ui { n(Gb::LeftTrigger) } else { "C" })
-                } else {
-                    "-".into()
-                };
+                if screen.battle.is_wild { ((if ui { n(Gb::LeftTrigger) } else { "C" }).to_string(), "Poké Ball".into()) } else { none() }
             }
             Action::Run => {
-                text.0 = if screen.battle.is_wild {
-                    format!("{}  Run", if ui { n(Gb::RightTrigger) } else { "5" })
-                } else {
-                    "-".into()
-                };
+                if screen.battle.is_wild { ((if ui { n(Gb::RightTrigger) } else { "5" }).to_string(), "Run".into()) } else { none() }
             }
             Action::Reset => {
-                text.0 = if screen.integrated {
-                    "-".into()
-                } else {
-                    format!("{}  Restart", if ui { n(Gb::RightThumb) } else { "R" })
-                };
+                if screen.integrated { none() } else { ((if ui { n(Gb::RightThumb) } else { "R" }).to_string(), "Restart".into()) }
             }
-            Action::Close => {
-                text.0 = if ui { format!("{}  Return", n(Gb::Select)) } else { "Esc Return".into() };
-            }
+            Action::Close => ((if ui { n(Gb::Select) } else { "Esc" }).to_string(), "Return".into()),
+        };
+        let said = if key.is_empty() { words.clone() } else { format!("{key}  {words}") };
+        if text.0 != words {
+            text.0 = words;
         }
+        if spoken.0 != said {
+            spoken.0 = said;
+        }
+        keys.push((label.0, key));
         if color.0 != c {
             color.0 = c;
+        }
+    }
+    let key_of = |action: Action| keys.iter().find(|(a, _)| *a == action).map(|(_, k)| k.as_str()).unwrap_or("");
+    for (cap, mut text) in &mut key_texts {
+        let key = key_of(cap.0);
+        if text.0 != key {
+            text.0 = key.to_string();
+        }
+    }
+    for (cap, mut node) in &mut key_caps {
+        let key = key_of(cap.0);
+        let want = if key.is_empty() { Display::None } else { Display::Flex };
+        if node.display != want {
+            node.display = want;
+        }
+        // One letter sits in a circle; a longer name in a pill.
+        let pad = UiRect::horizontal(px(if key.chars().count() <= 1 { 0. } else { super::ui_tokens::GLYPH_PAD }));
+        if node.padding != pad {
+            node.padding = pad;
         }
     }
 }
