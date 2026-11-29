@@ -10,6 +10,22 @@ use std::collections::HashMap;
 
 #[derive(Component)]
 pub(super) struct Geometry;
+/// The map a piece of geometry belongs to (a hash of its id; 0 for pieces of no one map: door markers,
+/// people). S1 (SW-1, SW-3): crossing a border keeps a map's pieces and moves them, rather than making them
+/// again.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MapPiece(pub u64);
+/// A map id as MapPiece stores it.
+fn map_tag(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish() | 1
+}
+/// Geometry, with the map whose pieces are being made (`TAG`).
+fn geo() -> (Geometry, MapPiece) {
+    (Geometry, MapPiece(TAG.with(|t| t.get())))
+}
 #[derive(Component)]
 pub(super) struct NpcPart {
     id: u16,
@@ -65,13 +81,15 @@ const STONE: usize = 21;
 thread_local! {
     /// World offset of the map whose geometry is being spawned (neighbours sit beside the current map).
     static ORIGIN: std::cell::Cell<Vec3> = const { std::cell::Cell::new(Vec3::ZERO) };
+    /// The map whose pieces are being made (`map_tag`), 0 between maps.
+    static TAG: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 fn origin() -> Vec3 {
     ORIGIN.with(|o| o.get())
 }
 fn block(c: &mut Commands, a: &Art, p: Vec3, size: Vec3, color: usize) -> Entity {
     c.spawn((
-        Geometry,
+        geo(),
         Mesh3d(a.cube.clone()),
         MeshMaterial3d(a.colors[color].clone()),
         Transform::from_translation(p + origin()).with_scale(size),
@@ -153,7 +171,7 @@ fn spawn_markers(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firer
             (&a.mat_weave, lo + Vec2::splat(BORDER), hi - Vec2::splat(BORDER), 0.1, 0.035),
         ] {
             c.spawn((
-                Geometry,
+                geo(),
                 Mesh3d(meshes.add(rounded_plate(lo, hi, radius, y))),
                 MeshMaterial3d(material.clone()),
                 Transform::from_translation(origin()),
@@ -186,7 +204,7 @@ fn surface(
     )
     .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
     c.spawn((
-        Geometry,
+        geo(),
         Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(material),
         Transform::from_translation(origin()),
@@ -574,7 +592,7 @@ fn building(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, p: &Prop, text
             if band % 2 == 0 { ROOF } else { ROOF_LIGHT }
         };
         c.spawn((
-            Geometry,
+            geo(),
             Mesh3d(roof.clone()),
             NotShadowReceiver,
             MeshMaterial3d(a.colors[color].clone()),
@@ -1001,7 +1019,7 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, soil.2)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, soil.4)
             .with_inserted_indices(Indices::U32(soil.3));
-        c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_path_soft.clone()), Transform::from_translation(origin())));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_path_soft.clone()), Transform::from_translation(origin())));
     }
     for (k, (pos, nrm, uv, idx)) in parts.into_iter().enumerate() {
         if idx.is_empty() {
@@ -1013,7 +1031,7 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx));
         let material = [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone();
-        c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
 }
 /// How much a point of the ground is soil (0 to 1): full on FireRed's path cells and a little beyond, then
@@ -1106,7 +1124,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 // Let's Go terrain already covers the ground
             } else if kit && !inside && tile != b'W' {
                 let mat = if tile == b'p' { a.kit_path.clone() } else { a.kit_grass.clone() };
-                c.spawn((Geometry, Mesh3d(a.cube.clone()), MeshMaterial3d(mat),
+                c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(mat),
                     Transform::from_translation(p + Vec3::new(0., -0.015, 0.) + origin()).with_scale(Vec3::new(1., 0.04, 1.))));
             } else {
                 block(
@@ -1178,7 +1196,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 } else if tile == b'X' && !covered && kit && a.kit_fence.is_some() && super::scenery_fit::FENCES.contains(&mid) {
                     // A fence cell: Let's Go's fence is laid along the whole run below.
                 } else if tile == b'X' && !covered && kit {
-                    c.spawn((Geometry, Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
+                    c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
                         Transform::from_translation(p + Vec3::Y * (0.25 + lift(p.x, p.z)) + origin()).with_scale(Vec3::new(0.98, 0.5, 0.98))));
                 } else if tile == b'X' && !covered {
                     block(
@@ -1196,7 +1214,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 if tile == b'L' && own_ground {
                     // The ledge is the ground's own terrace face (spawn_own_ground).
                 } else if tile == b'L' && kit {
-                    c.spawn((Geometry, Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_cliff.clone()),
+                    c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_cliff.clone()),
                         Transform::from_translation(p + Vec3::Y * (0.12 + lift(p.x, p.z)) + origin()).with_scale(Vec3::new(1., 0.24, 0.8))));
                 } else if tile == b'L' {
                     block(
@@ -1265,7 +1283,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 let (x, z) = if run.along_x { (mid, run.line as f32) } else { (run.line as f32, mid) };
                 let turn = if run.along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
                 c.spawn((
-                    Geometry,
+                    geo(),
                     SceneRoot(fence.clone()),
                     Transform::from_translation(Vec3::new(x, lift(x, z), z) + origin()).with_rotation(turn).with_scale(Vec3::new(factor, 1., 1.)),
                 ));
@@ -1302,7 +1320,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             "sign" if kit && a.kit_signpost.is_some() => {
                 let at = cell_position(p.at);
                 let at = Vec3::new(at.x, lift(at.x, at.z), at.z);
-                c.spawn((Geometry, SceneRoot(a.kit_signpost.clone().unwrap()), Transform::from_translation(at + origin())));
+                c.spawn((geo(), SceneRoot(a.kit_signpost.clone().unwrap()), Transform::from_translation(at + origin())));
             }
             "sign" => {
                 let p = cell_position(p.at);
@@ -1339,7 +1357,7 @@ fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f
     let yaw = (seed % 12) as f32 * 0.52;
     let scale = size * (0.92 + (seed % 5) as f32 * 0.04);
     let rotation = Quat::from_rotation_y(yaw);
-    c.spawn((Geometry, SceneRoot(scene.clone()), Sway { base: rotation, phase: (seed % 97) as f32 * 0.37, amount: sway },
+    c.spawn((geo(), SceneRoot(scene.clone()), Sway { base: rotation, phase: (seed % 97) as f32 * 0.37, amount: sway },
         Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(Vec3::splat(scale))));
 }
 /// Gentle wind on kit foliage (pivot at the base of each piece).
@@ -1460,7 +1478,8 @@ pub(super) fn rebuild(
     mut s: ResMut<Simulation>,
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
-    old: Query<Entity, With<Geometry>>,
+    mut old: Query<(Entity, Option<&MapPiece>, &mut Transform), (With<Geometry>, Without<LetsGoScene>)>,
+    mut last_settings: Local<Option<(bool, bool)>>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
     scenery: Res<models::Scenery>,
@@ -1472,21 +1491,37 @@ pub(super) fn rebuild(
         return;
     }
     s.dirty = false;
-    for e in &old {
-        c.entity(e).despawn();
-    }
     let m = s.world.map(&s.game.map);
     let inside = m.indoor;
     // Outdoor maps stream in with their connected neighbours so walking between them has no
     // loading zone; only the current map carries NPCs and gameplay. Let's Go scenery replaces
     // the cosmetic blocks; tiles, props and NPCs stay authoritative.
     let maps = if inside { vec![(m.id.clone(), Vec3::ZERO)] } else { neighbourhood(&s.world, &m.id, 2) };
+    // S1 (SW-1, SW-3): walking over a border outdoors, with nothing else changed, keeps every map that is
+    // still in view and moves it by the step the origin takes; only maps newly in view are made. Any other
+    // rebuild (a door, a setting, a new game) makes everything again, as before.
+    let settings = (preferences.letsgo_scenery, preferences.source_art);
+    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && *last_settings == Some(settings);
+    *last_settings = Some(settings);
     if let Some((_, back)) = maps.iter().find(|(id, _)| *id == shift.1) {
         shift.0 = *back;   // where the previous map now sits; camera and models carry over
     } else {
         shift.0 = Vec3::ZERO;
     }
     shift.1 = m.id.clone();
+    let wanted: Vec<u64> = maps.iter().map(|(id, _)| map_tag(id)).collect();
+    let mut drawn: Vec<u64> = Vec::new();
+    for (e, piece, mut t) in &mut old {
+        match piece {
+            Some(p) if crossing && p.0 != 0 && wanted.contains(&p.0) => {
+                t.translation += shift.0;
+                if !drawn.contains(&p.0) {
+                    drawn.push(p.0);
+                }
+            }
+            _ => c.entity(e).despawn(),
+        }
+    }
     let mut kept = Vec::new();
     for (e, scene, mut transform) in &mut scenes {
         match maps.iter().find(|(id, _)| *id == scene.0) {
@@ -1496,6 +1531,9 @@ pub(super) fn rebuild(
             }
             _ => c.entity(e).despawn(),
         }
+    }
+    if crossing {
+        eprintln!("[S1] crossed into {}: {} map(s) kept, {} to make", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
     }
     for (id, o) in &maps {
         let map = s.world.map(id);
@@ -1507,10 +1545,11 @@ pub(super) fn rebuild(
                 }
             }
         }
-        if !lg || scenery.overlay.contains(id.as_str()) {
+        if (!lg || scenery.overlay.contains(id.as_str())) && !drawn.contains(&map_tag(id)) {
             // A map without a Let's Go height map stands at its base height (S2a), level with its neighbour.
             let base = if scenery.heights.contains_key(id.as_str()) { 0. } else { scenery.ground(preferences.letsgo_scenery, id, 0., 0.) };
             ORIGIN.with(|v| v.set(*o + Vec3::Y * base));
+            TAG.with(|t| t.set(map_tag(id)));
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
             let own = lg && scenery.own_ground.contains(id.as_str());
             if let (true, Some(g)) = (own, ground) {
@@ -1518,6 +1557,7 @@ pub(super) fn rebuild(
             }
             spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own);
             ORIGIN.with(|v| v.set(Vec3::ZERO));
+            TAG.with(|t| t.set(0));
         }
     }
     spawn_markers(&mut c, &a, &mut meshes, m);
