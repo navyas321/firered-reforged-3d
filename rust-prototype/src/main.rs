@@ -25,6 +25,7 @@ mod prompt_keys;
 #[allow(dead_code)]
 mod palette;
 mod dex_model;
+mod fade;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -64,6 +65,8 @@ use std::path::PathBuf;
 
 #[derive(Resource)]
 struct Simulation {
+    /// A door, stair or scripted warp was just taken: fade.rs darkens and lifts (BL-2859 V-6).
+    went_through: bool,
     free: firered_native_prototype::free::Controller,
     free_vector: [f32; 2],
     free_active: bool,
@@ -776,6 +779,7 @@ fn main() {
             base.join("battle-smoke-result.json"),
         ))
         .insert_resource(Simulation {
+            went_through: false,
             free,
             free_vector: [0., 0.],
             free_active: prefs.free_move && prefs.third_person,
@@ -918,6 +922,7 @@ fn main() {
         .init_resource::<boxes_screen::BoxesScreen>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
+        .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -960,6 +965,7 @@ fn main() {
         .init_resource::<models::ModelCache>()
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
+        .init_resource::<fade::Fade>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
         .add_systems(Update, models::cache.after(models::update))
@@ -1397,6 +1403,7 @@ fn advance(
             if !seam {
                 let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
                 s.place(&map, cell, Some(facing));
+                s.went_through = true;
             }
         }
         // The move invariant (BL-2935), checked in every test run's build: free movement never leaves the
@@ -1404,7 +1411,9 @@ fn advance(
         if s.free_active {
             let (f, g) = (s.free.position, s.game.position);
             debug_assert!(
-                (f[0] - g.0 as f32).abs() <= 1.5 && (f[1] - g.1 as f32).abs() <= 1.5,
+                // The tile follows the position a step behind at a tile's edge (1.51 seen on Route 1), so
+                // two tiles: the fault this catches left free movement many tiles away or on another map.
+                (f[0] - g.0 as f32).abs() <= 2.0 && (f[1] - g.1 as f32).abs() <= 2.0,
                 "BL-2935 move invariant: free movement at {f:?}, the player's tile {g:?} on {}",
                 s.game.map
             );

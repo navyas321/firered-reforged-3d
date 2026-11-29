@@ -1462,6 +1462,7 @@ pub(super) fn update(
                         let target_map = field.actor_data.map_id(number)?.to_string();
                         // The one move function (BL-2935): tile, facing, height and free movement together.
                         simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+                        simulation.went_through = true;
                         {
                             let Field {
                                 actors, actor_data, ..
@@ -1695,6 +1696,7 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
         session.state.party.push(mon);
         session.state.respawn = respawn;
         let mut simulation = Simulation {
+            went_through: false,
             free: firered_native_prototype::free::Controller::new(&game),
             free_vector: [0.; 2],
             free_active,
@@ -1783,6 +1785,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     prefs.music = false;
     let mut app = App::new();
     app.insert_resource(Simulation {
+        went_through: false,
         free: firered_native_prototype::free::Controller::new(&game),
         free_vector: [0.; 2],
         free_active: false,
