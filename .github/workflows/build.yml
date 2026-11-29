@@ -188,6 +188,12 @@ jobs:
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI
 
+      - name: The README's "How far you can go today" table is what the game does
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --release --no-default-features --locked --test readme_facts
+          if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
+
       - name: Smoke runner never takes an old result for a new run
         run: ./tools/test-run-smoke.ps1
 
