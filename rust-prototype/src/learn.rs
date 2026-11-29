@@ -140,7 +140,48 @@ pub fn answer(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usize
         return Err("That move slot is empty".into());
     }
     set_slot(data, mon, slot, move_id)?;
+    // Remembered for REMEMBER MOVES (BL-3012).
+    if !mon.forgotten.contains(&old) {
+        mon.forgotten.push(old);
+    }
+    mon.forgotten.retain(|&m| m != move_id);
     Ok(Some(old))
+}
+
+/// REMEMBER MOVES (BL-3012; design 0.6.0-growing-team section 5): the moves a Pokémon can learn again, in
+/// this order, each once and none it knows now: its kind's level-up moves at or below its level, the moves
+/// it has forgotten, and its owed moves (D-57).
+pub fn rememberable(data: &Data, mon: &Pokemon) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    let learnset = data.species.get(&mon.species).map(|s| s.learnset.clone()).unwrap_or_default();
+    let candidates = learnset
+        .iter()
+        .filter(|[level, _]| *level <= u16::from(mon.level))
+        .map(|[_, m]| *m)
+        .chain(mon.forgotten.iter().copied())
+        .chain(mon.owed_moves.iter().map(|[m, _]| *m));
+    for m in candidates {
+        if m != 0 && !mon.moves.contains(&m) && !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    out
+}
+
+/// Remembers `move_id`: into a free slot (`forget` None), or in place of the move in slot `forget`
+/// (that one is then remembered as forgotten). An owed move learned this way is no longer owed.
+pub fn remember(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usize>) -> Result<Option<u16>, String> {
+    let old = match forget {
+        None => {
+            let slot = mon.moves.iter().position(|&m| m == 0).ok_or("No free move slot")?;
+            set_slot(data, mon, slot, move_id)?;
+            None
+        }
+        Some(_) => answer(data, mon, move_id, forget)?,
+    };
+    mon.owed_moves.retain(|&[m, _]| m != move_id);
+    mon.forgotten.retain(|&m| m != move_id);
+    Ok(old)
 }
 
 /// A move as battle text shows it: MOVE_THUNDER_WAVE -> "THUNDER WAVE".
@@ -158,6 +199,35 @@ mod tests {
 
     fn data() -> Data {
         Data::source()
+    }
+
+    /// REMEMBER MOVES (BL-3012): the kind's moves up to its level, a forgotten one, an owed one; learning
+    /// one into a free slot, and in place of another (which is then remembered).
+    #[test]
+    fn remember_moves_lists_and_learns() {
+        let d = data();
+        let mut rng = Rng { state: 1, calls: 0 };
+        let id = |n: &str| d.ids[n];
+        let mut b = Pokemon::create(&d, &mut rng, id("SPECIES_BULBASAUR"), 15, 31, Some(0), OtId::Player, 1).unwrap();
+        b.moves = [id("MOVE_TACKLE"), id("MOVE_GROWL"), 0, 0];
+        // Bulbasaur's moves to level 15 it does not know now: LEECH SEED (7), VINE WHIP (10), POISON POWDER and
+        // SLEEP POWDER (15).
+        assert_eq!(rememberable(&d, &b), [id("MOVE_LEECH_SEED"), id("MOVE_VINE_WHIP"), id("MOVE_POISON_POWDER"), id("MOVE_SLEEP_POWDER")]);
+        // At level 5 none of those.
+        let mut young = b.clone();
+        young.level = 5;
+        assert!(rememberable(&d, &young).is_empty());
+        // A free slot; then a full set: forgetting GROWL remembers it.
+        remember(&d, &mut b, id("MOVE_VINE_WHIP"), None).unwrap();
+        remember(&d, &mut b, id("MOVE_LEECH_SEED"), None).unwrap();
+        assert!(remember(&d, &mut b, id("MOVE_SLEEP_POWDER"), None).is_err());
+        assert_eq!(remember(&d, &mut b, id("MOVE_SLEEP_POWDER"), Some(1)).unwrap(), Some(id("MOVE_GROWL")));
+        assert!(b.forgotten.contains(&id("MOVE_GROWL")) && rememberable(&d, &b).contains(&id("MOVE_GROWL")));
+        // An owed move is listed, and no longer owed once remembered.
+        b.owed_moves = vec![[id("MOVE_SWEET_SCENT"), 25]];
+        assert!(rememberable(&d, &b).contains(&id("MOVE_SWEET_SCENT")));
+        remember(&d, &mut b, id("MOVE_SWEET_SCENT"), Some(0)).unwrap();
+        assert!(b.owed_moves.is_empty());
     }
 
     fn mv(d: &Data, name: &str) -> u16 {

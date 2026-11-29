@@ -241,6 +241,10 @@ pub struct Pokemon {
     /// empty, so the save format number is unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_moves: Vec<[u16; 2]>,
+    /// Moves it forgot to learn another (from 0.6.0 on): REMEMBER MOVES offers them again (BL-3012).
+    /// Optional in the save: absent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten: Vec<u16>,
 }
 impl Pokemon {
     /// Evolves into `into` (BL-3010): the kind changes, stats are worked out again and HP rises by the gain
@@ -314,6 +318,7 @@ impl Pokemon {
             poke_ball: data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4),
             nickname: None,
             owed_moves: Vec::new(),
+            forgotten: Vec::new(),
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order.
         for &[learn_level, move_id] in &info.learnset {
@@ -413,6 +418,9 @@ pub struct BoxPokemon {
     /// As on `Pokemon`: kept while it is in the PC.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_moves: Vec<[u16; 2]>,
+    /// As on `Pokemon`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forgotten: Vec<u16>,
     /// HP and status kept through a box when the boxes keep a Pokémon's condition (design N-4; FireRed's
     /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -442,6 +450,7 @@ impl BoxPokemon {
             poke_ball: self.poke_ball,
             nickname: self.nickname,
             owed_moves: self.owed_moves,
+            forgotten: self.forgotten,
         };
         mon.recalculate(data)?;
         if let Some((hp, status)) = self.kept {
@@ -478,6 +487,7 @@ impl From<Pokemon> for BoxPokemon {
             poke_ball: mon.poke_ball,
             nickname: mon.nickname,
             owed_moves: mon.owed_moves,
+            forgotten: mon.forgotten,
             kept: None,
         }
     }

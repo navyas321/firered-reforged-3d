@@ -337,6 +337,8 @@ pub const BOX_SLOT_PICTURE: f32 = 54.;
 pub const BOX_GAP: f32 = 10.;
 pub const BOX_RING: f32 = 2.;
 pub const BOX_ACTIONS_W: f32 = 300.;
+/// REMEMBER MOVES' rows in the POKéMON screen's panel.
+pub const REMEMBER_ROW_W: f32 = 600.;
 /// The evolution scene's text box.
 pub const EVOLUTION_BOX_W: f32 = 1100.;
 /// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.

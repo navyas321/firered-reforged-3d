@@ -511,6 +511,51 @@ pub(super) fn drive(
             let wide = overflow(screen.root);
             sm.check("the summary: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-moves");
+            sm.step = 150;
+            sm.wait = 10;
+        }
+        // REMEMBER MOVES (BL-3012): a move the Pokemon forgot is listed; A learns it into a free slot.
+        150 => {
+            let runnable = battle_screen::runnable_moves(&session.data, &fight.data);
+            let slot = team.cursor;
+            let ids = &session.data.ids;
+            let pick = ["MOVE_VINE_WHIP", "MOVE_EMBER", "MOVE_WATER_GUN", "MOVE_GUST"].iter().map(|n| ids[*n]).find(|m| runnable.contains(m) && !session.state.party[slot].moves.contains(m)).unwrap_or(0);
+            let m = &mut session.state.party[slot];
+            if !m.moves.contains(&0) {
+                m.moves[3] = 0;
+            }
+            m.forgotten = vec![pick];
+            sm.step_frames = u32::from(pick);
+            keys.press(KeyCode::Space);
+            sm.step = 151;
+            sm.wait = 20;
+        }
+        151 => {
+            let name = firered_native_prototype::learn::move_label(&session.data, sm.step_frames as u16);
+            let listed = shown.panel.iter().any(|l| l.starts_with(&format!("{name}  PP ")));
+            sm.check("A on the MOVES page: REMEMBER MOVES lists the forgotten move", matches!(team.mode, team_screen::Mode::Remember(_)) && listed && shown.help.starts_with("Which move should"), format!("{:?} {:?} {}", team.mode, shown.panel, shown.help));
+            let wide = overflow(screen.root);
+            sm.check("REMEMBER MOVES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "team-remember");
+            keys.press(KeyCode::Space);
+            sm.step = 152;
+            sm.wait = 20;
+        }
+        152 => {
+            let pick = sm.step_frames as u16;
+            let learned = session.state.party[team.cursor].moves.contains(&pick);
+            sm.check("A remembers it into the free slot", learned && shown.help.contains(" learned "), format!("learned {learned}, {}", shown.help));
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 153;
+            sm.wait = 10;
+        }
+        153 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 154;
+            sm.wait = 20;
+        }
+        154 => {
+            sm.check("B goes back to the MOVES page", team.mode == team_screen::Mode::Summary(2), format!("{:?}", team.mode));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 44;
             sm.wait = 20;

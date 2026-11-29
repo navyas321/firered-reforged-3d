@@ -46,6 +46,10 @@ pub(super) enum Mode {
     Summary(usize),
     /// The name entry for the highlighted Pokemon.
     Name(Entry),
+    /// REMEMBER MOVES (BL-3012), from the Summary's MOVES page: the list, with the highlighted row.
+    Remember(usize),
+    /// "Forget which move?" for the move chosen there, with the highlighted slot.
+    RememberForget(u16, usize),
 }
 
 #[derive(Resource, Default)]
@@ -59,6 +63,8 @@ pub(super) struct Team {
     pub order: bool,
     /// Closed this frame: the key that closed it (Esc, B, T) must not also act on the field.
     pub just_closed: bool,
+    /// A line in place of the help line until A or B (REMEMBER MOVES: what was learned, or why not).
+    pub note: Option<String>,
 }
 
 /// One press on the open screen.
@@ -96,6 +102,7 @@ impl Team {
         self.picked = None;
         self.mode = Mode::List;
         self.order = order;
+        self.note = None;
     }
     fn close(&mut self) {
         self.open = false;
@@ -145,7 +152,11 @@ impl Team {
             (Mode::Summary(p), Press::Right) => *p = (*p + 1) % PAGES.len(),
             (Mode::Summary(_), Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
             (Mode::Summary(_), Press::Down | Press::Next) => self.cursor = step(self.cursor, false),
+            // A on the MOVES page: REMEMBER MOVES (BL-3012).
+            (Mode::Summary(2), Press::Confirm) => self.mode = Mode::Remember(0),
             (Mode::Summary(_), Press::Back | Press::Confirm) => self.mode = Mode::Actions(0),
+            // The keys of REMEMBER MOVES need the Pokemon's moves: `remember_press`.
+            (Mode::Remember(_) | Mode::RememberForget(..), _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
@@ -320,6 +331,10 @@ pub(super) fn controls(
         if !keys.just_pressed(key) {
             continue;
         }
+        if matches!(team.mode, Mode::Remember(_) | Mode::RememberForget(..)) && press != Press::Close {
+            remember_press(&mut team, press, &mut session, &battle);
+            break;
+        }
         let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
         if let Effect::Swap(a, b) = team.press(press, len, &name) {
             session.state.party.swap(a, b);
@@ -329,6 +344,55 @@ pub(super) fn controls(
     }
     team.just_closed = !team.open;
     team.cursor = team.cursor.min(len.saturating_sub(1));
+}
+
+/// REMEMBER MOVES' keys (BL-3012): up and down through the list, A remembers the highlighted move (into a
+/// free slot, else "Forget which move?"), B goes back; a move the battles can't run yet says so instead.
+fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Session, battle: &battle_screen::Screen) {
+    if team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
+        return;
+    }
+    let runnable = battle_screen::runnable_moves(&session.data, &battle.data);
+    let persistence::Session { data, state, .. } = session;
+    let Some(m) = state.party.get_mut(team.cursor) else {
+        team.mode = Mode::Summary(2);
+        return;
+    };
+    let name = m.nickname.clone().unwrap_or_else(|| species_name(data, m.species));
+    let list = firered_native_prototype::learn::rememberable(data, m);
+    let step = |c: usize, n: usize, back: bool| if n == 0 { 0 } else if back { (c + n - 1) % n } else { (c + 1) % n };
+    let label = |id: u16| firered_native_prototype::learn::move_label(data, id);
+    match (team.mode.clone(), press) {
+        (Mode::Remember(c), Press::Up) => team.mode = Mode::Remember(step(c, list.len(), true)),
+        (Mode::Remember(c), Press::Down) => team.mode = Mode::Remember(step(c, list.len(), false)),
+        (Mode::Remember(_), Press::Back) => team.mode = Mode::Summary(2),
+        (Mode::Remember(c), Press::Confirm) => {
+            let Some(&mv) = list.get(c) else {
+                team.mode = Mode::Summary(2);
+                return;
+            };
+            if !runnable.contains(&mv) {
+                team.note = Some(format!("{} can't be used in battle in this version yet.", label(mv)));
+            } else if m.moves.contains(&0) {
+                if firered_native_prototype::learn::remember(data, m, mv, None).is_ok() {
+                    team.note = Some(format!("{name} learned {}!", label(mv)));
+                    team.mode = Mode::Remember(0);
+                }
+            } else {
+                team.mode = Mode::RememberForget(mv, 0);
+            }
+        }
+        (Mode::RememberForget(mv, c), Press::Up) => team.mode = Mode::RememberForget(mv, step(c, 4, true)),
+        (Mode::RememberForget(mv, c), Press::Down) => team.mode = Mode::RememberForget(mv, step(c, 4, false)),
+        (Mode::RememberForget(..), Press::Back) => team.mode = Mode::Remember(0),
+        (Mode::RememberForget(mv, c), Press::Confirm) => {
+            if let Ok(Some(old)) = firered_native_prototype::learn::remember(data, m, mv, Some(c)) {
+                team.note = Some(format!("{name} forgot {}. {name} learned {}!", label(old), label(mv)));
+                team.mode = Mode::Remember(0);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
