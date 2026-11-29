@@ -1878,6 +1878,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.buff1 = magnitude.to_string();
                 r.foe = 1 - actor;
             }
+            // Cmd_jumpifconfusedandstatmaxed: jump when the target is confused and the stat is at +6 (SWAGGER's
+            // ATTACK, FLATTER's SP. ATK): both would fail, so the move does.
+            "jumpifconfusedandstatmaxed" => {
+                let stat = stat_id(arg(0)).filter(|s| *s > 0).ok_or_else(|| format!("{}: jumpifconfusedandstatmaxed {}", r.move_id, arg(0)))?;
+                let t = &b.mons[r.foe];
+                if t.status2 & 7 != 0 && t.stages[usize::from(stat) - 1] == 12 {
+                    jump(&mut r, arg(1))?;
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2025,6 +2034,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: SWAGGER, FLATTER.
+    "jumpifconfusedandstatmaxed",
     // M3: moves that hit every foe (EARTHQUAKE, MAGNITUDE), single battles.
     "selectfirstvalidtarget", "jumpifnexttargetvalid", "magnitudedamagecalculation",
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
@@ -4261,6 +4272,48 @@ old {:?}", new.log, old.log);
         assert!(seen[4] > 5 && seen[7] > 90 && seen[10] > 5 && seen[7] > seen[6] && seen[6] > seen[5], "{seen:?}");
         let (_, log) = go("MOVE_MAGNITUDE", 5, true);
         assert!(!log.iter().any(|l| l.ends_with("attack missed!")), "MAGNITUDE reaches DIG: {log:?}");
+    }
+
+    /// M3: SWAGGER and FLATTER raise the target's ATTACK by two (SP. ATK by one) and confuse it. A confused
+    /// target at +6 makes the move fail; at +6 alone it is only confused; OWN TEMPO stops the confusion with its
+    /// line.
+    #[test]
+    fn swagger_and_flatter_raise_then_confuse() {
+        let (d, all) = data();
+        for m in ["MOVE_SWAGGER", "MOVE_FLATTER"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+            (b.mons[1].stages, b.mons[1].status2 & 7, log)
+        };
+        let (stages, confused, log) = go("MOVE_SWAGGER", &|_| {});
+        assert_eq!((stages[0], confused != 0), (8, true), "{log:?}");
+        assert!(log[1].contains("ATTACK") && log[1].contains("rose"), "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("Foe PIDGEY became confused!"), "{log:?}");
+        let (stages, confused, log) = go("MOVE_FLATTER", &|_| {});
+        assert_eq!((stages[3], confused != 0), (7, true), "{log:?}");
+        // Confused and at +6: it fails, nothing changes.
+        let (stages, _, log) = go("MOVE_SWAGGER", &|b| {
+            b.mons[1].stages[0] = 12;
+            b.mons[1].status2 |= 2;
+        });
+        assert_eq!((stages[0], log.last().map(String::as_str)), (12, Some("But it failed!")), "{log:?}");
+        // At +6 but not confused: only the confusion.
+        let (_, confused, log) = go("MOVE_SWAGGER", &|b| b.mons[1].stages[0] = 12);
+        assert!(confused != 0, "{log:?}");
+        assert_eq!(log.len(), 2, "{log:?}");
+        // OWN TEMPO.
+        let (stages, confused, log) = go("MOVE_SWAGGER", &|b| b.mons[1].ability = 20);
+        assert_eq!((stages[0], confused), (8, 0));
+        assert_eq!(log.last().map(String::as_str), Some("Foe PIDGEY's OWN TEMPO prevents confusion!"), "{log:?}");
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
