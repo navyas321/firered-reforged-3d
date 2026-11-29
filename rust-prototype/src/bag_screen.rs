@@ -1,0 +1,299 @@
+//! The BAG (menu look step L4, BL-2979; designs BL-2961 section 5 mock-up 3, BL-2871 5.2; decision D-61).
+//! FireRed's three pockets as tabs (ITEMS, KEY ITEMS, POKé BALLS); a list with counts; the highlighted item
+//! on a big disc with FireRed's description; USE, TOSS, CANCEL. TOSS is FireRed's flow (item_menu.c): how
+//! many, "Throw away N of this item?", "Threw away N ITEM(s)."; Key Items have no TOSS. No GIVE until
+//! Pokémon hold items (D-61). USE says FireRed's line for an item that can't be used here until item use
+//! arrives (healing items, BL-2964 E2). LB and RB (Q and E), or left and right, change the pocket (D-97).
+//! Opened from the start menu's BAG; the world stands still while it is open. Drawn by bag_draw.rs.
+use super::persistence;
+use bevy::prelude::*;
+use firered_native_prototype::core::Data;
+
+/// The pockets shown, in FireRed's order (TM Case and Berry Pouch are their own screens later, E-11).
+pub(super) const POCKETS: [&str; 3] = ["ITEMS", "KEY ITEMS", "POKé BALLS"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Use,
+    Toss,
+    Cancel,
+}
+impl Action {
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Use => "USE",
+            Action::Toss => "TOSS",
+            Action::Cancel => "CANCEL",
+        }
+    }
+}
+
+/// The actions for an item in a pocket: Key Items cannot be tossed (D-61).
+pub(super) fn actions(pocket: usize) -> Vec<Action> {
+    if pocket == 1 { vec![Action::Use, Action::Cancel] } else { vec![Action::Use, Action::Toss, Action::Cancel] }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(super) enum Mode {
+    #[default]
+    List,
+    Actions(usize),
+    /// "Toss out how many ITEM(s)?": the amount.
+    TossCount(u16),
+    /// "Throw away N of this item?": the amount and whether YES is highlighted.
+    TossConfirm(u16, bool),
+    /// A line shown until A or B.
+    Message(String),
+}
+
+#[derive(Resource, Default)]
+pub(super) struct BagScreen {
+    pub open: bool,
+    pub pocket: usize,
+    /// The cursor in each pocket (FireRed keeps one per pocket).
+    pub cursors: [usize; 3],
+    pub mode: Mode,
+    /// Closed this frame: the key that closed it must not also act on the field or the menu.
+    pub just_closed: bool,
+}
+
+/// One press on the open screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Press {
+    Up,
+    Down,
+    Left,
+    Right,
+    Confirm,
+    Back,
+    PrevTab,
+    NextTab,
+}
+
+/// What a press asks the bag to do.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Effect {
+    None,
+    /// Remove this many of the highlighted item.
+    Toss(u16),
+}
+
+/// An item's name as FireRed writes it.
+pub(super) fn item_name(data: &Data, id: u16) -> String {
+    data.items.get(&id).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("?").to_string()
+}
+
+/// An item's description, its GBA line breaks as spaces.
+pub(super) fn item_description(data: &Data, id: u16) -> String {
+    data.items
+        .get(&id)
+        .and_then(|i| i.fields.get("description_english"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .replace("\\n", " ")
+        .replace('\n', " ")
+}
+
+/// The items in a pocket, as (item, quantity), in the bag's order.
+pub(super) fn items(session: &persistence::Session, pocket: usize) -> Vec<(u16, u16)> {
+    session
+        .state
+        .bag
+        .pockets
+        .get(pocket)
+        .map(|slots| slots.iter().filter(|s| s.item != 0 && s.quantity > 0).map(|s| (s.item, s.quantity)).collect())
+        .unwrap_or_default()
+}
+
+/// FireRed's line for an item used where it can't be (item_menu.c gText_OakForbidsUseOfItemHere).
+pub(super) fn cant_use_line(player: &str) -> String {
+    format!("OAK: {player}! This isn't the time to use that!")
+}
+
+impl BagScreen {
+    pub fn open_bag(&mut self) {
+        self.open = true;
+        self.mode = Mode::List;
+    }
+    fn cursor(&self) -> usize {
+        self.cursors[self.pocket]
+    }
+    /// Applies a press, given the highlighted item's name and quantity (None for an empty pocket).
+    pub fn press(&mut self, press: Press, len: usize, item: Option<(&str, u16)>, player: &str) -> Effect {
+        let pocket = self.pocket;
+        let step = |c: usize, back: bool| if len == 0 { 0 } else if back { (c + len - 1) % len } else { (c + 1) % len };
+        // The pocket: LB / RB in the list or the actions, left / right in the list.
+        let tab = match (&self.mode, press) {
+            (Mode::List, Press::Left) | (Mode::List | Mode::Actions(_), Press::PrevTab) => Some(POCKETS.len() - 1),
+            (Mode::List, Press::Right) | (Mode::List | Mode::Actions(_), Press::NextTab) => Some(1),
+            _ => None,
+        };
+        if let Some(d) = tab {
+            self.pocket = (pocket + d) % POCKETS.len();
+            self.mode = Mode::List;
+            return Effect::None;
+        }
+        match (&mut self.mode, press) {
+            (Mode::List, Press::Up) => self.cursors[pocket] = step(self.cursor(), true),
+            (Mode::List, Press::Down) => self.cursors[pocket] = step(self.cursor(), false),
+            (Mode::List, Press::Confirm) if item.is_some() => self.mode = Mode::Actions(0),
+            (Mode::List, Press::Back) => {
+                self.open = false;
+                self.just_closed = true;
+            }
+            (Mode::Actions(i), Press::Up) => *i = (*i + actions(pocket).len() - 1) % actions(pocket).len(),
+            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % actions(pocket).len(),
+            (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
+                Action::Use => self.mode = Mode::Message(cant_use_line(player)),
+                Action::Toss => self.mode = Mode::TossCount(1),
+                Action::Cancel => self.mode = Mode::List,
+            },
+            (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
+            // How many: up and down by one, right and left by ten (FireRed's quantity box), 1 to the count.
+            (Mode::TossCount(n), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                let max = item.map_or(1, |(_, q)| q.max(1));
+                let v = i32::from(*n)
+                    + match press {
+                        Press::Up => 1,
+                        Press::Down => -1,
+                        Press::Right => 10,
+                        _ => -10,
+                    };
+                // Past either end it wraps, as FireRed's box does for one step; ten steps stop at the ends.
+                *n = if v > i32::from(max) {
+                    if press == Press::Up { 1 } else { max }
+                } else if v < 1 {
+                    if press == Press::Down { max } else { 1 }
+                } else {
+                    v as u16
+                };
+            }
+            (Mode::TossCount(n), Press::Confirm) => self.mode = Mode::TossConfirm(*n, true),
+            (Mode::TossCount(_), Press::Back) => self.mode = Mode::Actions(1),
+            (Mode::TossConfirm(_, yes), Press::Up | Press::Down | Press::Left | Press::Right) => *yes = !*yes,
+            (Mode::TossConfirm(n, true), Press::Confirm) => {
+                let n = *n;
+                let name = item.map_or(String::new(), |(name, _)| name.to_string());
+                self.mode = Mode::Message(format!("Threw away {n} {name}(s)."));
+                return Effect::Toss(n);
+            }
+            (Mode::TossConfirm(..), Press::Confirm | Press::Back) => self.mode = Mode::Actions(1),
+            (Mode::Message(_), Press::Confirm | Press::Back) => self.mode = Mode::List,
+            _ => {}
+        }
+        Effect::None
+    }
+    /// The screen is open, or closed this frame: the field leaves the keys alone.
+    pub fn blocks_field(&self) -> bool {
+        self.open || self.just_closed
+    }
+}
+
+/// Before the input system: moves the cursor, changes the pocket, and tosses.
+pub(super) fn controls(mut bag: ResMut<BagScreen>, keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<persistence::Session>) {
+    bag.just_closed = false;
+    if !bag.open {
+        return;
+    }
+    let presses = [
+        (KeyCode::ArrowUp, Press::Up),
+        (KeyCode::KeyW, Press::Up),
+        (KeyCode::ArrowDown, Press::Down),
+        (KeyCode::KeyS, Press::Down),
+        (KeyCode::ArrowLeft, Press::Left),
+        (KeyCode::KeyA, Press::Left),
+        (KeyCode::ArrowRight, Press::Right),
+        (KeyCode::KeyD, Press::Right),
+        (KeyCode::Space, Press::Confirm),
+        (KeyCode::Enter, Press::Confirm),
+        (KeyCode::ShiftLeft, Press::Back),
+        (KeyCode::Backspace, Press::Back),
+        (KeyCode::Escape, Press::Back),
+        (KeyCode::KeyQ, Press::PrevTab),
+        (KeyCode::KeyE, Press::NextTab),
+    ];
+    for (key, press) in presses {
+        if !keys.just_pressed(key) {
+            continue;
+        }
+        let list = items(&session, bag.pocket);
+        let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
+        let current = list.get(cursor).copied();
+        let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
+        let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), "RED");
+        if let (Effect::Toss(n), Some((id, _))) = (effect, current) {
+            let persistence::Session { data, state, .. } = &mut *session;
+            state.bag.remove(data, id, n);
+        }
+        // The list may have shrunk: keep the cursor on an item.
+        let len = items(&session, bag.pocket).len();
+        let p = bag.pocket;
+        bag.cursors[p] = bag.cursors[p].min(len.saturating_sub(1));
+        break;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toss_asks_how_many_then_confirms_and_key_items_have_no_toss() {
+        assert_eq!(actions(1), vec![Action::Use, Action::Cancel]);
+        let mut b = BagScreen::default();
+        b.open_bag();
+        let potion = Some(("POTION", 3));
+        b.press(Press::Confirm, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::Actions(0));
+        b.press(Press::Down, 1, potion, "RED");
+        b.press(Press::Confirm, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::TossCount(1));
+        // Up to 2; up twice more wraps past 3 to 1; down from 1 wraps to 3; right by ten stops at 3.
+        b.press(Press::Up, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::TossCount(2));
+        b.press(Press::Up, 1, potion, "RED");
+        b.press(Press::Up, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::TossCount(1));
+        b.press(Press::Down, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::TossCount(3));
+        b.press(Press::Left, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::TossCount(1));
+        b.press(Press::Up, 1, potion, "RED");
+        // A asks; NO goes back; YES tosses and says so.
+        b.press(Press::Confirm, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::TossConfirm(2, true));
+        b.press(Press::Down, 1, potion, "RED");
+        assert_eq!(b.press(Press::Confirm, 1, potion, "RED"), Effect::None);
+        assert_eq!(b.mode, Mode::Actions(1));
+        b.press(Press::Confirm, 1, potion, "RED");
+        b.press(Press::Up, 1, potion, "RED");
+        b.press(Press::Confirm, 1, potion, "RED");
+        assert_eq!(b.press(Press::Confirm, 1, potion, "RED"), Effect::Toss(2));
+        assert_eq!(b.mode, Mode::Message("Threw away 2 POTION(s).".into()));
+        b.press(Press::Confirm, 1, potion, "RED");
+        assert_eq!(b.mode, Mode::List);
+    }
+
+    #[test]
+    fn use_says_oak_s_line_tabs_wrap_and_b_closes() {
+        let mut b = BagScreen::default();
+        b.open_bag();
+        let ball = Some(("POKé BALL", 5));
+        b.press(Press::Confirm, 1, ball, "RED");
+        b.press(Press::Confirm, 1, ball, "RED");
+        assert_eq!(b.mode, Mode::Message("OAK: RED! This isn't the time to use that!".into()));
+        b.press(Press::Back, 1, ball, "RED");
+        // LB from ITEMS wraps to POKé BALLS; RB back; left and right too in the list.
+        b.press(Press::PrevTab, 1, ball, "RED");
+        assert_eq!(b.pocket, 2);
+        b.press(Press::NextTab, 1, ball, "RED");
+        assert_eq!(b.pocket, 0);
+        b.press(Press::Right, 1, ball, "RED");
+        assert_eq!(b.pocket, 1);
+        // An empty pocket: A does nothing; B closes.
+        b.press(Press::Confirm, 0, None, "RED");
+        assert_eq!(b.mode, Mode::List);
+        b.press(Press::Back, 0, None, "RED");
+        assert!(!b.open && b.just_closed);
+    }
+}

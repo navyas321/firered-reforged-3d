@@ -1055,14 +1055,28 @@ pub(super) fn pad_smoke(
         }
         17 => {
             out.push(b(B::Start, 0.0));
-            // BL-2977: Menu opens the start menu; the settings are its OPTION entry (POKéMON, SAVE, OPTION).
+            // BL-2977: Menu opens the start menu; the settings are its OPTION entry (POKéMON, BAG, SAVE, OPTION).
             t.check("Menu button opens the start menu", menu.open, format!("start menu open = {}", menu.open));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-start-menu.png")));
             out.push(b(B::DPadDown, 1.0));
             t.wait = 20;
         }
+        // Down once more: past BAG (BL-2979) to SAVE.
+        18 if t.mark != "on-save" && t.mark != "second-down" => {
+            out.push(b(B::DPadDown, 0.0));
+            t.mark = "second-down".into();
+            t.step = step;
+            t.wait = 3;
+        }
+        18 if t.mark == "second-down" => {
+            out.push(b(B::DPadDown, 1.0));
+            t.mark = "on-save".into();
+            t.step = step;
+            t.wait = 20;
+        }
         // On SAVE (BL-2977): A asks the question; Menu there goes back to the menu and saves nothing.
         18 => {
+            t.mark.clear();
             out.push(b(B::DPadDown, 0.0));
             out.push(b(B::South, 1.0));
             t.wait = 3;

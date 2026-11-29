@@ -69,7 +69,7 @@ pub(super) fn entries(has_team: bool) -> Vec<Entry> {
     if has_team {
         v.push(Entry::Pokemon);
     }
-    v.extend([Entry::Save, Entry::Option, Entry::Exit]);
+    v.extend([Entry::Bag, Entry::Save, Entry::Option, Entry::Exit]);
     v
 }
 
@@ -143,6 +143,7 @@ pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Back {
     Team,
+    Bag,
     Settings,
 }
 
@@ -200,6 +201,7 @@ pub(super) fn controls(
     mut team: ResMut<team_screen::Team>,
     director: Res<super::battle_director::Director>,
     time: Res<Time<Real>>,
+    mut bag: ResMut<super::bag_screen::BagScreen>,
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
@@ -215,6 +217,12 @@ pub(super) fn controls(
     // Back from a screen the menu opened.
     match menu.back_to {
         Some(Back::Team) if !team.open => {
+            menu.back_to = None;
+            menu.open = true;
+            menu.just_changed = true;
+            return;
+        }
+        Some(Back::Bag) if !bag.open => {
             menu.back_to = None;
             menu.open = true;
             menu.just_changed = true;
@@ -294,6 +302,12 @@ pub(super) fn controls(
                 // The POKéMON screen with its actions (X / T opens it straight into party order instead).
                 team.open_at(false);
                 menu.back_to = Some(Back::Team);
+            }
+            Action::Open(Entry::Bag) => {
+                menu.open = false;
+                menu.just_changed = true;
+                bag.open_bag();
+                menu.back_to = Some(Back::Bag);
             }
             Action::Open(Entry::Option) => {
                 menu.open = false;
@@ -519,20 +533,21 @@ mod tests {
     #[test]
     fn entries_appear_in_firered_order_once_earned() {
         // BL-2871 test 2: no POKéMON before a team.
-        assert_eq!(entries(false), vec![Entry::Save, Entry::Option, Entry::Exit]);
-        assert_eq!(entries(true), vec![Entry::Pokemon, Entry::Save, Entry::Option, Entry::Exit]);
+        assert_eq!(entries(false), vec![Entry::Bag, Entry::Save, Entry::Option, Entry::Exit]);
+        assert_eq!(entries(true), vec![Entry::Pokemon, Entry::Bag, Entry::Save, Entry::Option, Entry::Exit]);
     }
 
     #[test]
     fn the_navigation_table_moves_wraps_opens_and_goes_back() {
         // BL-2871 test 1: every press leads where the design says; back always closes.
         let e = entries(true);
-        assert_eq!(press(&e, 0, Press::Up), (3, Action::Stay));
-        assert_eq!(press(&e, 3, Press::Down), (0, Action::Stay));
+        assert_eq!(press(&e, 0, Press::Up), (4, Action::Stay));
+        assert_eq!(press(&e, 4, Press::Down), (0, Action::Stay));
         assert_eq!(press(&e, 0, Press::Choose), (0, Action::Open(Entry::Pokemon)));
-        assert_eq!(press(&e, 1, Press::Choose), (1, Action::Open(Entry::Save)));
-        assert_eq!(press(&e, 2, Press::Choose), (2, Action::Open(Entry::Option)));
-        assert_eq!(press(&e, 3, Press::Choose), (3, Action::Close));
+        assert_eq!(press(&e, 1, Press::Choose), (1, Action::Open(Entry::Bag)));
+        assert_eq!(press(&e, 2, Press::Choose), (2, Action::Open(Entry::Save)));
+        assert_eq!(press(&e, 3, Press::Choose), (3, Action::Open(Entry::Option)));
+        assert_eq!(press(&e, 4, Press::Choose), (4, Action::Close));
         for c in 0..e.len() {
             assert_eq!(press(&e, c, Press::Back), (c, Action::Close));
             assert_eq!(press(&e, c, Press::PartyOrder), (c, Action::Open(Entry::Pokemon)));

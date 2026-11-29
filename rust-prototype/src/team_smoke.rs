@@ -9,11 +9,13 @@
 //! with models), the cards show FireRed's battle picture or the letter disc instead (D-71).
 //! From the start menu's POKéMON it also opens the actions, the three Summary pages and the name entry,
 //! renames a Pokémon with the controller's keys, and checks no text on the screen is wider than its box.
-//! Pictures: team-one, team-six, team-menu, team-menu-pokemon, team-actions, team-summary-info,
+//! Then the BAG (BL-2979): tosses two POTIONs through FireRed's questions, turns the pockets, says Oak's
+//! line for an item used where it can't be, and goes back to the menu.
+//! Pictures: bag-items, bag-toss-count, bag-toss-confirm, bag-balls, bag-use, team-one, team-six, team-menu, team-menu-pokemon, team-actions, team-summary-info,
 //! team-summary-skills, team-summary-moves and team-nickname (.png, with -no-models or -one-missing
 //! added in those runs) next to the exe; the result to team-smoke-result.json; exit 1 on failure.
 use super::ui_parts::Portrait;
-use super::{Hud, Simulation, battle_screen, models, persistence, pokemon_screen, portraits, start_menu, team_screen};
+use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, persistence, pokemon_screen, portraits, start_menu, team_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::text::TextLayoutInfo;
@@ -92,7 +94,7 @@ pub(super) fn drive(
     ),
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
-    (menu, pictures): (Res<start_menu::StartMenu>, Res<portraits::Portraits>),
+    (menu, pictures, bag, bag_shown): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -100,7 +102,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ] {
         keys.release(k);
     }
     // Down is held on purpose in two steps; a tap everywhere else.
@@ -492,6 +494,108 @@ pub(super) fn drive(
         // SAVE asks FireRed's question first: NO goes back to the menu, YES saves (test runs never save:
         // the game says so) and closes the menu.
         23 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 60;
+            sm.wait = 6;
+        }
+        // The BAG (BL-2979): the starter's three POTIONs and five POKe BALLS are in it.
+        60 => {
+            keys.press(KeyCode::Space);
+            sm.step = 61;
+            sm.wait = 20;
+        }
+        61 => {
+            let b = &bag_shown.shown;
+            let potions = b.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
+            sm.check("BAG in the start menu opens the Bag on its ITEMS pocket", bag.open && !menu.open && b.pocket == "ITEMS" && potions == Some(3), format!("open {}, {:?}", bag.open, b.rows));
+            let wide = overflow(bag_shown.root);
+            sm.check("the Bag: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "bag-items");
+            sm.step = 81;
+            sm.wait = 10;
+        }
+        62 => {
+            let b = &bag_shown.shown;
+            sm.check("A on an item: USE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 63;
+            sm.wait = 6;
+        }
+        63 => {
+            keys.press(KeyCode::Space);
+            sm.step = 64;
+            sm.wait = 10;
+        }
+        64 => {
+            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
+            sm.check("TOSS asks how many", bag.mode == bag_screen::Mode::TossCount(1) && d == "Toss out how many POTION(s)?", format!("{:?} {d:?}", bag.mode));
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 65;
+            sm.wait = 10;
+        }
+        65 => {
+            shot(sm, &mut c, "bag-toss-count");
+            sm.step = 82;
+            sm.wait = 10;
+        }
+        66 => {
+            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
+            sm.check("up to 2, then FireRed's question", bag.mode == bag_screen::Mode::TossConfirm(2, true) && d == "Throw away 2 of this item?", format!("{:?} {d:?}", bag.mode));
+            shot(sm, &mut c, "bag-toss-confirm");
+            sm.step = 83;
+            sm.wait = 10;
+        }
+        67 => {
+            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
+            let left = bag_shown.shown.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
+            sm.check("YES: two thrown away, one left", d == "Threw away 2 POTION(s)." && left == Some(1), format!("{d:?} {left:?}"));
+            keys.press(KeyCode::Space);
+            sm.step = 68;
+            sm.wait = 10;
+        }
+        68 => {
+            keys.press(KeyCode::KeyE);
+            sm.step = 69;
+            sm.wait = 10;
+        }
+        69 => {
+            sm.check("RB: the KEY ITEMS pocket", bag_shown.shown.pocket == "KEY ITEMS", bag_shown.shown.pocket.clone());
+            keys.press(KeyCode::KeyE);
+            sm.step = 70;
+            sm.wait = 10;
+        }
+        70 => {
+            let b = &bag_shown.shown;
+            sm.check("RB again: the POKe BALLS pocket with the five balls", b.pocket == "POKé BALLS" && b.rows.iter().any(|r| r.0 == "POKé BALL" && r.1 == 5), format!("{} {:?}", b.pocket, b.rows));
+            shot(sm, &mut c, "bag-balls");
+            sm.step = 84;
+            sm.wait = 10;
+        }
+        71 => {
+            keys.press(KeyCode::Space);
+            sm.step = 72;
+            sm.wait = 10;
+        }
+        72 => {
+            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
+            sm.check("USE where it can't be: Oak's line", d.ends_with("This isn't the time to use that!"), d);
+            shot(sm, &mut c, "bag-use");
+            sm.step = 85;
+            sm.wait = 10;
+        }
+        73 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 74;
+            sm.wait = 20;
+        }
+        // After each Bag picture: the press that follows it, a few frames later.
+        81..=85 => {
+            keys.press(KeyCode::Space);
+            sm.step = [62, 66, 67, 71, 73][(sm.step - 81) as usize];
+            sm.wait = 10;
+        }
+        74 => {
+            sm.check("B closes the Bag and the menu comes back", !bag.open && menu.open, format!("bag {}, start menu {}", bag.open, menu.open));
             keys.press(KeyCode::ArrowDown);
             sm.step = 24;
             sm.wait = 6;

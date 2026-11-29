@@ -1,0 +1,191 @@
+//! Draws the BAG (step L4; mock-up 3): a sky header with the pockets as tabs between LB and RB, the
+//! pocket's items as list rows with their counts on the left, and on the right the highlighted item on a
+//! big disc with its name, FireRed's description and USE / TOSS / CANCEL. Toss's questions and the
+//! messages come up as a centred dialog. What was drawn is kept in `Shown` for the Team smoke.
+use super::bag_screen::{self, BagScreen, Mode, POCKETS};
+use super::persistence;
+use super::ui_icons::{Icon, Icons};
+use super::ui_parts::{self as parts, Kit, Portrait};
+use super::ui_tokens::{self as t, Accent, Fonts};
+use bevy::input::gamepad::GamepadButton as Gb;
+use bevy::prelude::*;
+use firered_native_prototype::core::Data;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Shown {
+    pub pocket: String,
+    /// The list: name and count.
+    pub rows: Vec<(String, u16)>,
+    pub highlighted: Option<String>,
+    pub description: String,
+    pub actions: Vec<String>,
+    /// A question or message on top, if any.
+    pub dialog: Option<String>,
+    pub prompts: Vec<(String, String)>,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct BagDraw {
+    pub root: Option<Entity>,
+    drawn: Option<String>,
+    pub shown: Shown,
+}
+
+/// The drawn icon for an item: its family (D-61 note: one drawn picture per family until E1).
+fn icon_for(data: &Data, id: u16, pocket: usize) -> Icon {
+    match pocket {
+        1 => Icon::KeyItem,
+        2 => Icon::Ball,
+        _ => match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
+            Some("FieldUseFunc_Medicine") => Icon::Potion,
+            _ => Icon::Item,
+        },
+    }
+}
+
+fn prompts(bag: &BagScreen, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String, String)> {
+    let p = |g: &str, a: &str| (g.to_string(), a.to_string());
+    let (a, b, lb, rb) = if pad_ui {
+        (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
+    } else {
+        ("Space", "Shift", "Q", "E")
+    };
+    match bag.mode {
+        Mode::Message(_) => vec![p(a, "OK")],
+        Mode::TossCount(_) => vec![p(if pad_ui { "D-pad" } else { "Arrows" }, "AMOUNT"), p(a, "OK"), p(b, "BACK")],
+        Mode::TossConfirm(..) => vec![p(a, "OK"), p(b, "NO")],
+        _ => vec![p(a, "OK"), p(b, "BACK"), p(&format!("{lb} {rb}"), "POCKET")],
+    }
+}
+
+/// Draws the Bag while it is open; redraws when what it shows changes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    mut c: Commands,
+    mut draw: ResMut<BagDraw>,
+    bag: Res<BagScreen>,
+    session: Res<persistence::Session>,
+    fonts: Option<Res<Fonts>>,
+    icons: Option<Res<Icons>>,
+    pad: Res<super::gamepad::Pad>,
+) {
+    let draw = &mut *draw;
+    if !bag.open {
+        if let Some(root) = draw.root.take() {
+            c.entity(root).despawn();
+        }
+        draw.drawn = None;
+        draw.shown = Shown::default();
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let data = &session.data;
+    let list = bag_screen::items(&session, bag.pocket);
+    let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
+    let current = list.get(cursor).copied();
+    let actions = bag_screen::actions(bag.pocket);
+    let name_of = |id: u16| bag_screen::item_name(data, id);
+    let dialog = match &bag.mode {
+        Mode::TossCount(_) => current.map(|(id, _)| format!("Toss out how many {}(s)?", name_of(id))),
+        Mode::TossConfirm(n, _) => Some(format!("Throw away {n} of this item?")),
+        Mode::Message(m) => Some(m.clone()),
+        _ => None,
+    };
+    let shown = Shown {
+        pocket: POCKETS[bag.pocket].to_string(),
+        rows: list.iter().map(|(id, q)| (name_of(*id), *q)).collect(),
+        highlighted: current.map(|(id, _)| name_of(id)),
+        description: current.map(|(id, _)| bag_screen::item_description(data, id)).unwrap_or_default(),
+        actions: actions.iter().map(|a| a.label().to_string()).collect(),
+        dialog,
+        prompts: prompts(&bag, pad.shows_pad(), &pad),
+    };
+    let state = format!("{shown:?} {:?} {cursor}", bag.mode);
+    if draw.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = draw.root.take() {
+        c.entity(root).despawn();
+    }
+    draw.drawn = Some(state);
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    let accent = Accent::Sky;
+    let (lb, rb) = (shown.prompts.last().map(|p| p.0.clone()).unwrap_or_default(), String::new());
+    let tab_glyphs: Vec<&str> = lb.split(' ').collect();
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
+            GlobalZIndex(t::MENU_Z),
+        ))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            parts::header(root, &kit, accent, Icon::Bag, "BAG", |r| {
+                let (l, rr) = if tab_glyphs.len() == 2 { (tab_glyphs[0], tab_glyphs[1]) } else { ("Q", "E") };
+                parts::tabs(r, &kit, accent, &POCKETS, bag.pocket, l, rr);
+            });
+            let _ = &rb;
+            root.spawn(Node {
+                flex_grow: 1.,
+                padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
+                column_gap: px(t::SCREEN_COLUMN_GAP),
+                ..default()
+            })
+            .with_children(|body| {
+                // The pocket's items.
+                body.spawn(Node { width: px(t::CARD_W), flex_shrink: 0., flex_direction: FlexDirection::Column, row_gap: px(t::GAP_CARDS), ..default() }).with_children(|col| {
+                    if list.is_empty() {
+                        col.spawn(kit.text(t::BODY, "There are no items.", t::INK_SOFT));
+                    }
+                    for (i, (id, q)) in list.iter().enumerate() {
+                        let count = if bag.pocket == 1 { String::new() } else { format!("×{q}") };
+                        parts::list_row(col, &kit, icon_for(data, *id, bag.pocket), &name_of(*id), &count, i == cursor, accent, t::CARD_W);
+                    }
+                });
+                // The highlighted item.
+                parts::panel(
+                    body,
+                    Node { flex_grow: 1., padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
+                    |p| {
+                        let Some((id, q)) = current else { return };
+                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                            parts::big_disc(top, &kit, Some(Portrait::Item(kit.icons.get(icon_for(data, id, bag.pocket)))));
+                            top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|n| {
+                                n.spawn(kit.text(t::DETAIL_NAME, name_of(id), t::INK));
+                                if bag.pocket != 1 {
+                                    n.spawn(kit.text(t::DETAIL_NUMBER, format!("×{q}"), t::INK_SOFT));
+                                }
+                            });
+                        });
+                        p.spawn(Node { flex_grow: 1., ..default() }).with_child(kit.text(t::BODY, shown.description.clone(), t::INK));
+                        p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                            for (i, a) in actions.iter().enumerate() {
+                                parts::panel_button(r, &kit, a.label(), bag.mode == Mode::Actions(i), accent);
+                            }
+                        });
+                    },
+                );
+            });
+            // Toss's questions and the messages, in the middle of the screen.
+            if let Some(question) = &shown.dialog {
+                root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
+                    .with_children(|q| match &bag.mode {
+                        Mode::TossCount(n) => parts::dialog(q, &kit, question, true, Some(*n), accent),
+                        Mode::TossConfirm(_, yes) => parts::dialog(q, &kit, question, *yes, None, accent),
+                        _ => parts::text_box(q, &kit, None, question, t::DIALOG_W),
+                    });
+            }
+            let help = match &bag.mode {
+                Mode::Actions(_) | Mode::TossCount(_) | Mode::TossConfirm(..) | Mode::Message(_) => {
+                    current.map(|(id, _)| format!("{} is selected.", name_of(id))).unwrap_or_default()
+                }
+                _ if list.is_empty() => String::new(),
+                _ => "Choose an item.".to_string(),
+            };
+            parts::help_line(root, &kit, if help.is_empty() { "Equipped with pockets for storing items you bought, received, or found." } else { &help });
+            let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
+            parts::prompt_bar(root, &kit, &pr);
+        })
+        .id();
+    draw.root = Some(root);
+    draw.shown = shown;
+}

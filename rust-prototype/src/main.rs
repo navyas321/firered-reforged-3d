@@ -1,4 +1,6 @@
 #![windows_subsystem = "windows"]
+mod bag_draw;
+mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_screen;
@@ -820,7 +822,9 @@ fn main() {
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
         .init_resource::<pokemon_screen::PokemonScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw).chain())
+        .init_resource::<bag_screen::BagScreen>()
+        .init_resource::<bag_draw::BagDraw>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -875,7 +879,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (team_screen::controls, start_menu::controls, input).chain(),
+                (team_screen::controls, bag_screen::controls, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -917,11 +921,11 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, menu): (Res<team_screen::Team>, Res<start_menu::StartMenu>),
+    (team, menu, bag): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>),
 ) {
-    // The Team screen or the start menu is open, or changed this frame: it had the keys, and the world
-    // stands still (D-40, BL-2977).
-    if team.blocks_field() || menu.blocks_field() {
+    // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
+    // the world stands still (D-40, BL-2977, BL-2979).
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
