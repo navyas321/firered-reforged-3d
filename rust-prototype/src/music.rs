@@ -19,6 +19,8 @@ unsafe extern "system" {
     fn waveOutReset(handle: isize) -> u32;
     fn waveOutUnprepareHeader(handle: isize, header: *mut WaveHeader, size: u32) -> u32;
     fn waveOutClose(handle: isize) -> u32;
+    fn waveOutPause(handle: isize) -> u32;
+    fn waveOutRestart(handle: isize) -> u32;
 }
 /// Windows' WAVEFORMATEX (18 bytes there; the two bytes of padding here are never read).
 #[repr(C)]
@@ -102,6 +104,8 @@ struct Stream {
     /// Both stay where they are until the device is closed.
     bytes: *mut [u8],
     parts: *mut [WaveHeader; 3],
+    /// Held where it is while the window is hidden or not in front (`pause`).
+    paused: bool,
 }
 // Only `Music` holds one, and only the music system touches it.
 unsafe impl Send for Stream {}
@@ -130,7 +134,7 @@ impl Stream {
         };
         let parts = Box::into_raw(Box::new([part(&song.opening), part(&song.repeat), part(&song.repeat)]));
         // From here `Drop` closes the device and frees both, also when a step below fails.
-        let stream = Stream { handle, bytes, parts };
+        let stream = Stream { handle, bytes, parts, paused: false };
         for i in 0..3 {
             let header = stream.part(i);
             if unsafe { (*header).len } == 0 {
@@ -144,6 +148,18 @@ impl Stream {
     }
     fn part(&self, i: usize) -> *mut WaveHeader {
         unsafe { (self.parts as *mut WaveHeader).add(i) }
+    }
+    /// The window went to the back or was hidden: the song stops sounding and keeps its place.
+    fn pause(&mut self) {
+        if !self.paused && unsafe { waveOutPause(self.handle) } == 0 {
+            self.paused = true;
+        }
+    }
+    /// The song goes on from where `pause` held it. Sound starts again, so this needs the gate too.
+    fn resume(&mut self, _gate: &SoundGate) {
+        if self.paused && unsafe { waveOutRestart(self.handle) } == 0 {
+            self.paused = false;
+        }
     }
     /// Hands a finished repeat back to the device, behind the one now playing; says how many it handed.
     fn feed(&mut self) -> usize {
@@ -281,13 +297,20 @@ pub(super) fn update(
     }
     music.wanted = Some(theme);
     let Some(gate) = SoundGate::check(music.silent, window.visible, window.focused).filter(|_| p.music) else {
-        if music.current.is_some() {
-            music.stop();
+        // Music switched off, or a test run: silence. The window hidden or behind another: a song with its
+        // repeat is held where it is, to go on from there when the player comes back; any other stops.
+        let waiting = p.music && !music.silent && music.current.as_deref() == Some(theme);
+        let active = music.current.is_some() || music.reading.is_some();
+        match &mut music.stream {
+            Some(stream) if waiting => stream.pause(),
+            _ if active => music.stop(),
+            _ => {}
         }
         return;
     };
     if music.current.as_deref() == Some(theme) {
         if let Some(stream) = &mut music.stream {
+            stream.resume(&gate);
             stream.feed();
         }
         return;
@@ -423,6 +446,13 @@ mod tests {
         let mut stream = Stream::start(&SoundGate(()), silence).expect("the device was there a moment ago");
         std::thread::sleep(std::time::Duration::from_millis(1300));
         assert_eq!(stream.feed(), 1);
+        // Held, the song keeps its place: nothing finishes. Let go, it goes on.
+        stream.pause();
+        std::thread::sleep(std::time::Duration::from_millis(1600));
+        assert_eq!(stream.feed(), 0, "a repeat finished while the song was held");
+        stream.resume(&SoundGate(()));
+        std::thread::sleep(std::time::Duration::from_millis(1300));
+        assert_eq!(stream.feed(), 1, "the song did not go on after being held");
     }
     use firered_native_prototype::battle::{Battle, Data};
 

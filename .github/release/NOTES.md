@@ -12,15 +12,16 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Three saves and an autosave.** SAVE names the save it writes, and Q / E (LB / RB) change it. LOAD GAME shows the AUTOSAVE and SAVE 1 to SAVE 3, each with its place, play time, badges and POKéDEX count. Each save keeps EARLIER COPIES you can PUT BACK. Delete (X on a controller) removes a save, and a removed save can be put back too.
 - **AUTOSAVE is a rule now, on under Modern.** It keeps a copy of its own after each battle, heal and new area and never touches your three saves. OPTION, RULES turns it off.
 - **RETURN TO TITLE** is in OPTION, and EXIT on the start menu asks "Leave the game?": to the title screen, quit the game, or cancel.
-- **Every place plays its own music**, as in FireRed. **A song plays its opening once and then repeats without a gap**; before, it started over from its opening every time.
+- **Every place plays its own music**, as in FireRed. **A song plays its opening once and then repeats without a gap**; before, it started over from its opening every time. When you switch to another window the music holds its place and goes on when you come back.
 - **Battles are easier to follow.** Each line stays long enough to read. A Pokémon attacks when its line comes up and the other reacts to the hit; before, both moved at once, ahead of the text. The catch music waits until the ball has closed.
 - **More direct controller buttons.** In the team chooser X, Y, LB, RB, LT and RT send in the first to the sixth Pokémon. "Forget which move?" has a button for each move: the first press highlights it, the second forgets it. The mouse pointer stays hidden while you play with a controller.
 - **The menus:** the POKéDEX shows the 3D model of a Pokémon you have caught, RED's picture is on the Trainer Card, and SAVE shows FireRed's facts. Menus name both OK keys and both BACK keys, and a held key repeats the same way in every list.
 - **OPTION:** a GAME SPEED row, every row named in capitals, and the wild rows named WILD ENCOUNTERS and ENCOUNTER STYLE (OVERWORLD or RANDOM).
 - **The version** is shown on the first screen, the start menu and OPTION.
-- **Route 1 and Pallet Town look more like one world.** Route 1's ledges are Let's Go terraces that sit exactly where FireRed's ledges are, in place of stone boxes. Fences and signs are Let's Go's own and stand where FireRed has them, so the invisible wall by Pallet Town's sign is gone.
+- **Route 1 and Pallet Town look more like one world.** Route 1's ledges are Let's Go terraces that sit exactly where FireRed's ledges are, in place of stone boxes. Fences and signs are Let's Go's own and stand where FireRed has them, so the invisible wall by Pallet Town's sign is gone. Trees come in three kinds.
 - **Doors and stairs:** going through one fades out and in, and each way out of a room has one doormat in Let's Go's look.
 - **The camera:** RED is no longer drawn inside the camera when scenery pushes it right up to him.
+- **Bulbasaur has its eyes again:** an update adds them from your Let's Go files.
 - **Setup has the game's look**, and Enter and Esc do what its bar says. It adds every Kanto Pokémon's battle picture from FireRed.
 - **An update adds again by itself what an older version made** from your game files, when they are still where they were. The game says once when something is still missing.
 
