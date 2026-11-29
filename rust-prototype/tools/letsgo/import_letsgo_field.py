@@ -28,7 +28,10 @@ MAPS = {
     'route1': dict(
         area='area02', root=(PALLET[0], PALLET[1] + 40, PALLET[2]), overlay=True,
         models=[('road001_00', None)], moves=[],
-        drop_materials=('grass_s03', 'grass_s04', 'bm_signboard')),
+        drop_materials=('grass_s03', 'grass_s04', 'bm_signboard'),
+        # D-184 (LS-3b): FireRed's ledge rows decide the ground; the model's own ground is dropped and the game
+        # draws the new one with Let's Go's ground textures and cliff faces.
+        ground='firered', south_of='pallet'),
 }
 
 def fr_map(mid):
@@ -40,6 +43,7 @@ def main(romfs, out, work):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
     manifest = {}
+    made = {}  # each map's height grid, as written
     for mid, cfg in MAPS.items():
         area = cfg['area']
         fm = fr_map(mid)
@@ -58,23 +62,43 @@ def main(romfs, out, work):
             m = gfbmdl.load(mdl)
             drop = None
             kept_trees = []
+            lift = None
+            if i == 0 and cfg.get('ground') == 'firered':
+                # Everything kept moves by the change of ground under it (rule 3 of D-184); the edge that
+                # meets the town to the south starts at that town's height there (SW-15).
+                res, old = terrain.heightmap(m, cfg['root'], len(fm['tiles'][0]), len(fm['tiles']))
+                below = made[cfg['south_of']]
+                base = float(sum(sum(r) for r in below['grid'][:below['res']]) / (below['res'] * len(below['grid'][0])))
+                res, new = terrain.firered_ground(fm['tiles'], round(base, 2), 8)  # 8 per tile: steep terrace faces
+                tx, tz, sc = cfg['root']
+                lift = lambda x, z, old=old, new=new, res=res, tx=tx, tz=tz, sc=sc: (
+                    terrain.sample(res, new, x * sc + tx, z * sc + tz) - terrain.sample(res, old, x * sc + tx, z * sc + tz)) / sc
+                print(mid, 'ground from FireRed: south edge', round(base, 2), 'north edge', round(new[0][0], 2))
             if cfg['overlay']:
                 cull, trunks, keep = terrain.tree_filter(m, cfg['root'], fm['tiles'])
                 bad = cfg.get('drop_materials', ())
-                drop = lambda n, c, cull=cull, bad=bad: any(b in n for b in bad) or cull(n, c)
+                own_ground = cfg.get('ground') == 'firered'
+                drop = lambda n, c, cull=cull, bad=bad, own=own_ground: any(b in n for b in bad) or cull(n, c) or (own and terrain.is_ground(n))
                 print(mid, name, 'trees kept %d / %d' % (sum(keep), len(keep)))
                 tx, tz, s = cfg['root']
                 kept_trees = [[round(x * s + tx, 2), round(z * s + tz, 2)] for (x, z), k in zip(trunks, keep) if k]
             dst = os.path.join(out, '%s_%d.glb' % (mid, i))
-            info = gf2glb.convert(tmp, texdir, dst, moves=cfg['moves'], root=cfg['root'], clip=clip, drop=drop)
+            info = gf2glb.convert(tmp, texdir, dst, moves=cfg['moves'], root=cfg['root'], clip=clip, drop=drop, lift=lift)
             entries.append(dict(path='letsgo/%s_%d.glb' % (mid, i), source='bin/archive/field/%s/%s.gfpak' % (area, name),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
             if i == 0:
-                res, grid = terrain.heightmap(m, cfg['root'], len(fm['tiles'][0]), len(fm['tiles']))
+                if lift is not None:
+                    grid = new
+                else:
+                    res, grid = terrain.heightmap(m, cfg['root'], len(fm['tiles'][0]), len(fm['tiles']))
+                    grid = grid.tolist() if hasattr(grid, 'tolist') else grid
                 heights = dict(res=res, width=len(fm['tiles'][0]), height=len(fm['tiles']), grid=grid, trees=kept_trees)
+                made[mid] = heights
                 json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
             print(mid, name, info)
         manifest[mid] = dict(scenes=entries, overlay=cfg['overlay'], heights='letsgo/%s_height.json' % mid)
+        if cfg.get('ground'):
+            manifest[mid]['ground'] = cfg['ground']
     json.dump(manifest, open(os.path.join(out, 'scenery.json'), 'w'), indent=1)
 
 if __name__ == '__main__':

@@ -287,9 +287,16 @@ pub(super) fn setup(
             })
         })
         .collect();
-    let linear = |s: &mut bevy::image::ImageLoaderSettings| s.sampler = bevy::image::ImageSampler::linear();
+    // Kit ground textures repeat (the ground drawn from FireRed's layout lays them in world space).
+    let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+            address_mode_v: bevy::image::ImageAddressMode::Repeat,
+            ..bevy::image::ImageSamplerDescriptor::linear()
+        })
+    };
     let kit_material = |path: &str, materials: &mut Assets<StandardMaterial>| materials.add(StandardMaterial {
-        base_color_texture: Some(server.load_with_settings(path.to_owned(), linear)),
+        base_color_texture: Some(server.load_with_settings(path.to_owned(), repeat)),
         perceptual_roughness: 1.,
         reflectance: 0.,
         ..default()
@@ -919,7 +926,73 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     }
 }
 /// FireRed block scenery for one map, offset by the current ORIGIN.
-fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, preferences: &Preferences, kit: &models::Kit, ground: Option<&models::Heights>) {
+/// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
+/// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
+/// rest, and its cliff on every steep face (the terrace faces at the ledges, and their sides by a ramp).
+fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights) {
+    /// A quad rising more than this (tiles) across its corners is a face.
+    const STEEP: f32 = 0.2;
+    let step = 1. / g.res();
+    let (w, h) = (m.width() as f32, m.height() as f32);
+    // East and west the ground runs on past the map (the backdrop's trees stand on it); north and south
+    // the neighbouring maps draw their own.
+    const BEYOND: f32 = 8.;
+    let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
+    // grass, soil, cliff: positions, normals, uvs, indices
+    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 3] = Default::default();
+    for j in 0..nz {
+        for i in 0..nx {
+            let (x0, z0) = (i as f32 * step - 0.5 - BEYOND, j as f32 * step - 0.5);
+            let (x1, z1) = (x0 + step, z0 + step);
+            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, g.at(x, z), z));
+            let ys = corners.map(|p| p.y);
+            let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
+            let path = on_path(m, (x0 + x1) / 2., (z0 + z1) / 2.);
+            let k = if rise > STEEP { 2 } else if path { 1 } else { 0 };
+            // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
+            // so a terrace face is lit from its open side.
+            let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
+            let dz = (ys[1] + ys[2] - ys[0] - ys[3]) / (2. * step);
+            let normal = Vec3::new(-dx, 1., -dz).normalize();
+            let part = &mut parts[k];
+            let first = part.0.len() as u32;
+            for p in corners {
+                part.0.push(p.to_array());
+                part.1.push(normal.to_array());
+                part.2.push(if k == 2 { [p.x + p.z, -p.y * 2.] } else { [p.x, p.z] });
+            }
+            part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+    }
+    for (k, (pos, nrm, uv, idx)) in parts.into_iter().enumerate() {
+        if idx.is_empty() {
+            continue;
+        }
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx));
+        let material = [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone();
+        c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
+    }
+}
+/// Whether a point of the ground is soil: within a little of FireRed's path cells, so a path has straight
+/// edges and rounded corners rather than square steps.
+fn on_path(m: &firered_native_prototype::Map, x: f32, z: f32) -> bool {
+    const HALF: f32 = 0.35;
+    const ROUND: f32 = 0.17;
+    let (cx, cz) = (x.round() as i32, z.round() as i32);
+    (-1..=1).any(|dz| {
+        (-1..=1).any(|dx| {
+            let c = Cell(cx + dx, cz + dz);
+            let path = m.in_bounds(c) && m.tiles[c.1 as usize].as_bytes().get(c.0 as usize) == Some(&b'p');
+            let (ox, oz) = (((x - c.0 as f32).abs() - HALF).max(0.), ((z - c.1 as f32).abs() - HALF).max(0.));
+            path && (ox * ox + oz * oz).sqrt() < ROUND
+        })
+    })
+}
+fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, preferences: &Preferences, kit: &models::Kit, ground: Option<&models::Heights>, own_ground: bool) {
     // On Let's Go terrain (overlay maps) the ground itself comes from the Let's Go scene;
     // only FireRed features are dressed, standing on the sampled terrain height.
     let terrain = ground.is_some();
@@ -1056,7 +1129,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         },
                     );
                 }
-                if tile == b'L' && kit {
+                if tile == b'L' && own_ground {
+                    // The ledge is the ground's own terrace face (spawn_own_ground).
+                } else if tile == b'L' && kit {
                     c.spawn((Geometry, Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_cliff.clone()),
                         Transform::from_translation(p + Vec3::Y * (0.12 + lift(p.x, p.z)) + origin()).with_scale(Vec3::new(1., 0.24, 0.8))));
                 } else if tile == b'L' {
@@ -1362,7 +1437,11 @@ pub(super) fn rebuild(
         if !lg || scenery.overlay.contains(id.as_str()) {
             ORIGIN.with(|v| v.set(*o));
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
-            spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground);
+            let own = lg && scenery.own_ground.contains(id.as_str());
+            if let (true, Some(g)) = (own, ground) {
+                spawn_own_ground(&mut c, &a, &mut meshes, map, g);
+            }
+            spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own);
             ORIGIN.with(|v| v.set(Vec3::ZERO));
         }
     }

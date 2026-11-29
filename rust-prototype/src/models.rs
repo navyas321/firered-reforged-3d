@@ -434,6 +434,9 @@ pub(super) struct Scenery {
     /// Maps whose FireRed layout differs: kit pieces dress FireRed features on Let's Go terrain.
     pub overlay: std::collections::HashSet<String>,
     pub heights: HashMap<String, Heights>,
+    /// Maps whose ground is FireRed's own (D-184, LS-3b): the import dropped the model's ground, and the game
+    /// draws one from the height map, which follows FireRed's ledge rows.
+    pub own_ground: std::collections::HashSet<String>,
 }
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
 pub(super) struct Heights {
@@ -444,6 +447,10 @@ pub(super) struct Heights {
     pub trees: Vec<Vec2>,
 }
 impl Heights {
+    /// Samples per tile.
+    pub fn res(&self) -> f32 {
+        self.res
+    }
     pub fn at(&self, x: f32, z: f32) -> f32 {
         let (w, h) = (self.width as f32 * self.res, self.height as f32 * self.res);
         let gx = ((x + 0.5) * self.res - 0.5).clamp(0., w - 1.);
@@ -488,6 +495,9 @@ fn load_scenery(server: &AssetServer) -> Scenery {
         out.scenes.insert(map.clone(), scenes);
         if entry["overlay"].as_bool() == Some(true) {
             out.overlay.insert(map.clone());
+        }
+        if entry["ground"].as_str() == Some("firered") {
+            out.own_ground.insert(map.clone());
         }
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
