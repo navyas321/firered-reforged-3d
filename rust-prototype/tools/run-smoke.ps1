@@ -95,17 +95,11 @@ if ($InPlace) {
     $buildDir = if ($RunDir) { $RunDir } else { Join-Path $runs $buildName }
     $dir = if ($Name) { Join-Path $buildDir ($Name -replace '[^\w-]+', '_') } else { $buildDir }
     New-Item -ItemType Directory -Force $dir | Out-Null
-    if ($Quick) {
-        'Quick-gate results (tools/quick.ps1): not valid for the full gate, a milestone or a release.' |
-            Set-Content -Encoding ascii (Join-Path $buildDir 'QUICK-GATE-ONLY.txt')
-    }
-    if (!$RunDir) {
-        Get-ChildItem $runs -Directory | Where-Object { $_.Name -ne $buildName } | ForEach-Object {
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $_.FullName  # a folder still in use stays
-        }
-    }
     # One copy of the exe per build folder; a named run's folder links to that copy (the exe is ~180 MB).
-    # Runs started side by side (tools/smokes.ps1) take turns here, one process at a time.
+    # Runs started side by side (tools/smokes.ps1) take turns here, one process at a time: the marker file,
+    # the removal of earlier builds' folders and the exe are all shared between them. (2026-11-29: three
+    # runs starting in a new build folder removed the old one at the same moment, outside the lock, and one
+    # of them failed with "The system cannot find the file specified" before its game had started.)
     $copy = Join-Path $buildDir 'game.exe'
     $game = Join-Path $dir 'game.exe'
     $lock = [System.Threading.Mutex]::new($false, 'Local\fr3d-run-smoke-exe')
@@ -113,6 +107,21 @@ if ($InPlace) {
         $owned = $false
         try { $owned = $lock.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
         if (!$owned) { throw "${Mode}: another run held the exe copy for 2 minutes" }
+        if ($Quick) {
+            $marker = Join-Path $buildDir 'QUICK-GATE-ONLY.txt'
+            if (!(Test-Path $marker)) {
+                'Quick-gate results (tools/quick.ps1): not valid for the full gate, a milestone or a release.' |
+                    Set-Content -Encoding ascii $marker
+            }
+        }
+        if (!$RunDir) {
+            # Housekeeping: it never fails a run. rmdir removes a link to data or assets as a link (it does
+            # not go into the folder the link points to); a folder still in use stays for the next run.
+            foreach ($old in @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $buildName })) {
+                try { cmd /c "rmdir /s /q `"$($old.FullName)`" 2>nul" | Out-Null } catch {}
+            }
+            $global:LASTEXITCODE = 0
+        }
         $want = Get-Item $Exe
         $have = Get-Item $copy -ErrorAction SilentlyContinue
         if (!$have -or $have.Length -ne $want.Length -or $have.LastWriteTimeUtc -ne $want.LastWriteTimeUtc) {
@@ -126,6 +135,10 @@ if ($InPlace) {
                 New-Item -ItemType HardLink -Path $game -Target $copy | Out-Null
             }
         }
+        if (!(Test-Path $game)) { throw "${Mode}: the game's exe is not in the run's folder after setting it up ($game)" }
+    } catch {
+        # Say which run and which folder: "file not found" alone does not tell a set-up fault from the game's.
+        throw "${Mode}: setting up $dir failed: $($_.Exception.Message)"
     } finally {
         if ($owned) { $lock.ReleaseMutex() }
         $lock.Dispose()
@@ -153,20 +166,48 @@ if (!$NoResult) {
 if ($pictures.ContainsKey($Mode)) { Get-ChildItem $dir -Filter $pictures[$Mode] | Remove-Item -Force }
 
 $quoted = $Arguments | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^".*"$') { '"' + $_ + '"' } else { $_ } }
-$start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$startTime = Get-Date
-$how = @{ FilePath = $game; ArgumentList = $quoted; WorkingDirectory = $dir; WindowStyle = 'Hidden'; PassThru = $true }
-# What the game printed is kept for every run, in the run's own folder unless -Log names another place:
-# a run that fails once in thirty leaves its reason behind.
-if (!$Log) { $Log = Join-Path $dir $Mode }
-$how.RedirectStandardOutput = "$Log.log"
-$how.RedirectStandardError = "$Log-errors.log"
-$p = Start-Process @how
-$null = $p.Handle  # keeps the exit code readable after the process ends
-if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
-    $p.Kill()
-    throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
+
+# At most three games at once on this PC, whoever starts them (tools/smokes.ps1, a single run, a loop, two
+# sessions' gates side by side). A game reserves far more memory than it uses; on 2026-11-29 seven at once
+# from two sessions ran the PC out of it and one crashed ("memory allocation of 1048576 bytes failed").
+# A run takes one of three named slots before it starts its game. A slot is a named mutex, so it frees
+# itself if the run is killed. After ten minutes without a slot the run goes ahead and says so in its log.
+$slotCount = 3
+$slot = $null
+$slotWaited = 0
+$waitFrom = Get-Date
+while (!$slot) {
+    for ($i = 1; $i -le $slotCount -and !$slot; $i++) {
+        $m = [System.Threading.Mutex]::new($false, "Local\fr3d-game-slot-$i")
+        $got = $false
+        try { $got = $m.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        if ($got) { $slot = $m } else { $m.Dispose() }
+    }
+    if ($slot) { break }
+    $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
+    if ($slotWaited -ge 600) { break }
+    Start-Sleep -Milliseconds 250  # fg-wait-ok: bounded by the ten minutes above
 }
+
+try {
+    $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $startTime = Get-Date
+    $how = @{ FilePath = $game; ArgumentList = $quoted; WorkingDirectory = $dir; WindowStyle = 'Hidden'; PassThru = $true }
+    # What the game printed is kept for every run, in the run's own folder unless -Log names another place:
+    # a run that fails once in thirty leaves its reason behind.
+    if (!$Log) { $Log = Join-Path $dir $Mode }
+    $how.RedirectStandardOutput = "$Log.log"
+    $how.RedirectStandardError = "$Log-errors.log"
+    try { $p = Start-Process @how } catch { throw "${Mode}: could not start the game ($game): $($_.Exception.Message)" }
+    $null = $p.Handle  # keeps the exit code readable after the process ends
+    if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
+        $p.Kill()
+        throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
+    }
+} finally {
+    if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }
+}
+if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started without a free slot after waiting $slotWaited s: more than $slotCount games may have run at once" -Encoding ascii }
 
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
