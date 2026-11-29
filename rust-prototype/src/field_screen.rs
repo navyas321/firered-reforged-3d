@@ -522,7 +522,7 @@ pub(super) fn send_in(
             let m = &mut state.party[slot];
             m.experience += gain;
             // Effort values as for the one in battle (each participant that gains experience).
-            let foe = screen.battle.mons[1].name.clone();
+            let foe = screen.battle.mons[1].species.clone();
             if let Some(kind) = screen.data.species.iter().find(|s| s.name.eq_ignore_ascii_case(&foe)) {
                 for i in 0..6 {
                     m.evs[i] = m.evs[i].saturating_add(kind.ev_yield[i].min(255) as u8);

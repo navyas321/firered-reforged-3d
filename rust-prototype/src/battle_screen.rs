@@ -598,7 +598,7 @@ pub(super) fn draw(
     // when ready while retaining stable text shaping between actions.
     if screen.active {
         for (img, mut node) in &mut images {
-            let name = &screen.battle.mons[img.0].name;
+            let name = &screen.battle.mons[img.0].species;
             let image = if p.pokemon_models && super::models::preview_ready(&models, img.0, name) {
                 previews.images[img.0].clone()
             } else { server.load(sprite_path(name, img.0 == 1)) };
