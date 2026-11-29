@@ -533,7 +533,13 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 let out = screen.battle.mons[0].name.to_uppercase();
                 screen.battle.log.push(format!("{out}, come back!"));
             }
-            screen.battle.send_in(0, incoming);
+            // A switch by choice that costs the turn comes before this turn's countdown of isFirstTurn
+            // (Battle::switch_in); a forced one or BATTLE STYLE SHIFT's is between turns.
+            if !forced && !field.shift_pending {
+                screen.battle.switch_in(0, incoming);
+            } else {
+                screen.battle.send_in(0, incoming);
+            }
             screen.battle.log.push(format!("Go! {name}!"));
             field.wild_party_slot = next;
             screen.party_slot = next;

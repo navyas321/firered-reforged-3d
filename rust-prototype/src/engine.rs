@@ -2061,6 +2061,43 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.chooser = 5; // B_MSG_SET_SAFEGUARD
                 }
             }
+            // Cmd_hiddenpowercalc: power 30 to 70 from the second bit of each IV, the type from the lowest bits
+            // (FIGHTING to DARK, MYSTERY skipped); the type also picks physical or special (today's split aside).
+            "hiddenpowercalc" => {
+                let iv = b.mons[actor].ivs; // HP, ATTACK, DEFENSE, SPEED, SP. ATK, SP. DEF, as the source reads them
+                let bit = |n: u16| iv.iter().enumerate().fold(0u32, |all, (i, v)| all | (u32::from((v >> n) & 1) << i));
+                r.dynamic_power = (40 * bit(1) / 63 + 30) as u16;
+                let mut ty = (15 * bit(0) / 63 + 1) as u8;
+                if ty >= 9 {
+                    ty += 1; // past TYPE_MYSTERY
+                }
+                r.mv.move_type = ty;
+            }
+            // Cmd_maxattackhalvehp: BELLY DRUM, with ATTACK below +6 and more HP than half the most (at least 1):
+            // ATTACK to +6 and half the most HP as damage to the user; otherwise it jumps (fails).
+            "maxattackhalvehp" => {
+                let m = &mut b.mons[actor];
+                let half = (m.stats[0] / 2).max(1);
+                if m.stages[0] < 12 && m.hp > half {
+                    m.stages[0] = 12;
+                    r.damage = i64::from(half);
+                } else {
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // Cmd_normalisebuffs: HAZE puts every stat stage of every battler back to 0.
+            "normalisebuffs" => {
+                for m in b.mons.iter_mut() {
+                    m.stages = [6; 7];
+                }
+            }
+            // Cmd_jumpifnotfirstturn: FAKE OUT works only while gDisableStructs.isFirstTurn is not 0 (the user's
+            // first turn since it came in).
+            "jumpifnotfirstturn" => {
+                if b.first_turn[actor] == 0 {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2208,6 +2245,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: HIDDEN POWER, BELLY DRUM, HAZE, FAKE OUT.
+    "hiddenpowercalc", "maxattackhalvehp", "normalisebuffs", "jumpifnotfirstturn",
     // M3: SONIC BOOM, DRAGON RAGE, SAFEGUARD.
     "setword", "setsafeguard",
     // M3: MUD SPORT, WATER SPORT.
@@ -4839,17 +4878,96 @@ old {:?}", new.log, old.log);
         assert_eq!(b.log.last().map(String::as_str), Some("But it failed!"));
     }
 
+    /// M3: HIDDEN POWER's power and type from the IVs (all 31: DARK at 70; all 30: FIGHTING at 70); BELLY DRUM to
+    /// +6 for half the most HP, failing at half or below; HAZE resets everyone's stages; FAKE OUT works on the
+    /// user's first turn only. A switch by choice starts isFirstTurn one higher (Battle::switch_in).
+    #[test]
+    fn hidden_power_belly_drum_haze_and_fake_out() {
+        let (d, all) = data();
+        for m in ["MOVE_HIDDEN_POWER", "MOVE_BELLY_DRUM", "MOVE_HAZE", "MOVE_FAKE_OUT"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+            (b, log)
+        };
+        // All IVs 31: DARK, super effective on a PSYCHIC target; all 30: FIGHTING, super effective on NORMAL.
+        let (_, log) = go("MOVE_HIDDEN_POWER", &|b| {
+            b.mons[0].ivs = [31; 6];
+            b.mons[1].types = [14, 14];
+        });
+        assert!(log.contains(&"It's super effective!".to_string()), "{log:?}");
+        let (_, log) = go("MOVE_HIDDEN_POWER", &|b| {
+            b.mons[0].ivs = [30; 6];
+            b.mons[1].types = [0, 0];
+        });
+        assert!(log.contains(&"It's super effective!".to_string()), "{log:?}");
+        let (b, _) = go("MOVE_HIDDEN_POWER", &|b| {
+            b.mons[0].ivs = [30; 6];
+            b.mons[1].types = [7, 7];
+        });
+        assert_eq!(b.mons[1].hp, 999, "FIGHTING does not affect a GHOST");
+        // BELLY DRUM.
+        let (b, log) = go("MOVE_BELLY_DRUM", &|b| {
+            b.mons[0].stats[0] = 100;
+            b.mons[0].hp = 51;
+        });
+        assert_eq!((b.mons[0].stages[0], b.mons[0].hp), (12, 1));
+        assert_eq!(log.last().map(String::as_str), Some("BULBASAUR cut its own HP and maximized ATTACK!"));
+        let (b, log) = go("MOVE_BELLY_DRUM", &|b| {
+            b.mons[0].stats[0] = 100;
+            b.mons[0].hp = 50;
+        });
+        assert_eq!((b.mons[0].stages[0], b.mons[0].hp, log.last().map(String::as_str)), (6, 50, Some("But it failed!")));
+        // HAZE.
+        let (b, log) = go("MOVE_HAZE", &|b| {
+            b.mons[0].stages = [8, 4, 6, 6, 12, 6, 6];
+            b.mons[1].stages = [0, 12, 3, 6, 6, 9, 2];
+        });
+        assert_eq!((b.mons[0].stages, b.mons[1].stages), ([6; 7], [6; 7]));
+        assert_eq!(log.last().map(String::as_str), Some("All stat changes were eliminated!"));
+        // FAKE OUT: on the first turn it flinches the foe (who moves later), after it fails.
+        let mut b = Battle::new(&d, 4);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 40, &["MOVE_FAKE_OUT"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+        b.mons[1].stats[0] = 999;
+        b.mons[1].hp = 999;
+        b.first_turn = [1, 1];
+        run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+        assert!(b.mons[1].hp < 999 && b.mons[1].status2 & (1 << 3) != 0, "{:?}", b.log);
+        b.first_turn = [0, 0];
+        b.log.clear();
+        run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+        assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>(), vec!["BULBASAUR used FAKE OUT!", "But it failed!"]);
+        // send_in between turns: 2; a switch by choice mid-turn: 3.
+        let next = mon(&d, "Ivysaur", 30, &["MOVE_TACKLE"], &all);
+        b.send_in(0, next.clone());
+        assert_eq!(b.first_turn[0], 2);
+        b.switch_in(0, next);
+        assert_eq!(b.first_turn[0], 3);
+    }
+
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
     #[test]
     fn a_command_not_built_yet_is_named_not_guessed() {
         let (d, all) = data();
         assert!(runs_today(&all, "MOVE_TACKLE") && runs_today(&all, "MOVE_POUND"));
-        assert!(!runs_today(&all, "MOVE_HAZE"));
+        assert!(!runs_today(&all, "MOVE_TRANSFORM"));
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
-        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_HAZE"], &all);
+        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_TRANSFORM"], &all);
         let err = run_move(&mut b, &all, 0, 0).unwrap_err();
-        assert!(err.contains("MOVE_HAZE") && err.contains("not built yet"), "{err}");
+        assert!(err.contains("MOVE_TRANSFORM") && err.contains("not built yet"), "{err}");
         let count = all.moves.keys().filter(|m| runs_today(&all, m)).count();
         println!("M3: {count} of 354 moves run on the new engine");
         assert!(count >= 150, "{count} moves run on the new engine");

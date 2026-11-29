@@ -2000,6 +2000,14 @@ impl Battle {
         self.protected[side] = false;
         self.endured[side] = false;
     }
+    /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed counts it down
+    /// at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the fainted ones are replaced); here
+    /// it is counted down as the next turn starts, which comes after this switch, so the newcomer starts at 3 to
+    /// read 2 through this turn (no SPEED BOOST at its end) and 1 on its first turn of its own (FAKE OUT works).
+    pub fn switch_in(&mut self, side: usize, mon: Mon) {
+        self.send_in(side, mon);
+        self.first_turn[side] = 3;
+    }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
         self.rollout_timer[side] = 0;
