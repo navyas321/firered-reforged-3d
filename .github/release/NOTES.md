@@ -18,7 +18,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **The menus:** the POKéDEX shows the 3D model of a Pokémon you have caught, RED's picture is on the Trainer Card, and SAVE shows FireRed's facts. Menus name both OK keys and both BACK keys, and a held key repeats the same way in every list.
 - **OPTION:** a GAME SPEED row, every row named in capitals, and the wild rows named WILD ENCOUNTERS and ENCOUNTER STYLE (OVERWORLD or RANDOM).
 - **The version** is shown on the first screen, the start menu and OPTION.
-- **Route 1 and Pallet Town look more like one world.** Route 1's ledges are Let's Go terraces that sit exactly where FireRed's ledges are, in place of stone boxes. Fences and signs are Let's Go's own and stand where FireRed has them, so the invisible wall by Pallet Town's sign is gone. Trees come in three kinds.
+- **Route 1 and Pallet Town look more like one world.** Route 1's ledges are Let's Go terraces that sit exactly where FireRed's ledges are, in place of stone boxes. Fences and signs are Let's Go's own and stand where FireRed has them, so the invisible wall by Pallet Town's sign is gone. Trees come in three kinds. Viridian City no longer floats above Route 1: the two meet level.
 - **Doors and stairs:** going through one fades out and in, and each way out of a room has one doormat in Let's Go's look.
 - **The camera:** RED is no longer drawn inside the camera when scenery pushes it right up to him. Near a border the camera now stops at the next area's trees and walls too.
 - **Bulbasaur has its eyes again:** an update adds them from your Let's Go files.
