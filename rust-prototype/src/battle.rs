@@ -138,6 +138,24 @@ pub struct Mon {
     pub last_move: Option<String>,
 }
 impl Mon {
+    /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
+    /// poison), BRN, FRZ or PAR; None when healthy.
+    pub fn status_label(&self) -> Option<&'static str> {
+        let s = self.status;
+        if s & 0x7 != 0 {
+            Some("SLP")
+        } else if s & ((1 << 3) | (1 << 7)) != 0 {
+            Some("PSN")
+        } else if s & (1 << 4) != 0 {
+            Some("BRN")
+        } else if s & (1 << 5) != 0 {
+            Some("FRZ")
+        } else if s & (1 << 6) != 0 {
+            Some("PAR")
+        } else {
+            None
+        }
+    }
     /// CalculateMonStats/CALC_STAT/ModifyStatByNature (pokemon.c).
     pub fn create(
         data: &Data,
@@ -2006,6 +2024,14 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_battle_box_names_each_status_as_firered_does() {
+        let mut m = Battle::new(&Data::source(), 1).mons[0].clone();
+        for (status, label) in [(0, None), (2, Some("SLP")), (1 << 3, Some("PSN")), (1 << 7, Some("PSN")), (1 << 4, Some("BRN")), (1 << 5, Some("FRZ")), (1 << 6, Some("PAR"))] {
+            m.status = status;
+            assert_eq!(m.status_label(), label, "status {status:#x}");
+        }
+    }
     #[test]
     fn matches_original_c_ai_and_damage_vectors() {
         let vectors: serde_json::Value =
