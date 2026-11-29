@@ -1,10 +1,11 @@
 //! Let's Go field shading (Settings H / `letsgo_shading`, default on).
 //! tools/letsgo/gf2glb.py writes each Let's Go material's real texture set and parameters
 //! into glTF material extras (`lg`); this swaps those glTF StandardMaterials for
-//! `FieldMaterial` (assets/shaders/letsgo_field.wgsl). With `--char-shading letsgo` (hidden, off by
-//! default: the owner kept the classic look, decision D-48) people and Pokémon get Let's Go's own shading
-//! there instead (BL-2946). Also gives every texture mipmaps and anisotropic filtering, which removes the
-//! distant shimmer.
+//! `FieldMaterial` (assets/shaders/letsgo_field.wgsl). People and Pokémon are drawn with the classic
+//! lighting and their shaded side keeps its colour (classic-colour, the default since D-54). Two hidden
+//! switches draw them otherwise: `--char-shading classic` (the 0.4.0 look) and `--char-shading letsgo`
+//! (Let's Go's own shading, BL-2946, D-48). Also gives every texture mipmaps and anisotropic filtering,
+//! which removes the distant shimmer.
 use super::*;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -20,13 +21,13 @@ const F_BLEND5: u32 = 512;
 const F_SIDE_UV1: u32 = 1024;
 const F_CLOUD: u32 = 2048;
 /// People and Pokemon shaded the Let's Go way (`--char-shading letsgo`, BL-2946); without it they keep
-/// the PBR shading with a rim, the default (D-48).
+/// the PBR shading with a rim (D-48).
 const F_LETSGO_CHAR: u32 = 4096;
 /// Look report pictures (tools/model_sheet.py): a character's colour texture unlit; how much each pixel
 /// faces the light.
 pub(super) const F_LOOK_ALBEDO: u32 = 8192;
 pub(super) const F_LOOK_LIGHT: u32 = 16384;
-/// Classic shading whose shaded side keeps its colour (`--char-shading classic-colour`, BL-2954, D-49).
+/// Classic shading whose shaded side keeps its colour (the default, D-54; BL-2954, D-49).
 const F_CLASSIC_COLOUR: u32 = 32768;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
@@ -44,13 +45,40 @@ const TUNE: Vec4 = Vec4::new(1.7, 0.6, 0.93, 1.0);
 /// the surface's colour, as strong as the outline against grass needs); z: overall gain.
 const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 
-/// `--char-shading letsgo` (hidden, off by default, D-48): people and Pokemon shaded the Let's Go way.
-/// `--char-shading classic-colour` (hidden, off by default, BL-2954 / D-49): classic lighting, colour
-/// from the texture.
-#[derive(Resource, Default, Clone, Copy)]
+/// How people and Pokemon are shaded. The default is classic-colour (D-54): classic lighting, the shaded
+/// side's colour from the texture. Hidden switches, with no Settings row: `--char-shading classic` (the
+/// 0.4.0 look, grey in the shade) and `--char-shading letsgo` (Let's Go's own shading, D-48).
+#[derive(Resource, Clone, Copy, PartialEq, Debug)]
 pub(super) struct CharShading {
     pub letsgo: bool,
     pub classic_colour: bool,
+}
+
+impl Default for CharShading {
+    fn default() -> Self {
+        Self { letsgo: false, classic_colour: true }
+    }
+}
+
+impl CharShading {
+    /// From `--char-shading <classic | classic-colour | letsgo>`; without it (or with any other value),
+    /// the default.
+    pub(super) fn from_args(args: &[String]) -> Self {
+        match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
+            Some("classic") => Self { letsgo: false, classic_colour: false },
+            Some("letsgo") => Self { letsgo: true, classic_colour: false },
+            _ => Self::default(),
+        }
+    }
+
+    /// The switch's name, as the pictures and reports record it.
+    pub(super) fn name(&self) -> &'static str {
+        match (self.letsgo, self.classic_colour) {
+            (true, _) => "letsgo",
+            (false, true) => "classic-colour",
+            (false, false) => "classic",
+        }
+    }
 }
 
 /// The look sheet's picture mode only for one model's materials (its glTF path), so the other people
@@ -416,5 +444,23 @@ pub(super) fn sky(
         if let Some(at) = at {
             t.translation = Vec3::new(at.x, at.y - 3., at.z);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CharShading;
+
+    #[test]
+    fn classic_colour_is_the_default_and_classic_and_letsgo_are_switches() {
+        let of = |a: &[&str]| CharShading::from_args(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(of(&["game.exe"]), CharShading::default());
+        assert_eq!(of(&["game.exe"]).name(), "classic-colour");
+        assert_eq!(of(&["game.exe", "--char-shading", "classic-colour"]).name(), "classic-colour");
+        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false });
+        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false });
+        // A misspelt or missing value keeps the default.
+        assert_eq!(of(&["game.exe", "--char-shading", "clasic"]).name(), "classic-colour");
+        assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");
     }
 }

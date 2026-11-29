@@ -3,8 +3,8 @@
 //! - `<key>-field.png`: on Route 1 in front of the player (the player's usual camera behind him);
 //! - `<key>-battle.png`: on the battle stage, in a wild battle against it (people stand beside the foe
 //!   of a wild battle against Pidgey, as they never fight there themselves).
-//! Pictures are of the 3D scene alone (no text or buttons). They show the default (classic) shading;
-//! `--char-shading letsgo` or `--char-shading classic-colour` takes the other looks to compare; `--only
+//! Pictures are of the 3D scene alone (no text or buttons). They show the default (classic-colour)
+//! shading; `--char-shading classic` or `--char-shading letsgo` takes the other looks to compare; `--only
 //! a,b` picks kinds (default: the D-46 list). Each view is taken three times with the kind held still at
 //! the start of its idle (BL-2954): as drawn (`<key>-<view>.png`), its colour texture alone
 //! (`-albedo`), and how much each pixel faces the sun (`-light`); only the kind changes in the last two,
@@ -13,7 +13,7 @@
 //! local: never committed, never in CI.
 //! `--crowd` instead measures frame time on Route 1 with eight Pokémon (the first eight kinds) standing in
 //! front of the player: 900 frames once all are drawn, mean, median, 95th and 99th percentile, into
-//! look-sheet.json (run it with and without `--char-shading letsgo` to compare).
+//! look-sheet.json (run it with and without `--char-shading classic` to compare).
 use super::{SceneCamera, Simulation, battle_director, battle_screen, battle_stage, display, field_screen, letsgo_material, models, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -126,7 +126,7 @@ pub(super) fn drive(
             Stage::Field => sheet.next(Stage::Battle),
             _ => {
                 let args: Vec<String> = std::env::args().collect();
-                let shading = args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "classic".into());
+                let shading = letsgo_material::CharShading::from_args(&args).name();
                 let mut ms = sheet.frame_ms.clone();
                 ms.sort_by(f32::total_cmp);
                 let at = |q: f32| ms.get(((ms.len() as f32 - 1.) * q).round() as usize).copied().unwrap_or(0.);
