@@ -145,7 +145,8 @@ count = max(ability_names) + 1
 # LeafGreen's differ), by National Pokédex number. The entry's line breaks become spaces.
 dex_entries_text = read('src/data/pokemon/pokedex_entries.h')
 # Two entries differ between FireRed's first release and Rev 1 (#if REVISION): the preprocessor picks the
-# first release's, as the importers' other tables do (REVISION is not defined).
+# first release's, as the importers' other tables do (REVISION is not defined; D-100). Both are beyond the
+# first 151 (CHIKORITA No. 152, TYRANITAR No. 248): the Brilliant Diamond work (BL-2988) meets them first.
 dex_text = cpp(read('src/data/pokemon/pokedex_text_fr.h'))
 dex_bodies = {}
 for name, body in re.findall(r'const u8 (g\w+PokedexText)\[\]\s*=\s*_\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)\);', dex_text):
