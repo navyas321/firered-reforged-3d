@@ -89,7 +89,7 @@ struct Preferences {
     battle_set: bool,
     /// The version whose line about the player's game files was shown (BL-2928 A3: once per version).
     import_line: String,
-    /// AUTOSAVE (BL-2960): off by default for new and existing configs (D-79).
+    /// 0.6.0's AUTOSAVE line, no longer read (AUTOSAVE is a rule, H-16): kept as it was in config.ini.
     autosave: bool,
     actor_scenes: bool,
     red_model: bool,
@@ -495,7 +495,6 @@ fn main() {
         &world,
         persistence::new_game_seed(&args),
     );
-    persistence.autosave = prefs.autosave;
     if let Some(out) = save_report {
         let mut report = persistence.report(&game);
         if args.iter().any(|a| a == "--save-now") {
@@ -1161,10 +1160,12 @@ fn input(
             p.save();
         }
         if pick == Some(KeyCode::F17) {
-            p.autosave = !p.autosave;
-            session.autosave = p.autosave;
-            p.save();
+            let mut r = session.state.rules();
+            r.autosave = Some(!r.autosave());
+            session.state.rules = Some(r);
         }
+        // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
+        session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {
             p.roaming = !p.roaming;
             p.save();
@@ -1378,7 +1379,6 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyN => p.wild_encounters,
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
-        KeyCode::F17 => p.autosave,
         KeyCode::KeyV => p.red_model,
         KeyCode::KeyM => p.actor_scenes,
         KeyCode::KeyA => p.character_animation,

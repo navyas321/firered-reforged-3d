@@ -131,6 +131,8 @@ fn now_secs() -> u64 {
 
 /// The one-time line when a save from before 0.6.0 moves to the Modern rules.
 pub(super) const RULES_LINE: &str = "This game now uses the Modern rules. OPTION, RULES changes them.";
+/// The one-time line when a save from 0.6.0 gets AUTOSAVE from its preset and it is on (H-16).
+pub(super) const AUTOSAVE_LINE: &str = "AUTOSAVE is on. OPTION, RULES changes it.";
 
 /// When something happened, as the start question says it (BL-2950): "today at 03:40", "yesterday at
 /// 21:10", "on 27 Nov at 09:00", or with the year when it is not this year ("on 27 Nov 2025 at 09:00"), in
@@ -337,6 +339,8 @@ impl Session {
             notice: None,
             autosave: false,
         };
+        // A new game is Modern: AUTOSAVE on (H-16). A loaded save sets it from its own rules.
+        session.autosave = session.state.rules().autosave();
         if !enabled {
             return session;
         }
@@ -403,7 +407,13 @@ impl Session {
         if self.state.rules.is_none() {
             self.state.rules = Some(firered_native_prototype::core::Rules::modern());
             self.notice = Some((RULES_LINE.into(), 8.));
+        } else if let Some(rules) = self.state.rules.as_mut() {
+            // A save from 0.6.0 has no AUTOSAVE row: it takes its preset's value, and says so once if on.
+            if rules.fill_missing() && rules.autosave() {
+                self.notice = Some((AUTOSAVE_LINE.into(), 8.));
+            }
         }
+        self.autosave = self.state.rules().autosave();
         self.actors = saved.actors;
         self.actor_initialized = saved.actor_initialized;
     }
@@ -796,10 +806,11 @@ mod tests {
         assert_eq!(new_state(&data, 77).trainer_id, new_state(&data, 77).trainer_id);
     }
 
-    /// BL-2960: AUTOSAVE off writes nothing; on writes as before; an autosave already there is offered
-    /// once with it off, then kept aside and not offered again.
+    /// H-16: AUTOSAVE is a rule. A new game (Modern) autosaves; FireRed original writes nothing; a save from
+    /// 0.6.0 takes its preset's value and says so once when it is on.
     #[test]
-    fn autosave_is_off_by_default_and_an_old_one_is_offered_once() {
+    fn autosave_follows_the_rules_and_a_0_6_0_save_takes_its_preset() {
+        use firered_native_prototype::core::Rules;
         let world = world();
         let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -807,27 +818,29 @@ mod tests {
         let path = dir.join("native-state.json");
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
-        assert!(!session.autosave, "off by default");
-        session.save_now(&game).unwrap();
-        session.save_recovery(&game).unwrap();
-        assert!(!recovery_path(&path).exists(), "off writes nothing");
-        // On: written as before (an earlier version's autosave, made a second after the save).
-        std::thread::sleep(std::time::Duration::from_millis(1100));
-        session.autosave = true;
-        game.facing = Cell(1, 0);
+        assert!(session.autosave, "a new game is Modern: on");
         session.save_recovery(&game).unwrap();
         assert!(recovery_path(&path).exists(), "on writes it");
-        // With it off at the next start: offered once, then kept aside.
+        let _ = std::fs::remove_file(recovery_path(&path));
+        // FireRed original: off, nothing written.
+        session.state.rules = Some(Rules::firered());
+        session.save_now(&game).unwrap();
         let mut game = Game::new(&world, "pallet");
-        let mut next = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
-        assert!(next.question.is_some(), "offered once");
-        next.answer(true, &mut game, &world);
-        assert_eq!(game.facing, Cell(1, 0));
-        assert!(!recovery_path(&path).exists());
-        let kept = std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("native-state.autosave-"));
-        assert!(kept, "kept aside, not deleted");
-        let mut game = Game::new(&world, "pallet");
-        assert!(Session::open_with_seed(path.clone(), true, &mut game, &world, 5).question.is_none(), "not offered again");
+        let mut again = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+        assert!(!again.autosave && again.notice.is_none());
+        again.save_recovery(&game).unwrap();
+        assert!(!recovery_path(&path).exists(), "off writes nothing");
+        // A 0.6.0 save: rules without the AUTOSAVE row.
+        for (rules, on) in [(Rules::modern(), true), (Rules::firered(), false), (Rules { split: false, ..Rules::modern() }, true)] {
+            let mut text: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            text["state"]["rules"] = serde_json::to_value(Rules { autosave: None, ..rules }).unwrap();
+            assert!(text["state"]["rules"].get("autosave").is_none(), "no row in the file");
+            std::fs::write(&path, serde_json::to_vec(&text).unwrap()).unwrap();
+            let mut game = Game::new(&world, "pallet");
+            let old = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+            assert_eq!(old.autosave, on, "{rules:?}");
+            assert_eq!(old.notice.as_ref().map(|n| n.0.as_str()), on.then_some(AUTOSAVE_LINE), "{rules:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1483,7 +1483,7 @@ mod tests {
         let mut row = 0;
         // Up from GAME's first row wraps to GAME's last.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        assert_eq!(row, 3);
+        assert_eq!(row, 2);
         keys_for(Ctx::Menu, Source::Stick(Dir::Down), true, &mut row);
         assert_eq!(row, 0);
         // RB: the next group; A, left and right change the highlighted row.
