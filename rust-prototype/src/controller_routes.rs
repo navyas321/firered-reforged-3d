@@ -1,0 +1,178 @@
+//! D-50 (BL-2957): every screen and every choice is fully usable with a controller alone. Each screen's
+//! actions are listed here with the keys the game reads for them and the controller's way to do the same
+//! thing; the tests check each way against the controller mapping itself (`keys_for`), and read each
+//! screen's source so that a key read anywhere without a line here fails the build. Deliberate
+//! keyboard-only actions are listed once, in `gamepad::KEYBOARD_ONLY`.
+use crate::option_screen;
+use super::{Ctx, Dir, KEYBOARD_ONLY, Source, keys_for};
+use bevy::input::gamepad::GamepadButton as B;
+use bevy::prelude::KeyCode as K;
+
+/// The controller's way to an action.
+#[derive(Clone, Copy, Debug)]
+enum Route {
+    /// In this context, this input sends one of the action's keys.
+    Key(Ctx, Source),
+    /// On OPTION, this input moves the cursor or changes the highlighted row itself (no key is sent).
+    Option(Source),
+    /// A gesture with its own test in gamepad.rs (View tap and hold, L3 hold).
+    Gesture(&'static str),
+    /// Done another way on the controller, named here.
+    Via(&'static str),
+    /// Listed in `gamepad::KEYBOARD_ONLY`.
+    KeyboardOnly,
+}
+use Route::*;
+
+const fn b(b: B) -> Source {
+    Source::Button(b)
+}
+const FIELD: Ctx = Ctx::Field;
+const FIGHT: Ctx = Ctx::Battle { over: false };
+const MOVE: [K; 8] = [K::ArrowUp, K::ArrowDown, K::ArrowLeft, K::ArrowRight, K::KeyW, K::KeyS, K::KeyA, K::KeyD];
+
+/// (screen's source file, action, the keys the game reads for it, the controller's way).
+const ACTIONS: &[(&str, &str, &[K], Route)] = &[
+    // The POKéMON screen, Summary and the name entry (open with the start menu closed: the field's mapping).
+    ("team_screen.rs", "move the cursor", &MOVE, Key(FIELD, b(B::DPadUp))),
+    ("team_screen.rs", "choose; type the highlighted key", &[K::Space], Key(FIELD, b(B::South))),
+    ("team_screen.rs", "back; delete a letter", &[K::ShiftLeft, K::Backspace], Key(FIELD, b(B::East))),
+    ("team_screen.rs", "finish the name", &[K::Enter], Via("the OK key on the name entry")),
+    ("team_screen.rs", "leave the name entry", &[K::Escape], Via("B deletes the letters, then OK with nothing typed keeps the old name (FireRed)")),
+    ("team_screen.rs", "change the name entry's page", &[K::PageDown, K::KeyB], Key(FIELD, b(B::North))),
+    ("team_screen.rs", "change the tab; step through the team", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
+    ("team_screen.rs", "open the team; party order", &[K::KeyT], Key(FIELD, b(B::West))),
+    // The BAG.
+    ("bag_screen.rs", "move the cursor", &MOVE, Key(FIELD, b(B::DPadDown))),
+    ("bag_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
+    ("bag_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
+    ("bag_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
+    // The Trainer Card.
+    ("trainer_card.rs", "close", &[K::Backspace, K::Enter, K::Escape, K::ShiftLeft, K::Space], Key(FIELD, b(B::East))),
+    // The POKéDEX.
+    ("pokedex_screen.rs", "close", &[K::Backspace, K::Escape, K::ShiftLeft], Key(FIELD, b(B::East))),
+    ("pokedex_screen.rs", "up and down the list", &[K::ArrowUp, K::KeyW, K::ArrowDown, K::KeyS], Key(FIELD, Source::Stick(Dir::Down))),
+    ("pokedex_screen.rs", "jump a page", &[K::ArrowLeft, K::KeyA, K::ArrowRight, K::KeyD], Key(FIELD, b(B::DPadRight))),
+    ("pokedex_screen.rs", "change the tab", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
+    // OPTION.
+    ("option_screen.rs", "move in the group", &[K::ArrowUp, K::ArrowDown], Option(b(B::DPadDown))),
+    ("option_screen.rs", "change the group", &[K::KeyQ, K::KeyE], Option(b(B::RightTrigger))),
+    ("option_screen.rs", "change the highlighted row", &[K::ArrowLeft, K::ArrowRight, K::Enter, K::NumpadEnter, K::Space], Option(b(B::South))),
+    // The start menu and SAVE's question.
+    ("start_menu.rs", "open the start menu", &[K::Enter], Key(FIELD, b(B::Start))),
+    ("start_menu.rs", "move the cursor", &MOVE, Key(Ctx::StartMenu, b(B::DPadUp))),
+    ("start_menu.rs", "choose", &[K::Space, K::Enter], Key(Ctx::StartMenu, b(B::South))),
+    ("start_menu.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),
+    ("start_menu.rs", "party order", &[K::KeyT], Key(Ctx::StartMenu, b(B::West))),
+    // Battle.
+    ("battle_screen.rs", "a move", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4], Key(FIGHT, b(B::South))),
+    ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(B::RightTrigger))),
+    ("battle_screen.rs", "the team chooser", &[K::Digit6], Key(FIGHT, b(B::RightTrigger2))),
+    ("battle_screen.rs", "throw a POKé BALL", &[K::KeyC], Key(FIGHT, b(B::LeftTrigger))),
+    ("battle_screen.rs", "restart the practice battle", &[K::KeyR], Key(FIGHT, b(B::RightThumb))),
+    ("battle_screen.rs", "leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
+    ("battle_screen.rs", "chooser and Forget which move?: move", &[K::ArrowUp, K::ArrowDown, K::ArrowLeft, K::ArrowRight], Key(Ctx::BattleTeam, b(B::DPadUp))),
+    ("battle_screen.rs", "chooser and Forget which move?: choose", &[K::Enter, K::Space], Key(Ctx::BattleTeam, b(B::South))),
+    ("battle_screen.rs", "chooser and Forget which move?: back", &[K::Escape, K::ShiftLeft], Key(Ctx::BattleTeam, b(B::East))),
+    // The field: scripts, the start question, walking, the camera.
+    ("field_screen.rs", "continue the text", &[K::Enter, K::Space], Key(Ctx::Dialogue, b(B::South))),
+    ("field_screen.rs", "Yes / No", &[K::Digit1, K::Digit2], Key(Ctx::Choice, b(B::South))),
+    ("field_screen.rs", "cancel a script's multiple choice (where B may)", &[K::Escape, K::Backspace], Key(Ctx::MultiChoice { b_cancels: true }, b(B::East))),
+    ("field_screen.rs", "a multiple choice's answers", &[K::Digit1, K::Digit2], Key(Ctx::MultiChoice { b_cancels: true }, b(B::West))),
+    ("main.rs", "open and close OPTION", &[K::Tab], Key(Ctx::Menu, b(B::East))),
+    ("main.rs", "hide or show the text box", &[K::F1], Gesture("tap View")),
+    ("main.rs", "close OPTION; leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
+    ("main.rs", "game speed", &[K::KeyZ], Gesture("hold L3")),
+    ("main.rs", "the practice battle", &[K::KeyB], Key(FIELD, b(B::North))),
+    ("main.rs", "the start question", &[K::Digit1, K::Digit2], Key(Ctx::Choice, b(B::East))),
+    ("main.rs", "save", &[K::F5], Via("SAVE in the start menu")),
+    ("main.rs", "start a new game", &[K::KeyR], KeyboardOnly),
+    ("main.rs", "turn the camera", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
+    ("main.rs", "talk, interact", &[K::Enter, K::Space], Key(FIELD, b(B::South))),
+    ("main.rs", "walk", &MOVE, Key(FIELD, Source::Stick(Dir::Left))),
+    ("main.rs", "run", &[K::ShiftLeft, K::ShiftRight], Key(FIELD, b(B::East))),
+    ("display.rs", "fullscreen", &[K::AltLeft, K::AltRight, K::Enter, K::F11, K::F12], Gesture("hold View")),
+    ("slice_start.rs", "choose a starter", &[K::Digit1, K::Digit2, K::Digit3], Key(Ctx::Starter, b(B::West))),
+];
+
+/// Each screen's source, read for the keys it uses.
+const SOURCES: &[(&str, &str)] = &[
+    ("team_screen.rs", include_str!("team_screen.rs")),
+    ("name_entry.rs", include_str!("name_entry.rs")),
+    ("bag_screen.rs", include_str!("bag_screen.rs")),
+    ("trainer_card.rs", include_str!("trainer_card.rs")),
+    ("pokedex_screen.rs", include_str!("pokedex_screen.rs")),
+    ("option_screen.rs", include_str!("option_screen.rs")),
+    ("start_menu.rs", include_str!("start_menu.rs")),
+    ("battle_screen.rs", include_str!("battle_screen.rs")),
+    ("field_screen.rs", include_str!("field_screen.rs")),
+    ("main.rs", include_str!("main.rs")),
+    ("display.rs", include_str!("display.rs")),
+    ("slice_start.rs", include_str!("slice_start.rs")),
+    ("pokemon_screen.rs", include_str!("pokemon_screen.rs")),
+    ("bag_draw.rs", include_str!("bag_draw.rs")),
+];
+
+/// The keys a source reads: every `KeyCode::X` outside its tests, except where the game presses, releases
+/// or resets keys itself, and OPTION's rows (they are chosen on OPTION, not read as keys).
+fn keys_read(src: &str) -> Vec<(usize, String)> {
+    let body = src.split("#[cfg(test)]").next().unwrap_or(src);
+    let mut out = Vec::new();
+    for (n, line) in body.lines().enumerate() {
+        let l = line.trim_start();
+        if l.starts_with("//") || !l.contains("KeyCode::") {
+            continue;
+        }
+        let skip = ["press(", "release(", "reset(", "pick == Some(", "row(KeyCode::", "const ACTIONS: [KeyCode", "=> p."];
+        if skip.iter().any(|s| l.contains(s)) {
+            continue;
+        }
+        let mut rest = l;
+        while let Some(i) = rest.find("KeyCode::") {
+            rest = &rest[i + "KeyCode::".len()..];
+            let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            out.push((n + 1, name));
+        }
+    }
+    out
+}
+
+#[test]
+fn every_action_has_a_controller_route() {
+    for (file, action, keys, route) in ACTIONS {
+        match *route {
+            Key(ctx, source) => {
+                let sent = keys_for(ctx, source, true, &mut 0);
+                assert!(keys.iter().any(|k| sent.contains(k)), "{file}: \"{action}\": {source:?} in {ctx:?} sends {sent:?}, none of {keys:?}");
+            }
+            Option(source) => {
+                let mut row = 0;
+                let sent = keys_for(Ctx::Menu, source, true, &mut row);
+                let changes_row = sent.iter().any(|k| option_screen::all().any(|r| r.key == *k));
+                assert!(row != 0 || changes_row, "{file}: \"{action}\": {source:?} on OPTION does nothing");
+            }
+            Gesture(why) | Via(why) => assert!(!why.is_empty(), "{file}: \"{action}\" names no way"),
+            KeyboardOnly => {
+                assert!(keys.iter().all(|k| KEYBOARD_ONLY.iter().any(|(e, _)| e == k)), "{file}: \"{action}\" is keyboard-only but not in gamepad::KEYBOARD_ONLY");
+            }
+        }
+    }
+    // The named exceptions are exactly the keyboard-only actions here.
+    for (k, why) in KEYBOARD_ONLY {
+        assert!(ACTIONS.iter().any(|(_, _, keys, r)| matches!(r, KeyboardOnly) && keys.contains(&k)), "KEYBOARD_ONLY lists {k:?} ({why}) but no action uses it");
+    }
+}
+
+#[test]
+fn every_key_a_screen_reads_has_a_line_in_the_table() {
+    let mut missing = Vec::new();
+    for (file, src) in SOURCES {
+        for (line, name) in keys_read(src) {
+            let listed = ACTIONS.iter().any(|(f, _, keys, _)| f == file && keys.iter().any(|k| format!("{k:?}") == name));
+            if !listed {
+                missing.push(format!("{file}:{line} reads KeyCode::{name}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "keys read with no controller route listed (add the action to controller_routes.rs):\n{}", missing.join("\n"));
+}

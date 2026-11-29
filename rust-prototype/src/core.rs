@@ -11,6 +11,14 @@ pub struct Species {
     pub abilities: [u8; 2],
     pub learnset: Vec<[u16; 2]>,
     pub fields: HashMap<String, String>,
+    /// National Pokédex number (0 where the data has none).
+    #[serde(default)]
+    pub dex: u16,
+    /// Height in decimetres and weight in hectograms (pokedex_entries.h).
+    #[serde(default)]
+    pub height_dm: u16,
+    #[serde(default)]
+    pub weight_hg: u16,
 }
 #[derive(Deserialize)]
 pub struct Move {
@@ -32,6 +40,37 @@ pub struct Data {
     pub ids: HashMap<String, u16>,
     pub natures: Vec<[i16; 5]>,
     pub experience: Vec<Vec<u32>>,
+    /// The words of the summary and learning screens (BL-2978), from the decompilation's text.
+    #[serde(default)]
+    pub text: Text,
+}
+/// FireRed's names and descriptions: moves by id (as a string key, as JSON keeps them), abilities and
+/// natures by index.
+#[derive(Deserialize, Default)]
+pub struct Text {
+    #[serde(default)]
+    pub move_names: HashMap<String, String>,
+    #[serde(default)]
+    pub move_descriptions: HashMap<String, String>,
+    #[serde(default)]
+    pub ability_names: Vec<String>,
+    #[serde(default)]
+    pub ability_descriptions: Vec<String>,
+    #[serde(default)]
+    pub nature_names: Vec<String>,
+    /// The Pokédex's category and FireRed's entry text, by National Pokédex number (BL-2981).
+    #[serde(default)]
+    pub dex_categories: HashMap<String, String>,
+    #[serde(default)]
+    pub dex_descriptions: HashMap<String, String>,
+}
+impl Text {
+    pub fn move_name(&self, id: u16) -> Option<&str> {
+        self.move_names.get(&id.to_string()).map(String::as_str)
+    }
+    pub fn move_description(&self, id: u16) -> Option<&str> {
+        self.move_descriptions.get(&id.to_string()).map(String::as_str)
+    }
 }
 impl Data {
     pub fn source() -> Self {
@@ -655,6 +694,10 @@ pub struct State {
     /// in older saves, so the catch-up runs once when one loads; a new game starts with it done.
     #[serde(default)]
     pub moves_caught_up: bool,
+    /// The wild kinds met in battle on each map, by map and species id: the Pokédex's "Found here" page
+    /// lists only these (BL-2910, M-9). Absent in older saves, so it starts empty there.
+    #[serde(default)]
+    pub met_here: std::collections::BTreeMap<String, Vec<u16>>,
 }
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FieldPoison {
@@ -776,7 +819,18 @@ impl State {
             play_seconds: 0,
             moves_caught_up: true,
             respawn: default_respawn(),
+            met_here: Default::default(),
         }
+    }
+    /// A wild kind met in battle on this map (once per kind).
+    pub fn meet_here(&mut self, map: &str, species: u16) {
+        let kinds = self.met_here.entry(map.to_string()).or_default();
+        if !kinds.contains(&species) {
+            kinds.push(species);
+        }
+    }
+    pub fn met_here(&self, map: &str, species: u16) -> bool {
+        self.met_here.get(map).is_some_and(|k| k.contains(&species))
     }
     pub fn add_party(&mut self, mon: Pokemon) -> Result<(), String> {
         if self.party.len() >= 6 {

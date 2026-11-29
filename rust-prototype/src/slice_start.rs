@@ -77,6 +77,11 @@ pub(super) fn auto(
     mut frame: Local<u32>,
     mut seen_battle: Local<bool>,
 ) {
+    // A README picture of the wild Pokémon walking (--capture with --roaming): they only come out for a
+    // player with a team, so the run starts with Charmander, as --slice-auto does.
+    if std::env::args().any(|a| a == "--roaming") && session.state.party.is_empty() {
+        let _ = give(&mut session, 1);
+    }
     if !std::env::args().any(|a| a == "--slice-auto") {
         return;
     }

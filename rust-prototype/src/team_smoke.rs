@@ -1,5 +1,5 @@
-//! `--team-smoke` (BL-2861 T7, decision D-40), hidden and silent: the Team screen end to end at
-//! 1280x720. Opens it with T for a one-Pokemon team, then for a six-Pokemon team with the lead fainted
+//! `--team-smoke` (BL-2861 T7, decision D-40; the POKéMON screen, BL-2978 L3), hidden and silent: the
+//! POKéMON screen end to end at 1280x720. Opens it with T for a one-Pokemon team, then for a six-Pokemon team with the lead fainted
 //! (greyed, and the next one goes first) and one more in the PC; picks slot 1 up and swaps it with slot 3; picks a slot up and puts it back with
 //! B; holds Down and checks that only the cursor moved, not the player; checks that it does not open
 //! during text; closes it with Esc (which, reaching the field, would close the game) and takes a step.
@@ -7,10 +7,15 @@
 //! card's picture, opens POKeMON from it, closes it (the menu comes back) and closes the menu with B.
 //! With --no-models (as without Let's Go files) or --hide-model caterpie (one kind missing among five
 //! with models), the cards show FireRed's battle picture or the letter disc instead (D-71).
-//! Pictures: team-one, team-six, team-menu and team-menu-pokemon (.png, with -no-models or -one-missing
+//! From the start menu's POKéMON it also opens the actions, the three Summary pages and the name entry,
+//! renames a Pokémon with the controller's keys, and checks no text on the screen is wider than its box.
+//! Then the BAG (BL-2979): tosses two POTIONs through FireRed's questions, turns the pockets, says Oak's
+//! line for an item used where it can't be, and goes back to the menu.
+//! Pictures: bag-items, bag-toss-count, bag-toss-confirm, bag-balls, bag-use, team-one, team-six, team-menu, team-menu-pokemon, team-actions, team-summary-info,
+//! team-summary-skills, team-summary-moves and team-nickname (.png, with -no-models or -one-missing
 //! added in those runs) next to the exe; the result to team-smoke-result.json; exit 1 on failure.
 use super::ui_parts::Portrait;
-use super::{HUD_GREY, Hud, HudLine, Simulation, battle_screen, models, persistence, portraits, start_menu, team_screen};
+use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, option_screen, persistence, pokedex_screen, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::text::TextLayoutInfo;
@@ -80,10 +85,17 @@ pub(super) fn drive(
     mut s: ResMut<Simulation>,
     mut session: ResMut<persistence::Session>,
     team: Res<team_screen::Team>,
-    (hud, spans): (Query<(&Text, &TextLayoutInfo), With<Hud>>, Query<(&HudLine, &TextSpan, &TextColor)>),
+    (hud, screen, texts, nodes, children): (
+        Query<(&Text, &TextLayoutInfo), With<Hud>>,
+        Res<pokemon_screen::PokemonScreen>,
+        Query<(&TextLayoutInfo, &ChildOf)>,
+        Query<&ComputedNode>,
+        Query<&Children>,
+    ),
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
-    (menu, pictures): (Res<start_menu::StartMenu>, Res<portraits::Portraits>),
+    (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
+    (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -91,7 +103,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1] {
         keys.release(k);
     }
     // Down is held on purpose in two steps; a tap everywhere else.
@@ -102,14 +114,31 @@ pub(super) fn drive(
         sm.wait -= 1;
         return;
     }
-    // The text box as drawn: its text, then the coloured lines after it.
-    let (mut text, layout) = hud.single().map(|(t, l)| (t.0.clone(), l.clone())).unwrap_or_default();
-    let mut tail: Vec<(usize, String, bool)> = spans.iter().map(|(i, s, c)| (i.0, s.0.clone(), c.0 == HUD_GREY)).collect();
-    tail.sort_by_key(|t| t.0);
-    for (_, line, _) in &tail {
-        text.push_str(line);
-    }
-    let greyed: Vec<String> = tail.iter().filter(|t| t.2 && !t.1.is_empty()).map(|t| t.1.trim().to_string()).collect();
+    // The text box as drawn (the field prompt), and what the POKéMON screen shows.
+    let (text, layout) = hud.single().map(|(t, l)| (t.0.clone(), l.clone())).unwrap_or_default();
+    let shown = screen.shown.clone();
+    let names: Vec<String> = shown.cards.iter().map(|c| c.0.clone()).collect();
+    let greyed: Vec<String> = shown.cards.iter().filter(|c| c.1).map(|c| c.0.clone()).collect();
+    let first: Vec<String> = shown.cards.iter().filter(|c| c.2).map(|c| c.0.clone()).collect();
+    // Every text on the screen fits its box (design BL-2961 test 3): its laid-out width against its parent's.
+    let overflow = |root: Option<Entity>| -> Vec<String> {
+        let mut out = Vec::new();
+        let Some(root) = root else { return out };
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Ok((info, parent)) = texts.get(e) {
+                if let Ok(node) = nodes.get(parent.parent()) {
+                    if info.size.x > node.size().x + 1. {
+                        out.push(format!("{:.0} > {:.0}", info.size.x, node.size().x));
+                    }
+                }
+            }
+            if let Ok(c) = children.get(e) {
+                stack.extend(c.iter());
+            }
+        }
+        out
+    };
     let species = |session: &persistence::Session| session.state.party.iter().map(|m| m.species).collect::<Vec<_>>();
     let finish = sm.frames > 20_000 || sm.step == 99;
     if finish {
@@ -158,22 +187,46 @@ pub(super) fn drive(
         }
         // The field prompt names T; open the screen with one Pokemon.
         1 => {
-            let ok = text.contains("T: Team");
-            sm.check("the field prompt names T: Team", ok, text.lines().nth(1).unwrap_or("").to_string());
-            fits(sm, "field prompt", &text, &layout);
+            // The field (D-102): the place chip and the prompt bar, no text box while nothing is to read.
+            let fh = &field_hud.shown;
+            let ok = fh.visible && fh.prompts.iter().any(|x| x.0 == "T" && x.1 == "TEAM") && !fh.place.is_empty() && text.is_empty();
+            sm.check("the field shows its place and a prompt bar naming T: TEAM, and no text box", ok, format!("{fh:?}; box text {text:?}"));
+            let wide = overflow(field_hud.root);
+            sm.check("the field's chip and bar: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "field-at-rest");
+            sm.step = 200;
+            sm.wait = 10;
+        }
+        // F1 hides the chip and the bar together (D-102); F1 again shows them.
+        200 => {
+            keys.press(KeyCode::F1);
+            sm.step = 201;
+            sm.wait = 10;
+        }
+        201 => {
+            sm.check("F1 hides the field's chip and bar", !field_hud.shown.visible && field_hud.root.is_none(), format!("{:?}", field_hud.shown));
+            shot(sm, &mut c, "field-hidden");
+            sm.step = 202;
+            sm.wait = 10;
+        }
+        202 => {
+            keys.press(KeyCode::F1);
+            sm.step = 203;
+            sm.wait = 10;
+        }
+        203 => {
+            sm.check("F1 again shows them", field_hud.shown.visible && field_hud.root.is_some(), format!("{:?}", field_hud.shown));
             keys.press(KeyCode::KeyT);
             sm.step = 2;
             sm.wait = 20;
         }
         2 => {
-            let one = text.lines().filter(|l| l.contains(" Lv ")).count();
             sm.check("opens with T", team.open, format!("open = {}", team.open));
             sm.check(
-                "one-Pokemon team: one slot, goes first, no PC line while the PC is empty",
-                one == 1 && text.contains("goes first") && !text.contains("in the PC"),
-                text.replace('\n', " | "),
+                "one-Pokemon team: one card, no PC count while the PC is empty",
+                shown.cards.len() == 1 && shown.pc.is_none(),
+                format!("{:?}, pc {:?}", shown.cards, shown.pc),
             );
-            fits(sm, "one-Pokemon team", &text, &layout);
             shot(sm, &mut c, "team-one");
             sm.step = 3;
             sm.wait = 30;
@@ -208,20 +261,15 @@ pub(super) fn drive(
             sm.wait = 20;
         }
         5 => {
-            let slots = text.lines().filter(|l| l.contains(" Lv ")).count();
             sm.check(
-                "six-Pokemon team: six slots, fainted, nickname, PC line",
-                team.open && slots == 6 && text.contains("fainted") && text.contains("SKY") && text.contains("1 in the PC"),
-                text.replace('\n', " | "),
+                "six-Pokemon team: six cards, the nickname, the PC count",
+                team.open && shown.cards.len() == 6 && names.iter().any(|n| n == "SKY") && shown.pc.as_deref() == Some("1 in the PC"),
+                format!("{names:?}, pc {:?}", shown.pc),
             );
-            fits(sm, "six-Pokemon team", &text, &layout);
-            sm.check(
-                "the fainted Pokemon, and only it, is greyed",
-                greyed.len() == 1 && greyed[0].contains("BULBASAUR") && greyed[0].contains("fainted"),
-                format!("{greyed:?}"),
-            );
-            let first = text.lines().filter(|l| l.contains("goes first")).collect::<Vec<_>>();
-            sm.check("a fainted slot 1: the first healthy one goes first", first.len() == 1 && first[0].contains("SKY"), format!("{first:?}"));
+            let wide = overflow(screen.root);
+            sm.check("six-Pokemon team: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            sm.check("the fainted Pokemon, and only it, is greyed", greyed == ["BULBASAUR"], format!("{greyed:?}"));
+            sm.check("a fainted slot 1: the first healthy one goes first", first == ["SKY"], format!("{first:?}"));
             shot(sm, &mut c, "team-six");
             sm.position = Some((s.game.position, s.free.position));
             sm.step = 50;
@@ -252,8 +300,7 @@ pub(super) fn drive(
             let b = &sm.order_before;
             let swapped = now.len() == 6 && b.len() == 6 && now[0] == b[2] && now[2] == b[0] && now[1..2] == b[1..2] && now[3..] == b[3..];
             sm.check("A on slot 3 swaps slots 1 and 3", swapped && team.picked.is_none(), format!("before {b:?}, after {now:?}"));
-            let first = text.lines().filter(|l| l.contains("goes first")).collect::<Vec<_>>();
-            sm.check("the healthy new slot 1 goes first", first.len() == 1 && first[0].contains("RATTATA"), format!("{first:?}"));
+            sm.check("the healthy new slot 1 goes first", first == ["RATTATA"], format!("{first:?}"));
             keys.press(KeyCode::Space);
             sm.step = 10;
             sm.wait = 4;
@@ -341,17 +388,186 @@ pub(super) fn drive(
             sm.step = 18;
             sm.wait = 30;
         }
-        // POKeMON (the cursor starts on it) opens the Team screen.
+        // The menu opens on POKeDEX (the quick start gives the Pokédex, BL-2981): open it first.
+        18 if menu.current(true, true) == Some(start_menu::Entry::Pokedex) => {
+            keys.press(KeyCode::Space);
+            sm.step = 90;
+            sm.wait = 20;
+        }
+        90 => {
+            let d = &dex.shown;
+            let ok = dex.open && !menu.open && d.rows.len() == pokedex_screen::ROWS && d.rows[0].0 == 1 && d.owned >= 1 && d.seen >= d.owned
+                && d.rows.iter().any(|r| r.2) && d.rows.iter().any(|r| r.1 == "-----");
+            sm.check("POKeDEX opens: the Kanto list from No. 001, caught and unseen rows, SEEN and OWN", ok, format!("open {}, {d:?}", dex.open));
+            let caught_panel = d.panel.len() == 5 && d.panel[1].ends_with(" POKéMON") && d.panel[2].starts_with("HT ") && d.panel[3].starts_with("WT ") && !d.panel[4].is_empty();
+            sm.check("the first kind (the starter, caught): category, height, weight and FireRed's entry", caught_panel, format!("{:?}", d.panel));
+            let wide = overflow(dex.root);
+            sm.check("the Pokédex: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "pokedex");
+            sm.step = 91;
+            sm.wait = 10;
+        }
+        91 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 92;
+            sm.wait = 10;
+        }
+        92 => {
+            sm.check("Right jumps a page", dex.cursor == pokedex_screen::ROWS, format!("cursor {}", dex.cursor));
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 93;
+            sm.wait = 10;
+        }
+        93 => {
+            let unseen = dex.shown.panel == ["-----"];
+            sm.check("an unseen kind shows -----", dex.cursor == pokedex_screen::ROWS - 1 && unseen, format!("cursor {}, {:?}", dex.cursor, dex.shown.panel));
+            shot(sm, &mut c, "pokedex-unseen");
+            sm.step = 94;
+            sm.wait = 10;
+        }
+        // FOUND HERE (BL-2910): a kind met in battle on this map (as a wild battle records it; the
+        // battle-flow smoke checks that part) is listed with its levels.
+        94 => {
+            let pidgey = session.data.ids["SPECIES_PIDGEY"];
+            let map = s.game.map.clone();
+            session.state.meet_here(&map, pidgey);
+            keys.press(KeyCode::KeyE);
+            sm.step = 96;
+            sm.wait = 20;
+        }
+        96 => {
+            let rows = dex.shown.here.clone().unwrap_or_default();
+            let ok = dex.tab == 1 && rows.len() == 1 && rows[0].0 == "PIDGEY" && rows[0].1.starts_with("Lv. ") && !dex.shown.place.is_empty();
+            sm.check("RB opens FOUND HERE: only the kind met on this map, with its levels", ok, format!("tab {}, {} {:?}", dex.tab, dex.shown.place, dex.shown.here));
+            let wide = overflow(dex.root);
+            sm.check("FOUND HERE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "pokedex-found-here");
+            sm.step = 97;
+            sm.wait = 10;
+        }
+        97 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 95;
+            sm.wait = 20;
+        }
+        95 => {
+            sm.check("B closes the Pokédex and the menu comes back", !dex.open && menu.open, format!("dex {}, start menu {}", dex.open, menu.open));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 18;
+            sm.wait = 10;
+        }
+        // POKeMON opens the POKeMON screen.
         18 => {
             keys.press(KeyCode::Space);
             sm.step = 19;
             sm.wait = 20;
         }
         19 => {
-            sm.check("POKeMON in the start menu opens the Team screen", team.open && !menu.open, format!("team {}, start menu {}", team.open, menu.open));
+            sm.check("POKeMON in the start menu opens the POKeMON screen", team.open && !menu.open && !team.order, format!("team {}, start menu {}, order {}", team.open, menu.open, team.order));
             shot(sm, &mut c, "team-menu-pokemon");
-            sm.step = 20;
+            keys.press(KeyCode::Space);
+            sm.step = 40;
             sm.wait = 30;
+        }
+        // A opens SUMMARY, SWITCH, NICKNAME, CANCEL; A on SUMMARY opens its first page.
+        40 => {
+            sm.check("A on a card opens its actions", team.mode == team_screen::Mode::Actions(0) && shown.help.starts_with("Do what with"), format!("{:?}, help {:?}", team.mode, shown.help));
+            shot(sm, &mut c, "team-actions");
+            keys.press(KeyCode::Space);
+            sm.step = 41;
+            sm.wait = 30;
+        }
+        41 => {
+            let ok = team.mode == team_screen::Mode::Summary(0) && shown.panel.iter().any(|l| l.ends_with(" nature.")) && shown.panel.iter().any(|l| l.starts_with("No. "));
+            sm.check("SUMMARY's first page: number, kind, trainer and nature", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            shot(sm, &mut c, "team-summary-info");
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 42;
+            sm.wait = 30;
+        }
+        42 => {
+            let ok = team.mode == team_screen::Mode::Summary(1)
+                && shown.panel.iter().any(|l| l.starts_with("ATTACK "))
+                && shown.panel.iter().any(|l| l.starts_with("NEXT LV. "))
+                && shown.panel.iter().any(|l| l.contains(": "));
+            sm.check("right: the stats, experience and ability", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            shot(sm, &mut c, "team-summary-skills");
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 43;
+            sm.wait = 30;
+        }
+        43 => {
+            let numbers = shown.panel.iter().filter(|l| l.contains("  PP ") && l.contains("  POWER ") && l.contains("  ACCURACY ")).count();
+            let lines = shown.panel.iter().skip(2).filter(|l| !l.contains("  PP ") && l.ends_with('.')).count();
+            let ok = team.mode == team_screen::Mode::Summary(2) && numbers >= 1 && lines == numbers;
+            sm.check("right again: each move's PP, power, accuracy and FireRed's line", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            let wide = overflow(screen.root);
+            sm.check("the summary: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "team-summary-moves");
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 44;
+            sm.wait = 20;
+        }
+        // B back to the actions; down twice to NICKNAME; A opens the name entry.
+        44 | 45 => {
+            if sm.step == 44 {
+                sm.check("B leaves the summary for the actions", team.mode == team_screen::Mode::Actions(0), format!("{:?}", team.mode));
+            }
+            keys.press(KeyCode::ArrowDown);
+            sm.step += 1;
+            sm.wait = 8;
+        }
+        46 => {
+            keys.press(KeyCode::Space);
+            sm.step = 47;
+            sm.wait = 20;
+        }
+        // The name entry with the controller's keys only: B (Shift) clears the name, A (Space) types the
+        // highlighted key, right moves, Menu (Enter) finishes.
+        47 => {
+            sm.check("NICKNAME opens the name entry", team.naming(), format!("{:?}", team.mode));
+            sm.step_frames = 0;
+            sm.step = 48;
+        }
+        48 => {
+            sm.step_frames += 1;
+            if sm.step_frames <= 24 {
+                if sm.step_frames % 2 == 1 {
+                    keys.press(KeyCode::ShiftLeft);
+                }
+                return;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 49;
+            sm.wait = 6;
+        }
+        49 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 51;
+            sm.wait = 6;
+        }
+        51 => {
+            keys.press(KeyCode::Space);
+            sm.step = 52;
+            sm.wait = 20;
+        }
+        52 => {
+            let typed = if let team_screen::Mode::Name(e) = &team.mode { e.name() } else { String::new() };
+            sm.check("the controller types AB in the name entry", typed == "AB", format!("{typed:?}"));
+            shot(sm, &mut c, "team-nickname");
+            keys.press(KeyCode::Enter);
+            sm.step = 53;
+            sm.wait = 20;
+        }
+        53 => {
+            let nick = session.state.party.get(team.cursor).and_then(|m| m.nickname.clone());
+            sm.check(
+                "Menu finishes: the Pokemon is called AB, on its card too",
+                nick.as_deref() == Some("AB") && names.iter().any(|n| n == "AB") && !team.naming(),
+                format!("{nick:?} {names:?}"),
+            );
+            sm.step = 20;
+            sm.wait = 10;
         }
         20 => {
             keys.press(KeyCode::KeyT);
@@ -373,6 +589,136 @@ pub(super) fn drive(
         // SAVE asks FireRed's question first: NO goes back to the menu, YES saves (test runs never save:
         // the game says so) and closes the menu.
         23 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 60;
+            sm.wait = 6;
+        }
+        // The BAG (BL-2979): the starter's three POTIONs and five POKe BALLS are in it.
+        60 => {
+            keys.press(KeyCode::Space);
+            sm.step = 61;
+            sm.wait = 20;
+        }
+        61 => {
+            let b = &bag_shown.shown;
+            let potions = b.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
+            sm.check("BAG in the start menu opens the Bag on its ITEMS pocket", bag.open && !menu.open && b.pocket == "ITEMS" && potions == Some(3), format!("open {}, {:?}", bag.open, b.rows));
+            let wide = overflow(bag_shown.root);
+            sm.check("the Bag: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "bag-items");
+            sm.step = 81;
+            sm.wait = 10;
+        }
+        62 => {
+            let b = &bag_shown.shown;
+            sm.check("A on an item: USE, TOSS, CANCEL", bag.mode == bag_screen::Mode::Actions(0) && b.actions == ["USE", "TOSS", "CANCEL"], format!("{:?} {:?}", bag.mode, b.actions));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 63;
+            sm.wait = 6;
+        }
+        63 => {
+            keys.press(KeyCode::Space);
+            sm.step = 64;
+            sm.wait = 10;
+        }
+        64 => {
+            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
+            sm.check("TOSS asks how many", bag.mode == bag_screen::Mode::TossCount(1) && d == "Toss out how many POTION(s)?", format!("{:?} {d:?}", bag.mode));
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 65;
+            sm.wait = 10;
+        }
+        65 => {
+            shot(sm, &mut c, "bag-toss-count");
+            sm.step = 82;
+            sm.wait = 10;
+        }
+        66 => {
+            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
+            sm.check("up to 2, then FireRed's question", bag.mode == bag_screen::Mode::TossConfirm(2, true) && d == "Throw away 2 of this item?", format!("{:?} {d:?}", bag.mode));
+            shot(sm, &mut c, "bag-toss-confirm");
+            sm.step = 83;
+            sm.wait = 10;
+        }
+        67 => {
+            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
+            let left = bag_shown.shown.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
+            sm.check("YES: two thrown away, one left", d == "Threw away 2 POTION(s)." && left == Some(1), format!("{d:?} {left:?}"));
+            keys.press(KeyCode::Space);
+            sm.step = 68;
+            sm.wait = 10;
+        }
+        68 => {
+            keys.press(KeyCode::KeyE);
+            sm.step = 69;
+            sm.wait = 10;
+        }
+        69 => {
+            sm.check("RB: the KEY ITEMS pocket", bag_shown.shown.pocket == "KEY ITEMS", bag_shown.shown.pocket.clone());
+            keys.press(KeyCode::KeyE);
+            sm.step = 70;
+            sm.wait = 10;
+        }
+        70 => {
+            let b = &bag_shown.shown;
+            sm.check("RB again: the POKe BALLS pocket with the five balls", b.pocket == "POKé BALLS" && b.rows.iter().any(|r| r.0 == "POKé BALL" && r.1 == 5), format!("{} {:?}", b.pocket, b.rows));
+            shot(sm, &mut c, "bag-balls");
+            sm.step = 84;
+            sm.wait = 10;
+        }
+        71 => {
+            keys.press(KeyCode::Space);
+            sm.step = 72;
+            sm.wait = 10;
+        }
+        72 => {
+            let d = bag_shown.shown.dialog.clone().unwrap_or_default();
+            sm.check("USE where it can't be: Oak's line", d.ends_with("This isn't the time to use that!"), d);
+            shot(sm, &mut c, "bag-use");
+            sm.step = 85;
+            sm.wait = 10;
+        }
+        73 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 74;
+            sm.wait = 20;
+        }
+        // After each Bag picture: the press that follows it, a few frames later.
+        81..=85 => {
+            keys.press(KeyCode::Space);
+            sm.step = [62, 66, 67, 71, 73][(sm.step - 81) as usize];
+            sm.wait = 10;
+        }
+        74 => {
+            sm.check("B closes the Bag and the menu comes back", !bag.open && menu.open, format!("bag {}, start menu {}", bag.open, menu.open));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 75;
+            sm.wait = 6;
+        }
+        // RED (BL-2980): the Trainer Card with FireRed's labels and no badges yet.
+        75 => {
+            keys.press(KeyCode::Space);
+            sm.step = 76;
+            sm.wait = 20;
+        }
+        76 => {
+            let rows = &card.shown.rows;
+            let label = |l: &str| rows.iter().find(|r| r.0 == l).map(|r| r.1.clone()).unwrap_or_default();
+            let ok = card.open && !menu.open && label("NAME") == "RED" && label("IDNo.").len() == 5 && label("MONEY").starts_with('$') && !label("TIME").is_empty() && card.shown.badges == [false; 8];
+            sm.check("RED in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
+            let wide = overflow(card.root);
+            sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "trainer-card");
+            sm.step = 77;
+            sm.wait = 10;
+        }
+        77 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 78;
+            sm.wait = 20;
+        }
+        78 => {
+            sm.check("B closes the card and the menu comes back", !card.open && menu.open, format!("card {}, start menu {}", card.open, menu.open));
             keys.press(KeyCode::ArrowDown);
             sm.step = 24;
             sm.wait = 6;
@@ -416,6 +762,100 @@ pub(super) fn drive(
         30 => {
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
             sm.check("Enter on YES saves and closes the menu", !menu.open && notice.contains("Saving is off for this run"), format!("open {}, notice {notice:?}", menu.open));
+            // Saving on, to a file of this run's own that already exists: SAVE asks the overwrite question.
+            let path = std::env::temp_dir().join(format!("fr3d-team-smoke-{}.json", std::process::id()));
+            let _ = std::fs::write(&path, "{}");
+            session.save_for_test(Some(path));
+            session.notice = None;
+            keys.press(KeyCode::Enter);
+            sm.step = 31;
+            sm.step_frames = 0;
+            sm.wait = 20;
+        }
+        31 => {
+            sm.step_frames += 1;
+            if menu.current(true, true) != Some(start_menu::Entry::Save) && sm.step_frames < 12 {
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+                return;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 32;
+            sm.wait = 10;
+        }
+        32 => {
+            keys.press(KeyCode::Space);
+            sm.step = 33;
+            sm.wait = 20;
+        }
+        33 => {
+            sm.check("with a saved file, YES asks FireRed's overwrite question", menu.open && menu.asking == Some(true) && menu.overwriting, format!("open {}, asking {:?}, overwriting {}", menu.open, menu.asking, menu.overwriting));
+            shot(sm, &mut c, "team-menu-overwrite");
+            sm.step = 35;
+            sm.wait = 10;
+        }
+        35 => {
+            keys.press(KeyCode::Space);
+            sm.step = 34;
+            sm.wait = 20;
+        }
+        34 => {
+            let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
+            let path = std::env::temp_dir().join(format!("fr3d-team-smoke-{}.json", std::process::id()));
+            let written = std::fs::metadata(&path).map_or(0, |m| m.len());
+            fits(sm, "the text box with the saved line", &text, &layout);
+            sm.check("YES again saves: RED saved the game.", !menu.open && notice == "RED saved the game." && written > 2, format!("open {}, notice {notice:?}, file {written} bytes", menu.open));
+            shot(sm, &mut c, "team-menu-saved");
+            session.save_for_test(None);
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(persistence::recovery_path(&path));
+            sm.step = 109;
+            sm.wait = 10;
+        }
+        // The picture above is taken first: the menu opening hides the text box.
+        109 => {
+            keys.press(KeyCode::Enter);
+            sm.step = 110;
+            sm.step_frames = 0;
+            sm.wait = 20;
+        }
+        // OPTION (D-101): every group in turn, then back to the start menu.
+        110 => {
+            sm.step_frames += 1;
+            if menu.current(true, true) != Some(start_menu::Entry::Option) && sm.step_frames < 12 {
+                keys.press(KeyCode::ArrowDown);
+                sm.wait = 6;
+                return;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 111;
+            sm.step_frames = 0;
+            sm.wait = 20;
+        }
+        111 => {
+            let g = sm.step_frames as usize;
+            let o = &option.shown;
+            let ok = prefs.menu && !menu.open && o.group == g && !o.rows.is_empty() && o.rows.iter().filter(|r| r.2).count() == 1 && !o.help.is_empty();
+            sm.check(&format!("OPTION {}: its rows, one highlighted, and a help line", option_screen::GROUPS[g].0), ok, format!("option {}, {o:?}", prefs.menu));
+            let wide = overflow(option.root);
+            sm.check(&format!("OPTION {}: no text wider than its box", option_screen::GROUPS[g].0), wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, &format!("option-{}", option_screen::GROUPS[g].0.to_lowercase()));
+            sm.step = 112;
+            sm.wait = 10;
+        }
+        112 => {
+            if (sm.step_frames as usize) + 1 < option_screen::GROUPS.len() {
+                keys.press(KeyCode::KeyE);
+                sm.step_frames += 1;
+                sm.step = 111;
+            } else {
+                keys.press(KeyCode::Tab);
+                sm.step = 113;
+            }
+            sm.wait = 20;
+        }
+        113 => {
+            sm.check("Tab closes OPTION and the start menu comes back", !prefs.menu && menu.open, format!("option {}, start menu {}", prefs.menu, menu.open));
             sm.step = 99;
             sm.wait = 5;
         }

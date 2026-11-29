@@ -1,0 +1,30 @@
+{
+  "about": "Which smokes a changed file needs, for tools/quick.ps1. Paths are from the repository root, matched with PowerShell -like (* matches any characters, / included); every matching rule adds its smokes. A changed file that matches no rule runs the 'default' set, not every smoke: the full set (tools/smokes.ps1) runs before a milestone pull request and before a release, which is where a miss of the quick gate is caught. A smoke name also selects its variants and parts (team-smoke selects 'team-smoke --no-models'; battle-flow-smoke selects its three parts). release_only: smokes whose checks are timing budgets that hold only in the release build; quick.ps1 never runs them on the development build and says so each time; the full gate (tools/smokes.ps1 on the release build) runs them.",
+  "release_only": [],
+  "default": ["check", "smoke", "field-smoke", "scene-smoke", "battle-smoke", "pad-smoke", "team-smoke", "service-smoke"],
+  "rules": [
+    { "paths": ["*.md", "*.gitignore", ".gitattributes", "docs/*", "design/*", "LICENSE", "LICENSING.md", ".github/release/*", ".github/scripts/*", "VERSION"], "smokes": [] },
+    { "paths": [".github/workflows/*", "installer/*", "letsgo-pipeline/*", "tools/*"], "smokes": [] },
+    { "paths": ["rust-prototype/tools/import_*.py", "rust-prototype/tools/letsgo/*", "rust-prototype/tools/*sheet*.py", "rust-prototype/tools/check_*.py", "rust-prototype/tools/inspect_*.py", "rust-prototype/tools/fetch-*.ps1", "rust-prototype/tools/setup.ps1", "rust-prototype/tools/deploy_slice_models.ps1"], "smokes": [] },
+    { "paths": ["rust-prototype/tools/run-smoke.ps1", "rust-prototype/tools/smokes.ps1", "rust-prototype/tools/quick.ps1", "rust-prototype/tools/smoke-map.json", "rust-prototype/tools/test-run-smoke.ps1"], "smokes": ["check", "team-smoke"] },
+    { "paths": ["rust-prototype/tools/build.ps1", "rust-prototype/tools/check.ps1", "rust-prototype/tools/check-battle.ps1", "rust-prototype/build.bat", "rust-prototype/run.bat", "rust-prototype/README.md"], "smokes": [] },
+
+    { "paths": ["rust-prototype/src/smoke.rs", "rust-prototype/src/story_bot.rs", "rust-prototype/src/free.rs"], "smokes": ["smoke", "diagonal-smoke", "free-smoke"] },
+    { "paths": ["rust-prototype/src/actors.rs", "rust-prototype/src/presentation.rs", "rust-prototype/src/slice_start.rs"], "smokes": ["field-smoke", "scene-smoke", "smoke", "diagonal-smoke", "free-smoke", "service-smoke"] },
+    { "paths": ["rust-prototype/src/battle.rs", "rust-prototype/src/battle_director.rs", "rust-prototype/src/battle_screen.rs", "rust-prototype/src/battle_stage.rs", "rust-prototype/src/battle_flow_smoke.rs", "rust-prototype/src/learn.rs"], "smokes": ["battle-smoke", "battle-flow-smoke", "grass-smoke"] },
+    { "paths": ["rust-prototype/src/encounter.rs", "rust-prototype/src/grass_smoke.rs"], "smokes": ["grass-smoke", "battle-flow-smoke"] },
+    { "paths": ["rust-prototype/src/roam.rs", "rust-prototype/src/roaming.rs", "rust-prototype/src/roam_smoke.rs"], "smokes": ["roam-smoke"] },
+    { "paths": ["rust-prototype/src/gamepad.rs", "rust-prototype/src/input_gate.rs", "rust-prototype/src/display.rs"], "smokes": ["pad-smoke"] },
+    { "paths": ["rust-prototype/src/team_screen.rs", "rust-prototype/src/team_smoke.rs", "rust-prototype/src/start_menu.rs", "rust-prototype/src/pokemon_screen.rs", "rust-prototype/src/bag_screen.rs", "rust-prototype/src/bag_draw.rs", "rust-prototype/src/pokedex_screen.rs", "rust-prototype/src/option_screen.rs", "rust-prototype/src/trainer_card.rs", "rust-prototype/src/name_entry.rs", "rust-prototype/src/portraits.rs", "rust-prototype/src/ui_parts.rs", "rust-prototype/src/ui_tokens.rs", "rust-prototype/src/ui_icons.rs"], "smokes": ["team-smoke", "pad-smoke"] },
+    { "paths": ["rust-prototype/src/service_smoke.rs"], "smokes": ["service-smoke"] },
+    { "paths": ["rust-prototype/src/field_hud.rs"], "smokes": ["team-smoke", "pad-smoke", "service-smoke", "field-smoke"] },
+    { "paths": ["rust-prototype/src/controller_routes.rs"], "smokes": ["pad-smoke"] },
+    { "paths": ["rust-prototype/src/field_screen.rs", "rust-prototype/src/field.rs"], "smokes": ["smoke", "field-smoke", "service-smoke", "grass-smoke", "battle-flow-smoke", "team-smoke"] },
+    { "paths": ["rust-prototype/src/models.rs", "rust-prototype/src/letsgo_material.rs"], "smokes": ["team-smoke", "roam-smoke", "battle-smoke", "scene-smoke"] },
+    { "paths": ["rust-prototype/src/persistence.rs"], "smokes": ["team-smoke", "service-smoke", "battle-flow-smoke", "smoke"] },
+    { "paths": ["rust-prototype/src/music.rs"], "smokes": ["check", "battle-smoke"] },
+    { "paths": ["rust-prototype/src/look_sheet.rs", "rust-prototype/src/model_sheet.rs", "rust-prototype/src/model_probe.rs", "rust-prototype/src/motion_probe.rs", "rust-prototype/src/style_sheet.rs", "rust-prototype/src/core_check.rs"], "smokes": ["check"] },
+    { "paths": ["rust-prototype/shaders/*"], "smokes": ["scene-smoke", "battle-smoke", "team-smoke", "roam-smoke"] },
+    { "paths": ["rust-prototype/tests/*"], "smokes": [] }
+  ]
+}

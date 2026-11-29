@@ -305,16 +305,34 @@ pub(super) fn setup(
         GlobalZIndex(100),
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(18),
+            bottom: px(super::ui_tokens::TEXT_BOX_BOTTOM),
             left: percent(4),
             width: percent(92),
             padding: UiRect::all(px(16)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.12, 0.19, 0.23, 0.96)),
-        BorderRadius::all(px(8)),
+        BackgroundColor(super::ui_tokens::TEXT_BOX_FILL),
+        BorderRadius::all(px(super::ui_tokens::TEXT_BOX_RADIUS)),
     ))
     .with_children(|panel| {
+        // Who is speaking, as a chip on the box's top edge (D-102 follow-up); hidden when nobody is.
+        panel
+            .spawn((
+                SpeakerChip,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(-super::ui_tokens::SPEAKER_H / 2.),
+                    left: px(super::ui_tokens::SPEAKER_LEFT),
+                    height: px(super::ui_tokens::SPEAKER_H),
+                    padding: UiRect::horizontal(px(super::ui_tokens::TAB_PAD)),
+                    align_items: AlignItems::Center,
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(super::ui_tokens::FLAME),
+                BorderRadius::all(px(super::ui_tokens::SPEAKER_H / 2.)),
+            ))
+            .with_child((SpeakerText, Text::new(""), TextFont { font_size: 17., ..default() }, TextColor(super::ui_tokens::ON_ACCENT)));
         panel
             .spawn((
                 Hud,

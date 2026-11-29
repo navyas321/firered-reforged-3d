@@ -1,0 +1,255 @@
+//! OPTION in the new look (menu look step L2's last part; designs BL-2961 section 5, BL-2871 5.6): a slate
+//! header with the groups as tabs, the group's rows as list rows with the value on the right, and the help
+//! line explaining the highlighted row. Up and down move in the group; LB / RB (Q / E) change the group;
+//! left, right or A (Space / Enter) change the value; B (Tab / Esc) closes it and the start menu comes back.
+//! Every row is a switch the game already had, changed through the same key handler, so every setting
+//! keeps its `config.ini` line. Rows the designs add that the game does not have yet (text speed, battle
+//! scenes, game speed, volumes, changing keys) come with their own items.
+use super::gamepad::Pad;
+use super::ui_icons::{Icon, Icons};
+use super::ui_parts::{self as parts, Kit};
+use super::ui_tokens::{self as t, Accent, Fonts};
+use bevy::input::gamepad::GamepadButton as Gb;
+use bevy::prelude::*;
+
+/// One row: the key the settings handler reads, the row's name and its help line.
+pub(super) struct Row {
+    pub key: KeyCode,
+    pub label: &'static str,
+    pub help: &'static str,
+}
+
+const fn row(key: KeyCode, label: &'static str, help: &'static str) -> Row {
+    Row { key, label, help }
+}
+
+/// The groups in order, each with its rows. The first row of the whole list is where OPTION opens.
+pub(super) const GROUPS: [(&str, &[Row]); 6] = [
+    ("GAME", &[
+        row(KeyCode::KeyJ, "Wild POKéMON walk around", "Wild POKéMON walk in the grass and touching one starts a battle. Off: FireRed's random encounters."),
+        row(KeyCode::KeyN, "Wild POKéMON in tall grass", "Off: no wild battles at all."),
+    ]),
+    ("DISPLAY", &[
+        row(KeyCode::KeyF, "Fullscreen", "Fill the screen, or play in a window."),
+        row(KeyCode::KeyH, "Let's Go shading", "Soft light and outlines in the style of Let's Go."),
+        row(KeyCode::KeyK, "Effects", "Bloom and haze."),
+        row(KeyCode::KeyG, "3D battle stage", "Battles on a 3D stage with models. Off: the flat battle screen."),
+    ]),
+    ("CONTROLS", &[
+        row(KeyCode::Digit3, "Camera with the mouse or stick", "Look around with the mouse or the right stick. Off: a fixed camera above."),
+        row(KeyCode::Digit1, "Camera turns with you", "The camera turns to follow the way you walk."),
+        row(KeyCode::Digit5, "Move freely", "Walk in any direction. Off: tile by tile, as in FireRed."),
+        row(KeyCode::Digit4, "Diagonal steps", "Tile by tile, also step diagonally."),
+        row(KeyCode::Digit2, "Smooth movement", "Glide between tiles instead of stepping."),
+    ]),
+    ("SOUND", &[row(KeyCode::Digit7, "Music", "FireRed's music, made at Setup from your own FireRed file.")]),
+    ("HELP", &[row(KeyCode::KeyU, "I'm stuck", "Go back to the last place you healed. Nothing is lost.")]),
+    ("ADVANCED", &[
+        row(KeyCode::Digit0, "Story scripts", "FireRed's scripts for people, signs and events."),
+        row(KeyCode::KeyM, "Map scenes", "People walk and scenes play out on the map."),
+        row(KeyCode::KeyY, "Quick start", "Start with a team, items and the POKéDEX, for testing."),
+        row(KeyCode::Digit8, "Practice battle", "B starts a battle anywhere, for testing."),
+        row(KeyCode::KeyL, "Let's Go scenery", "Trees, grass and houses drawn as 3D models."),
+        row(KeyCode::Digit6, "FireRed tile textures", "Ground drawn with FireRed's own tiles."),
+        row(KeyCode::KeyV, "Let's Go model for RED", "RED drawn as a 3D model."),
+        row(KeyCode::KeyT, "Trainer models", "People drawn as 3D models."),
+        row(KeyCode::KeyP, "POKéMON models", "POKéMON drawn as 3D models."),
+        row(KeyCode::KeyA, "Character animations", "People and POKéMON move as they walk."),
+    ]),
+];
+
+/// Rows that do something once instead of switching: no ON / OFF is shown.
+pub(super) const ACTIONS: [KeyCode; 1] = [KeyCode::KeyU];
+/// Rows on screen at once (the ADVANCED group scrolls).
+pub(super) const ROWS_SHOWN: usize = 7;
+
+/// Every row in order, as one list (the settings cursor is an index into it).
+pub(super) fn all() -> impl Iterator<Item = &'static Row> {
+    GROUPS.iter().flat_map(|(_, rows)| rows.iter())
+}
+pub(super) fn count() -> usize {
+    GROUPS.iter().map(|(_, r)| r.len()).sum()
+}
+pub(super) fn at(i: usize) -> &'static Row {
+    all().nth(i % count()).expect("a row")
+}
+/// The group a row is in, and the group's first row.
+pub(super) fn group_of(i: usize) -> (usize, usize) {
+    let i = i % count();
+    let mut first = 0;
+    for (g, (_, rows)) in GROUPS.iter().enumerate() {
+        if i < first + rows.len() {
+            return (g, first);
+        }
+        first += rows.len();
+    }
+    (0, 0)
+}
+/// Up (-1) or down (+1) inside the row's group, wrapping.
+pub(super) fn step(i: usize, d: i32) -> usize {
+    let (g, first) = group_of(i);
+    let n = GROUPS[g].1.len() as i32;
+    first + ((i - first) as i32 + d).rem_euclid(n) as usize
+}
+/// The first row of the previous (-1) or next (+1) group, wrapping.
+pub(super) fn change_group(i: usize, d: i32) -> usize {
+    let (g, _) = group_of(i);
+    let g = (g as i32 + d).rem_euclid(GROUPS.len() as i32) as usize;
+    GROUPS[..g].iter().map(|(_, r)| r.len()).sum()
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Shown {
+    pub group: usize,
+    /// Name, value ("ON", "OFF" or empty for an action), highlighted.
+    pub rows: Vec<(String, String, bool)>,
+    pub help: String,
+    pub prompts: Vec<(String, String)>,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct OptionScreen {
+    pub root: Option<Entity>,
+    drawn: Option<String>,
+    pub shown: Shown,
+}
+
+/// What the screen shows for the cursor `i`.
+pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, pad_ui: bool, pad: &Pad) -> Shown {
+    let (g, first) = group_of(i);
+    let rows = GROUPS[g].1;
+    let cursor = i % count() - first;
+    let top = cursor.saturating_sub(ROWS_SHOWN - 1).min(rows.len().saturating_sub(ROWS_SHOWN));
+    let shown_rows = rows
+        .iter()
+        .enumerate()
+        .skip(top)
+        .take(ROWS_SHOWN)
+        .map(|(k, r)| {
+            let value = if ACTIONS.contains(&r.key) { String::new() } else if on(r.key) { "ON".into() } else { "OFF".into() };
+            (r.label.to_string(), value, k == cursor)
+        })
+        .collect();
+    let p = |g: &str, a: &str| (g.to_string(), a.to_string());
+    let change = if ACTIONS.contains(&rows[cursor].key) { "GO" } else { "CHANGE" };
+    let prompts = if pad_ui {
+        vec![
+            p(pad.name(Gb::South), change),
+            p(&format!("{} / {}", pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)), "GROUP"),
+            p(pad.name(Gb::East), "BACK"),
+        ]
+    } else {
+        vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Tab", "BACK")]
+    };
+    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts }
+}
+
+/// The keyboard on OPTION: up and down move the cursor the controller's D-pad moves, Q / E change the
+/// group, left, right, Space or Enter change the highlighted row (the settings handler in `input` reads
+/// the pick the same frame). Tab, Esc and the R reset stay with `input`.
+pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode>>, mut pad: ResMut<Pad>) {
+    if !p.menu {
+        return;
+    }
+    for key in keys.get_just_pressed() {
+        match key {
+            KeyCode::ArrowUp => pad.row = step(pad.row, -1),
+            KeyCode::ArrowDown => pad.row = step(pad.row, 1),
+            KeyCode::KeyQ => pad.row = change_group(pad.row, -1),
+            KeyCode::KeyE => pad.row = change_group(pad.row, 1),
+            KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
+                pad.option_pick = Some(at(pad.row).key);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Draws the screen while the settings are open.
+pub(super) fn draw(
+    mut c: Commands,
+    mut screen: ResMut<OptionScreen>,
+    p: Res<super::Preferences>,
+    pad: Res<Pad>,
+    fonts: Option<Res<Fonts>>,
+    icons: Option<Res<Icons>>,
+) {
+    let screen = &mut *screen;
+    if !p.menu {
+        if let Some(root) = screen.root.take() {
+            c.entity(root).despawn();
+        }
+        screen.drawn = None;
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let shown = shown(pad.row, |k| super::setting_on(&p, k), pad.shows_pad(), &pad);
+    let state = format!("{shown:?}");
+    if screen.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = screen.root.take() {
+        c.entity(root).despawn();
+    }
+    screen.drawn = Some(state);
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    let accent = Accent::Slate;
+    let labels: Vec<&str> = GROUPS.iter().map(|(name, _)| *name).collect();
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
+            GlobalZIndex(t::MENU_Z),
+        ))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            parts::header(root, &kit, accent, Icon::Options, "OPTION", |r| {
+                let (l, rr) = if pad.shows_pad() { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
+                parts::tabs(r, &kit, accent, &labels, shown.group, l, rr);
+            });
+            root.spawn(Node {
+                flex_grow: 1.,
+                padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(t::GAP_DEX_ROWS),
+                ..default()
+            })
+            .with_children(|col| {
+                for (name, value, selected) in &shown.rows {
+                    parts::list_row(col, &kit, Icon::Options, name, value, *selected, accent, t::OPTION_ROW_W);
+                }
+            });
+            parts::help_line(root, &kit, &shown.help);
+            let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
+            parts::prompt_bar(root, &kit, &pr);
+        })
+        .id();
+    screen.root = Some(root);
+    screen.shown = shown;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_row_once_and_the_cursor_stays_in_its_group() {
+        let keys: Vec<KeyCode> = all().map(|r| r.key).collect();
+        let mut unique = keys.clone();
+        unique.sort_by_key(|k| format!("{k:?}"));
+        unique.dedup();
+        assert_eq!(unique.len(), keys.len(), "a key on two rows");
+        // Up from a group's first row wraps to its last; down from its last to its first.
+        let (_, first) = group_of(2);
+        assert_eq!(first, 2);
+        assert_eq!(step(2, -1), 5);
+        assert_eq!(step(5, 1), 2);
+        // RB from GAME is DISPLAY's first row; LB from GAME wraps to ADVANCED.
+        assert_eq!(change_group(1, 1), 2);
+        assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
+        // The ADVANCED group scrolls and keeps the cursor on screen.
+        let last = count() - 1;
+        let s = shown(last, |_| true, false, &Pad::default());
+        assert_eq!(s.rows.len(), ROWS_SHOWN);
+        assert!(s.rows.last().unwrap().2);
+    }
+}

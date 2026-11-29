@@ -1,18 +1,62 @@
-//! The Team screen (BL-2861 T7 core; design BL-2861-catching-team-saving.md 4.3 and 15; decision D-40):
-//! the six slots with level and HP, and changing their order, since the order now decides who fights
-//! first (D-39: the first healthy one goes in when the lead faints). A line says how many Pokemon are in
-//! the PC, once there is one. T on the keyboard or X on a controller opens and closes it, only where you can walk; the
-//! world stands still while it is open, as with the settings panel. A on a slot picks it up, A on another
-//! swaps the two; B puts a picked-up slot back, or closes; Esc always closes. Shown in the field text
-//! box. The start menu (BL-2871) will open this same screen from Menu > Pokemon.
+//! The POKéMON screen (menu look step L3, BL-2978; designs BL-2961 section 5 and BL-2871 5.1; team design
+//! BL-2861 4.3, 15 and 16; decisions D-40, D-13). The six cards on the left, the highlighted Pokemon's panel
+//! on the right with SUMMARY, SWITCH, NICKNAME and CANCEL. A on a card opens those actions; SWITCH picks the
+//! card up and A on another swaps the two (the order decides who fights first, D-39). Summary shows three
+//! pages (Info, Skills, Moves), left and right turn them; LB and RB (Q and E) step to the next Pokemon
+//! anywhere on the screen. NICKNAME opens the name entry (name_entry.rs). From the start menu's POKéMON;
+//! X on a controller or T on the keyboard opens it straight into party order, where A picks a card up at
+//! once (D-40). Only where you can walk; the world stands still while it is open. B goes back a step (puts a
+//! picked-up card back, leaves the actions or the summary, or closes); Esc closes. Drawn by pokemon_screen.rs.
+use super::name_entry::{self, Entry};
 use super::{Preferences, Simulation, battle_screen, field_screen, persistence};
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
+
+/// The actions of the panel, in FireRed's order (no ITEM before held items: D-61).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Summary,
+    Switch,
+    Nickname,
+    Cancel,
+}
+pub(super) const ACTIONS: [Action; 4] = [Action::Summary, Action::Switch, Action::Nickname, Action::Cancel];
+impl Action {
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Summary => "SUMMARY",
+            Action::Switch => "SWITCH",
+            Action::Nickname => "NICKNAME",
+            Action::Cancel => "CANCEL",
+        }
+    }
+}
+
+/// The Summary's pages (FireRed's POKéMON INFO, POKéMON SKILLS, KNOWN MOVES).
+pub(super) const PAGES: [&str; 3] = ["INFO", "SKILLS", "MOVES"];
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(super) enum Mode {
+    /// The cards: A opens the actions (or, in party order, picks up).
+    #[default]
+    List,
+    /// The panel's actions, with the highlighted one.
+    Actions(usize),
+    /// The Summary on a page.
+    Summary(usize),
+    /// The name entry for the highlighted Pokemon.
+    Name(Entry),
+}
 
 #[derive(Resource, Default)]
 pub(super) struct Team {
     pub open: bool,
     pub cursor: usize,
+    /// SWITCH (or party order): the card picked up.
     pub picked: Option<usize>,
+    pub mode: Mode,
+    /// Opened straight into party order (X / T, D-40): A on a card picks it up.
+    pub order: bool,
     /// Closed this frame: the key that closed it (Esc, B, T) must not also act on the field.
     pub just_closed: bool,
 }
@@ -22,82 +66,122 @@ pub(super) struct Team {
 pub(super) enum Press {
     Up,
     Down,
+    Left,
+    Right,
     /// A (Space or Enter on the keyboard).
     Confirm,
     /// B (Shift on the keyboard).
     Back,
     /// Esc, or T / X again.
     Close,
+    /// LB / RB (Q / E): the previous or next Pokemon.
+    Prev,
+    Next,
+}
+
+/// What a press changed in the team.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Effect {
+    None,
+    Swap(usize, usize),
+    /// A new nickname for the slot: None gives the kind's own name back.
+    Rename(usize, Option<String>),
 }
 
 impl Team {
-    /// Applies a press on a team of `len`; returns the two slots to swap, if any.
-    pub fn press(&mut self, press: Press, len: usize) -> Option<(usize, usize)> {
+    /// Opens on slot 1: from the start menu with the actions (`order` false), or into party order.
+    pub fn open_at(&mut self, order: bool) {
+        self.open = true;
+        self.cursor = 0;
+        self.picked = None;
+        self.mode = Mode::List;
+        self.order = order;
+    }
+    fn close(&mut self) {
+        self.open = false;
+        self.picked = None;
+        self.mode = Mode::List;
+    }
+    /// Applies a press on a team of `len`; `name` is the highlighted Pokemon's shown name (for NICKNAME).
+    pub fn press(&mut self, press: Press, len: usize, name: &str) -> Effect {
         let len = len.max(1);
-        match press {
-            Press::Up => self.cursor = (self.cursor + len - 1) % len,
-            Press::Down => self.cursor = (self.cursor + 1) % len,
-            Press::Confirm => match self.picked.take() {
-                None => self.picked = Some(self.cursor),
-                Some(from) if from != self.cursor => return Some((from, self.cursor)),
+        let step = |cursor: usize, back: bool| if back { (cursor + len - 1) % len } else { (cursor + 1) % len };
+        if press == Press::Close && !matches!(self.mode, Mode::Name(_)) {
+            self.close();
+            return Effect::None;
+        }
+        match (&mut self.mode, press) {
+            (Mode::Name(_), _) => {}
+            (Mode::List, Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
+            (Mode::List, Press::Down | Press::Next) => self.cursor = step(self.cursor, false),
+            (Mode::List, Press::Confirm) => match self.picked.take() {
+                Some(from) if from != self.cursor => return Effect::Swap(from, self.cursor),
                 Some(_) => {}
+                None if self.order => self.picked = Some(self.cursor),
+                None => self.mode = Mode::Actions(0),
             },
-            Press::Back => {
+            (Mode::List, Press::Back) => {
                 if self.picked.take().is_none() {
-                    self.open = false;
+                    self.close();
                 }
             }
-            Press::Close => {
-                self.open = false;
-                self.picked = None;
+            (Mode::List, Press::Left | Press::Right) => {}
+            (Mode::Actions(i), Press::Up) => *i = (*i + ACTIONS.len() - 1) % ACTIONS.len(),
+            (Mode::Actions(i), Press::Down) => *i = (*i + 1) % ACTIONS.len(),
+            (Mode::Actions(_), Press::Prev) => self.cursor = step(self.cursor, true),
+            (Mode::Actions(_), Press::Next) => self.cursor = step(self.cursor, false),
+            (Mode::Actions(i), Press::Confirm) => match ACTIONS[*i] {
+                Action::Summary => self.mode = Mode::Summary(0),
+                Action::Switch => {
+                    self.picked = Some(self.cursor);
+                    self.mode = Mode::List;
+                }
+                Action::Nickname => self.mode = Mode::Name(Entry::new(name, name_entry::POKEMON_NAME_MAX)),
+                Action::Cancel => self.mode = Mode::List,
+            },
+            (Mode::Actions(_), Press::Back) => self.mode = Mode::List,
+            (Mode::Actions(_), Press::Left | Press::Right) => {}
+            (Mode::Summary(p), Press::Left) => *p = (*p + PAGES.len() - 1) % PAGES.len(),
+            (Mode::Summary(p), Press::Right) => *p = (*p + 1) % PAGES.len(),
+            (Mode::Summary(_), Press::Up | Press::Prev) => self.cursor = step(self.cursor, true),
+            (Mode::Summary(_), Press::Down | Press::Next) => self.cursor = step(self.cursor, false),
+            (Mode::Summary(_), Press::Back | Press::Confirm) => self.mode = Mode::Actions(0),
+            (_, Press::Close) => {}
+        }
+        Effect::None
+    }
+    /// A press on the name entry; finishing renames the highlighted Pokemon and goes back to the actions.
+    pub fn name_press(&mut self, press: name_entry::Press) -> Effect {
+        let Mode::Name(entry) = &mut self.mode else { return Effect::None };
+        match entry.press(press) {
+            name_entry::Outcome::Open => Effect::None,
+            name_entry::Outcome::Cancelled => {
+                self.mode = Mode::Actions(2);
+                Effect::None
+            }
+            name_entry::Outcome::Done(name) => {
+                self.mode = Mode::Actions(2);
+                Effect::Rename(self.cursor, name)
             }
         }
-        None
     }
-}
-
-/// A species' name from the core data ids ("SPECIES_BULBASAUR" -> "BULBASAUR").
-fn species_name(data: &firered_native_prototype::core::Data, species: u16) -> String {
-    data.ids
-        .iter()
-        .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
-        .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
-}
-
-/// The screen in the field text box: the help line, then the slots and the PC line, each with whether it
-/// is greyed (a fainted Pokemon, D-40).
-pub(super) fn lines(team: &Team, session: &persistence::Session, pad_ui: bool, pad: &super::gamepad::Pad) -> (String, Vec<(String, bool)>) {
-    use bevy::input::gamepad::GamepadButton as B;
-    let (a, b, close) = if pad_ui { (pad.name(B::South), pad.name(B::East), pad.name(B::West)) } else { ("Space", "Shift", "T") };
-    let help = match team.picked {
-        None => format!("TEAM   {a}: Pick up   {b} or {close}: Close"),
-        Some(_) => format!("TEAM   {a}: Swap with this slot   {b}: Put back"),
-    };
-    let mut lines = Vec::new();
-    let party = &session.state.party;
-    // The one that goes in first: slot 1, or the first healthy one after a fainted slot 1 (D-39, D-40).
-    let lead = party.iter().position(|m| m.hp > 0);
-    for (i, m) in party.iter().enumerate() {
-        let name = m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species));
-        let marker = if team.picked == Some(i) { "*" } else if team.cursor == i { ">" } else { " " };
-        let health = if m.hp == 0 { "fainted".to_string() } else { format!("HP {}/{}", m.hp, m.stats[0]) };
-        let first = if lead == Some(i) { "   goes first" } else { "" };
-        lines.push((format!("{marker} {}  {name:<12} Lv {:<3} {health}{first}", i + 1, m.level), m.hp == 0));
-    }
-    // From 1 up only: "0 in the PC" would tell a new player about something they do not have yet.
-    let in_pc = session.state.storage.boxes.iter().flatten().filter(|s| s.is_some()).count();
-    if in_pc > 0 {
-        lines.push((format!("{in_pc} in the PC"), false));
-    }
-    (help, lines)
-}
-
-impl Team {
     /// The screen is open, or closed this frame: the field leaves the keys alone. Keys are not reset
     /// here, as the controller layer presses a held button's key again when it goes missing.
     pub fn blocks_field(&self) -> bool {
         self.open || self.just_closed
     }
+    /// The name entry is open (the controller's buttons mean other keys there).
+    pub fn naming(&self) -> bool {
+        self.open && matches!(self.mode, Mode::Name(_))
+    }
+}
+
+/// A species' name from the core data ids ("SPECIES_BULBASAUR" -> "BULBASAUR").
+pub(super) fn species_name(data: &firered_native_prototype::core::Data, species: u16) -> String {
+    data.ids
+        .iter()
+        .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
+        .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").replace('_', " "))
 }
 
 /// Where the screen may open (D-40): where you can walk. Not in a battle, its fade back, the settings,
@@ -120,11 +204,56 @@ pub(super) fn can_open(
         && !session.state.party.is_empty()
 }
 
-/// Before the input system: opens and closes the screen, moves the cursor and swaps slots.
+/// The name entry's presses this frame. Typed characters come from the keyboard's own events, so the
+/// controller's A (which arrives as Space) types the highlighted key while the keyboard's Space types a
+/// space. Backspace or B deletes, Enter or Menu finishes, Esc leaves, PageDown or Y changes the page.
+fn name_presses(keys: &ButtonInput<KeyCode>, typed: &[KeyboardInput]) -> Vec<name_entry::Press> {
+    use name_entry::Press as N;
+    let mut out = Vec::new();
+    let real: Vec<KeyCode> = typed.iter().filter(|e| e.state.is_pressed()).map(|e| e.key_code).collect();
+    for e in typed.iter().filter(|e| e.state.is_pressed()) {
+        if let Key::Character(s) = &e.logical_key {
+            for c in s.chars() {
+                out.push(N::Type(c));
+            }
+        } else if e.logical_key == Key::Space {
+            out.push(N::Type(' '));
+        }
+    }
+    let table = [
+        (KeyCode::ArrowUp, N::Up),
+        (KeyCode::ArrowDown, N::Down),
+        (KeyCode::ArrowLeft, N::Left),
+        (KeyCode::ArrowRight, N::Right),
+        (KeyCode::Backspace, N::Delete),
+        (KeyCode::ShiftLeft, N::Delete),
+        (KeyCode::Enter, N::Finish),
+        (KeyCode::Escape, N::Cancel),
+        (KeyCode::PageDown, N::Page),
+        (KeyCode::Space, N::Choose),
+    ];
+    for (key, press) in table {
+        // The keyboard's Space types a space (above); only the controller's Space is A.
+        if keys.just_pressed(key) && !(key == KeyCode::Space && real.contains(&KeyCode::Space)) {
+            out.push(press);
+        }
+    }
+    // The controller's Y (the rival-battle key) and LB / RB (the camera keys) change the page; the same
+    // letters typed on the keyboard are letters.
+    for key in [KeyCode::KeyB, KeyCode::KeyQ, KeyCode::KeyE] {
+        if keys.just_pressed(key) && !real.contains(&key) {
+            out.push(N::Page);
+        }
+    }
+    out
+}
+
+/// Before the input system: opens and closes the screen, moves the cursor, swaps slots and renames.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn controls(
     mut team: ResMut<Team>,
     keys: Res<ButtonInput<KeyCode>>,
+    mut typed: MessageReader<KeyboardInput>,
     p: Res<Preferences>,
     s: Res<Simulation>,
     battle: Res<battle_screen::Screen>,
@@ -132,18 +261,31 @@ pub(super) fn controls(
     mut session: ResMut<persistence::Session>,
     director: Res<super::battle_director::Director>,
 ) {
+    let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
     if !team.open {
         if keys.just_pressed(KeyCode::KeyT) && can_open(&p, &s, &battle, director.returning(), &field, &session) {
-            team.open = true;
-            team.cursor = 0;
-            team.picked = None;
+            team.open_at(true);
         }
         return;
     }
     if battle.active || session.state.party.is_empty() {
-        team.open = false;
+        team.close();
         team.just_closed = true;
+        return;
+    }
+    let len = session.state.party.len();
+    if team.naming() {
+        for press in name_presses(&keys, &typed) {
+            if let Effect::Rename(slot, name) = team.name_press(press) {
+                let persistence::Session { data, state, .. } = &mut *session;
+                if let Some(m) = state.party.get_mut(slot) {
+                    let kind = species_name(data, m.species);
+                    // The kind's own name typed back is no nickname.
+                    m.nickname = name.filter(|n| *n != kind);
+                }
+            }
+        }
         return;
     }
     let presses = [
@@ -151,19 +293,29 @@ pub(super) fn controls(
         (KeyCode::KeyW, Press::Up),
         (KeyCode::ArrowDown, Press::Down),
         (KeyCode::KeyS, Press::Down),
+        (KeyCode::ArrowLeft, Press::Left),
+        (KeyCode::KeyA, Press::Left),
+        (KeyCode::ArrowRight, Press::Right),
+        (KeyCode::KeyD, Press::Right),
         (KeyCode::Space, Press::Confirm),
         (KeyCode::Enter, Press::Confirm),
         (KeyCode::ShiftLeft, Press::Back),
+        (KeyCode::Backspace, Press::Back),
+        (KeyCode::KeyQ, Press::Prev),
+        (KeyCode::KeyE, Press::Next),
         (KeyCode::Escape, Press::Close),
         (KeyCode::KeyT, Press::Close),
     ];
-    let len = session.state.party.len();
     for (key, press) in presses {
-        if keys.just_pressed(key) {
-            if let Some((a, b)) = team.press(press, len) {
-                session.state.party.swap(a, b);
-            }
+        if !keys.just_pressed(key) {
+            continue;
         }
+        let name = session.state.party.get(team.cursor).map(|m| m.nickname.clone().unwrap_or_else(|| species_name(&session.data, m.species))).unwrap_or_default();
+        if let Effect::Swap(a, b) = team.press(press, len, &name) {
+            session.state.party.swap(a, b);
+        }
+        // One press a frame: a key that opened the name entry must not also type in it.
+        break;
     }
     team.just_closed = !team.open;
     team.cursor = team.cursor.min(len.saturating_sub(1));
@@ -174,27 +326,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pick_up_swap_put_back_and_close() {
-        let mut t = Team { open: true, ..default() };
-        // A on slot 1 picks it up, down to slot 3, A swaps 1 and 3.
-        assert_eq!(t.press(Press::Confirm, 3), None);
+    fn party_order_picks_up_swaps_puts_back_and_closes() {
+        // X / T (D-40): A picks up at once.
+        let mut t = Team::default();
+        t.open_at(true);
+        assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::None);
         assert_eq!(t.picked, Some(0));
-        t.press(Press::Down, 3);
-        t.press(Press::Down, 3);
-        assert_eq!(t.press(Press::Confirm, 3), Some((0, 2)));
+        t.press(Press::Down, 3, "A");
+        t.press(Press::Down, 3, "A");
+        assert_eq!(t.press(Press::Confirm, 3, "A"), Effect::Swap(0, 2));
         assert_eq!(t.picked, None);
         // B with a slot picked up puts it back and keeps the screen open; B again closes.
-        t.press(Press::Confirm, 3);
-        t.press(Press::Back, 3);
+        t.press(Press::Confirm, 3, "A");
+        t.press(Press::Back, 3, "A");
         assert!(t.open && t.picked.is_none());
-        t.press(Press::Back, 3);
+        t.press(Press::Back, 3, "A");
         assert!(!t.open);
         // The cursor wraps; Esc always closes, even with a slot picked up.
-        let mut t = Team { open: true, ..default() };
-        t.press(Press::Up, 6);
+        t.open_at(true);
+        t.press(Press::Up, 6, "A");
         assert_eq!(t.cursor, 5);
-        t.press(Press::Confirm, 6);
-        t.press(Press::Close, 6);
+        t.press(Press::Confirm, 6, "A");
+        t.press(Press::Close, 6, "A");
         assert!(!t.open && t.picked.is_none());
+    }
+
+    #[test]
+    fn the_actions_summary_switch_nickname_and_back() {
+        let mut t = Team::default();
+        t.open_at(false);
+        // A on a card opens the actions; B leaves them; B again closes.
+        t.press(Press::Confirm, 3, "SKY");
+        assert_eq!(t.mode, Mode::Actions(0));
+        t.press(Press::Back, 3, "SKY");
+        assert_eq!(t.mode, Mode::List);
+        // SUMMARY: three pages, left and right wrap; LB and RB step Pokemon; B back to the actions.
+        t.press(Press::Confirm, 3, "SKY");
+        t.press(Press::Confirm, 3, "SKY");
+        assert_eq!(t.mode, Mode::Summary(0));
+        t.press(Press::Left, 3, "SKY");
+        assert_eq!(t.mode, Mode::Summary(2));
+        t.press(Press::Next, 3, "SKY");
+        assert_eq!(t.cursor, 1);
+        t.press(Press::Back, 3, "SKY");
+        assert_eq!(t.mode, Mode::Actions(0));
+        // SWITCH picks the card up; A on another swaps.
+        t.press(Press::Down, 3, "SKY");
+        t.press(Press::Confirm, 3, "SKY");
+        assert_eq!((t.mode.clone(), t.picked), (Mode::List, Some(1)));
+        t.press(Press::Up, 3, "SKY");
+        assert_eq!(t.press(Press::Confirm, 3, "SKY"), Effect::Swap(1, 0));
+        // NICKNAME: the entry opens with the shown name; Esc there leaves it, not the screen.
+        t.press(Press::Confirm, 3, "SKY");
+        t.press(Press::Down, 3, "SKY");
+        t.press(Press::Down, 3, "SKY");
+        t.press(Press::Confirm, 3, "SKY");
+        assert!(t.naming());
+        t.press(Press::Close, 3, "SKY");
+        assert!(t.naming(), "Esc and T go to the entry, not the screen");
+        assert_eq!(t.name_press(name_entry::Press::Delete), Effect::None);
+        assert_eq!(t.name_press(name_entry::Press::Type('E')), Effect::None);
+        assert_eq!(t.name_press(name_entry::Press::Finish), Effect::Rename(0, Some("SKE".into())));
+        assert_eq!(t.mode, Mode::Actions(2));
+        // CANCEL goes back to the cards.
+        t.press(Press::Down, 3, "SKE");
+        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::List);
     }
 }

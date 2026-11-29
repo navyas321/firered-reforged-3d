@@ -177,7 +177,7 @@ fn drawable(keys: &[String], has: impl Fn(&str) -> bool) -> Vec<usize> {
 
 /// A kind's picture without its model: FireRed's front battle picture when the player's ROM provided one
 /// (assets/battle), else its first letter.
-fn fallback(server: &AssetServer, key: &str) -> Portrait {
+pub(super) fn fallback(server: &AssetServer, key: &str) -> Portrait {
     let file = super::battle_screen::sprite_path(key, true);
     if models::asset_root().join(&file).is_file() { Portrait::Battle(server.load(file)) } else { letter(key) }
 }

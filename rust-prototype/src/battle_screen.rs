@@ -322,25 +322,25 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         position_type:PositionType::Absolute,width:percent(100),height:percent(100),
         flex_direction:FlexDirection::Column,padding:UiRect::all(px(28)),row_gap:px(12),
         display:Display::None,..default()
-    },BackgroundColor(Color::srgb_u8(19,31,44))))
+    },BackgroundColor(super::ui_tokens::BATTLE_GROUND)))
     .with_children(|panel| {
-        panel.spawn((Header,Text::new("FIRST RIVAL BATTLE"),TextFont{font_size:28.,..default()},TextColor(Color::WHITE)));
-        panel.spawn((Subtitle,Text::new("Original FireRed trainer AI and four opening moves. Fixed test starter and random seed."),TextFont{font_size:17.,..default()},TextColor(Color::srgb_u8(168,191,209))));
+        panel.spawn((Header,Text::new("FIRST RIVAL BATTLE"),TextFont{font_size:28.,..default()},TextColor(super::ui_tokens::INK)));
+        panel.spawn((Subtitle,Text::new("Original FireRed trainer AI and four opening moves. Fixed test starter and random seed."),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::INK_SOFT)));
         panel.spawn(Node{width:percent(100),height:px(255),column_gap:px(24),..default()}).with_children(|row| {
             for (index,name) in [(0,"charmander"),(1,"squirtle")] {
-                row.spawn((Node{width:percent(50),padding:UiRect::all(px(16)),column_gap:px(16),align_items:AlignItems::Center,..default()},BackgroundColor(Color::srgb_u8(31,48,61)))).with_children(|card| {
+                row.spawn((Node{width:percent(50),padding:UiRect::all(px(16)),column_gap:px(16),align_items:AlignItems::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_INFO_FILL),BorderRadius::all(px(super::ui_tokens::TEXT_BOX_RADIUS)))).with_children(|card| {
                     card.spawn((MonImage(index),ImageNode::new(server.load(format!("battle/{name}.png"))),Node{width:px(192),height:px(192),..default()}));
                     card.spawn(Node{flex_direction:FlexDirection::Column,flex_grow:1.,row_gap:px(12),..default()}).with_children(|info| {
-                        info.spawn((MonLabel(index),Text::new(""),TextFont{font_size:22.,..default()},TextColor(Color::WHITE)));
-                        info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(Color::srgb_u8(10,20,25)))).with_children(|track| {
-                            track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(Color::srgb_u8(101,205,131))));
+                        info.spawn((MonLabel(index),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::INK)));
+                        info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
+                            track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(super::ui_tokens::HP_OK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
                         });
                     });
                 });
             }
         });
-        panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(Color::srgb_u8(168,191,209))));
-        panel.spawn((Log,Text::new(""),Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),TextFont{font_size:21.,..default()},TextColor(Color::srgb_u8(255,244,211))));
+        panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::INK_SOFT)));
+        panel.spawn((Log,Text::new(""),Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::TEXT_BOX_RADIUS)),TextFont{font_size:21.,..default()},TextColor(super::ui_tokens::INK)));
         panel.spawn((ActionRow,Node{column_gap:px(10),height:px(54),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
             for (action,label) in [
                 (Action::Move(0),"1 Move 1"),
@@ -353,24 +353,24 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 (Action::Reset,"R Restart"),
                 (Action::Close,"Esc Return"),
             ] {
-                row.spawn((Button,action,Node{padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(Color::srgb_u8(48,76,91))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(label),TextFont{font_size:18.,..default()},TextColor(Color::WHITE)));});
+                row.spawn((Button,action,Node{padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
+                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(label),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::INK)));});
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
         panel.spawn((SlotRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
             for slot in 0..6 {
                 let action = Action::Slot(slot);
-                row.spawn((Button,action,Node{width:percent(32),padding:UiRect::all(px(10)),..default()},BackgroundColor(Color::srgb_u8(48,76,91))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(Color::WHITE)));});
+                row.spawn((Button,action,Node{width:percent(32),padding:UiRect::all(px(10)),..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
+                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::INK)));});
             }
         });
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
         panel.spawn((LearnRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
             for choice in 0..5 {
                 let action = Action::Forget(choice);
-                row.spawn((Button,action,Node{width:percent(if choice < 4 { 24 } else { 49 }),padding:UiRect::all(px(10)),..default()},BackgroundColor(Color::srgb_u8(48,76,91))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(Color::WHITE)));});
+                row.spawn((Button,action,Node{width:percent(if choice < 4 { 24 } else { 49 }),padding:UiRect::all(px(10)),..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
+                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::INK)));});
             }
         });
     });
@@ -456,8 +456,8 @@ pub(super) fn controls(
     }
     for (interaction, action, mut color) in &mut interactions {
         color.0 = match interaction {
-            Interaction::Hovered => Color::srgb_u8(67, 104, 119),
-            _ => Color::srgb_u8(48, 76, 91),
+            Interaction::Hovered => super::ui_tokens::BATTLE_BUTTON_PICKED,
+            _ => super::ui_tokens::BATTLE_BUTTON,
         };
         if *interaction == Interaction::Pressed {
             screen.act(*action, &mut session);
@@ -503,7 +503,7 @@ pub(super) fn draw(
     mut shown: Local<Option<(bool, super::gamepad::Style)>>,
     mut panels: Query<&mut Node, With<Panel>>,
     mut labels: Query<(&MonLabel, &mut Text)>,
-    mut bars: Query<(&HpBar, &mut Node), Without<Panel>>,
+    mut bars: Query<(&HpBar, &mut Node, &mut BackgroundColor), (Without<Panel>, Without<Button>)>,
     mut log: Query<
         &mut Text,
         (
@@ -598,7 +598,7 @@ pub(super) fn draw(
     // when ready while retaining stable text shaping between actions.
     if screen.active {
         for (img, mut node) in &mut images {
-            let name = &screen.battle.mons[img.0].name;
+            let name = &screen.battle.mons[img.0].species;
             let image = if p.pokemon_models && super::models::preview_ready(&models, img.0, name) {
                 previews.images[img.0].clone()
             } else { server.load(sprite_path(name, img.0 == 1)) };
@@ -632,13 +632,13 @@ pub(super) fn draw(
             }
             // The chooser's cursor.
             if let (Action::Slot(slot), Some(team)) = (action, &picking) {
-                let c = if *slot == team.cursor { Color::srgb_u8(67, 104, 119) } else { Color::srgb_u8(48, 76, 91) };
+                let c = if *slot == team.cursor { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
                 if bg.0 != c {
                     bg.0 = c;
                 }
             }
             if let (Action::Forget(choice), Some(ask)) = (action, &learning) {
-                let c = if *choice == ask.cursor { Color::srgb_u8(67, 104, 119) } else { Color::srgb_u8(48, 76, 91) };
+                let c = if *choice == ask.cursor { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
                 if bg.0 != c {
                     bg.0 = c;
                 }
@@ -698,9 +698,14 @@ pub(super) fn draw(
             format!("{}  Lv. {}{status}", m.name, m.level)
         };
     }
-    for (bar, mut node) in &mut bars {
+    for (bar, mut node, mut colour) in &mut bars {
         let m = &screen.battle.mons[bar.0];
         node.width = percent(100. * m.hp as f32 / m.stats[0] as f32);
+        // Green, yellow, red as on the menu cards (ui_parts::hp_colours).
+        let want = super::ui_parts::hp_colours(m.hp, m.stats[0]).1;
+        if colour.0 != want {
+            colour.0 = want;
+        }
     }
     // The chooser's question, or FireRed's answer to a refused pick, and its keys: the last line of the
     // battle text, which both the panel and the 3D battle view show.
@@ -764,9 +769,9 @@ pub(super) fn draw(
                 .into()
         };
     }
-    let grey = Color::srgb_u8(120, 132, 140);
+    let grey = super::ui_tokens::BATTLE_INK_OFF;
     for (label, mut text, mut color) in &mut buttons {
-        let mut c = Color::WHITE;
+        let mut c = super::ui_tokens::INK;
         match label.0 {
             Action::Team => {
                 text.0 = if screen.integrated {
@@ -790,9 +795,14 @@ pub(super) fn draw(
                 // The one in battle and fainted ones cannot be picked.
                 if m.hp == 0 || slot == screen.party_slot {
                     c = grey;
+                } else if picking.as_ref().is_some_and(|t| t.cursor == slot) {
+                    c = super::ui_tokens::ON_ACCENT;
                 }
             }
             Action::Forget(choice) => {
+                if learning.as_ref().is_some_and(|a| a.cursor == choice) {
+                    c = super::ui_tokens::ON_ACCENT;
+                }
                 let key = if ui { String::new() } else { format!("{}  ", choice + 1) };
                 text.0 = match (&learning, choice) {
                     (Some(_), 4) => format!("{key}Do not learn"),

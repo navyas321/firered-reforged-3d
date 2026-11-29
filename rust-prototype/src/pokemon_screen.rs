@@ -1,0 +1,374 @@
+//! Draws the POKéMON screen (menu look step L3, BL-2978; design BL-2961 section 5, mock-up 2). The logic is
+//! team_screen.rs. A light full screen with a flame header; the six cards on the left (selected, picked up,
+//! fainted); on the right a panel for the highlighted Pokémon: big disc, name, gender, level, types, HP,
+//! experience and what the next level needs, its four moves with PP, and SUMMARY, SWITCH, NICKNAME, CANCEL.
+//! Summary replaces the lower half of the panel with its three pages as tabs. NICKNAME shows the name entry.
+//! What was drawn is kept in `Shown`, so the Team smoke can check it without reading pixels.
+use super::team_screen::{self, ACTIONS, Mode, PAGES, Team};
+use super::ui_icons::{Icon, Icons};
+use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
+use super::ui_tokens::{self as t, Accent, Fonts};
+use super::{persistence, portraits, start_menu};
+use bevy::input::gamepad::GamepadButton as Gb;
+use bevy::prelude::*;
+use firered_native_prototype::core::{Data, Pokemon};
+
+/// What the screen shows, in words: read by the Team smoke and the D-50 prompt checks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Shown {
+    /// One per card: the name, fainted, goes first, selected, picked up.
+    pub cards: Vec<(String, bool, bool, bool, bool)>,
+    /// The panel's lines, top to bottom.
+    pub panel: Vec<String>,
+    pub help: String,
+    /// The prompt bar: glyph and action.
+    pub prompts: Vec<(String, String)>,
+    /// "1 in the PC", from 1 up (D-40: a new player isn't told about a PC they don't have yet).
+    pub pc: Option<String>,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct PokemonScreen {
+    pub root: Option<Entity>,
+    drawn: Option<String>,
+    pub shown: Shown,
+}
+
+/// FireRed's type indexes of a kind ("{12, 3}" in the core data).
+fn types(data: &Data, species: u16) -> Vec<usize> {
+    let mut v: Vec<usize> = data
+        .species
+        .get(&species)
+        .and_then(|s| s.fields.get("types"))
+        .map(|raw| raw.trim_matches(|c: char| c == '{' || c == '}' || c.is_whitespace()).split(',').filter_map(|x| x.trim().parse().ok()).collect())
+        .unwrap_or_default();
+    v.dedup();
+    v
+}
+
+/// A move's name as FireRed writes it (the imported text, else the symbol's words).
+pub(super) fn move_name(data: &Data, id: u16) -> String {
+    data.text.move_names.get(&id.to_string()).cloned().unwrap_or_else(|| firered_native_prototype::learn::move_label(data, id))
+}
+
+/// A move's full PP with the bonuses it has had (FireRed's CalculatePPWithBonus).
+fn max_pp(data: &Data, m: &Pokemon, slot: usize) -> u8 {
+    let base = data.moves.get(&m.moves[slot]).map_or(0, |mv| mv.pp);
+    let ups = (m.pp_bonuses >> (2 * slot)) & 3;
+    base.saturating_add(base / 5 * ups)
+}
+
+/// A move's power and accuracy as FireRed's summary shows them: "---" for none.
+fn power_accuracy(data: &Data, id: u16) -> (String, String) {
+    let field = |k: &str| data.moves.get(&id).and_then(|mv| mv.fields.get(k)).and_then(|v| v.trim().parse::<u16>().ok()).filter(|v| *v > 1);
+    (field("power").map_or("---".into(), |v| v.to_string()), field("accuracy").map_or("---".into(), |v| v.to_string()))
+}
+
+/// A move's type index.
+fn move_type(data: &Data, id: u16) -> usize {
+    data.moves.get(&id).and_then(|mv| mv.fields.get("type")).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+}
+
+/// Experience into this level as a share of the level, and what the next level needs.
+fn experience(data: &Data, m: &Pokemon) -> (f32, u32) {
+    let Some(info) = data.species.get(&m.species) else { return (0., 0) };
+    let table = &data.experience[info.growth];
+    let level = usize::from(m.level);
+    if level >= 100 {
+        return (1., 0);
+    }
+    let (here, next) = (table[level], table[level + 1]);
+    ((m.experience.saturating_sub(here)) as f32 / (next - here).max(1) as f32, next.saturating_sub(m.experience))
+}
+
+/// FireRed's nature name for the personality.
+fn nature(data: &Data, m: &Pokemon) -> String {
+    data.text.nature_names.get((m.personality % 25) as usize).cloned().unwrap_or_default()
+}
+
+/// The ability the Pokémon has (its kind's first or second, by its ability bit) and FireRed's line for it.
+fn ability(data: &Data, m: &Pokemon) -> (String, String) {
+    let Some(info) = data.species.get(&m.species) else { return Default::default() };
+    let id = usize::from(if m.ability_num == 1 && info.abilities[1] != 0 { info.abilities[1] } else { info.abilities[0] });
+    (data.text.ability_names.get(id).cloned().unwrap_or_default(), data.text.ability_descriptions.get(id).cloned().unwrap_or_default())
+}
+
+/// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
+fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String, String)> {
+    let p = |g: &str, a: &str| (g.to_string(), a.to_string());
+    let (a, b, _x, lb, rb) = if pad_ui {
+        (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
+    } else {
+        ("Space", "Shift", "T", "Q", "E")
+    };
+    match &team.mode {
+        Mode::Name(_) if pad_ui => vec![p(a, "TYPE"), p(b, "DELETE"), p(lb, "PAGE"), p(pad.name(Gb::Start), "OK")],
+        Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
+        Mode::Summary(_) => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(lb, "PREVIOUS"), p(rb, "NEXT"), p(b, "BACK")],
+        Mode::Actions(_) => vec![p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
+        Mode::List if team.picked.is_some() => vec![p(a, "SWAP"), p(b, "PUT BACK")],
+        Mode::List if team.order => vec![p(a, "PICK UP"), p(b, "CLOSE")],
+        Mode::List => vec![p(a, "OK"), p(b, "BACK")],
+    }
+}
+
+/// FireRed's help line for the mode (party_menu.c gText_ChoosePokemon and friends).
+fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
+    let name = party.get(team.cursor).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default();
+    match &team.mode {
+        Mode::List if team.picked.is_some() => "Move to where?".into(),
+        Mode::List => "Choose a POKéMON.".into(),
+        Mode::Actions(_) => format!("Do what with {name}?"),
+        Mode::Summary(_) => format!("{name}'s summary."),
+        Mode::Name(_) => format!("{name}'s nickname?"),
+    }
+}
+
+/// The panel's lines for the highlighted Pokémon (also what `Shown` records).
+fn panel_lines(team: &Team, data: &Data, m: &Pokemon) -> Vec<String> {
+    let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
+    match &team.mode {
+        Mode::Summary(0) => {
+            let kind = team_screen::species_name(data, m.species);
+            let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
+            out.push(format!("No. {dex:03} {kind}"));
+            out.push(format!("OT RED  IDNo. {:05}", m.ot_id & 0xFFFF));
+            out.push(format!("{} nature.", nature(data, m)));
+        }
+        Mode::Summary(1) => {
+            for (label, v) in ["ATTACK", "DEFENSE", "SP. ATK", "SP. DEF", "SPEED"].iter().zip([m.stats[1], m.stats[2], m.stats[4], m.stats[5], m.stats[3]]) {
+                out.push(format!("{label} {v}"));
+            }
+            let (_, next) = experience(data, m);
+            out.push(format!("EXP. POINTS {}", m.experience));
+            out.push(format!("NEXT LV. {next}"));
+            let (name, line) = ability(data, m);
+            out.push(format!("{name}: {line}"));
+        }
+        Mode::Summary(_) => {
+            for slot in (0..4).filter(|s| m.moves[*s] != 0) {
+                let id = m.moves[slot];
+                let (power, accuracy) = power_accuracy(data, id);
+                out.push(format!("{}  PP {}/{}  POWER {power}  ACCURACY {accuracy}", move_name(data, id), m.pp[slot], max_pp(data, m, slot)));
+                out.push(data.text.move_description(id).unwrap_or_default().to_string());
+            }
+        }
+        _ => {
+            for slot in (0..4).filter(|s| m.moves[*s] != 0) {
+                out.push(format!("{}  PP {}/{}", move_name(data, m.moves[slot]), m.pp[slot], max_pp(data, m, slot)));
+            }
+        }
+    }
+    out
+}
+
+/// Text on the header's accent fill.
+fn kit_on_header(accent: Accent) -> Color {
+    accent.text()
+}
+
+/// Draws the screen while it is open; redraws when what it shows changes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    mut c: Commands,
+    mut screen: ResMut<PokemonScreen>,
+    team: Res<Team>,
+    session: Res<persistence::Session>,
+    fonts: Option<Res<Fonts>>,
+    icons: Option<Res<Icons>>,
+    pad: Res<super::gamepad::Pad>,
+    portraits: Res<portraits::Portraits>,
+) {
+    let screen = &mut *screen;
+    if !team.open {
+        if let Some(root) = screen.root.take() {
+            c.entity(root).despawn();
+        }
+        screen.drawn = None;
+        screen.shown = Shown::default();
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let party = &session.state.party;
+    let Some(m) = party.get(team.cursor.min(party.len().saturating_sub(1))) else { return };
+    let data = &session.data;
+    let pad_ui = pad.shows_pad();
+    let lead = party.iter().position(|p| p.hp > 0);
+    let shown = Shown {
+        cards: party
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (super::battle_screen::party_name_of(data, p), p.hp == 0, lead == Some(i), i == team.cursor, team.picked == Some(i)))
+            .collect(),
+        panel: panel_lines(&team, data, m),
+        help: help(&team, data, party),
+        prompts: prompts(&team, pad_ui, &pad),
+        pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
+    };
+    let state = format!("{shown:?} {:?} {} {}", team.mode, portraits.done, party.iter().map(|p| p.species.to_string()).collect::<Vec<_>>().join(","));
+    if screen.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = screen.root.take() {
+        c.entity(root).despawn();
+    }
+    screen.drawn = Some(state);
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    let accent = Accent::Flame;
+    let cards: Vec<(CardInfo, CardState)> = party
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let info = CardInfo {
+                name: super::battle_screen::party_name_of(data, p),
+                level: p.level,
+                hp: p.hp,
+                max_hp: p.stats[0],
+                gender: start_menu::gender(data, p),
+                status: if p.hp == 0 { Some("FNT") } else { start_menu::status_word(p.status) },
+                portrait: Some(portraits.picture(i)),
+                tag: (lead == Some(i) && party.len() > 1).then_some("FIRST"),
+            };
+            let state = if team.picked == Some(i) {
+                CardState::PickedUp
+            } else if p.hp == 0 && i == team.cursor {
+                CardState::FaintedSelected
+            } else if p.hp == 0 {
+                CardState::Fainted
+            } else if i == team.cursor {
+                CardState::Selected
+            } else {
+                CardState::Normal
+            };
+            (info, state)
+        })
+        .collect();
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },
+            GlobalZIndex(t::MENU_Z),
+        ))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            parts::header(root, &kit, accent, Icon::Pokemon, "POKéMON", |r| {
+                if let Mode::Summary(page) = team.mode {
+                    parts::tabs(r, &kit, accent, &PAGES, page, &shown.prompts[1].0, &shown.prompts[2].0);
+                } else if let Some(pc) = &shown.pc {
+                    r.spawn(kit.text(t::CHIP, pc.clone(), kit_on_header(accent)));
+                }
+            });
+            root.spawn(Node {
+                flex_grow: 1.,
+                padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
+                column_gap: px(t::SCREEN_COLUMN_GAP),
+                ..default()
+            })
+            .with_children(|body| {
+                // The six cards.
+                body.spawn(Node { width: px(t::CARD_W), flex_shrink: 0., flex_direction: FlexDirection::Column, row_gap: px(t::GAP_CARDS), ..default() }).with_children(|col| {
+                    for (info, state) in &cards {
+                        parts::card(col, &kit, info, *state, accent);
+                    }
+                });
+                // The panel for the highlighted Pokémon.
+                parts::panel(
+                    body,
+                    Node { flex_grow: 1., padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
+                    |p| {
+                        if let Mode::Name(entry) = &team.mode {
+                            parts::text_entry(p, &kit, entry, accent);
+                            return;
+                        }
+                        p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
+                            parts::big_disc(top, &kit, Some(portraits.picture(team.cursor)));
+                            top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|id| {
+                                id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|n| {
+                                    n.spawn(kit.text(t::DETAIL_NAME, super::battle_screen::party_name_of(data, m), t::INK));
+                                    if let Some(g) = start_menu::gender(data, m) {
+                                        parts::gender_chip(n, &kit, g);
+                                    }
+                                    n.spawn(kit.text(t::DETAIL_NUMBER, format!("Lv{}", m.level), t::INK_SOFT));
+                                });
+                                id.spawn(Node { column_gap: px(t::CHIP_GAP), ..default() }).with_children(|ty| {
+                                    for x in types(data, m.species) {
+                                        parts::type_chip(ty, &kit, x);
+                                    }
+                                });
+                                id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|hp| {
+                                    hp.spawn(kit.text(t::NUMBER, "HP", t::INK_SOFT));
+                                    parts::hp_bar(hp, m.hp, m.stats[0], None);
+                                    hp.spawn(kit.text(t::NUMBER, format!("{}/{}", m.hp, m.stats[0]), t::INK));
+                                });
+                                let (share, next) = experience(data, m);
+                                id.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|xp| {
+                                    xp.spawn(kit.text(t::NUMBER, "EXP", t::INK_SOFT));
+                                    parts::exp_bar(xp, share, None);
+                                    xp.spawn(kit.text(t::NUMBER, format!("{next} to Lv{}", m.level.saturating_add(1).min(100)), t::INK));
+                                });
+                            });
+                        });
+                        // The lower half: moves and actions, or a Summary page.
+                        p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), flex_grow: 1., ..default() }).with_children(|low| {
+                            let lines = &shown.panel[2..];
+                            match team.mode {
+                                // Moves: a type chip and the move's name; on the MOVES page its numbers and FireRed's line.
+                                Mode::Summary(2) | Mode::List | Mode::Actions(_) => {
+                                    let summary = team.mode == Mode::Summary(2);
+                                    let slots: Vec<usize> = (0..4).filter(|s| m.moves[*s] != 0).collect();
+                                    for (k, slot) in slots.iter().enumerate() {
+                                        let id = m.moves[*slot];
+                                        low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                                            parts::type_chip(r, &kit, move_type(data, id));
+                                            r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
+                                            r.spawn(Node { flex_grow: 1., ..default() });
+                                            let numbers = if summary {
+                                                let (power, accuracy) = power_accuracy(data, id);
+                                                format!("PP {}/{}   POWER {power}   ACCURACY {accuracy}", m.pp[*slot], max_pp(data, m, *slot))
+                                            } else {
+                                                format!("PP {}/{}", m.pp[*slot], max_pp(data, m, *slot))
+                                            };
+                                            r.spawn(kit.text(t::NUMBER, numbers, t::INK));
+                                        });
+                                        if summary {
+                                            if let Some(line) = lines.get(2 * k + 1) {
+                                                low.spawn(kit.text(t::BODY_SMALL, line.clone(), t::INK_SOFT));
+                                            }
+                                        }
+                                    }
+                                }
+                                // Skills: the five stats in two columns, then experience and the ability.
+                                Mode::Summary(1) => {
+                                    low.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|grid| {
+                                        for line in lines.iter().take(7) {
+                                            grid.spawn(Node { width: percent(50.), ..default() }).with_child(kit.text(t::BODY, line.clone(), t::INK));
+                                        }
+                                    });
+                                    if let Some(line) = lines.get(7) {
+                                        low.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                    }
+                                }
+                                _ => {
+                                    for line in lines {
+                                        low.spawn(kit.text(t::BODY, line.clone(), t::INK));
+                                    }
+                                }
+                            }
+                        });
+                        if !matches!(team.mode, Mode::Summary(_)) {
+                            p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                                for (i, a) in ACTIONS.iter().enumerate() {
+                                    parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
+                                }
+                            });
+                        }
+                    },
+                );
+            });
+            parts::help_line(root, &kit, &shown.help);
+            let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
+            parts::prompt_bar(root, &kit, &pr);
+        })
+        .id();
+    screen.root = Some(root);
+    screen.shown = shown;
+}

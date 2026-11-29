@@ -88,6 +88,9 @@ pub(super) struct Field {
     waiting: Option<Host>,
     remaining: f64,
     message_ack: bool,
+    /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
+    /// multiple choice that follows (cleared by closemessage).
+    last_page: String,
     comparison: u8,
     pub actors: Actors,
     actor_data: ActorData,
@@ -123,6 +126,7 @@ impl Field {
             waiting: None,
             remaining: 0.,
             message_ack: false,
+            last_page: String::new(),
             comparison: 0,
             actors: Actors::default(),
             actor_data: ActorData::source(),
@@ -154,6 +158,13 @@ impl Field {
         self.vm.is_some()
     }
     /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
+    /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
+    pub fn multichoice_b_cancels(&self) -> Option<bool> {
+        match self.waiting {
+            Some(Host::Multichoice { ignore_b, .. }) => Some(!ignore_b),
+            _ => None,
+        }
+    }
     pub fn wants_choice(&self) -> bool {
         matches!(self.waiting, Some(Host::YesNo(..)) | Some(Host::Multichoice { .. }))
     }
@@ -340,8 +351,6 @@ pub(super) fn decode_pages(raw: &str, strings: &[String]) -> Result<Vec<String>,
     if text.contains('{') || text.contains('}') {
         return Err("Unported original text placeholder/control".into());
     }
-    // The current prototype font lacks the original accented Pokemon glyph.
-    text = text.replace("POK\u{e9}MON", "POKEMON");
     // Existing native dialogue presents instant pages; print/fanfare timing is deferred.
     Ok(text
         .split("\\p")
@@ -522,7 +531,7 @@ pub(super) fn send_in(
             let m = &mut state.party[slot];
             m.experience += gain;
             // Effort values as for the one in battle (each participant that gains experience).
-            let foe = screen.battle.mons[1].name.clone();
+            let foe = screen.battle.mons[1].species.clone();
             if let Some(kind) = screen.data.species.iter().find(|s| s.name.eq_ignore_ascii_case(&foe)) {
                 for i in 0..6 {
                     m.evs[i] = m.evs[i].saturating_add(kind.ev_yield[i].min(255) as u8);
@@ -642,6 +651,9 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
+/// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
+pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
+
 pub(super) fn begin_wild_battle(
     species_name: &str,
     level: u8,
@@ -688,6 +700,7 @@ pub(super) fn begin_wild_battle(
         target_previously_caught: state.pokedex.caught(wild.species),
     };
     state.pokedex.set_seen(wild.species, wild.personality)?;
+    state.meet_here(&simulation.game.map, wild.species);
     battle.battle = firered_native_prototype::battle::Battle::wild(
         &battle.data,
         player,
@@ -795,7 +808,7 @@ pub(super) fn update(
             Err(e) => {
                 eprintln!("Original script unavailable: {e}");
                 simulation.game.script_locked = false;
-                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not ported yet. Turn off original field scripts in Settings to use the exploration fixture.".into()], 0));
+                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not ported yet. Turn off Story scripts in OPTION (ADVANCED) to use the exploration fixture.".into()], 0));
                 field.stop();
                 return;
             }
@@ -1050,6 +1063,7 @@ pub(super) fn update(
                             *index += 1;
                             return Ok(());
                         }
+                        field.last_page = pages[*index].clone();
                     }
                     simulation.game.dialogue = None;
                     if wait == Host::WaitMessage {
@@ -1076,12 +1090,14 @@ pub(super) fn update(
                     session.state.events.var_set(0x800d, choice)?;
                     simulation.game.dialogue = None;
                 }
-                Host::Multichoice { .. } => {
+                Host::Multichoice { ignore_b, .. } => {
+                    // B cancels (MULTI_B_PRESSED) unless the choice ignores B, as in FireRed (D-103).
+                    let cancel = !ignore_b && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Backspace));
                     let choice = if keys.just_pressed(KeyCode::Digit1) {
                         Some(0)
                     } else if keys.just_pressed(KeyCode::Digit2) {
                         Some(1)
-                    } else if keys.just_pressed(KeyCode::Escape) {
+                    } else if cancel {
                         Some(0x7f)
                     } else {
                         None
@@ -1213,7 +1229,7 @@ pub(super) fn update(
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
                             // and bows are left out. With the scripts on, movement is the story.
                             if prefs.field_scripts {
-                                return Err("Enable original actors and map scenes in Settings".into());
+                                return Err("Turn on Map scenes in OPTION (ADVANCED)".into());
                             }
                         } else {
                             field.actors.apply(id, address, &simulation.game);
@@ -1296,7 +1312,10 @@ pub(super) fn update(
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
                         field.message_ack = false;
                     }
-                    Host::CloseMessage => simulation.game.dialogue = None,
+                    Host::CloseMessage => {
+                        simulation.game.dialogue = None;
+                        field.last_page.clear();
+                    }
                     Host::WaitMessage => {
                         field.waiting = Some(Host::WaitMessage);
                         return Ok(());
@@ -1319,8 +1338,8 @@ pub(super) fn update(
                             let text = format!("{}\n\n1: Yes    2: No", pages[*index]);
                             simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         } else {
-                            simulation.game.dialogue =
-                                Some((field.name.clone(), vec!["1: Yes    2: No".into()], 0));
+                            let text = if field.last_page.is_empty() { "1: Yes    2: No".to_string() } else { format!("{}\n\n1: Yes    2: No", field.last_page) };
+                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         }
                         field.waiting = Some(Host::YesNo(x, y));
                         return Ok(());
@@ -1331,12 +1350,13 @@ pub(super) fn update(
                         multichoice_id,
                         ignore_b,
                     } => {
+                        let answers = format!("1: Yes    2: No{}", if ignore_b { "" } else { MULTI_CANCEL });
                         if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n1: Yes    2: No", pages[*index]);
+                            let text = format!("{}\n\n{answers}", pages[*index]);
                             simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         } else {
-                            simulation.game.dialogue =
-                                Some((field.name.clone(), vec!["1: Yes    2: No".into()], 0));
+                            let text = if field.last_page.is_empty() { answers } else { format!("{}\n\n{answers}", field.last_page) };
+                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         }
                         field.waiting = Some(Host::Multichoice {
                             left,
@@ -1545,7 +1565,7 @@ pub(super) fn update(
         simulation.game.script_locked = false;
         simulation.game.dialogue = Some((
             "Original field script".into(),
-            vec!["This event is not ported yet. Its state changes were discarded.\nTurn off original field scripts in Settings to use the exploration fixture.".into()],
+            vec!["This event is not ported yet. Its state changes were discarded.\nTurn off Story scripts in OPTION (ADVANCED) to use the exploration fixture.".into()],
             0,
         ));
     }
@@ -2253,4 +2273,19 @@ pub(super) fn replay(
         .expect("Field integration report");
     replay.active = false;
     exit.write(AppExit::Success);
+}
+
+#[cfg(test)]
+mod text_tests {
+    /// Script text reaches the screen as the decompilation has it: POKéMON keeps its accent, and the
+    /// ellipsis and the male and female signs stay as they are (the font has them all).
+    #[test]
+    fn script_text_keeps_the_accent_the_ellipsis_and_the_gender_signs() {
+        let field = firered_native_prototype::field::Data::source();
+        for mark in ["POK\u{e9}MON", "\u{2026}", "\u{2642}", "\u{2640}"] {
+            let (address, raw) = field.texts.iter().find(|(_, raw)| raw.contains(mark) && super::decode_pages(raw, &[]).is_ok()).expect(mark);
+            let pages = super::decode_pages(raw, &[]).unwrap();
+            assert!(pages.iter().any(|p| p.contains(mark)), "text {address}: {mark} lost in {pages:?}");
+        }
+    }
 }

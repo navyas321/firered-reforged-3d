@@ -259,6 +259,19 @@ pub const STEPPER_GAP: f32 = 16.;
 pub const STEPPER_W: f32 = 120.;
 pub const SPEAKER_H: f32 = 30.;
 pub const KEY_GAP: f32 = 8.;
+/// The name entry's PAGE, BACK and OK keys.
+pub const KEY_BUTTON_W: f32 = 120.;
+/// A full screen's body under the header: space above, below (help line and prompt bar) and between columns.
+pub const SCREEN_TOP_GAP: f32 = 18.;
+pub const SCREEN_BOTTOM_GAP: f32 = 112.;
+pub const SCREEN_COLUMN_GAP: f32 = 24.;
+/// The Trainer Card's panel and its badge discs.
+pub const CARD_PANEL_W: f32 = 760.;
+pub const BADGE_DISC: f32 = 56.;
+/// The Pokédex list's rows.
+pub const GAP_DEX_ROWS: f32 = 6.;
+/// OPTION's rows: wide enough for the longest name with its value.
+pub const OPTION_ROW_W: f32 = 760.;
 pub const KEY_H: f32 = 46.;
 pub const NAME_SLOT_W: f32 = 34.;
 pub const NAME_SLOT_H: f32 = 40.;
@@ -306,6 +319,14 @@ pub const CHIP_TOP: f32 = 28.;
 pub const COLUMN_TOP: f32 = 84.;
 /// The menus draw above the HUD and the battle screen.
 pub const MENU_Z: i32 = 300;
+/// The field's chip, prompt bar and hint (D-102): under the text box and the menus.
+pub const FIELD_HUD_Z: i32 = 90;
+/// The field's place chip: as high as the start menu's chips.
+pub const FIELD_CHIP_TOP: f32 = 24.;
+/// The text box sits this far above the screen's bottom: over the prompt bar, which stays under it.
+pub const TEXT_BOX_BOTTOM: f32 = PROMPT_H + 14.;
+/// The speaker's chip straddles the text box's top edge, this far in from its left.
+pub const SPEAKER_LEFT: f32 = 22.;
 /// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.
 pub const SHEET_W: f32 = 1200.;
 pub const SHEET_GAP: f32 = 14.;
@@ -417,6 +438,21 @@ pub fn on_colour(bg: Color) -> Color {
     if contrast(ON_ACCENT, bg) >= 4.5 { ON_ACCENT } else { INK }
 }
 
+// ---- Step L7: the field text box and the battle boxes in the parts' look (U-9; layout unchanged) ----
+
+/// The field text box and the battle message box.
+pub const TEXT_BOX_FILL: Color = PAPER_SOFT;
+pub const TEXT_BOX_RADIUS: f32 = 18.;
+/// Battle: the flat battle screen's ground, the info cards, the buttons (idle, highlighted, greyed).
+pub const BATTLE_GROUND: Color = SCREEN_TOP;
+pub const BATTLE_INFO_FILL: Color = PAPER_SOFT;
+pub const BATTLE_BUTTON: Color = PAPER_2;
+pub const BATTLE_BUTTON_PICKED: Color = FLAME;
+pub const BATTLE_INK_OFF: Color = FAINTED_INK;
+/// Half a battle button's height: a capsule.
+pub const BATTLE_BUTTON_RADIUS: f32 = 23.;
+pub const BATTLE_BAR_RADIUS: f32 = 6.;
+
 /// Every text and background pair the parts draw: (what, text, background, style).
 #[cfg(test)]
 pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
@@ -424,6 +460,9 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("ink on paper".to_string(), INK, PAPER, BODY),
         ("soft ink on paper".into(), INK_SOFT, PAPER, LEVEL_LABEL),
         ("ink on paper-2".into(), INK, PAPER_2, PANEL_BUTTON),
+        ("ink in the text box".into(), INK, TEXT_BOX_FILL.with_alpha(1.), BODY),
+        ("white on a highlighted battle button".into(), ON_ACCENT, BATTLE_BUTTON_PICKED, PANEL_BUTTON),
+        ("a greyed battle button".into(), BATTLE_INK_OFF, BATTLE_BUTTON, PANEL_BUTTON),
         ("soft ink on paper-2".into(), INK_SOFT, PAPER_2, BODY_SMALL),
         ("fainted ink on fainted card".into(), FAINTED_INK, FAINTED, CARD_NAME),
         ("a letter on its disc".into(), LETTER_INK, LETTER_DISC, LETTER_CARD),

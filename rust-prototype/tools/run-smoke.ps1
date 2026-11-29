@@ -9,7 +9,11 @@
 # The smoke's result file and pictures are deleted first. Then each of these fails the run, whatever else
 # the file says: a non-zero exit code, no result file in the run's folder, a file older than the run, a
 # "started" before the run began, a "commit" that is not this build's, "passed" not true.
-# Returns the result (with result_file and run_dir added). Examples:
+# A build with uncommitted changes (a "-dirty-<hash>" stamp) is refused unless -Quick is given: -Quick is
+# the quick gate before a commit (tools/quick.ps1). Its runs go to runs-quick/<build>, marked as quick-gate
+# results; nothing there counts for the full gate, a milestone or a release, which need a clean stamp.
+# -Name puts the run in its own folder under the build's (runs/<build>/<name>), so runs can go in parallel.
+# Returns the result (with result_file, run_dir, quick_gate and slot_waited_s added). Examples:
 #   ./tools/run-smoke.ps1 -Mode team-smoke -Exe target/release/firered-native-prototype.exe
 #   ./tools/run-smoke.ps1 -Mode check -Arguments '--check' -NoResult
 param(
@@ -20,6 +24,12 @@ param(
     [string]$Commit,
     [string]$Log,
     [switch]$NoResult,
+    # The quick gate: a dirty stamp is accepted and the run goes to runs-quick.
+    [switch]$Quick,
+    # Print the stamp a build made now would carry, and stop (tools/smokes.ps1 reads it once per run set).
+    [switch]$PrintCommit,
+    # This run's own folder under the build's folder.
+    [string]$Name,
     [int]$TimeoutSeconds = 600,
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
@@ -34,7 +44,9 @@ $root = Split-Path $PSScriptRoot -Parent
 # The commit the game is stamped with when built now: as build.rs works it out, from the same files.
 function Get-BuildCommit([string]$repo) {
     $paths = @('src', 'shaders', 'build.rs', 'Cargo.toml', 'Cargo.lock')
-    $head = git -C $repo rev-parse HEAD
+    # The last commit that changed the game's own files, not HEAD: a commit to tools, documents or CI
+    # leaves the stamp, the build and the results of this build's smokes valid (build.rs does the same).
+    $head = git -C $repo log -1 --format=%H -- @paths
     if ($LASTEXITCODE -or !$head) { return 'unknown' }
     git -C $repo -c core.safecrlf=false diff --quiet HEAD -- @paths
     if (!$LASTEXITCODE) { return $head }
@@ -50,10 +62,23 @@ function New-Link([string]$path, [string]$target) {
 }
 
 if (!$Commit) { $Commit = Get-BuildCommit $root }
+if ($PrintCommit) { return $Commit }
+if ($Commit -match '-dirty-' -and !$Quick) {
+    throw "${Mode}: build $Commit has uncommitted changes; it counts only for the quick gate (-Quick). Commit, rebuild and run again."
+}
 if (!$Arguments) { $Arguments = @("--$Mode") }
 # A controller on this PC (a real one, or a streaming host's virtual one) must not change a test's
 # result: every smoke but the controller smoke runs with controllers ignored.
 if ($Mode -ne 'pad-smoke' -and !$InPlace) { $Arguments += '--ignore-controllers' }
+if (!$InPlace) {
+    # A test run must not depend on the screen: with the default present mode a hidden window's frames
+    # are held to the display, and with the screen off or a stream's display in use they dropped to four a
+    # second (2026-11-29: one battle case took 31.6 s, and 6.5 s with this switch). P-15.
+    if ($Arguments -notcontains '--no-vsync') { $Arguments += '--no-vsync' }
+    # Nor on chance: without a seed each run's new game draws from the clock, so a battle case could fail
+    # on a miss or a critical hit once in a while. A soak with other seeds passes its own --seed.
+    if ($Arguments -notcontains '--seed') { $Arguments += @('--seed', '20261129') }
+}
 if (!$Exe) { $Exe = Join-Path $root 'target/release/firered-native-prototype.exe' }
 if (!$Assets) { $Assets = Join-Path $root 'output' }
 $Exe = (Resolve-Path $Exe).Path
@@ -64,21 +89,59 @@ if ($InPlace) {
     $game = $Exe
 } else {
     # runs/<first 12 of the commit>[-<changes hash>]: one folder per build of this worktree.
-    $name = $Commit.Substring(0, [Math]::Min(12, $Commit.Length))
-    if ($Commit -match '-dirty-(\w+)$') { $name += '-' + $Matches[1] }
-    $runs = Join-Path $root 'runs'
-    $dir = if ($RunDir) { $RunDir } else { Join-Path $runs $name }
+    $buildName = $Commit.Substring(0, [Math]::Min(12, $Commit.Length))
+    if ($Commit -match '-dirty-(\w+)$') { $buildName += '-' + $Matches[1] }
+    $runs = Join-Path $root $(if ($Quick) { 'runs-quick' } else { 'runs' })
+    $buildDir = if ($RunDir) { $RunDir } else { Join-Path $runs $buildName }
+    $dir = if ($Name) { Join-Path $buildDir ($Name -replace '[^\w-]+', '_') } else { $buildDir }
     New-Item -ItemType Directory -Force $dir | Out-Null
-    if (!$RunDir) {
-        Get-ChildItem $runs -Directory | Where-Object { $_.Name -ne $name } | ForEach-Object {
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $_.FullName  # a folder still in use stays
-        }
-    }
+    # One copy of the exe per build folder; a named run's folder links to that copy (the exe is ~180 MB).
+    # Runs started side by side (tools/smokes.ps1) take turns here, one process at a time: the marker file,
+    # the removal of earlier builds' folders and the exe are all shared between them. (2026-11-29: three
+    # runs starting in a new build folder removed the old one at the same moment, outside the lock, and one
+    # of them failed with "The system cannot find the file specified" before its game had started.)
+    $copy = Join-Path $buildDir 'game.exe'
     $game = Join-Path $dir 'game.exe'
-    $have = Get-Item $game -ErrorAction SilentlyContinue
-    $want = Get-Item $Exe
-    if (!$have -or $have.Length -ne $want.Length -or $have.LastWriteTimeUtc -ne $want.LastWriteTimeUtc) {
-        Copy-Item -Force $Exe $game
+    $lock = [System.Threading.Mutex]::new($false, 'Local\fr3d-run-smoke-exe')
+    try {
+        $owned = $false
+        try { $owned = $lock.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+        if (!$owned) { throw "${Mode}: another run held the exe copy for 2 minutes" }
+        if ($Quick) {
+            $marker = Join-Path $buildDir 'QUICK-GATE-ONLY.txt'
+            if (!(Test-Path $marker)) {
+                'Quick-gate results (tools/quick.ps1): not valid for the full gate, a milestone or a release.' |
+                    Set-Content -Encoding ascii $marker
+            }
+        }
+        if (!$RunDir) {
+            # Housekeeping: it never fails a run. rmdir removes a link to data or assets as a link (it does
+            # not go into the folder the link points to); a folder still in use stays for the next run.
+            foreach ($old in @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $buildName })) {
+                try { cmd /c "rmdir /s /q `"$($old.FullName)`" 2>nul" | Out-Null } catch {}
+            }
+            $global:LASTEXITCODE = 0
+        }
+        $want = Get-Item $Exe
+        $have = Get-Item $copy -ErrorAction SilentlyContinue
+        if (!$have -or $have.Length -ne $want.Length -or $have.LastWriteTimeUtc -ne $want.LastWriteTimeUtc) {
+            Copy-Item -Force $Exe $copy
+        }
+        if ($game -ne $copy) {
+            $linked = Get-Item $game -ErrorAction SilentlyContinue
+            $now = Get-Item $copy
+            if (!$linked -or $linked.Length -ne $now.Length -or $linked.LastWriteTimeUtc -ne $now.LastWriteTimeUtc) {
+                Remove-Item -Force -ErrorAction SilentlyContinue $game
+                New-Item -ItemType HardLink -Path $game -Target $copy | Out-Null
+            }
+        }
+        if (!(Test-Path $game)) { throw "${Mode}: the game's exe is not in the run's folder after setting it up ($game)" }
+    } catch {
+        # Say which run and which folder: "file not found" alone does not tell a set-up fault from the game's.
+        throw "${Mode}: setting up $dir failed: $($_.Exception.Message)"
+    } finally {
+        if ($owned) { $lock.ReleaseMutex() }
+        $lock.Dispose()
     }
     foreach ($dll in Get-ChildItem $Assets -Filter '*.dll') { Copy-Item -Force $dll.FullName $dir }
     if (Test-Path (Join-Path $Assets 'config.ini')) { Copy-Item -Force (Join-Path $Assets 'config.ini') $dir }
@@ -103,16 +166,62 @@ if (!$NoResult) {
 if ($pictures.ContainsKey($Mode)) { Get-ChildItem $dir -Filter $pictures[$Mode] | Remove-Item -Force }
 
 $quoted = $Arguments | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^".*"$') { '"' + $_ + '"' } else { $_ } }
-$start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-$startTime = Get-Date
-$how = @{ FilePath = $game; ArgumentList = $quoted; WorkingDirectory = $dir; WindowStyle = 'Hidden'; PassThru = $true }
-if ($Log) { $how.RedirectStandardOutput = "$Log.log"; $how.RedirectStandardError = "$Log-errors.log" }
-$p = Start-Process @how
-$null = $p.Handle  # keeps the exit code readable after the process ends
-if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
-    $p.Kill()
-    throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
+
+# At most three games at once on this PC, whoever starts them (tools/smokes.ps1, a single run, a loop, two
+# sessions' gates side by side). A game reserves far more memory than it uses; on 2026-11-29 seven at once
+# from two sessions ran the PC out of it and one crashed ("memory allocation of 1048576 bytes failed").
+# A run takes one of three named slots before it starts its game. A slot is a named mutex, so it frees
+# itself if the run is killed. After ten minutes without a slot the run goes ahead and says so in its log.
+$slotCount = 3
+$slot = $null
+$slotWaited = 0
+$waitFrom = Get-Date
+while (!$slot) {
+    for ($i = 1; $i -le $slotCount -and !$slot; $i++) {
+        $m = [System.Threading.Mutex]::new($false, "Local\fr3d-game-slot-$i")
+        $got = $false
+        try { $got = $m.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        if ($got) { $slot = $m } else { $m.Dispose() }
+    }
+    if ($slot) { break }
+    $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
+    if ($slotWaited -ge 600) { break }
+    Start-Sleep -Milliseconds 250  # fg-wait-ok: bounded by the ten minutes above
 }
+$slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
+
+try {
+    $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $startTime = Get-Date
+    $how = @{ FilePath = $game; ArgumentList = $quoted; WorkingDirectory = $dir; WindowStyle = 'Hidden'; PassThru = $true }
+    # What the game printed is kept for every run, in the run's own folder unless -Log names another place:
+    # a run that fails once in thirty leaves its reason behind.
+    if (!$Log) { $Log = Join-Path $dir $Mode }
+    $how.RedirectStandardOutput = "$Log.log"
+    $how.RedirectStandardError = "$Log-errors.log"
+    # No two games start within the same second and a half. Twice on 2026-11-29 a game died in its first two
+    # seconds (once with a wgpu error at Texture::create_view) at the very moment the graphics driver logged
+    # an exception (System log, nvlddmkm 13 and 153), and both times games had been started together. Until
+    # the cause is known, starts take turns through one named lock, held for a moment after each start.
+    $gate = [System.Threading.Mutex]::new($false, 'Local\fr3d-game-start')
+    $gateOwned = $false
+    try {
+        try { $gateOwned = $gate.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $gateOwned = $true }
+        try { $p = Start-Process @how } catch { throw "${Mode}: could not start the game ($game): $($_.Exception.Message)" }
+        if (!$InPlace) { Start-Sleep -Milliseconds 1500 }  # fg-wait-ok: one and a half seconds
+    } finally {
+        if ($gateOwned) { $gate.ReleaseMutex() }
+        $gate.Dispose()
+    }
+    $null = $p.Handle  # keeps the exit code readable after the process ends
+    if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
+        $p.Kill()
+        throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
+    }
+} finally {
+    if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }
+}
+if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started without a free slot after waiting $slotWaited s: more than $slotCount games may have run at once" -Encoding ascii }
 
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
@@ -130,9 +239,20 @@ if (!$NoResult) {
         if ($r.passed -ne $true) { $fail += 'the result says it did not pass' }
     }
 }
-if ($fail) { throw "${Mode} failed: $($fail -join '; ')" }
+if ($fail) {
+    # A rerun writes the logs anew: keep what the failed run printed, and its result, under the time it failed.
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($f in @("$Log.log", "$Log-errors.log", $Result) | Where-Object { $_ -and (Test-Path $_) }) {
+        $kept = [IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".failed-$stamp" + [IO.Path]::GetExtension($f)))
+        Copy-Item -Force $f $kept -ErrorAction SilentlyContinue
+    }
+    throw "${Mode} failed: $($fail -join '; ') (kept: *.failed-$stamp.* in $dir)"
+}
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result
     $r | Add-Member -NotePropertyName run_dir -NotePropertyValue $dir
+    $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
+    # How long this run waited for one of the three game slots (another set was running).
+    $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
 }
 $r

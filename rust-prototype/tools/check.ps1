@@ -6,13 +6,15 @@ New-Item -ItemType Directory -Force $captures | Out-Null
 # run-smoke.ps1 runs each smoke in this build's own folder (runs/<build>) and fails it unless this run of
 # this build wrote a passing result there; the checked results are copied here under their usual names.
 $run=Join-Path $PSScriptRoot 'run-smoke.ps1'
+# A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
+$q = @{}; if (git -C $root status --porcelain -- src shaders build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
 Push-Location (Join-Path $root 'output')
 try {
-    $report=& $run -Mode smoke -Exe $exe -Log (Join-Path $captures 'smoke')
+    $report=& $run -Mode smoke -Exe $exe -Log (Join-Path $captures 'smoke') @q
     Copy-Item $report.result_file smoke-result.json
-    $diagonalReport=& $run -Mode diagonal-smoke -Exe $exe -Log (Join-Path $captures 'diagonal-smoke')
+    $diagonalReport=& $run -Mode diagonal-smoke -Exe $exe -Log (Join-Path $captures 'diagonal-smoke') @q
     Copy-Item $diagonalReport.result_file diagonal-smoke-result.json
-    $freeReport=& $run -Mode free-smoke -Exe $exe -Log (Join-Path $captures 'free-smoke')
+    $freeReport=& $run -Mode free-smoke -Exe $exe -Log (Join-Path $captures 'free-smoke') @q
     if (!$freeReport.arbitrary_heading_verified -or !$freeReport.free_movement) {throw 'Free movement replay did not verify continuous controls'}
     Copy-Item $freeReport.result_file free-smoke-result.json
     foreach ($view in @('pallet','free','diagonal','route','home','orbit','dialogue','settings')) {

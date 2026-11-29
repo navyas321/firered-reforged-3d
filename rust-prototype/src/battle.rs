@@ -111,7 +111,10 @@ pub struct CatchContext {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Mon {
+    /// The name the battle shows: the player's nickname, else the kind's name (BL-2999).
     pub name: String,
+    /// The kind's name in the battle data ("Pidgey"): every lookup by kind uses this, never `name`.
+    pub species: String,
     pub level: u16,
     pub stats: [u16; 6],
     pub hp: u16,
@@ -192,6 +195,7 @@ impl Mon {
         }
         Self {
             name: species.name.clone(),
+            species: species.name.clone(),
             level,
             stats,
             hp: stats[0],
@@ -321,7 +325,8 @@ impl Mon {
             evs[i] = u16::from(pokemon.evs[i]);
         }
         Ok(Self {
-            name: species.name.clone(),
+            name: pokemon.nickname.clone().unwrap_or_else(|| species.name.clone()),
+            species: species.name.clone(),
             level: u16::from(pokemon.level),
             stats: pokemon.stats,
             hp: pokemon.hp,
@@ -764,7 +769,7 @@ pub fn choose(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng) -> Result<AiDec
                         .into();
                     }
                     "get_ability" => {
-                        result = if target(&a[0], user, foe).name == "Charmander" {
+                        result = if target(&a[0], user, foe).species == "Charmander" {
                             "ABILITY_BLAZE"
                         } else {
                             "ABILITY_TORRENT"
@@ -1584,12 +1589,12 @@ impl Battle {
         let rival_idx = data
             .species
             .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(&self.mons[1].name))
+            .position(|s| s.name.eq_ignore_ascii_case(&self.mons[1].species))
             .unwrap_or(1);
         let player_idx = data
             .species
             .iter()
-            .position(|s| s.name.eq_ignore_ascii_case(&self.mons[0].name))
+            .position(|s| s.name.eq_ignore_ascii_case(&self.mons[0].species))
             .unwrap_or(0);
         let base_exp = data.species[rival_idx].exp_yield * self.mons[1].level as u32 / 7;
         let standing = self.benched_standing + u32::from(self.mons[0].hp > 0);

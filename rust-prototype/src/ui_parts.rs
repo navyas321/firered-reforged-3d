@@ -100,6 +100,8 @@ pub enum CardState {
     Normal,
     Selected,
     Fainted,
+    /// Fainted, with the cursor on it: greyed, with the selection outline.
+    FaintedSelected,
     PickedUp,
 }
 
@@ -131,6 +133,8 @@ pub struct CardInfo {
     /// FireRed's battle-box word: PSN, PAR, SLP, BRN, FRZ, or FNT when fainted.
     pub status: Option<&'static str>,
     pub portrait: Option<Portrait>,
+    /// A word in the accent after the chips: FIRST on the one that goes in first (D-40).
+    pub tag: Option<&'static str>,
 }
 
 pub fn status_colour(word: &str) -> Color {
@@ -227,7 +231,7 @@ pub fn type_chip(p: &mut ChildSpawnerCommands, kit: &Kit, ty: usize) {
 
 /// A party card: portrait disc, name, gender, status, level, HP bar and numbers.
 pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: CardState, accent: Accent) {
-    let fainted = state == CardState::Fainted;
+    let fainted = matches!(state, CardState::Fainted | CardState::FaintedSelected);
     let (bg, ink, disc_mid, disc_edge) =
         if fainted { (t::FAINTED, t::FAINTED_INK, t::FAINTED_DISC, t::FAINTED_DISC) } else { (t::PAPER, t::INK, t::DISC_MID, t::DISC_EDGE) };
     let mut e = p.spawn((
@@ -244,7 +248,7 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
         round(t::CARD_H / 2.),
         shadow(if state == CardState::PickedUp { t::SHADOW_PICKED } else { t::SHADOW_ON_GAME }),
     ));
-    if state == CardState::Selected {
+    if matches!(state, CardState::Selected | CardState::FaintedSelected) {
         e.insert(Outline::new(px(t::OUTLINE_WIDTH), px(t::OUTLINE_OFFSET), accent.main()));
     }
     if state == CardState::PickedUp {
@@ -272,6 +276,9 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
                     }
                     if let Some(s) = info.status {
                         small_chip(n, kit, s, status_colour(s));
+                    }
+                    if let Some(tag) = info.tag {
+                        small_chip(n, kit, tag, accent.main());
                     }
                 });
                 r.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(t::LEVEL_GAP), ..default() }).with_children(|l| {
@@ -639,39 +646,54 @@ pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, 
     );
 }
 
-/// The nickname keyboard: the name so far, then rows of keys as panel buttons (team design section 16).
-pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, name: &str, max: usize, cursor: usize, accent: Accent) {
-    const ROWS: [&str; 3] = ["ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ."];
-    panel(
-        p,
-        Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::KEY_GAP), ..default() },
-        |b| {
-            b.spawn(Node { column_gap: px(t::KEY_GAP), justify_content: JustifyContent::Center, ..default() }).with_children(|n| {
-                for i in 0..max {
-                    let c = name.chars().nth(i).map_or(String::new(), |c| c.to_string());
-                    n.spawn((
-                        Node { width: px(t::NAME_SLOT_W), height: px(t::NAME_SLOT_H), justify_content: JustifyContent::Center, border: UiRect::bottom(px(t::NAME_SLOT_LINE)), ..default() },
-                        BorderColor::all(if i == name.chars().count() { accent.main() } else { t::TRACK }),
-                    ))
-                    .with_child(kit.text(t::DETAIL_NUMBER, c, t::INK));
+/// The name entry (FireRed's naming screen, name_entry.rs): the name so far in slots up to its limit, then
+/// the page's keys as rows of panel keys, with FireRed's PAGE, BACK and OK down the right; the highlighted
+/// key in the accent. The page's name is on the PAGE key.
+pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, entry: &super::name_entry::Entry, accent: Accent) {
+    use super::name_entry::{Button, PAGES, PAGE_NAMES};
+    let highlighted = entry.highlighted();
+    let key = |r: &mut ChildSpawnerCommands, label: &str, width: f32, on: bool| {
+        r.spawn((
+            Node { width: px(width), height: px(t::KEY_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+            round(t::KEY_H / 2.),
+        ))
+        .insert(if on { BackgroundColor(t::CLEAR) } else { BackgroundColor(t::PAPER_2) })
+        .insert_if(kit.fill(accent), || on)
+        .with_child(kit.text(t::PANEL_BUTTON, label, if on { kit.on_fill(accent) } else { t::INK }));
+    };
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::KEY_GAP), ..default() }).with_children(|b| {
+        // The name so far, one slot per character up to the limit; the next slot underlined in the accent.
+        b.spawn(Node { column_gap: px(t::KEY_GAP), justify_content: JustifyContent::Center, ..default() }).with_children(|n| {
+            for i in 0..entry.max {
+                let c = entry.text.get(i).map_or(String::new(), |c| c.to_string());
+                n.spawn((
+                    Node { width: px(t::NAME_SLOT_W), height: px(t::NAME_SLOT_H), justify_content: JustifyContent::Center, border: UiRect::bottom(px(t::NAME_SLOT_LINE)), ..default() },
+                    BorderColor::all(if i == entry.text.len() { accent.main() } else { t::TRACK }),
+                ))
+                .with_child(kit.text(t::DETAIL_NUMBER, c, t::INK));
+            }
+        });
+        for (row, keys) in PAGES[entry.page].iter().enumerate() {
+            b.spawn(Node { column_gap: px(t::KEY_GAP), align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                for (col, ch) in keys.chars().enumerate() {
+                    let on = highlighted == Ok(ch) && entry.row == row && entry.col == col;
+                    key(r, &ch.to_string(), t::KEY_W, on);
+                }
+                // The buttons' column, past the longest row.
+                let longest = PAGES[entry.page].iter().map(|k| k.chars().count()).max().unwrap_or(0);
+                for _ in keys.chars().count()..longest {
+                    r.spawn(Node { width: px(t::KEY_W), ..default() });
+                }
+                let (label, button) = match row {
+                    0 => (PAGE_NAMES[(entry.page + 1) % PAGES.len()], Button::Page),
+                    1 => ("BACK", Button::Back),
+                    2 => ("OK", Button::Ok),
+                    _ => ("", Button::Ok),
+                };
+                if row < 3 {
+                    key(r, label, t::KEY_BUTTON_W, highlighted == Err(button));
                 }
             });
-            let mut k = 0;
-            for row in ROWS {
-                b.spawn(Node { column_gap: px(t::KEY_GAP), ..default() }).with_children(|r| {
-                    for ch in row.chars() {
-                        let sel = k == cursor;
-                        k += 1;
-                        r.spawn((
-                            Node { width: px(t::KEY_W), height: px(t::KEY_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-                            round(t::KEY_H / 2.),
-                        ))
-                        .insert(if sel { BackgroundColor(t::CLEAR) } else { BackgroundColor(t::PAPER_2) })
-                        .insert_if(kit.fill(accent), || sel)
-                        .with_child(kit.text(t::PANEL_BUTTON, ch.to_string(), if sel { kit.on_fill(accent) } else { t::INK }));
-                    }
-                });
-            }
-        },
-    );
+        }
+    });
 }

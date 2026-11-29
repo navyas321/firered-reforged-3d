@@ -5,27 +5,88 @@ name: Build and release
 # No ROM, BIOS or Let's Go files are used or published.
 # - push / pull request / manual run: build, test, upload the setup exe as a workflow artifact
 # - push a tag like v0.2.0 (it must match the VERSION file): the same build, published as a release
+# The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
+# - it runs the wording and licence checks first, so a documentation-only change is still checked;
+# - documentation-only changes need no build; "windows" is then skipped, which counts as passing;
+# - a push to main whose tree already has a green run (the merged pull request's) is not built again;
+# - pushes to the release's working branch (next/**) are built as a net nobody waits for.
+# - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'next/**']
     tags: ['v*']
-    # Docs-only changes don't need a build (path filters are not applied to tag pushes).
-    paths-ignore: ['**/*.md', 'docs/**']
   pull_request:
-    paths-ignore: ['**/*.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: build-${{ github.ref }}
-  # Never cancel a tag (release) build; newer pushes to a branch replace older runs.
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  # Only a pull request's newer push replaces its older run. Pushes to main, next/** and tags are never
+  # cancelled: on the working branch, with commits minutes apart, the run going finishes and only the
+  # newest waiting push runs after it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  decide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Player-facing wording (README, release notes, setup and game text)
+        run: python3 .github/scripts/check_wording.py
+      - name: The project's licence is the published text
+        run: python3 .github/scripts/check_licence.py
+      - name: Is a build needed?
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          say() { echo "build=$1" >> "$GITHUB_OUTPUT"; echo "build=$1: $2"; }
+          case "$EVENT" in
+            workflow_dispatch) say true 'run by hand'; exit 0 ;;
+          esac
+          if [[ "$REF" == refs/tags/* ]]; then say true 'a release tag'; exit 0; fi
+          # What changed: against the pull request's base, or the branch before this push.
+          from="${BASE:-$BEFORE}"
+          if [[ -z "$from" || "$from" =~ ^0+$ ]] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then
+            say true 'nothing to compare with'; exit 0
+          fi
+          # README.md counts as a change that needs the build: its reach table is checked against the game.
+          code=$(git diff --name-only "$from" "$HEAD" | grep -Ev '(\.md$|^docs/)' || true)
+          code="$code$(git diff --name-only "$from" "$HEAD" | grep -Ex 'README\.md' || true)"
+          if [[ -z "$code" ]]; then say false 'documentation only'; exit 0; fi
+          if [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then
+            tree=$(git rev-parse "$HEAD^{tree}")
+            # A run of this workflow whose "windows" job built and passed a commit with the same tree (main
+            # requires a branch to be up to date before merging, so the merged tree is the one CI tested).
+            while read -r id sha; do
+              t=$(git rev-parse "$sha^{tree}" 2>/dev/null || gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)
+              [[ "$t" == "$tree" ]] || continue
+              built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "windows") | .conclusion')
+              if [[ "$built" == success ]]; then say false "tree $tree already built and green in run $id ($sha)"; exit 0; fi
+            done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=40" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
+          fi
+          say true 'code changed'
+
   windows:
+    needs: decide
+    # Built when "decide" says so, and whenever "decide" did not succeed (a skipped required check counts
+    # as passing, so a failed decision must not skip the build).
+    if: ${{ !cancelled() && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 90
     defaults:

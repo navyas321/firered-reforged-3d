@@ -1,0 +1,193 @@
+//! The field's own look (D-102): the place as a chip at the top left, a prompt bar along the bottom with
+//! the keys a player needs while walking (move, run, talk, menu, team, and look when the camera follows
+//! the mouse or stick), named for the device in use (D-47), and, in Free play, the map's hint as a help
+//! line for six seconds after entering a map. The text box (main.rs `hud`) shows only while there is
+//! something to read; the bar and the hint step aside while it does. F1, or a tap of View, hides the chip,
+//! the bar and the hint together. The rest of the game's keys live in OPTION, its CONTROLS group and the
+//! README. Where the old box's lines went: the game speed badge stays at the top right and its hint
+//! ("Game speed 2x...") shows in the text box; saving, "I'm stuck" and errors show in the text box as
+//! notices; the starter choice and the start question are things to read, so they use the text box.
+use super::gamepad::Pad;
+use super::ui_icons::{Icon, Icons};
+use super::ui_parts::{self as parts, Kit};
+use super::ui_tokens::{self as t, Fonts};
+use super::{Preferences, Simulation};
+use bevy::input::gamepad::GamepadButton as Gb;
+use bevy::prelude::*;
+
+/// How long the map's hint shows after entering a map.
+pub(super) const HINT_SECS: f32 = 6.;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Shown {
+    /// Chip, bar and hint are on screen at all (no screen over the field, not hidden with F1 / View).
+    pub visible: bool,
+    pub place: String,
+    /// The prompt bar's items; empty while the text box has something to read.
+    pub prompts: Vec<(String, String)>,
+    pub hint: Option<String>,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct FieldHud {
+    pub root: Option<Entity>,
+    drawn: Option<String>,
+    pub shown: Shown,
+    /// The map last entered and when (real seconds), for the hint.
+    map: String,
+    entered: f32,
+}
+
+/// The map's hint in Free play: only where there is something true to say.
+pub(super) fn hint(s: &Simulation) -> Option<&'static str> {
+    let map = s.world.map(&s.game.map);
+    if map.indoor {
+        Some("Explore the rooms. Doors and stairs connect the original maps.")
+    } else if s.game.map == "route1" {
+        Some("South: Pallet Town. Talk to the Mart clerk. Jump ledges heading south.")
+    } else if s.game.map == "pallet" {
+        Some("North: Route 1. Enter the houses and lab. Read signs and talk to neighbours.")
+    } else {
+        None
+    }
+}
+
+/// The prompt bar's items while walking.
+pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool) -> Vec<(String, String)> {
+    let p = |g: &str, a: &str| (g.to_string(), a.to_string());
+    let mut v = if pad_ui {
+        vec![p("L-stick", "MOVE"), p(pad.name(Gb::East), "RUN"), p(pad.name(Gb::South), "TALK"), p(pad.name(Gb::Start), "MENU"), p(pad.name(Gb::West), "TEAM")]
+    } else {
+        vec![p("WASD", "MOVE"), p("Shift", "RUN"), p("Space", "TALK"), p("Enter", "MENU"), p("T", "TEAM")]
+    };
+    if look {
+        v.push(if pad_ui { p("R-stick", "LOOK") } else { p("Mouse", "LOOK") });
+    }
+    v
+}
+
+/// A line the text box shows while someone speaks: the text without its answers, and the prompt bar's
+/// items for it: Continue, or the answers of a yes / no ("1: Yes    2: No") or of a multiple choice B may
+/// cancel (with field_screen::MULTI_CANCEL), named for the device in use (D-103).
+pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad) -> (String, Vec<(String, String)>) {
+    let p = |g: &str, a: &str| (g.to_string(), a.to_string());
+    let multi = format!("1: Yes    2: No{}", super::field_screen::MULTI_CANCEL);
+    let (text, items) = if let Some(t) = line.strip_suffix(multi.as_str()) {
+        let items = if pad_ui {
+            vec![p(pad.name(Gb::South), "YES"), p(pad.name(Gb::West), "NO"), p(pad.name(Gb::East), "CANCEL")]
+        } else {
+            vec![p("1", "YES"), p("2", "NO"), p("Esc", "CANCEL")]
+        };
+        (t, items)
+    } else if let Some(t) = line.strip_suffix("1: Yes    2: No") {
+        let items = if pad_ui { vec![p(pad.name(Gb::South), "YES"), p(pad.name(Gb::East), "NO")] } else { vec![p("1", "YES"), p("2", "NO")] };
+        (t, items)
+    } else {
+        (line, vec![if pad_ui { p(pad.name(Gb::South), "CONTINUE") } else { p("Space", "CONTINUE") }])
+    };
+    (text.trim_end().to_string(), items)
+}
+
+/// Draws the chip, the bar and the hint over the field.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    mut c: Commands,
+    mut hud: ResMut<FieldHud>,
+    (p, s, session, field, pad): (Res<Preferences>, Res<Simulation>, Res<super::persistence::Session>, Res<super::field_screen::Field>, Res<Pad>),
+    (menu, team, bag, card, dex, battle): (
+        Res<super::start_menu::StartMenu>,
+        Res<super::team_screen::Team>,
+        Res<super::bag_screen::BagScreen>,
+        Res<super::trainer_card::TrainerCard>,
+        Res<super::pokedex_screen::PokedexScreen>,
+        Res<super::battle_screen::Screen>,
+    ),
+    (fonts, icons, time): (Option<Res<Fonts>>, Option<Res<Icons>>, Res<Time<Real>>),
+) {
+    let hud = &mut *hud;
+    if hud.map != s.game.map {
+        hud.map = s.game.map.clone();
+        hud.entered = time.elapsed_secs();
+    }
+    let screen_over = p.menu || menu.open || team.open || bag.open || card.open || dex.open || battle.active;
+    let visible = !screen_over && !p.hud_hidden;
+    let box_up = super::text_box_needed(&p, &s, &session, &field);
+    let pad_ui = pad.shows_pad();
+    // While someone speaks the bar carries Continue or the answers, under the box, even with F1.
+    let speaking = s.game.dialogue.as_ref().filter(|_| !screen_over).map(|(_, lines, i)| reading(&lines[*i], pad_ui, &pad).1);
+    let shown = Shown {
+        visible,
+        place: super::start_menu::place(&s),
+        prompts: match speaking {
+            Some(items) => items,
+            None if visible && !box_up => prompts(pad_ui, &pad, p.third_person),
+            None => Vec::new(),
+        },
+        hint: hint(&s)
+            .filter(|_| visible && !box_up && !p.field_scripts && time.elapsed_secs() - hud.entered < HINT_SECS)
+            .map(str::to_string),
+    };
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let state = format!("{shown:?}");
+    if hud.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = hud.root.take() {
+        c.entity(root).despawn();
+    }
+    hud.drawn = Some(state);
+    hud.shown = shown.clone();
+    if !shown.visible && shown.prompts.is_empty() {
+        return;
+    }
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+            GlobalZIndex(t::FIELD_HUD_Z),
+        ))
+        .with_children(|root| {
+            if shown.visible {
+                root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
+                    .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &shown.place, None));
+            }
+            if let Some(h) = &shown.hint {
+                parts::help_line(root, &kit, h);
+            }
+            if !shown.prompts.is_empty() {
+                let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
+                parts::prompt_bar(root, &kit, &pr);
+            }
+        })
+        .id();
+    hud.root = Some(root);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_names_the_device_in_use() {
+        let keys = prompts(false, &Pad::default(), true);
+        assert_eq!(keys.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["MOVE", "RUN", "TALK", "MENU", "TEAM", "LOOK"]);
+        assert_eq!(keys[2].0, "Space");
+        let buttons = prompts(true, &Pad::default(), false);
+        assert_eq!(buttons.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["L-stick", "B", "A", "Menu", "X"]);
+        for (g, _) in &buttons {
+            assert!(super::super::gamepad::keyboard_keys_named(g).is_empty(), "{g}");
+        }
+    }
+
+    #[test]
+    fn a_speaking_line_puts_continue_or_its_answers_in_the_bar() {
+        let pad = Pad::default();
+        let (text, items) = reading("Take it?\n\n1: Yes    2: No", true, &pad);
+        assert_eq!(text, "Take it?");
+        assert_eq!(items, [("A".to_string(), "YES".to_string()), ("B".into(), "NO".into())]);
+        let (text, items) = reading("Heal?\n\n1: Yes    2: No    Esc: Cancel", true, &pad);
+        assert_eq!(text, "Heal?");
+        assert_eq!(items.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["A", "X", "B"]);
+        assert_eq!(reading("Hello!", false, &pad), ("Hello!".to_string(), vec![("Space".to_string(), "CONTINUE".to_string())]));
+    }
+}

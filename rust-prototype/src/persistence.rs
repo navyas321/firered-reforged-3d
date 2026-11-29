@@ -1,7 +1,7 @@
 //! Saving (BL-2862 first half, step T1 of design BL-2861-catching-team-saving.md section 7).
 //!
 //! - Starting the game continues from your save; no setting, no restart.
-//! - You choose when to save (the Save row in Settings, or F5). Nothing is written every frame.
+//! - You choose when to save (SAVE in the start menu, or F5). Nothing is written every frame.
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
 //!   change and on a normal exit, never during a battle or a dialogue. If it is newer than your save
 //!   when the game starts, you are asked which one to continue from.
@@ -408,7 +408,19 @@ impl Session {
             "error": self.error, "asks_recovery": self.question.is_some(),
         })
     }
-    /// Save now (Settings or F5). Returns the line for the text box.
+    /// Test runs only: saving on, to a file of the run's own, so the Team smoke can show the overwrite
+    /// question and the saved line (`None` turns saving off again).
+    pub fn save_for_test(&mut self, path: Option<PathBuf>) {
+        self.active = path.is_some();
+        if let Some(p) = path {
+            self.path = p;
+        }
+    }
+    /// A saved file exists (SAVE then asks FireRed's overwrite question, BL-2862).
+    pub fn has_save(&self) -> bool {
+        self.active && self.path.is_file()
+    }
+    /// Save now (SAVE or F5). Returns FireRed's line for the text box (save.inc gText_PlayerSavedTheGame).
     pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
         if !self.active {
             return Err("Saving is off for this run".into());
@@ -416,7 +428,7 @@ impl Session {
         self.store(&self.path.clone(), game)?;
         // The save is now the newest: the recovery point is no longer needed.
         let _ = std::fs::remove_file(self.recovery_path());
-        Ok(format!("Saved at {}.", clock(now_secs())))
+        Ok("RED saved the game.".into())
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {

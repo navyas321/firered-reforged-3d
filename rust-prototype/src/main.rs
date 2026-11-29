@@ -1,10 +1,13 @@
 #![windows_subsystem = "windows"]
+mod bag_draw;
+mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_screen;
 mod battle_stage;
 mod display;
 mod letsgo_material;
+mod field_hud;
 mod field_screen;
 mod gamepad;
 mod input_gate;
@@ -28,7 +31,12 @@ mod style_sheet;
 mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
+mod name_entry;
+mod option_screen;
+mod pokedex_screen;
+mod pokemon_screen;
 mod team_screen;
+mod trainer_card;
 mod team_smoke;
 mod service_smoke;
 mod smoke_report;
@@ -188,6 +196,10 @@ impl Preferences {
 struct Capture {
     path: Option<String>,
     frame: u32,
+    /// Seconds of real time before the picture (--capture-after), else frame 160.
+    after: Option<f32>,
+    /// The frame the picture was asked for.
+    shot_frame: Option<u32>,
 }
 #[derive(Component)]
 struct PlayerPart(Vec3);
@@ -198,9 +210,15 @@ struct Hud;
 /// Coloured lines after the text box's text (the Team screen's slots: a fainted one is greyed).
 #[derive(Component)]
 struct HudLine(usize);
+/// The text box's speaker chip and its name (presentation.rs).
+#[derive(Component)]
+struct SpeakerChip;
+#[derive(Component)]
+struct SpeakerText;
 /// The text box's text colour, and the grey of a fainted Pokemon's line.
-const HUD_TEXT: Color = Color::srgb(1., 247. / 255., 215. / 255.);
-const HUD_GREY: Color = Color::srgb(150. / 255., 150. / 255., 140. / 255.);
+// The text box's ink (step L7: the parts' colours).
+const HUD_TEXT: Color = ui_tokens::INK;
+const HUD_GREY: Color = ui_tokens::INK_SOFT;
 /// The corner badge shown while the game runs faster than 1x (D-24), and its text.
 #[derive(Component)]
 struct SpeedBadge;
@@ -468,13 +486,21 @@ fn main() {
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
     prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && look_sheet.is_none() && style_sheet.is_none();
+    // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
+    // them on, as a player has them by default. A touch would start a battle, so the picture is taken
+    // standing still.
+    let capture_roaming = capture.is_some() && args.iter().any(|a| a == "--roaming");
     // A random wild battle would derail any other scripted test run.
-    if qa && !grass_smoke && !roam_smoke {
+    if qa && !grass_smoke && !roam_smoke && !capture_roaming {
         prefs.wild_encounters = false;
     }
     // Roaming Pokémon only in the roaming smoke; the grass smoke tests the classic path.
-    if qa && !roam_smoke {
+    if qa && !roam_smoke && !capture_roaming {
         prefs.roaming = false;
+    }
+    if capture_roaming {
+        prefs.wild_encounters = true;
+        prefs.roaming = true;
     }
     if roam_smoke {
         prefs.path = base.join("roam-smoke-config.ini");
@@ -703,6 +729,10 @@ fn main() {
         .insert_resource(Capture {
             path: capture.clone(),
             frame: 0,
+            // --capture-after <seconds>: the picture after that much time (wild Pokémon take a few
+            // seconds to come out of the grass); otherwise on frame 160.
+            after: args.iter().position(|a| a == "--capture-after").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()),
+            shot_frame: None,
         })
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
         .add_systems(Update, gamepad::pad_smoke)
@@ -801,7 +831,14 @@ fn main() {
         .init_resource::<gamepad::Pad>()
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw).chain())
+        .init_resource::<pokemon_screen::PokemonScreen>()
+        .init_resource::<bag_screen::BagScreen>()
+        .init_resource::<bag_draw::BagDraw>()
+        .init_resource::<trainer_card::TrainerCard>()
+        .init_resource::<pokedex_screen::PokedexScreen>()
+        .init_resource::<option_screen::OptionScreen>()
+        .init_resource::<field_hud::FieldHud>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -828,7 +865,11 @@ fn main() {
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, look_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
-        .insert_resource(battle_flow_smoke::BattleFlowSmoke::new(battle_flow, base.join("battle-flow-smoke-result.json")))
+        .insert_resource(battle_flow_smoke::BattleFlowSmoke::new(
+            battle_flow,
+            base.join("battle-flow-smoke-result.json"),
+            args.iter().position(|a| a == "--battle-flow-cases").and_then(|i| args.get(i + 1)).map(String::as_str),
+        ))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
@@ -852,7 +893,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (team_screen::controls, start_menu::controls, input).chain(),
+                (team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -894,11 +935,11 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, menu): (Res<team_screen::Team>, Res<start_menu::StartMenu>),
+    (team, menu, bag, card, dex): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
 ) {
-    // The Team screen or the start menu is open, or changed this frame: it had the keys, and the world
-    // stands still (D-40, BL-2977).
-    if team.blocks_field() || menu.blocks_field() {
+    // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
+    // the world stands still (D-40, BL-2977, BL-2979).
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -996,6 +1037,9 @@ fn input(
     }
     if p.menu {
         s.controls = Input::default();
+        // OPTION's row changed this frame (option_screen; the gamepad module reads the keys).
+        let pick = pad.option_pick;
+        // R (twice) starts a new game: the one keyboard-only key left here until the launcher's NEW GAME (D-101).
         if keys.just_pressed(KeyCode::KeyR) {
             if p.reset_pending {
                 match session.reset(&mut s.game, true) {
@@ -1016,112 +1060,106 @@ fn input(
             }
             return;
         }
-        if keys.just_pressed(KeyCode::Digit1) {
+        if pick == Some(KeyCode::Digit1) {
             p.orbit = !p.orbit;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit2) {
+        if pick == Some(KeyCode::Digit2) {
             p.smooth = !p.smooth;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit3) {
+        if pick == Some(KeyCode::Digit3) {
             p.third_person = !p.third_person;
             p.captured = true;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit4) {
+        if pick == Some(KeyCode::Digit4) {
             p.diagonal = !p.diagonal;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit5) {
+        if pick == Some(KeyCode::Digit5) {
             p.free_move = !p.free_move;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit6) {
+        if pick == Some(KeyCode::Digit6) {
             p.source_art = !p.source_art;
             s.dirty = true;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit7) {
+        if pick == Some(KeyCode::Digit7) {
             p.music = !p.music;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit8) {
+        if pick == Some(KeyCode::Digit8) {
             p.battle_slice = !p.battle_slice;
             if !p.battle_slice {
                 battle.active = false;
             }
             p.save();
         }
-        // Save (T1): an action, not a switch.
-        if keys.just_pressed(KeyCode::Digit9) && !battle.active {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
-            p.menu = false;
-        }
-        if keys.just_pressed(KeyCode::KeyJ) {
+        if pick == Some(KeyCode::KeyJ) {
             p.roaming = !p.roaming;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyN) {
+        if pick == Some(KeyCode::KeyN) {
             p.wild_encounters = !p.wild_encounters;
             p.save();
         }
-        if keys.just_pressed(KeyCode::Digit0) {
+        if pick == Some(KeyCode::Digit0) {
             p.field_scripts = !p.field_scripts;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyM) {
+        if pick == Some(KeyCode::KeyM) {
             p.actor_scenes = !p.actor_scenes;
             if p.actor_scenes {
                 p.field_scripts = true;
             }
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyV) {
+        if pick == Some(KeyCode::KeyV) {
             p.red_model = !p.red_model;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyA) {
+        if pick == Some(KeyCode::KeyA) {
             p.character_animation = !p.character_animation;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyT) {
+        if pick == Some(KeyCode::KeyT) {
             p.trainer_models = !p.trainer_models;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyP) {
+        if pick == Some(KeyCode::KeyP) {
             p.pokemon_models = !p.pokemon_models;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyY) {
+        if pick == Some(KeyCode::KeyY) {
             p.quick_start = !p.quick_start;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyH) {
+        if pick == Some(KeyCode::KeyH) {
             p.letsgo_shading = !p.letsgo_shading;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyG) {
+        if pick == Some(KeyCode::KeyG) {
             p.battle_3d = !p.battle_3d;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyK) {
+        if pick == Some(KeyCode::KeyK) {
             p.effects = !p.effects;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyL) {
+        if pick == Some(KeyCode::KeyL) {
             p.letsgo_scenery = !p.letsgo_scenery;
             s.dirty = true;
             p.save();
         }
-        if keys.just_pressed(KeyCode::KeyF) {
+        if pick == Some(KeyCode::KeyF) {
             p.toggle_fullscreen();
         }
         // I'm stuck (BL-2926): the last place you healed, with no money lost, through the same move
         // a whiteout uses, so any future way of getting stuck has a way out. A script that is running
         // or waiting ends first (BL-2932): moved but still locked was no way out.
-        if keys.just_pressed(KeyCode::KeyU) && !battle.active {
+        if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s);
             let (map, cell) = s.world.respawn(session.state.respawn);
             let home = map == "home";
@@ -1285,6 +1323,13 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
+/// One more line for the text box (no empty first line when the box holds only this one).
+fn add_line(body: &mut String, line: &str) {
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    body.push_str(line);
+}
 fn hud(
     s: Res<Simulation>,
     p: Res<Preferences>,
@@ -1293,21 +1338,22 @@ fn hud(
     pad: Res<gamepad::Pad>,
     (field, mut shown, team, menu): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>, Res<start_menu::StartMenu>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
+    (mut chip, mut speaker): (Query<&mut Node, With<SpeakerChip>>, Query<&mut Text, (With<SpeakerText>, Without<Hud>)>),
 ) {
-    // The start menu covers the text box (BL-2977).
-    let show = (!p.hud_hidden || text_box_needed(&p, &s, &session, &field) || team.open) && !menu.open;
+    // The text box shows only while there is something to read (D-102); the field's place, keys and hint
+    // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
+    let show = text_box_needed(&p, &s, &session, &field) && !menu.open && !team.open && !p.menu;
     if shown.0 != show {
         shown.0 = show;
     }
     // While a controller is the last input used, prompts name its buttons.
     let pad_ui = pad.shows_pad();
     let mut body = if p.menu {
-        gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending, !pad_ui)
-    } else if team.open {
-        team_screen::lines(&team, &session, pad_ui, &pad).0
+        // OPTION draws its own screen (option_screen); the text box is hidden.
+        String::new()
     } else if slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none() {
         format!(
-            "{}\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: Settings",
+            "{}\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: OPTION",
             s.world.map(&s.game.map).name,
             if pad_ui {
                 gamepad::starter_choices(&pad)
@@ -1316,34 +1362,15 @@ fn hud(
             },
             if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Start) } else { "Tab" }
         )
-    } else if let Some((name, lines, i)) = &s.game.dialogue {
-        if pad_ui {
-            format!("{name}\n\n{}\n\n{}", gamepad::choice_text(&pad, &lines[*i]), gamepad::continue_hint(&pad))
-        } else {
-            format!("{name}\n\n{}\n\nSpace / Enter: Continue", lines[*i])
-        }
+    } else if let Some((_, lines, i)) = &s.game.dialogue {
+        // The answers and Continue are in the prompt bar under the box (field_hud::reading).
+        field_hud::reading(&lines[*i], pad_ui, &pad).0
     } else {
-        format!(
-            "{}   |   {}: Hide this box\n{}\n{}",
-            s.world.map(&s.game.map).name,
-            if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Select) } else { "F1" },
-            if pad_ui {
-                gamepad::field_controls(&pad, p.battle_slice)
-            } else {
-                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Enter: Menu   Tab: Settings   T: Team   B: Rival battle".into()
-            },
-            if s.world.map(&s.game.map).indoor {
-                "Explore the rooms. Doors and stairs connect the original maps."
-            } else if s.game.map == "route1" {
-                "South: Pallet Town. Talk to the Mart clerk. Jump ledges heading south."
-            } else {
-                "North: Route 1. Enter the houses and lab. Read signs and talk to neighbours."
-            }
-        )
+        String::new()
     };
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
-        body.push_str(&format!("\nGame speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
+        add_line(&mut body, &format!("Game speed {}x. Hold {l3}, or press Z, to change it.", p.game_speed));
     }
     if let Some(q) = &session.question {
         let (one, two) = if pad_ui {
@@ -1357,16 +1384,29 @@ fn hud(
         };
     }
     if let Some((line, _)) = &session.notice {
-        body.push_str(&format!("\n{line}"));
+        add_line(&mut body, line);
     }
     if !session.error.is_empty() {
-        body.push_str(&format!("\n{}", session.error));
+        add_line(&mut body, &session.error);
     }
     if text.0 != body {
         text.0 = body;
     }
+    // The speaker's chip, while someone speaks.
+    let name = s.game.dialogue.as_ref().filter(|_| !p.menu).map_or("", |d| d.0.as_str());
+    for mut t in &mut speaker {
+        if t.0 != name {
+            t.0 = name.to_string();
+        }
+    }
+    let display = if name.is_empty() { Display::None } else { Display::Flex };
+    for mut n in &mut chip {
+        if n.display != display {
+            n.display = display;
+        }
+    }
     // The Team screen's slots and PC line follow, each in its own colour.
-    let lines = if team.open && !p.menu { team_screen::lines(&team, &session, pad_ui, &pad).1 } else { Vec::new() };
+    let lines: Vec<(String, bool)> = Vec::new();
     for (line, mut span, mut color) in &mut spans {
         let (want, grey) = lines.get(line.0).map_or((String::new(), false), |(t, g)| (format!("\n{t}"), *g));
         if span.0 != want {
@@ -1572,19 +1612,24 @@ fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (Wi
         }
     }
 }
-fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
+fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>) {
     if c.path.is_none() {
         return;
     }
     c.frame += 1;
-    if c.frame == 160 {
+    let due = match c.after {
+        Some(secs) => time.elapsed_secs() >= secs && c.frame >= 160,
+        None => c.frame == 160,
+    };
+    if due && c.shot_frame.is_none() {
+        c.shot_frame = Some(c.frame);
         let path = c.path.clone().unwrap();
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(path));
     }
     // Leave enough frames for GPU readback and PNG writing.
-    if c.frame == 200 {
+    if c.shot_frame.is_some_and(|f| c.frame == f + 40) {
         exit.write(AppExit::Success);
     }
 }

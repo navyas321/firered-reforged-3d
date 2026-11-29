@@ -24,7 +24,12 @@ fn changes() -> Option<String> {
 }
 
 fn main() {
-    let stamp = match git(&["rev-parse", "HEAD"]) {
+    // The last commit that changed the game's own files, not HEAD: a commit to tools, documents or CI
+    // leaves the stamp unchanged, so the game is not rebuilt and its smokes' results stay valid
+    // (tools/run-smoke.ps1 works it out the same way). Without history for those files, HEAD.
+    let last = Command::new("git").args(["log", "-1", "--format=%H", "--"]).args(PATHS).output().ok().filter(|o| o.status.success());
+    let last = last.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|c| !c.is_empty());
+    let stamp = match last.or_else(|| git(&["rev-parse", "HEAD"])) {
         Some(commit) => {
             let clean = Command::new("git").args(["diff", "--quiet", "HEAD", "--"]).args(PATHS).status().is_ok_and(|s| s.success());
             if clean { commit } else { format!("{commit}-dirty-{}", changes().unwrap_or_else(|| "unknown".into())) }

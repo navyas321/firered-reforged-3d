@@ -2,7 +2,8 @@
 # result file from this very build is planted in the run's folder before each case. A run that crashes,
 # a run that writes nothing, a result from another build, a result from before the run and a fresh passing
 # result written outside the run's folder must each fail; a fresh passing result from this build in the
-# run's folder must pass. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
+# run's folder must pass. A result from a build with uncommitted changes must fail without -Quick (the
+# quick gate's switch) and pass with it. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
 $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-run-smoke-test-" + $PID)
@@ -31,25 +32,61 @@ $shell = (Get-Command powershell.exe).Source
 $commit = 'test-build-1'
 $wrong = @()
 try {
-    foreach ($case in 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass') {
-        ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
+    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick'
+    foreach ($case in $cases) {
+        $stamp = if ($case -like 'dirty*') { "$commit-dirty-0123456789ab" } else { $commit }
+        $do = if ($case -like 'dirty*') { 'pass' } else { $case }
+        $quick = @{ Quick = ($case -eq 'dirty-quick') }
+        ('{"passed":true,"commit":"' + $stamp + '","started":1}') | Set-Content -Encoding ascii $result
         (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
         $passed = $true
         $why = ''
         try {
-            $stubArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', $case, '-Commit', $commit)
-            & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $commit -TimeoutSeconds 60 | Out-Null
+            $stubArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', $do, '-Commit', $stamp)
+            & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $stamp -TimeoutSeconds 60 @quick | Out-Null
         } catch {
             $passed = $false
             $why = $_.Exception.Message
         }
-        $want = $case -eq 'pass'
+        $want = $case -in 'pass', 'dirty-quick'
         $said = if ($passed) { 'passed' } else { "failed ($why)" }
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         Write-Output ('{0,-12} {1}' -f $case, $said)
     }
+    # At most three at once: five stand-ins that each stay for two seconds, started side by side, each
+    # noting how many are alive when it starts. More than three alive means the runner's slots do not hold.
+    $alive = Join-Path $top 'alive'
+    New-Item -ItemType Directory -Force $alive | Out-Null
+    $slow = Join-Path $top 'slow.ps1'
+    @'
+param([string]$Result, [string]$Commit, [string]$Alive)
+$mine = Join-Path $Alive ([guid]::NewGuid().ToString('N'))
+Set-Content -Path $mine -Value '1' -Encoding ascii
+Add-Content -Path (Join-Path (Split-Path $Alive -Parent) 'seen.txt') -Value @(Get-ChildItem $Alive -File).Count -Encoding ascii
+Start-Sleep -Seconds 2
+Remove-Item $mine -Force
+('{"passed":true,"commit":"' + $Commit + '","started":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + '}') | Set-Content -Encoding ascii $Result
+'@ | Set-Content -Encoding ascii $slow
+    $jobs = 1..5 | ForEach-Object {
+        Start-Job -ArgumentList $runner, $shell, $slow, (Join-Path $top "slot$_"), $alive, $commit -ScriptBlock {
+            param($runner, $shell, $slow, $dir, $alive, $commit)
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            $res = Join-Path $dir 'team-smoke-result.json'
+            try {
+                & $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $slow, '-Result', $res, '-Commit', $commit, '-Alive', $alive) -RunDir $dir -InPlace -Commit $commit -TimeoutSeconds 60 | Out-Null
+                'passed'
+            } catch { 'failed: ' + $_.Exception.Message }
+        }
+    }
+    $side = @($jobs | Wait-Job | ForEach-Object { Receive-Job $_ | Select-Object -Last 1 })
+    $jobs | Remove-Job -Force
+    $most = (Get-Content (Join-Path $top 'seen.txt') | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum
+    $ok = @($side | Where-Object { $_ -eq 'passed' }).Count
+    Write-Output ('{0,-12} {1} of 5 passed, most at once {2}' -f 'slots', $ok, $most)
+    if ($ok -ne 5) { $wrong += "slots: only $ok of 5 side-by-side runs passed ($(@($side | Where-Object { $_ -ne 'passed' }) -join '; '))" }
+    if ($most -gt 3) { $wrong += "slots: $most runs were alive at once (the limit is 3)" }
 } finally {
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run'
+Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick; at most three runs at once'

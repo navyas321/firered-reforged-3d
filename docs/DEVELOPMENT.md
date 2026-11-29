@@ -84,7 +84,17 @@ Setup.exe --uninstall          # opens on the remove page
 
 ## Testing
 
-Every change is checked at four levels before it merges (the PR template asks for them):
+Work for a release goes to one working branch (`next/<version>`) as small commits. Two local gates:
+
+| Gate | When | What it runs |
+|---|---|---|
+| Quick: `tools\quick.ps1` | Before every commit (about two minutes) | The wording and licence checks; if game code or data changed, the core check, the library tests, all of the game's unit tests and the development build; then only the smokes that the changed files need (`tools\smoke-map.json`; a file with no row there runs every smoke), several at a time. Results go to `runs-quick/<build>` and never count for the full gate |
+| Full: `tools\smokes.ps1` | Before a milestone pull request and before a release | Every smoke, three at a time, on a build of the exact commit (the release build for a release); `runs/<build>/smokes-summary.json` keeps one row per run |
+
+`tools\quick.ps1 -List` shows what the gate would run without running it. A build with uncommitted
+changes is stamped `<commit>-dirty-<hash>`; the smoke runner accepts such a build only with `-Quick`.
+
+Every change is checked at four levels before it reaches main (the PR template asks for them):
 
 | Check | How |
 |---|---|
@@ -92,6 +102,20 @@ Every change is checked at four levels before it merges (the PR template asks fo
 | Smoke | `tools\smokes.ps1` runs every in-game smoke test (below); `installer\test-setup.ps1 -Setup dist\FireRed-Reforged-3D-Setup.exe [-Rom <gba>] [-LetsGo <nsp> -Update <nsp> -Keys <prod.keys>]` installs, checks and uninstalls |
 | Regression | Capture the same scenes before and after (`--capture <png>` with `--classic`, `--settings`, `--battle`, `--interior`, `--route`, `--fullscreen`, `--no-hud`) and compare; captures must not log `panicked` |
 | Negative | What happens without the precondition: no ROM files, wrong files, a running game, a minimised window |
+
+### README pictures
+
+Taken hidden and silent from a release build's own folder (as `tools/run-smoke.ps1` prepares one), 1280x720:
+
+| Picture | Arguments after `--capture <png> --ignore-controllers` |
+|---|---|
+| `reforged-wild.jpg`: wild Pokémon around Red | `--map route1 --at 18 11.4 3.0 --roaming --roam-seed 23 --capture-after 39 --no-hud` |
+| `reforged-pallet.jpg` | `--no-hud` |
+| `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
+
+`--roaming` keeps the wild Pokémon walking in a capture run (test runs otherwise switch them off) and gives
+Red his starter, since they only come out for a player with a team. `--capture-after <seconds>` takes the
+picture after that much real time instead of on frame 160.
 
 Rules that hold for every change:
 
@@ -114,11 +138,12 @@ result, an old one, another build's or a crash all fail. Every smoke but the con
 |---|---|
 | CI (no GPU, no game files) | Unit tests, the core check, the battle reference vectors, Setup's own tests and `test-setup.ps1`, the wording check, and `tools/test-run-smoke.ps1` (the runner refuses old and foreign results). No in-game smoke test. |
 | `build.ps1 -Release` on a PC | `--check`, the field, scene and controller smoke tests |
-| `tools/smokes.ps1` on a PC | All of them: `--check`, the replay (`--smoke`, `--diagonal-smoke`, `--free-smoke`), field, scene, battle, controller, grass, roam, battle flow, Team and services smoke tests |
+| `tools/quick.ps1` on a PC | The smokes the changed files need, on the development build (`runs-quick/<build>`) |
+| `tools/smokes.ps1` on a PC | All of them: `--check`, the replay (`--smoke`, `--diagonal-smoke`, `--free-smoke`), field, scene, battle, controller, grass, roam, battle flow (in three parts, `--battle-flow-cases`; together they must play every case once), Team and services smoke tests |
 
-`tools/smokes.ps1` runs before every merge that touches movement, maps, scripts, battles or screens;
-its output goes in the pull request. Before a release, the release's author runs it on the release
-commit and sends its run folder (`rust-prototype/runs/<build>`) with the request for the release review.
+`tools/smokes.ps1` runs before every milestone pull request; its summary goes in the pull request.
+Before a release, the release's author runs it on the release build of the release commit and sends its
+run folder (`rust-prototype/runs/<build>`) with the request for the release review.
 
 ## Builds and releases
 

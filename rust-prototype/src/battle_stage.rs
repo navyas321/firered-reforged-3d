@@ -247,8 +247,8 @@ pub(super) fn hud_style(
         return;
     }
     *last = Some(on);
-    let panel_color = Color::srgb_u8(19, 31, 44);
-    let card_color = Color::srgb_u8(31, 48, 61);
+    let panel_color = super::ui_tokens::BATTLE_GROUND;
+    let card_color = super::ui_tokens::BATTLE_INFO_FILL;
     let mut cards = Vec::new();
     for (mut node, parent) in &mut images {
         node.display = if on { Display::None } else { Display::Flex };
@@ -259,7 +259,7 @@ pub(super) fn hud_style(
         if let Ok((mut node, mut bg, ..)) = boxes.get_mut(*card) {
             node.width = if on { px(360) } else { percent(50) };
             node.padding = UiRect::all(px(if on { 12 } else { 16 }));
-            bg.0 = if on { card_color.with_alpha(0.78) } else { card_color };
+            bg.0 = card_color;
         }
     }
     for row in &rows {
@@ -281,6 +281,6 @@ pub(super) fn hud_style(
         node.flex_grow = if on { 0. } else { 1. };
         node.margin = if on { UiRect { top: Val::Auto, ..default() } } else { UiRect::ZERO };
         node.padding = if on { UiRect::all(px(12)) } else { UiRect::ZERO };
-        bg.0 = if on { card_color.with_alpha(0.78) } else { Color::NONE };
+        bg.0 = if on { super::ui_tokens::TEXT_BOX_FILL } else { Color::NONE };
     }
 }

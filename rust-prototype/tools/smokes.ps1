@@ -1,89 +1,171 @@
-# Every smoke of the game, each through tools/run-smoke.ps1 (fresh, stamped results from this build only).
-# This is the set that runs on this PC before a merge that touches movement, maps, scripts, battles or
-# screens, and before every release: CI has no GPU and runs none of them. One line per smoke; exit 1 if
-# any failed. Example:
+# Every smoke of the game, each through tools/run-smoke.ps1 (fresh, stamped results from this build only),
+# several at a time, each run in its own folder (runs/<build>/<run>). This is the full gate: before a
+# milestone pull request and before every release. CI has no GPU and runs none of them. One line per
+# run; the whole run in runs/<build>/smokes-summary.json; exit 1 if any failed. Examples:
 #   ./tools/smokes.ps1 -Exe target/release/firered-native-prototype.exe -Assets output
-param([string]$Exe, [string]$Assets)
+#   ./tools/smokes.ps1 -Parallel 1                                   # one at a time
+#   ./tools/smokes.ps1 -Only 'team-smoke','pad-smoke' -Quick         # what tools/quick.ps1 does
+param(
+    [string]$Exe,
+    [string]$Assets,
+    # How many smokes run at the same time (each is its own hidden game).
+    [int]$Parallel = 3,
+    # Only these runs (labels as the list below names them); default all.
+    [string[]]$Only,
+    # The quick gate: the build may have uncommitted changes; results go to runs-quick (run-smoke.ps1).
+    [switch]$Quick,
+    # Print the run labels and stop (tools/quick.ps1 reads them).
+    [switch]$ListLabels
+)
 $ErrorActionPreference = 'Stop'
 $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
-$smokes = @(
-    @{ Mode = 'check'; NoResult = $true },
-    @{ Mode = 'smoke' },
-    @{ Mode = 'diagonal-smoke' },
-    @{ Mode = 'free-smoke' },
-    @{ Mode = 'field-smoke' },
-    @{ Mode = 'scene-smoke' },
-    @{ Mode = 'battle-smoke' },
-    @{ Mode = 'pad-smoke' },
-    @{ Mode = 'grass-smoke' },
-    @{ Mode = 'roam-smoke' },
-    @{ Mode = 'battle-flow-smoke' },
-    @{ Mode = 'team-smoke' },
-    # The start menu with no Let's Go models at all, and with one kind missing among five with models.
-    @{ Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-models') },
-    @{ Mode = 'team-smoke'; Arguments = @('--team-smoke', '--hide-model', 'caterpie') },
-    @{ Mode = 'service-smoke' }
+$root = Split-Path $PSScriptRoot -Parent
+# The battle-flow smoke plays 16 battles (about 2.6 minutes in one run); it is split into three parts that
+# run side by side. A part plays its cases in order; each case sets up the team it needs.
+$flow = @(
+    'win,twoturns,catch,failcatch,run,failrun',
+    'sendin,switch,refused,choose,loseafterswitch',
+    'levelup,forget,keep,owed,lose'
 )
-# A run's name: the mode and any arguments beyond its own flag.
-function Get-Label($how) {
-    $mode = $how.Mode
-    (@($mode) + @($how.Arguments | Where-Object { $_ -ne "--$mode" })) -join ' '
+$smokes = @(
+    @{ Label = 'check'; Mode = 'check'; NoResult = $true },
+    @{ Label = 'smoke'; Mode = 'smoke' },
+    @{ Label = 'diagonal-smoke'; Mode = 'diagonal-smoke' },
+    @{ Label = 'free-smoke'; Mode = 'free-smoke' },
+    @{ Label = 'field-smoke'; Mode = 'field-smoke' },
+    @{ Label = 'scene-smoke'; Mode = 'scene-smoke' },
+    @{ Label = 'battle-smoke'; Mode = 'battle-smoke' },
+    @{ Label = 'pad-smoke'; Mode = 'pad-smoke' },
+    @{ Label = 'grass-smoke'; Mode = 'grass-smoke' },
+    @{ Label = 'roam-smoke'; Mode = 'roam-smoke' },
+    @{ Label = 'battle-flow-smoke 1'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[0]) },
+    @{ Label = 'battle-flow-smoke 2'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[1]) },
+    @{ Label = 'battle-flow-smoke 3'; Mode = 'battle-flow-smoke'; Arguments = @('--battle-flow-smoke', '--battle-flow-cases', $flow[2]) },
+    @{ Label = 'team-smoke'; Mode = 'team-smoke' },
+    # The start menu with no Let's Go models at all, and with one kind missing among five with models.
+    @{ Label = 'team-smoke --no-models'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-models') },
+    @{ Label = 'team-smoke --hide-model caterpie'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--hide-model', 'caterpie') },
+    @{ Label = 'service-smoke'; Mode = 'service-smoke' }
+)
+if ($ListLabels) { $smokes | ForEach-Object { $_.Label }; return }
+if ($Only) {
+    $unknown = @($Only | Where-Object { $_ -notin $smokes.Label })
+    if ($unknown) { throw "smokes.ps1: no run named $($unknown -join ', ') (runs: $($smokes.Label -join ', '))" }
+    $smokes = @($smokes | Where-Object { $_.Label -in $Only })
+}
+
+# The build's stamp, worked out once: an edit made while the runs go cannot change what they are judged against.
+$commit = & $run -Mode check -PrintCommit
+if ($commit -match '-dirty-' -and !$Quick) { throw "smokes.ps1: build $commit has uncommitted changes; the full gate needs a commit (or use -Quick)" }
+# One job per run, at most $Parallel at a time. A job returns what happened instead of throwing.
+$job = {
+    param($run, $how)
+    try {
+        $r = & $run @how
+        @{ ok = $true; r = $r }
+    } catch {
+        @{ ok = $false; message = $_.Exception.Message }
+    }
 }
 $failed = 0
 $rows = @()
 $runDir = $null
-foreach ($how in $smokes) {
-    if ($Exe) { $how.Exe = $Exe }
-    if ($Assets) { $how.Assets = $Assets }
-    $label = Get-Label $how
-    $name = $label -replace '[^\w-]+', '_'
-    $row = [ordered]@{ run = $label; mode = $how.Mode; arguments = @($how.Arguments); passed = $false; exit_code = $null; commit = $null; started = $null; checks_passed = $null; checks = $null; result = $null; message = '' }
-    $t0 = Get-Date
-    try {
-        $r = & $run @how
+$pending = [System.Collections.Queue]::new()
+foreach ($s in $smokes) { $pending.Enqueue($s) }
+$running = @()
+$t00 = Get-Date
+while ($pending.Count -or $running) {
+    while ($pending.Count -and $running.Count -lt [Math]::Max(1, $Parallel)) {
+        $s = $pending.Dequeue()
+        $how = @{ Mode = $s.Mode; Name = $s.Label; Commit = $commit }
+        if ($s.Arguments) { $how.Arguments = $s.Arguments }
+        if ($s.NoResult) { $how.NoResult = $true }
+        if ($Exe) { $how.Exe = (Resolve-Path $Exe).Path }
+        if ($Assets) { $how.Assets = (Resolve-Path $Assets).Path }
+        if ($Quick) { $how.Quick = $true }
+        $running += @{ s = $s; t0 = Get-Date; job = Start-Job -ScriptBlock $job -ArgumentList $run, $how }
+    }
+    $done = Wait-Job -Any ($running | ForEach-Object { $_.job })
+    $entry = $running | Where-Object { $_.job.Id -eq $done.Id }
+    $running = @($running | Where-Object { $_.job.Id -ne $done.Id })
+    $out = Receive-Job $done -ErrorAction SilentlyContinue | Select-Object -Last 1
+    Remove-Job $done -Force
+    $s = $entry.s
+    $row = [ordered]@{ run = $s.Label; mode = $s.Mode; arguments = @($s.Arguments); passed = $false; exit_code = $null; commit = $null; started = $null; checks_passed = $null; checks = $null; result = $null; folder = $null; message = ''; quick_gate = [bool]$Quick }
+    if ($out -and $out.ok) {
+        $r = $out.r
         $row.passed = $true
         $row.exit_code = 0
-        $line = "$label passed"
+        $line = "$($s.Label) passed"
         if ($r -and $r.checks) {
             $row.checks_passed = @($r.checks | Where-Object { $_.passed }).Count
             $row.checks = @($r.checks).Count
             $line += ' ' + $row.checks_passed + ' / ' + $row.checks
         }
         if ($r) {
-            $runDir = $r.run_dir
+            $runDir = Split-Path $r.run_dir -Parent
             $row.commit = $r.commit
             $row.started = $r.started
+            $row.slot_waited_s = $r.slot_waited_s
+            if ($r.slot_waited_s -gt 0) { $line += ", waited $($r.slot_waited_s) s for a slot" }
+            $row.folder = Split-Path $r.run_dir -Leaf
+            $row.result = $row.folder + '/' + (Split-Path $r.result_file -Leaf)
             $line += ' (' + $r.commit + ')'
-            # Each run's result under its own name: runs of the same smoke share one result file.
-            $keepResults = Join-Path $r.run_dir 'results'
-            New-Item -ItemType Directory -Force $keepResults | Out-Null
-            Copy-Item $r.result_file (Join-Path $keepResults "$name.json")
-            $row.result = "results/$name.json"
         }
-        # Each run's pictures, kept apart (the next run of the same smoke deletes them from the run folder).
-        if ($r -and $r.pictures) {
-            $keep = Join-Path (Join-Path $r.run_dir 'pictures') $name
-            New-Item -ItemType Directory -Force $keep | Out-Null
-            foreach ($pic in $r.pictures) { Copy-Item -ErrorAction SilentlyContinue (Join-Path $r.run_dir $pic) $keep }
-        }
-    } catch {
-        $row.message = $_.Exception.Message
+    } else {
+        $row.message = if ($out) { $out.message } else { 'the job returned nothing' }
         if ($row.message -match 'exit code (-?\d+)') { $row.exit_code = [int]$Matches[1] }
-        $line = "$label FAILED: $($row.message)"
+        $line = "$($s.Label) FAILED: $($row.message)"
         $failed++
     }
-    $row.seconds = [int]((Get-Date) - $t0).TotalSeconds
+    $row.seconds = [int]((Get-Date) - $entry.t0).TotalSeconds
     $rows += [pscustomobject]$row
     Write-Output ($line + ' [' + $row.seconds + ' s]')
 }
-# The whole run in one file beside the results: what was expected, and one row per run.
-if (!$runDir) { $runDir = (Get-ChildItem (Join-Path (Split-Path $PSScriptRoot -Parent) 'runs') -Directory | Sort-Object LastWriteTime | Select-Object -Last 1).FullName }
+# The battle-flow parts together must play every case the game knows, each once: a case cannot drop out
+# of the split silently. Checked when all the parts ran.
+$flowCases = $null
+$flowRows = @($rows | Where-Object { $_.mode -eq 'battle-flow-smoke' })
+if ($flowRows.Count -eq $flow.Count) {
+    $played = @()
+    $known = @()
+    foreach ($row in $flowRows) {
+        if (!$row.result -or !$runDir) { continue }
+        $res = Get-Content (Join-Path $runDir $row.result) -Raw | ConvertFrom-Json
+        $played += @($res.cases | ForEach-Object { $_.case })
+        $known = @($res.all_cases)
+    }
+    if ($played.Count -and $known.Count) {
+        $flowCases = @($known | Where-Object { $_ -in $played })
+        $missing = @($known | Where-Object { $_ -notin $played })
+        $twice = @($played | Group-Object | Where-Object { $_.Count -gt 1 } | ForEach-Object { $_.Name })
+        $unknown = @($played | Where-Object { $_ -notin $known })
+        if ($missing -or $twice -or $unknown) {
+            $failed++
+            Write-Output "battle-flow cases FAILED: missing [$($missing -join ', ')], twice [$($twice -join ', ')], unknown [$($unknown -join ', ')]"
+        } else {
+            Write-Output "battle-flow cases: all $($known.Count) played once ($($known -join ', '))"
+        }
+    }
+}
+# The whole run in one file beside the run folders: what was expected, and one row per run, in list order.
+if (!$runDir) {
+    $runs = Join-Path $root $(if ($Quick) { 'runs-quick' } else { 'runs' })
+    $runDir = (Get-ChildItem $runs -Directory | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+}
+$order = @($smokes.Label)
 $summary = [ordered]@{
-    expected = @($smokes | ForEach-Object { Get-Label $_ })
-    runs = $rows
+    expected = $order
+    runs = @($rows | Sort-Object { $order.IndexOf($_.run) })
     failed = $failed
+    battle_flow_cases = $flowCases
+    parallel = $Parallel
+    quick_gate = [bool]$Quick
+    seconds = [int]((Get-Date) - $t00).TotalSeconds
     finished = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 }
-$summary | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $runDir 'smokes-summary.json')
-Write-Output "smokes failed: $failed (summary: $(Join-Path $runDir 'smokes-summary.json'))"
+# UTF-8 without a byte-order mark (Set-Content -Encoding utf8 adds one in Windows PowerShell).
+$file = Join-Path $runDir 'smokes-summary.json'
+[IO.File]::WriteAllText($file, ($summary | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+Write-Output "smokes failed: $failed of $($smokes.Count) in $($summary.seconds) s, $Parallel at a time (summary: $file)"
 if ($failed) { exit 1 }
