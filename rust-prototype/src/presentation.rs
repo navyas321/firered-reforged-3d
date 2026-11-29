@@ -29,6 +29,9 @@ pub(super) struct Art {
     kit_stone: Handle<StandardMaterial>,
     colors: Vec<Handle<StandardMaterial>>,
     textures: HashMap<String, Handle<StandardMaterial>>,
+    /// The ways-through markers (BL-3015), lit from within: flame for exits and stairs, paper for pads.
+    marker_flame: Handle<StandardMaterial>,
+    marker_paper: Handle<StandardMaterial>,
 }
 const GRASS: usize = 0;
 const PATH: usize = 1;
@@ -66,6 +69,49 @@ fn block(c: &mut Commands, a: &Art, p: Vec3, size: Vec3, color: usize) -> Entity
         Transform::from_translation(p + origin()).with_scale(size),
     ))
     .id()
+}
+/// One flat piece of a marker, turned `yaw` about the vertical.
+fn marker_piece(c: &mut Commands, material: &Handle<StandardMaterial>, a: &Art, p: Vec3, size: Vec3, yaw: f32) {
+    c.spawn((
+        Geometry,
+        Mesh3d(a.cube.clone()),
+        MeshMaterial3d(material.clone()),
+        Transform::from_translation(p + origin()).with_rotation(Quat::from_rotation_y(yaw)).with_scale(size),
+    ));
+}
+/// The markers on an indoor map's ways through (BL-3015, design BL-2859 V-2): a lit mat with an arrow
+/// pointing out at an exit, a stepped block with an arrow at a stair, a soft pad for every other kind.
+fn spawn_markers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map) {
+    use firered_native_prototype::Marker;
+    // An arrow on the floor at `p`, pointing along `yaw` (0 = towards +z).
+    let arrow = |c: &mut Commands, p: Vec3, yaw: f32, material: &Handle<StandardMaterial>| {
+        let along = Quat::from_rotation_y(yaw);
+        marker_piece(c, material, a, p + along * Vec3::new(0., 0., -0.08), Vec3::new(0.1, 0.02, 0.42), yaw);
+        for side in [-1., 1.] {
+            let head = p + along * Vec3::new(side * 0.1, 0., 0.1);
+            marker_piece(c, material, a, head, Vec3::new(0.08, 0.02, 0.3), yaw + side * 0.8);
+        }
+    };
+    for (cell, mark) in firered_native_prototype::markers(m) {
+        let p = Vec3::new(cell.0 as f32, 0., cell.1 as f32);
+        match mark {
+            Marker::Exit(d) => {
+                marker_piece(c, &a.marker_paper, a, p + Vec3::Y * 0.03, Vec3::new(0.86, 0.02, 0.86), 0.);
+                arrow(c, p + Vec3::Y * 0.05, (d.0 as f32).atan2(d.1 as f32), &a.marker_flame);
+            }
+            Marker::Stairs { up } => {
+                // Two steps rising (up) or falling (down) from the back of the tile to the front.
+                let (low, high) = if up { (0.06, 0.14) } else { (0.14, 0.06) };
+                marker_piece(c, &a.marker_paper, a, p + Vec3::new(0., low / 2., 0.2), Vec3::new(0.86, low, 0.4), 0.);
+                marker_piece(c, &a.marker_paper, a, p + Vec3::new(0., high / 2., -0.2), Vec3::new(0.86, high, 0.4), 0.);
+                // The arrow lies along the stair: towards the back going up, towards the front going down.
+                arrow(c, p + Vec3::Y * 0.17, if up { std::f32::consts::PI } else { 0. }, &a.marker_flame);
+            }
+            Marker::Pad => {
+                marker_piece(c, &a.marker_paper, a, p + Vec3::Y * 0.03, Vec3::new(0.7, 0.02, 0.7), std::f32::consts::FRAC_PI_4);
+            }
+        }
+    }
 }
 fn surface(
     c: &mut Commands,
@@ -219,6 +265,8 @@ pub(super) fn setup(
         kit_stone,
         colors,
         textures,
+        marker_flame: materials.add(StandardMaterial { base_color: super::ui_tokens::FLAME, unlit: true, ..default() }),
+        marker_paper: materials.add(StandardMaterial { base_color: super::ui_tokens::PAPER_2, unlit: true, ..default() }),
     });
     c.insert_resource(AmbientLight {
         color: Color::WHITE,
@@ -1212,6 +1260,7 @@ pub(super) fn rebuild(
             ORIGIN.with(|v| v.set(Vec3::ZERO));
         }
     }
+    spawn_markers(&mut c, &a, m);
     for n in &m.npcs {
         if n.invisible {
             continue;
