@@ -122,6 +122,7 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Save | F5, or SAVE in the start menu | SAVE in the start menu |
 | Choose which save SAVE writes | Q / E | LB / RB |
 | Delete a save (LOAD GAME) | Delete | X |
+| Report a problem | F8 | Hold both sticks in for a second |
 | Game speed 1x / 2x / 4x | Z | Hold L3 (press the left stick in) |
 | Fullscreen on or off | F12 (or F11, or Alt+Enter) | Hold View |
 | Hide or show the text box | F1 | Tap View |
@@ -157,6 +158,9 @@ Your Let's Go files were added by an older version. Open **FireRed Reforged 3D S
 
 **How do I go fullscreen?**
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
+
+**Something looks wrong. How do I report it?**
+Press F8 (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture of the screen, a text file of the details and the game's state at that moment, and asks what kind of problem it is. The game does not send the report: it is a folder on your PC, and your Windows user name and PC name are left out of the text.
 
 **I'm stuck and can't move.**
 Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): you go back to the last place you healed, at no cost.
