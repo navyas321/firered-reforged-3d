@@ -67,6 +67,18 @@ if ($Commit -match '-dirty-' -and !$Quick) {
     throw "${Mode}: build $Commit has uncommitted changes; it counts only for the quick gate (-Quick). Commit, rebuild and run again."
 }
 if (!$Arguments) { $Arguments = @("--$Mode") }
+# A game started without a test flag is an ordinary game: a visible window, fullscreen if its settings say
+# so, with sound. That happened on 2026-11-29 (-Arguments '--pad-prompts' alone replaced '--launcher-smoke').
+# The owner streams this PC, so the runner refuses: -Arguments replaces the mode's own flag and must name it.
+# Keep this list equal to TEST_FLAGS in src/main.rs, plus --check (no window) and every --battle... flag.
+$testFlags = @('--capture', '--pad-smoke', '--motion-probe', '--grass-smoke', '--roam-smoke', '--model-sheet',
+    '--model-load-probe', '--look-sheet', '--style-sheet', '--bot', '--smoke', '--diagonal-smoke', '--free-smoke',
+    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--battle-flow-smoke', '--launcher-smoke', '--check')
+# (-InPlace is the runner's own test with a stand-in program, tools/test-run-smoke.ps1: no game is started.)
+if (!$InPlace -and !($Arguments | Where-Object { $testFlags -contains $_ -or $_ -like '--battle*' })) {
+    throw "${Mode}: -Arguments names no test mode ($($Arguments -join ' ')). It replaces '--$Mode', so add that flag; without one the game would open as an ordinary, visible game."
+}
+if (!$InPlace -and $Arguments -contains '--fullscreen') { throw "${Mode}: --fullscreen shows the window; the runner never starts one." }
 # A controller on this PC (a real one, or a streaming host's virtual one) must not change a test's
 # result: every smoke but the controller smoke runs with controllers ignored.
 if ($Mode -ne 'pad-smoke' -and !$InPlace) { $Arguments += '--ignore-controllers' }

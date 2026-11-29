@@ -85,8 +85,18 @@ Remove-Item $mine -Force
     Write-Output ('{0,-12} {1} of 5 passed, most at once {2}' -f 'slots', $ok, $most)
     if ($ok -ne 5) { $wrong += "slots: only $ok of 5 side-by-side runs passed ($(@($side | Where-Object { $_ -ne 'passed' }) -join '; '))" }
     if ($most -gt 3) { $wrong += "slots: $most runs were alive at once (the limit is 3)" }
+    # A run whose arguments name no test mode, or ask for fullscreen, is refused before anything starts:
+    # it would be an ordinary, visible game (2026-11-29). The stand-in must never have been started.
+    $mark = Join-Path $top 'started.txt'
+    $would = @('-NoProfile', '-Command', "Set-Content -Path '$mark' -Value 1")
+    foreach ($case in @(@{ Name = 'no test flag'; Extra = @('--pad-prompts') }, @{ Name = 'fullscreen'; Extra = @('--launcher-smoke', '--fullscreen') })) {
+        $refused = $false
+        try { & $runner -Mode launcher-smoke -Exe $shell -Arguments ($case.Extra + $would) -Commit $stamp -Quick -TimeoutSeconds 30 | Out-Null } catch { $refused = $_.Exception.Message -match 'names no test mode|shows the window' }
+        Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
+        if (!$refused -or (Test-Path $mark)) { $wrong += "unsafe arguments ($($case.Name)) were not refused before the program started" }
+    }
 } finally {
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick; at most three runs at once'
+Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick; at most three runs at once; no run without a test mode or with --fullscreen'
