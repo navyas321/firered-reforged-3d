@@ -30,6 +30,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 **Not yet:**
 
 - The story stops after your first rival battle. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED).
+- Starting a new game over your save still needs the keyboard: press R twice in OPTION. The start screen in the next version ends that.
 - These moves the battle-ready Pokémon learn by level 25 don't work in battles yet, so they are remembered for later: ACID, ASTONISH, AURORA BEAM, BITE, CAMOUFLAGE, DISABLE, DOUBLE KICK, DOUBLE SLAP, DOUBLE TEAM, ENCORE, FLAIL, FOCUS ENERGY, FOLLOW ME, FURY ATTACK, FURY SWIPES, GLARE, GROWTH, HEAT WAVE, HELPING HAND, HYPER FANG, ICICLE SPEAR, MAGNITUDE, METAL CLAW, MINIMIZE, MUD SPORT, PSYBEAM, PURSUIT, RAGE, REFLECT, ROLLOUT, SCARY FACE, SCREECH, SELF DESTRUCT, SWEET SCENT, TWINEEDLE, WHIRLWIND.
 - Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled; in Mt. Moon only some can.
 - Evolution is plain for now: the full scene comes with the battle animations.
