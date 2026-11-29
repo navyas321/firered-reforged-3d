@@ -2000,10 +2000,14 @@ impl Battle {
         self.protected[side] = false;
         self.endured[side] = false;
     }
-    /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed counts it down
-    /// at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the fainted ones are replaced); here
-    /// it is counted down as the next turn starts, which comes after this switch, so the newcomer starts at 3 to
-    /// read 2 through this turn (no SPEED BOOST at its end) and 1 on its first turn of its own (FAKE OUT works).
+    /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed sets it to 2 at
+    /// every send-in and counts it down at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the
+    /// fainted ones are replaced, and once before turn 1). Today's turn code (shared with today's rules) counts it
+    /// down as the next turn starts instead (clear_flinches), which for a lead and for a Pokémon sent in between
+    /// turns gives the same values. A switch by choice comes before that countdown, so it starts at 3 here to read
+    /// what FireRed reads: 2 at the end of the turn it came in (no SPEED BOOST), 1 through its first turn of its
+    /// own (FAKE OUT works), 0 after. M4 note 20: the countdown moves to the turn's end when the turn code is
+    /// rebuilt, and this goes back to `send_in`.
     pub fn switch_in(&mut self, side: usize, mon: Mon) {
         self.send_in(side, mon);
         self.first_turn[side] = 3;

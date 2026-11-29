@@ -4957,6 +4957,49 @@ old {:?}", new.log, old.log);
         assert_eq!(b.first_turn[0], 3);
     }
 
+    /// M3 (Fable's review of part 29): isFirstTurn as FireRed reads it, in whole turns with the engine on. A lead
+    /// uses FAKE OUT on turn 1 and gets SPEED BOOST at its end; one switched in by choice gets no SPEED BOOST at
+    /// the end of the turn it came in, can use FAKE OUT on its first own turn but not its second; one sent in
+    /// after a faint (between turns) behaves like a lead.
+    #[test]
+    fn first_turn_for_a_lead_a_switch_and_a_replacement() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let flinched = |b: &Battle| b.log.iter().any(|l| l.contains("flinched"));
+        let failed = |b: &Battle| b.log.iter().any(|l| l == "But it failed!");
+        let fresh = |d: &battle::Data| {
+            let mut m = mon(d, "Ivysaur", 30, &["MOVE_FAKE_OUT", "MOVE_GROWL"], &all);
+            m.ability = 3; // SPEED BOOST
+            m.stats[3] = 999;
+            m
+        };
+        // The lead.
+        let (mut b, d2) = engine_battle(&d, &all, 3, &["MOVE_FAKE_OUT", "MOVE_GROWL"], &["MOVE_GROWL"]);
+        b.mons[0].ability = 3;
+        b.mons[1].stats[0] = 999;
+        b.mons[1].hp = 999;
+        b.play(&d2, 0).unwrap();
+        assert!(flinched(&b) && b.mons[0].stages[2] == 7, "{:?}", b.log);
+        b.play(&d2, 0).unwrap();
+        assert!(failed(&b), "{:?}", b.log);
+        // A switch by choice: the switch's turn has no SPEED BOOST; then FAKE OUT works once.
+        b.switch_in(0, fresh(&d2));
+        b.enemy_turn(&d2).unwrap();
+        assert_eq!(b.mons[0].stages[2], 6, "no SPEED BOOST on the turn it came in: {:?}", b.log);
+        b.play(&d2, 0).unwrap();
+        assert!(flinched(&b) && b.mons[0].stages[2] == 7, "{:?}", b.log);
+        b.play(&d2, 0).unwrap();
+        assert!(failed(&b), "{:?}", b.log);
+        // Sent in after a faint, between turns: like a lead.
+        b.send_in(0, fresh(&d2));
+        b.play(&d2, 0).unwrap();
+        assert!(flinched(&b) && b.mons[0].stages[2] == 7, "{:?}", b.log);
+        b.play(&d2, 0).unwrap();
+        assert!(failed(&b), "{:?}", b.log);
+        set_on(false);
+    }
+
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
     #[test]
     fn a_command_not_built_yet_is_named_not_guessed() {
