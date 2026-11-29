@@ -155,6 +155,8 @@ enum Then {
     PushGoto(String, &'static str),
     /// On to a label named in the script.
     Jump(String),
+    /// BattleScriptPushCursor: the command now running (attackcanceler) again after the script returns.
+    CursorCall(&'static str),
 }
 
 /// A statbuffchange flags argument ("MOVE_EFFECT_AFFECTS_USER | STAT_CHANGE_ALLOW_PTR") as its byte.
@@ -180,6 +182,8 @@ fn stat_id(arg: &str) -> Option<u8> {
 /// A jumpifbyte value on the multistring chooser: a number or the stat lines' B_MSG names.
 fn chooser_value(arg: &str) -> Option<usize> {
     match arg {
+        "FALSE" => Some(0),
+        "TRUE" => Some(1),
         "B_MSG_STAT_WONT_INCREASE" | "B_MSG_STAT_WONT_DECREASE" => Some(2),
         "B_MSG_STAT_ROSE_EMPTY" | "B_MSG_STAT_FELL_EMPTY" => Some(3),
         n => n.parse().ok(),
@@ -291,6 +295,9 @@ struct Run {
     typed: bool,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
+    /// gBattleStruct->atkCancellerTracker: the next AtkCanceller step (it goes on from there when a step's
+    /// script returns to attackcanceler).
+    canceller: u8,
 }
 
 /// B_MSG_TURN1_* (include/constants/battle_string_ids.h).
@@ -446,6 +453,113 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
         b.log.push(l);
     }
     Ok(())
+}
+
+/// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
+/// stops the move sends the script to its own; asleep-but-waking, a thaw and confusion without a hit come back to
+/// attackcanceler (BattleScriptPushCursor) and the next step. Not built yet, as nothing can set them: DISABLE,
+/// TAUNT, IMPRISON, love, BIDE, a Pokémon Tower GHOST, and the flags step's DESTINY BOND and GRUDGE.
+fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then> {
+    const END: u8 = 15;
+    let a = r.actor;
+    while r.canceller < END {
+        let step = r.canceller;
+        r.canceller += 1;
+        let mon = &mut b.mons[a];
+        match step {
+            // CANCELLER_ASLEEP: an UPROAR wakes it (not SOUNDPROOF), else one turn less (EARLY BIRD two).
+            1 if mon.status & 7 != 0 => {
+                let uproar = mon.ability != 43 && b.mons.iter().any(|m| m.status2 & 0x70 != 0);
+                let mon = &mut b.mons[a];
+                if uproar {
+                    mon.status &= !7;
+                    mon.status2 &= !(1 << 27);
+                    r.chooser = 1; // B_MSG_WOKE_UP_UPROAR
+                    return Some(Then::CursorCall("BattleScript_MoveUsedWokeUp"));
+                }
+                let sub = if mon.ability == 48 { 2 } else { 1 };
+                if mon.status & 7 < sub {
+                    mon.status &= !7;
+                } else {
+                    mon.status -= sub;
+                }
+                if mon.status & 7 != 0 {
+                    if r.move_id != "MOVE_SNORE" && r.move_id != "MOVE_SLEEP_TALK" {
+                        return Some(Then::Goto("BattleScript_MoveUsedIsAsleep"));
+                    }
+                } else {
+                    mon.status2 &= !(1 << 27);
+                    r.chooser = 0; // B_MSG_WOKE_UP
+                    return Some(Then::CursorCall("BattleScript_MoveUsedWokeUp"));
+                }
+            }
+            // CANCELLER_FROZEN: four in five stays frozen (a thawing move waits for the THAW step); else thaws.
+            2 if mon.status & (1 << 5) != 0 => {
+                if b.rng.next() % 5 != 0 {
+                    if r.mv.effect != "EFFECT_THAW_HIT" {
+                        r.hit_marker |= hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
+                        return Some(Then::Goto("BattleScript_MoveUsedIsFrozen"));
+                    }
+                } else {
+                    b.mons[a].status &= !(1 << 5);
+                    r.chooser = 0; // B_MSG_DEFROSTED
+                    return Some(Then::CursorCall("BattleScript_MoveUsedUnfroze"));
+                }
+            }
+            // CANCELLER_TRUANT: loafing every other turn (the counter flips at the end of each turn).
+            3 if mon.ability == 54 && b.truant[a] => {
+                cancel_multi_turn(&mut b.mons[a]);
+                r.out.result |= MISSED;
+                r.chooser = 0; // B_MSG_LOAFING
+                return Some(Then::Goto("BattleScript_MoveUsedLoafingAround"));
+            }
+            // CANCELLER_RECHARGE.
+            4 if mon.status2 & (1 << 22) != 0 => {
+                mon.status2 &= !(1 << 22);
+                b.recharge_timer[a] = 0;
+                cancel_multi_turn(&mut b.mons[a]);
+                return Some(Then::Goto("BattleScript_MoveUsedMustRecharge"));
+            }
+            // CANCELLER_FLINCH.
+            5 if mon.status2 & (1 << 3) != 0 => {
+                mon.status2 &= !(1 << 3);
+                b.unable[a] = true;
+                cancel_multi_turn(&mut b.mons[a]);
+                return Some(Then::Goto("BattleScript_MoveUsedFlinched"));
+            }
+            // CANCELLER_CONFUSED: one turn less; still confused, half the time it hits itself (POUND's power 40 at
+            // itself, the random multiplier in the script).
+            9 if mon.status2 & 7 != 0 => {
+                mon.status2 -= 1;
+                if mon.status2 & 7 == 0 {
+                    return Some(Then::CursorCall("BattleScript_MoveUsedIsConfusedNoMore"));
+                }
+                if b.rng.next() & 1 != 0 {
+                    r.chooser = 0;
+                    return Some(Then::CursorCall("BattleScript_MoveUsedIsConfused"));
+                }
+                r.chooser = 1;
+                r.foe = a;
+                r.damage = i64::from(battle::base_damage(&b.mons[a], &b.mons[a], 40, 0, false));
+                b.unable[a] = true;
+                return Some(Then::Goto("BattleScript_MoveUsedIsConfused"));
+            }
+            // CANCELLER_PARALYSED: one in four (its script ends a locked move).
+            10 if mon.status & (1 << 6) != 0 && b.rng.next() % 4 == 0 => {
+                b.unable[a] = true;
+                return Some(Then::Goto("BattleScript_MoveUsedIsParalyzed"));
+            }
+            // CANCELLER_THAW: a thawing move thaws its user.
+            14 if mon.status & (1 << 5) != 0 && r.mv.effect == "EFFECT_THAW_HIT" => {
+                mon.status &= !(1 << 5);
+                r.chooser = 1; // B_MSG_DEFROSTED_BY_MOVE
+                return Some(Then::CursorCall("BattleScript_MoveUsedUnfroze"));
+            }
+            _ => {}
+        }
+    }
+    let _ = data;
+    None
 }
 
 /// Cmd_critcalc: FOCUS ENERGY counts two, a high-critical move effect one, into sCriticalHitChance (16, 8, 4, 3,
@@ -725,6 +839,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         hit_marker: 0,
         typed: false,
         twoturn: 0,
+        canceller: 0,
     }
 }
 
@@ -768,6 +883,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 Then::Goto(label) => jump(r, label),
                 Then::Jump(label) => jump(r, &label),
+                Then::CursorCall(label) => {
+                    r.stack.push(r.pc - 1);
+                    jump(r, label)
+                }
                 Then::PushGoto(back, label) => {
                     r.stack.push(*data.labels.get(&back).ok_or_else(|| format!("no label {back}"))?);
                     jump(r, label)
@@ -996,7 +1115,26 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "setgraphicalstatchangevalues" => {}
             // The move's turn.
-            "attackcanceler" => {}
+            // Cmd_attackcanceler: AtkCanceller_UnableToUseMove, the steps that stop a Pokémon before its move.
+            "attackcanceler" => {
+                if let Some(t) = atk_canceller(b, data, &mut r) {
+                    then(&mut r, t)?;
+                    continue;
+                }
+            }
+            "cancelmultiturnmoves" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                cancel_multi_turn(&mut b.mons[side]);
+            }
+            // ApplyRandomDmgMultiplier (85 to 100 percent, drawn even for no damage); FOCUS BAND and ENDURE wait
+            // for held items and ENDURE.
+            "adjustnormaldamage2" => {
+                let random = 100 - i64::from(b.rng.next() % 16);
+                if r.damage != 0 {
+                    r.damage = (r.damage * random / 100).max(1);
+                }
+            }
+            "status2animation" => {}
             "accuracycheck" => {
                 if !battle::accuracy_roll(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng) {
                     r.out.result |= MISSED;
@@ -1258,6 +1396,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         // M3: two-turn and recharge moves.
         "clearstatusfromeffect", "jumpifword", "jumpifabilitypresent",
         "checkteamslost",
+        // M3: AtkCanceller's scripts.
+        "cancelmultiturnmoves", "adjustnormaldamage2", "status2animation",
         // M3: LEECH SEED and the trap's turns.
         "setseeded", "copyword", "manipulatedamage",
         // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -1320,10 +1460,11 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     for side in order {
         let max = i64::from(b.mons[side].stats[0]);
         // ENDTURN_ABILITIES (after INGRAIN): RAIN DISH (no weather yet, so never), SHED SKIN (a third, drawn only
-        // when there is a status), SPEED BOOST (not on the turn it came in). TRUANT's turn counter belongs to
-        // AtkCanceller's TRUANT step, not ported yet (M4 note 5).
+        // when there is a status), SPEED BOOST (not on the turn it came in), TRUANT's counter flips (the
+        // canceller's TRUANT step reads it).
         if b.mons[side].hp != 0 {
             match b.mons[side].ability {
+                54 => b.truant[side] = !b.truant[side],
                 61 if b.mons[side].status & 0xff != 0 && b.rng.next() % 3 == 0 => {
                     let status = b.mons[side].status;
                     // As the source: the buffer gets gStatusConditionString_*Jpn (battle_main.c 593 to 597); the line
@@ -2078,7 +2219,7 @@ old {:?}", new.log, old.log);
             checked[usize::from(hit)] = true;
             b.play(&d2, 1).unwrap();
             if hit {
-                assert!(b.log.iter().any(|l| l == "Bulbasaur must recharge!"), "{:?}", b.log);
+                assert!(b.log.iter().any(|l| l == "BULBASAUR must recharge!"), "{:?}", b.log);
                 assert!(!b.log.iter().any(|l| l.starts_with("BULBASAUR used")), "{:?}", b.log);
                 b.play(&d2, 1).unwrap();
                 assert!(b.log.iter().any(|l| l == "BULBASAUR used GROWL!"), "{:?}", b.log);
@@ -2336,6 +2477,110 @@ old {:?}", new.log, old.log);
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.mons[0].status2 & ((1 << 12) | 7), 0);
         assert!(b.log.is_empty(), "{:?}", b.log);
+    }
+
+    /// M3: AtkCanceller in the engine's attackcanceler, step by step with FireRed's lines and draws.
+    #[test]
+    fn what_stops_a_pokemon_before_its_move() {
+        let (d, all) = data();
+        let run = |seed: u32, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_TACKLE", "MOVE_FLAME_WHEEL"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+            prep(&mut b);
+            b.log.clear();
+            let (hp, calls) = (b.mons[1].hp, b.rng.calls);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.log.iter().all(|l| !l.contains('{')), "{:?}", b.log);
+            (b.mons[1].hp < hp, b.rng.calls - calls, b)
+        };
+        let used = |b: &Battle| b.log.iter().any(|l| l == "BULBASAUR used TACKLE!");
+        // Asleep, two turns left: one less, "is fast asleep.", no move, no draw.
+        let (_, draws, b) = run(1, &|b| b.mons[0].status = 2);
+        assert_eq!((b.mons[0].status, draws, used(&b)), (1, 0, false));
+        assert_eq!(b.log, vec!["BULBASAUR is fast asleep.".to_string()]);
+        // The last turn: "woke up!", then the move.
+        let (_, _, b) = run(1, &|b| b.mons[0].status = 1);
+        assert_eq!(b.mons[0].status, 0);
+        assert_eq!(b.log.first().map(String::as_str), Some("BULBASAUR woke up!"));
+        assert!(used(&b), "{:?}", b.log);
+        // EARLY BIRD: two less, so from two it wakes.
+        let (_, _, b) = run(1, &|b| {
+            b.mons[0].status = 2;
+            b.mons[0].ability = 48;
+        });
+        assert!(b.mons[0].status == 0 && used(&b), "{:?}", b.log);
+        // Frozen: one draw; four in five stays ("is frozen solid!", no "used"), else "was defrosted!" and moves.
+        let mut seen = [false; 2];
+        for seed in 1..60 {
+            let (_, _, b) = run(seed, &|b| b.mons[0].status = 1 << 5);
+            if b.mons[0].status == 0 {
+                assert_eq!(b.log.first().map(String::as_str), Some("BULBASAUR was defrosted!"), "{:?}", b.log);
+                assert!(used(&b));
+                seen[1] = true;
+            } else {
+                assert_eq!(b.log, vec!["BULBASAUR is frozen solid!".to_string()]);
+                seen[0] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
+        // FLAME WHEEL thaws its user at the THAW step.
+        let mut thawed = false;
+        for seed in 1..60 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_FLAME_WHEEL"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+            b.mons[0].status = 1 << 5;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            if b.log.iter().any(|l| l == "BULBASAUR was defrosted by FLAME WHEEL!") {
+                assert_eq!(b.mons[0].status, 0);
+                thawed = true;
+            }
+        }
+        assert!(thawed);
+        // Confused: one turn less; half the time it moves ("is confused!" then "used"), else hits itself.
+        let mut seen = [false; 2];
+        for seed in 1..60 {
+            let (_, _, b) = run(seed, &|b| b.mons[0].status2 = 3);
+            assert_eq!(b.mons[0].status2 & 7, 2);
+            assert_eq!(b.log.first().map(String::as_str), Some("BULBASAUR is confused!"));
+            if used(&b) {
+                seen[0] = true;
+            } else {
+                assert!(b.log.iter().any(|l| l == "It hurt itself in its confusion!") && b.mons[0].hp < b.mons[0].stats[0] && b.unable[0], "{:?}", b.log);
+                seen[1] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
+        // The last turn of confusion: "snapped out of confusion!", then the move.
+        let (_, _, b) = run(1, &|b| b.mons[0].status2 = 1);
+        assert_eq!(b.log.first().map(String::as_str), Some("BULBASAUR snapped out of confusion!"));
+        assert!(used(&b));
+        // Paralysed: one in four "is paralyzed! It can't move!", which also ends a locked move.
+        let mut stopped = false;
+        for seed in 1..60 {
+            let (_, _, b) = run(seed, &|b| {
+                b.mons[0].status = 1 << 6;
+                b.mons[0].status2 |= 1 << 12;
+            });
+            if !used(&b) {
+                assert_eq!(b.log, vec!["BULBASAUR is paralyzed! It can't move!".to_string()]);
+                assert_eq!(b.mons[0].status2 & (1 << 12), 0, "the lock ends");
+                stopped = true;
+            }
+        }
+        assert!(stopped);
+        // TRUANT: loafs while its counter is set; the counter flips at the end of each turn.
+        let (_, _, mut b) = run(1, &|b| {
+            b.mons[0].ability = 54;
+            b.truant[0] = true;
+        });
+        assert_eq!(b.log, vec!["BULBASAUR is loafing around!".to_string()]);
+        b.chosen_move = [Some("MOVE_TACKLE".into()), Some("MOVE_GROWL".into())];
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(!b.truant[0]);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

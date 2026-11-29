@@ -1074,6 +1074,9 @@ pub struct Battle {
     /// or its move could not touch the target); cleared when a turn starts. THRASH's end of turn reads it.
     #[serde(default)]
     pub unable: [bool; 2],
+    /// gDisableStructs[].truantCounter: a TRUANT Pokémon loafs while it is set; it flips at the end of each turn.
+    #[serde(default)]
+    pub truant: [bool; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1223,6 +1226,7 @@ impl Battle {
             wrapped_move: [None, None],
             first_turn: [2, 2],
             unable: [false; 2],
+            truant: [false; 2],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1262,6 +1266,7 @@ impl Battle {
             wrapped_move: [None, None],
             first_turn: [2, 2],
             unable: [false; 2],
+            truant: [false; 2],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1297,6 +1302,7 @@ impl Battle {
             wrapped_move: [None, None],
             first_turn: [2, 2],
             unable: [false; 2],
+            truant: [false; 2],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1748,6 +1754,7 @@ impl Battle {
     pub fn send_in(&mut self, side: usize, mon: Mon) {
         self.mons[side] = mon;
         self.first_turn[side] = 2;
+        self.truant[side] = false;
         self.mons[side ^ 1].status2 &= !(0b111 << 13);
         self.wrapped_move[side ^ 1] = None;
         self.locked_move[side] = None;
@@ -1969,21 +1976,26 @@ impl Battle {
         let id = self.mons[1].moves[slot].clone();
         self.chosen_move = [None, Some(id.clone())];
         let mv = &data.moves[&id];
-        if self.sleep_stops(1)
-            || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
-            || self.recharge_stops(1)
-            || self.flinch_stops(1)
-            || self.confusion_stops(1, data)
-            || self.paralysis_stops(1)
+        // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
+        // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
+        let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id));
+        if engine.is_none()
+            && (self.sleep_stops(1)
+                || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
+                || self.recharge_stops(1)
+                || self.flinch_stops(1)
+                || self.confusion_stops(1, data)
+                || self.paralysis_stops(1))
         {
             if self.winner.is_none() {
                 self.end_turn_status_damage(data);
             }
             return Ok(());
         }
-        self.thaw_for_move(1, &mv.effect);
-        // M2 (hidden switch): a move whose whole script is built runs on the new engine.
-        if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
+        if engine.is_none() {
+            self.thaw_for_move(1, &mv.effect);
+        }
+        if let Some(all) = engine {
             crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
             if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
@@ -2177,19 +2189,24 @@ impl Battle {
             }
             let id = self.mons[actor].moves[slots[actor]].clone();
             let mv = &data.moves[&id];
-            if self.sleep_stops(actor)
-                || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
-                || self.recharge_stops(actor)
-                || self.flinch_stops(actor)
-                || self.confusion_stops(actor, data)
-                || self.paralysis_stops(actor)
+            // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
+            // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
+            // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
+            let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id));
+            if engine.is_none()
+                && (self.sleep_stops(actor)
+                    || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
+                    || self.recharge_stops(actor)
+                    || self.flinch_stops(actor)
+                    || self.confusion_stops(actor, data)
+                    || self.paralysis_stops(actor))
             {
                 continue;
             }
-            self.thaw_for_move(actor, &mv.effect);
-            // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
-            // battle's tutorial (which keeps its own lines).
-            if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
+            if engine.is_none() {
+                self.thaw_for_move(actor, &mv.effect);
+            }
+            if let Some(all) = engine {
                 crate::engine::run_move_in_turn(self, all, actor, slots[actor], actor == first)?;
                 if self.mons[foe].hp == 0 {
                     self.resolve_faint(data, actor);
