@@ -119,6 +119,8 @@ fn sure_hit(b: &Battle, r: &Run) -> bool {
     b.mons[r.foe].status3 & (0b11 << 3) != 0 && b.sure_hit_by[r.foe] == Some(r.actor)
 }
 
+/// STATUS3_ROOTED (include/constants/battle.h).
+const STATUS3_ROOTED: u32 = 1 << 10;
 /// STATUS3_MUDSPORT and STATUS3_WATERSPORT (include/constants/battle.h).
 const STATUS3_MUDSPORT: u32 = 1 << 16;
 const STATUS3_WATERSPORT: u32 = 1 << 17;
@@ -2098,6 +2100,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(0))?;
                 }
             }
+            // Cmd_trysetroots: INGRAIN roots the user (STATUS3_ROOTED: no switch or escape, battle.rs's checks);
+            // rooted already, it jumps (fails).
+            "trysetroots" => {
+                if b.mons[actor].status3 & STATUS3_ROOTED != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    b.mons[actor].status3 |= STATUS3_ROOTED;
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2245,6 +2256,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: INGRAIN.
+    "trysetroots",
     // M3: HIDDEN POWER, BELLY DRUM, HAZE, FAKE OUT.
     "hiddenpowercalc", "maxattackhalvehp", "normalisebuffs", "jumpifnotfirstturn",
     // M3: SONIC BOOM, DRAGON RAGE, SAFEGUARD.
@@ -2314,13 +2327,12 @@ pub fn missing(data: &BattleData, move_id: &str, built: &[&str]) -> Vec<String> 
 /// battler in ENDTURN_ORDER's order, then the turn's random number (gRandomTurnNumber = Random()). Built: the order
 /// (GetWhoStrikesFirst with this turn's chosen moves, a draw on a speed tie), SAFEGUARD's end, and poison, bad
 /// poison and burn damage, LEECH SEED's drain and a trap's turns. A state whose end-of-turn step is not built yet
-/// (INGRAIN, a nightmare, a curse) stops with its name. UPROAR's and THRASH's turns run down here too. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
+/// (a nightmare, a curse) stops with its name. UPROAR's and THRASH's turns run down here too. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
 /// abilities part) and held items. The faints are the battle's to resolve after (M4 note 10).
 pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // A status whose end-of-turn step is not built yet.
     for (side, mon) in b.mons.iter().enumerate() {
         let unbuilt = [
-            (mon.status3 & (1 << 10), "INGRAIN"),
             (mon.status2 & (1 << 27), "a nightmare"),
             (mon.status2 & (1 << 28), "a curse"),
         ];
@@ -2398,6 +2410,11 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // DoBattlerEndTurnEffects, each battler through every step before the next.
     for side in order {
         let max = i64::from(b.mons[side].stats[0]);
+        // ENDTURN_INGRAIN (battle_util.c 760-772): rooted, hurt and not fainted, a sixteenth back (at least 1).
+        let m = &b.mons[side];
+        if m.status3 & STATUS3_ROOTED != 0 && m.hp != m.stats[0] && m.hp != 0 {
+            run_script(b, data, "BattleScript_IngrainTurnHeal", side, -(max / 16).max(1))?;
+        }
         // ENDTURN_ABILITIES (after INGRAIN): RAIN DISH (a sixteenth back in rain), SHED SKIN (a third, drawn only
         // when there is a status), SPEED BOOST (not on the turn it came in), TRUANT's counter flips (the
         // canceller's TRUANT step reads it).
@@ -3255,8 +3272,8 @@ old {:?}", new.log, old.log);
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.rng.calls - calls, 2);
         // What is not built yet is named.
-        b.mons[1].status3 |= 1 << 10;
-        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("INGRAIN"));
+        b.mons[1].status2 |= 1 << 27;
+        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("a nightmare"));
     }
 
     /// M3: WRAP traps for three to six turns from one draw, with the trapping move's line; each end of turn takes
@@ -4998,6 +5015,41 @@ old {:?}", new.log, old.log);
         b.play(&d2, 0).unwrap();
         assert!(failed(&b), "{:?}", b.log);
         set_on(false);
+    }
+
+    /// M3: INGRAIN roots the user with its line ("But it failed!" when rooted); each end of turn a rooted, hurt
+    /// Pokémon gets a sixteenth back (at least 1) with "absorbed nutrients", before the end-of-turn abilities; a
+    /// rooted one cannot be switched out or run away.
+    #[test]
+    fn ingrain_roots_and_heals() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_INGRAIN"));
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_INGRAIN"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        b.chosen_move = [Some("MOVE_INGRAIN".into()), Some("MOVE_GROWL".into())];
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(|l| l.replace('\n', " ")), Some("BULBASAUR planted its roots!".to_string()));
+        assert_ne!(b.mons[0].status3 & STATUS3_ROOTED, 0);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(String::as_str), Some("But it failed!"));
+        // The end of the turn: a sixteenth back; none at full HP.
+        b.mons[0].stats[0] = 100;
+        b.mons[0].hp = 50;
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].hp, 56);
+        assert!(b.log.iter().any(|l| l.replace('\n', " ") == "BULBASAUR absorbed nutrients with its roots!"), "{:?}", b.log);
+        b.mons[0].hp = 100;
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(b.log.is_empty(), "{:?}", b.log);
+        // Rooted: no switch, no escape.
+        assert!(b.switch_blocked().is_some_and(|l| l.contains("can't be switched out")));
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
