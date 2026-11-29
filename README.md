@@ -63,10 +63,11 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Action | Keyboard and mouse | Controller |
 |---|---|---|
 | Move | W A S D or the arrow keys | Left stick or D-pad |
-| Talk, interact, continue | Space or Enter | A |
+| Talk, interact, continue | Space | A |
+| Start menu | Enter | Menu |
 | Run | Hold Shift | Hold B |
 | Look around | Mouse (click the game first; Esc frees the mouse), Q / E | Right stick, LB / RB |
-| Settings | Tab | Menu |
+| Settings | Tab, or OPTION in the start menu | OPTION in the start menu |
 | Team: see your Pokémon, change their order | T | X |
 | Game speed 1x / 2x / 4x | Z | Hold L3 (press the left stick in) |
 | Fullscreen on or off | F12 (or F11, or Alt+Enter) | Hold View |
@@ -95,7 +96,7 @@ Pokémon FireRed, USA version (original or Rev 1), as a .gba file. Pokémon: Let
 No. Setup and the game work entirely offline on your PC.
 
 **How do I keep my progress?**
-Save whenever you like: press F5 while exploring, or open Settings (Tab, or Menu on a controller) and choose **Save**. When the game starts, it continues from your save.
+Save whenever you like: press F5 while exploring, or open the start menu (Enter, or Menu on a controller) and choose **SAVE**. When the game starts, it continues from your save.
 If the game closes before you save, it keeps a recovery point from your last battle, heal or map change. Next time it asks whether to continue from there or go back to your save.
 
 **I updated, and most Pokémon still show as a tuft of grass.**
@@ -105,13 +106,13 @@ Your Let's Go files were added by an older version. Open **FireRed Reforged 3D S
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
 
 **I'm stuck and can't move.**
-Open Settings and choose **I'm stuck** (U): you go back to the last Pokémon Center you used, or home, at no cost.
+Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): you go back to the last Pokémon Center you used, or home, at no cost.
 
 **I updated, but there's no battle music and Charmander's flame is missing.**
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story after the first rival battle. There's no start menu yet, so there are no Bag, Pokédex or Trainer Card screens and items can't be used; Settings, the Team screen and saving have their own keys. Pokémon level up but don't learn new moves or evolve yet. Your whole team fights in wild battles, but in trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights. The PC can't be opened yet, there's no shop (Mart clerks give you Poké Balls for free), and nicknames can't be set. Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled. Gastly, Koffing and Weezing are shown without their gas. Building interiors and some townspeople still use simple stand-in models, and there are no sound effects besides the music. Some letters show plainly for now: POKE BALL without its accent, and NIDORAN without its female and male signs. These are being worked on.
+The story after the first rival battle. The start menu has POKéMON, SAVE and OPTION so far: the Bag, Pokédex and Trainer Card screens aren't built yet, so items can't be used. Pokémon learn new moves as they level up but don't evolve yet. Your whole team fights in wild battles, but in trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights. The PC can't be opened yet, there's no shop (Mart clerks give you Poké Balls for free), and nicknames can't be set. Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled. Gastly, Koffing and Weezing are shown without their gas. Building interiors and some townspeople still use simple stand-in models, and there are no sound effects besides the music. NIDORAN is written without its female and male signs for now. These are being worked on.
 
 ## Credits and legal
 

@@ -105,6 +105,8 @@ enum Ctx {
     Battle { over: bool },
     /// The battle's team chooser (D-42): D-pad and A pick, B goes back.
     BattleTeam,
+    /// The start menu (BL-2977): D-pad moves, A chooses, B closes, X party order, Menu closes.
+    StartMenu,
     Choice,
     Dialogue,
     Starter,
@@ -226,8 +228,10 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
     let Source::Button(button) = source else {
         return vec![];
     };
+    // Menu opens and closes the start menu where you can walk (Enter on the keyboard, BL-2977); elsewhere
+    // it keeps its old job (the settings).
     if button == B::Start {
-        return vec![KeyCode::Tab];
+        return vec![if matches!(ctx, Ctx::Field | Ctx::StartMenu) { KeyCode::Enter } else { KeyCode::Tab }];
     }
     match ctx {
         Ctx::Menu => match button {
@@ -247,6 +251,12 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::RightTrigger2 => vec![KeyCode::Digit6],
             B::RightThumb => vec![KeyCode::KeyR],
             B::Select => vec![KeyCode::Escape],
+            _ => vec![],
+        },
+        Ctx::StartMenu => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::Backspace],
+            B::West => vec![KeyCode::KeyT],
             _ => vec![],
         },
         Ctx::BattleTeam => match button {
@@ -390,9 +400,12 @@ fn context(
     battle: &battle_screen::Screen,
     field: &field_screen::Field,
     session: &persistence::Session,
+    menu: &super::start_menu::StartMenu,
 ) -> Ctx {
     if p.menu {
         Ctx::Menu
+    } else if menu.open {
+        Ctx::StartMenu
     } else if battle.active && (battle.team.is_some() || !battle.learn.is_empty()) {
         Ctx::BattleTeam
     } else if battle.active {
@@ -424,16 +437,16 @@ pub(super) fn translate(
     pads: Query<(Entity, &Gamepad)>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut pad: ResMut<Pad>,
-    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>),
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<persistence::Session>, Res<super::start_menu::StartMenu>),
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
     (window, time): (Query<&Window, With<PrimaryWindow>>, Res<Time>),
 ) {
-    let (p, s, battle, field, session) = state;
+    let (p, s, battle, field, session, menu) = state;
     let pad = &mut *pad;
     pad.connected = !pads.is_empty() && !controllers_ignored();
-    let ctx = context(&p, &s, &battle, &field, &session);
+    let ctx = context(&p, &s, &battle, &field, &session, &menu);
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {
@@ -705,7 +718,7 @@ pub(super) fn field_controls(pad: &Pad, battle_slice: bool) -> String {
     use GamepadButton as B;
     let mut s = format!(
         // Same items as the keyboard line (it lists no orbit keys either), so it stays on one line.
-        "L-stick: Move   Hold {}: Run   {}: Interact   R-stick: Look   {}: Speed   {}: Settings   {}: Team",
+        "L-stick: Move   Hold {}: Run   {}: Interact   R-stick: Look   {}: Speed   {}: Menu   {}: Team",
         pad.name(B::East),
         pad.name(B::South),
         pad.name(B::LeftThumb),
@@ -800,7 +813,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 40;
+const EXPECTED_CHECKS: usize = 43;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -863,7 +876,7 @@ pub(super) fn pad_smoke(
     pad: Res<Pad>,
     pads: Query<(), With<Gamepad>>,
     keys: Res<ButtonInput<KeyCode>>,
-    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<persistence::Session>),
+    state: (Res<Preferences>, Res<Simulation>, Res<battle_screen::Screen>, Res<persistence::Session>, Res<super::start_menu::StartMenu>),
     texts: (
         Query<&Text, With<super::Hud>>,
         Query<&Text, With<battle_screen::ButtonLabel>>,
@@ -888,7 +901,7 @@ pub(super) fn pad_smoke(
         t.wait -= 1;
         return;
     }
-    let (p, s, battle, session) = state;
+    let (p, s, battle, session, menu) = state;
     let hud = texts.0.iter().next().map(|x| x.0.clone()).unwrap_or_default();
     let labels: Vec<String> = texts.1.iter().map(|x| x.0.clone()).collect();
     // The field text box is the Hud text's parent node.
@@ -1029,9 +1042,11 @@ pub(super) fn pad_smoke(
         }
         17 => {
             out.push(b(B::Start, 0.0));
-            t.check("Menu button opens settings", p.menu, format!("menu = {}", p.menu));
+            // BL-2977: Menu opens the start menu; the settings are its OPTION entry (POKéMON, SAVE, OPTION).
+            t.check("Menu button opens the start menu", menu.open, format!("start menu open = {}", menu.open));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-start-menu.png")));
             out.push(b(B::DPadDown, 1.0));
-            t.wait = 3;
+            t.wait = 20;
         }
         18 => {
             out.push(b(B::DPadDown, 0.0));
@@ -1043,6 +1058,25 @@ pub(super) fn pad_smoke(
         }
         20 => {
             out.push(b(B::DPadDown, 0.0));
+            out.push(b(B::South, 1.0));
+            t.wait = 3;
+        }
+        21 => {
+            out.push(b(B::South, 0.0));
+            t.check("A on OPTION opens settings", p.menu && !menu.open, format!("settings {} start menu {}", p.menu, menu.open));
+            out.push(b(B::DPadDown, 1.0));
+            t.wait = 3;
+        }
+        22 => {
+            out.push(b(B::DPadDown, 0.0));
+            t.wait = 3;
+        }
+        23 => {
+            out.push(b(B::DPadDown, 1.0));
+            t.wait = 3;
+        }
+        24 => {
+            out.push(b(B::DPadDown, 0.0));
             t.check("D-pad moves the settings cursor", pad.row == 2, format!("row = {} ({})", pad.row, MENU_ROWS[pad.row].1));
             t.check("settings show the cursor and controller buttons", hud.contains("> Third-person camera") && hud.contains("A: Toggle") && !hud.contains("Tab / Esc: Close"), format!("cursor line present: {}", hud.contains("> Third-person camera")));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-settings.png")));
@@ -1050,35 +1084,51 @@ pub(super) fn pad_smoke(
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
-        21 => {
+        25 => {
             out.push(b(B::South, 0.0));
             let now = p.third_person.to_string();
             t.check("A toggles the selected setting", now != t.mark, format!("third_person {} -> {now}", t.mark));
             t.wait = 3;
         }
-        22 => {
+        26 => {
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
-        23 => {
+        27 => {
             out.push(b(B::South, 0.0));
             let now = p.third_person.to_string();
             t.check("A toggles it back", now == t.mark, format!("third_person restored to {now}"));
             out.push(b(B::East, 1.0));
             t.wait = 3;
         }
-        24 => {
+        28 => {
             out.push(b(B::East, 0.0));
             t.check("B closes settings", !p.menu, format!("menu = {}", p.menu));
             t.wait = 10;
         }
-        25 => {
+        29 => {
+            // As in FireRed, closing OPTION returns to the start menu; B closes it.
+            t.check("closing settings returns to the start menu", menu.open, format!("start menu open = {}", menu.open));
+            out.push(b(B::East, 1.0));
+            t.wait = 3;
+        }
+        30 => {
+            out.push(b(B::East, 0.0));
+            t.wait = 3;
+        }
+        31 if !t.mark.starts_with("closed:") => {
+            t.check("B closes the start menu", !menu.open, format!("start menu open = {}", menu.open));
+            t.mark = "closed:".into();
+            t.step = step;
+            t.wait = 7;
+        }
+        31 => {
             t.mark_n = battle.battle.turn as usize;
             out.push(b(B::North, 1.0));
             // Keep Y held across the screen change: it must stay the battle key, not become move 4.
             t.wait = 20;
         }
-        26 if t.mark == "26: resting" => {
+        32 if t.mark == "26: resting" => {
             // A keyboard key the battle ignores, once the controller has rested (D-47): prompts must
             // switch back to keys mid-battle.
             if time.elapsed_secs() - t.mark_f < 0.4 {
@@ -1089,7 +1139,7 @@ pub(super) fn pad_smoke(
                 t.wait = 5;
             }
         }
-        26 => {
+        32 => {
             let turn = battle.battle.turn as usize;
             t.check("Y opens the rival battle", battle.active, format!("battle.active = {}", battle.active));
             t.check("held button does not leak into the battle", turn == t.mark_n, format!("turn {} -> {turn} while Y stayed held", t.mark_n));
@@ -1101,12 +1151,12 @@ pub(super) fn pad_smoke(
             t.mark_f = time.elapsed_secs();
             t.step = step;
         }
-        27 => {
+        33 => {
             kb.push(key_event(KeyCode::ShiftLeft, false));
             // The first key after controller use acts after a short hold-back (D-47).
             t.wait = 30;
         }
-        28 => {
+        34 => {
             let ok = labels.iter().any(|l| l == "Esc Return") && labels.iter().any(|l| l.starts_with("1  ")) && !labels.iter().any(|l| l == "View  Return");
             t.check("battle prompts follow a switch to the keyboard", ok, format!("labels: {labels:?}"));
             // A keyboard move: the battle redraws in keyboard mode whether or not the prompt-mode
@@ -1115,11 +1165,11 @@ pub(super) fn pad_smoke(
             kb.push(key_event(KeyCode::Digit1, true));
             t.wait = 3;
         }
-        29 => {
+        35 => {
             kb.push(key_event(KeyCode::Digit1, false));
             t.wait = 60;
         }
-        30 => {
+        36 => {
             let now = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             t.check("keyboard 1 still uses move 1 with a pad connected", now > t.mark_n, format!("turn*10000+log {} -> {now}", t.mark_n));
             // D-pad does nothing in battle (asserted below), so only the prompt-mode switch can redraw.
@@ -1127,11 +1177,11 @@ pub(super) fn pad_smoke(
             out.push(b(B::DPadUp, 1.0));
             t.wait = 3;
         }
-        31 => {
+        37 => {
             out.push(b(B::DPadUp, 0.0));
             t.wait = 5;
         }
-        32 => {
+        38 => {
             let now = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             t.check("D-pad leaves the battle unchanged", now == t.mark_n && battle.active, format!("turn*10000+log {} -> {now}, active {}", t.mark_n, battle.active));
             let ok = labels.iter().any(|l| l == "View  Return") && labels.iter().any(|l| l.starts_with("A  "));
@@ -1140,43 +1190,43 @@ pub(super) fn pad_smoke(
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
-        33 => {
+        39 => {
             out.push(b(B::South, 0.0));
             t.wait = 60;
         }
-        34 => {
+        40 => {
             let now = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             t.check("A uses move 1 in battle", now > t.mark_n, format!("turn*10000+log {} -> {now}", t.mark_n));
             out.push(b(B::Select, 1.0));
             t.wait = 3;
         }
-        35 => {
+        41 => {
             out.push(b(B::Select, 0.0));
             t.wait = 10;
         }
-        36 => {
+        42 => {
             t.check("View returns from the rival battle", !battle.active, format!("battle.active = {}", battle.active));
             t.wait = 10;
         }
-        37 => {
+        43 => {
             // Exploring again: View is F1, which hides the text box.
             out.push(b(B::Select, 1.0));
             t.wait = 3;
         }
-        38 => {
+        44 => {
             out.push(b(B::Select, 0.0));
             t.wait = 5;
         }
-        39 => {
+        45 => {
             t.check("View hides the text box while exploring", p.hud_hidden && !box_shown, format!("hud_hidden = {}, box shown = {box_shown}", p.hud_hidden));
             out.push(b(B::Select, 1.0));
             t.wait = 3;
         }
-        40 => {
+        46 => {
             out.push(b(B::Select, 0.0));
             t.wait = 5;
         }
-        41 => {
+        47 => {
             t.check("View shows the text box again", !p.hud_hidden && box_shown, format!("hud_hidden = {}, box shown = {box_shown}", p.hud_hidden));
             // Hold View: fullscreen switches (the hidden smoke window itself never changes mode).
             t.mark = p.fullscreen.to_string();
@@ -1184,26 +1234,26 @@ pub(super) fn pad_smoke(
             out.push(b(B::Select, 1.0));
             t.wait = 5;
         }
-        42 | 44 => {
+        48 | 50 => {
             let now = p.fullscreen.to_string();
             let held_for = time.elapsed_secs() - t.mark_f;
             if now == t.mark && held_for < 5.0 {
                 t.step = step; // keep holding: the hold time is seconds, not frames
                 t.wait = 5;
             } else {
-                let name = if step == 42 { "holding View switches fullscreen, not the text box" } else { "holding View again switches it back" };
+                let name = if step == 48 { "holding View switches fullscreen, not the text box" } else { "holding View again switches it back" };
                 t.check(name, now != t.mark && box_shown && !p.hud_hidden, format!("fullscreen {} -> {now} after {held_for:.2}s; box shown = {box_shown}", t.mark));
                 out.push(b(B::Select, 0.0));
                 t.wait = 10;
             }
         }
-        43 => {
+        49 => {
             t.mark = p.fullscreen.to_string();
             t.mark_f = time.elapsed_secs();
             out.push(b(B::Select, 1.0));
             t.wait = 5;
         }
-        45 => {
+        51 => {
             // A copy before the controller reading (D-47): the controller rests, an Up key arrives, and
             // 20 ms later the stick goes up. Then a walk with direction changes, copied arrows arriving
             // just before or after each change and repeating: the prompts must stay on the controller on
@@ -1214,21 +1264,21 @@ pub(super) fn pad_smoke(
             t.first_bad.clear();
             t.late_copy = None;
         }
-        46 if time.elapsed_secs() - t.mark_f < 0.4 => {
+        52 if time.elapsed_secs() - t.mark_f < 0.4 => {
             t.step = step;
         }
-        46 => {
+        52 => {
             kb.push(key_event(up, true));
             t.mark_f = time.elapsed_secs();
         }
-        47 if time.elapsed_secs() - t.mark_f < 0.02 => {
+        53 if time.elapsed_secs() - t.mark_f < 0.02 => {
             t.step = step;
         }
-        47 => {
+        53 => {
             out.push(a(GamepadAxis::LeftStickY, 1.0));
             t.mark_f = time.elapsed_secs();
         }
-        48 => {
+        54 => {
             if !(pad.shows_pad() && hud.contains("A: Interact")) {
                 t.bad += 1;
                 if t.first_bad.is_empty() {
@@ -1280,27 +1330,27 @@ pub(super) fn pad_smoke(
                 t.wait = 5;
             }
         }
-        49 => {
+        55 => {
             // A key arriving as a button goes down is dropped: it does not act.
             out.push(b(B::South, 1.0));
             kb.push(key_event(KeyCode::Enter, true));
             t.wait = 2;
         }
-        50 => {
+        56 => {
             let enter = keys.pressed(KeyCode::Enter);
             t.check("a key arriving with a controller press does not act (D-47)", !enter && pad.shows_pad(), format!("Enter pressed = {enter}, shows_pad = {}", pad.shows_pad()));
             out.push(b(B::South, 0.0));
             kb.push(key_event(KeyCode::Enter, false));
             t.wait = 10;
         }
-        51 => {
+        57 => {
             // D-47 rule 5: the trail has a line for the copies dropped above.
             let trail = std::fs::read_to_string(trail_path(&p.path)).unwrap_or_default();
             let dropped = trail.lines().filter(|l| l.contains("dropped")).count();
             let enter = trail.lines().any(|l| l.contains("dropped key Enter"));
             t.check("the input trail records the dropped copies (D-47)", dropped >= 3 && enter, format!("{dropped} dropped lines, Enter among them: {enter}"));
         }
-        52 => {
+        58 => {
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Disconnected)));
             t.wait = 10;
         }
@@ -1403,8 +1453,10 @@ mod tests {
         // press; in battle it still leaves the battle (asserted above).
         assert!(map(Ctx::Field, B::Select).is_empty());
         assert!(map(Ctx::Starter, B::Select).is_empty());
-        for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::Choice, fight, Ctx::Menu] {
-            assert_eq!(map(ctx, B::Start), [K::Tab], "{ctx:?}");
+        for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::Choice, fight, Ctx::Menu, Ctx::StartMenu] {
+            // Menu opens and closes the start menu where you can walk; elsewhere it is the settings key.
+            let want = if matches!(ctx, Ctx::Field | Ctx::StartMenu) { K::Enter } else { K::Tab };
+            assert_eq!(map(ctx, B::Start), [want], "{ctx:?}");
             // Nothing on a controller may reach Escape outside battle: at top level it quits the game.
             for b in BUTTONS {
                 assert!(!map(ctx, b).contains(&K::Escape) || matches!(ctx, Ctx::Battle { .. }), "{ctx:?} {b:?}");

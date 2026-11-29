@@ -163,6 +163,7 @@ fn shapes(icon: Icon) -> Vec<(Shape, Option<[u8; 4]>)> {
     const SKY: [u8; 4] = [0x2F, 0x8F, 0xE0, 255];
     const GOLD: [u8; 4] = [0xF2, 0xB0, 0x1E, 255];
     const TEAL: [u8; 4] = [0x17, 0xA7, 0xA0, 255];
+    const TEAL_DARK: [u8; 4] = [0x0E, 0x6F, 0x6A, 255];
     const SLATE: [u8; 4] = [0x6B, 0x7A, 0x90, 255];
     const RED: [u8; 4] = [0xC4, 0x3A, 0x17, 255];
     const BERRY: [u8; 4] = [0xC8, 0x3C, 0x8C, 255];
@@ -202,10 +203,13 @@ fn shapes(icon: Icon) -> Vec<(Shape, Option<[u8; 4]>)> {
             (Shape::Circle { c: v(0.5, 0.34), r: 0.15 }, Some(GOLD)),
             (Shape::Rect { c: v(0.5, 0.75), h: v(0.27, 0.15), r: 0.14 }, Some(GOLD)),
         ],
+        // A closed notebook: the darker spine on the left, two short lines on the cover.
         Icon::Save => vec![
-            (Shape::Line { a: v(0.3, 0.22), b: v(0.3, 0.78), w: 0.14 }, Some(TEAL)),
-            (Shape::Line { a: v(0.7, 0.22), b: v(0.7, 0.78), w: 0.14 }, Some(TEAL)),
-            (Shape::Line { a: v(0.3, 0.5), b: v(0.7, 0.5), w: 0.12 }, Some(TEAL)),
+            (Shape::Rect { c: v(0.52, 0.5), h: v(0.28, 0.34), r: 0.07 }, Some(TEAL_DARK)),
+            (Shape::Rect { c: v(0.57, 0.5), h: v(0.23, 0.34), r: 0.07 }, Some(TEAL)),
+            (Shape::Rect { c: v(0.41, 0.5), h: v(0.07, 0.34), r: 0. }, Some(TEAL)),
+            (Shape::Line { a: v(0.47, 0.36), b: v(0.69, 0.36), w: 0.06 }, Some(W)),
+            (Shape::Line { a: v(0.47, 0.5), b: v(0.62, 0.5), w: 0.06 }, Some(W)),
         ],
         Icon::Options => vec![
             (Shape::Line { a: v(0.18, 0.3), b: v(0.82, 0.3), w: 0.07 }, Some(SLATE)),

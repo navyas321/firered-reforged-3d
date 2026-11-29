@@ -70,6 +70,9 @@ pub const DISC_EDGE: Color = Color::srgb_u8(0xFF, 0xD0, 0xA8);
 pub const GROUND_SHADOW: Color = Color::srgba_u8(120, 60, 10, 107);
 /// Text and glyphs on an accent or on the prompt bar.
 pub const ON_ACCENT: Color = Color::WHITE;
+/// The pipeline warm-up node (ui_parts::warm): one pixel, all but transparent.
+pub const WARM_SIZE: f32 = 1.;
+pub const WARM_COLOUR: Color = Color::srgba(0., 0., 0., 0.004);
 /// A picture drawn as it is (no tint), and nothing at all.
 pub const UNTINTED: Color = Color::WHITE;
 pub const CLEAR: Color = Color::NONE;
@@ -274,6 +277,12 @@ pub const BIG_DISC_EDGE: Color = Color::srgb_u8(0xFF, 0xC9, 0x99);
 pub const BIG_PICTURE: f32 = 274.;
 /// An item on the big disc.
 pub const BIG_ITEM: f32 = 150.;
+/// FireRed's battle pictures are 64 px: drawn at 1x in a card and 3x in the big disc (whole pixels).
+pub const BATTLE_CARD: f32 = 64.;
+pub const BATTLE_BIG: f32 = 192.;
+/// A Pokemon with no model and no battle picture: a plain disc with its first letter.
+pub const LETTER_DISC: Color = PAPER_2;
+pub const LETTER_INK: Color = INK_SOFT;
 pub const BIG_PICTURE_OFFSET: (f32, f32) = (-12., -30.);
 pub const GROUND_INSET: f32 = 40.;
 pub const GROUND_BOTTOM: f32 = 14.;
@@ -351,6 +360,9 @@ pub const ROW_COUNT: Type = Type { bold: true, size: 19. };
 pub const HEADER_INFO: Type = Type { bold: true, size: 19. };
 pub const TAB: Type = Type { bold: true, size: 16. };
 pub const DETAIL_NUMBER: Type = Type { bold: true, size: 24. };
+/// The first letter on a letter disc, in a card and in the big disc.
+pub const LETTER_CARD: Type = Type { bold: true, size: 28. };
+pub const LETTER_BIG: Type = Type { bold: true, size: 110. };
 /// Nothing smaller than this at 720p.
 #[cfg(test)]
 pub const MIN_TEXT: f32 = 11.;
@@ -414,6 +426,8 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("ink on paper-2".into(), INK, PAPER_2, PANEL_BUTTON),
         ("soft ink on paper-2".into(), INK_SOFT, PAPER_2, BODY_SMALL),
         ("fainted ink on fainted card".into(), FAINTED_INK, FAINTED, CARD_NAME),
+        ("a letter on its disc".into(), LETTER_INK, LETTER_DISC, LETTER_CARD),
+        ("a fainted Pokemon's letter".into(), LETTER_INK, FAINTED_DISC, LETTER_CARD),
         ("white on the prompt bar".into(), ON_ACCENT, BAR.with_alpha(1.), PROMPT),
         ("ink on a white glyph".into(), INK, ON_ACCENT, GLYPH_TEXT),
         ("ink on a selected tab".into(), INK, PAPER, TAB),

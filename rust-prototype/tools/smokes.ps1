@@ -19,6 +19,9 @@ $smokes = @(
     @{ Mode = 'roam-smoke' },
     @{ Mode = 'battle-flow-smoke' },
     @{ Mode = 'team-smoke' },
+    # The start menu with no Let's Go models at all, and with one kind missing among five with models.
+    @{ Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-models') },
+    @{ Mode = 'team-smoke'; Arguments = @('--team-smoke', '--hide-model', 'caterpie') },
     @{ Mode = 'service-smoke' }
 )
 $failed = 0
@@ -32,6 +35,12 @@ foreach ($how in $smokes) {
         $line = "$label passed"
         if ($r -and $r.checks) { $line += ' ' + @($r.checks | Where-Object { $_.passed }).Count + ' / ' + @($r.checks).Count }
         if ($r) { $line += ' (' + $r.commit + ')' }
+        # Each run's pictures, kept apart (the next run of the same smoke deletes them from the run folder).
+        if ($r -and $r.pictures) {
+            $keep = Join-Path (Join-Path $r.run_dir 'pictures') ($label -replace '[^\w-]+', '_')
+            New-Item -ItemType Directory -Force $keep | Out-Null
+            foreach ($pic in $r.pictures) { Copy-Item -ErrorAction SilentlyContinue (Join-Path $r.run_dir $pic) $keep }
+        }
     } catch {
         $line = "$label FAILED: $($_.Exception.Message)"
         $failed++

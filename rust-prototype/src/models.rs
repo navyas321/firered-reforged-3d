@@ -84,6 +84,21 @@ struct Model {
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
+/// A model file that is never there (a kind the catalog does not hold, or --break-model).
+const MISSING: &str = "models/missing/missing.glb";
+
+/// The assets folder beside the exe (else ./assets).
+pub(super) fn asset_root() -> std::path::PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into())
+}
+
+/// A kind's model key: its FireRed name, lower case (nidoran_f, mr_mime), whatever the player named it.
+pub(super) fn species_key(data: &firered_native_prototype::core::Data, species: u16) -> String {
+    data.ids
+        .iter()
+        .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
+        .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").to_lowercase())
+}
 impl Catalog {
     /// Every imported Pokémon, in Pokédex order (the look report's list).
     pub(super) fn pokemon_keys(&self) -> Vec<String> {
@@ -108,14 +123,21 @@ impl Catalog {
         self.0.get(key).filter(|m| m.field_idle).map(|m| m.field_low_m)
     }
     fn scene(&self, key: &str) -> Handle<Scene> {
-        self.1.load(GltfAssetLabel::Scene(0).from_asset(self.0[key].path.clone()))
+        self.1.load(GltfAssetLabel::Scene(0).from_asset(self.path(key)))
     }
-    /// The model file's asset path.
+    /// The model file's asset path. Every caller checks `has` first or takes the key from the catalog; a
+    /// kind it does not hold gets a file that is not there, so it is not drawn (the game goes on).
     pub(super) fn path(&self, key: &str) -> String {
-        self.0[key].path.clone()
+        match self.0.get(key) {
+            Some(m) => m.path.clone(),
+            None => {
+                warn!("no model for {key}");
+                MISSING.into()
+            }
+        }
     }
     fn gltf(&self, key: &str) -> Handle<bevy::gltf::Gltf> {
-        self.1.load(self.0[key].path.clone())
+        self.1.load(self.path(key))
     }
     /// How a roaming Pokémon with this model gets around (BL-2866), at its base-Speed pace (D-17).
     pub(super) fn movement(&self, key: &str) -> Option<firered_native_prototype::roam::Movement> {
@@ -536,8 +558,13 @@ pub(super) fn setup(
 ) {
     // assets/models/slice-models.json beside the exe (written by tools/letsgo importers from the
     // player's own Let's Go RomFS) overrides the built-in default, so release builds can use imported models.
-    let asset_root = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
-    let runtime: Option<Vec<serde_json::Value>> = std::fs::read_to_string(asset_root.join("models/slice-models.json")).ok()
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    // Test runs: as if the player had added no Let's Go files (--no-models: only the built-in list), as
+    // if some kinds had failed to import (--hide-model a,b), or as if a model file were missing
+    // (--break-model a).
+    let no_models = args.iter().any(|a| a == "--no-models");
+    let runtime: Option<Vec<serde_json::Value>> = (!no_models).then(|| std::fs::read_to_string(asset_root().join("models/slice-models.json")).ok()).flatten()
         .and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok())
         .filter(|m| m.iter().any(|e| e["key"] == "red"));
     let manifest: Vec<serde_json::Value> = runtime.unwrap_or_else(|| serde_json::from_str(include_str!("../models-default.json")).expect("Default model manifest"));
@@ -562,7 +589,14 @@ pub(super) fn setup(
             field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
         });
     }
-    let args: Vec<String> = std::env::args().collect();
+    for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
+        catalog.0.remove(k);
+    }
+    for k in arg("--break-model").iter().flat_map(|l| l.split(',')) {
+        if let Some(m) = catalog.0.get_mut(k) {
+            m.path = MISSING.into();
+        }
+    }
     let key = args.iter().position(|a| a == "--model-key").and_then(|i| args.get(i + 1)).map_or("red", String::as_str);
     assert!(catalog.0.contains_key(key), "Unknown preview model {key}");
     spawn(&mut c, &catalog, key, Role::Player, Vec3::ZERO);

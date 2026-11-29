@@ -645,6 +645,10 @@ pub struct State {
     pub events: Events,
     pub map: String,
     pub position: [i32; 2],
+    /// Seconds played (the start menu's chip and the Trainer Card; BL-2977). Optional in the save: an
+    /// older save loads with 0, and the save format number is unchanged.
+    #[serde(default)]
+    pub play_seconds: u64,
     #[serde(default = "default_respawn")]
     pub respawn: u16,
 }
@@ -765,6 +769,7 @@ impl State {
             events: Events::default(),
             map: "PalletTown_PlayersHouse_2F".into(),
             position: [6, 6],
+            play_seconds: 0,
             respawn: default_respawn(),
         }
     }

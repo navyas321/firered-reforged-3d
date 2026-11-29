@@ -1,0 +1,587 @@
+//! The start menu (BL-2977, menu look step L2; designs BL-2871 and BL-2961). Enter on the keyboard or
+//! Menu on a controller opens it wherever you can walk; the world stands still while it is open. The
+//! party is on the left (state only), FireRed's column on the right, FireRed's help sentence for the
+//! highlighted entry, and a prompt bar for the device in use. An entry appears once it is earned and
+//! once its screen exists: POKéMON (with a team) opens the Team screen, SAVE asks FireRed's question and
+//! saves on YES, OPTION opens the settings, EXIT closes; POKéDEX, BAG and the Trainer Card join with their screens (L3 to L6). The
+//! cursor stays where it was; the menu comes back after the Team screen or the settings close, as in
+//! FireRed. X (T on the keyboard) still opens party order directly (D-40).
+use super::ui_icons::{Icon, Icons};
+use super::ui_parts::{self as parts, CardInfo, CardState, Kit};
+use super::ui_tokens::{self as t, Accent, Fonts};
+use super::{Preferences, Simulation, battle_screen, field_screen, models, persistence, portraits, team_screen};
+use bevy::prelude::*;
+
+/// A start-menu entry, in FireRed's order (POKéDEX, BAG and the Trainer Card are shown from L3 to L6).
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Entry {
+    Pokedex,
+    Pokemon,
+    Bag,
+    Player,
+    Save,
+    Option,
+    Exit,
+}
+
+impl Entry {
+    pub fn label(self) -> &'static str {
+        match self {
+            Entry::Pokedex => "POKéDEX",
+            Entry::Pokemon => "POKéMON",
+            Entry::Bag => "BAG",
+            Entry::Player => "RED",
+            Entry::Save => "SAVE",
+            Entry::Option => "OPTION",
+            Entry::Exit => "EXIT",
+        }
+    }
+    fn icon(self) -> (Icon, Accent) {
+        match self {
+            Entry::Pokedex => (Icon::Pokedex, Accent::Leaf),
+            Entry::Pokemon => (Icon::Pokemon, Accent::Flame),
+            Entry::Bag => (Icon::Bag, Accent::Sky),
+            Entry::Player => (Icon::Trainer, Accent::Gold),
+            Entry::Save => (Icon::Save, Accent::Teal),
+            Entry::Option => (Icon::Options, Accent::Slate),
+            Entry::Exit => (Icon::Exit, Accent::Flame),
+        }
+    }
+    /// FireRed's help sentence for the entry (strings.c, gStartMenuDesc_*), on one line.
+    pub fn help(self) -> &'static str {
+        match self {
+            Entry::Pokedex => "A device that records POKéMON secrets upon meeting or catching them.",
+            Entry::Pokemon => "Check and organize POKéMON that are traveling with you in your party.",
+            Entry::Bag => "Equipped with pockets for storing items you bought, received, or found.",
+            Entry::Player => "Check your money and other game data.",
+            Entry::Save => "Save your game with a complete record of your progress to take a break.",
+            Entry::Option => "Adjust various game settings such as text speed, game rules, etc.",
+            Entry::Exit => "Close this MENU window.",
+        }
+    }
+}
+
+/// The entries shown: FireRed's order, each once it is earned (POKéMON with a team) and once its screen
+/// is built (POKéDEX, BAG and the Trainer Card come with steps L3 to L6).
+pub(super) fn entries(has_team: bool) -> Vec<Entry> {
+    let mut v = Vec::new();
+    if has_team {
+        v.push(Entry::Pokemon);
+    }
+    v.extend([Entry::Save, Entry::Option, Entry::Exit]);
+    v
+}
+
+/// One press on the open menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Press {
+    Up,
+    Down,
+    /// A (Space or Enter).
+    Choose,
+    /// B (Esc, Backspace or Shift), or Menu again (Enter on the keyboard toggles through Choose).
+    Back,
+    /// X (T on the keyboard): party order.
+    PartyOrder,
+}
+
+/// What a press asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Stay,
+    Close,
+    Open(Entry),
+}
+
+/// The navigation table (BL-2871 test 1): the cursor after a press and what it asks for. Up and down
+/// wrap around the column.
+pub(super) fn press(entries: &[Entry], cursor: usize, p: Press) -> (usize, Action) {
+    let n = entries.len().max(1);
+    let cursor = cursor.min(n - 1);
+    match p {
+        Press::Up => ((cursor + n - 1) % n, Action::Stay),
+        Press::Down => ((cursor + 1) % n, Action::Stay),
+        Press::Choose => match entries.get(cursor) {
+            Some(Entry::Exit) | None => (cursor, Action::Close),
+            Some(e) => (cursor, Action::Open(*e)),
+        },
+        Press::Back => (cursor, Action::Close),
+        Press::PartyOrder if entries.contains(&Entry::Pokemon) => (cursor, Action::Open(Entry::Pokemon)),
+        Press::PartyOrder => (cursor, Action::Stay),
+    }
+}
+
+/// FireRed's question on SAVE.
+pub(super) const SAVE_QUESTION: &str = "Would you like to save the game?";
+
+/// One press while SAVE's question is asked: the highlighted answer after it (true = YES), and the answer
+/// given: Some(true) saves, Some(false) goes back to the menu, None keeps asking.
+pub(super) fn ask(yes: bool, p: Press) -> (bool, Option<bool>) {
+    match p {
+        Press::Up | Press::Down => (!yes, None),
+        Press::Choose => (yes, Some(yes)),
+        Press::Back => (yes, Some(false)),
+        Press::PartyOrder => (yes, None),
+    }
+}
+
+/// Where the menu returns once a screen it opened closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Back {
+    Team,
+    Settings,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct StartMenu {
+    pub open: bool,
+    /// The entry the cursor was on (kept between openings, as in FireRed).
+    last: Option<Entry>,
+    cursor: usize,
+    back_to: Option<Back>,
+    /// Opened or closed this frame: the key that did it must not also act on the field.
+    pub just_changed: bool,
+    root: Option<Entity>,
+    /// What the drawn menu shows; it is drawn again when this changes.
+    drawn: Option<String>,
+    /// The kinds the portraits were drawn for.
+    portrait_keys: Vec<String>,
+    /// Seconds of play not yet counted into the save.
+    play_fraction: f32,
+    /// SAVE's question is open, with YES (true) or NO highlighted.
+    pub asking: Option<bool>,
+}
+
+impl StartMenu {
+    /// The field leaves the keys alone while the menu is open or changed this frame.
+    pub fn blocks_field(&self) -> bool {
+        self.open || self.just_changed
+    }
+}
+
+/// Where the menu may open: where you can walk (as the Team screen, D-40), not on the Team screen.
+fn can_open(p: &Preferences, s: &Simulation, battle: &battle_screen::Screen, returning: bool, field: &field_screen::Field, session: &persistence::Session, team: &team_screen::Team) -> bool {
+    !p.menu
+        && !team.open
+        && !team.just_closed
+        && !battle.active
+        && !returning
+        && s.game.dialogue.is_none()
+        && !field.active()
+        && !s.game.busy()
+        && session.question.is_none()
+}
+
+/// Before the field's input: opens and closes the menu, moves the cursor, acts on a choice, comes back
+/// after the Team screen or the settings, and counts play time.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn controls(
+    mut menu: ResMut<StartMenu>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut p: ResMut<Preferences>,
+    s: Res<Simulation>,
+    battle: Res<battle_screen::Screen>,
+    field: Res<field_screen::Field>,
+    mut session: ResMut<persistence::Session>,
+    mut team: ResMut<team_screen::Team>,
+    director: Res<super::battle_director::Director>,
+    time: Res<Time<Real>>,
+) {
+    let menu = &mut *menu;
+    menu.just_changed = false;
+    // Play time (the top-left chip; saved with the game), once a game is under way.
+    if session.question.is_none() && !session.state.party.is_empty() {
+        menu.play_fraction += time.delta_secs();
+        let whole = menu.play_fraction.floor();
+        if whole >= 1. {
+            session.state.play_seconds = session.state.play_seconds.saturating_add(whole as u64);
+            menu.play_fraction -= whole;
+        }
+    }
+    // Back from a screen the menu opened.
+    match menu.back_to {
+        Some(Back::Team) if !team.open => {
+            menu.back_to = None;
+            menu.open = true;
+            menu.just_changed = true;
+            return;
+        }
+        Some(Back::Settings) if !p.menu => {
+            menu.back_to = None;
+            menu.open = true;
+            menu.just_changed = true;
+            return;
+        }
+        Some(_) => return,
+        None => {}
+    }
+    let list = entries(!session.state.party.is_empty());
+    if !menu.open {
+        if keys.just_pressed(KeyCode::Enter) && can_open(&p, &s, &battle, director.returning(), &field, &session, &team) {
+            menu.open = true;
+            menu.just_changed = true;
+            menu.cursor = menu.last.and_then(|e| list.iter().position(|x| *x == e)).unwrap_or(0);
+        }
+        return;
+    }
+    if battle.active {
+        menu.open = false;
+        menu.just_changed = true;
+        return;
+    }
+    // SAVE's question: left, right, up or down move between YES and NO; A answers; B is NO.
+    if let Some(yes) = menu.asking {
+        let keys_for = [
+            (KeyCode::ArrowLeft, Press::Up),
+            (KeyCode::KeyA, Press::Up),
+            (KeyCode::ArrowUp, Press::Up),
+            (KeyCode::KeyW, Press::Up),
+            (KeyCode::ArrowRight, Press::Down),
+            (KeyCode::KeyD, Press::Down),
+            (KeyCode::ArrowDown, Press::Down),
+            (KeyCode::KeyS, Press::Down),
+            (KeyCode::Space, Press::Choose),
+            (KeyCode::Enter, Press::Back),
+            (KeyCode::Escape, Press::Back),
+            (KeyCode::Backspace, Press::Back),
+            (KeyCode::ShiftLeft, Press::Back),
+        ];
+        if let Some((_, pr)) = keys_for.iter().find(|(k, _)| keys.just_pressed(*k)) {
+            let (yes, answer) = ask(yes, *pr);
+            menu.asking = Some(yes);
+            match answer {
+                Some(true) => {
+                    // As F5: the line shows in the text box once the menu closes.
+                    let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+                    session.notice = Some((line, 4.));
+                    menu.asking = None;
+                    menu.open = false;
+                    menu.just_changed = true;
+                }
+                Some(false) => menu.asking = None,
+                None => {}
+            }
+        }
+        return;
+    }
+    let presses = [
+        (KeyCode::ArrowUp, Press::Up),
+        (KeyCode::KeyW, Press::Up),
+        (KeyCode::ArrowDown, Press::Down),
+        (KeyCode::KeyS, Press::Down),
+        (KeyCode::Space, Press::Choose),
+        (KeyCode::Enter, Press::Back),
+        (KeyCode::Escape, Press::Back),
+        (KeyCode::Backspace, Press::Back),
+        (KeyCode::ShiftLeft, Press::Back),
+        (KeyCode::KeyT, Press::PartyOrder),
+    ];
+    for (key, pr) in presses {
+        if !keys.just_pressed(key) {
+            continue;
+        }
+        let (cursor, action) = press(&list, menu.cursor, pr);
+        menu.cursor = cursor;
+        menu.last = list.get(cursor).copied();
+        match action {
+            Action::Stay => {}
+            Action::Close => {
+                menu.open = false;
+                menu.just_changed = true;
+            }
+            Action::Open(Entry::Pokemon) => {
+                menu.open = false;
+                menu.just_changed = true;
+                team.open = true;
+                team.cursor = 0;
+                team.picked = None;
+                menu.back_to = Some(Back::Team);
+            }
+            Action::Open(Entry::Option) => {
+                menu.open = false;
+                menu.just_changed = true;
+                p.menu = true;
+                p.reset_pending = false;
+                menu.back_to = Some(Back::Settings);
+            }
+            Action::Open(Entry::Save) => menu.asking = Some(true),
+            Action::Open(_) => {}
+        }
+        break;
+    }
+}
+
+/// The map's name as the chip shows it ("ROUTE 1").
+fn place(s: &Simulation) -> String {
+    s.world.maps.iter().find(|m| m.id == s.game.map).map_or_else(|| s.game.map.to_uppercase(), |m| m.name.to_uppercase())
+}
+
+/// Draws the menu while it is open (and its portraits once per team), removes it when it closes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw(
+    mut c: Commands,
+    mut menu: ResMut<StartMenu>,
+    session: Res<persistence::Session>,
+    s: Res<Simulation>,
+    fonts: Option<Res<Fonts>>,
+    icons: Option<Res<Icons>>,
+    pad: Res<super::gamepad::Pad>,
+    portraits: Res<portraits::Portraits>,
+) {
+    let menu = &mut *menu;
+    if !menu.open {
+        if let Some(root) = menu.root.take() {
+            c.entity(root).despawn();
+        }
+        menu.drawn = None;
+        return;
+    }
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let list = entries(!session.state.party.is_empty());
+    let cursor = menu.cursor.min(list.len().saturating_sub(1));
+    let pad_ui = pad.shows_pad();
+    let state = format!(
+        "{cursor} {list:?} {:?} {} {} {} {} {pad_ui} {}",
+        menu.asking,
+        session.state.money,
+        session.state.play_seconds / 60,
+        place(&s),
+        portraits.done,
+        session.state.party.iter().map(|m| format!("{}:{}:{}:{}", m.species, m.level, m.hp, m.status)).collect::<Vec<_>>().join(",")
+    );
+    if menu.drawn.as_ref() == Some(&state) {
+        return;
+    }
+    if let Some(root) = menu.root.take() {
+        c.entity(root).despawn();
+    }
+    menu.drawn = Some(state);
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
+    let cards: Vec<CardInfo> = session
+        .state
+        .party
+        .iter()
+        .enumerate()
+        .map(|(i, m)| CardInfo {
+            name: super::battle_screen::party_name_of(&session.data, m),
+            level: m.level,
+            hp: m.hp,
+            max_hp: m.stats[0],
+            gender: gender(&session.data, m),
+            status: if m.hp == 0 { Some("FNT") } else { status_word(m.status) },
+            portrait: Some(portraits.picture(i)),
+        })
+        .collect();
+    let time = play_clock(session.state.play_seconds);
+    let money = format!("${}", group_thousands(session.state.money));
+    use bevy::input::gamepad::GamepadButton as Gb;
+    let prompts: Vec<(&str, &str)> = if pad_ui {
+        vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")]
+    } else {
+        vec![("Space", "OK"), ("Esc", "BACK"), ("T", "PARTY ORDER")]
+    };
+    let help = list.get(cursor).map_or("", |e| e.help());
+    let root = c
+        .spawn((
+            Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+            GlobalZIndex(t::MENU_Z),
+        ))
+        .with_children(|root| {
+            parts::dim(root);
+            root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::CHIP_TOP), ..default() })
+                .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &place(&s), Some(&time)));
+            root.spawn(Node { position_type: PositionType::Absolute, right: px(t::MARGIN), top: px(t::CHIP_TOP), ..default() })
+                .with_children(|x| parts::info_chip(x, &kit, Icon::Coin, &money, None));
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: px(t::MARGIN),
+                top: px(t::COLUMN_TOP),
+                width: px(t::CARD_W),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(t::GAP_CARDS),
+                ..default()
+            })
+            .with_children(|p| {
+                for info in &cards {
+                    parts::card(p, &kit, info, if info.hp == 0 { CardState::Fainted } else { CardState::Normal }, Accent::Flame);
+                }
+            });
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                right: px(t::MARGIN),
+                top: px(t::COLUMN_TOP),
+                width: px(t::MENU_W),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(t::GAP_BUTTONS),
+                ..default()
+            })
+            .with_children(|m| {
+                for (i, e) in list.iter().enumerate() {
+                    let (icon, accent) = e.icon();
+                    parts::menu_button(m, &kit, e.label(), icon, accent, i == cursor, Accent::Flame);
+                }
+            });
+            parts::help_line(root, &kit, help);
+            parts::prompt_bar(root, &kit, &prompts);
+            // SAVE's question, in the middle of the screen.
+            if let Some(yes) = menu.asking {
+                root.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100.),
+                    height: percent(100.),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|q| parts::dialog(q, &kit, SAVE_QUESTION, yes, None, Accent::Teal));
+            }
+        })
+        .id();
+    menu.root = Some(root);
+}
+
+/// Play time as hours and minutes ("3:42"), as FireRed's Trainer Card writes it.
+pub(super) fn play_clock(secs: u64) -> String {
+    format!("{}:{:02}", secs / 3600, secs / 60 % 60)
+}
+
+/// The Pokémon's gender from its personality and its kind's gender ratio (pokemon.c GetGenderFromSpeciesAndPersonality).
+/// The kind's gender ratio is the u8 FireRed keeps (import_core.py): 0 male only, 254 female only, 255
+/// genderless, otherwise female when it is above the personality's low byte.
+pub(super) fn gender(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> Option<parts::Gender> {
+    let ratio: u32 = data.species.get(&m.species)?.fields.get("genderRatio")?.trim().parse().ok()?;
+    match ratio {
+        255 => None,
+        254 => Some(parts::Gender::Female),
+        0 => Some(parts::Gender::Male),
+        r if r > (m.personality & 0xFF) => Some(parts::Gender::Female),
+        _ => Some(parts::Gender::Male),
+    }
+}
+
+/// Draws the team's portraits whenever the team's kinds change (once per team, not on every opening),
+/// so they are ready when the menu opens. The style sheet draws its own.
+pub(super) fn portraits_for_team(
+    mut c: Commands,
+    mut menu: ResMut<StartMenu>,
+    session: Res<persistence::Session>,
+    sheet: Res<super::style_sheet::StyleSheet>,
+    (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
+    server: Res<AssetServer>,
+) {
+    if sheet.active() {
+        return;
+    }
+    // By kind, whatever the player named them (a nickname is not a model).
+    let keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+    if keys == menu.portrait_keys && !portraits.redraw {
+        return;
+    }
+    let Some(catalog) = catalog else { return };
+    portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
+    menu.portrait_keys = keys;
+}
+
+/// FireRed's battle-box word for a status (D-51).
+fn status_word(status: u32) -> Option<&'static str> {
+    if status & 7 != 0 {
+        Some("SLP")
+    } else if status & (1 << 3) != 0 || status & (1 << 7) != 0 {
+        Some("PSN")
+    } else if status & (1 << 4) != 0 {
+        Some("BRN")
+    } else if status & (1 << 5) != 0 {
+        Some("FRZ")
+    } else if status & (1 << 6) != 0 {
+        Some("PAR")
+    } else {
+        None
+    }
+}
+
+/// 1240 -> "1,240".
+pub(super) fn group_thousands(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_appear_in_firered_order_once_earned() {
+        // BL-2871 test 2: no POKéMON before a team.
+        assert_eq!(entries(false), vec![Entry::Save, Entry::Option, Entry::Exit]);
+        assert_eq!(entries(true), vec![Entry::Pokemon, Entry::Save, Entry::Option, Entry::Exit]);
+    }
+
+    #[test]
+    fn the_navigation_table_moves_wraps_opens_and_goes_back() {
+        // BL-2871 test 1: every press leads where the design says; back always closes.
+        let e = entries(true);
+        assert_eq!(press(&e, 0, Press::Up), (3, Action::Stay));
+        assert_eq!(press(&e, 3, Press::Down), (0, Action::Stay));
+        assert_eq!(press(&e, 0, Press::Choose), (0, Action::Open(Entry::Pokemon)));
+        assert_eq!(press(&e, 1, Press::Choose), (1, Action::Open(Entry::Save)));
+        assert_eq!(press(&e, 2, Press::Choose), (2, Action::Open(Entry::Option)));
+        assert_eq!(press(&e, 3, Press::Choose), (3, Action::Close));
+        for c in 0..e.len() {
+            assert_eq!(press(&e, c, Press::Back), (c, Action::Close));
+            assert_eq!(press(&e, c, Press::PartyOrder), (c, Action::Open(Entry::Pokemon)));
+        }
+        // Without a team, party order does nothing.
+        let none = entries(false);
+        assert_eq!(press(&none, 0, Press::PartyOrder), (0, Action::Stay));
+    }
+
+    #[test]
+    fn every_entry_has_firered_s_help_sentence_and_its_word() {
+        for e in [Entry::Pokedex, Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit] {
+            assert!(!e.help().is_empty() && !e.label().is_empty());
+        }
+        assert_eq!(Entry::Pokemon.help(), "Check and organize POKéMON that are traveling with you in your party.");
+        assert_eq!(group_thousands(1240), "1,240");
+        assert_eq!(play_clock(3 * 3600 + 42 * 60 + 17), "3:42");
+        assert_eq!(play_clock(59), "0:00");
+    }
+
+    #[test]
+    fn save_asks_first_yes_saves_no_and_b_go_back() {
+        let list = entries(true);
+        let save = list.iter().position(|e| *e == Entry::Save).unwrap();
+        assert_eq!(press(&list, save, Press::Choose), (save, Action::Open(Entry::Save)));
+        // YES is highlighted first; moving toggles; A answers what is highlighted.
+        assert_eq!(ask(true, Press::Choose), (true, Some(true)));
+        assert_eq!(ask(true, Press::Down), (false, None));
+        assert_eq!(ask(false, Press::Up), (true, None));
+        assert_eq!(ask(false, Press::Choose), (false, Some(false)));
+        // B never saves.
+        assert_eq!(ask(true, Press::Back), (true, Some(false)));
+        assert_eq!(ask(true, Press::PartyOrder), (true, None));
+    }
+
+    #[test]
+    fn a_card_s_gender_follows_the_kind_s_ratio_and_the_personality() {
+        let data = firered_native_prototype::core::Data::source();
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut mon = |kind: &str, personality: u32| {
+            let id = data.id(kind).unwrap();
+            firered_native_prototype::core::Pokemon::create(&data, &mut rng, id, 5, 0, Some(personality), firered_native_prototype::core::OtId::Player, 1).unwrap()
+        };
+        // Bulbasaur: 12.5% female (ratio 31): female below 31, male from 31.
+        assert_eq!(gender(&data, &mon("SPECIES_BULBASAUR", 0x10)), Some(parts::Gender::Female));
+        assert_eq!(gender(&data, &mon("SPECIES_BULBASAUR", 0x1F)), Some(parts::Gender::Male));
+        assert_eq!(gender(&data, &mon("SPECIES_NIDORAN_F", 0xFF)), Some(parts::Gender::Female));
+        assert_eq!(gender(&data, &mon("SPECIES_NIDORAN_M", 0x00)), Some(parts::Gender::Male));
+        assert_eq!(gender(&data, &mon("SPECIES_MAGNEMITE", 0x40)), None);
+    }
+}

@@ -23,6 +23,7 @@ mod model_sheet;
 mod model_probe;
 mod look_sheet;
 mod portraits;
+mod start_menu;
 mod style_sheet;
 mod ui_icons;
 mod ui_parts;
@@ -799,6 +800,8 @@ fn main() {
         // Controllers become key presses before any Update system reads input.
         .init_resource::<gamepad::Pad>()
         .init_resource::<team_screen::Team>()
+        .init_resource::<start_menu::StartMenu>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -849,7 +852,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (team_screen::controls, input).chain(),
+                (team_screen::controls, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -891,10 +894,11 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    team: Res<team_screen::Team>,
+    (team, menu): (Res<team_screen::Team>, Res<start_menu::StartMenu>),
 ) {
-    // The Team screen is open, or closed this frame: it had the keys, and the world stands still (D-40).
-    if team.blocks_field() {
+    // The Team screen or the start menu is open, or changed this frame: it had the keys, and the world
+    // stands still (D-40, BL-2977).
+    if team.blocks_field() || menu.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -1287,10 +1291,11 @@ fn hud(
     session: Res<persistence::Session>,
     mut text: Single<&mut Text, With<Hud>>,
     pad: Res<gamepad::Pad>,
-    (field, mut shown, team): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>),
+    (field, mut shown, team, menu): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>, Res<start_menu::StartMenu>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
 ) {
-    let show = !p.hud_hidden || text_box_needed(&p, &s, &session, &field) || team.open;
+    // The start menu covers the text box (BL-2977).
+    let show = (!p.hud_hidden || text_box_needed(&p, &s, &session, &field) || team.open) && !menu.open;
     if shown.0 != show {
         shown.0 = show;
     }
@@ -1325,7 +1330,7 @@ fn hud(
             if pad_ui {
                 gamepad::field_controls(&pad, p.battle_slice)
             } else {
-                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Tab: Settings   T: Team   B: Rival battle".into()
+                "WASD: Move   Shift: Run   Space: Interact   Mouse: Look   Z: Speed   Enter: Menu   Tab: Settings   T: Team   B: Rival battle".into()
             },
             if s.world.map(&s.game.map).indoor {
                 "Explore the rooms. Doors and stairs connect the original maps."

@@ -237,6 +237,14 @@ pub(super) fn drive(
                 // third is needed (fainted for the refusals, healthy for the chooser after a faint).
                 if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp) {
                     state.party.truncate(2);
+                    // A nickname: a shown name must never be used as a kind (the model or picture lookups
+                    // that panicked in BL-2977). Battle lines still use the kind's name; when nicknames show
+                    // in battle (0.6.0, BL-2999) these cases expect "Go! SKY!" and "SKY gained".
+                    if matches!(case, Case::Switch | Case::Choose) {
+                        if let Some(m) = state.party.get_mut(1) {
+                            m.nickname = Some("SKY".into());
+                        }
+                    }
                     if matches!(case, Case::Refused | Case::Choose) {
                         if let Ok(m) = firered_native_prototype::encounter::create_land_mon(data, state, "RATTATA", 3) {
                             let _ = state.give_mon(data, m);

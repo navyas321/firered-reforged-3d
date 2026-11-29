@@ -46,6 +46,14 @@ for sid, body in entries(cpp(species_raw)):
     fields = dict(re.findall(r'\.(\w+)\s*=\s*(\{[^}]*\}|[^,]+)', body))
     if not fields:
         continue  # SPECIES_NONE is the original zero sentinel, never creatable.
+    # PERCENT_FEMALE(p) expands to min(254, ((p * 255) / 100)), which the comma split above cuts short;
+    # store the u8 the game keeps (the C expression's value, truncated): 0 male only, 254 female only,
+    # 255 genderless, otherwise the threshold the personality's low byte is compared with.
+    ratio = re.search(r'\.genderRatio\s*=\s*min\(254,\s*\(\(([\d.]+)\s*\*\s*255\)\s*/\s*100\)\)', body)
+    if ratio:
+        fields['genderRatio'] = str(min(254, int(float(ratio[1]) * 255 / 100)))
+    elif 'genderRatio' in fields:
+        fields['genderRatio'] = str(int(fields['genderRatio'].strip(), 0))
     keys = ['baseHP', 'baseAttack', 'baseDefense', 'baseSpeed', 'baseSpAttack', 'baseSpDefense']
     species[sid] = dict(base=[int(fields[k]) for k in keys],
         growth=int(fields['growthRate']), friendship=int(fields['friendship']),
