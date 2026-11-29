@@ -18,6 +18,7 @@ mod models;
 mod files;
 mod imports;
 mod launcher;
+mod launcher_smoke;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -291,10 +292,10 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 18] = [
+const TEST_FLAGS: [&str; 19] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
-    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke",
+    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke", "--launcher-smoke",
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -394,6 +395,9 @@ fn main() {
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
     let service_smoke = args.iter().any(|a| a == "--service-smoke");
+    // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
+    let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
+    let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
     let model_sheet = args.iter().position(|a| a == "--model-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Before/after pictures of the character shading, see look_sheet (BL-2946).
@@ -493,11 +497,12 @@ fn main() {
     // Progress loads on start, always (T1); test runs never touch the player's save.
     // The launcher's saves (BL-3014): the game opens on the newest save, behind the launcher; the update
     // test (--save-report) and test runs on SAVE 1 as before.
-    let start_save = if qa || save_report.is_some() { files::Slot::Manual(1) } else { files::newest(&base, &world).unwrap_or(files::Slot::Manual(1)) };
+    let saves = if launcher_smoke { launcher_run.saves.clone() } else { base.clone() };
+    let start_save = if qa || save_report.is_some() { files::Slot::Manual(1) } else { files::newest(&saves, &world).unwrap_or(files::Slot::Manual(1)) };
     let mut persistence = if start_save == files::Slot::Autosave {
-        persistence::Session::open_from_autosave(&files::path(&base, files::Slot::Manual(1)), &mut game, &world)
+        persistence::Session::open_from_autosave(&files::path(&saves, files::Slot::Manual(1)), &mut game, &world)
     } else {
-        persistence::Session::open_with_seed(files::path(&base, start_save), !qa || save_report.is_some(), &mut game, &world, persistence::new_game_seed(&args))
+        persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke, &mut game, &world, persistence::new_game_seed(&args))
     };
     if let Some(out) = save_report {
         let mut report = persistence.report(&game);
@@ -512,8 +517,8 @@ fn main() {
     }
     // Players start on the launcher; test runs never see it (H-15), except with --launcher (its captures).
     let mut title_screen = launcher::Launcher::default();
-    if !qa || args.iter().any(|a| a == "--launcher") {
-        title_screen.open_on(base.clone(), &world);
+    if !qa || launcher_smoke || args.iter().any(|a| a == "--launcher") {
+        title_screen.open_on(saves.clone(), &world);
     }
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
@@ -525,7 +530,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -559,6 +564,16 @@ fn main() {
     if team_smoke {
         // Grid movement, nothing to start a battle meanwhile.
         prefs.path = base.join("team-smoke-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.hud_hidden = false;
+    }
+    if launcher_smoke {
+        prefs.path = base.join("launcher-smoke-config.ini");
         prefs.quick_start = true;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -741,6 +756,8 @@ fn main() {
         .insert_resource(field)
         .insert_resource(persistence)
         .insert_resource(title_screen)
+        .insert_resource(launcher_run)
+        .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
         .insert_resource(battle)
         .insert_resource(battle_screen::Replay::new(
             battle_smoke,
@@ -831,7 +848,8 @@ fn main() {
                                 && !roam_smoke
                                 && !battle_flow
                                 && !team_smoke
-                                && !service_smoke),
+                                && !service_smoke
+                                && !launcher_smoke),
                         ..default()
                     }),
                     ..default()

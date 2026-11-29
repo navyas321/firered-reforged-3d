@@ -362,7 +362,7 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
     }
 }
 
-/// One card's line in the picker: the save's name and place, and its play time.
+/// One card's row in the picker: the save's name, and its place or what it is (the rest is on the help line).
 fn card_row(slot: Slot, card: &Card) -> (String, String) {
     let what = match card {
         Card::Empty => "No save".to_string(),
@@ -370,11 +370,7 @@ fn card_row(slot: Slot, card: &Card) -> (String, String) {
         Card::Newer => "Newer version".into(),
         Card::Game(s) => s.place.to_uppercase(),
     };
-    let time = match card {
-        Card::Game(s) => super::start_menu::play_clock(s.play_seconds),
-        _ => String::new(),
-    };
-    (format!("{}  {what}", slot.name()), time)
+    (slot.name(), what)
 }
 
 /// Which save and when it was made ("SAVE 2, today at 03:40"); a save from before save times has none.
@@ -386,7 +382,7 @@ fn which(slot: Slot, saved_at: u64) -> String {
 pub(super) fn continue_line(slot: Slot, card: &Card) -> String {
     match card {
         Card::Game(s) => format!("{}  ·  {}  ·  {}", which(slot, s.saved_at), s.place.to_uppercase(), super::start_menu::play_clock(s.play_seconds)),
-        _ => card_row(slot, card).0,
+        _ => format!("{}  {}", slot.name(), card_row(slot, card).1),
     }
 }
 
@@ -394,7 +390,7 @@ pub(super) fn continue_line(slot: Slot, card: &Card) -> String {
 pub(super) fn summary(slot: Slot, card: &Card) -> String {
     match card {
         Card::Game(s) => format!("{}  ·  BADGES {}  ·  POKéDEX {}", continue_line(slot, card), s.badges, s.pokedex),
-        _ => card_row(slot, card).0,
+        _ => format!("{}  {}", slot.name(), card_row(slot, card).1),
     }
 }
 
@@ -489,29 +485,45 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                         }
                     }
                     Page::Cards | Page::Buttons(_) => {
-                        // The AUTOSAVE card, then the manual saves, under their headings (H-5).
-                        for (i, s) in Slot::ALL.iter().enumerate() {
-                            if i == 0 {
-                                m.spawn(kit.text(t::TAB, "AUTOSAVE", t::PAPER));
-                            } else if i == 1 {
-                                m.spawn(kit.text(t::TAB, "MANUAL SAVES", t::PAPER));
-                            }
-                            let (name, time) = card_row(*s, &l.cards[i]);
-                            parts::list_row(m, &kit, Icon::Save, &name, &time, i == l.card_cursor, Accent::Flame, t::MENU_W);
-                            if let (Page::Buttons(b), true) = (&l.page, i == l.card_cursor) {
-                                for (j, button) in card_buttons(&l.cards[i]).iter().enumerate() {
-                                    parts::panel_button(m, &kit, button.label(), j == *b, Accent::Flame);
+                        // The AUTOSAVE card, then the manual saves, under their headings, on paper (H-5).
+                        parts::panel(m, Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD / 2.)), row_gap: px(6.), ..default() }, |list| {
+                            for (i, s) in Slot::ALL.iter().enumerate() {
+                                if i == 0 {
+                                    list.spawn(kit.text(t::TAB, "AUTOSAVE", t::INK_SOFT));
+                                } else if i == 1 {
+                                    list.spawn(kit.text(t::TAB, "MANUAL SAVES", t::INK_SOFT));
                                 }
+                                let (name, place) = card_row(*s, &l.cards[i]);
+                                parts::list_row(list, &kit, Icon::Save, &name, &place, i == l.card_cursor, Accent::Flame, t::MENU_W - t::PANEL_PAD);
                             }
-                        }
+                        });
                     }
                     Page::Copies(copies, c) => {
-                        m.spawn(kit.text(t::TAB, format!("EARLIER COPIES OF {}", slot.name()), t::PAPER));
-                        for (i, copy) in copies.iter().enumerate().take(6) {
-                            parts::list_row(m, &kit, Icon::Save, &copy_row(copy), "PUT BACK", i == *c, Accent::Flame, t::MENU_W);
-                        }
+                        parts::panel(m, Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD / 2.)), row_gap: px(6.), ..default() }, |list| {
+                            list.spawn(kit.text(t::TAB, format!("EARLIER COPIES OF {}", slot.name()), t::INK_SOFT));
+                            for (i, copy) in copies.iter().enumerate().take(6) {
+                                parts::list_row(list, &kit, Icon::Save, &copy_row(copy), "PUT BACK", i == *c, Accent::Flame, t::MENU_W - t::PANEL_PAD);
+                            }
+                        });
                     }
                 });
+                // A card's buttons, in a column beside the cards (they never push the cards down).
+                if let Page::Buttons(b) = &l.page {
+                    root.spawn(Node {
+                        position_type: PositionType::Absolute,
+                        right: px(t::MARGIN + t::MENU_W + t::GAP_BUTTONS),
+                        top: px(t::COLUMN_TOP),
+                        width: px(t::BOX_ACTIONS_W),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: px(t::GAP_PANEL_BUTTONS),
+                        ..default()
+                    })
+                    .with_children(|col| {
+                        for (j, button) in card_buttons(&l.cards[l.card_cursor]).iter().enumerate() {
+                            parts::panel_button(col, &kit, button.label(), j == *b, Accent::Flame);
+                        }
+                    });
+                }
                 parts::help_line(root, &kit, &help);
                 parts::prompt_bar(root, &kit, &prompts);
             }
