@@ -34,6 +34,8 @@ param(
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
     [switch]$InPlace,
+    # Tests only: the pause after a start in milliseconds (the default is four seconds, none with -InPlace).
+    [int]$StartGapMs = -1,
     # Builds from before the commit stamp (finding when something broke): the result is still deleted
     # first and must be newer than the run, but it carries no commit or start time to check.
     [switch]$Unstamped
@@ -205,7 +207,14 @@ while (!$slot) {
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
+# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081, D-216: the
+# driver refuses a shader launch; about one start in fifteen under load, none on an idle card). A test run
+# then ends at once with exit code 3 and the line "BL-3081: device lost at N ms; ..." and starts nothing
+# itself. The runner starts that run again, once, keeps the first try's output, and says so in the result
+# (device_lost_retries). A second loss in the same run is a failure like any other.
+$deviceLostRetries = 0
 try {
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
     $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $startTime = Get-Date
     $how = @{ FilePath = $game; ArgumentList = $quoted; WorkingDirectory = $dir; WindowStyle = 'Hidden'; PassThru = $true }
@@ -214,25 +223,39 @@ try {
     if (!$Log) { $Log = Join-Path $dir $Mode }
     $how.RedirectStandardOutput = "$Log.log"
     $how.RedirectStandardError = "$Log-errors.log"
-    # No two games start within the same second and a half. Twice on 2026-11-29 a game died in its first two
-    # seconds (once with a wgpu error at Texture::create_view) at the very moment the graphics driver logged
-    # an exception (System log, nvlddmkm 13 and 153), and both times games had been started together. Until
-    # the cause is known, starts take turns through one named lock, held for a moment after each start.
+    # No two games start within four seconds of each other. On 2026-11-29 a game died in its first two
+    # seconds (a wgpu error at Texture::create_view, then "Couldn't get swap chain texture") at the very
+    # moment the graphics driver logged an exception (System log, nvlddmkm 13 and 153), each time when games
+    # had been started close together. With a gap of a second and a half it still happened seven times that
+    # day, three in one set (BL-3081); the gap is four seconds now. Until the cause is known, starts take
+    # turns through one named lock, held for that long after each start.
     $gate = [System.Threading.Mutex]::new($false, 'Local\fr3d-game-start')
     $gateOwned = $false
     try {
         try { $gateOwned = $gate.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $gateOwned = $true }
         try { $p = Start-Process @how } catch { throw "${Mode}: could not start the game ($game): $($_.Exception.Message)" }
-        if (!$InPlace) { Start-Sleep -Milliseconds 1500 }  # fg-wait-ok: one and a half seconds
+        # Read at once: a process that has ended before its handle is first read gives no exit code, and a
+        # game that loses the graphics device ends within a second or two, inside the pause below (found by
+        # the build session: such runs showed "no result file" and never their exit code).
+        $null = $p.Handle
+        $gap = if ($StartGapMs -ge 0) { $StartGapMs } elseif ($InPlace) { 0 } else { 4000 }
+        if ($gap) { Start-Sleep -Milliseconds $gap }  # fg-wait-ok: four seconds at most
     } finally {
         if ($gateOwned) { $gate.ReleaseMutex() }
         $gate.Dispose()
     }
-    $null = $p.Handle  # keeps the exit code readable after the process ends
     if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
         $p.Kill()
         throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
     }
+    $lost = $p.ExitCode -eq 3 -and (Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -SimpleMatch 'BL-3081: device lost at' -Quiet)
+    if (!$lost -or $attempt -eq 2) { break }
+    $deviceLostRetries = 1
+    $lostStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($f in @("$Log.log", "$Log-errors.log") | Where-Object { Test-Path $_ }) {
+        Copy-Item -Force $f ([IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".device-lost-$lostStamp" + [IO.Path]::GetExtension($f)))) -ErrorAction SilentlyContinue
+    }
+  }
 } finally {
     if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }
 }
@@ -240,6 +263,7 @@ if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started wi
 
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
+if ($deviceLostRetries -and $p.ExitCode -eq 3) { $fail += 'the graphics device was lost at start twice in a row (BL-3081)' }
 $r = $null
 if (!$NoResult) {
     if (!(Test-Path $Result)) {
@@ -269,5 +293,7 @@ if ($r) {
     $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
     # How long this run waited for one of the three game slots (another set was running).
     $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
+    # 1 when the first try lost the graphics device at start and the run was started again (BL-3081).
+    $r | Add-Member -NotePropertyName device_lost_retries -NotePropertyValue $deviceLostRetries
 }
 $r

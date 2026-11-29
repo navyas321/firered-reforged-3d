@@ -25,6 +25,16 @@ switch ($Do) {
     'old-start' { Save $Result $Commit ($now - 3600000); exit 0 }
     'elsewhere' { Save (Join-Path $Elsewhere 'team-smoke-result.json') $Commit $now; exit 0 }
     'pass' { Save $Result $Commit $now; exit 0 }
+    # BL-3081: the graphics device lost at start. A test run ends with exit code 3 and this line.
+    'lost-twice' { [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended, nothing restarted (test run)'); exit 3 }
+    'lost-once' {
+        $mark = Join-Path $Elsewhere 'lost-once.mark'
+        if (Test-Path $mark) { Remove-Item $mark; Save $Result $Commit $now; exit 0 }
+        Set-Content -Encoding ascii $mark 'x'
+        [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended, nothing restarted (test run)'); exit 3
+    }
+    # Exit code 3 for another reason is not a lost device: no second try.
+    'three' { exit 3 }
 }
 exit 2
 '@ | Set-Content -Encoding ascii $stub
@@ -32,23 +42,30 @@ $shell = (Get-Command powershell.exe).Source
 $commit = 'test-build-1'
 $wrong = @()
 try {
-    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick'
+    # 'lost-early' is 'lost-once' with the pause after a start in force: the game has ended before the pause
+    # is over, as a real lost start does, and its exit code must still be read.
+    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick', 'lost-once', 'lost-early', 'lost-twice', 'three'
     foreach ($case in $cases) {
         $stamp = if ($case -like 'dirty*') { "$commit-dirty-0123456789ab" } else { $commit }
-        $do = if ($case -like 'dirty*') { 'pass' } else { $case }
+        $do = if ($case -like 'dirty*') { 'pass' } elseif ($case -eq 'lost-early') { 'lost-once' } else { $case }
         $quick = @{ Quick = ($case -eq 'dirty-quick') }
+        if ($case -eq 'lost-early') { $quick.StartGapMs = 1500 }
         ('{"passed":true,"commit":"' + $stamp + '","started":1}') | Set-Content -Encoding ascii $result
         (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
         $passed = $true
         $why = ''
         try {
             $stubArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', $do, '-Commit', $stamp)
-            & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $stamp -TimeoutSeconds 60 @quick | Out-Null
+            $out = & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $stamp -TimeoutSeconds 60 @quick
+            # BL-3081: a run started again after a lost device says so; an ordinary pass says it was not.
+            $again = [int]$out.device_lost_retries
+            if ($case -in 'lost-once', 'lost-early' -and $again -ne 1) { throw "passed, but device_lost_retries is $again, not 1" }
+            if ($case -eq 'pass' -and $again -ne 0) { throw "passed, but device_lost_retries is $again, not 0" }
         } catch {
             $passed = $false
             $why = $_.Exception.Message
         }
-        $want = $case -in 'pass', 'dirty-quick'
+        $want = $case -in 'pass', 'dirty-quick', 'lost-once', 'lost-early'
         $said = if ($passed) { 'passed' } else { "failed ($why)" }
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         Write-Output ('{0,-12} {1}' -f $case, $said)
@@ -99,4 +116,4 @@ Remove-Item $mine -Force
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick; at most three runs at once; no run without a test mode or with --fullscreen'
+Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick; at most three runs at once; no run without a test mode or with --fullscreen; a device lost at start is tried again once and no more'

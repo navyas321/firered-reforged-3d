@@ -500,7 +500,7 @@ pub fn base_damage_as(
 
 /// One entry from `gTypeEffectiveness` in battle_main.c. Multipliers use the
 /// source table's fixed-point scale: 0, 5, 10 or 20 mean x0, x0.5, x1 or x2.
-fn type_matchup(move_type: u8, defender_type: u8) -> u32 {
+pub fn type_matchup(move_type: u8, defender_type: u8) -> u32 {
     match move_type {
         0 => match defender_type {
             5 | 8 => 5,
@@ -646,6 +646,24 @@ pub fn accuracy_and_critical(
     defender: &Mon,
     rng: &mut Rng,
 ) -> (bool, bool) {
+    if !accuracy_roll(mv, actor, flags, attacker, defender, rng) {
+        return (false, false);
+    }
+    if mv.power == 0 {
+        return (true, false);
+    }
+    (true, critical_roll(mv, flags, defender, rng))
+}
+
+/// Cmd_accuracycheck: whether the move hits (one draw, when the move checks accuracy at all).
+pub fn accuracy_roll(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
     // Accuracy 0 moves use scripts without Cmd_accuracycheck.
@@ -674,15 +692,17 @@ pub fn accuracy_and_critical(
         let (numerator, denominator) = RATIOS[combined];
         let accuracy = u32::from(mv.accuracy) * numerator / denominator;
         if u32::from(rng.next() % 100 + 1) > accuracy {
-            return (false, false);
+            return false;
         }
     }
-    if mv.power == 0 {
-        return (true, false);
-    }
+    true
+}
+
+/// Cmd_critcalc: whether this hit is a critical one.
+pub fn critical_roll(mv: &Move, flags: u8, defender: &Mon, rng: &mut Rng) -> bool {
     // Cmd_critcalc short-circuits before Random for critical-hit immunity.
     if matches!(defender.ability, 4 | 75) {
-        return (true, false);
+        return false;
     }
     // C evaluates the random roll before the first-battle critical gate.
     let divisor = if mv.effect == "EFFECT_HIGH_CRITICAL" {
@@ -691,7 +711,7 @@ pub fn accuracy_and_critical(
         16
     };
     let roll = rng.next() % divisor == 0;
-    (true, roll && flags & 1 != 0)
+    roll && flags & 1 != 0
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1034,6 +1054,26 @@ pub struct Battle {
     /// FireRed side timers: zero is inactive; Safeguard is initialized to five.
     #[serde(default)]
     pub safeguard_turns: [u8; 2],
+    /// gLockedMoves: the move a side is locked into while STATUS2_MULTIPLETURNS or STATUS2_RECHARGE is on (the new
+    /// engine's two-turn and recharge moves, M3); and gDisableStructs[].rechargeTimer.
+    #[serde(default)]
+    pub locked_move: [Option<String>; 2],
+    #[serde(default)]
+    pub recharge_timer: [u8; 2],
+    /// The move each side chose this turn (gChosenMoveByBattler), for the end of the turn's order; None for a
+    /// switch, an item or a run.
+    #[serde(default)]
+    pub chosen_move: [Option<String>; 2],
+    /// gBattleStruct->wrappedMove: the move that trapped each side (WRAP, BIND), for its end-of-turn lines.
+    #[serde(default)]
+    pub wrapped_move: [Option<String>; 2],
+    /// gDisableStructs[].isFirstTurn: 2 when a Pokémon comes in, one less each turn (SPEED BOOST waits for it).
+    #[serde(default)]
+    pub first_turn: [u8; 2],
+    /// WasUnableToUseMove this turn (the protect struct's flags: fully paralysed, flinched, hurt in its confusion,
+    /// or its move could not touch the target); cleared when a turn starts. THRASH's end of turn reads it.
+    #[serde(default)]
+    pub unable: [bool; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1177,6 +1217,12 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            locked_move: [None, None],
+            recharge_timer: [0; 2],
+            chosen_move: [None, None],
+            wrapped_move: [None, None],
+            first_turn: [2, 2],
+            unable: [false; 2],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1210,6 +1256,12 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            locked_move: [None, None],
+            recharge_timer: [0; 2],
+            chosen_move: [None, None],
+            wrapped_move: [None, None],
+            first_turn: [2, 2],
+            unable: [false; 2],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1239,6 +1291,12 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            locked_move: [None, None],
+            recharge_timer: [0; 2],
+            chosen_move: [None, None],
+            wrapped_move: [None, None],
+            first_turn: [2, 2],
+            unable: [false; 2],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1566,6 +1624,7 @@ impl Battle {
             "{} is paralyzed! It can't move!",
             self.mons[actor].name
         ));
+        self.unable[actor] = true;
         true
     }
     fn confusion_stops(&mut self, actor: usize, data: &Data) -> bool {
@@ -1590,6 +1649,7 @@ impl Battle {
         self.mons[actor].hp = self.mons[actor].hp.saturating_sub(damage);
         self.log
             .push(format!("It hurt itself in its confusion! {damage} damage"));
+        self.unable[actor] = true;
         if self.mons[actor].hp == 0 {
             self.resolve_faint(data, actor ^ 1);
         }
@@ -1640,6 +1700,72 @@ impl Battle {
         }
         self.log
             .push(format!("{} is frozen solid!", self.mons[actor].name));
+        true
+    }
+    /// A flinch (set only by the new engine's added effects, M3) stops the move and is used up; any flinch
+    /// left from the last turn is cleared when a turn starts (TurnValuesCleanUp).
+    fn flinch_stops(&mut self, actor: usize) -> bool {
+        if self.mons[actor].status2 & (1 << 3) == 0 {
+            return false;
+        }
+        self.mons[actor].status2 &= !(1 << 3);
+        self.unable[actor] = true;
+        self.cancel_multi_turn(actor);
+        self.log.push(format!("{} flinched!", self.mons[actor].name));
+        true
+    }
+    fn clear_flinches(&mut self) {
+        for mon in &mut self.mons {
+            mon.status2 &= !(1 << 3);
+        }
+        self.unable = [false; 2];
+        // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
+        for t in &mut self.first_turn {
+            *t = t.saturating_sub(1);
+        }
+        // TurnValuesCleanUp: the recharge timer runs down, and its status goes with it.
+        for side in 0..2 {
+            if self.recharge_timer[side] != 0 {
+                self.recharge_timer[side] -= 1;
+                if self.recharge_timer[side] == 0 {
+                    self.mons[side].status2 &= !(1 << 22);
+                }
+            }
+        }
+    }
+    /// The slot of the move a side is locked into this turn (STATUS2_MULTIPLETURNS or STATUS2_RECHARGE): FireRed
+    /// skips that side's choice, the AI's included, and uses the locked move.
+    fn locked_slot(&self, side: usize) -> Option<usize> {
+        if self.mons[side].status2 & ((1 << 12) | (1 << 22)) == 0 {
+            return None;
+        }
+        let id = self.locked_move[side].as_ref()?;
+        self.mons[side].moves.iter().position(|m| m == id)
+    }
+    /// A Pokémon comes in on `side` (SwitchInClearSetData's part that the battle keeps so far): the other side is
+    /// freed from a trap this side set (in a single battle every trap on the other side is this side's), and the
+    /// side's locked move and recharge go with the one leaving. The field calls this for every send-in.
+    pub fn send_in(&mut self, side: usize, mon: Mon) {
+        self.mons[side] = mon;
+        self.first_turn[side] = 2;
+        self.mons[side ^ 1].status2 &= !(0b111 << 13);
+        self.wrapped_move[side ^ 1] = None;
+        self.locked_move[side] = None;
+        self.recharge_timer[side] = 0;
+    }
+    /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
+    fn cancel_multi_turn(&mut self, side: usize) {
+        self.mons[side].status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
+    }
+    /// CANCELLER_RECHARGE: the turn after a recharge move goes to recharging.
+    fn recharge_stops(&mut self, actor: usize) -> bool {
+        if self.mons[actor].status2 & (1 << 22) == 0 {
+            return false;
+        }
+        self.mons[actor].status2 &= !(1 << 22);
+        self.recharge_timer[actor] = 0;
+        self.cancel_multi_turn(actor);
+        self.log.push(format!("{} must recharge!", self.mons[actor].name));
         true
     }
     fn thaw_for_move(&mut self, actor: usize, effect: &str) {
@@ -1776,6 +1902,23 @@ impl Battle {
         }
     }
     fn end_turn_status_damage(&mut self, data: &Data) {
+        // M3 (hidden switch): the engine's end of the turn, in the source's order (engine::end_of_turn); then the
+        // faints, the first in that order resolved (M4 note 10 for both at once).
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3) {
+            match crate::engine::end_of_turn(self, all) {
+                Ok(()) => {
+                    if self.mons[0].hp == 0 {
+                        self.resolve_faint(data, 1);
+                    } else if self.mons[1].hp == 0 {
+                        self.resolve_faint(data, 0);
+                    }
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("[engine] {e}; the old end of the turn instead");
+                }
+            }
+        }
         for battler in 0..2 {
             if self.mons[battler].hp == 0 {
                 continue;
@@ -1812,14 +1955,24 @@ impl Battle {
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             return Ok(());
         }
-        let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
-        let slot = ai.slot;
-        self.last_ai = Some(ai);
+        let slot = match self.locked_slot(1) {
+            Some(slot) => slot,
+            None => {
+                let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
+                let slot = ai.slot;
+                self.last_ai = Some(ai);
+                slot
+            }
+        };
         self.turn = (self.turn + 1).min(255);
+        self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
+        self.chosen_move = [None, Some(id.clone())];
         let mv = &data.moves[&id];
         if self.sleep_stops(1)
             || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
+            || self.recharge_stops(1)
+            || self.flinch_stops(1)
             || self.confusion_stops(1, data)
             || self.paralysis_stops(1)
         {
@@ -1831,9 +1984,11 @@ impl Battle {
         self.thaw_for_move(1, &mv.effect);
         // M2 (hidden switch): a move whose whole script is built runs on the new engine.
         if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
-            crate::engine::run_move(self, all, 1, slot)?;
+            crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
             if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
+            } else if self.mons[1].hp == 0 {
+                self.resolve_faint(data, 0);
             } else {
                 self.end_turn_status_damage(data);
             }
@@ -1976,13 +2131,24 @@ impl Battle {
         if self.winner.is_some() {
             return Err("Battle has ended; reset to play again".into());
         }
-        if player_slot >= self.mons[0].moves.len() || self.mons[0].pp[player_slot] == 0 {
+        let player_locked = self.locked_slot(0);
+        let player_slot = player_locked.unwrap_or(player_slot);
+        if player_slot >= self.mons[0].moves.len() || (player_locked.is_none() && self.mons[0].pp[player_slot] == 0) {
             return Err("That move has no PP".into());
         }
-        let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
-        let slots = [player_slot, ai.slot];
-        self.last_ai = Some(ai);
+        let enemy_slot = match self.locked_slot(1) {
+            Some(slot) => slot,
+            None => {
+                let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
+                let slot = ai.slot;
+                self.last_ai = Some(ai);
+                slot
+            }
+        };
+        let slots = [player_slot, enemy_slot];
+        self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone())];
         self.turn = (self.turn + 1).min(255);
+        self.clear_flinches();
         self.log.clear();
         self.log_starts = self.log_starts.wrapping_add(1);
         let p_mv = &self.mons[0].moves[slots[0]];
@@ -2013,6 +2179,8 @@ impl Battle {
             let mv = &data.moves[&id];
             if self.sleep_stops(actor)
                 || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
+                || self.recharge_stops(actor)
+                || self.flinch_stops(actor)
                 || self.confusion_stops(actor, data)
                 || self.paralysis_stops(actor)
             {
@@ -2022,9 +2190,13 @@ impl Battle {
             // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
             // battle's tutorial (which keeps its own lines).
             if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
-                crate::engine::run_move(self, all, actor, slots[actor])?;
+                crate::engine::run_move_in_turn(self, all, actor, slots[actor], actor == first)?;
                 if self.mons[foe].hp == 0 {
                     self.resolve_faint(data, actor);
+                    break;
+                }
+                if self.mons[actor].hp == 0 {
+                    self.resolve_faint(data, foe);
                     break;
                 }
                 if self.winner.is_some() {
