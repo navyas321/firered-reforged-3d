@@ -253,6 +253,9 @@ fn chooser_value(arg: &str) -> Option<usize> {
         "B_MSG_STAT_WONT_INCREASE" | "B_MSG_STAT_WONT_DECREASE" => Some(2),
         "B_MSG_STAT_ROSE_EMPTY" | "B_MSG_STAT_FELL_EMPTY" => Some(3),
         "B_MSG_RAIN_STOPPED" => Some(2),
+        "B_MSG_ABSORB" | "B_MSG_ABILITY_PREVENTS_MOVE_STATUS" => Some(0),
+        "B_MSG_ABSORB_OOZE" => Some(1),
+        "B_MSG_STAT_ROSE_ITEM" => Some(4),
         n => n.parse().ok(),
     }
 }
@@ -273,7 +276,8 @@ fn args_built(op: &str, args: &[String]) -> bool {
     match op {
         "setmoveeffect" => effect_byte(a(0)).is_some(),
         "orword" | "orbyte" | "bicword" | "bicbyte" => flag_target(op, a(0), a(1)).is_some(),
-        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER" | "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED" | "gBattleCommunication" | "sBATTLER")
+        "setbyte" if a(0) == "cMULTISTRING_CHOOSER" => chooser_value(a(1)).is_some(),
+        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED" | "gBattleCommunication" | "sBATTLER")
             || (a(0) == "sTWOTURN_STRINGID" && twoturn_value(a(1)).is_some()) || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
         "jumpifbyte" => {
             compare(a(0), 0, 0).is_some()
@@ -1083,7 +1087,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "setbyte" => match arg(0) {
                 "sDMG_MULTIPLIER" => r.multiplier = arg(1).parse().unwrap_or(1),
-                "cMULTISTRING_CHOOSER" => r.chooser = arg(1).parse().unwrap_or(0),
+                "cMULTISTRING_CHOOSER" => r.chooser = chooser_value(arg(1)).ok_or_else(|| format!("{}: setbyte cMULTISTRING_CHOOSER {}", r.move_id, arg(1)))?,
                 "sTWOTURN_STRINGID" => r.twoturn = twoturn_value(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))?,
                 // The animation's turn and whether the stats' animation has played: the director's (M4).
                 "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED" => {}
@@ -1607,6 +1611,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     };
                 }
             }
+            // Cmd_negativedamage (battle_script_commands.c): half the HP the hit took back, at least 1 (ABSORB,
+            // MEGA DRAIN, GIGA DRAIN, LEECH LIFE, DREAM EATER).
+            "negativedamage" => r.damage = -(i64::from(r.hp_dealt / 2).max(1)),
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
                 b.locked_move[actor] = Some(r.move_id.clone());
@@ -1724,6 +1731,8 @@ const BUILT: &[&str] = &[
     // M3: weather.
     "setrain", "setsunny", "setsandstorm", "sethail", "trycastformdatachange", "weatherdamage", "copyarraywithindex",
     "playanimation_var", "jumpifbytenotequal", "recoverbasedonsunlight", "setweatherballtype",
+    // M3: draining moves.
+    "negativedamage",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -3566,6 +3575,63 @@ old {:?}", new.log, old.log);
         assert_eq!(battle::weather_speed(&m, 1 << 5), battle::stage(m.stats[3], m.stages[2]));
         m.ability = 34;
         assert_eq!(battle::weather_speed(&m, 1 << 5), battle::stage(m.stats[3] * 2, m.stages[2]));
+    }
+
+    /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)
+    /// with "had its energy drained!"; against LIQUID OOZE the user loses that much instead ("It sucked up the
+    /// LIQUID OOZE!"). DREAM EATER works only on a sleeping foe ("wasn't affected!" otherwise, one PP spent).
+    #[test]
+    fn draining_moves_give_back_half_the_hp_taken() {
+        let (d, all) = data();
+        for m in ["MOVE_ABSORB", "MOVE_MEGA_DRAIN", "MOVE_GIGA_DRAIN", "MOVE_LEECH_LIFE", "MOVE_DREAM_EATER"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let flat = |log: &[String]| log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 6);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[0].hp = 1;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let b = go("MOVE_GIGA_DRAIN", &|_| {});
+        let dealt = 999 - b.mons[1].hp;
+        assert!(dealt > 2);
+        assert_eq!(b.mons[0].hp, 1 + dealt / 2);
+        assert_eq!(flat(&b.log).last().map(String::as_str), Some("Foe PIDGEY had its energy drained!"), "{:?}", b.log);
+        // One point dealt still gives one back (Cmd_negativedamage's -1).
+        let b = go("MOVE_ABSORB", &|b| {
+            b.mons[1].hp = 1;
+        });
+        assert_eq!((b.mons[1].hp, b.mons[0].hp), (0, 2));
+        // Never past the most HP.
+        let b = go("MOVE_MEGA_DRAIN", &|b| b.mons[0].hp = b.mons[0].stats[0] - 1);
+        assert_eq!(b.mons[0].hp, b.mons[0].stats[0]);
+        // LIQUID OOZE.
+        let b = go("MOVE_LEECH_LIFE", &|b| {
+            b.mons[1].ability = 64;
+            b.mons[0].hp = 200;
+            b.mons[0].stats[0] = 200;
+        });
+        let dealt = 999 - b.mons[1].hp;
+        assert_eq!(b.mons[0].hp, 200 - (dealt / 2).max(1));
+        assert_eq!(flat(&b.log).last().map(String::as_str), Some("It sucked up the LIQUID OOZE!"), "{:?}", b.log);
+        // DREAM EATER.
+        let b = go("MOVE_DREAM_EATER", &|_| {});
+        assert_eq!(b.mons[1].hp, 999);
+        assert_eq!(flat(&b.log), vec!["BULBASAUR used DREAM EATER!", "Foe PIDGEY wasn't affected!"]);
+        assert_eq!(b.mons[0].pp[0], all.moves["MOVE_DREAM_EATER"].pp as u8 - 1);
+        let b = go("MOVE_DREAM_EATER", &|b| b.mons[1].status = 3);
+        let dealt = 999 - b.mons[1].hp;
+        assert!(dealt > 0);
+        assert_eq!(b.mons[0].hp, 1 + dealt / 2);
+        assert_eq!(flat(&b.log).last().map(String::as_str), Some("Foe PIDGEY's dream was eaten!"), "{:?}", b.log);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
