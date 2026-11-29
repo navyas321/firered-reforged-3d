@@ -347,8 +347,6 @@ pub(super) fn decode_pages(raw: &str, strings: &[String]) -> Result<Vec<String>,
     if text.contains('{') || text.contains('}') {
         return Err("Unported original text placeholder/control".into());
     }
-    // The current prototype font lacks the original accented Pokemon glyph.
-    text = text.replace("POK\u{e9}MON", "POKEMON");
     // Existing native dialogue presents instant pages; print/fanfare timing is deferred.
     Ok(text
         .split("\\p")
@@ -2266,4 +2264,19 @@ pub(super) fn replay(
         .expect("Field integration report");
     replay.active = false;
     exit.write(AppExit::Success);
+}
+
+#[cfg(test)]
+mod text_tests {
+    /// Script text reaches the screen as the decompilation has it: POKéMON keeps its accent, and the
+    /// ellipsis and the male and female signs stay as they are (the font has them all).
+    #[test]
+    fn script_text_keeps_the_accent_the_ellipsis_and_the_gender_signs() {
+        let field = firered_native_prototype::field::Data::source();
+        for mark in ["POK\u{e9}MON", "\u{2026}", "\u{2642}", "\u{2640}"] {
+            let (address, raw) = field.texts.iter().find(|(_, raw)| raw.contains(mark) && super::decode_pages(raw, &[]).is_ok()).expect(mark);
+            let pages = super::decode_pages(raw, &[]).unwrap();
+            assert!(pages.iter().any(|p| p.contains(mark)), "text {address}: {mark} lost in {pages:?}");
+        }
+    }
 }
