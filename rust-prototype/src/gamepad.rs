@@ -339,7 +339,9 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::East => vec![KeyCode::ShiftLeft],
             // The Team screen (T7, D-40); on it, B (Shift) puts back or closes and X closes again.
             B::West => vec![KeyCode::KeyT],
-            B::North if battle_slice => vec![KeyCode::KeyB],
+            // Y: the practice battle (when on) in the field, BOXES on the POKéMON screen (BL-3011).
+            B::North if battle_slice => vec![KeyCode::KeyB, KeyCode::KeyX],
+            B::North => vec![KeyCode::KeyX],
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
             B::RightThumb => vec![KeyCode::KeyR],
@@ -1419,8 +1421,9 @@ mod tests {
         use KeyCode as K;
         assert_eq!(map(Ctx::Field, B::South), [K::Space]);
         assert_eq!(map(Ctx::Field, B::East), [K::ShiftLeft]);
-        assert_eq!(map(Ctx::Field, B::North), [K::KeyB]);
-        assert!(keys_for(Ctx::Field, Source::Button(B::North), false, &mut 0).is_empty());
+        // Y: the practice battle (when on) and BOXES on the POKeMON screen (BL-3011).
+        assert_eq!(map(Ctx::Field, B::North), [K::KeyB, K::KeyX]);
+        assert_eq!(keys_for(Ctx::Field, Source::Button(B::North), false, &mut 0), [K::KeyX]);
         assert_eq!(map(Ctx::Field, B::LeftTrigger), [K::KeyQ]);
         assert_eq!(map(Ctx::Field, B::RightTrigger), [K::KeyE]);
         assert_eq!(map(Ctx::Field, B::RightThumb), [K::KeyR]);

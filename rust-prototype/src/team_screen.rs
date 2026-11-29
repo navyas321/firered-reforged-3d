@@ -260,9 +260,14 @@ pub(super) fn controls(
     field: Res<field_screen::Field>,
     mut session: ResMut<persistence::Session>,
     director: Res<super::battle_director::Director>,
+    mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
+    // The boxes have the keys while they are open; the POKéMON screen waits under them.
+    if team.open && boxes.blocks_field() {
+        return;
+    }
     if !team.open {
         if keys.just_pressed(KeyCode::KeyT) && can_open(&p, &s, &battle, director.returning(), &field, &session) {
             team.open_at(true);
@@ -286,6 +291,11 @@ pub(super) fn controls(
                 }
             }
         }
+        return;
+    }
+    // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up.
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(KeyCode::KeyX) {
+        boxes.open_from_menu();
         return;
     }
     let presses = [

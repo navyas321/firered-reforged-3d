@@ -42,6 +42,12 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("team_screen.rs", "change the name entry's page", &[K::PageDown, K::KeyB], Key(FIELD, b(B::North))),
     ("team_screen.rs", "change the tab; step through the team", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
     ("team_screen.rs", "open the team; party order", &[K::KeyT], Key(FIELD, b(B::West))),
+    ("team_screen.rs", "open the boxes", &[K::KeyX], Key(FIELD, b(B::North))),
+    // The boxes.
+    ("boxes_screen.rs", "move the cursor; the action buttons", &MOVE, Key(FIELD, b(B::DPadLeft))),
+    ("boxes_screen.rs", "choose; put down", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
+    ("boxes_screen.rs", "back; put back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
+    ("boxes_screen.rs", "change the box", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::LeftTrigger))),
     // The BAG.
     ("bag_screen.rs", "move the cursor", &MOVE, Key(FIELD, b(B::DPadDown))),
     ("bag_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
@@ -112,6 +118,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("display.rs", include_str!("display.rs")),
     ("slice_start.rs", include_str!("slice_start.rs")),
     ("evolution_screen.rs", include_str!("evolution_screen.rs")),
+    ("boxes_screen.rs", include_str!("boxes_screen.rs")),
     ("pokemon_screen.rs", include_str!("pokemon_screen.rs")),
     ("bag_draw.rs", include_str!("bag_draw.rs")),
 ];

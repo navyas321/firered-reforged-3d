@@ -130,10 +130,12 @@ pub enum Accent {
     Gold,
     Teal,
     Slate,
+    /// The boxes (design N-2).
+    Violet,
 }
 
 impl Accent {
-    pub const ALL: [Accent; 6] = [Accent::Flame, Accent::Sky, Accent::Leaf, Accent::Gold, Accent::Teal, Accent::Slate];
+    pub const ALL: [Accent; 7] = [Accent::Flame, Accent::Sky, Accent::Leaf, Accent::Gold, Accent::Teal, Accent::Slate, Accent::Violet];
     /// A selection's or header's fill, left to right: the deep shade to the main colour (design section 3
     /// as corrected for contrast: fills never run from the main colour to a lighter one).
     pub fn fill(self) -> (Color, Color) {
@@ -144,6 +146,7 @@ impl Accent {
             Accent::Leaf => (Color::srgb_u8(0x1F, 0x7F, 0x49), Color::srgb_u8(0x2A, 0x9A, 0x58)),
             Accent::Teal => (Color::srgb_u8(0x0E, 0x7C, 0x77), Color::srgb_u8(0x12, 0x8A, 0x84)),
             Accent::Gold => (Color::srgb_u8(0xF2, 0xB0, 0x1E), Color::srgb_u8(0xFF, 0xC9, 0x4D)),
+            Accent::Violet => (Color::srgb_u8(0x5B, 0x3F, 0xA8), Color::srgb_u8(0x7A, 0x57, 0xD1)),
         }
     }
     /// Text on the fill: white, except ink on gold.
@@ -165,6 +168,7 @@ impl Accent {
             Accent::Gold => (Color::srgb_u8(0xC6, 0x86, 0x08), GOLD, Color::srgb_u8(0xFF, 0xC9, 0x4D)),
             Accent::Teal => (Color::srgb_u8(0x0E, 0x7F, 0x7A), TEAL, Color::srgb_u8(0x3C, 0xC6, 0xBE)),
             Accent::Slate => (Color::srgb_u8(0x4E, 0x5B, 0x70), SLATE, Color::srgb_u8(0x8C, 0x99, 0xAD)),
+            Accent::Violet => (Color::srgb_u8(0x5B, 0x3F, 0xA8), Color::srgb_u8(0x7A, 0x57, 0xD1), Color::srgb_u8(0x9C, 0x80, 0xE0)),
         }
     }
     /// The selected button's glow, the accent at about half strength.
@@ -327,6 +331,12 @@ pub const FIELD_CHIP_TOP: f32 = 24.;
 pub const TEXT_BOX_BOTTOM: f32 = PROMPT_H + 14.;
 /// The speaker's chip straddles the text box's top edge, this far in from its left.
 pub const SPEAKER_LEFT: f32 = 22.;
+/// The boxes screen (BL-3011): a box slot's disc, the grid's gaps, the party column's card width.
+pub const BOX_SLOT: f32 = 62.;
+pub const BOX_SLOT_PICTURE: f32 = 54.;
+pub const BOX_GAP: f32 = 10.;
+pub const BOX_RING: f32 = 2.;
+pub const BOX_ACTIONS_W: f32 = 300.;
 /// The evolution scene's text box.
 pub const EVOLUTION_BOX_W: f32 = 1100.;
 /// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.

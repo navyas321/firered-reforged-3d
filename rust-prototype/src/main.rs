@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod bag_draw;
+mod boxes_screen;
 mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
@@ -845,7 +846,8 @@ fn main() {
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<evolution_screen::Evolution>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw).chain())
+        .init_resource::<boxes_screen::BoxesScreen>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -900,7 +902,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, start_menu::controls, input).chain(),
+                (boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,

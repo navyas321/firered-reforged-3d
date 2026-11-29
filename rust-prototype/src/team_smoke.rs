@@ -96,7 +96,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
     (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
-    (mut fight, evo): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>),
+    (mut fight, evo, boxes): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -104,7 +104,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX] {
         keys.release(k);
     }
     // Down is held on purpose in two steps; a tap everywhere else.
@@ -863,6 +863,70 @@ pub(super) fn drive(
         }
         113 => {
             sm.check("Tab closes OPTION and the start menu comes back", !prefs.menu && menu.open, format!("option {}, start menu {}", prefs.menu, menu.open));
+            sm.step = 130;
+            sm.step_frames = 0;
+            sm.wait = 10;
+        }
+        // BOXES (BL-3011): from the POKeMON screen, deposit the first Pokemon into BOX 1.
+        130 => {
+            sm.step_frames += 1;
+            if menu.current(true, true) != Some(start_menu::Entry::Pokemon) && sm.step_frames < 12 {
+                keys.press(KeyCode::ArrowUp);
+                sm.wait = 6;
+                return;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 131;
+            sm.wait = 20;
+        }
+        131 => {
+            keys.press(KeyCode::KeyX);
+            sm.step = 132;
+            sm.wait = 20;
+        }
+        132 => {
+            let b = &boxes.shown;
+            let ok = boxes.open && team.open && b.box_name == "BOX 1" && b.party.len() == session.state.party.len() && b.slots.len() == 30;
+            sm.check("X on the POKeMON screen opens the BOXES: the party and BOX 1's 30 slots", ok, format!("open {}, {b:?}", boxes.open));
+            let wide = overflow(boxes.root);
+            sm.check("the BOXES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "boxes");
+            sm.step = 133;
+            sm.wait = 10;
+        }
+        133 => {
+            sm.step_frames = (session.state.party.len() * 100 + boxes.shown.count) as u32;
+            keys.press(KeyCode::Space);
+            sm.step = 134;
+            sm.wait = 10;
+        }
+        134 => {
+            sm.check("A on a party Pokemon shows MOVE, DEPOSIT, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "DEPOSIT", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 135;
+            sm.wait = 6;
+        }
+        135 => {
+            keys.press(KeyCode::Space);
+            sm.step = 136;
+            sm.wait = 20;
+        }
+        136 => {
+            let (party_before, box_before) = ((sm.step_frames / 100) as usize, (sm.step_frames % 100) as usize);
+            let ok = session.state.party.len() == party_before - 1 && boxes.shown.count == box_before + 1;
+            sm.check("DEPOSIT moves it from the party into BOX 1", ok, format!("party {party_before} -> {}, box {box_before} -> {}", session.state.party.len(), boxes.shown.count));
+            shot(sm, &mut c, "boxes-deposited");
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 137;
+            sm.wait = 20;
+        }
+        137 => {
+            sm.check("B closes the BOXES and the POKeMON screen is back", !boxes.open && team.open, format!("boxes {}, team {}", boxes.open, team.open));
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 138;
+            sm.wait = 20;
+        }
+        138 => {
             keys.press(KeyCode::Backspace);
             sm.step = 120;
             sm.wait = 20;

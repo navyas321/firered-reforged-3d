@@ -108,7 +108,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String,
         Mode::Actions(_) => vec![p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::List if team.picked.is_some() => vec![p(a, "SWAP"), p(b, "PUT BACK")],
         Mode::List if team.order => vec![p(a, "PICK UP"), p(b, "CLOSE")],
-        Mode::List => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::List => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
     }
 }
 

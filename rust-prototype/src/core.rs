@@ -350,6 +350,52 @@ pub struct BoxPokemon {
     /// As on `Pokemon`: kept while it is in the PC.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_moves: Vec<[u16; 2]>,
+    /// HP and status kept through a box when the boxes keep a Pokémon's condition (design N-4; FireRed's
+    /// own PC keeps neither). Optional in the save: absent for FireRed's way and for older saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<(u16, u32)>,
+}
+impl BoxPokemon {
+    /// Out of a box (FireRed's withdraw): stats worked out again from its experience; full HP and no status
+    /// as in FireRed, or the HP and status it went in with when they were kept (N-4).
+    pub fn into_pokemon(self, data: &Data) -> Result<Pokemon, String> {
+        let mut mon = Pokemon {
+            species: self.species,
+            personality: self.personality,
+            ot_id: self.ot_id,
+            experience: self.experience,
+            level: 0,
+            ivs: self.ivs,
+            evs: self.evs,
+            stats: [0; 6],
+            hp: 0,
+            moves: self.moves,
+            pp: self.pp,
+            pp_bonuses: self.pp_bonuses,
+            friendship: self.friendship,
+            ability_num: self.ability_num,
+            held_item: self.held_item,
+            status: 0,
+            poke_ball: self.poke_ball,
+            nickname: self.nickname,
+            owed_moves: self.owed_moves,
+        };
+        mon.recalculate(data)?;
+        if let Some((hp, status)) = self.kept {
+            mon.hp = hp.min(mon.stats[0]);
+            mon.status = status;
+        }
+        Ok(mon)
+    }
+}
+/// Why a box action is refused (FireRed's lines, `boxes_line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxRefusal {
+    /// The last Pokémon that can fight would leave the party.
+    LastFighter,
+    PartyFull,
+    BoxFull,
+    Empty,
 }
 impl From<Pokemon> for BoxPokemon {
     fn from(mon: Pokemon) -> Self {
@@ -369,6 +415,7 @@ impl From<Pokemon> for BoxPokemon {
             poke_ball: mon.poke_ball,
             nickname: mon.nickname,
             owed_moves: mon.owed_moves,
+            kept: None,
         }
     }
 }
@@ -857,6 +904,68 @@ impl State {
     pub fn met_here(&self, map: &str, species: u16) -> bool {
         self.met_here.get(map).is_some_and(|k| k.contains(&species))
     }
+    /// Into a box: FireRed's deposit restores PP and drops HP and status (they come back full on withdraw);
+    /// with `keep` (N-4) HP, status and PP stay as they were. Returns the box slot used.
+    fn boxed(&self, data: &Data, mut mon: Pokemon, keep: bool) -> Result<BoxPokemon, String> {
+        if !keep {
+            mon.restore_pp(data)?;
+        }
+        let (hp, status) = (mon.hp, mon.status);
+        let mut b = BoxPokemon::from(mon);
+        b.kept = keep.then_some((hp, status));
+        Ok(b)
+    }
+    /// Whether the party still has one that can fight once `leaving` is out and `joining` (its HP) is in.
+    fn fighter_left(&self, leaving: usize, joining: Option<u16>) -> bool {
+        joining.is_some_and(|hp| hp > 0) || self.party.iter().enumerate().any(|(i, m)| i != leaving && m.hp > 0)
+    }
+    /// DEPOSIT (BL-3011): the party slot's Pokémon into the first free slot of `box_id`.
+    pub fn deposit(&mut self, data: &Data, slot: usize, box_id: usize, keep: bool) -> Result<Result<usize, BoxRefusal>, String> {
+        if slot >= self.party.len() {
+            return Ok(Err(BoxRefusal::Empty));
+        }
+        if !self.fighter_left(slot, None) {
+            return Ok(Err(BoxRefusal::LastFighter));
+        }
+        let Some(free) = self.storage.boxes.get(box_id).and_then(|b| b.iter().position(Option::is_none)) else {
+            return Ok(Err(BoxRefusal::BoxFull));
+        };
+        let mon = self.party.remove(slot);
+        self.storage.boxes[box_id][free] = Some(self.boxed(data, mon, keep)?);
+        Ok(Ok(free))
+    }
+    /// WITHDRAW: the box slot's Pokémon to the end of the party.
+    pub fn withdraw(&mut self, data: &Data, box_id: usize, index: usize, keep: bool) -> Result<Result<usize, BoxRefusal>, String> {
+        let _ = keep; // A boxed Pokémon carries whether its condition was kept.
+        if self.storage.boxes.get(box_id).and_then(|b| b.get(index)).is_none_or(Option::is_none) {
+            return Ok(Err(BoxRefusal::Empty));
+        }
+        if self.party.len() >= 6 {
+            return Ok(Err(BoxRefusal::PartyFull));
+        }
+        let b = self.storage.boxes[box_id][index].take().expect("checked");
+        self.party.push(b.into_pokemon(data)?);
+        Ok(Ok(self.party.len() - 1))
+    }
+    /// MOVE between a party slot and a box slot: a swap, or a plain deposit into an empty box slot.
+    pub fn swap_party_box(&mut self, data: &Data, slot: usize, box_id: usize, index: usize, keep: bool) -> Result<Result<(), BoxRefusal>, String> {
+        if slot >= self.party.len() || self.storage.boxes.get(box_id).and_then(|b| b.get(index)).is_none() {
+            return Ok(Err(BoxRefusal::Empty));
+        }
+        let incoming = match self.storage.boxes[box_id][index].clone() {
+            Some(b) => Some(b.into_pokemon(data)?),
+            None => None,
+        };
+        if !self.fighter_left(slot, incoming.as_ref().map(|m| m.hp)) {
+            return Ok(Err(BoxRefusal::LastFighter));
+        }
+        let out = match incoming {
+            Some(m) => std::mem::replace(&mut self.party[slot], m),
+            None => self.party.remove(slot),
+        };
+        self.storage.boxes[box_id][index] = Some(self.boxed(data, out, keep)?);
+        Ok(Ok(()))
+    }
     pub fn add_party(&mut self, mon: Pokemon) -> Result<(), String> {
         if self.party.len() >= 6 {
             return Err("Party full; PC transfer not ported".into());
@@ -1247,5 +1356,84 @@ mod evolution_tests {
         named.nickname = Some("BUGSY".into());
         named.evolve(&data, metapod, &mut state.pokedex, name).unwrap();
         assert_eq!(named.nickname.as_deref(), Some("BUGSY"));
+    }
+}
+
+#[cfg(test)]
+mod box_tests {
+    use super::{BoxRefusal, Data, OtId, Pokemon, State};
+
+    fn team(n: usize) -> (Data, State) {
+        let data = Data::source();
+        let mut state = State::new(&data, 3, 1);
+        for _ in 0..n {
+            let m = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 5, 31, None, OtId::Player, state.trainer_id).unwrap();
+            state.party.push(m);
+        }
+        (data, state)
+    }
+
+    #[test]
+    fn the_last_fighter_never_leaves_the_party() {
+        let (data, mut s) = team(2);
+        s.party[1].hp = 0;
+        assert_eq!(s.deposit(&data, 0, 0, false).unwrap(), Err(BoxRefusal::LastFighter));
+        // A fainted one may go.
+        assert_eq!(s.deposit(&data, 1, 0, false).unwrap(), Ok(0));
+        // Swapping the last fighter for a fainted boxed one (kept condition) is refused too.
+        let mut fainted = s.party[0].clone();
+        fainted.hp = 0;
+        s.storage.boxes[0][1] = Some({
+            let mut b = super::BoxPokemon::from(fainted);
+            b.kept = Some((0, 0));
+            b
+        });
+        assert_eq!(s.swap_party_box(&data, 0, 0, 1, true).unwrap(), Err(BoxRefusal::LastFighter));
+        // A swap for one that can fight is fine.
+        assert_eq!(s.swap_party_box(&data, 0, 0, 0, false).unwrap(), Ok(()));
+    }
+
+    #[test]
+    fn full_party_and_full_box_refuse() {
+        let (data, mut s) = team(6);
+        s.storage.boxes[0][0] = Some(super::BoxPokemon::from(s.party[0].clone()));
+        assert_eq!(s.withdraw(&data, 0, 0, false).unwrap(), Err(BoxRefusal::PartyFull));
+        for i in 0..30 {
+            s.storage.boxes[1][i] = Some(super::BoxPokemon::from(s.party[0].clone()));
+        }
+        assert_eq!(s.deposit(&data, 1, 1, false).unwrap(), Err(BoxRefusal::BoxFull));
+        assert_eq!(s.withdraw(&data, 2, 0, false).unwrap(), Err(BoxRefusal::Empty));
+    }
+
+    /// N-4 both ways: FireRed's PC heals HP and status on withdraw and PP on deposit; kept, they stay.
+    #[test]
+    fn a_box_heals_in_firered_s_way_and_keeps_condition_otherwise() {
+        for keep in [false, true] {
+            let (data, mut s) = team(2);
+            let max = s.party[1].stats[0];
+            s.party[1].hp = 3;
+            s.party[1].status = 8;
+            s.party[1].pp[0] = 1;
+            let at = s.deposit(&data, 1, 0, keep).unwrap().unwrap();
+            let pp = s.storage.boxes[0][at].as_ref().unwrap().pp[0];
+            let back = s.withdraw(&data, 0, at, keep).unwrap().unwrap();
+            let m = &s.party[back];
+            if keep {
+                assert_eq!((m.hp, m.status, pp), (3, 8, 1));
+            } else {
+                assert_eq!((m.hp, m.status), (max, 0));
+                assert!(pp > 1, "deposit restores PP");
+            }
+        }
+    }
+
+    #[test]
+    fn boxes_survive_a_save_round_trip() {
+        let (data, mut s) = team(3);
+        s.deposit(&data, 2, 4, true).unwrap().unwrap();
+        let text = serde_json::to_string(&s).unwrap();
+        let back: State = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.party.len(), 2);
+        assert!(back.storage.boxes[4][0].as_ref().is_some_and(|b| b.kept.is_some()));
     }
 }

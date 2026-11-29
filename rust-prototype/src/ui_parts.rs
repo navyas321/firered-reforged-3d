@@ -545,6 +545,39 @@ fn picture_in(d: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, faint
     ));
 }
 
+/// A box slot (BL-3011): a disc with the Pokémon's picture, or a faint ring when empty; the cursor's slot
+/// in the accent, a held one lifted with a glow.
+pub fn box_slot(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>, selected: bool, held: bool, accent: Accent) {
+    let mut e = p.spawn((
+        Node {
+            width: px(t::BOX_SLOT),
+            height: px(t::BOX_SLOT),
+            flex_shrink: 0.,
+            border: UiRect::all(px(t::BOX_RING)),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        round(t::BOX_SLOT / 2.),
+        BorderColor::all(if selected { accent.main() } else if picture.is_some() { t::CLEAR } else { t::TRACK }),
+    ));
+    if picture.is_some() {
+        e.insert(disc_light(t::DISC_MID, t::DISC_EDGE));
+    }
+    if held {
+        e.insert(BoxShadow(vec![ShadowStyle { color: accent.glow(), x_offset: px(0.), y_offset: px(t::GLOW_SMALL.0), spread_radius: px(0.), blur_radius: px(t::GLOW_SMALL.1) }]));
+    }
+    e.with_children(|d| match picture {
+        Some(Portrait::Letter(ch)) => {
+            d.spawn(kit.text(t::LETTER_CARD, ch.to_string(), t::LETTER_INK));
+        }
+        Some(Portrait::Battle(img) | Portrait::Model(img) | Portrait::Item(img)) => {
+            d.spawn((ImageNode::new(img), Node { width: px(t::BOX_SLOT_PICTURE), height: px(t::BOX_SLOT_PICTURE), ..default() }));
+        }
+        None => {}
+    });
+}
+
 /// The help line above the prompt bar.
 pub fn help_line(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str) {
     p.spawn((
