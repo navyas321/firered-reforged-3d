@@ -33,6 +33,7 @@ mod ui_tokens;
 mod name_entry;
 mod pokemon_screen;
 mod team_screen;
+mod trainer_card;
 mod team_smoke;
 mod service_smoke;
 mod smoke_report;
@@ -824,7 +825,8 @@ fn main() {
         .init_resource::<pokemon_screen::PokemonScreen>()
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<bag_draw::BagDraw>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw).chain())
+        .init_resource::<trainer_card::TrainerCard>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -879,7 +881,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (team_screen::controls, bag_screen::controls, start_menu::controls, input).chain(),
+                (team_screen::controls, bag_screen::controls, trainer_card::controls, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -921,11 +923,11 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, menu, bag): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>),
+    (team, menu, bag, card): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>),
 ) {
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

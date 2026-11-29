@@ -408,7 +408,11 @@ impl Session {
             "error": self.error, "asks_recovery": self.question.is_some(),
         })
     }
-    /// Save now (Settings or F5). Returns the line for the text box.
+    /// A saved file exists (SAVE then asks FireRed's overwrite question, BL-2862).
+    pub fn has_save(&self) -> bool {
+        self.active && self.path.is_file()
+    }
+    /// Save now (SAVE or F5). Returns FireRed's line for the text box (save.inc gText_PlayerSavedTheGame).
     pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
         if !self.active {
             return Err("Saving is off for this run".into());
@@ -416,7 +420,7 @@ impl Session {
         self.store(&self.path.clone(), game)?;
         // The save is now the newest: the recovery point is no longer needed.
         let _ = std::fs::remove_file(self.recovery_path());
-        Ok(format!("Saved at {}.", clock(now_secs())))
+        Ok("RED saved the game.".into())
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {

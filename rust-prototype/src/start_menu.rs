@@ -69,7 +69,7 @@ pub(super) fn entries(has_team: bool) -> Vec<Entry> {
     if has_team {
         v.push(Entry::Pokemon);
     }
-    v.extend([Entry::Bag, Entry::Save, Entry::Option, Entry::Exit]);
+    v.extend([Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit]);
     v
 }
 
@@ -112,8 +112,16 @@ pub(super) fn press(entries: &[Entry], cursor: usize, p: Press) -> (usize, Actio
     }
 }
 
-/// FireRed's question on SAVE.
+/// FireRed's question on SAVE (save.inc gText_WouldYouLikeToSaveTheGame).
 pub(super) const SAVE_QUESTION: &str = "Would you like to save the game?";
+/// FireRed's second question when a save exists (save.inc gText_AlreadySaveFile_WouldLikeToOverwrite).
+pub(super) const OVERWRITE_QUESTION: &str = "There is already a saved file. Is it okay to overwrite it?";
+
+/// What a YES to SAVE's question leads to: the overwrite question first when a save exists and it was
+/// not asked yet (true), else saving (false).
+pub(super) fn ask_overwrite(has_save: bool, overwriting: bool) -> bool {
+    has_save && !overwriting
+}
 
 /// One press while SAVE's question is asked: the highlighted answer after it (true = YES), and the answer
 /// given: Some(true) saves, Some(false) goes back to the menu, None keeps asking.
@@ -144,6 +152,7 @@ pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
 enum Back {
     Team,
     Bag,
+    Card,
     Settings,
 }
 
@@ -165,9 +174,16 @@ pub(super) struct StartMenu {
     play_fraction: f32,
     /// SAVE's question is open, with YES (true) or NO highlighted.
     pub asking: Option<bool>,
+    /// The question asked is the overwrite one (a save exists).
+    pub overwriting: bool,
 }
 
 impl StartMenu {
+    /// The highlighted entry (the smokes walk the menu by entry, not by counting presses).
+    pub fn current(&self, has_team: bool) -> Option<Entry> {
+        let list = entries(has_team);
+        list.get(self.cursor.min(list.len().saturating_sub(1))).copied()
+    }
     /// The field leaves the keys alone while the menu is open or changed this frame.
     pub fn blocks_field(&self) -> bool {
         self.open || self.just_changed
@@ -202,6 +218,7 @@ pub(super) fn controls(
     director: Res<super::battle_director::Director>,
     time: Res<Time<Real>>,
     mut bag: ResMut<super::bag_screen::BagScreen>,
+    mut card: ResMut<super::trainer_card::TrainerCard>,
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
@@ -217,6 +234,12 @@ pub(super) fn controls(
     // Back from a screen the menu opened.
     match menu.back_to {
         Some(Back::Team) if !team.open => {
+            menu.back_to = None;
+            menu.open = true;
+            menu.just_changed = true;
+            return;
+        }
+        Some(Back::Card) if !card.open => {
             menu.back_to = None;
             menu.open = true;
             menu.just_changed = true;
@@ -257,15 +280,23 @@ pub(super) fn controls(
             let (yes, answer) = ask(yes, pr);
             menu.asking = Some(yes);
             match answer {
+                Some(true) if ask_overwrite(session.has_save(), menu.overwriting) => {
+                    menu.overwriting = true;
+                    menu.asking = Some(true);
+                }
                 Some(true) => {
                     // As F5: the line shows in the text box once the menu closes.
+                    menu.overwriting = false;
                     let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
                     session.notice = Some((line, 4.));
                     menu.asking = None;
                     menu.open = false;
                     menu.just_changed = true;
                 }
-                Some(false) => menu.asking = None,
+                Some(false) => {
+                    menu.asking = None;
+                    menu.overwriting = false;
+                }
                 None => {}
             }
         }
@@ -302,6 +333,12 @@ pub(super) fn controls(
                 // The POKéMON screen with its actions (X / T opens it straight into party order instead).
                 team.open_at(false);
                 menu.back_to = Some(Back::Team);
+            }
+            Action::Open(Entry::Player) => {
+                menu.open = false;
+                menu.just_changed = true;
+                card.open = true;
+                menu.back_to = Some(Back::Card);
             }
             Action::Open(Entry::Bag) => {
                 menu.open = false;
@@ -354,7 +391,7 @@ pub(super) fn draw(
     let pad_ui = pad.shows_pad();
     let state = format!(
         "{cursor} {list:?} {:?} {} {} {} {} {pad_ui} {}",
-        menu.asking,
+        (menu.asking, menu.overwriting),
         session.state.money,
         session.state.play_seconds / 60,
         place(&s),
@@ -447,7 +484,7 @@ pub(super) fn draw(
                     align_items: AlignItems::Center,
                     ..default()
                 })
-                .with_children(|q| parts::dialog(q, &kit, SAVE_QUESTION, yes, None, Accent::Teal));
+                .with_children(|q| parts::dialog(q, &kit, if menu.overwriting { OVERWRITE_QUESTION } else { SAVE_QUESTION }, yes, None, Accent::Teal));
             }
         })
         .id();
@@ -533,21 +570,22 @@ mod tests {
     #[test]
     fn entries_appear_in_firered_order_once_earned() {
         // BL-2871 test 2: no POKéMON before a team.
-        assert_eq!(entries(false), vec![Entry::Bag, Entry::Save, Entry::Option, Entry::Exit]);
-        assert_eq!(entries(true), vec![Entry::Pokemon, Entry::Bag, Entry::Save, Entry::Option, Entry::Exit]);
+        assert_eq!(entries(false), vec![Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit]);
+        assert_eq!(entries(true), vec![Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit]);
     }
 
     #[test]
     fn the_navigation_table_moves_wraps_opens_and_goes_back() {
         // BL-2871 test 1: every press leads where the design says; back always closes.
         let e = entries(true);
-        assert_eq!(press(&e, 0, Press::Up), (4, Action::Stay));
-        assert_eq!(press(&e, 4, Press::Down), (0, Action::Stay));
+        assert_eq!(press(&e, 0, Press::Up), (5, Action::Stay));
+        assert_eq!(press(&e, 5, Press::Down), (0, Action::Stay));
         assert_eq!(press(&e, 0, Press::Choose), (0, Action::Open(Entry::Pokemon)));
         assert_eq!(press(&e, 1, Press::Choose), (1, Action::Open(Entry::Bag)));
-        assert_eq!(press(&e, 2, Press::Choose), (2, Action::Open(Entry::Save)));
-        assert_eq!(press(&e, 3, Press::Choose), (3, Action::Open(Entry::Option)));
-        assert_eq!(press(&e, 4, Press::Choose), (4, Action::Close));
+        assert_eq!(press(&e, 2, Press::Choose), (2, Action::Open(Entry::Player)));
+        assert_eq!(press(&e, 3, Press::Choose), (3, Action::Open(Entry::Save)));
+        assert_eq!(press(&e, 4, Press::Choose), (4, Action::Open(Entry::Option)));
+        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Close));
         for c in 0..e.len() {
             assert_eq!(press(&e, c, Press::Back), (c, Action::Close));
             assert_eq!(press(&e, c, Press::PartyOrder), (c, Action::Open(Entry::Pokemon)));
@@ -580,6 +618,10 @@ mod tests {
         assert_eq!(ask(false, Press::Choose), (false, Some(false)));
         // B never saves.
         assert_eq!(ask(true, Press::Back), (true, Some(false)));
+        // BL-2862: with a save, YES first asks FireRed's overwrite question; a first save goes straight on.
+        assert!(ask_overwrite(true, false));
+        assert!(!ask_overwrite(true, true));
+        assert!(!ask_overwrite(false, false));
         // On the keyboard Enter answers what is highlighted, as Space does; Esc is NO.
         assert_eq!(ask_key(KeyCode::Enter), Some(Press::Choose));
         assert_eq!(ask(true, ask_key(KeyCode::Enter).unwrap()), (true, Some(true)), "Enter on YES saves");

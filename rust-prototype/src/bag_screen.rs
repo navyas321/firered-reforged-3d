@@ -2,8 +2,9 @@
 //! FireRed's three pockets as tabs (ITEMS, KEY ITEMS, POKé BALLS); a list with counts; the highlighted item
 //! on a big disc with FireRed's description; USE, TOSS, CANCEL. TOSS is FireRed's flow (item_menu.c): how
 //! many, "Throw away N of this item?", "Threw away N ITEM(s)."; Key Items have no TOSS. No GIVE until
-//! Pokémon hold items (D-61). USE says FireRed's line for an item that can't be used here until item use
-//! arrives (healing items, BL-2964 E2). LB and RB (Q and E), or left and right, change the pocket (D-97).
+//! Pokémon hold items (D-61). USE (D-98): an item FireRed itself refuses in the field gets FireRed's own
+//! line (Oak's); an item FireRed would let you use whose family isn't built yet (medicine, Repels, stones,
+//! TMs: healing items are BL-2964 E2) gets "This can't be used yet." Neither is used up. LB and RB (Q and E), or left and right, change the pocket (D-97).
 //! Opened from the start menu's BAG; the world stands still while it is open. Drawn by bag_draw.rs.
 use super::persistence;
 use bevy::prelude::*;
@@ -110,6 +111,18 @@ pub(super) fn cant_use_line(player: &str) -> String {
     format!("OAK: {player}! This isn't the time to use that!")
 }
 
+/// The game's line for an item FireRed would let you use whose family isn't built yet (D-98).
+pub(super) const NOT_YET: &str = "This can't be used yet.";
+
+/// What USE says for an item (D-98): FireRed's own refusal where FireRed refuses it in the field (no field
+/// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
+pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
+    match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
+        None | Some("NULL") | Some("FieldUseFunc_OakStopsYou") => cant_use_line(player),
+        Some(_) => NOT_YET.to_string(),
+    }
+}
+
 impl BagScreen {
     pub fn open_bag(&mut self) {
         self.open = true;
@@ -118,8 +131,9 @@ impl BagScreen {
     fn cursor(&self) -> usize {
         self.cursors[self.pocket]
     }
-    /// Applies a press, given the highlighted item's name and quantity (None for an empty pocket).
-    pub fn press(&mut self, press: Press, len: usize, item: Option<(&str, u16)>, player: &str) -> Effect {
+    /// Applies a press, given the highlighted item's name and quantity (None for an empty pocket) and what
+    /// USE says for it.
+    pub fn press(&mut self, press: Press, len: usize, item: Option<(&str, u16)>, use_says: &str) -> Effect {
         let pocket = self.pocket;
         let step = |c: usize, back: bool| if len == 0 { 0 } else if back { (c + len - 1) % len } else { (c + 1) % len };
         // The pocket: LB / RB in the list or the actions, left / right in the list.
@@ -144,7 +158,7 @@ impl BagScreen {
             (Mode::Actions(i), Press::Up) => *i = (*i + actions(pocket).len() - 1) % actions(pocket).len(),
             (Mode::Actions(i), Press::Down) => *i = (*i + 1) % actions(pocket).len(),
             (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
-                Action::Use => self.mode = Mode::Message(cant_use_line(player)),
+                Action::Use => self.mode = Mode::Message(use_says.to_string()),
                 Action::Toss => self.mode = Mode::TossCount(1),
                 Action::Cancel => self.mode = Mode::List,
             },
@@ -220,7 +234,8 @@ pub(super) fn controls(mut bag: ResMut<BagScreen>, keys: Res<ButtonInput<KeyCode
         let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
         let current = list.get(cursor).copied();
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
-        let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), "RED");
+        let says = current.map(|(id, _)| use_line(&session.data, id, "RED")).unwrap_or_default();
+        let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
         if let (Effect::Toss(n), Some((id, _))) = (effect, current) {
             let persistence::Session { data, state, .. } = &mut *session;
             state.bag.remove(data, id, n);
@@ -276,11 +291,17 @@ mod tests {
 
     #[test]
     fn use_says_oak_s_line_tabs_wrap_and_b_closes() {
+        // D-98: FireRed refuses a POKé BALL in the field (its line); it would use a POTION (not built yet).
+        let data = Data::source();
+        assert_eq!(use_line(&data, data.ids["ITEM_POKE_BALL"], "RED"), "OAK: RED! This isn't the time to use that!");
+        assert_eq!(use_line(&data, data.ids["ITEM_POTION"], "RED"), NOT_YET);
         let mut b = BagScreen::default();
         b.open_bag();
         let ball = Some(("POKé BALL", 5));
-        b.press(Press::Confirm, 1, ball, "RED");
-        b.press(Press::Confirm, 1, ball, "RED");
+        let says = cant_use_line("RED");
+        b.press(Press::Confirm, 1, ball, &says);
+        // USE never asks the bag to remove anything.
+        assert_eq!(b.press(Press::Confirm, 1, ball, &says), Effect::None);
         assert_eq!(b.mode, Mode::Message("OAK: RED! This isn't the time to use that!".into()));
         b.press(Press::Back, 1, ball, "RED");
         // LB from ITEMS wraps to POKé BALLS; RB back; left and right too in the list.

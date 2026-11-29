@@ -1061,16 +1061,16 @@ pub(super) fn pad_smoke(
             out.push(b(B::DPadDown, 1.0));
             t.wait = 20;
         }
-        // Down once more: past BAG (BL-2979) to SAVE.
-        18 if t.mark != "on-save" && t.mark != "second-down" => {
+        // Down until SAVE, past whatever entries come before it (BAG, RED).
+        18 if t.mark != "down-released" && menu.current(!session.state.party.is_empty()) != Some(super::start_menu::Entry::Save) => {
             out.push(b(B::DPadDown, 0.0));
-            t.mark = "second-down".into();
+            t.mark = "down-released".into();
             t.step = step;
             t.wait = 3;
         }
-        18 if t.mark == "second-down" => {
+        18 if t.mark == "down-released" => {
             out.push(b(B::DPadDown, 1.0));
-            t.mark = "on-save".into();
+            t.mark = "down-pressed".into();
             t.step = step;
             t.wait = 20;
         }

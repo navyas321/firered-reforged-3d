@@ -15,7 +15,7 @@
 //! team-summary-skills, team-summary-moves and team-nickname (.png, with -no-models or -one-missing
 //! added in those runs) next to the exe; the result to team-smoke-result.json; exit 1 on failure.
 use super::ui_parts::Portrait;
-use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, persistence, pokemon_screen, portraits, start_menu, team_screen};
+use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, persistence, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::text::TextLayoutInfo;
@@ -94,7 +94,7 @@ pub(super) fn drive(
     ),
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
-    (menu, pictures, bag, bag_shown): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>),
+    (menu, pictures, bag, bag_shown, card): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -596,6 +596,34 @@ pub(super) fn drive(
         }
         74 => {
             sm.check("B closes the Bag and the menu comes back", !bag.open && menu.open, format!("bag {}, start menu {}", bag.open, menu.open));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 75;
+            sm.wait = 6;
+        }
+        // RED (BL-2980): the Trainer Card with FireRed's labels and no badges yet.
+        75 => {
+            keys.press(KeyCode::Space);
+            sm.step = 76;
+            sm.wait = 20;
+        }
+        76 => {
+            let rows = &card.shown.rows;
+            let label = |l: &str| rows.iter().find(|r| r.0 == l).map(|r| r.1.clone()).unwrap_or_default();
+            let ok = card.open && !menu.open && label("NAME") == "RED" && label("IDNo.").len() == 5 && label("MONEY").starts_with('$') && !label("TIME").is_empty() && card.shown.badges == [false; 8];
+            sm.check("RED in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
+            let wide = overflow(card.root);
+            sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "trainer-card");
+            sm.step = 77;
+            sm.wait = 10;
+        }
+        77 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 78;
+            sm.wait = 20;
+        }
+        78 => {
+            sm.check("B closes the card and the menu comes back", !card.open && menu.open, format!("card {}, start menu {}", card.open, menu.open));
             keys.press(KeyCode::ArrowDown);
             sm.step = 24;
             sm.wait = 6;
