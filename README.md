@@ -52,7 +52,7 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 | Viridian Forest | Yes | Not yet | Yes | None | Not yet |
 | Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
 | Route 3 | Yes | Not yet | Yes | None | Not yet |
-| Mt. Moon | Yes | Not yet | Not yet | None | Not yet |
+| Mt. Moon | Yes | Not yet | In part | None | Not yet |
 | Route 4 | Yes | Not yet | Yes | Yes, with a Pokémon Center | Not yet |
 | The rest of Kanto | Most of it | Not yet | Not yet | Yes, with a Pokémon Center and Mart | Not yet |
 
