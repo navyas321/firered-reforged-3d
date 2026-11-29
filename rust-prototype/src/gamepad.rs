@@ -35,6 +35,20 @@ const LOOK_DEADZONE: f32 = 0.18;
 pub(super) const MOVE_BUTTONS: [GamepadButton; 4] =
     [GamepadButton::South, GamepadButton::East, GamepadButton::West, GamepadButton::North];
 
+/// Direct buttons for a row of choices that also has a cursor (design CONTROLLER-direct-buttons.md, CB-2):
+/// the first to the sixth choice. Never A or B: on such a row A takes the highlighted choice and B goes back.
+pub(super) const CHOICE_BUTTONS: [GamepadButton; 6] = [
+    GamepadButton::West,
+    GamepadButton::North,
+    GamepadButton::LeftTrigger,
+    GamepadButton::RightTrigger,
+    GamepadButton::LeftTrigger2,
+    GamepadButton::RightTrigger2,
+];
+/// "Forget which move?": the keys the first four direct buttons stand for. Not keys of a keyboard: they
+/// move the highlight to that move, and a second press forgets it (CB-4: forgetting cannot be undone).
+pub(super) const FORGET_JUMP: [KeyCode; 4] = [KeyCode::F21, KeyCode::F22, KeyCode::F23, KeyCode::F24];
+
 const BUTTONS: [GamepadButton; 16] = [
     GamepadButton::South,
     GamepadButton::East,
@@ -128,8 +142,12 @@ enum Source {
 enum Ctx {
     Menu,
     Battle { over: bool },
-    /// The battle's team chooser (D-42): D-pad and A pick, B goes back.
+    /// The battle's team chooser (D-42): D-pad and A pick, B goes back; X, Y, LB, RB, LT, RT send in the
+    /// first to the sixth Pokémon (CB-3).
     BattleTeam,
+    /// "Forget which move?": D-pad and A pick, B highlights "Do not learn"; X, Y, LB, RB highlight a move,
+    /// and the same button again forgets it (CB-4).
+    BattleLearn,
     /// SAVE's question in the start menu: D-pad moves, A answers, B and Menu go back (Menu never answers YES).
     SaveQuestion,
     /// The start menu (BL-2977): D-pad moves, A chooses, B closes, X party order, Menu closes.
@@ -323,6 +341,21 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
         Ctx::BattleTeam => match button {
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::ShiftLeft],
+            B::West => vec![KeyCode::Digit1],
+            B::North => vec![KeyCode::Digit2],
+            B::LeftTrigger => vec![KeyCode::Digit3],
+            B::RightTrigger => vec![KeyCode::Digit4],
+            B::LeftTrigger2 => vec![KeyCode::Digit5],
+            B::RightTrigger2 => vec![KeyCode::Digit6],
+            _ => vec![],
+        },
+        Ctx::BattleLearn => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::ShiftLeft],
+            B::West => vec![FORGET_JUMP[0]],
+            B::North => vec![FORGET_JUMP[1]],
+            B::LeftTrigger => vec![FORGET_JUMP[2]],
+            B::RightTrigger => vec![FORGET_JUMP[3]],
             _ => vec![],
         },
         Ctx::Choice => match button {
@@ -446,7 +479,9 @@ fn context(
         Ctx::SaveQuestion
     } else if menu.open {
         Ctx::StartMenu
-    } else if battle.active && (battle.team.is_some() || !battle.learn.is_empty()) {
+    } else if battle.active && !battle.learn.is_empty() {
+        Ctx::BattleLearn
+    } else if battle.active && battle.team.is_some() {
         Ctx::BattleTeam
     } else if battle.active {
         Ctx::Battle { over: battle.battle.winner.is_some() }
@@ -629,7 +664,7 @@ pub(super) fn translate(
     let view = Source::Button(GamepadButton::Select);
     let view_held = down.iter().any(|(_, s)| *s == view);
     let view_pressed_now = down.iter().any(|k| k.1 == view && !pad.held.contains_key(k));
-    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattleTeam);
+    let in_battle = matches!(ctx, Ctx::Battle { .. } | Ctx::BattleTeam | Ctx::BattleLearn);
     if let Some(key) = view_gesture(&mut pad.view_since, &mut pad.view_fired, view_pressed_now, view_held, in_battle, time.elapsed_secs()) {
         keys.press(key);
         pad.pulse.push(key);
@@ -1480,6 +1515,18 @@ mod tests {
         assert_eq!(map(Ctx::BattleTeam, B::South), [K::Space]);
         assert_eq!(map(Ctx::BattleTeam, B::East), [K::ShiftLeft]);
         assert_eq!(map(Ctx::BattleTeam, B::DPadDown), [K::ArrowDown]);
+        // Direct buttons (CB-2 to CB-4): in the chooser X, Y, LB, RB, LT, RT are the first to the sixth
+        // Pokémon; in "Forget which move?" X, Y, LB, RB highlight a move. A and B are never a choice.
+        let direct: Vec<Vec<K>> = CHOICE_BUTTONS.iter().map(|b| map(Ctx::BattleTeam, *b)).collect();
+        assert_eq!(direct, [[K::Digit1], [K::Digit2], [K::Digit3], [K::Digit4], [K::Digit5], [K::Digit6]]);
+        let jump: Vec<Vec<K>> = CHOICE_BUTTONS[..4].iter().map(|b| map(Ctx::BattleLearn, *b)).collect();
+        assert_eq!(jump, FORGET_JUMP.map(|k| vec![k]));
+        assert_eq!(map(Ctx::BattleLearn, B::South), [K::Space]);
+        assert_eq!(map(Ctx::BattleLearn, B::East), [K::ShiftLeft]);
+        assert_eq!(map(Ctx::BattleLearn, B::DPadDown), [K::ArrowDown]);
+        assert!(map(Ctx::BattleLearn, B::LeftTrigger2).is_empty() && map(Ctx::BattleLearn, B::RightTrigger2).is_empty());
+        assert!(!CHOICE_BUTTONS.contains(&B::South) && !CHOICE_BUTTONS.contains(&B::East));
+        assert_eq!(CHOICE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["X", "Y", "LB", "RB", "LT", "RT"]);
         assert_eq!(map(Ctx::Battle { over: true }, B::South), [K::Escape]);
         assert_eq!(map(Ctx::Menu, B::East), [K::Tab]);
         // Outside battle View is the tap/hold gesture (view_gesture), so it maps to nothing on

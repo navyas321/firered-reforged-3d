@@ -86,6 +86,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "chooser and Forget which move?: move", &[K::ArrowUp, K::ArrowDown, K::ArrowLeft, K::ArrowRight], Key(Ctx::BattleTeam, b(B::DPadUp))),
     ("battle_screen.rs", "chooser and Forget which move?: choose", &[K::Enter, K::Space], Key(Ctx::BattleTeam, b(B::South))),
     ("battle_screen.rs", "chooser and Forget which move?: back", &[K::Escape, K::ShiftLeft], Key(Ctx::BattleTeam, b(B::East))),
+    ("battle_screen.rs", "chooser: send in a Pokémon by its own button", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6], Key(Ctx::BattleTeam, b(B::LeftTrigger2))),
+    ("battle_screen.rs", "Forget which move?: a move's own button", &[K::F21, K::F22, K::F23, K::F24], Key(Ctx::BattleLearn, b(B::West))),
     // The field: scripts, the start question, walking, the camera.
     ("field_screen.rs", "continue the text", &[K::Enter, K::Space], Key(Ctx::Dialogue, b(B::South))),
     ("field_screen.rs", "Yes / No", &[K::Digit1, K::Digit2], Key(Ctx::Choice, b(B::South))),
