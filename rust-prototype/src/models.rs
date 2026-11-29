@@ -748,7 +748,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, director, team): (Res<roaming::Roamers>, Res<super::battle_director::Director>, Res<super::team_screen::Team>),
+    (roamers, director, team, close): (Res<roaming::Roamers>, Res<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>),
 ) {
     let stage = battle_stage::enabled(&p, &stages);
     // The settings panel or the Team screen is open: the world stands still (D-40).
@@ -772,7 +772,8 @@ pub(super) fn update(
                 let goal = Quat::from_rotation_y(yaw);
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
-                p.red_model
+                // Not drawn while the camera is pushed right up to him (presentation::close_camera).
+                p.red_model && !close.0
             }
             Role::Npc(id) => {
                 if p.actor_scenes && id != 0 {

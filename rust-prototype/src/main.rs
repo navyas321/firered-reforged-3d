@@ -823,6 +823,7 @@ fn main() {
         ))
         .insert_resource(ClearColor(Color::srgb_u8(137, 201, 225)))
         .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::Continuous,
             unfocused_mode: UpdateMode::Continuous,

@@ -1172,6 +1172,20 @@ pub(super) struct LetsGoScene(String, usize);
 /// (offset of the previous map in the current map's frame, previous map id)
 #[derive(Resource, Default)]
 pub(super) struct WorldShift(pub Vec3, pub String);
+/// The third-person camera has been pushed so close to RED that it would look into him: he is not drawn
+/// this frame (owner, 2026-11-29: "clipping into red when too close to camera").
+#[derive(Resource, Default)]
+pub(super) struct CameraClose(pub bool);
+/// Below this boom length the camera starts to rise a little, by `CLOSE_LIFT` per unit. Only a little:
+/// what pushes the camera in is usually a tree, and a camera lifted over RED's head sits in its leaves.
+const CLOSE_FROM: f32 = 1.8;
+const CLOSE_LIFT: f32 = 0.2;
+/// Below this boom length RED is not drawn: at this distance his head fills the view.
+const CLOSE_HIDE: f32 = 0.95;
+/// What a short boom does: how far the eye rises, and whether RED is hidden. A full boom changes nothing.
+pub(super) fn close_camera(boom: f32) -> (f32, bool) {
+    ((CLOSE_FROM - boom).max(0.) * CLOSE_LIFT, boom < CLOSE_HIDE)
+}
 /// Connected outdoor maps around `start` with their offsets in start's tile frame.
 pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str, depth: usize) -> Vec<(String, Vec3)> {
     let mut out = vec![(start.to_string(), Vec3::ZERO)];
@@ -1296,6 +1310,7 @@ pub(super) fn animate(
     mut rig: Local<(Option<Vec3>, f32, String)>,
     shift: Res<WorldShift>,
     scenery: Res<models::Scenery>,
+    mut close: ResMut<CameraClose>,
 ) {
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -1336,12 +1351,13 @@ pub(super) fn animate(
     for (part, mut t, mut visibility) in &mut actors {
         t.translation = s.displayed + rotation * part.0;
         t.rotation = rotation;
-        *visibility = if p.red_model && models::player_ready(&models) {
+        *visibility = if close.0 || (p.red_model && models::player_ready(&models)) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         };
     }
+    let mut near = false;
     let m = s.world.map(&s.game.map);
     if p.third_person {
         // Third-person rig: the look-at point trails the player slightly, the boom
@@ -1395,6 +1411,13 @@ pub(super) fn animate(
         let mut eye = target + direction * boom;
         let floor = scenery.ground(p.letsgo_scenery, &s.game.map, eye.x, eye.z) + 0.6;
         eye.y = eye.y.max(floor);
+        // Pushed in against a tree or a wall: rise over RED, and stop drawing him before the view is inside him.
+        let (lift, hide) = close_camera(boom);
+        eye.y += lift;
+        near = hide;
+        if close.0 != near {
+            close.0 = near;
+        }
         *camera.0 = Transform::from_translation(eye).looking_at(target, Vec3::Y);
         *camera.1 = Projection::Perspective(PerspectiveProjection {
             fov: 60_f32.to_radians(),
@@ -1402,6 +1425,9 @@ pub(super) fn animate(
             ..default()
         });
         return;
+    }
+    if close.0 != near {
+        close.0 = near;
     }
     if !matches!(&*camera.1, Projection::Orthographic(_)) {
         *camera.1 = Projection::Orthographic(OrthographicProjection::default_3d());
@@ -1428,3 +1454,22 @@ pub(super) fn animate(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Owner, 2026-11-29: the camera went inside RED when a tree stood right behind him. A full boom
+    /// changes nothing; a short one lifts the eye a little; the shortest hides him.
+    #[test]
+    fn a_short_boom_hides_red_before_the_view_is_inside_him() {
+        assert_eq!(close_camera(4.6), (0., false));
+        assert_eq!(close_camera(CLOSE_FROM), (0., false));
+        let (lift, hide) = close_camera(1.2);
+        assert!(lift > 0.05 && !hide, "at 1.2 the eye is lifted a little and RED is still drawn: {lift} {hide}");
+        let (lift, hide) = close_camera(0.25);
+        assert!(lift < 0.4 && hide, "at the shortest boom he is hidden and the eye stays under the leaves: {lift} {hide}");
+        // The lift never jumps: it grows evenly as the boom shortens.
+        let steps: Vec<f32> = (0..=20).map(|i| close_camera(CLOSE_FROM - i as f32 * 0.05).0).collect();
+        assert!(steps.windows(2).all(|w| w[1] >= w[0] && w[1] - w[0] < 0.05), "{steps:?}");
+    }
+}
