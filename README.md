@@ -48,12 +48,10 @@
 
 Setup only reads these files.
 
-| Choose | What it is | What it adds |
-|---|---|---|
-| **Pokémon FireRed** (.gba) | A copy of your own FireRed cartridge, USA version (original or Rev 1) | Battle sprites and music |
-| **Pokémon: Let's Go game** (.nsp) | Your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch | 3D characters, scenery and battle arenas |
-| **Let's Go update** (.nsp) | The game's update 1.0.2 (v131072), copied the same way | Recommended: the version setup was tested with. Other versions may work too |
-| **Keys** (prod.keys) | The keys file from your own Switch, the same file Switch emulators ask for | Needed to open the Let's Go files |
+- **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites and music.
+- **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery and battle arenas.
+- **Let's Go update** (.nsp): the game's update 1.0.2 (v131072), copied the same way. Recommended: it's the version setup was tested with. Other versions may work too.
+- **Keys** (prod.keys): the keys file from your own Switch, the same file Switch emulators ask for. Needed to open the Let's Go files.
 
 Without any of them you can still play: the towns and routes show with simpler 3D characters and textures, without battle sprites or music.
 
@@ -78,7 +76,9 @@ You do not need Pokémon Colosseum, Pokémon XD or Pokémon Stadium 2. Setup doe
 | Battle moves | 1 to 4 | A / B / X / Y |
 | Throw a Poké Ball / Run away | C / 5 | LB / RB |
 | Switch Pokémon | 6 | RT |
-| Leave a battle | Esc | View, or A once it's over |
+| Leave the rival battle | Esc | View, or A once it's over |
+
+Wild battles go back to the map by themselves once they end.
 
 On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, X and Y, L1 and R1 for LB and RB, Create for View and Options for Menu. The game shows the right names for the controller you use.
 
@@ -110,7 +110,7 @@ Open Settings and choose **I'm stuck** (U): you go back to the last Pokémon Cen
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story after the first rival battle. You have the five Poké Balls from the start and no way to get more. Pokémon Centers and Mom don't heal yet: your team is healed only after you lose a battle. Only your first healthy Pokémon fights, and if it faints you lose the battle even when others could still fight. Your Pokémon don't grow past level 6, and past Route 4 some wild Pokémon know moves the battles can't run yet. Only Bulbasaur, Charmander, Squirtle, Pidgey and Rattata have Let's Go models; other wild Pokémon show as a shaking tuft of grass. Some building interiors and townspeople still use simple stand-in models. These are being worked on.
+The story after the first rival battle. There's no start menu yet, so there are no Bag, Pokédex or Trainer Card screens and items can't be used; Settings, the Team screen and saving have their own keys. Pokémon level up but don't learn new moves or evolve yet. Your whole team fights in wild battles, but in trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights. The PC can't be opened yet, there's no shop (Mart clerks give you Poké Balls for free), and nicknames can't be set. Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled. Gastly, Koffing and Weezing are shown without their gas. Building interiors and some townspeople still use simple stand-in models, and there are no sound effects besides the music. Some letters show plainly for now: POKE BALL without its accent, and NIDORAN without its female and male signs. These are being worked on.
 
 ## Credits and legal
 
