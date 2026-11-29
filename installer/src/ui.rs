@@ -571,6 +571,30 @@ impl eframe::App for App {
                 }
                 self.page = page;
             }
+            // After the pictures, the keys do what the bar says (L3 test 4): Enter on Location goes on, Esc comes back.
+            if p.page().is_none() && p.key_step < crate::pictures::KEY_STEPS {
+                let step = p.key_step;
+                p.key_step += 1;
+                match step {
+                    0 => {
+                        self.page = Page::Location;
+                        crate::pictures::press(&ctx, egui::Key::Enter);
+                    }
+                    1 => {
+                        p.keys.push(format!("Enter on Location: {:?}", self.page));
+                        if self.page != Page::GameFiles {
+                            p.overflow.push("Enter did not do Next".into());
+                        }
+                        crate::pictures::press(&ctx, egui::Key::Escape);
+                    }
+                    _ => {
+                        p.keys.push(format!("Esc on Your game files: {:?}", self.page));
+                        if self.page != Page::Location {
+                            p.overflow.push("Esc did not do Back".into());
+                        }
+                    }
+                }
+            }
             p.frame(&ctx, &self.wide);
         }
         self.wide.clear();
@@ -708,34 +732,36 @@ impl App {
 
     /// The bar's left end: the way back from this page, if it has one.
     fn nav_back(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Esc does what the left button says (SL-11).
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
         match self.page {
             Page::Location => {
-                if ui.add(secondary("Back")).clicked() {
+                if ui.add(secondary("Back")).clicked() || esc {
                     self.page = Page::Welcome;
                 }
             }
             Page::GameFiles => {
-                if ui.add(secondary("Back")).clicked() {
+                if ui.add(secondary("Back")).clicked() || esc {
                     self.page = if self.installed.is_some() { Page::Welcome } else { Page::Location };
                 }
             }
             Page::Working => {
                 if let Some(job) = &self.job {
                     let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
-                    if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() {
+                    if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() || (esc && !stopping) {
                         job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
             }
             Page::Done => {
-                if ui.add(secondary("Back to game files")).clicked() {
+                if ui.add(secondary("Back to game files")).clicked() || esc {
                     self.installed = system::installed().or(self.installed.take());
                     self.imports = None;
                     self.page = Page::GameFiles;
                 }
             }
             Page::Uninstall => {
-                if ui.add(secondary("Cancel")).clicked() {
+                if ui.add(secondary("Cancel")).clicked() || esc {
                     if self.exit_after_uninstall {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     } else {
@@ -749,6 +775,9 @@ impl App {
 
     /// The bar's right end: the page's main action (the filled pill) and any others.
     fn nav_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Enter does what the filled pill says (SL-11); never Remove, which asks for the mouse or Tab.
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let main = |ui: &mut egui::Ui, enabled: bool, label: &str| ui.add_enabled(enabled, primary(label)).clicked() || (enabled && enter);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             match self.page {
                 Page::Welcome => {
@@ -757,41 +786,41 @@ impl App {
                         if !installed_dir.join(GAME_EXE).exists() {
                             // A removal that stopped halfway (a file was in use) left the game
                             // without its exe: offer to put it back; Uninstall stays in the sidebar.
-                            if ui.add_enabled(ready, primary("Repair")).clicked() {
+                            if main(ui, ready, "Repair") {
                                 self.update_game(ctx);
                             }
                         } else if version_newer(&self.version, &installed_version) {
                             // A newer setup's main job is the update; Play would start the old version.
-                            if ui.add(primary("Update")).clicked() {
+                            if main(ui, true, "Update") {
                                 self.update_game(ctx);
                             }
                             if ui.add(secondary("Play the installed version")).clicked() {
                                 self.play(ctx);
                             }
-                        } else if ui.add(primary("Play")).clicked() {
+                        } else if main(ui, true, "Play") {
                             self.play(ctx);
                         }
-                    } else if ui.add_enabled(ready, primary("Next")).clicked() {
+                    } else if main(ui, ready, "Next") {
                         self.page = Page::Location;
                     }
                 }
                 Page::Location => {
                     let ok = self.location_problem().is_none();
-                    if ui.add_enabled(ok, primary("Next")).clicked() {
+                    if main(ui, ok, "Next") {
                         self.page = Page::GameFiles;
                     }
                 }
                 Page::GameFiles => {
                     let ready = self.plan().is_ok();
                     let label = if self.installed.is_some() { "Add files" } else { "Install" };
-                    if ui.add_enabled(ready, primary(label)).clicked() {
+                    if main(ui, ready, label) {
                         self.start(ctx);
                     }
                 }
                 Page::Working => {}
                 Page::Done => {
                     let game_ok = self.job.as_ref().is_some_and(|j| j.status.lock().unwrap().parts.first().is_some_and(|p| p.state == State::Done));
-                    if game_ok && ui.add(primary("Play now")).clicked() {
+                    if game_ok && main(ui, true, "Play now") {
                         self.play(ctx);
                     }
                     if ui.add(secondary("Close")).clicked() {
@@ -811,7 +840,7 @@ impl App {
                     }
                 }
                 Page::Removed => {
-                    if ui.add(primary("Close")).clicked() {
+                    if main(ui, true, "Close") {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }

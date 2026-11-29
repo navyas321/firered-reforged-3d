@@ -19,6 +19,14 @@ pub const PAGES: [(Page, &str); 7] = [
     (Page::Uninstall, "uninstall"),
 ];
 pub const SIZES: [(f32, f32, &str); 2] = [(900., 640., ""), (780., 560., "-small")];
+/// The key check's frames: Enter on Location, see Your game files, Esc, see Location again.
+pub const KEY_STEPS: u8 = 3;
+
+/// A key press as the window would send it.
+pub fn press(ctx: &egui::Context, key: egui::Key) {
+    ctx.input_mut(|i| i.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }));
+}
+
 /// Frames drawn before each picture (a new page or size settles in a few).
 const SETTLE: u32 = 6;
 
@@ -33,12 +41,15 @@ pub struct Pictures {
     pub saved: Vec<String>,
     /// Pictures whose page drew something wider than its panel (L3): must stay empty.
     pub overflow: Vec<String>,
+    /// After the pictures, the keys (L3 test 4): which press is next, and what each did.
+    pub key_step: u8,
+    pub keys: Vec<String>,
 }
 
 impl Pictures {
     pub fn new(dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
-        Self { dir, at: 0, frames: 0, asked: false, arrived: Arc::default(), saved: Vec::new(), overflow: Vec::new() }
+        Self { dir, at: 0, frames: 0, asked: false, arrived: Arc::default(), saved: Vec::new(), overflow: Vec::new(), key_step: 0, keys: Vec::new() }
     }
 
     /// The name of the picture being taken ("game-files-long"), to set up its page.
@@ -61,7 +72,12 @@ impl Pictures {
     /// arrives and moves on.
     pub fn frame(&mut self, ctx: &egui::Context, wide: &[&str]) {
         if self.page().is_none() {
-            let _ = std::fs::write(self.dir.join("setup-pictures.json"), serde_json::json!({ "saved": self.saved, "overflow": self.overflow }).to_string());
+            // The keys are checked by the App (it owns the pages); then the list is written and the window closes.
+            if self.key_step < KEY_STEPS {
+                ctx.request_repaint();
+                return;
+            }
+            let _ = std::fs::write(self.dir.join("setup-pictures.json"), serde_json::json!({ "saved": self.saved, "overflow": self.overflow, "keys": self.keys }).to_string());
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
