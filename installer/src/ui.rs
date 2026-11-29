@@ -365,6 +365,46 @@ fn mark(ui: &mut egui::Ui, m: Mark) {
     }
 }
 
+/// A game file card's state (SETUP-new-look.md SL-4), as the chip in its title row says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileChip {
+    Added,
+    AddedByOlder,
+    NotAdded,
+    NotChosen,
+    Chosen,
+    Problem,
+}
+
+/// The chip for a game file card: a problem with a chosen file first, then a choice, then what an
+/// install already has.
+fn file_chip(installed: bool, added: bool, older: bool, chosen: bool, problem: bool) -> FileChip {
+    match (problem, chosen, added, older) {
+        (true, _, _, _) => FileChip::Problem,
+        (_, true, _, _) => FileChip::Chosen,
+        (_, _, true, true) => FileChip::AddedByOlder,
+        (_, _, true, false) => FileChip::Added,
+        _ if installed => FileChip::NotAdded,
+        _ => FileChip::NotChosen,
+    }
+}
+
+/// A small pill with a state's word in it; none for a file not chosen on a first install (its row already
+/// says "Not chosen").
+fn chip(ui: &mut egui::Ui, state: FileChip) {
+    let (text, fill, ink) = match state {
+        FileChip::NotChosen => return,
+        FileChip::Added => ("Added", OK, Color32::WHITE),
+        FileChip::AddedByOlder => ("Added by an older version", ACCENT, Color32::WHITE),
+        FileChip::NotAdded => ("Not added", QUIET, DIM),
+        FileChip::Chosen => ("Chosen", QUIET, INK),
+        FileChip::Problem => ("Can't be used", BAD, Color32::WHITE),
+    };
+    Frame::new().fill(fill).corner_radius(CornerRadius::same(PILL)).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {
+        ui.label(RichText::new(text).small().color(ink));
+    });
+}
+
 /// A mark and a line of text, the text wrapping beside the mark.
 fn marked(ui: &mut egui::Ui, m: Mark, text: RichText) {
     ui.horizontal_top(|ui| {
@@ -806,10 +846,13 @@ impl App {
         let (rom_stale, lg_stale) = (stale("FireRed"), stale("Let's Go"));
 
         let rom_added = added("battle");
+        let installed = self.installed.is_some();
+        let rom_chip = file_chip(installed, rom_added, rom_stale.is_some(), self.rom.path.is_some(), self.rom.error().is_some());
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Pokémon FireRed").size(18.0).strong());
                 ui.label(RichText::new("adds battle sprites and music").color(DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, rom_chip));
             });
             let (picked, cleared) = file_row(ui, "Game file (.gba)", self.rom.path.as_deref(), ("Game Boy Advance game", &["gba"]), "Choose your Pokémon FireRed (USA) file");
             if cleared {
@@ -831,10 +874,14 @@ impl App {
         ui.add_space(12.0);
 
         let lg_added = added("letsgo");
+        let lg_chosen = self.game.path.is_some() || self.update.path.is_some() || self.keys.path.is_some();
+        let lg_problem = self.game.error().is_some() || self.update.error().is_some() || self.keys.error().is_some() || self.letsgo().is_err();
+        let lg_chip = file_chip(installed, lg_added, lg_stale.is_some(), lg_chosen, lg_problem);
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Pokémon: Let's Go").size(18.0).strong());
                 ui.label(RichText::new("adds 3D models, scenery and battle arenas").color(DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, lg_chip));
             });
             ui.label(RichText::new("Use your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, and the keys file from your Switch (the same prod.keys file Switch emulators ask for).").color(DIM));
             ui.add_space(4.0);
@@ -1018,7 +1065,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::version_newer;
+    use super::{FileChip, file_chip, version_newer};
 
     #[test]
     fn setup_and_the_readme_say_the_same_about_the_games_setup_does_not_read() {
@@ -1027,6 +1074,17 @@ mod tests {
         assert_eq!(readme.matches(super::OTHER_GAMES).count(), 1);
         let at = readme.find(super::OTHER_GAMES).unwrap();
         assert!(readme[..at].trim_end().ends_with("without battle sprites or music."));
+    }
+
+    #[test]
+    fn a_game_file_card_s_chip_says_its_state() {
+        // SL-4: a problem first, then a choice, then what the install already has.
+        assert_eq!(file_chip(false, false, false, false, false), FileChip::NotChosen);
+        assert_eq!(file_chip(true, false, false, false, false), FileChip::NotAdded);
+        assert_eq!(file_chip(true, true, false, false, false), FileChip::Added);
+        assert_eq!(file_chip(true, true, true, false, false), FileChip::AddedByOlder);
+        assert_eq!(file_chip(true, true, true, true, false), FileChip::Chosen);
+        assert_eq!(file_chip(false, false, false, true, true), FileChip::Problem);
     }
 
     #[test]
