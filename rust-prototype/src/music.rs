@@ -58,9 +58,24 @@ impl Drop for Music {
         self.stop();
     }
 }
-/// The theme for what is on screen: the area's music on the field; in battle the wild or trainer
-/// battle theme, then the matching victory theme once you win or catch, until you return.
-pub(super) fn theme(map: &str, battle_active: bool, battle: &firered_native_prototype::battle::Battle) -> &'static str {
+/// The songs today's maps play, by their number in FireRed's song table, and the file each is rendered to
+/// (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by FireRed's name for a song. Pallet Town's
+/// and Route 1's keep the names Setup has always used.
+pub(super) const MAP_SONGS: [(u16, &str); 21] = [
+    (300, "pallet"), (291, "route1"), (264, "song-264"), (273, "song-273"), (274, "song-274"), (275, "song-275"),
+    (280, "song-280"), (287, "song-287"), (288, "song-288"), (289, "song-289"), (292, "song-292"), (293, "song-293"),
+    (294, "song-294"), (301, "song-301"), (303, "song-303"), (304, "song-304"), (306, "song-306"), (308, "song-308"),
+    (309, "song-309"), (313, "song-313"), (314, "song-314"),
+];
+
+/// A map's song's file name, or Pallet Town's for a song this game does not render.
+pub(super) fn map_song(song: u16) -> &'static str {
+    MAP_SONGS.iter().find(|(n, _)| *n == song).map_or("pallet", |(_, f)| f)
+}
+
+/// The theme for what is on screen: the map's own song on the field; in battle the wild or trainer battle
+/// theme, then the matching victory theme once you win or catch, until you return.
+pub(super) fn theme(song: u16, battle_active: bool, battle: &firered_native_prototype::battle::Battle) -> &'static str {
     if battle_active {
         let won = battle.winner == Some(0) || battle.caught;
         return match (battle.is_wild, won) {
@@ -70,7 +85,7 @@ pub(super) fn theme(map: &str, battle_active: bool, battle: &firered_native_prot
             (false, true) => "victory_trainer",
         };
     }
-    if map == "route1" { "route1" } else { "pallet" }
+    map_song(song)
 }
 
 pub(super) fn update(
@@ -80,7 +95,13 @@ pub(super) fn update(
     window: Single<&Window, With<PrimaryWindow>>,
     battle: Res<super::battle_screen::Screen>,
 ) {
-    let theme = theme(&s.game.map, battle.active, &battle.battle);
+    let song = s.world.map(&s.game.map).music;
+    let mut theme = theme(song, battle.active, &battle.battle);
+    // An import from before every map had its song (FireRed music recipe 2) has Pallet Town's and Route 1's
+    // only: Route 1's song on Route 1, Pallet Town's everywhere else, as before.
+    if !battle.active && !music.base.join("music").join(format!("{theme}.wav")).exists() {
+        theme = if song == 291 { "route1" } else { "pallet" };
+    }
     music.wanted = Some(theme);
     let Some(gate) = SoundGate::check(music.silent, window.visible, window.focused).filter(|_| p.music) else {
         if music.current.is_some() {
@@ -125,25 +146,42 @@ mod tests {
     }
     use firered_native_prototype::battle::{Battle, Data};
 
+    /// U1: every song a map of today's world names is one the game renders and plays, and Setup's renderer
+    /// makes the same list (import_music.py), so no map falls back to Pallet Town's song by accident.
+    #[test]
+    fn every_map_s_song_is_rendered_and_played() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let missing: Vec<(String, u16)> = world.maps.iter().filter(|m| !super::MAP_SONGS.iter().any(|(n, _)| *n == m.music)).map(|m| (m.id.clone(), m.music)).collect();
+        assert!(missing.is_empty(), "maps whose song is not rendered: {missing:?}");
+        let script = include_str!("../tools/import_music.py");
+        for (n, file) in super::MAP_SONGS {
+            assert!(script.contains(&n.to_string()), "import_music.py does not render song {n} ({file})");
+        }
+        assert_eq!(super::map_song(308), "song-308", "Cerulean City's song, by number");
+    }
+
     #[test]
     fn music_follows_the_field_and_battles() {
         let data = Data::source();
         let mut b = Battle::new(&data, 1);
-        assert_eq!(theme("pallet_town", false, &b), "pallet");
-        assert_eq!(theme("route1", false, &b), "route1");
+        assert_eq!(theme(300, false, &b), "pallet");
+        assert_eq!(theme(291, false, &b), "route1");
+        // Each map's own song by its number: Cerulean City's is the one FireRed calls "Fuchsia" (308).
+        assert_eq!(theme(308, false, &b), "song-308");
+        assert_eq!(theme(9999, false, &b), "pallet", "a song this game does not render");
         b.is_wild = true;
-        assert_eq!(theme("route1", true, &b), "battle_wild");
+        assert_eq!(theme(291, true, &b), "battle_wild");
         b.caught = true;
-        assert_eq!(theme("route1", true, &b), "victory_wild", "a catch plays the victory theme");
+        assert_eq!(theme(291, true, &b), "victory_wild", "a catch plays the victory theme");
         b.caught = false;
         b.winner = Some(2); // ran away
-        assert_eq!(theme("route1", true, &b), "battle_wild");
+        assert_eq!(theme(291, true, &b), "battle_wild");
         b.is_wild = false;
         b.winner = None;
-        assert_eq!(theme("pallet_town", true, &b), "battle_trainer");
+        assert_eq!(theme(300, true, &b), "battle_trainer");
         b.winner = Some(0);
-        assert_eq!(theme("pallet_town", true, &b), "victory_trainer");
-        assert_eq!(theme("route1", false, &b), "route1", "back on the field after the battle");
+        assert_eq!(theme(300, true, &b), "victory_trainer");
+        assert_eq!(theme(291, false, &b), "route1", "back on the field after the battle");
     }
 }
 

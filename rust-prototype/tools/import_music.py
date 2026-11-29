@@ -30,9 +30,14 @@ provenance={'renderer':'https://github.com/mudassarzahid/gba-audio-tools','revis
 SONGS=[(300,'pallet','mus_pallet',10),(291,'route1','mus_route1',10),
        (298,'battle_wild','mus_vs_wild',10),(297,'battle_trainer','mus_vs_trainer',10),
        (311,'victory_wild','mus_victory_wild',3),(310,'victory_trainer','mus_victory_trainer',3)]
+# U1: every song today's maps play, by its number in the song table (never by FireRed's name for it), as
+# music.rs MAP_SONGS names them; Pallet Town's and Route 1's are the two above.
+MAP_SONGS=[264,273,274,275,280,287,288,289,292,293,294,301,303,304,306,308,309,313,314]
+SONGS+=[(n,f'song-{n}',None,10) for n in MAP_SONGS]
 for index,name,symbol,shortest in SONGS:
-    pointer=symbols[symbol]
-    assert struct.unpack_from('<I',rom,SONG_TABLE+index*8)[0]==pointer
+    if symbol is not None:
+        pointer=symbols[symbol]
+        assert struct.unpack_from('<I',rom,SONG_TABLE+index*8)[0]==pointer
     pak,kind=extract_songs(rom,[index],SONG_TABLE);assert kind==FMT_MP2K
     path=out/(name+'.wav');seconds=render_pak_song(pak,0,str(path),loop_count=1,fade_ms=0,max_seconds=120)
     with wave.open(str(path),'rb') as w:

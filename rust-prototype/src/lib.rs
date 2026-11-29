@@ -158,6 +158,9 @@ pub struct Map {
     pub encounter_types: Vec<u8>,
     pub indoor: bool,
     pub allow_running: bool,
+    /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
+    #[serde(default)]
+    pub music: u16,
     pub props: Vec<Prop>,
     pub npcs: Vec<Npc>,
     pub signs: Vec<Sign>,
@@ -338,6 +341,7 @@ impl Map {
             encounter_types,
             indoor: false,
             allow_running: true,
+            music: 0,
             props: vec![],
             npcs: vec![],
             signs: vec![],

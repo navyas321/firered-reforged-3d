@@ -202,6 +202,9 @@ TILESETS = {
 }
 assert subprocess.check_output(['git','-C',str(REF),'rev-parse','HEAD'], text=True).strip() == REV
 layouts = {x['id']:x for x in json.loads((REF/'data/layouts/layouts.json').read_text())['layouts'] if 'id' in x}
+# Each map's own song by its number (U1, MUSIC-U0-what-the-file-holds.md): always by number, never by
+# FireRed's name for it (its "Fuchsia" song is Cerulean City's).
+SONGS = {m.group(1): int(m.group(2)) for m in re.finditer(r'#define\s+(MUS_\w+)\s+(\d+)', (REF/'include/constants/songs.h').read_text())}
 source_hashes = {}
 def read(path):
     data=(REF/path).read_bytes();source_hashes[path]=hashlib.sha256(data).hexdigest();return data
@@ -506,7 +509,7 @@ for name,id in NAMES.items():
         'safari_secret_house': 'Safari Zone Secret House',
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',allow_running=original['allow_running'],props=props,npcs=npcs,signs=signs,warps=[],connections=[],source=name))
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,warps=[],connections=[],source=name))
 for m in maps:
     original=originals[m['id']]
     for warp in original['warp_events']:

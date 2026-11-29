@@ -2,7 +2,7 @@
   "_comment": "Current recipe of each imported group (BL-2928). Raise a recipe when an import changes what it makes, and say in plain words what the new one adds ('changes', for lists) and what adding the files again gets the player ('gains', the end of Setup's sentence 'Choose your files again to get ...'). Read by Setup and the game.",
   "recipes": [
     {"group": "firered_battle", "folder": "assets/battle", "from": "FireRed", "recipe": 1, "changes": {}},
-    {"group": "firered_music", "folder": "assets/music", "from": "FireRed", "recipe": 2, "changes": {"2": "Battle and victory music"}, "gains": {"2": "the missing music"}},
+    {"group": "firered_music", "folder": "assets/music", "from": "FireRed", "recipe": 3, "changes": {"2": "Battle and victory music", "3": "Every town's and route's own music"}, "gains": {"2": "the missing music", "3": "each place's own music"}},
     {"group": "letsgo_scenery", "folder": "assets/letsgo", "from": "Let's Go", "recipe": 1, "changes": {}},
     {"group": "letsgo_people", "folder": "assets/models", "from": "Let's Go", "recipe": 1, "changes": {}},
     {"group": "letsgo_pokemon", "folder": "assets/models", "from": "Let's Go", "recipe": 2, "changes": {"2": "All 151 Pokémon, not 5"}, "gains": {"2": "all 151 Pokémon"}}

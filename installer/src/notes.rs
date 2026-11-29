@@ -216,7 +216,14 @@ fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
         // 0.2.0 imported two tracks (field themes); recipe 2 added battle and victory music.
         "firered_music" => {
             let tracks = std::fs::read_dir(&folder).map_or(0, |d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "ogg" || x == "wav")).count());
-            Some(if tracks <= 2 { 1 } else { 2 })
+            Some(if tracks <= 2 {
+                1
+            } else if tracks <= 6 {
+                2
+            } else {
+                // U1: every map's own song.
+                3
+            })
         }
         // 0.2.0 imported five Pokémon; recipe 2 imports all 151.
         "letsgo_pokemon" => {
@@ -339,7 +346,7 @@ mod tests {
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
         assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into()]));
-        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into()]));
+        assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into()]));
         assert_eq!(of("letsgo_people"), State::UpToDate);
         // An import at the current recipe writes notes; two groups share assets/models.
         let src = Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() };
