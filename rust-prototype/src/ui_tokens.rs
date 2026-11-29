@@ -327,6 +327,8 @@ pub const FIELD_CHIP_TOP: f32 = 24.;
 pub const TEXT_BOX_BOTTOM: f32 = PROMPT_H + 14.;
 /// The speaker's chip straddles the text box's top edge, this far in from its left.
 pub const SPEAKER_LEFT: f32 = 22.;
+/// The evolution scene's text box.
+pub const EVOLUTION_BOX_W: f32 = 1100.;
 /// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.
 pub const SHEET_W: f32 = 1200.;
 pub const SHEET_GAP: f32 = 14.;

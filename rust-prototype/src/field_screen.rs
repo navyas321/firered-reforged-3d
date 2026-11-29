@@ -545,6 +545,9 @@ pub(super) fn send_in(
                 for level in before + 1..=m.level {
                     screen.battle.log.push(format!("{name} grew to level {level}!"));
                 }
+                if m.level > before {
+                    screen.evolve_after.push(slot);
+                }
                 match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
                     Ok(steps) => {
                         let lines = super::battle_screen::learn_lines(data, slot, &name, &steps, &mut screen.learn);
@@ -579,6 +582,7 @@ fn learn_in_battle(
         return false;
     }
     screen.battle.mons[0].sync_to_pokemon(m);
+    screen.evolve_after.push(slot);
     let runnable = super::battle_screen::runnable_moves(data, &screen.data);
     let name = screen.battle.mons[0].name.clone();
     match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {

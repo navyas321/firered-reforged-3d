@@ -19,6 +19,9 @@ pub struct Species {
     pub height_dm: u16,
     #[serde(default)]
     pub weight_hg: u16,
+    /// FireRed's evolutions (evolution.h): method, its level or item, target kind (BL-3010).
+    #[serde(default)]
+    pub evolutions: Vec<(String, u16, u16)>,
 }
 #[derive(Deserialize)]
 pub struct Move {
@@ -75,6 +78,16 @@ impl Text {
 impl Data {
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables")
+    }
+    /// The kind a Pokémon of this kind and level evolves into by level now (FireRed's EVO_LEVEL, the only
+    /// method 0.6.0 acts on; design 0.6.0-growing-team section 3).
+    pub fn level_evolution(&self, species: u16, level: u8) -> Option<u16> {
+        self.species
+            .get(&species)?
+            .evolutions
+            .iter()
+            .find(|(method, at, _)| method == "EVO_LEVEL" && u16::from(level) >= *at)
+            .map(|(_, _, into)| *into)
     }
     pub fn id(&self, name: &str) -> Result<u16, String> {
         self.ids
@@ -167,6 +180,18 @@ pub struct Pokemon {
     pub owed_moves: Vec<[u16; 2]>,
 }
 impl Pokemon {
+    /// Evolves into `into` (BL-3010): the kind changes, stats are worked out again and HP rises by the gain
+    /// (recalculate, as FireRed's CalculateMonStats); a nickname is kept, and one that is only the old
+    /// kind's name goes so the new kind's name shows (N-13); the Pokédex sees and catches the new kind.
+    pub fn evolve(&mut self, data: &Data, into: u16, pokedex: &mut Pokedex, kind_name: impl Fn(u16) -> String) -> Result<(), String> {
+        let old = kind_name(self.species);
+        if self.nickname.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(&old)) {
+            self.nickname = None;
+        }
+        self.species = into;
+        self.recalculate(data)?;
+        pokedex.set_caught(into, self.personality)
+    }
     /// Core subset of CreateBoxMon/CreateMon; met/OT text metadata deferred.
     pub fn create(
         data: &Data,
@@ -1171,5 +1196,56 @@ mod repel_tests {
 
         state.money = 100;
         assert_eq!(state.whiteout_money_loss(), 100);
+    }
+}
+
+#[cfg(test)]
+mod evolution_tests {
+    use super::{Data, OtId, Pokemon, State};
+
+    /// Every level evolution of the first 151 fires at its level and not one level before (BL-3010).
+    #[test]
+    fn every_kanto_level_evolution_fires_at_its_level() {
+        let data = Data::source();
+        let mut checked = 0;
+        for (id, kind) in &data.species {
+            if !(1..=151).contains(&kind.dex) {
+                continue;
+            }
+            for (method, at, into) in &kind.evolutions {
+                if method != "EVO_LEVEL" {
+                    continue;
+                }
+                assert_eq!(data.level_evolution(*id, *at as u8 - 1), None, "kind {id} before level {at}");
+                assert_eq!(data.level_evolution(*id, *at as u8), Some(*into), "kind {id} at level {at}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 52);
+        // Stones and trades are not acted on in 0.6.0 (design 3): Pikachu never evolves by level.
+        assert_eq!(data.level_evolution(data.ids["SPECIES_PIKACHU"], 100), None);
+    }
+
+    #[test]
+    fn evolving_changes_kind_stats_name_and_pokedex() {
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 1);
+        let (caterpie, metapod) = (data.ids["SPECIES_CATERPIE"], data.ids["SPECIES_METAPOD"]);
+        let name = |id: u16| data.ids.iter().find(|(k, v)| **v == id && k.starts_with("SPECIES_")).map(|(k, _)| k[8..].to_string()).unwrap();
+        let mut mon = Pokemon::create(&data, &mut state.rng, caterpie, 7, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        mon.hp -= 3;
+        let (hp, max) = (mon.hp, mon.stats[0]);
+        // A nickname that is only the kind's name follows the kind (N-13).
+        mon.nickname = Some("CATERPIE".into());
+        mon.evolve(&data, metapod, &mut state.pokedex, name).unwrap();
+        assert_eq!(mon.species, metapod);
+        assert_eq!(mon.nickname, None);
+        assert_eq!(mon.hp, hp + mon.stats[0] - max, "HP rises by the gain");
+        assert!(state.pokedex.caught(metapod));
+        // A real nickname is kept.
+        let mut named = Pokemon::create(&data, &mut state.rng, caterpie, 7, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        named.nickname = Some("BUGSY".into());
+        named.evolve(&data, metapod, &mut state.pokedex, name).unwrap();
+        assert_eq!(named.nickname.as_deref(), Some("BUGSY"));
     }
 }

@@ -108,6 +108,17 @@ for sid, s in species.items():
     if dex_name in ids and dex_name in dex_entries:
         s['dex'] = ids[dex_name]
         s['height_dm'], s['weight_hg'] = dex_entries[dex_name]
+# Evolutions (BL-3010), as evolution.h writes them: method, its level or item, target. 0.6.0 acts on the
+# level method only; the rest are kept for later versions.
+for kind, body in re.findall(r'\[(SPECIES_\w+)\]\s*=\s*(.*?)(?=\[SPECIES_|\Z)', read('src/data/pokemon/evolution.h'), re.S):
+    if kind not in ids or str(ids[kind]) not in species:
+        continue
+    evos = []
+    for method, param, target in re.findall(r'\{\s*(EVO_\w+)\s*,\s*(\w+)\s*,\s*(SPECIES_\w+)\s*\}', body):
+        value = int(param) if param.isdigit() else ids.get(param, 0)
+        evos.append([method, value, ids[target]])
+    if evos:
+        species[str(ids[kind])]['evolutions'] = evos
 experience = [[0]*101 for _ in range(6)]
 for g, n, value in re.findall(r'^EXP (\d+) (\d+) (\d+)$', resolved, re.M):
     experience[int(g)][int(n)] = int(value)
@@ -182,6 +193,8 @@ for path in ['src/item.c', 'src/event_data.c', 'src/new_game.c', 'include/random
     read(path)
 assert len(species) == 411 and len(moves) == 356 and len(natures) == 25
 assert all('learnset' in s for s in species.values())
+assert species[str(ids['SPECIES_CATERPIE'])]['evolutions'] == [['EVO_LEVEL', 7, ids['SPECIES_METAPOD']]]
+assert species[str(ids['SPECIES_GLOOM'])]['evolutions'][0][0] == 'EVO_ITEM'
 assert sorted(s['dex'] for s in species.values() if 'dex' in s) == list(range(1, 387))
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids,
     natures=natures, experience=experience, text=text)

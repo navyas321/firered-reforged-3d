@@ -18,6 +18,9 @@ pub(super) struct Screen {
     pub party_slot: usize,
     /// "Forget which move?" questions left at the end of a battle, asked one at a time (BL-2967).
     pub learn: std::collections::VecDeque<LearnAsk>,
+    /// Team slots that gained a level in this battle: each is looked at for evolution once the battle has
+    /// ended (evolution_screen, BL-3010).
+    pub evolve_after: Vec<usize>,
 }
 
 /// A move a team member can learn only by forgetting one (team design C5, decision D-57).
@@ -119,6 +122,7 @@ impl Screen {
             switch_to: None,
             party_slot: 0,
             learn: Default::default(),
+            evolve_after: Vec::new(),
         }
     }
     /// The answer to "Forget which move?": 0-3 forgets that move, 4 is "Do not learn". FireRed's lines

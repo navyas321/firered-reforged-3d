@@ -92,6 +92,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("main.rs", "walk", &MOVE, Key(FIELD, Source::Stick(Dir::Left))),
     ("main.rs", "run", &[K::ShiftLeft, K::ShiftRight], Key(FIELD, b(B::East))),
     ("display.rs", "fullscreen", &[K::AltLeft, K::AltRight, K::Enter, K::F11, K::F12], Gesture("hold View")),
+    ("evolution_screen.rs", "go on after the lines", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
+    ("evolution_screen.rs", "stop the evolution", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
     ("slice_start.rs", "choose a starter", &[K::Digit1, K::Digit2, K::Digit3], Key(Ctx::Starter, b(B::West))),
 ];
 
@@ -109,6 +111,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("main.rs", include_str!("main.rs")),
     ("display.rs", include_str!("display.rs")),
     ("slice_start.rs", include_str!("slice_start.rs")),
+    ("evolution_screen.rs", include_str!("evolution_screen.rs")),
     ("pokemon_screen.rs", include_str!("pokemon_screen.rs")),
     ("bag_draw.rs", include_str!("bag_draw.rs")),
 ];

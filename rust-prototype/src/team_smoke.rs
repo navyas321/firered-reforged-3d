@@ -15,7 +15,7 @@
 //! team-summary-skills, team-summary-moves and team-nickname (.png, with -no-models or -one-missing
 //! added in those runs) next to the exe; the result to team-smoke-result.json; exit 1 on failure.
 use super::ui_parts::Portrait;
-use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, option_screen, persistence, pokedex_screen, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
+use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, evolution_screen, models, option_screen, persistence, pokedex_screen, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::text::TextLayoutInfo;
@@ -96,6 +96,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
     (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
+    (mut fight, evo): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -856,6 +857,54 @@ pub(super) fn drive(
         }
         113 => {
             sm.check("Tab closes OPTION and the start menu comes back", !prefs.menu && menu.open, format!("option {}, start menu {}", prefs.menu, menu.open));
+            keys.press(KeyCode::Backspace);
+            sm.step = 120;
+            sm.wait = 20;
+        }
+        // Evolution (BL-3010): the Caterpie reaches level 7 as a battle would leave it; after the battle it
+        // evolves into Metapod.
+        120 => {
+            let caterpie = session.data.ids["SPECIES_CATERPIE"];
+            let Some(slot) = session.state.party.iter().position(|m| m.species == caterpie) else {
+                sm.check("the quick start's team has a Caterpie to evolve", false, String::new());
+                sm.step = 99;
+                return;
+            };
+            let persistence::Session { data, state, .. } = &mut *session;
+            let m = &mut state.party[slot];
+            m.experience = data.experience[data.species[&caterpie].growth][7];
+            let _ = m.recalculate(data);
+            fight.evolve_after.push(slot);
+            sm.step_frames = slot as u32;
+            sm.step = 121;
+            sm.wait = 30;
+        }
+        121 => {
+            let ok = matches!(evo.run.as_ref().map(|r| r.phase), Some(evolution_screen::Phase::Hold(_))) && evo.shown.line.ends_with("is evolving!");
+            sm.check("a Caterpie at level 7 starts evolving: What? ... is evolving!", ok, format!("{:?}", evo.shown));
+            shot(sm, &mut c, "evolution");
+            sm.step = 122;
+            sm.wait = 10;
+        }
+        // The hold and the change take 2.1 s of real time: wait for the scene, not for frames.
+        122 if evo.run.as_ref().is_some_and(|r| r.phase != evolution_screen::Phase::Done) && sm.frames < 15_000 => {
+            sm.wait = 5;
+        }
+        122 => {
+            let metapod = session.data.ids["SPECIES_METAPOD"];
+            let ok = evo.run.as_ref().is_some_and(|r| r.phase == evolution_screen::Phase::Done) && session.state.party[sm.step_frames as usize].species == metapod && evo.shown.line.contains("evolved into METAPOD!");
+            sm.check("it evolves: Metapod is on the team", ok, format!("{:?}, kind {}", evo.shown, session.state.party[sm.step_frames as usize].species));
+            shot(sm, &mut c, "evolution-done");
+            sm.step = 123;
+            sm.wait = 10;
+        }
+        123 => {
+            keys.press(KeyCode::Space);
+            sm.step = 124;
+            sm.wait = 20;
+        }
+        124 => {
+            sm.check("A ends the scene", evo.run.is_none(), format!("{:?}", evo.run));
             sm.step = 99;
             sm.wait = 5;
         }
