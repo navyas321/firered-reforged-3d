@@ -51,7 +51,10 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::Digit2, "Smooth movement", "Glide between tiles instead of stepping."),
     ]),
     ("SOUND", &[row(KeyCode::Digit7, "Music", "FireRed's music, made at Setup from your own FireRed file.")]),
-    ("HELP", &[row(KeyCode::KeyU, "I'm stuck", "Go back to the last place you healed. Nothing is lost.")]),
+    ("HELP", &[
+        row(KeyCode::KeyU, "I'm stuck", "Go back to the last place you healed. Nothing is lost."),
+        row(KeyCode::F18, "RETURN TO TITLE", "Back to the first screen. You are asked whether to save first."),
+    ]),
     ("ADVANCED", &[
         row(KeyCode::Digit0, "Story scripts", "FireRed's scripts for people, signs and events."),
         row(KeyCode::KeyM, "Map scenes", "People walk and scenes play out on the map."),
@@ -67,7 +70,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
 ];
 
 /// Rows that do something once instead of switching: no ON / OFF is shown.
-pub(super) const ACTIONS: [KeyCode; 1] = [KeyCode::KeyU];
+pub(super) const ACTIONS: [KeyCode; 2] = [KeyCode::KeyU, KeyCode::F18];
 /// Rows on screen at once (the ADVANCED group scrolls).
 pub(super) const ROWS_SHOWN: usize = 7;
 

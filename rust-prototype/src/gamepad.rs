@@ -429,8 +429,8 @@ fn context(
 ) -> Ctx {
     if p.menu {
         Ctx::Menu
-    } else if launcher.open && launcher.asking.is_some() {
-        // NEW GAME's question, as SAVE's: B and Menu never answer YES.
+    } else if launcher.asking() {
+        // The launcher's questions and RETURN TO TITLE's, as SAVE's: B and Menu never answer YES.
         Ctx::SaveQuestion
     } else if launcher.open {
         // The launcher: D-pad moves, A or Menu chooses, B goes back.

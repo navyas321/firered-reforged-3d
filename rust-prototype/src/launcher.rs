@@ -1,15 +1,16 @@
 //! The launcher (BL-3014 step T2, design LAUNCHER-title-and-files.md version 2, D-128): the first screen.
 //! The game's name, the world behind it, and a column of entries, each shown only when it applies:
 //! CONTINUE (the newest of the four saves, whichever kind, and which one it is), LOAD GAME (the picker: the
-//! AUTOSAVE card, then SAVE 1 to SAVE 3), NEW GAME (at once; one question when any save exists), OPTION and
-//! QUIT. Test runs never see it (H-15). The work that changes the game in play is done by the field's input,
-//! which owns the world: this screen only asks for it (`pending`).
+//! AUTOSAVE card, then SAVE 1 to SAVE 3, each with LOAD, EARLIER COPIES and REMOVE), NEW GAME (at once; one
+//! question when any save exists), OPTION and QUIT. In the game, OPTION's RETURN TO TITLE comes back here
+//! after FireRed's save question (H-13). Test runs never see it (H-15). The work that changes the game in
+//! play is done by the field's input, which owns the world: this screen only asks for it (`pending`).
 use super::files::{self, Card, Slot};
 use super::start_menu::{Press, ask, ask_key};
 use super::ui_icons::{Icon, Icons};
 use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
-use super::Preferences;
+use super::{Preferences, Simulation};
 use bevy::prelude::*;
 use std::path::PathBuf;
 
@@ -52,11 +53,15 @@ impl Entry {
     }
 }
 
-/// The entries that apply (H-2): CONTINUE and LOAD GAME only when a save holds a game.
-pub(super) fn entries(newest: Option<Slot>) -> Vec<Entry> {
+/// The entries that apply (H-2): CONTINUE only when a save holds a game; LOAD GAME when any save file or
+/// earlier copy is there (the picker also reaches the copies of an empty or unreadable save).
+pub(super) fn entries(newest: Option<Slot>, any_file: bool) -> Vec<Entry> {
     let mut out = Vec::new();
     if newest.is_some() {
-        out.extend([Entry::Continue, Entry::Load]);
+        out.push(Entry::Continue);
+    }
+    if newest.is_some() || any_file {
+        out.push(Entry::Load);
     }
     out.extend([Entry::New, Entry::Option, Entry::Quit]);
     out
@@ -65,26 +70,73 @@ pub(super) fn entries(newest: Option<Slot>) -> Vec<Entry> {
 /// What the screen asks the field's input to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Act {
-    /// CONTINUE or LOAD GAME: play this save.
+    /// CONTINUE or LOAD: play this save.
     Load(Slot),
     New,
     Quit,
+    /// RETURN TO TITLE, saving first (YES) or not (NO).
+    Title { save: bool },
 }
 
-/// What choosing a card in the picker does.
+/// A card's panel buttons (design section 3, LOAD GAME).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
-    Do(Act),
-    Line(&'static str),
+pub(super) enum CardButton {
+    Load,
+    Copies,
+    Remove,
+    Cancel,
 }
 
-/// LOAD GAME plays a save that holds a game; an empty, unreadable or newer one says why not (section 3).
-pub(super) fn choose_card(card: &Card, slot: Slot) -> Outcome {
+impl CardButton {
+    fn label(self) -> &'static str {
+        match self {
+            CardButton::Load => "LOAD",
+            CardButton::Copies => "EARLIER COPIES",
+            CardButton::Remove => "REMOVE",
+            CardButton::Cancel => "CANCEL",
+        }
+    }
+}
+
+/// The buttons a card offers: a game loads and can be removed; an unreadable save offers its copies and
+/// REMOVE; a newer version's save and an empty one only their copies.
+pub(super) fn card_buttons(card: &Card) -> Vec<CardButton> {
+    use CardButton::*;
     match card {
-        Card::Game(_) => Outcome::Do(Act::Load(slot)),
-        Card::Empty => Outcome::Line("No save here yet."),
-        Card::Unreadable => Outcome::Line("This save can't be read."),
-        Card::Newer => Outcome::Line("Made by a newer version of the game."),
+        Card::Game(_) => vec![Load, Copies, Remove, Cancel],
+        Card::Unreadable => vec![Copies, Remove, Cancel],
+        Card::Newer | Card::Empty => vec![Copies, Cancel],
+    }
+}
+
+/// The one line a card's state says (section 3).
+pub(super) fn card_line(card: &Card) -> Option<&'static str> {
+    match card {
+        Card::Empty => Some("No save here yet."),
+        Card::Unreadable => Some("This save can't be read."),
+        Card::Newer => Some("Made by a newer version of the game."),
+        Card::Game(_) => None,
+    }
+}
+
+/// What a YES / NO question on the launcher is about.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Ask {
+    NewGame,
+    Remove(Slot),
+    PutBack(Slot, PathBuf),
+    /// In the game: FireRed's save question before the title (H-13).
+    Title,
+}
+
+impl Ask {
+    fn question(&self) -> String {
+        match self {
+            Ask::NewGame => NEW_GAME_QUESTION.into(),
+            Ask::Remove(slot) => format!("Remove {}? It is kept under its earlier copies.", slot.name()),
+            Ask::PutBack(slot, _) => format!("Put this copy back as {}? What it holds now is kept as a copy.", slot.name()),
+            Ask::Title => super::start_menu::SAVE_QUESTION.into(),
+        }
     }
 }
 
@@ -113,6 +165,18 @@ fn key(k: KeyCode) -> Option<Press> {
 /// NEW GAME's one question when any save exists (section 3).
 pub(super) const NEW_GAME_QUESTION: &str = "Start a new game? Your saves are kept.";
 
+/// Which page of the launcher is up.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Page {
+    #[default]
+    Entries,
+    Cards,
+    /// A card's panel buttons, with the highlighted one.
+    Buttons(usize),
+    /// A save's earlier copies, with the highlighted one.
+    Copies(Vec<files::Copy>, usize),
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Launcher {
     pub open: bool,
@@ -122,14 +186,14 @@ pub(super) struct Launcher {
     pub cards: Vec<Card>,
     /// CONTINUE's save.
     pub newest: Option<Slot>,
+    any_file: bool,
     cursor: usize,
-    /// The picker (LOAD GAME) is open.
-    picking: bool,
+    page: Page,
     card_cursor: usize,
-    /// NEW GAME's question, with YES (true) or NO highlighted.
-    pub asking: Option<bool>,
-    line: Option<&'static str>,
-    /// Asked of the field's input, which does it and closes the launcher.
+    /// A YES / NO question, with YES (true) or NO highlighted.
+    question: Option<(Ask, bool)>,
+    line: Option<String>,
+    /// Asked of the field's input, which does it and closes (or opens) the launcher.
     pub pending: Option<Act>,
     /// OPTION was opened from here: the launcher comes back when it closes.
     from_option: bool,
@@ -142,28 +206,43 @@ pub(super) struct Launcher {
 impl Launcher {
     /// Opens with every save's card read again; CONTINUE highlighted when it applies (H-1).
     pub fn open_on(&mut self, base: PathBuf, world: &firered_native_prototype::World) {
-        self.cards = Slot::ALL.iter().map(|s| files::card(&base, *s, world)).collect();
-        self.newest = files::newest(&base, world);
         self.base = base;
+        self.refresh(world);
         self.open = true;
         self.just_changed = true;
         self.cursor = 0;
-        self.picking = false;
-        self.asking = None;
+        self.page = Page::Entries;
+        self.question = None;
         self.line = None;
         self.pending = None;
     }
+    /// Reads every card again (after REMOVE or PUT BACK).
+    fn refresh(&mut self, world: &firered_native_prototype::World) {
+        self.cards = Slot::ALL.iter().map(|s| files::card(&self.base, *s, world)).collect();
+        self.newest = files::newest(&self.base, world);
+        self.any_file = Slot::ALL.iter().any(|s| files::path(&self.base, *s).exists() || !files::earlier_copies(&self.base, *s).is_empty());
+    }
     pub fn blocks_field(&self) -> bool {
-        self.open || self.just_changed
+        self.open || self.just_changed || self.question.as_ref().is_some_and(|(a, _)| *a == Ask::Title)
+    }
+    /// A YES / NO question is up (the controller answers it as SAVE's).
+    pub fn asking(&self) -> bool {
+        self.question.is_some()
+    }
+    /// RETURN TO TITLE from OPTION, in the game: FireRed's save question first.
+    pub fn ask_return(&mut self) {
+        self.question = Some((Ask::Title, true));
+        self.just_changed = true;
     }
     fn card(&self, slot: Slot) -> Option<&Card> {
         Slot::ALL.iter().position(|s| *s == slot).and_then(|i| self.cards.get(i))
     }
 }
 
-/// Moves the cursor, opens the picker, asks, and hands the choice to the field's input.
-pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Launcher>, mut p: ResMut<Preferences>) {
+/// Moves the cursor, opens the picker's pages, asks, and hands the choice to the field's input.
+pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Launcher>, mut p: ResMut<Preferences>, s: Res<Simulation>) {
     let l = &mut *launcher;
+    let fresh = l.just_changed;
     l.just_changed = false;
     if l.from_option && !p.menu {
         l.from_option = false;
@@ -171,63 +250,115 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
         l.just_changed = true;
         return;
     }
-    if !l.open || l.pending.is_some() {
+    // The key that opened a question or a page must not also answer it.
+    if l.pending.is_some() || fresh {
         return;
     }
-    if let Some(yes) = l.asking {
+    if let Some((what, yes)) = l.question.clone() {
         if let Some(pr) = keys.get_just_pressed().find_map(|k| ask_key(*k)) {
             let (yes, answer) = ask(yes, pr);
-            l.asking = Some(yes);
-            match answer {
-                Some(true) => {
-                    l.asking = None;
+            l.question = Some((what.clone(), yes));
+            let back = matches!(pr, Press::Back);
+            match (what, answer) {
+                // FireRed's save question: YES saves, NO does not, B stays in the game.
+                (Ask::Title, Some(_)) if back => l.question = None,
+                (Ask::Title, Some(save)) => {
+                    l.question = None;
+                    l.pending = Some(Act::Title { save });
+                }
+                (Ask::NewGame, Some(true)) => {
+                    l.question = None;
                     l.pending = Some(Act::New);
                 }
-                Some(false) => l.asking = None,
-                None => {}
+                (Ask::Remove(slot), Some(true)) => {
+                    l.question = None;
+                    if let Err(e) = files::remove(&l.base, slot) {
+                        l.line = Some(e);
+                    }
+                    l.refresh(&s.world);
+                    l.page = Page::Cards;
+                }
+                (Ask::PutBack(slot, copy), Some(true)) => {
+                    l.question = None;
+                    if let Err(e) = files::put_back(&l.base, slot, &copy) {
+                        l.line = Some(e);
+                    }
+                    l.refresh(&s.world);
+                    l.page = Page::Cards;
+                }
+                (_, Some(false)) => l.question = None,
+                _ => {}
             }
         }
+        return;
+    }
+    if !l.open {
         return;
     }
     let Some(pr) = keys.get_just_pressed().find_map(|k| key(*k)) else { return };
     l.line = None;
-    if l.picking {
-        match pr {
-            Press::Back => l.picking = false,
+    let slot = Slot::ALL[l.card_cursor];
+    match l.page.clone() {
+        Page::Cards => match pr {
+            Press::Back => l.page = Page::Entries,
+            Press::Choose => l.page = Page::Buttons(0),
+            _ => l.card_cursor = step(l.card_cursor, Slot::ALL.len(), pr),
+        },
+        Page::Buttons(b) => {
+            let buttons = card_buttons(&l.cards[l.card_cursor]);
+            match pr {
+                Press::Back => l.page = Page::Cards,
+                Press::Choose => match buttons.get(b) {
+                    Some(CardButton::Load) => l.pending = Some(Act::Load(slot)),
+                    Some(CardButton::Copies) => {
+                        let copies = files::earlier_copies(&l.base, slot);
+                        if copies.is_empty() {
+                            l.line = Some(format!("{} has no earlier copies.", slot.name()));
+                        } else {
+                            l.page = Page::Copies(copies, 0);
+                        }
+                    }
+                    Some(CardButton::Remove) => l.question = Some((Ask::Remove(slot), false)),
+                    Some(CardButton::Cancel) | None => l.page = Page::Cards,
+                },
+                _ => l.page = Page::Buttons(step(b, buttons.len(), pr)),
+            }
+        }
+        Page::Copies(copies, c) => match pr {
+            Press::Back => l.page = Page::Buttons(0),
             Press::Choose => {
-                let slot = Slot::ALL[l.card_cursor];
-                match choose_card(&l.cards[l.card_cursor], slot) {
-                    Outcome::Do(act) => l.pending = Some(act),
-                    Outcome::Line(line) => l.line = Some(line),
+                if let Some(copy) = copies.get(c) {
+                    l.question = Some((Ask::PutBack(slot, copy.path.clone()), false));
                 }
             }
-            _ => l.card_cursor = step(l.card_cursor, Slot::ALL.len(), pr),
-        }
-        return;
-    }
-    let list = entries(l.newest);
-    match pr {
-        Press::Choose => match list.get(l.cursor.min(list.len() - 1)) {
-            Some(Entry::Continue) => l.pending = l.newest.map(Act::Load),
-            Some(Entry::Load) => {
-                l.picking = true;
-                l.card_cursor = l.newest.and_then(|n| Slot::ALL.iter().position(|s| *s == n)).unwrap_or(0);
-            }
-            // At once with no save; one question when any save exists (section 3).
-            Some(Entry::New) if l.newest.is_none() => l.pending = Some(Act::New),
-            Some(Entry::New) => l.asking = Some(false),
-            Some(Entry::Option) => {
-                l.open = false;
-                l.just_changed = true;
-                l.from_option = true;
-                p.menu = true;
-                p.reset_pending = false;
-            }
-            Some(Entry::Quit) => l.pending = Some(Act::Quit),
-            None => {}
+            _ => l.page = Page::Copies(copies.clone(), step(c, copies.len(), pr)),
         },
-        Press::Back => {}
-        _ => l.cursor = step(l.cursor, list.len(), pr),
+        Page::Entries => {
+            let list = entries(l.newest, l.any_file);
+            match pr {
+                Press::Choose => match list.get(l.cursor.min(list.len() - 1)) {
+                    Some(Entry::Continue) => l.pending = l.newest.map(Act::Load),
+                    Some(Entry::Load) => {
+                        l.page = Page::Cards;
+                        l.card_cursor = l.newest.and_then(|n| Slot::ALL.iter().position(|s| *s == n)).unwrap_or(0);
+                    }
+                    // At once with no save; one question when any save exists (section 3).
+                    Some(Entry::New) if l.newest.is_none() => l.pending = Some(Act::New),
+                    Some(Entry::New) => l.question = Some((Ask::NewGame, false)),
+                    Some(Entry::Option) => {
+                        l.open = false;
+                        l.just_changed = true;
+                        l.from_option = true;
+                        p.menu = true;
+                        p.reset_pending = false;
+                    }
+                    Some(Entry::Quit) => l.pending = Some(Act::Quit),
+                    None => {}
+                },
+                Press::Back => {}
+                _ => l.cursor = step(l.cursor, list.len(), pr),
+            }
+        }
     }
 }
 
@@ -267,10 +398,15 @@ pub(super) fn summary(slot: Slot, card: &Card) -> String {
     }
 }
 
-/// Draws the launcher while it is open.
+/// An earlier copy's row: why it was kept and when.
+fn copy_row(c: &files::Copy) -> String {
+    format!("{}  ·  {}", c.why, super::persistence::when(c.at))
+}
+
+/// Draws the launcher while it is open, and RETURN TO TITLE's question over the game.
 pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Option<Res<Fonts>>, icons: Option<Res<Icons>>, pad: Res<super::gamepad::Pad>) {
     let l = &mut *launcher;
-    if !l.open {
+    if !l.open && l.question.is_none() {
         if let Some(root) = l.root.take() {
             c.entity(root).despawn();
         }
@@ -278,10 +414,10 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let list = entries(l.newest);
+    let list = entries(l.newest, l.any_file);
     let cursor = l.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
-    let state = format!("{cursor} {list:?} {} {} {:?} {:?} {pad_ui} {:?}", l.picking, l.card_cursor, l.asking, l.line, l.cards);
+    let state = format!("{} {cursor} {list:?} {:?} {} {:?} {:?} {pad_ui} {:?}", l.open, l.page, l.card_cursor, l.question, l.line, l.cards);
     if l.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -291,75 +427,95 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
     l.drawn = Some(state);
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     use bevy::input::gamepad::GamepadButton as Gb;
-    let back = l.picking || l.asking.is_some();
+    let back = l.page != Page::Entries || l.question.is_some();
     let prompts: Vec<(&str, &str)> = match (pad_ui, back) {
         (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
         (true, false) => vec![(pad.name(Gb::South), "OK")],
         (false, true) => vec![("Space / Enter", "OK"), ("Esc", "BACK")],
         (false, false) => vec![("Space / Enter", "OK")],
     };
-    let help = match (l.line, l.picking) {
-        (Some(line), _) => line.to_string(),
-        (None, true) => summary(Slot::ALL[l.card_cursor], &l.cards[l.card_cursor]),
-        (None, false) => list.get(cursor).map_or_else(String::new, |e| e.help().to_string()),
+    let slot = Slot::ALL[l.card_cursor];
+    let help = match (&l.line, &l.page) {
+        (Some(line), _) => line.clone(),
+        (None, Page::Entries) => list.get(cursor).map_or_else(String::new, |e| e.help().to_string()),
+        (None, Page::Copies(copies, _)) => {
+            let bytes: u64 = copies.iter().filter_map(|c| std::fs::metadata(&c.path).ok()).map(|m| m.len()).sum();
+            format!("{} earlier copies of {}, {:.1} MB. PUT BACK swaps one with the save.", copies.len(), slot.name(), bytes as f64 / 1e6)
+        }
+        (None, _) => card_line(&l.cards[l.card_cursor]).map_or_else(|| summary(slot, &l.cards[l.card_cursor]), str::to_string),
     };
     let continue_text = l.newest.and_then(|n| l.card(n).map(|c| continue_line(n, c)));
+    let open = l.open;
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
             GlobalZIndex(t::MENU_Z),
         ))
         .with_children(|root| {
-            // A soft veil on the menu's side, so the entries never sit on the bare scene (section 3a).
-            root.spawn((
-                Node { position_type: PositionType::Absolute, right: px(0.), top: px(0.), width: percent(60.), height: percent(100.), ..default() },
-                BackgroundGradient::from(LinearGradient::to_right(vec![
-                    ColorStop::new(t::INK.with_alpha(0.), percent(0.)),
-                    ColorStop::new(t::INK.with_alpha(0.55), percent(55.)),
-                    ColorStop::new(t::INK.with_alpha(0.6), percent(100.)),
-                ])),
-            ));
-            // The game's name in the menus' lettering, with its version; the world shows on the left.
-            root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::CHIP_TOP), flex_direction: FlexDirection::Column, row_gap: px(4.), ..default() })
-                .with_children(|x| {
-                    x.spawn(kit.text(t::DETAIL_NAME, "FireRed Reforged 3D", t::PAPER));
-                    x.spawn(kit.text(t::BODY_SMALL, format!("Version {}", env!("CARGO_PKG_VERSION")), t::PAPER));
-                });
-            root.spawn(Node {
-                position_type: PositionType::Absolute,
-                right: px(t::MARGIN),
-                top: px(t::COLUMN_TOP),
-                width: px(t::MENU_W),
-                flex_direction: FlexDirection::Column,
-                row_gap: px(t::GAP_BUTTONS),
-                ..default()
-            })
-            .with_children(|m| {
-                if l.picking {
-                    // The AUTOSAVE card, then the manual saves, under their headings (H-5).
-                    for (i, slot) in Slot::ALL.iter().enumerate() {
-                        if i == 0 {
-                            m.spawn(kit.text(t::TAB, "AUTOSAVE", t::PAPER));
-                        } else if i == 1 {
-                            m.spawn(kit.text(t::TAB, "MANUAL SAVES", t::PAPER));
-                        }
-                        let (name, time) = card_row(*slot, &l.cards[i]);
-                        parts::list_row(m, &kit, Icon::Save, &name, &time, i == l.card_cursor, Accent::Flame, t::MENU_W);
-                    }
-                } else {
-                    for (i, e) in list.iter().enumerate() {
-                        parts::menu_button(m, &kit, e.label(), e.icon(), Accent::Flame, i == cursor, Accent::Flame);
-                        if *e == Entry::Continue {
-                            if let Some(line) = &continue_text {
-                                m.spawn(kit.text(t::BODY_SMALL, line.clone(), t::PAPER));
+            if open {
+                // A soft veil on the menu's side, fading to nothing, so the entries never sit on the bare scene.
+                root.spawn((
+                    Node { position_type: PositionType::Absolute, right: px(0.), top: px(0.), width: percent(60.), height: percent(100.), ..default() },
+                    BackgroundGradient::from(LinearGradient::to_right(vec![
+                        ColorStop::new(t::INK.with_alpha(0.), percent(0.)),
+                        ColorStop::new(t::INK.with_alpha(0.55), percent(55.)),
+                        ColorStop::new(t::INK.with_alpha(0.6), percent(100.)),
+                    ])),
+                ));
+                // The game's name in the menus' lettering, with its version; the world shows on the left.
+                root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::CHIP_TOP), flex_direction: FlexDirection::Column, row_gap: px(4.), ..default() })
+                    .with_children(|x| {
+                        x.spawn(kit.text(t::DETAIL_NAME, "FireRed Reforged 3D", t::PAPER));
+                        x.spawn(kit.text(t::BODY_SMALL, format!("Version {}", env!("CARGO_PKG_VERSION")), t::PAPER));
+                    });
+                root.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    right: px(t::MARGIN),
+                    top: px(t::COLUMN_TOP),
+                    width: px(t::MENU_W),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(t::GAP_BUTTONS),
+                    ..default()
+                })
+                .with_children(|m| match &l.page {
+                    Page::Entries => {
+                        for (i, e) in list.iter().enumerate() {
+                            parts::menu_button(m, &kit, e.label(), e.icon(), Accent::Flame, i == cursor, Accent::Flame);
+                            if *e == Entry::Continue {
+                                if let Some(line) = &continue_text {
+                                    m.spawn(kit.text(t::BODY_SMALL, line.clone(), t::PAPER));
+                                }
                             }
                         }
                     }
-                }
-            });
-            parts::help_line(root, &kit, &help);
-            parts::prompt_bar(root, &kit, &prompts);
-            if let Some(yes) = l.asking {
+                    Page::Cards | Page::Buttons(_) => {
+                        // The AUTOSAVE card, then the manual saves, under their headings (H-5).
+                        for (i, s) in Slot::ALL.iter().enumerate() {
+                            if i == 0 {
+                                m.spawn(kit.text(t::TAB, "AUTOSAVE", t::PAPER));
+                            } else if i == 1 {
+                                m.spawn(kit.text(t::TAB, "MANUAL SAVES", t::PAPER));
+                            }
+                            let (name, time) = card_row(*s, &l.cards[i]);
+                            parts::list_row(m, &kit, Icon::Save, &name, &time, i == l.card_cursor, Accent::Flame, t::MENU_W);
+                            if let (Page::Buttons(b), true) = (&l.page, i == l.card_cursor) {
+                                for (j, button) in card_buttons(&l.cards[i]).iter().enumerate() {
+                                    parts::panel_button(m, &kit, button.label(), j == *b, Accent::Flame);
+                                }
+                            }
+                        }
+                    }
+                    Page::Copies(copies, c) => {
+                        m.spawn(kit.text(t::TAB, format!("EARLIER COPIES OF {}", slot.name()), t::PAPER));
+                        for (i, copy) in copies.iter().enumerate().take(6) {
+                            parts::list_row(m, &kit, Icon::Save, &copy_row(copy), "PUT BACK", i == *c, Accent::Flame, t::MENU_W);
+                        }
+                    }
+                });
+                parts::help_line(root, &kit, &help);
+                parts::prompt_bar(root, &kit, &prompts);
+            }
+            if let Some((what, yes)) = &l.question {
                 root.spawn(Node {
                     position_type: PositionType::Absolute,
                     width: percent(100.),
@@ -368,7 +524,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                     align_items: AlignItems::Center,
                     ..default()
                 })
-                .with_children(|q| parts::dialog(q, &kit, NEW_GAME_QUESTION, yes, None, Accent::Flame));
+                .with_children(|q| parts::dialog(q, &kit, &what.question(), *yes, None, Accent::Flame));
             }
         })
         .id();
@@ -388,18 +544,22 @@ mod tests {
     #[test]
     fn entries_appear_only_when_they_apply() {
         use Entry::*;
-        assert_eq!(entries(None), [New, Option, Quit]);
-        assert_eq!(entries(Some(Slot::Autosave)), [Continue, Load, New, Option, Quit]);
+        assert_eq!(entries(None, false), [New, Option, Quit]);
+        assert_eq!(entries(None, true), [Load, New, Option, Quit], "only copies or an unreadable save: the picker");
+        assert_eq!(entries(Some(Slot::Autosave), true), [Continue, Load, New, Option, Quit]);
     }
 
-    /// Design tests 2 and 4: what choosing a card does.
+    /// Design sections 3 and 7.4: what each card offers and says.
     #[test]
-    fn choosing_a_card_loads_it_or_says_why_not() {
-        assert_eq!(choose_card(&game(), Slot::Manual(2)), Outcome::Do(Act::Load(Slot::Manual(2))));
-        assert_eq!(choose_card(&game(), Slot::Autosave), Outcome::Do(Act::Load(Slot::Autosave)));
-        assert_eq!(choose_card(&Card::Empty, Slot::Manual(1)), Outcome::Line("No save here yet."));
-        assert_eq!(choose_card(&Card::Unreadable, Slot::Manual(1)), Outcome::Line("This save can't be read."));
-        assert_eq!(choose_card(&Card::Newer, Slot::Manual(3)), Outcome::Line("Made by a newer version of the game."));
+    fn each_card_offers_what_applies() {
+        use CardButton::*;
+        assert_eq!(card_buttons(&game()), [Load, Copies, Remove, Cancel]);
+        assert_eq!(card_buttons(&Card::Unreadable), [Copies, Remove, Cancel]);
+        assert_eq!(card_buttons(&Card::Newer), [Copies, Cancel], "a newer version's save is never loaded or removed here");
+        assert_eq!(card_buttons(&Card::Empty), [Copies, Cancel]);
+        assert_eq!(card_line(&Card::Unreadable), Some("This save can't be read."));
+        assert_eq!(card_line(&Card::Newer), Some("Made by a newer version of the game."));
+        assert_eq!(card_line(&game()), None);
     }
 
     /// Design test 1: the navigation table; up and down wrap.
@@ -426,5 +586,6 @@ mod tests {
         assert!(continue_line(Slot::Autosave, &timed).starts_with("AUTOSAVE, "));
         assert!(s.contains("PALLET TOWN") && s.contains("BADGES 0") && s.contains("POKéDEX 1"), "{s}");
         assert_eq!(summary(Slot::Autosave, &Card::Empty), "AUTOSAVE  No save");
+        assert_eq!(Ask::Remove(Slot::Manual(3)).question(), "Remove SAVE 3? It is kept under its earlier copies.");
     }
 }

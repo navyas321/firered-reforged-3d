@@ -987,11 +987,21 @@ fn input(
     mut title_screen: ResMut<launcher::Launcher>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
+    if let Some(launcher::Act::Title { save }) = title_screen.pending {
+        // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
+        title_screen.pending = None;
+        if save {
+            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+            session.notice = Some((line, 4.));
+        }
+        let world = s.world.clone();
+        title_screen.open_on(session.folder(), &world);
+    }
     if let Some(act) = title_screen.pending.take() {
         let world = s.world.clone();
         let base = title_screen.base.clone();
         match act {
-            launcher::Act::Quit => {
+            launcher::Act::Quit | launcher::Act::Title { .. } => {
                 exit.write(AppExit::Success);
             }
             launcher::Act::Load(files::Slot::Autosave) => {
@@ -1011,7 +1021,7 @@ fn input(
                 *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);
             }
         }
-        if !matches!(act, launcher::Act::Quit) {
+        if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. }) {
             field.reset_world(&mut s);
             *field = field_screen::Field::new(session.state.rng.next16());
             battle.active = false;
@@ -1243,6 +1253,11 @@ fn input(
         // I'm stuck (BL-2926): the last place you healed, with no money lost, through the same move
         // a whiteout uses, so any future way of getting stuck has a way out. A script that is running
         // or waiting ends first (BL-2932): moved but still locked was no way out.
+        // RETURN TO TITLE (H-13): FireRed's save question over the game, then the launcher.
+        if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
+            p.menu = false;
+            title_screen.ask_return();
+        }
         if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s);
             let (map, cell) = s.world.respawn(session.state.respawn);
