@@ -94,7 +94,7 @@ pub(super) fn drive(
     ),
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
-    (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
+    (menu, pictures, bag, bag_shown, card, dex, live): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
     (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
     (mut fight, evo, boxes): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>),
 ) {
@@ -410,9 +410,19 @@ pub(super) fn drive(
             sm.check("the first kind (the starter, caught): category, height, weight and FireRed's entry", caught_panel, format!("{:?}", d.panel));
             let wide = overflow(dex.root);
             sm.check("the Pokédex: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
-            shot(sm, &mut c, "pokedex");
-            sm.step = 91;
-            sm.wait = 10;
+            sm.step = 89;
+            sm.step_frames = 0;
+        }
+        // The caught kind's live model in the disc (BL-3025 point 5), once it is framed.
+        89 => {
+            sm.step_frames += 1;
+            if live.ready || sm.step_frames > 600 {
+                let key = dex.model_key.clone().unwrap_or_default();
+                sm.check("the Pokédex shows the caught kind's model, live", live.picture(&key).is_some() || sm.no_models, format!("key {key:?}, ready {}", live.ready));
+                shot(sm, &mut c, "pokedex");
+                sm.step = 91;
+                sm.wait = 10;
+            }
         }
         91 => {
             keys.press(KeyCode::ArrowRight);

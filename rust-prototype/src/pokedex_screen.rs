@@ -48,6 +48,8 @@ pub(super) struct PokedexScreen {
     pub just_closed: bool,
     pub cursor: usize,
     pub tab: usize,
+    /// The highlighted kind's model key while it is caught (dex_model.rs draws it live).
+    pub model_key: Option<String>,
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
@@ -198,7 +200,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     server: Res<AssetServer>,
-    (s, field, portraits): (Res<super::Simulation>, Res<super::field_screen::Field>, Res<super::portraits::Portraits>),
+    (s, field, portraits, live): (Res<super::Simulation>, Res<super::field_screen::Field>, Res<super::portraits::Portraits>, Res<super::dex_model::DexModel>),
 ) {
     let dex = &mut *dex;
     if !dex.open {
@@ -213,7 +215,11 @@ pub(super) fn draw(
     let place = super::start_menu::place(&s);
     let land = field.encounter_data.encounters.get(&map).and_then(|m| m.land.as_ref());
     let shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
-    let state = format!("{shown:?} {}", portraits.done);
+    // The highlighted kind, when caught: its live model (BL-3025 point 5) once it is framed.
+    let highlighted = dex_list(&session.data, session.state.national_pokedex_enabled()).iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
+    dex.model_key = highlighted.filter(|id| session.state.pokedex.caught(*id)).map(|id| super::models::species_key(&session.data, id));
+    let model = dex.model_key.as_deref().and_then(|k| live.picture(k));
+    let state = format!("{shown:?} {} {}", portraits.done, model.is_some());
     if dex.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -226,7 +232,7 @@ pub(super) fn draw(
     let data = &session.data;
     let list = dex_list(data, session.state.national_pokedex_enabled());
     let highlighted = list.iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
-    let picture = highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &super::models::species_key(data, id)));
+    let picture = model.or_else(|| highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &super::models::species_key(data, id))));
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },

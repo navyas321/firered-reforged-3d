@@ -21,6 +21,7 @@ mod launcher;
 mod launcher_smoke;
 mod menu_repeat;
 mod prompt_keys;
+mod dex_model;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -907,6 +908,7 @@ fn main() {
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -948,6 +950,7 @@ fn main() {
         .add_systems(Last, persistence::on_exit)
         .init_resource::<models::ModelCache>()
         .init_resource::<menu_repeat::MenuRepeat>()
+        .init_resource::<dex_model::DexModel>()
         .init_resource::<models::KindGraphs>()
         .insert_resource(models::Warmer::new(model_sheet.is_none() && model_probe.is_none() && !args.iter().any(|a| a == "--no-warm")))
         .add_systems(Update, models::cache.after(models::update))
