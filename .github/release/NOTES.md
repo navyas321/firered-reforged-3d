@@ -6,38 +6,40 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.5.0: a new look
+### What's new in 0.6.0: a real menu and a growing team
 
-- **The start menu.** Press Enter, or Menu on a controller, wherever you can walk. Your team is on the left with their pictures, levels, HP, status and gender, the place and play time top left, your money top right, and FireRed's own help line for each entry. POKéMON opens the Team screen, SAVE asks *Would you like to save the game?* first, OPTION opens Settings, EXIT closes it. The world stands still while it is open.
-- **Every Pokémon has a picture in the menu**: its 3D model, else its FireRed battle sprite, else its first letter, so the menu works with or without your Let's Go files.
-- **New lettering and panels** in the menu, written in the Poppins font. POKé BALL and POKéMON now show their accent, as in FireRed.
-- **Pokémon learn their moves.** At each new level a Pokémon learns its FireRed move; with four already it asks *Forget which move?* Eleven more moves now work in battles. A move the battles can't run yet is remembered and offered at a later level-up in a later version.
-- **Pokémon that grew in 0.4.0 are offered the moves they missed**, the next time they level up.
-- **People and Pokémon keep their colour in the shade.**
-- **Battle boxes** show each Pokémon's name, level, status and HP bar.
-- **Prompts follow the device you're using.** Buttons are named for your controller or your keyboard, whichever you touched last. Keys sent by software that copies a controller, such as Steam's desktop layout, are ignored while you use the controller.
-- **No sound while the game's window is hidden.**
-- **Play time** is counted and saved; an older save starts from 0:00.
-- **Space talks** in the field; Enter now opens the menu (it still continues text in a conversation).
+- **Modern rules or FireRed's original.** OPTION has a RULES group: MODERN or FIRERED ORIGINAL sets every rule at once, and each rule can also be set by itself (the row then shows CUSTOM). The rules: BOXES FROM THE MENU, REMEMBER MOVES, and PHYSICAL / SPECIAL (each move is physical or special by itself, as in later games, with a chip on the move lists; off, by its type as in FireRed). The rules belong to your save. A new game starts on Modern.
+- **Pokémon evolve** when they reach their level, after the battle. B stops it, as in FireRed.
+- **The PC's boxes.** The PC in a Pokémon Center opens your boxes: deposit, withdraw and swap. Under Modern, BOXES opens from the POKéMON screen too, and a Pokémon in a box keeps its HP, status and PP. The last Pokémon that can battle stays with you.
+- **The POKéMON screen**: each Pokémon's SUMMARY (INFO, SKILLS and MOVES), SWITCH to change the order, and NICKNAME with FireRed's letters. Battle lines use nicknames.
+- **The BAG**, with USE and TOSS as in FireRed.
+- **The Trainer Card**, and SAVE asks before writing over your save.
+- **The POKéDEX**: the Kanto list with what you have seen and caught, FireRed's entries, and FOUND HERE, the wild Pokémon you have met where you stand.
+- **REMEMBER MOVES** (a Modern rule): from a Pokémon's SUMMARY, learn again a move it has known or could know by its level.
+- **Trainer battles** bring the trainer's whole team, and yours: FireRed's trainers, their teams and their prize money. BATTLE STYLE (OPTION, GAME) is FireRed's: SHIFT offers a change when a trainer's Pokémon faints, SET does not.
+- **Four more moves** work in battles: STUN SPORE, THUNDER WAVE, POISON POWDER and SUPERSONIC.
+- **OPTION in the new look**, in groups, with a line saying what each row does.
+- **The text box in the new look**, with the speaker's name on its edge, and a prompt bar naming the keys or buttons that work. A chip shows the place's name.
+- **Every screen works with a controller alone.** B also backs out of FireRed's multiple choices where FireRed allows it.
+- **Doors, stairs and exits inside buildings are marked** on the floor: a lit mat with an arrow at an exit, a step with an arrow at a stair.
+- **After a whiteout** the nurse heals your team with FireRed's own lines, or Mom at home. Healing at home makes home the place you wake up after a whiteout.
+- **AUTOSAVE is a setting** (OPTION, GAME), **off unless you turn it on.** On, the game keeps a copy after each battle, heal and new area, and never in the middle of a battle or a conversation. The question at start says the day as well as the time.
 
-**Updating from 0.4.0:** open the new setup and click **Update to version 0.5.0**. Your save and settings are kept, and the save format is unchanged.
+**Updating from 0.5.0:** open the new setup and click **Update to version 0.6.0**. Your save and settings are kept. Your save moves to the Modern rules, and the game says so once; OPTION, RULES changes them. AUTOSAVE starts off: an autosave left by 0.5.0 is offered once at start, then kept beside your save and not offered again.
 
 **Not yet:**
 
-- The menu's Bag, Pokédex and Trainer Card screens aren't built yet, so those entries don't show, and items can't be used.
-- Options still has its old look.
-- Pokémon don't evolve yet.
-- The PC only counts the Pokémon sent to it; it can't be opened yet.
-- These moves the early Pokémon learn by level 25 don't work in battles yet, so they are remembered for later: ACID, ASTONISH, BITE, CURSE, DISABLE, DOUBLE KICK, DOUBLE SLAP, DOUBLE TEAM, ENCORE, FOCUS ENERGY, FOLLOW ME, FURY ATTACK, FURY SWIPES, GROWTH, HELPING HAND, HYPER FANG, MAGNITUDE, METAL CLAW, MINIMIZE, MUD SPORT, POISON POWDER, PURSUIT, ROLLOUT, SCARY FACE, SELF DESTRUCT, STUN SPORE, SUPERSONIC, SWEET SCENT, THUNDER WAVE, WHIRLWIND, YAWN.
-- The team works in wild battles. In trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights.
-- Nicknames can't be set yet.
+- The story stops after your first rival battle. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED).
+- These moves the battle-ready Pokémon learn by level 25 don't work in battles yet, so they are remembered for later: ACID, ASTONISH, AURORA BEAM, BITE, CAMOUFLAGE, DISABLE, DOUBLE KICK, DOUBLE SLAP, DOUBLE TEAM, ENCORE, FLAIL, FOCUS ENERGY, FOLLOW ME, FURY ATTACK, FURY SWIPES, GLARE, GROWTH, HEAT WAVE, HELPING HAND, HYPER FANG, ICICLE SPEAR, MAGNITUDE, METAL CLAW, MINIMIZE, MUD SPORT, PSYBEAM, PURSUIT, RAGE, REFLECT, ROLLOUT, SCARY FACE, SCREECH, SELF DESTRUCT, SWEET SCENT, TWINEEDLE, WHIRLWIND.
+- Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled; in Mt. Moon only some can.
+- Evolution is plain for now: the full scene comes with the battle animations.
+- A Pokémon not in your team shows FireRed's battle picture or its first letter in BOXES and the POKéDEX, not its 3D model.
 - There is no shop: Poké Balls come free from Mart clerks.
 - The game has no sound effects outside the music yet.
-- Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled.
 - Gastly, Koffing and Weezing are shown without their gas.
 - NIDORAN F and NIDORAN M show without their signs.
 - Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.
 
-The Bag, the Pokédex, the Trainer Card, evolution and the PC are next.
+A start screen with three save files is next.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.
