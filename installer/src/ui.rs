@@ -77,6 +77,8 @@ pub struct App {
     icon: Option<egui::TextureHandle>,
     /// The installed groups' states against the recipe table (BL-2928), read once per install folder.
     imports: Option<Vec<(crate::notes::Recipe, crate::notes::State, u32)>>,
+    /// What this update could not add again by itself (D-58), one plain line per source.
+    not_added_again: Vec<String>,
 }
 
 impl App {
@@ -130,6 +132,7 @@ impl App {
             message_page: None,
             icon,
             imports: None,
+            not_added_again: Vec::new(),
         }
     }
 
@@ -181,7 +184,7 @@ impl App {
     }
 
     fn start(&mut self, ctx: &egui::Context) {
-        match self.plan() {
+        match self.plan_with_remembered() {
             Ok(plan) => {
                 let ctx = ctx.clone();
                 self.job = Some(install::start(plan, move || ctx.request_repaint()));
@@ -219,6 +222,18 @@ impl App {
         self.update.clear();
         self.keys.clear();
         self.start(ctx);
+    }
+
+    /// The plan, with what an update adds again by itself from the remembered files (D-58).
+    fn plan_with_remembered(&mut self) -> Result<Plan, String> {
+        let plan = self.plan()?;
+        if self.installed.is_none() {
+            self.not_added_again.clear();
+            return Ok(plan);
+        }
+        let (plan, missing) = crate::choices::with_remembered(plan);
+        self.not_added_again = missing;
+        Ok(plan)
     }
 }
 
@@ -634,6 +649,10 @@ impl App {
                 ui.label(RichText::new("What's added").strong());
                 status_line(ui, has("battle").then_some("Battle sprites and music from Pokémon FireRed"), None, "Battle sprites and music: not added yet");
                 status_line(ui, has("letsgo").then_some("Let's Go models, scenery and battle arenas"), None, "Let's Go models and scenery: not added yet");
+                // S-1: Setup remembers where the files were, so an update can add from them again.
+                if crate::choices::any(&dir) && ui.link("Forget where my game files are").clicked() {
+                    crate::choices::forget(&dir);
+                }
             });
             ui.add_space(16.0);
             ui.horizontal(|ui| {
@@ -846,6 +865,18 @@ impl App {
             return;
         }
         let game_ok = s.parts.first().is_some_and(|p| p.state == State::Done);
+        // D-58: a file this update could not use is named in one line, with one button to choose it.
+        if game_ok && !self.not_added_again.is_empty() {
+            card(ui, |ui| {
+                for line in &self.not_added_again {
+                    ui.add(egui::Label::new(RichText::new(line).color(DIM)).wrap());
+                }
+                if ui.add(secondary("Choose files")).clicked() {
+                    self.page = Page::GameFiles;
+                }
+            });
+            ui.add_space(8.0);
+        }
         if game_ok {
             ui.add_space(4.0);
             ui.checkbox(&mut self.fullscreen, "Play in fullscreen (F12, or hold View on a controller, switches it any time)");

@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod choices;
 mod notes;
 mod files;
 mod install;
@@ -170,6 +171,8 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         fullscreen: flag("--fullscreen").then_some(true),
         source,
     };
+    // D-58: what an update can add again from the files Setup remembers, as the window does.
+    let (plan, _missing) = choices::with_remembered(plan);
     let job = install::start(plan, || {});
     // A run that stops changing for STALL is ended with a message instead of waiting for ever
     // (BL-2936): no import step goes that long without a line of progress.

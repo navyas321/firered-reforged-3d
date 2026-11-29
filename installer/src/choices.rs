@@ -1,0 +1,289 @@
+//! Where the player's game files were, and the update that adds from them by itself (BL-2928 step A2,
+//! design SETUP-what-to-add-again.md 3.3, decision D-58).
+//!
+//! - After an import works, Setup remembers the location of each file it used in `setup-choices.json` in the
+//!   game folder: the path and the file's fingerprint (size and SHA-1 of its first and last MiB, never its
+//!   contents). For the keys file only its location (S-5).
+//! - During an update, a group made by an older recipe is added again as a step of the update, with no
+//!   question, when every remembered file it needs is still there and unchanged. A group that is current or
+//!   was made by a newer version is left alone (S-4).
+//! - A file that has moved, changed or gone does not stop the update: the end of the update names it in one
+//!   line with a button to choose it, in plain words.
+//! - Uninstall removes the file, with or without "keep my save".
+use crate::install::{LetsGo, Plan};
+use crate::notes::{self, Source, State};
+use std::path::{Path, PathBuf};
+
+pub const FILE: &str = "setup-choices.json";
+
+/// One remembered file: where it was and, except for the keys file, what it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Remembered {
+    pub path: PathBuf,
+    pub source: Option<Source>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choices {
+    pub firered: Option<Remembered>,
+    pub letsgo_game: Option<Remembered>,
+    pub letsgo_update: Option<Remembered>,
+    pub keys: Option<Remembered>,
+}
+
+fn to_json(r: &Option<Remembered>) -> serde_json::Value {
+    match r {
+        None => serde_json::Value::Null,
+        Some(r) => serde_json::json!({
+            "path": r.path,
+            "source": r.source.as_ref().map(|s| serde_json::json!({"name": s.name, "size": s.size, "fingerprint": s.fingerprint})),
+        }),
+    }
+}
+
+fn from_json(v: &serde_json::Value) -> Option<Remembered> {
+    let path = PathBuf::from(v.get("path")?.as_str()?);
+    let source = v.get("source").filter(|s| !s.is_null()).map(|s| Source {
+        name: s["name"].as_str().unwrap_or_default().into(),
+        size: s["size"].as_u64().unwrap_or(0),
+        fingerprint: s["fingerprint"].as_str().unwrap_or_default().into(),
+    });
+    Some(Remembered { path, source })
+}
+
+/// What Setup remembers for this install (nothing when the file is missing or damaged).
+pub fn read(dir: &Path) -> Choices {
+    let Ok(v) = std::fs::read_to_string(dir.join(FILE)).map(|t| serde_json::from_str::<serde_json::Value>(&t).unwrap_or_default()) else {
+        return Choices::default();
+    };
+    Choices {
+        firered: from_json(&v["firered"]),
+        letsgo_game: from_json(&v["letsgo_game"]),
+        letsgo_update: from_json(&v["letsgo_update"]),
+        keys: from_json(&v["keys"]),
+    }
+}
+
+fn write(dir: &Path, c: &Choices) -> std::io::Result<()> {
+    let v = serde_json::json!({
+        "firered": to_json(&c.firered),
+        "letsgo_game": to_json(&c.letsgo_game),
+        "letsgo_update": to_json(&c.letsgo_update),
+        "keys": to_json(&c.keys),
+    });
+    let tmp = dir.join(format!("{FILE}.tmp"));
+    std::fs::write(&tmp, serde_json::to_string_pretty(&v).unwrap_or_default())?;
+    std::fs::rename(tmp, dir.join(FILE))
+}
+
+fn remembered(path: &Path, fingerprinted: bool) -> Option<Remembered> {
+    let source = if fingerprinted { Some(notes::fingerprint(path).ok()?) } else { None };
+    Some(Remembered { path: path.to_path_buf(), source })
+}
+
+/// After the FireRed import worked: remember the file.
+pub fn remember_firered(dir: &Path, rom: &Path) -> std::io::Result<()> {
+    let mut c = read(dir);
+    c.firered = remembered(rom, true);
+    write(dir, &c)
+}
+
+/// After the Let's Go import worked: remember the game, its update (or that there was none) and the keys file.
+pub fn remember_letsgo(dir: &Path, lg: &LetsGo) -> std::io::Result<()> {
+    let mut c = read(dir);
+    c.letsgo_game = remembered(&lg.game.path, true);
+    c.letsgo_update = lg.update.as_ref().and_then(|u| remembered(&u.path, true));
+    c.keys = remembered(&lg.keys.path, false);
+    write(dir, &c)
+}
+
+/// "Forget where my game files are".
+pub fn forget(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(FILE));
+}
+
+pub fn any(dir: &Path) -> bool {
+    dir.join(FILE).is_file()
+}
+
+/// The remembered file is where it was and, when fingerprinted, unchanged.
+fn still_there(r: &Remembered) -> bool {
+    r.path.is_file() && r.source.as_ref().is_none_or(|s| notes::fingerprint(&r.path).is_ok_and(|now| now == *s))
+}
+
+/// What an update can add again by itself, and what it can't.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ready {
+    /// The FireRed file, when a FireRed group is older and the file is unchanged.
+    pub firered: Option<PathBuf>,
+    /// The Let's Go game, its update and the keys file, when a Let's Go group is older and all are unchanged.
+    pub letsgo: Option<(PathBuf, Option<PathBuf>, PathBuf)>,
+    /// One plain line per source that could be improved but whose files have moved or changed.
+    pub missing: Vec<String>,
+}
+
+/// D-58: for an installed game, the sources whose groups were made by an older recipe, split into those
+/// whose remembered files are all still there (added again with no question) and those that need the player.
+pub fn ready(dir: &Path) -> Ready {
+    let mut out = Ready::default();
+    if !dir.join(crate::system::GAME_EXE).exists() {
+        return out;
+    }
+    let states = notes::status(dir);
+    let older = |from: &str| states.iter().any(|(r, s, _)| r.from == from && matches!(s, State::CanBeImproved(_)));
+    let c = read(dir);
+    if older("FireRed") {
+        match &c.firered {
+            Some(r) if still_there(r) => out.firered = Some(r.path.clone()),
+            _ => out.missing.extend(notes::stale_line(&states, "FireRed")),
+        }
+    }
+    if older("Let's Go") {
+        let game = c.letsgo_game.as_ref().filter(|r| still_there(r));
+        let update_ok = c.letsgo_update.as_ref().is_none_or(still_there);
+        let keys = c.keys.as_ref().filter(|r| still_there(r));
+        match (game, keys) {
+            (Some(g), Some(k)) if update_ok => {
+                out.letsgo = Some((g.path.clone(), c.letsgo_update.as_ref().map(|u| u.path.clone()), k.path.clone()));
+            }
+            _ => out.missing.extend(notes::stale_line(&states, "Let's Go")),
+        }
+    }
+    out
+}
+
+/// D-58: an update (no files chosen in this run) also adds again what it can from the remembered files.
+/// Returns the plan and the lines for the end of the update. Files chosen in this run are never replaced.
+pub fn with_remembered(mut plan: Plan) -> (Plan, Vec<String>) {
+    let r = ready(&plan.dir);
+    let mut missing = r.missing;
+    if plan.rom.is_none() {
+        if let Some(path) = r.firered {
+            match crate::files::identify_rom(&path) {
+                Ok(rom) => plan.rom = Some(rom),
+                Err(_) => missing.extend(notes::stale_line(&notes::status(&plan.dir), "FireRed")),
+            }
+        }
+    }
+    if plan.letsgo.is_none() {
+        if let Some((game, update, keys)) = r.letsgo {
+            let found = (|| {
+                Some(LetsGo {
+                    game: crate::files::identify_nsp(&game).ok()?,
+                    update: match update {
+                        Some(u) => Some(crate::files::identify_nsp(&u).ok()?),
+                        None => None,
+                    },
+                    keys: crate::files::identify_keys(&keys).ok()?,
+                })
+            })();
+            match found {
+                Some(lg) => plan.letsgo = Some(lg),
+                None => missing.extend(notes::stale_line(&notes::status(&plan.dir), "Let's Go")),
+            }
+        }
+    }
+    for line in &missing {
+        crate::install::trail(&format!("not added again: {line}"));
+    }
+    (plan, missing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn install(name: &str) -> (crate::testdir::TestDir, PathBuf) {
+        let guard = crate::testdir::TestDir::new(name);
+        let dir = guard.path().to_path_buf();
+        std::fs::write(dir.join(crate::system::GAME_EXE), b"MZ").unwrap();
+        for f in ["assets/music", "assets/battle", "assets/models", "assets/letsgo"] {
+            std::fs::create_dir_all(dir.join(f)).unwrap();
+        }
+        (guard, dir)
+    }
+    /// The notes of a FireRed import at recipe `music` for the music group.
+    fn firered_import(dir: &Path, music: u32) {
+        let mut n = notes::note("firered_music", vec![], "");
+        n.recipe = music;
+        notes::write(dir, &[n, notes::note("firered_battle", vec![], "")]).unwrap();
+    }
+
+    #[test]
+    fn remembered_files_round_trip_without_the_keys_fingerprint() {
+        let (_g, dir) = install("choices-trip");
+        let rom = dir.join("fr.gba");
+        std::fs::write(&rom, vec![7u8; 4096]).unwrap();
+        remember_firered(&dir, &rom).unwrap();
+        let c = read(&dir);
+        assert_eq!(c.firered.as_ref().map(|r| r.path.clone()), Some(rom.clone()));
+        assert_eq!(c.firered.as_ref().and_then(|r| r.source.as_ref()).map(|s| s.size), Some(4096));
+        assert!(c.keys.is_none());
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(!text.contains("\u{7}"), "no contents of the file");
+        forget(&dir);
+        assert!(!any(&dir));
+        assert_eq!(read(&dir), Choices::default());
+    }
+
+    /// D-58: an older import whose file is unchanged is ready to add again; a changed or missing one gets
+    /// the plain line; a current or newer import, and a folder that is not an install, get nothing.
+    #[test]
+    fn an_update_adds_again_only_older_imports_from_unchanged_files() {
+        let (_g, dir) = install("choices-ready");
+        let rom = dir.join("fr.gba");
+        std::fs::write(&rom, vec![1u8; 4096]).unwrap();
+        remember_firered(&dir, &rom).unwrap();
+        // Current: nothing to do.
+        firered_import(&dir, 2);
+        assert_eq!(ready(&dir), Ready::default());
+        // Older recipe, same file: ready, no line.
+        firered_import(&dir, 1);
+        let r = ready(&dir);
+        assert_eq!(r.firered, Some(rom.clone()));
+        assert!(r.missing.is_empty());
+        // The file changed: not used, one plain line.
+        std::fs::write(&rom, vec![2u8; 4096]).unwrap();
+        let r = ready(&dir);
+        assert_eq!(r.firered, None);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the missing music."]);
+        // The file is gone: the same line.
+        std::fs::remove_file(&rom).unwrap();
+        assert_eq!(ready(&dir).missing.len(), 1);
+        // Made by a newer version: left alone.
+        firered_import(&dir, 9);
+        assert_eq!(ready(&dir), Ready::default());
+        // Not an install: nothing.
+        std::fs::remove_file(dir.join(crate::system::GAME_EXE)).unwrap();
+        firered_import(&dir, 1);
+        assert_eq!(ready(&dir), Ready::default());
+    }
+
+    /// Let's Go needs the game, its update (when one was used) and the keys file, all still there.
+    #[test]
+    fn lets_go_is_added_again_only_with_every_file_it_used() {
+        let (_g, dir) = install("choices-letsgo");
+        let mut n = notes::note("letsgo_pokemon", vec![], "");
+        n.recipe = 1;
+        notes::write(&dir, &[n]).unwrap();
+        let (game, update, keys) = (dir.join("g.nsp"), dir.join("u.nsp"), dir.join("prod.keys"));
+        for (p, b) in [(&game, 1u8), (&update, 2), (&keys, 3)] {
+            std::fs::write(p, vec![b; 2048]).unwrap();
+        }
+        let c = Choices {
+            letsgo_game: remembered(&game, true),
+            letsgo_update: remembered(&update, true),
+            keys: remembered(&keys, false),
+            ..Default::default()
+        };
+        write(&dir, &c).unwrap();
+        assert_eq!(ready(&dir).letsgo, Some((game.clone(), Some(update.clone()), keys.clone())));
+        // The keys file may change (only its place is remembered); the update may not.
+        std::fs::write(&keys, b"new keys").unwrap();
+        assert!(ready(&dir).letsgo.is_some());
+        std::fs::write(&update, vec![9u8; 2048]).unwrap();
+        let r = ready(&dir);
+        assert_eq!(r.letsgo, None);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon."]);
+    }
+}

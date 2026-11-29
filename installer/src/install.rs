@@ -249,6 +249,10 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             if let Err(e) = written {
                 cx.log(&format!("import note not written: {e}"));
             }
+            // D-58: where the file was, so an update can add from it again by itself.
+            if let Err(e) = crate::choices::remember_firered(&plan.dir, &rom.path) {
+                cx.log(&format!("file location not remembered: {e}"));
+            }
         }
         finish_part(&mut cx, index, result, "Battle sprites and music are ready.");
         index += 1;
@@ -269,6 +273,9 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             ]);
             if let Err(e) = written {
                 cx.log(&format!("import note not written: {e}"));
+            }
+            if let Err(e) = crate::choices::remember_letsgo(&plan.dir, lg) {
+                cx.log(&format!("file locations not remembered: {e}"));
             }
         }
         let ok = match &result {
