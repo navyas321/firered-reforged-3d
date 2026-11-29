@@ -205,7 +205,14 @@ while (!$slot) {
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
+# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081, D-216: the
+# driver refuses a shader launch; about one start in fifteen under load, none on an idle card). A test run
+# then ends at once with exit code 3 and the line "BL-3081: device lost at N ms; ..." and starts nothing
+# itself. The runner starts that run again, once, keeps the first try's output, and says so in the result
+# (device_lost_retries). A second loss in the same run is a failure like any other.
+$deviceLostRetries = 0
 try {
+  for ($attempt = 1; $attempt -le 2; $attempt++) {
     $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $startTime = Get-Date
     $how = @{ FilePath = $game; ArgumentList = $quoted; WorkingDirectory = $dir; WindowStyle = 'Hidden'; PassThru = $true }
@@ -235,6 +242,14 @@ try {
         $p.Kill()
         throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
     }
+    $lost = $p.ExitCode -eq 3 -and (Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -SimpleMatch 'BL-3081: device lost at' -Quiet)
+    if (!$lost -or $attempt -eq 2) { break }
+    $deviceLostRetries = 1
+    $lostStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($f in @("$Log.log", "$Log-errors.log") | Where-Object { Test-Path $_ }) {
+        Copy-Item -Force $f ([IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".device-lost-$lostStamp" + [IO.Path]::GetExtension($f)))) -ErrorAction SilentlyContinue
+    }
+  }
 } finally {
     if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }
 }
@@ -242,6 +257,7 @@ if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started wi
 
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
+if ($deviceLostRetries -and $p.ExitCode -eq 3) { $fail += 'the graphics device was lost at start twice in a row (BL-3081)' }
 $r = $null
 if (!$NoResult) {
     if (!(Test-Path $Result)) {
@@ -271,5 +287,7 @@ if ($r) {
     $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
     # How long this run waited for one of the three game slots (another set was running).
     $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
+    # 1 when the first try lost the graphics device at start and the run was started again (BL-3081).
+    $r | Add-Member -NotePropertyName device_lost_retries -NotePropertyValue $deviceLostRetries
 }
 $r
