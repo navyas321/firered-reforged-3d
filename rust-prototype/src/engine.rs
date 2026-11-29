@@ -7,7 +7,8 @@
 //! effects a hit can have (setmoveeffect, seteffectwithchance and SetMoveEffect): poison, burn, freeze,
 //! paralysis, bad poison, confusion, flinching and TRI ATTACK's pick, with their lines; and stat changes
 //! (setstatchanger, statbuffchange, ChangeStatBuffs), from a move (GROWL) or as a hit's added effect; and
-//! moves that hit two to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. Of
+//! status moves (seteffectprimary: SING, THUNDER WAVE, POISON POWDER, SUPERSONIC, TOXIC) with their checks in
+//! the scripts' order; moves that hit two to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. Of
 //! the move's end (Cmd_moveend's cases) only MOVEEND_DEFROST is built; the others change nothing yet (no Rage,
 //! Synchronize, contact abilities or held items in a battle so far). A command not built yet
 //! stops the move with an error naming it, so how far the engine has got is never guessed. Behind a hidden
@@ -62,6 +63,7 @@ pub const NO_EFFECT: u8 = MISSED | DOESNT_AFFECT_FOE | FAILED;
 
 /// FireRed's move effects a hit can carry (include/constants/battle.h), as far as M3 has built them.
 const BUILT_EFFECTS: &[(&str, u8)] = &[
+    ("MOVE_EFFECT_SLEEP", 1),
     ("MOVE_EFFECT_POISON", 2),
     ("MOVE_EFFECT_BURN", 3),
     ("MOVE_EFFECT_FREEZE", 4),
@@ -180,9 +182,12 @@ fn args_built(op: &str, args: &[String]) -> bool {
                 && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some()) || (a(1) == "gMoveResultFlags" && result_flag(a(2)).is_some()))
         }
         "jumpifstatus" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status1_bits(a(1)).is_some(),
+        "jumpifability" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && a(1).starts_with("ABILITY_"),
         "jumpifhasnohp" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER"),
+        "jumpiftype" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && battle::type_value(a(1)).is_ok(),
+        "jumpifsideaffecting" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && a(1) == "SIDE_STATUS_SAFEGUARD",
         "jumpifhalfword" => a(0) == "CMP_EQUAL" && a(1) == "gChosenMove",
-        "copybyte" => a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT",
+        "copybyte" => (a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT") || (a(0) == "gEffectBattler" && a(1) == "gBattlerTarget"),
         "addbyte" => a(0) == "sMULTIHIT_STRING + 4",
         "copyarray" => a(0) == "gBattleTextBuff1" && a(1) == "sMULTIHIT_STRING",
         "moveendto" | "moveendcase" | "moveendfrom" => moveend_case(a(0)).is_some(),
@@ -244,6 +249,8 @@ struct Run {
     moveend_again: bool,
     /// gHitMarker, as far as the built scripts set it (HIT_MARKERS).
     hit_marker: u32,
+    /// Whether this hit's damagecalc has set the type's result flags already (typecalc then adds only LEVITATE).
+    typed: bool,
 }
 
 /// The gHitMarker flags scripts set or clear, by name; each is a bit of `Run::hit_marker`. Read so far:
@@ -464,6 +471,16 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     }
     let (status, ability) = (mon.status, mon.ability);
     let changed = match effect {
+        1 => {
+            // An UPROAR keeps everyone awake but a SOUNDPROOF Pokémon.
+            let uproar = ability != 43 && b.mons.iter().any(|m| m.status2 & 0x70 != 0);
+            if status != 0 || uproar || matches!(ability, 72 | 15) {
+                return Ok(Then::Next); // VITAL SPIRIT, INSOMNIA
+            }
+            b.mons[e].status |= u32::from(b.rng.next() & 3) + 2;
+            r.chooser = 0;
+            return Ok(Then::Call("BattleScript_MoveEffectSleep"));
+        }
         2 | 6 if ability == 17 && sure => {
             r.chooser = 0; // B_MSG_ABILITY_PREVENTS_MOVE_STATUS: IMMUNITY
             return Ok(Then::Call("BattleScript_PSNPrevention"));
@@ -585,6 +602,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
         moveend_state: 0,
         moveend_again: false,
         hit_marker: 0,
+        typed: false,
     };
 
     eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
@@ -704,6 +722,46 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                     jump(&mut r, arg(2))?;
                 }
             }
+            "jumpifability" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let ability = data.abilities.iter().position(|a| a == arg(1)).ok_or_else(|| format!("{}: no ability {}", r.move_id, arg(1)))?;
+                if usize::from(b.mons[side].ability) == ability {
+                    jump(&mut r, arg(2))?;
+                }
+            }
+            "jumpiftype" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                if b.mons[side].types.contains(&battle::type_value(arg(1))?) {
+                    jump(&mut r, arg(2))?;
+                }
+            }
+            // Only SAFEGUARD is a side status so far.
+            "jumpifsideaffecting" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                if arg(1) != "SIDE_STATUS_SAFEGUARD" {
+                    return Err(format!("{}: jumpifsideaffecting {} is not built yet", r.move_id, arg(1)));
+                }
+                if b.safeguard_turns[side] != 0 {
+                    jump(&mut r, arg(2))?;
+                }
+            }
+            // UproarWakeUpCheck, then INSOMNIA and VITAL SPIRIT.
+            "jumpifcantmakeasleep" => {
+                let t = r.foe;
+                let uproar = if b.mons[t].ability == 43 { None } else { (0..2).find(|i| b.mons[*i].status2 & 0x70 != 0) };
+                if let Some(i) = uproar {
+                    r.scr = i;
+                    r.chooser = if i == t { 0 } else { 1 }; // B_MSG_CANT_SLEEP_UPROAR, B_MSG_UPROAR_KEPT_AWAKE
+                    jump(&mut r, arg(0))?;
+                } else if matches!(b.mons[t].ability, 15 | 72) {
+                    r.chooser = 2; // B_MSG_STAYED_AWAKE_USING
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            "seteffectprimary" => {
+                let t = set_move_effect(b, &mut r, true, false)?;
+                then(&mut r, t)?;
+            }
             "jumpifhasnohp" => {
                 let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
                 if b.mons[side].hp == 0 {
@@ -738,7 +796,13 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             "initmultihitstring" => r.hits = 0,
             "addbyte" => r.hits += 1,
             "copyarray" => r.buff1 = r.hits.to_string(),
-            "copybyte" => r.effect = r.multihit_effect,
+            "copybyte" => {
+                if arg(0) == "gEffectBattler" {
+                    r.eff = r.foe;
+                } else {
+                    r.effect = r.multihit_effect;
+                }
+            }
             "decrementmultihit" => {
                 r.hits_left = r.hits_left.saturating_sub(1);
                 if r.hits_left != 0 {
@@ -747,6 +811,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             }
             // MoveValuesCleanUp.
             "movevaluescleanup" => {
+                r.typed = false;
                 r.out.result = 0;
                 r.out.critical = false;
                 r.multiplier = 1;
@@ -807,8 +872,30 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                 }
             }
             "critcalc" => r.out.critical = critcalc(b, &r),
-            "damagecalc" | "typecalc" | "adjustnormaldamage" => {
+            // Cmd_typecalc: damagecalc has applied the type already (typed_damage_as); what is left is its result
+            // flags for a move without damagecalc (THUNDER WAVE), and LEVITATE against a GROUND move.
+            "typecalc" => {
+                if r.move_id != "MOVE_STRUGGLE" {
+                    let t = &b.mons[r.foe];
+                    if t.ability == 26 && r.mv.move_type == 4 {
+                        r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                    } else if !r.typed {
+                        let mut e = battle::type_matchup(r.mv.move_type, t.types[0]);
+                        if t.types[1] != t.types[0] {
+                            e = e * battle::type_matchup(r.mv.move_type, t.types[1]) / 10;
+                        }
+                        r.out.result |= match e {
+                            0 => DOESNT_AFFECT_FOE,
+                            e if e > 10 => SUPER_EFFECTIVE,
+                            e if e < 10 => NOT_VERY_EFFECTIVE,
+                            _ => 0,
+                        };
+                    }
+                }
+            }
+            "damagecalc" | "adjustnormaldamage" => {
                 if op == "damagecalc" {
+                    r.typed = true;
                     let physical = battle::is_physical(b.split, &r.mv);
                     let (base, effectiveness) = battle::typed_damage_as(&b.mons[actor], &b.mons[r.foe], r.mv.power, r.mv.move_type, r.out.critical, physical);
                     // ApplyRandomDmgMultiplier: 85 to 100 percent, drawn here as today's rules draw it.
@@ -907,6 +994,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "setmultihitcounter", "initmultihitstring", "jumpifhasnohp", "jumpifhalfword", "jumpifstatus", "movevaluescleanup", "copybyte",
         "jumpifmovehadnoeffect", "addbyte", "copyarray", "decrementmultihit", "moveendto", "moveendcase", "moveendfrom", "moveendfromto",
         "bicbyte", "bicword",
+        // M3: status moves.
+        "seteffectprimary", "jumpifability", "jumpiftype", "jumpifsideaffecting", "jumpifcantmakeasleep",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -1357,6 +1446,78 @@ mod tests {
         assert_eq!(flag_target("orword", "gHitMarker", "HITMARKER_SOMETHING_NEW"), None);
         assert_eq!(flag_target("orbyte", "gBattleOutcome", "B_OUTCOME_WON"), None);
         assert!(!args_built("orword", &["gStatuses3".into(), "STATUS3_ROOTED".into()]));
+    }
+
+    /// M3: today's status moves on a fresh foe (every check passes) give the same status, confusion, HP and random
+    /// draws on both engines, over a played turn against a foe using GROWL.
+    #[test]
+    fn status_moves_on_a_fresh_foe_end_the_same_on_both_engines() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let moves = ["MOVE_THUNDER_WAVE", "MOVE_STUN_SPORE", "MOVE_POISON_POWDER", "MOVE_SUPERSONIC", "MOVE_SING", "MOVE_SLEEP_POWDER", "MOVE_SPORE"];
+        for m in moves {
+            assert!(runs_today(&all, m), "{m}");
+            let turn = |on: bool, seed: u32| {
+                set_on(on);
+                let mut b = Battle::new(&d, seed);
+                b.flags = 3;
+                b.mons[0] = mon(&d, "Bulbasaur", 14, &[m], &all);
+                b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_GROWL"], &all);
+                b.play(&d, 0).unwrap();
+                set_on(false);
+                (b.mons[0].hp, b.mons[1].hp, b.mons[0].status, b.mons[1].status, b.mons[1].status2 & 7, b.mons[0].stages, b.rng.calls)
+            };
+            let mut landed = 0;
+            for seed in 1..=24 {
+                let new = turn(true, seed);
+                assert_eq!(new, turn(false, seed), "{m}, seed {seed}");
+                landed += usize::from(new.3 != 0 || new.4 != 0);
+            }
+            assert!(landed >= 8, "{m}: only {landed} of 24 landed");
+        }
+    }
+
+    /// M3: a status move's checks come before its accuracy roll, each with FireRed's line, and one that stops the
+    /// move draws nothing (M4 note 7: today's rules roll the accuracy first).
+    #[test]
+    fn status_moves_say_why_they_fail_without_a_draw() {
+        let (d, all) = data();
+        let try_it = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 14, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_GROWL"], &all);
+            prep(&mut b);
+            b.log.clear();
+            let calls = b.rng.calls;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.log.iter().all(|l| !l.contains('{')), "{:?}", b.log);
+            (b.log.last().cloned().unwrap_or_default(), b.rng.calls - calls, b)
+        };
+        let cases: [(&str, &dyn Fn(&mut Battle), &str); 8] = [
+            ("MOVE_THUNDER_WAVE", &|b| b.mons[1].status = 1 << 6, " PIDGEY is already paralyzed!"),
+            ("MOVE_THUNDER_WAVE", &|b| b.mons[1].types = [4, 4], "It doesn't affect"),
+            ("MOVE_THUNDER_WAVE", &|b| b.mons[1].ability = 7, "'s LIMBER prevents paralysis!"),
+            ("MOVE_SING", &|b| b.mons[1].ability = 15, " PIDGEY stayed awake using its INSOMNIA!"),
+            ("MOVE_SING", &|b| b.mons[1].status = 2, " PIDGEY is already asleep!"),
+            ("MOVE_SUPERSONIC", &|b| b.mons[1].ability = 20, "'s OWN TEMPO prevents confusion!"),
+            ("MOVE_POISON_POWDER", &|b| b.mons[1].types = [3, 3], "It doesn't affect"),
+            ("MOVE_TOXIC", &|b| b.mons[1].status = 1 << 3, " PIDGEY is already poisoned."),
+        ];
+        for (m, prep, said) in cases {
+            let (last, draws, _) = try_it(m, prep);
+            assert!(last.contains(said), "{m}: {last}");
+            assert_eq!(draws, 0, "{m}: {last}");
+        }
+        // SAFEGUARD stops it after the accuracy roll, with its line; on a hit the status comes with its line.
+        let (last, draws, _) = try_it("MOVE_SPORE", &|b| b.safeguard_turns[1] = 5);
+        assert_eq!((last.as_str(), draws), ("Foe PIDGEY's party is protected by SAFEGUARD!", 1));
+        let (last, _, b) = try_it("MOVE_SPORE", &|_| {});
+        assert!((2..=5).contains(&(b.mons[1].status & 7)) && last == "Foe PIDGEY fell asleep!", "{last}");
+        let (last, _, b) = try_it("MOVE_TOXIC", &|_| {});
+        if b.mons[1].status != 0 {
+            assert_eq!((b.mons[1].status, last.as_str()), (1 << 7, "Foe PIDGEY is badly poisoned!"));
+        }
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

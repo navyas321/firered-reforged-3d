@@ -500,7 +500,7 @@ pub fn base_damage_as(
 
 /// One entry from `gTypeEffectiveness` in battle_main.c. Multipliers use the
 /// source table's fixed-point scale: 0, 5, 10 or 20 mean x0, x0.5, x1 or x2.
-fn type_matchup(move_type: u8, defender_type: u8) -> u32 {
+pub fn type_matchup(move_type: u8, defender_type: u8) -> u32 {
     match move_type {
         0 => match defender_type {
             5 | 8 => 5,
