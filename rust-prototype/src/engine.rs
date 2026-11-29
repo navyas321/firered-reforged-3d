@@ -403,6 +403,8 @@ fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
         .replace("{B_ATK_ABILITY}", &ability(actor))
         .replace("{B_DEF_ABILITY}", &ability(foe))
         .replace("{B_EFF_ABILITY}", &ability(eff))
+        // B_TXT_ATK_PREFIX3: sText_AllyPkmnPrefix3 or sText_FoePkmnPrefix4.
+        .replace("{B_ATK_PREFIX3}", if actor == 0 { "Ally" } else { "Foe" })
         .replace("{B_SCR_ACTIVE_NAME_WITH_PREFIX}", &name(r.scr))
         .replace("{B_SCR_ACTIVE_ABILITY}", &ability(r.scr))
         .replace("{B_CURRENT_MOVE}", &move_name)
@@ -641,7 +643,19 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     let script = data.script_of(&move_id).ok_or_else(|| format!("{move_id} has no script"))?;
     let pc = *data.labels.get(script).ok_or_else(|| format!("no label {script}"))?;
     let mv = move_of(data, &move_id)?;
-    let mut r = Run {
+    let r = new_run(pc, actor, move_id, mv, foe_moves_later);
+    run_and_finish(b, data, r, script, slot)
+}
+
+fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot: usize) -> Result<Outcome, String> {
+    let actor = r.actor;
+    eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
+    let r = interpret(b, data, r, slot)?;
+    Ok(r.out)
+}
+
+fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves_later: bool) -> Run {
+    Run {
         pc,
         stack: vec![],
         actor,
@@ -669,9 +683,27 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
         hit_marker: 0,
         typed: false,
         twoturn: 0,
-    };
+    }
+}
 
-    eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
+/// A script's state for a script that is not a move's (the end of the turn): the battler it is about as the
+/// attacker (gBattlerAttacker), the other as the target, and gBattleMoveDamage set beforehand.
+fn script_run(data: &BattleData, label: &str, attacker: usize, damage: i64) -> Result<Run, String> {
+    let pc = *data.labels.get(label).ok_or_else(|| format!("no label {label}"))?;
+    let mut r = new_run(pc, attacker, "MOVE_NONE".into(), move_of(data, "MOVE_NONE")?, false);
+    r.damage = damage;
+    Ok(r)
+}
+
+/// Runs a script that is not a move's, to its end.
+fn run_script(b: &mut Battle, data: &BattleData, label: &str, attacker: usize, damage: i64) -> Result<(), String> {
+    let r = script_run(data, label, attacker, damage)?;
+    interpret(b, data, r, 0).map(|_| ())
+}
+
+/// The script interpreter: runs from `r.pc` to the script's end (`slot` is the move's, for ppreduce).
+fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Result<Run, String> {
+    let actor = r.actor;
     for _ in 0..10_000 {
         let Some((op, args)) = data.instructions.get(r.pc).cloned() else { return Err(format!("ran off the scripts at {}", r.pc)) };
         r.pc += 1;
@@ -1025,6 +1057,9 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             // The save's game statistics (GAME_STAT_USED_STRUGGLE and the like): the game keeps none, so there is
             // nothing to count yet.
             "incrementgamestat" => {}
+            // Cmd_checkteamslost: outside link battles it sets gBattleOutcome and goes on; the battle's result is
+            // worked out after the script (M4 note 10).
+            "checkteamslost" => {}
             "clearstatusfromeffect" => {
                 let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
                 let (s1, s2) = status_flags(r.effect).ok_or_else(|| format!("{}: clearstatusfromeffect for effect {} is not built yet", r.move_id, r.effect))?;
@@ -1110,7 +1145,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             other => return Err(format!("{}: the command {other} is not built yet", r.move_id)),
         }
     }
-    Ok(r.out)
+    Ok(r)
 }
 
 /// Whether a move's whole script uses only the commands built so far (for M2's coverage count).
@@ -1134,6 +1169,7 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "tryhealhalfhealth", "jumpifmove", "incrementgamestat",
         // M3: two-turn and recharge moves.
         "clearstatusfromeffect", "jumpifword", "jumpifabilitypresent",
+        "checkteamslost",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -1157,6 +1193,73 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         }
     }
     true
+}
+
+/// BattleTurnPassed's middle (BL-3039 M3, end of turn): DoFieldEndTurnEffects, then DoBattlerEndTurnEffects for each
+/// battler in ENDTURN_ORDER's order, then the turn's random number (gRandomTurnNumber = Random()). Built: the order
+/// (GetWhoStrikesFirst with this turn's chosen moves, a draw on a speed tie), SAFEGUARD's end, and poison, bad
+/// poison and burn damage. A state whose end-of-turn step is not built yet (a seed, a trap, a nightmare, a curse,
+/// an uproar, a rampage) stops with its name. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
+/// abilities part) and held items. The faints are the battle's to resolve after (M4 note 10).
+pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    // A status whose end-of-turn step is not built yet.
+    for (side, mon) in b.mons.iter().enumerate() {
+        let unbuilt = [
+            (mon.status3 & ((1 << 2) | (1 << 10)), "a LEECH SEED or INGRAIN"),
+            (mon.status2 & (0b111 << 13), "a trap (WRAP, BIND)"),
+            (mon.status2 & (1 << 27), "a nightmare"),
+            (mon.status2 & (1 << 28), "a curse"),
+            (mon.status2 & 0x70, "an uproar"),
+            (mon.status2 & (0b11 << 10), "a rampage (THRASH)"),
+        ];
+        if let Some((_, what)) = unbuilt.iter().find(|(bits, _)| *bits != 0) {
+            return Err(format!("end of turn: {what} on side {side} is not built yet"));
+        }
+    }
+    let order = end_turn_order(b, data);
+    // DoFieldEndTurnEffects: REFLECT, LIGHT SCREEN and MIST cannot be up yet; SAFEGUARD, side 0 then 1.
+    for side in 0..2 {
+        if b.safeguard_turns[side] != 0 {
+            b.safeguard_turns[side] -= 1;
+            if b.safeguard_turns[side] == 0 {
+                run_script(b, data, "BattleScript_SafeguardEnds", side, 0)?;
+            }
+        }
+    }
+    // DoBattlerEndTurnEffects, each battler through every step before the next.
+    for side in order {
+        let max = i64::from(b.mons[side].stats[0]);
+        if b.mons[side].status & (1 << 3) != 0 && b.mons[side].hp != 0 {
+            run_script(b, data, "BattleScript_PoisonTurnDmg", side, (max / 8).max(1))?;
+        }
+        if b.mons[side].status & (1 << 7) != 0 && b.mons[side].hp != 0 {
+            if b.mons[side].status & 0xf00 != 0xf00 {
+                b.mons[side].status += 1 << 8;
+            }
+            let count = i64::from((b.mons[side].status & 0xf00) >> 8);
+            run_script(b, data, "BattleScript_PoisonTurnDmg", side, (max / 16).max(1) * count)?;
+        }
+        if b.mons[side].status & (1 << 4) != 0 && b.mons[side].hp != 0 {
+            run_script(b, data, "BattleScript_BurnTurnDmg", side, (max / 8).max(1))?;
+        }
+    }
+    // gRandomTurnNumber.
+    b.rng.next();
+    Ok(())
+}
+
+/// ENDTURN_ORDER: GetWhoStrikesFirst(0, 1) with this turn's chosen moves (their priority), speed with its stage
+/// and paralysis, and a draw on a tie. No held items (QUICK CLAW, MACHO BRACE), weather or badge boost yet.
+fn end_turn_order(b: &mut Battle, data: &BattleData) -> [usize; 2] {
+    let speed = |m: &battle::Mon| {
+        let s = battle::stage(m.stats[3], m.stages[2]);
+        if m.status & (1 << 6) != 0 { s / 4 } else { s }
+    };
+    let priority = |side: usize| b.chosen_move[side].as_ref().and_then(|m| data.moves.get(m)).map_or(0, |m| m.priority);
+    let (p0, p1) = (priority(0), priority(1));
+    let (s0, s1) = (speed(&b.mons[0]), speed(&b.mons[1]));
+    let second_first = if p0 != p1 { p0 < p1 } else if s0 == s1 { b.rng.next() & 1 != 0 } else { s0 < s1 };
+    if second_first { [1, 0] } else { [0, 1] }
 }
 
 /// A test battle's Pokémon: today's data for the kind, a move list of the whole data's moves.
@@ -1230,35 +1333,60 @@ mod tests {
         }
     }
 
-    /// M3: a whole battle of hits with added effects (burn, poison, paralysis, confusion) gives the same HP,
-    /// statuses, winner and random draws on both engines (only the lines differ: the new engine prints FireRed's
-    /// own). Today's rules draw the chance for these effects as FireRed does; for a plain hit they skip it, which
-    /// the new engine does not (see the plain-hit test), so this battle is the one both engines must agree on.
+    /// Plays a battle one turn at a time on both engines, each turn from the same state, and checks they agree on
+    /// HP, statuses, confusion, stages, PP and the winner, and on the random numbers: the engine's are the old
+    /// rules' plus the end of the turn's own (gRandomTurnNumber, and ENDTURN_ORDER's on a speed tie), which the old
+    /// rules leave out (M4 note 11), so the old rules' numbers must be the start of the engine's. Goes on from the
+    /// engine's state; returns the engine's state after each turn.
+    fn turn_by_turn(d: &battle::Data, start: Battle, picks: &[usize], turns: usize, what: &str) -> Vec<Battle> {
+        let mut b = start;
+        let mut states = vec![];
+        for t in 0..turns {
+            if b.winner.is_some() {
+                break;
+            }
+            let pick = picks[t % picks.len()];
+            let mut old = b.clone();
+            set_on(false);
+            old.play(d, pick).unwrap();
+            let mut new = b.clone();
+            set_on(true);
+            new.play(d, pick).unwrap();
+            set_on(false);
+            let state = |x: &Battle| {
+                let m = |i: usize| (x.mons[i].hp, x.mons[i].status, x.mons[i].status2 & 7, x.mons[i].stages, x.mons[i].pp.clone());
+                (m(0), m(1), x.winner)
+            };
+            assert_eq!(state(&new), state(&old), "{what}, turn {t}
+new {:?}
+old {:?}", new.log, old.log);
+            let extra = new.rng.calls - old.rng.calls;
+            assert!(extra <= 2 && (new.winner.is_some() || extra >= 1), "{what}, turn {t}: {extra} more draws");
+            for _ in 0..extra {
+                old.rng.next();
+            }
+            assert_eq!(new.rng.state, old.rng.state, "{what}, turn {t}: the draws differ before the end of the turn");
+            states.push(new.clone());
+            b = new;
+        }
+        states
+    }
+
+    /// M3: a battle of hits with added effects (burn, poison, paralysis, confusion), turn by turn, the same on both
+    /// engines (only the lines differ). Today's rules draw the chance for these effects as FireRed does; for a plain
+    /// hit they skip it, which the new engine does not (see the plain-hit test).
     #[test]
     fn a_battle_of_added_effects_ends_the_same_on_both_engines() {
         let (d, all) = data();
         let _ = DATA.set(all.clone());
-        let fight = |on: bool, seed: u32| {
-            set_on(on);
+        let mut any = 0;
+        for seed in 1..=24 {
             let mut b = Battle::new(&d, seed);
             b.flags = 3;
             b.mons[0] = mon(&d, "Charmander", 14, &["MOVE_EMBER", "MOVE_CONFUSION"], &all);
             b.mons[1] = mon(&d, "Rattata", 13, &["MOVE_POISON_STING", "MOVE_THUNDER_SHOCK"], &all);
-            let (mut turns, mut statused) = (0, false);
-            while b.winner.is_none() && turns < 40 {
-                b.play(&d, turns % 2).unwrap();
-                statused |= b.mons.iter().any(|m| m.status != 0 || m.status2 & 7 != 0);
-                turns += 1;
-            }
-            set_on(false);
-            let state = (b.mons[0].hp, b.mons[1].hp, b.mons[0].status, b.mons[1].status, b.mons[0].status2 & 7, b.mons[1].status2 & 7);
-            (state, b.winner, b.rng.calls, b.mons[0].pp.clone(), b.mons[1].pp.clone(), turns, statused)
-        };
-        let mut any = 0;
-        for seed in 1..=24 {
-            let new = fight(true, seed);
-            assert_eq!(new, fight(false, seed), "seed {seed}");
-            any += usize::from(new.6);
+            let states = turn_by_turn(&d, b, &[0, 1], 40, &format!("seed {seed}"));
+            any += usize::from(states.iter().any(|b| b.mons.iter().any(|m| m.status != 0 || m.status2 & 7 != 0)));
         }
         assert!(any >= 3, "only {any} of 24 battles gave a status: the test would prove little");
     }
@@ -1380,22 +1508,12 @@ mod tests {
         for m in mine.iter().chain(&theirs) {
             assert!(runs_today(&all, m), "{m}");
         }
-        let fight = |on: bool, seed: u32| {
-            set_on(on);
+        for seed in 1..=16 {
             let mut b = Battle::new(&d, seed);
             b.flags = 3;
             b.mons[0] = mon(&d, "Squirtle", 14, &mine, &all);
             b.mons[1] = mon(&d, "Pidgey", 13, &theirs, &all);
-            let mut turns = 0;
-            while b.winner.is_none() && turns < 30 {
-                b.play(&d, [0, 1, 2, 2, 3, 2][turns % 6]).unwrap();
-                turns += 1;
-            }
-            set_on(false);
-            (b.mons[0].hp, b.mons[1].hp, b.mons[0].stages, b.mons[1].stages, b.winner, b.rng.calls, b.mons[0].pp.clone(), turns)
-        };
-        for seed in 1..=16 {
-            assert_eq!(fight(true, seed), fight(false, seed), "seed {seed}");
+            turn_by_turn(&d, b, &[0, 1, 2, 2, 3, 2], 30, &format!("seed {seed}"));
         }
     }
 
@@ -1595,21 +1713,14 @@ mod tests {
         let moves = ["MOVE_THUNDER_WAVE", "MOVE_STUN_SPORE", "MOVE_POISON_POWDER", "MOVE_SUPERSONIC", "MOVE_SING", "MOVE_SLEEP_POWDER", "MOVE_SPORE"];
         for m in moves {
             assert!(runs_today(&all, m), "{m}");
-            let turn = |on: bool, seed: u32| {
-                set_on(on);
+            let mut landed = 0;
+            for seed in 1..=24 {
                 let mut b = Battle::new(&d, seed);
                 b.flags = 3;
                 b.mons[0] = mon(&d, "Bulbasaur", 14, &[m], &all);
                 b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_GROWL"], &all);
-                b.play(&d, 0).unwrap();
-                set_on(false);
-                (b.mons[0].hp, b.mons[1].hp, b.mons[0].status, b.mons[1].status, b.mons[1].status2 & 7, b.mons[0].stages, b.rng.calls)
-            };
-            let mut landed = 0;
-            for seed in 1..=24 {
-                let new = turn(true, seed);
-                assert_eq!(new, turn(false, seed), "{m}, seed {seed}");
-                landed += usize::from(new.3 != 0 || new.4 != 0);
+                let after = turn_by_turn(&d, b, &[0], 1, &format!("{m}, seed {seed}"));
+                landed += usize::from(after[0].mons[1].status != 0 || after[0].mons[1].status2 & 7 != 0);
             }
             assert!(landed >= 8, "{m}: only {landed} of 24 landed");
         }
@@ -1665,22 +1776,14 @@ mod tests {
         let (d, all) = data();
         let _ = DATA.set(all.clone());
         assert!(runs_today(&all, "MOVE_RECOVER"));
-        let fight = |on: bool, seed: u32| {
-            set_on(on);
+        for seed in 1..=16 {
             let mut b = Battle::new(&d, seed);
             b.flags = 3;
-            b.mons[0] = mon(&d, "Bulbasaur", 16, &["MOVE_RECOVER", "MOVE_POISON_STING"], &all);
+            // GROWL, not a poisoning move: with end-of-turn damage on both sides the order differs (see the
+            // end-of-turn order test, M4 note 11).
+            b.mons[0] = mon(&d, "Bulbasaur", 16, &["MOVE_RECOVER", "MOVE_GROWL"], &all);
             b.mons[1] = mon(&d, "Charmander", 16, &["MOVE_EMBER"], &all);
-            let mut turns = 0;
-            while b.winner.is_none() && turns < 30 {
-                b.play(&d, usize::from(turns % 3 == 2)).unwrap();
-                turns += 1;
-            }
-            set_on(false);
-            (b.mons[0].hp, b.mons[1].hp, b.mons[0].status, b.mons[1].status, b.winner, b.rng.calls, b.mons[0].pp.clone(), turns)
-        };
-        for seed in 1..=16 {
-            assert_eq!(fight(true, seed), fight(false, seed), "seed {seed}");
+            turn_by_turn(&d, b, &[0, 1, 1], 30, &format!("seed {seed}"));
         }
     }
 
@@ -1847,6 +1950,48 @@ mod tests {
         }
         set_on(false);
         assert!(seen, "no flinch in 400 seeds");
+    }
+
+    /// End of turn (M3): the faster battler's damage comes first and the turn goes on past a faint (ENDTURN_ORDER,
+    /// DoBattlerEndTurnEffects); SAFEGUARD's end comes before the damage, with FireRed's line; the turn's own random
+    /// number is drawn last; a speed tie draws for the order. Today's rules go player first and stop at a faint
+    /// (M4 note 11).
+    #[test]
+    fn the_end_of_the_turn_follows_firered_s_order() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 2);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 16, &["MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Charmander", 16, &["MOVE_GROWL"], &all);
+        b.mons[0].stats[3] = 10;
+        b.mons[1].stats[3] = 50;
+        b.mons[0].status = 1 << 4; // burned
+        b.mons[1].status = 1 << 3; // poisoned
+        b.mons[0].hp = 1;
+        b.safeguard_turns[0] = 1;
+        b.chosen_move = [Some("MOVE_GROWL".into()), Some("MOVE_GROWL".into())];
+        b.log.clear();
+        let (hp1, calls) = (b.mons[1].hp, b.rng.calls);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(
+            b.log,
+            vec![
+                "Ally's party is no longer protected by SAFEGUARD!".to_string(),
+                "Foe CHARMANDER is hurt by poison!".to_string(),
+                "BULBASAUR is hurt by its burn!".to_string(),
+            ]
+        );
+        assert_eq!((b.mons[0].hp, b.mons[1].hp), (0, hp1 - (b.mons[1].stats[0] / 8).max(1)));
+        assert_eq!(b.rng.calls - calls, 1, "gRandomTurnNumber only");
+        // A speed tie draws once more, for the order.
+        b.mons[0].stats[3] = 50;
+        b.mons[0].hp = b.mons[0].stats[0];
+        let calls = b.rng.calls;
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.rng.calls - calls, 2);
+        // What is not built yet is named.
+        b.mons[1].status2 |= 1 << 13;
+        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("trap"));
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

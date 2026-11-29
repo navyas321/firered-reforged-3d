@@ -1060,6 +1060,10 @@ pub struct Battle {
     pub locked_move: [Option<String>; 2],
     #[serde(default)]
     pub recharge_timer: [u8; 2],
+    /// The move each side chose this turn (gChosenMoveByBattler), for the end of the turn's order; None for a
+    /// switch, an item or a run.
+    #[serde(default)]
+    pub chosen_move: [Option<String>; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1205,6 +1209,7 @@ impl Battle {
             safeguard_turns: [0; 2],
             locked_move: [None, None],
             recharge_timer: [0; 2],
+            chosen_move: [None, None],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1240,6 +1245,7 @@ impl Battle {
             safeguard_turns: [0; 2],
             locked_move: [None, None],
             recharge_timer: [0; 2],
+            chosen_move: [None, None],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1271,6 +1277,7 @@ impl Battle {
             safeguard_turns: [0; 2],
             locked_move: [None, None],
             recharge_timer: [0; 2],
+            chosen_move: [None, None],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1857,6 +1864,23 @@ impl Battle {
         }
     }
     fn end_turn_status_damage(&mut self, data: &Data) {
+        // M3 (hidden switch): the engine's end of the turn, in the source's order (engine::end_of_turn); then the
+        // faints, the first in that order resolved (M4 note 10 for both at once).
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3) {
+            match crate::engine::end_of_turn(self, all) {
+                Ok(()) => {
+                    if self.mons[0].hp == 0 {
+                        self.resolve_faint(data, 1);
+                    } else if self.mons[1].hp == 0 {
+                        self.resolve_faint(data, 0);
+                    }
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("[engine] {e}; the old end of the turn instead");
+                }
+            }
+        }
         for battler in 0..2 {
             if self.mons[battler].hp == 0 {
                 continue;
@@ -1905,6 +1929,7 @@ impl Battle {
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
+        self.chosen_move = [None, Some(id.clone())];
         let mv = &data.moves[&id];
         if self.sleep_stops(1)
             || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
@@ -2083,6 +2108,7 @@ impl Battle {
             }
         };
         let slots = [player_slot, enemy_slot];
+        self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone())];
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         self.log.clear();
