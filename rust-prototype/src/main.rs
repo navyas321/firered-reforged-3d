@@ -15,6 +15,7 @@ mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_screen;
+mod gpu_watch;
 mod battle_stage;
 mod display;
 mod letsgo_material;
@@ -334,6 +335,7 @@ fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
 fn main() {
+    gpu_watch::mark_start();
     let args: Vec<String> = std::env::args().collect();
     let base = std::env::current_exe()
         .unwrap()
@@ -920,6 +922,7 @@ fn main() {
         .register_type::<bevy::gltf::GltfMeshExtras>()
         .register_type::<bevy::gltf::GltfMaterialExtras>()
         .register_type::<bevy::gltf::GltfSceneExtras>()
+        .add_systems(Startup, gpu_watch::watch)
         .add_systems(Startup, presentation::setup)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
