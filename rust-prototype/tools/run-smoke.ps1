@@ -214,16 +214,18 @@ try {
     if (!$Log) { $Log = Join-Path $dir $Mode }
     $how.RedirectStandardOutput = "$Log.log"
     $how.RedirectStandardError = "$Log-errors.log"
-    # No two games start within the same second and a half. Twice on 2026-11-29 a game died in its first two
-    # seconds (once with a wgpu error at Texture::create_view) at the very moment the graphics driver logged
-    # an exception (System log, nvlddmkm 13 and 153), and both times games had been started together. Until
-    # the cause is known, starts take turns through one named lock, held for a moment after each start.
+    # No two games start within four seconds of each other. On 2026-11-29 a game died in its first two
+    # seconds (a wgpu error at Texture::create_view, then "Couldn't get swap chain texture") at the very
+    # moment the graphics driver logged an exception (System log, nvlddmkm 13 and 153), each time when games
+    # had been started close together. With a gap of a second and a half it still happened seven times that
+    # day, three in one set (BL-3081); the gap is four seconds now. Until the cause is known, starts take
+    # turns through one named lock, held for that long after each start.
     $gate = [System.Threading.Mutex]::new($false, 'Local\fr3d-game-start')
     $gateOwned = $false
     try {
         try { $gateOwned = $gate.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $gateOwned = $true }
         try { $p = Start-Process @how } catch { throw "${Mode}: could not start the game ($game): $($_.Exception.Message)" }
-        if (!$InPlace) { Start-Sleep -Milliseconds 1500 }  # fg-wait-ok: one and a half seconds
+        if (!$InPlace) { Start-Sleep -Milliseconds 4000 }  # fg-wait-ok: four seconds
     } finally {
         if ($gateOwned) { $gate.ReleaseMutex() }
         $gate.Dispose()
