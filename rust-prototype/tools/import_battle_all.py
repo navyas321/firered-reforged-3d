@@ -95,6 +95,19 @@ for name, body in re.findall(r's(\w+)LevelUpLearnset\[\]\s*=\s*\{(.*?)\};', lear
 abilities = [n for n, _ in defines(read('include/constants/abilities.h'), 'ABILITY_') if n != 'ABILITY_NAME_LENGTH']
 hold_effects = [n for n, _ in defines(read('include/constants/hold_effects.h'), 'HOLD_EFFECT_')]
 items = json.loads(read('src/data/items.json'))['items']
+# The battle's lines (printstring, printfromtable): every STRINGID's text with FireRed's placeholders
+# ({B_ATK_NAME_WITH_PREFIX} and the like), and the id tables that printfromtable picks from.
+message = read('src/battle_message.c')
+texts = {name: ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', body)) for name, body in
+         re.findall(r'^(?:static )?const u8 (\w+)\[\]\s*=\s*_\((.*?)\);', message, re.M | re.S)}
+# Four of the table's lines (a caught Pokémon sent to a PC box) are the field's texts, written as `.string`s.
+for name, body in re.findall(r'^(\w+)::\n((?:\s*\.string ".*"\n)+)', read('data/text/pc_transfer.inc'), re.M):
+    texts.setdefault(name, ''.join(re.findall(r'\.string "(.*)"', body)).rstrip('$'))
+table_body = re.search(r'gBattleStringsTable\[[^\]]*\]\s*=\s*\{(.*?)\n\};', message, re.S)[1]
+table = re.findall(r'\[(STRINGID_\w+)\s*-\s*BATTLESTRINGS_TABLE_START\]\s*=\s*(\w+)', table_body)
+strings = {sid: texts[t] for sid, t in table if t in texts}
+string_tables = {name: re.findall(r'=\s*(STRINGID_\w+)', body) for name, body in
+                 re.findall(r'^const u16 (g\w+StringIds)\[\]\s*=\s*\{(.*?)\};', message, re.M | re.S)}
 item_holds = {i['itemId']: [i['holdEffect'], i['holdEffectParam']] for i in items if i['holdEffect'] != 'HOLD_EFFECT_NONE'}
 
 # The original's own counts (design section 1): 354 moves and MOVE_NONE, 214 effects with one script each, 77
@@ -105,6 +118,11 @@ assert all(s in labels for s in effect_scripts), [s for s in effect_scripts if s
 assert all(m['effect'] in effect_names for m in moves.values())
 assert len(abilities) == 78, len(abilities)
 assert len(hold_effects) == 67, len(hold_effects)
+# 386 string ids, of which the table (from STRINGID_TRAINER1LOSETEXT on) holds 374: each has its text.
+assert len(strings) == len(table) and len(table) >= 370, (len(strings), len(table), [t for _, t in table if t not in texts][:5])
+# Texts keep FireRed's own control codes as written (\n, \p, \l).
+assert strings['STRINGID_ATTACKMISSED'] == "{B_ATK_NAME_WITH_PREFIX}'s\\nattack missed!", strings.get('STRINGID_ATTACKMISSED')
+assert string_tables['gMissStringIds'][0] == 'STRINGID_ATTACKMISSED'
 # The table has 412 slots: SPECIES_NONE ({0}) and 25 old Unown filled by a macro are placeholders; the 386 kinds
 # are written out.
 assert len(re.findall(r'^\s*\[SPECIES_\w+\]\s*=', read('src/data/pokemon/species_info.h'), re.M)) == 412
@@ -122,6 +140,8 @@ data = dict(
     abilities=abilities,
     hold_effects=hold_effects,
     item_holds=item_holds,
+    strings=strings,
+    string_tables=string_tables,
     counts=dict(moves=len(moves) - 1, effects=len(effect_names), kinds=kinds, abilities=len(abilities) - 1,
                 hold_effects=len(hold_effects), scripts=len(labels), instructions=len(instructions)),
 )

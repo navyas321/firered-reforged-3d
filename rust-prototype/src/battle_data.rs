@@ -58,6 +58,10 @@ pub struct BattleData {
     pub hold_effects: Vec<String>,
     /// Items with a hold effect: (hold effect, its parameter).
     pub item_holds: HashMap<String, (String, i64)>,
+    /// The battle's lines by STRINGID, with FireRed's placeholders and control codes as written.
+    pub strings: HashMap<String, String>,
+    /// The id tables printfromtable picks from (gMissStringIds and the like).
+    pub string_tables: HashMap<String, Vec<String>>,
 }
 
 impl BattleData {
@@ -107,6 +111,10 @@ mod tests {
         assert_eq!(d.species["SPECIES_BULBASAUR"]["baseHP"], 45);
         assert!(d.learnsets["Bulbasaur"].contains(&(1, "MOVE_TACKLE".to_string())));
         assert_eq!(d.item_holds["ITEM_LEFTOVERS"].0, "HOLD_EFFECT_LEFTOVERS");
+        // Every line a script prints is there: 374 in the table, and every id an id table names.
+        assert_eq!(d.strings.len(), 374);
+        assert_eq!(d.strings["STRINGID_ATTACKMISSED"], r"{B_ATK_NAME_WITH_PREFIX}'s\nattack missed!", "control codes as written");
+        assert_eq!(d.string_tables["gMissStringIds"][0], "STRINGID_ATTACKMISSED");
         // The commands M2 has to build: the original has 249; the scripts use most of them.
         let commands = d.commands();
         assert!(commands.len() > 150 && commands.iter().any(|(c, _)| c == "attackcanceler"), "{} commands", commands.len());
