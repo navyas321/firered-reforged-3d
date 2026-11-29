@@ -111,6 +111,7 @@ Taken hidden and silent from a release build's own folder (as `tools/run-smoke.p
 |---|---|
 | `reforged-wild.jpg`: wild Pokémon around Red | `--map route1 --at 18 11.4 3.0 --roaming --roam-seed 23 --capture-after 39 --no-hud` |
 | `reforged-pallet.jpg` | `--no-hud` |
+| `reforged-battle.jpg`: the rival battle, Charmander's flame lit | `--battle --capture-after 8` |
 | `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
 | `reforged-rules.jpg` | the Team smoke's `option-rules.png` |
 
