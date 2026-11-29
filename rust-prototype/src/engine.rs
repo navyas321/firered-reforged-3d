@@ -436,6 +436,9 @@ struct Run {
     dynamic_power: u16,
     /// gBattleScripting.bideDmg: what BIDE gives back.
     bide_damage: i64,
+    /// HITMARKER_OBEYS: set where Cmd_attackcanceler has passed its stops (battle_script_commands.c 864); the
+    /// move counts as the one used (MOVEEND_UPDATE_LAST_MOVES) only then.
+    obeys: bool,
     /// gBattleCommunication[MISS_TYPE]: which line a miss gets (gMissStringIds: B_MSG_MISSED 0, PROTECTED 1,
     /// AVOIDED_ATK 2, AVOIDED_DMG 3, GROUND_MISS 4).
     miss_type: usize,
@@ -1016,6 +1019,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         twoturn: 0,
         bide_damage: 0,
         dynamic_power: 0,
+        obeys: false,
         miss_type: 0,
         comm0: 0,
         scr_counter: 0,
@@ -1118,10 +1122,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         b.mons[t].status &= !(1 << 5);
                         shown = true;
                     }
-                    // MOVEEND_UPDATE_LAST_MOVES: gLastResultingMoves, for a move stopped before it too (the user
-                    // still in; not BATON PASS). gLastMoves, gLastLandedMoves and gLastHitBy are not read yet.
+                    // MOVEEND_UPDATE_LAST_MOVES (battle_script_commands.c 4247-4259): gLastResultingMoves is the move
+                    // when it obeyed, MOVE_UNAVAILABLE (None) when the canceller stopped it (sleep, freeze, flinch,
+                    // confusion, paralysis, recharge, TRUANT); the user still in, not BATON PASS. gLastMoves (today's
+                    // last_move, set at attackstring) takes the same mark at M4 (note 17).
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
-                        b.last_resulting_move[r.actor] = Some(r.move_id.clone());
+                        b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
                     }
                     r.moveend_state += 1;
                     if (mode == 1 && !shown) || (mode == 2 && stop == r.moveend_state) {
@@ -1332,6 +1338,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     then(&mut r, t)?;
                     continue;
                 }
+                // No ability block (SOUNDPROOF), no-PP stop or disobedience is built yet: past the canceller the
+                // move obeys (before the target's PROTECT, so a protected-against move counts as used).
+                r.obeys = true;
                 // The end of Cmd_attackcanceler (battle_script_commands.c 896-905): a protected target makes the
                 // move miss (CURSE only for a GHOST, a two-turn move only on its second turn); the multi-turn move
                 // ends. No double battle (LIGHTNING ROD), MAGIC COAT or SNATCH yet.
@@ -1830,6 +1839,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // (for a super effective hit too), "But it failed!". SE and NVE together say nothing.
             "resultmessage" => {
                 let res = r.out.result;
+                let mut again = false;
                 let id = if res & MISSED != 0 && (res & DOESNT_AFFECT_FOE == 0 || r.miss_type > 2) {
                     data.string_tables.get("gMissStringIds").and_then(|t| t.get(r.miss_type)).cloned().ok_or_else(|| format!("no miss line {}", r.miss_type))?
                 } else {
@@ -1842,8 +1852,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         x if x & ONE_HIT_KO != 0 => return Err(format!("{}: the OHKO line is not built yet", r.move_id)),
                         x if x & DOESNT_AFFECT_FOE != 0 => "STRINGID_ITDOESNTAFFECT",
                         x if x & FOE_ENDURED != 0 => {
-                            // BattleScript_EnduredMsg: the same line, the flag cleared.
+                            // BattleScript_EnduredMsg (battle_scripts_1.s 3628): the line, the flag cleared, then back
+                            // into resultmessage for the flags left ("It's super effective!" after it).
                             r.out.result &= !FOE_ENDURED;
+                            again = true;
                             "STRINGID_PKMNENDUREDHIT"
                         }
                         x if x & FAILED != 0 => "STRINGID_BUTITFAILED",
@@ -1852,6 +1864,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     id.to_string()
                 };
                 say(b, data, &id, &r)?;
+                if again {
+                    r.pc -= 1;
+                }
             }
             // M3: the added effects.
             "setmoveeffect" => r.effect = effect_byte(arg(0)).ok_or_else(|| format!("{}: the move effect {} is not built yet", r.move_id, arg(0)))?,
@@ -4035,6 +4050,42 @@ old {:?}", new.log, old.log);
         assert_eq!(battle::base_damage_in(&weak, &wall, 10, 0, false, true, 0, false), 3);
         assert_eq!(battle::base_damage_in(&weak, &wall, 10, 10, false, false, 0, false), 2);
         assert_eq!(battle::base_damage_as(&weak, &wall, 10, 10, false, false), 3);
+    }
+
+    /// M3 (Fable's review of part 18): a turn stopped before its move leaves gLastResultingMoves MOVE_UNAVAILABLE
+    /// (HITMARKER_OBEYS is set only past the canceller), so PROTECT's count starts again: PROTECT worked, an
+    /// asleep turn, then PROTECT works at the full rate. And an endured super effective hit says both lines,
+    /// "ENDURED the hit!" first (BattleScript_EnduredMsg returns into resultmessage).
+    #[test]
+    fn a_stopped_turn_is_no_last_move_and_endure_says_both_lines() {
+        let (d, all) = data();
+        for seed in 1..40 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_PROTECT"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.last_resulting_move[0] = Some("MOVE_PROTECT".into());
+            b.protect_uses[0] = 1;
+            b.mons[0].status = 3; // asleep for a while yet
+            b.log.clear();
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            assert!(b.log.iter().any(|l| l.contains("fast asleep")), "{:?}", b.log);
+            assert_eq!(b.last_resulting_move[0], None, "MOVE_UNAVAILABLE");
+            b.mons[0].status = 0;
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            assert!(b.protected[0], "seed {seed}: the count started again, so it works: {:?}", b.log);
+            assert_eq!(b.last_resulting_move[0].as_deref(), Some("MOVE_PROTECT"));
+        }
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let flat = |log: &[String]| log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let (mut b, d2) = engine_battle(&d, &all, 2, &["MOVE_ENDURE"], &["MOVE_GUST"]);
+        b.mons[0].hp = 1;
+        b.play(&d2, 0).unwrap();
+        let log = flat(&b.log);
+        assert_eq!(b.mons[0].hp, 1, "{log:?}");
+        assert_eq!(log[log.len() - 2..].to_vec(), vec!["BULBASAUR ENDURED the hit!", "It's super effective!"], "{log:?}");
+        set_on(false);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

@@ -1244,7 +1244,8 @@ pub struct Battle {
     /// gDisableStructs[].protectUses: PROTECT, DETECT and ENDURE in a row that worked.
     #[serde(default)]
     pub protect_uses: [u8; 2],
-    /// gLastResultingMoves: the move each side last tried (MOVEEND_UPDATE_LAST_MOVES, a stopped one too).
+    /// gLastResultingMoves: the move each side last used (MOVEEND_UPDATE_LAST_MOVES); None for MOVE_NONE and for
+    /// MOVE_UNAVAILABLE (a turn stopped before the move), which PROTECT's count reads alike.
     #[serde(default)]
     pub last_resulting_move: [Option<String>; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
@@ -2192,9 +2193,6 @@ impl Battle {
         // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
         // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
         let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id));
-        if engine.is_none() {
-            self.last_resulting_move[1] = Some(id.clone());
-        }
         if engine.is_none()
             && (self.sleep_stops(1)
                 || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
@@ -2203,10 +2201,14 @@ impl Battle {
                 || self.confusion_stops(1, data)
                 || self.paralysis_stops(1))
         {
+            self.last_resulting_move[1] = None;
             if self.winner.is_none() {
                 self.end_turn_status_damage(data);
             }
             return Ok(());
+        }
+        if engine.is_none() {
+            self.last_resulting_move[1] = Some(id.clone());
         }
         if engine.is_none() {
             self.thaw_for_move(1, &mv.effect);
@@ -2420,10 +2422,6 @@ impl Battle {
             // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
             // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
             let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id));
-            if engine.is_none() {
-                // gLastResultingMoves for today's rules (the engine's moveend sets it for its moves).
-                self.last_resulting_move[actor] = Some(id.clone());
-            }
             if engine.is_none()
                 && (self.sleep_stops(actor)
                     || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
@@ -2432,7 +2430,13 @@ impl Battle {
                     || self.confusion_stops(actor, data)
                     || self.paralysis_stops(actor))
             {
+                // gLastResultingMoves for today's rules (the engine's moveend sets it for its moves): a stopped
+                // turn leaves MOVE_UNAVAILABLE, a move that goes ahead is the move.
+                self.last_resulting_move[actor] = None;
                 continue;
+            }
+            if engine.is_none() {
+                self.last_resulting_move[actor] = Some(id.clone());
             }
             if engine.is_none() {
                 self.thaw_for_move(actor, &mv.effect);
