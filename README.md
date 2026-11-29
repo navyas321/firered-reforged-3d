@@ -16,12 +16,12 @@
 
 ## What makes it special
 
-Other ways to play FireRed on a PC are mostly one of two things: the original game made to run on a PC, still flat, or a new 3D game with battle rules of its own. This is FireRed's own game, rule for rule, in a 3D world.
+Other ways to play FireRed on a PC are mostly one of two things: the original game made to run on a PC, still flat, or a new 3D game with battle rules of its own. This is FireRed's own game, rule for rule, in a 3D world where the wild Pokémon are out in the open.
 
 - **FireRed's real rules, in 3D.** The same towns and routes laid out as FireRed's maps, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code.
+- **Wild Pokémon live in the world.** No battles out of nowhere: each route's wild Pokémon walk and fly in its tall grass where you can see them, and you walk into one to battle it. They are the same Pokémon FireRed puts in that grass. FireRed's hidden encounters are one setting away.
 - **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
 - **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's scenery and people where they have been fitted, made from your own copy of the game.
-- **Wild Pokémon you can see.** They walk in the tall grass; walk into one to battle it. FireRed's hidden encounters are one setting away.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
 - **A team that grows.** Catch Pokémon, level them up, teach them FireRed's moves as they grow, switch them in battle, and save whenever you like.
