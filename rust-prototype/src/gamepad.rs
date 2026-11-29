@@ -105,6 +105,8 @@ enum Ctx {
     Battle { over: bool },
     /// The battle's team chooser (D-42): D-pad and A pick, B goes back.
     BattleTeam,
+    /// SAVE's question in the start menu: D-pad moves, A answers, B and Menu go back (Menu never answers YES).
+    SaveQuestion,
     /// The start menu (BL-2977): D-pad moves, A chooses, B closes, X party order, Menu closes.
     StartMenu,
     Choice,
@@ -231,7 +233,11 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
     // Menu opens and closes the start menu where you can walk (Enter on the keyboard, BL-2977); elsewhere
     // it keeps its old job (the settings).
     if button == B::Start {
-        return vec![if matches!(ctx, Ctx::Field | Ctx::StartMenu) { KeyCode::Enter } else { KeyCode::Tab }];
+        return vec![match ctx {
+            Ctx::Field | Ctx::StartMenu => KeyCode::Enter,
+            Ctx::SaveQuestion => KeyCode::Backspace,
+            _ => KeyCode::Tab,
+        }];
     }
     match ctx {
         Ctx::Menu => match button {
@@ -251,6 +257,11 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::RightTrigger2 => vec![KeyCode::Digit6],
             B::RightThumb => vec![KeyCode::KeyR],
             B::Select => vec![KeyCode::Escape],
+            _ => vec![],
+        },
+        Ctx::SaveQuestion => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::Backspace],
             _ => vec![],
         },
         Ctx::StartMenu => match button {
@@ -404,6 +415,8 @@ fn context(
 ) -> Ctx {
     if p.menu {
         Ctx::Menu
+    } else if menu.open && menu.asking.is_some() {
+        Ctx::SaveQuestion
     } else if menu.open {
         Ctx::StartMenu
     } else if battle.active && (battle.team.is_some() || !battle.learn.is_empty()) {
@@ -813,7 +826,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 43;
+const EXPECTED_CHECKS: usize = 45;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -1048,11 +1061,29 @@ pub(super) fn pad_smoke(
             out.push(b(B::DPadDown, 1.0));
             t.wait = 20;
         }
+        // On SAVE (BL-2977): A asks the question; Menu there goes back to the menu and saves nothing.
         18 => {
             out.push(b(B::DPadDown, 0.0));
+            out.push(b(B::South, 1.0));
+            t.wait = 3;
+        }
+        19 if t.mark != "save-asked" => {
+            out.push(b(B::South, 0.0));
+            t.check("A on SAVE asks the question", menu.asking == Some(true), format!("asking {:?}", menu.asking));
+            out.push(b(B::Start, 1.0));
+            t.mark = "save-asked".into();
+            t.step = step;
             t.wait = 3;
         }
         19 => {
+            out.push(b(B::Start, 0.0));
+            let notice = session.notice.as_ref().map(|n| n.0.clone());
+            t.check(
+                "Menu on SAVE's question goes back and saves nothing",
+                menu.open && menu.asking.is_none() && notice.is_none(),
+                format!("start menu {}, asking {:?}, notice {notice:?}", menu.open, menu.asking),
+            );
+            t.mark.clear();
             out.push(b(B::DPadDown, 1.0));
             t.wait = 3;
         }
@@ -1456,6 +1487,7 @@ mod tests {
         for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::Choice, fight, Ctx::Menu, Ctx::StartMenu] {
             // Menu opens and closes the start menu where you can walk; elsewhere it is the settings key.
             let want = if matches!(ctx, Ctx::Field | Ctx::StartMenu) { K::Enter } else { K::Tab };
+            assert_ne!(map(Ctx::SaveQuestion, B::Start), [K::Enter], "Menu never answers SAVE's question");
             assert_eq!(map(ctx, B::Start), [want], "{ctx:?}");
             // Nothing on a controller may reach Escape outside battle: at top level it quits the game.
             for b in BUTTONS {

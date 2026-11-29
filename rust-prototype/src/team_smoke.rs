@@ -408,13 +408,14 @@ pub(super) fn drive(
         }
         29 => {
             sm.check("SAVE again asks again", menu.asking == Some(true), format!("asking {:?}", menu.asking));
-            keys.press(KeyCode::Space);
+            // Enter on YES answers YES (the usual keyboard key for yes).
+            keys.press(KeyCode::Enter);
             sm.step = 30;
             sm.wait = 10;
         }
         30 => {
             let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
-            sm.check("YES saves and closes the menu", !menu.open && notice.contains("Saving is off for this run"), format!("open {}, notice {notice:?}", menu.open));
+            sm.check("Enter on YES saves and closes the menu", !menu.open && notice.contains("Saving is off for this run"), format!("open {}, notice {notice:?}", menu.open));
             sm.step = 99;
             sm.wait = 5;
         }

@@ -126,6 +126,19 @@ pub(super) fn ask(yes: bool, p: Press) -> (bool, Option<bool>) {
     }
 }
 
+/// The keyboard on SAVE's question: left, right, up or down move between YES and NO; Space or Enter answers
+/// what is highlighted; Esc, Backspace or Shift is NO. (The controller's Menu button arrives as Backspace
+/// there, so it never answers YES: gamepad.rs.)
+pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
+    match key {
+        KeyCode::ArrowLeft | KeyCode::KeyA | KeyCode::ArrowUp | KeyCode::KeyW => Some(Press::Up),
+        KeyCode::ArrowRight | KeyCode::KeyD | KeyCode::ArrowDown | KeyCode::KeyS => Some(Press::Down),
+        KeyCode::Space | KeyCode::Enter => Some(Press::Choose),
+        KeyCode::Escape | KeyCode::Backspace | KeyCode::ShiftLeft => Some(Press::Back),
+        _ => None,
+    }
+}
+
 /// Where the menu returns once a screen it opened closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Back {
@@ -230,25 +243,10 @@ pub(super) fn controls(
         menu.just_changed = true;
         return;
     }
-    // SAVE's question: left, right, up or down move between YES and NO; A answers; B is NO.
+    // SAVE's question (ask_key): A, Space or Enter answers what is highlighted; B is NO.
     if let Some(yes) = menu.asking {
-        let keys_for = [
-            (KeyCode::ArrowLeft, Press::Up),
-            (KeyCode::KeyA, Press::Up),
-            (KeyCode::ArrowUp, Press::Up),
-            (KeyCode::KeyW, Press::Up),
-            (KeyCode::ArrowRight, Press::Down),
-            (KeyCode::KeyD, Press::Down),
-            (KeyCode::ArrowDown, Press::Down),
-            (KeyCode::KeyS, Press::Down),
-            (KeyCode::Space, Press::Choose),
-            (KeyCode::Enter, Press::Back),
-            (KeyCode::Escape, Press::Back),
-            (KeyCode::Backspace, Press::Back),
-            (KeyCode::ShiftLeft, Press::Back),
-        ];
-        if let Some((_, pr)) = keys_for.iter().find(|(k, _)| keys.just_pressed(*k)) {
-            let (yes, answer) = ask(yes, *pr);
+        if let Some(pr) = keys.get_just_pressed().find_map(|k| ask_key(*k)) {
+            let (yes, answer) = ask(yes, pr);
             menu.asking = Some(yes);
             match answer {
                 Some(true) => {
@@ -376,10 +374,11 @@ pub(super) fn draw(
     let time = play_clock(session.state.play_seconds);
     let money = format!("${}", group_thousands(session.state.money));
     use bevy::input::gamepad::GamepadButton as Gb;
-    let prompts: Vec<(&str, &str)> = if pad_ui {
-        vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")]
-    } else {
-        vec![("Space", "OK"), ("Esc", "BACK"), ("T", "PARTY ORDER")]
+    let prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some()) {
+        (true, false) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")],
+        (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
+        (false, false) => vec![("Space", "OK"), ("Esc", "BACK"), ("T", "PARTY ORDER")],
+        (false, true) => vec![("Space / Enter", "OK"), ("Esc", "BACK")],
     };
     let help = list.get(cursor).map_or("", |e| e.help());
     let root = c
@@ -566,6 +565,12 @@ mod tests {
         assert_eq!(ask(false, Press::Choose), (false, Some(false)));
         // B never saves.
         assert_eq!(ask(true, Press::Back), (true, Some(false)));
+        // On the keyboard Enter answers what is highlighted, as Space does; Esc is NO.
+        assert_eq!(ask_key(KeyCode::Enter), Some(Press::Choose));
+        assert_eq!(ask(true, ask_key(KeyCode::Enter).unwrap()), (true, Some(true)), "Enter on YES saves");
+        assert_eq!(ask(false, ask_key(KeyCode::Enter).unwrap()), (false, Some(false)), "Enter on NO does not");
+        assert_eq!(ask_key(KeyCode::Escape), Some(Press::Back));
+        assert_eq!(ask_key(KeyCode::Backspace), Some(Press::Back), "the controller's Menu arrives as Backspace");
         assert_eq!(ask(true, Press::PartyOrder), (true, None));
     }
 
