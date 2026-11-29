@@ -8,7 +8,8 @@
 //! paralysis, bad poison, confusion, flinching and TRI ATTACK's pick, with their lines; and stat changes
 //! (setstatchanger, statbuffchange, ChangeStatBuffs), from a move (GROWL) or as a hit's added effect; and
 //! status moves (seteffectprimary: SING, THUNDER WAVE, POISON POWDER, SUPERSONIC, TOXIC) with their checks in
-//! the scripts' order; moves that hit two to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. Of
+//! the scripts' order; recoil (TAKE DOWN, DOUBLE-EDGE) and healing half the HP (RECOVER); moves that hit two
+//! to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. Of
 //! the move's end (Cmd_moveend's cases) only MOVEEND_DEFROST is built; the others change nothing yet (no Rage,
 //! Synchronize, contact abilities or held items in a battle so far). A command not built yet
 //! stops the move with an error naming it, so how far the engine has got is never guessed. Behind a hidden
@@ -72,6 +73,8 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_CONFUSION", 7),
     ("MOVE_EFFECT_FLINCH", 8),
     ("MOVE_EFFECT_TRI_ATTACK", 9),
+    ("MOVE_EFFECT_RECOIL_25", 14),
+    ("MOVE_EFFECT_RECOIL_33", 38),
 ];
 const AFFECTS_USER: u8 = 1 << 6;
 const CERTAIN: u8 = 1 << 7;
@@ -221,7 +224,10 @@ struct Run {
     move_id: String,
     mv: battle::Move,
     out: Outcome,
-    damage: u32,
+    /// gBattleMoveDamage: below zero, HP goes up.
+    damage: i64,
+    /// gHpDealt: what the last datahpupdate took.
+    hp_dealt: u16,
     multiplier: u32,
     /// gBattleCommunication[MOVE_EFFECT_BYTE].
     effect: u8,
@@ -541,6 +547,11 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 Then::Call("BattleScript_StatDown")
             });
         }
+        // RECOIL_25 (TAKE DOWN, STRUGGLE) and RECOIL_33 (DOUBLE-EDGE): a share of what the hit took, at least 1.
+        14 | 38 => {
+            r.damage = i64::from((r.hp_dealt / if effect == 14 { 4 } else { 3 }).max(1));
+            return Ok(Then::Call("BattleScript_MoveEffectRecoil"));
+        }
         9 => {
             if status != 0 {
                 return Ok(Then::Next);
@@ -586,6 +597,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
         mv,
         out: Outcome::default(),
         damage: 0,
+        hp_dealt: 0,
         multiplier: 1,
         effect: 0,
         eff: 1 - actor,
@@ -900,7 +912,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                     let (base, effectiveness) = battle::typed_damage_as(&b.mons[actor], &b.mons[r.foe], r.mv.power, r.mv.move_type, r.out.critical, physical);
                     // ApplyRandomDmgMultiplier: 85 to 100 percent, drawn here as today's rules draw it.
                     let random = 100 - u32::from(b.rng.next() % 16);
-                    r.damage = if base == 0 { 0 } else { (base * random / 100).max(1) * r.multiplier };
+                    r.damage = if base == 0 { 0 } else { i64::from((base * random / 100).max(1) * r.multiplier) };
                     r.out.result |= match effectiveness {
                         0 => DOESNT_AFFECT_FOE,
                         e if e > 10 => SUPER_EFFECTIVE,
@@ -911,13 +923,50 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             }
             // What is shown: the director plays these as beats (M4); the lines come from FireRed's strings.
             "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" => {}
+            // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
+            // below zero (RECOVER), never past the most.
             "datahpupdate" => {
-                if r.out.result & (MISSED | DOESNT_AFFECT_FOE) == 0 {
-                    let damage = r.damage.min(u32::from(u16::MAX)) as u16;
-                    let before = b.mons[r.foe].hp;
-                    b.mons[r.foe].hp = before.saturating_sub(damage);
-                    r.out.damage += before - b.mons[r.foe].hp;
-                    r.out.hit = true;
+                if r.out.result & NO_EFFECT == 0 {
+                    let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                    let ignore = hit_marker_bit("HITMARKER_IGNORE_SUBSTITUTE").unwrap_or(0);
+                    if b.mons[side].status2 & (1 << 24) != 0 && r.hit_marker & ignore == 0 {
+                        return Err(format!("{}: damage to a substitute is not built yet", r.move_id));
+                    }
+                    r.hit_marker &= !ignore;
+                    let before = b.mons[side].hp;
+                    if r.damage < 0 {
+                        let max = b.mons[side].stats[0];
+                        b.mons[side].hp = (i64::from(before) - r.damage).min(i64::from(max)) as u16;
+                    } else {
+                        let damage = r.damage.min(i64::from(u16::MAX)) as u16;
+                        b.mons[side].hp = before.saturating_sub(damage);
+                        r.hp_dealt = before - b.mons[side].hp;
+                        let passive = hit_marker_bit("HITMARKER_PASSIVE_DAMAGE").unwrap_or(0);
+                        if side == r.foe && side != r.actor && r.hit_marker & passive == 0 {
+                            r.out.damage += r.hp_dealt;
+                            r.out.hit = true;
+                        }
+                    }
+                }
+            }
+            // Cmd_tryhealhalfhealth: half the most HP back (at least 1), or the fail script at full HP; with
+            // BS_ATTACKER the user becomes the target for the rest of the move.
+            "tryhealhalfhealth" => {
+                if arg(1) == "BS_ATTACKER" {
+                    r.foe = r.actor;
+                }
+                let t = &b.mons[r.foe];
+                r.damage = -i64::from((t.stats[0] / 2).max(1));
+                if t.hp == t.stats[0] {
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // The save's game statistics (GAME_STAT_USED_STRUGGLE and the like): the game keeps none, so there is
+            // nothing to count yet.
+            "incrementgamestat" => {}
+            "jumpifmove" => {
+                if r.move_id == arg(0) {
+                    jump(&mut r, arg(1))?;
                 }
             }
             "critmessage" => {
@@ -968,8 +1017,9 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                 let id = data.string_tables.get(arg(0)).and_then(|t| t.get(r.chooser)).ok_or_else(|| format!("no line {} in {}", r.chooser, arg(0)))?.clone();
                 say(b, data, &id, &r)?;
             }
+            // The faint itself (its line and what follows) is the battle's, after the move (resolve_faint).
             "tryfaintmon" => {
-                if b.mons[r.foe].hp == 0 {
+                if arg(0) != "BS_ATTACKER" && b.mons[r.foe].hp == 0 {
                     r.out.fainted = true;
                 }
             }
@@ -996,6 +1046,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "bicbyte", "bicword",
         // M3: status moves.
         "seteffectprimary", "jumpifability", "jumpiftype", "jumpifsideaffecting", "jumpifcantmakeasleep",
+        // M3: recoil and healing.
+        "tryhealhalfhealth", "jumpifmove", "incrementgamestat",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -1518,6 +1570,99 @@ mod tests {
         if b.mons[1].status != 0 {
             assert_eq!((b.mons[1].status, last.as_str()), (1 << 7, "Foe PIDGEY is badly poisoned!"));
         }
+    }
+
+    /// M3: a battle with RECOVER (against EMBER, whose draws both engines share) gives the same HP and draws on
+    /// both engines.
+    #[test]
+    fn a_battle_with_recover_ends_the_same_on_both_engines() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_RECOVER"));
+        let fight = |on: bool, seed: u32| {
+            set_on(on);
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 16, &["MOVE_RECOVER", "MOVE_POISON_STING"], &all);
+            b.mons[1] = mon(&d, "Charmander", 16, &["MOVE_EMBER"], &all);
+            let mut turns = 0;
+            while b.winner.is_none() && turns < 30 {
+                b.play(&d, usize::from(turns % 3 == 2)).unwrap();
+                turns += 1;
+            }
+            set_on(false);
+            (b.mons[0].hp, b.mons[1].hp, b.mons[0].status, b.mons[1].status, b.winner, b.rng.calls, b.mons[0].pp.clone(), turns)
+        };
+        for seed in 1..=16 {
+            assert_eq!(fight(true, seed), fight(false, seed), "seed {seed}");
+        }
+    }
+
+    /// M3: recoil and healing in FireRed's words: TAKE DOWN a quarter and DOUBLE-EDGE a third of what the hit took
+    /// (at least 1), none with ROCK HEAD; RECOVER half the most HP, or "HP is full!"; a recoil that knocks the user
+    /// out ends the battle for the other side.
+    #[test]
+    fn recoil_and_healing_follow_firered() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_TAKE_DOWN") && runs_today(&all, "MOVE_DOUBLE_EDGE"));
+        for (m, share) in [("MOVE_TAKE_DOWN", 4), ("MOVE_DOUBLE_EDGE", 3)] {
+            for rock_head in [false, true] {
+                let b = first_seed(
+                    &d,
+                    &all,
+                    |b| {
+                        b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+                        b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_TACKLE"], &all);
+                        if rock_head {
+                            b.mons[0].ability = 69;
+                        }
+                    },
+                    |_, out| out.hit,
+                    true,
+                );
+                let dealt = b.mons[1].stats[0] - b.mons[1].hp;
+                let recoil = if rock_head { 0 } else { (dealt / share).max(1) };
+                assert_eq!(b.mons[0].stats[0] - b.mons[0].hp, recoil, "{m} {rock_head}: {:?}", b.log);
+                assert_eq!(b.log.iter().any(|l| l == "BULBASAUR is hit with recoil!"), !rock_head, "{:?}", b.log);
+            }
+        }
+        // RECOVER: half back, never past the most; at full HP, its line and nothing else.
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_RECOVER"], &all);
+        let max = b.mons[0].stats[0];
+        b.mons[0].hp = 3;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].hp, 3 + max / 2);
+        assert_eq!(b.log.last().map(String::as_str), Some("BULBASAUR regained health!"));
+        b.mons[0].hp = max - 1;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].hp, max);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(String::as_str), Some("BULBASAUR's HP is full!"));
+        // A recoil that knocks the user out: the battle ends for the foe.
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let mut d2 = d.clone();
+        d2.moves.insert("MOVE_TAKE_DOWN".into(), move_of(&all, "MOVE_TAKE_DOWN").unwrap());
+        let mut done = false;
+        for seed in 1..200 {
+            let mut b = Battle::new(&d2, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d2, "Bulbasaur", 30, &["MOVE_TAKE_DOWN"], &all);
+            b.mons[1] = mon(&d2, "Pidgey", 40, &["MOVE_GROWL"], &all);
+            b.mons[0].hp = 1;
+            b.mons[0].stats[3] = 999;
+            b.play(&d2, 0).unwrap();
+            if b.mons[0].hp == 0 {
+                assert_eq!(b.winner, Some(1), "{:?}", b.log);
+                assert!(!b.log.iter().any(|l| l.contains("used GROWL")), "{:?}", b.log);
+                done = true;
+                break;
+            }
+        }
+        set_on(false);
+        assert!(done, "TAKE DOWN never hit");
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

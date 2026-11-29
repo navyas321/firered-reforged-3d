@@ -1871,6 +1871,8 @@ impl Battle {
             crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
             if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
+            } else if self.mons[1].hp == 0 {
+                self.resolve_faint(data, 0);
             } else {
                 self.end_turn_status_damage(data);
             }
@@ -2064,6 +2066,10 @@ impl Battle {
                 crate::engine::run_move_in_turn(self, all, actor, slots[actor], actor == first)?;
                 if self.mons[foe].hp == 0 {
                     self.resolve_faint(data, actor);
+                    break;
+                }
+                if self.mons[actor].hp == 0 {
+                    self.resolve_faint(data, foe);
                     break;
                 }
                 if self.winner.is_some() {
