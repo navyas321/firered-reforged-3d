@@ -6,15 +6,33 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.6.1: the battle screen
+### What's new in 0.7.0: the start screen
+
+- **A first screen.** CONTINUE plays on from your newest save, with LOAD GAME, NEW GAME, OPTION and QUIT below it. It works with the keyboard, the mouse or a controller. The question the game used to ask at start is gone, and a new game no longer needs the keyboard.
+- **Three saves and an autosave.** SAVE names the save it writes, and Q / E (LB / RB) change it. LOAD GAME shows the AUTOSAVE and SAVE 1 to SAVE 3, each with its place, play time, badges and POKéDEX count. Each save keeps EARLIER COPIES you can PUT BACK. Delete (X on a controller) removes a save, and a removed save can be put back too.
+- **AUTOSAVE is a rule now, on under Modern.** It keeps a copy of its own after each battle, heal and new area and never touches your three saves. OPTION, RULES turns it off.
+- **RETURN TO TITLE** is in OPTION, and EXIT on the start menu asks "Leave the game?": to the title screen, quit the game, or cancel.
+- **Every place plays its own music**, as in FireRed. **A song plays its opening once and then repeats without a gap**; before, it started over from its opening every time.
+- **Battles are easier to follow.** Each line stays long enough to read. A Pokémon attacks when its line comes up and the other reacts to the hit; before, both moved at once, ahead of the text. The catch music waits until the ball has closed.
+- **More direct controller buttons.** In the team chooser X, Y, LB, RB, LT and RT send in the first to the sixth Pokémon. "Forget which move?" has a button for each move: the first press highlights it, the second forgets it. The mouse pointer stays hidden while you play with a controller.
+- **The menus:** the POKéDEX shows the 3D model of a Pokémon you have caught, RED's picture is on the Trainer Card, and SAVE shows FireRed's facts. Menus name both OK keys and both BACK keys, and a held key repeats the same way in every list.
+- **OPTION:** a GAME SPEED row, every row named in capitals, and the wild rows named WILD ENCOUNTERS and ENCOUNTER STYLE (OVERWORLD or RANDOM).
+- **The version** is shown on the first screen, the start menu and OPTION.
+- **Route 1 and Pallet Town look more like one world.** Route 1's ledges are Let's Go terraces that sit exactly where FireRed's ledges are, in place of stone boxes. Fences and signs are Let's Go's own and stand where FireRed has them, so the invisible wall by Pallet Town's sign is gone.
+- **Doors and stairs:** going through one fades out and in, and each way out of a room has one doormat in Let's Go's look.
+- **The camera:** RED is no longer drawn inside the camera when scenery pushes it right up to him.
+- **Setup has the game's look**, and Enter and Esc do what its bar says. It adds every Kanto Pokémon's battle picture from FireRed.
+- **An update adds again by itself what an older version made** from your game files, when they are still where they were. The game says once when something is still missing.
+
+**Updating from 0.6.1:** open the new setup and click **Update to version 0.7.0**. Your settings are kept. Your save becomes SAVE 1 and your autosave becomes the AUTOSAVE. If your FireRed and Let's Go files are still where they were, setup adds the new music and Route 1's new ground by itself; if not, open setup, click **Add or change game files** and choose them again.
+
+### In 0.6.1: the battle screen
 
 - **The battle text and buttons are dark and see-through again**, as they were before 0.5.0, so the battle shows behind them. The text no longer sits against the edge of its box.
 - **Only what you can press is shown.** A move your Pokémon doesn't have no longer shows as a "-" button, and there is no Poké Ball or Run button against a trainer.
 - **The buttons are taller and sit at the bottom**, with room between them and the text.
 - **Each button starts with its key or controller button**, drawn as in the menus. On a controller the move prompt and the team chooser use the D-pad and show no numbers; they use the same buttons as the rest of the battle.
 - The two Pokémon boxes keep their look from 0.6.0, and the menus are unchanged. Keys, buttons and battle rules are the same.
-
-**Updating from 0.6.0:** open the new setup and click **Update to version 0.6.1**. Your save and settings are kept, and the save format is unchanged.
 
 ### In 0.6.0: a real menu and a growing team
 
@@ -33,24 +51,20 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Every screen works with a controller alone.** B also backs out of FireRed's multiple choices where FireRed allows it.
 - **Doors, stairs and exits inside buildings are marked** on the floor: a lit mat with an arrow at an exit, a step with an arrow at a stair.
 - **After a whiteout** the nurse heals your team with FireRed's own lines, or Mom at home. Healing at home makes home the place you wake up after a whiteout.
-- **AUTOSAVE is a setting** (OPTION, GAME), **off unless you turn it on.** On, the game keeps a copy after each battle, heal and new area, and never in the middle of a battle or a conversation. The question at start says the day as well as the time.
-
-**Updating from 0.5.0:** open the new setup and click **Update to version 0.6.1**. Your save and settings are kept. Your save moves to the Modern rules, and the game says so once; OPTION, RULES changes them. AUTOSAVE starts off: an autosave left by 0.5.0 is offered once at start, then kept beside your save and not offered again.
 
 **Not yet:**
 
 - The story stops after your first rival battle. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED).
-- Starting a new game over your save still needs the keyboard: press R twice in OPTION. The start screen in the next version ends that.
 - These moves the battle-ready Pokémon learn by level 25 don't work in battles yet, so they are remembered for later: ACID, ASTONISH, AURORA BEAM, BITE, CAMOUFLAGE, DISABLE, DOUBLE KICK, DOUBLE SLAP, DOUBLE TEAM, ENCORE, FLAIL, FOCUS ENERGY, FOLLOW ME, FURY ATTACK, FURY SWIPES, GLARE, GROWTH, HEAT WAVE, HELPING HAND, HYPER FANG, ICICLE SPEAR, MAGNITUDE, METAL CLAW, MINIMIZE, MUD SPORT, PSYBEAM, PURSUIT, RAGE, REFLECT, ROLLOUT, SCARY FACE, SCREECH, SELF DESTRUCT, SWEET SCENT, TWINEEDLE, WHIRLWIND.
 - Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled; in Mt. Moon only some can.
 - Evolution is plain for now: the full scene comes with the battle animations.
-- A Pokémon not in your team shows FireRed's battle picture or its first letter in BOXES and the POKéDEX, not its 3D model.
+- In BOXES a Pokémon shows FireRed's battle picture or its first letter, not its 3D model. So does a Pokémon in the POKéDEX that you have seen but not caught.
 - There is no shop: Poké Balls come free from Mart clerks.
 - The game has no sound effects outside the music yet.
 - Gastly, Koffing and Weezing are shown without their gas.
 - NIDORAN F and NIDORAN M show without their signs.
 - Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.
 
-A start screen with three save files is next.
+Every one of FireRed's moves is next.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.

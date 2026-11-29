@@ -26,6 +26,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
 - **A team that grows.** Catch Pokémon, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
+- **A start screen and three save files.** CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave. Each save keeps earlier copies you can put back, so a save written by mistake is never the end of a game.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures and opens each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
 - **One file to install.** Download one file and open it: setup takes your own copies of the games and does the rest.
@@ -40,6 +41,17 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's Rules: Modern, FireRed original, or each rule your own way.* |
 | ![In a tree's shade](docs/screenshots/reforged-shade.jpg) | ![A Pokémon evolving](docs/screenshots/reforged-evolve.jpg) |
 | *Step under a tree and Red is in its shade too: darker, with his colours kept.* | *A Pokémon evolves when it reaches its level.* |
+
+### The screens
+
+Every screen works with the keyboard, the mouse or a controller alone, and shows the keys or buttons in your hands.
+
+| | | |
+|---|---|---|
+| ![The first screen](docs/screenshots/screen-first.jpg) | ![LOAD GAME](docs/screenshots/screen-load-game.jpg) | ![The start menu](docs/screenshots/screen-start-menu.jpg) |
+| *The first screen: CONTINUE plays on from your newest save.* | *LOAD GAME: the autosave and your three saves.* | *The start menu, with your team.* |
+| ![OPTION](docs/screenshots/screen-option.jpg) | ![The POKéMON screen](docs/screenshots/screen-pokemon.jpg) | ![The POKéDEX](docs/screenshots/screen-pokedex.jpg) |
+| *OPTION, here on CONTROLS: seven groups, and a line saying what each row does.* | *POKéMON: your team, and the summary of the one you pick.* | *The POKéDEX, with the 3D model of a Pokémon you have caught.* |
 
 ## How far you can go today
 
@@ -63,7 +75,6 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 
 ## What's coming
 
-- **A start screen:** continue, load or start a game, with three save files.
 - **Every move:** all of FireRed's moves, with today's battle rules under Modern.
 - **Battles worth watching:** move animations, the real Poké Ball, sound effects, Mega Evolution and Alolan forms.
 - **A real world:** rooms with their own doors and stairs, real people everywhere, and Let's Go scenery beyond Route 1.
@@ -108,6 +119,9 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Look around | Mouse (click the game first; Esc frees the mouse), Q / E | Right stick, LB / RB |
 | Settings | Tab, or OPTION in the start menu | OPTION in the start menu |
 | Team: see your Pokémon, change their order | T | X |
+| Save | F5, or SAVE in the start menu | SAVE in the start menu |
+| Choose which save SAVE writes | Q / E | LB / RB |
+| Delete a save (LOAD GAME) | Delete | X |
 | Game speed 1x / 2x / 4x | Z | Hold L3 (press the left stick in) |
 | Fullscreen on or off | F12 (or F11, or Alt+Enter) | Hold View |
 | Hide or show the text box | F1 | Tap View |
@@ -135,8 +149,8 @@ Pokémon FireRed, USA version (original or Rev 1), as a .gba file. Pokémon: Let
 No. Setup and the game work entirely offline on your PC.
 
 **How do I keep my progress?**
-Save whenever you like: press F5 while exploring, or open the start menu (Enter, or Menu on a controller) and choose **SAVE**. When the game starts, it continues from your save.
-Turn on **AUTOSAVE** (OPTION, GAME) and the game also keeps a copy after each battle, heal and new area; if it closes before you save, it asks next time whether to continue from your autosave or go back to your save. AUTOSAVE is off unless you turn it on.
+Save whenever you like: press F5 while exploring, or open the start menu (Enter, or Menu on a controller) and choose **SAVE**. You have three saves; at SAVE, Q / E (LB / RB) choose which one is written. When the game starts, **CONTINUE** plays on from your newest save and **LOAD GAME** shows all of them. Each save keeps earlier copies under EARLIER COPIES, and a save you delete can be put back from there.
+With the Modern rules **AUTOSAVE** is on: the game also keeps a copy of its own after each battle, heal and new area, and never touches your three saves. You can turn it off under OPTION, RULES.
 
 **I updated, and most Pokémon still show as a tuft of grass.**
 Your Let's Go files were added by an older version. Open **FireRed Reforged 3D Setup** from the Start menu and click **Add or change game files**: it says *Added by an older version. Choose your files again to get all 151 Pokémon.* Choose your Let's Go files and keys again and click **Add files**.
