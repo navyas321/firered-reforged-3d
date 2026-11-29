@@ -737,6 +737,11 @@ fn main() {
         })
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
         .add_systems(Update, gamepad::pad_smoke)
+        // `--max-fps <n>` (test runs, from tools/run-smoke.ps1): the smokes count frames, and were written
+        // at the display's 240 a second; without a cap and without vsync they ran at 300 to 400 and a wait
+        // of a few frames no longer outlasted a step (BL-3019).
+        .insert_resource(MaxFps(args.iter().position(|a| a == "--max-fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 1.)))
+        .add_systems(Last, max_fps)
         .insert_resource(smoke::Replay::new(
             smoke,
             base.join("smoke-result.json"),
@@ -1614,6 +1619,28 @@ fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (Wi
         }
     }
 }
+/// The most frames a second a test run draws (`--max-fps`), or no limit.
+#[derive(Resource)]
+struct MaxFps(Option<f64>);
+
+/// Holds the frame back until its share of the second has passed.
+fn max_fps(cap: Res<MaxFps>, mut last: Local<Option<std::time::Instant>>) {
+    if let (Some(fps), Some(at)) = (cap.0, *last) {
+        let want = std::time::Duration::from_secs_f64(1. / fps);
+        // The time left is worked out once per turn: reading the clock twice let it pass the limit between
+        // the two readings.
+        while let Some(left) = want.checked_sub(at.elapsed()).filter(|d| !d.is_zero()) {
+            // Sleep for most of it, then turn in place: a sleep alone overshoots by up to a millisecond.
+            if left > std::time::Duration::from_micros(1500) {
+                std::thread::sleep(left - std::time::Duration::from_micros(1000));
+            } else {
+                std::hint::spin_loop();
+            }
+        }
+    }
+    *last = Some(std::time::Instant::now());
+}
+
 fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>) {
     if c.path.is_none() {
         return;

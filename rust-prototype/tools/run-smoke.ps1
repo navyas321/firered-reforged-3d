@@ -75,6 +75,9 @@ if (!$InPlace) {
     # are held to the display, and with the screen off or a stream's display in use they dropped to four a
     # second (2026-11-29: one battle case took 31.6 s, and 6.5 s with this switch). P-15.
     if ($Arguments -notcontains '--no-vsync') { $Arguments += '--no-vsync' }
+    # And at the frame rate the smokes were written for: they count frames, and uncapped (300 to 400 a
+    # second) a wait of a few frames stopped outlasting a step.
+    if ($Arguments -notcontains '--max-fps') { $Arguments += @('--max-fps', '240') }
     # Nor on chance: without a seed each run's new game draws from the clock, so a battle case could fail
     # on a miss or a critical hit once in a while. A soak with other seeds passes its own --seed.
     if ($Arguments -notcontains '--seed') { $Arguments += @('--seed', '20261129') }

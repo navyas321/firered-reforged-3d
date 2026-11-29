@@ -358,6 +358,12 @@ pub(super) fn drive(
         }
         // The start menu (BL-2977): Enter opens it; the cards' pictures, once the models are drawn.
         16 => {
+            // The step just taken must be over: the menu does not open while the player is moving, and a
+            // wait of a few frames is not always long enough (seen 2026-11-29: Enter came mid-step).
+            sm.step_frames += 1;
+            if s.game.busy() && sm.step_frames < 600 {
+                return;
+            }
             keys.press(KeyCode::Enter);
             sm.step_frames = 0;
             sm.step = 17;
