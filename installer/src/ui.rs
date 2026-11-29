@@ -656,7 +656,7 @@ impl App {
         }
         ui.heading("Welcome");
         ui.add_space(8.0);
-        ui.label("This sets up FireRed Reforged 3D: Pokémon FireRed rebuilt as a 3D game for your PC. Play with a keyboard and mouse or an Xbox or PlayStation controller, in a window or fullscreen.");
+        ui.label("This sets up FireRed Reforged 3D: Pokémon FireRed remade from scratch as a 3D game for your PC. Play with a keyboard and mouse or an Xbox or PlayStation controller, in a window or fullscreen.");
         ui.add_space(14.0);
         card(ui, |ui| {
             ui.label(RichText::new("It takes about a minute").strong());
