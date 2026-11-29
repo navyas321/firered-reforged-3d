@@ -7,7 +7,8 @@ square around the kind cut from the same place in both pictures (same camera and
 
 When the folders also hold each view's `-albedo` and `-light` pictures (the kind held still, drawn as its
 colour texture alone and as how much each pixel faces the sun), it also measures the kind's lit side
-(0.5 + 0.5 N.L of at least 0.8) and shaded side (at most 0.4) in both: CIELAB lightness, saturation
+(0.5 + 0.5 N.L of at least 0.8), shaded side (at most 0.4) and outline (its outer 3 pixels, where the rim
+light shows) in both: CIELAB lightness, saturation
 (chroma over lightness) against the colour texture under the same pixels, and the hue shift from that
 texture (pixel by pixel, the median weighted by the texture's chroma). They go to <out>.json and are printed. Pictures and sheets stay local: never committed, never
 in CI.
@@ -59,8 +60,12 @@ def measure(folder, pics, key, view):
     # Only the kind changes between the three pictures.
     mine = box & ((np.abs(albedo - shown).max(axis=2) > 6) | (np.abs(light - shown).max(axis=2) > 6))
     facing = lin(light[..., 0])
+    # The outline band (the outer 3 pixels of the kind), where the rim light shows.
+    inner = mine.copy()
+    for _ in range(3):
+        inner = inner & np.roll(inner, 1, 0) & np.roll(inner, -1, 0) & np.roll(inner, 1, 1) & np.roll(inner, -1, 1)
     out = {}
-    for side, sel in (('lit', mine & (facing >= 0.8)), ('shaded', mine & (facing <= 0.4))):
+    for side, sel in (('lit', mine & (facing >= 0.8)), ('shaded', mine & (facing <= 0.4)), ('edge', mine & ~inner)):
         if sel.sum() < 80:
             continue
         ls, as_, bs = lab(shown[sel])
@@ -117,7 +122,7 @@ def main(before, after, out, before_name='before', after_name='after'):
             if mb is None or ma is None:
                 continue
             numbers['%s %s' % (key, view)] = dict(before=mb, after=ma)
-            for side in ('lit', 'shaded'):
+            for side in ('lit', 'shaded', 'edge'):
                 if side in mb and side in ma:
                     x, y = mb[side], ma[side]
                     print('%-10s %-6s %-6s L* %5.1f -> %5.1f (%+.1f)  saturation x%.2f -> x%.2f  hue shift %+5.1f -> %+5.1f%s' % (

@@ -21,8 +21,9 @@
 // - with `--char-shading classic-colour` (hidden, off by default, BL-2954 / D-49), people and Pokemon
 //   keep the classic lighting's brightness at every pixel, so shadows fall exactly as in classic, but
 //   take their colour from their own texture: on the lit side its hue and saturation, on the shaded side
-//   the same hue with the saturation raised as Let's Go's own shadow textures raise it. Classic greys the
-//   shade because colourless light (the white rim, the reflections) is added on top of a dimmed texture.
+//   the same hue with the saturation raised as Let's Go's own shadow textures raise it; the rim keeps
+//   classic's brightness in the texture's own colour. Classic greys the shade because colourless light (the white rim, the reflections)
+//   is added on top of a dimmed texture.
 // It does not reproduce Let's Go's water scrolling or multi-layer blends.
 #import bevy_pbr::{
     pbr_fragment::pbr_input_from_standard_material,
@@ -232,10 +233,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
         let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y;
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
-        out.color = vec4<f32>((out.color.rgb + rim) * lg.tune.z, out.color.a);
-    }
-    if (lg.kind == KIND_CHAR && on && !toon && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
-        out.color = vec4<f32>(classic_colour(out.color.rgb, pbr_input), out.color.a);
+        var lit = out.color.rgb;
+        var edge = rim;
+        if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
+            lit = classic_colour(lit, pbr_input);
+            // The rim keeps classic's brightness and takes the texture's own colour, without the shaded
+            // side's saturation boost (boosted, a yellow rim turned a saturated green-yellow fringe).
+            let col = pbr_input.material.base_color.rgb;
+            let t = dot(col, LUMA);
+            if (t > 1e-4) {
+                edge = col * (dot(rim, LUMA) / t);
+            }
+        }
+        out.color = vec4<f32>((lit + edge) * lg.tune.z, out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
 #endif
