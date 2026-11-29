@@ -72,9 +72,10 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("start_menu.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),
     ("start_menu.rs", "party order", &[K::KeyT], Key(Ctx::StartMenu, b(B::West))),
     ("start_menu.rs", "choose the save SAVE writes", &[K::KeyQ, K::KeyE], Key(Ctx::SaveQuestion, b(B::RightTrigger))),
-    ("launcher.rs", "move the cursor", &MOVE, Key(Ctx::StartMenu, b(B::DPadUp))),
-    ("launcher.rs", "choose", &[K::Space, K::Enter], Key(Ctx::StartMenu, b(B::South))),
-    ("launcher.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),
+    ("launcher.rs", "move the cursor", &MOVE, Key(Ctx::Launcher, b(B::DPadUp))),
+    ("launcher.rs", "choose", &[K::Space, K::Enter], Key(Ctx::Launcher, b(B::South))),
+    ("launcher.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::Launcher, b(B::East))),
+    ("launcher.rs", "delete a save or a copy", &[K::Delete], Key(Ctx::Launcher, b(B::West))),
     // Battle.
     ("battle_screen.rs", "a move", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4], Key(FIGHT, b(B::South))),
     ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(B::RightTrigger))),

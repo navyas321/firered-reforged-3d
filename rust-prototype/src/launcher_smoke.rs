@@ -1,8 +1,10 @@
 //! `--launcher-smoke` (BL-3014 T2d, design LAUNCHER-title-and-files.md section 7, test 6), hidden and silent,
 //! in a fresh folder of its own: NEW GAME, SAVE (SAVE 1), a new area (the autosave), RETURN TO TITLE,
 //! CONTINUE (the autosave, newest, still saving to SAVE 1), RETURN TO TITLE, NEW GAME, SAVE with E then Q
-//! (SAVE 2, proposed as the first empty one), RETURN TO TITLE, LOAD GAME SAVE 1. It checks the place, the
-//! save in use and the files after each step, and never touches the player's saves.
+//! (SAVE 2, proposed as the first empty one), RETURN TO TITLE, LOAD GAME SAVE 1, RETURN TO TITLE, then the
+//! delete key on LOAD GAME (H-18): NO keeps SAVE 2; YES moves it to its earlier copies byte for byte; PUT BACK
+//! restores it; a copy deleted for good is gone; the key does nothing on an empty card. It checks the place,
+//! the save in use and the files after each step, and never touches the player's saves.
 //!
 //! Pictures launcher-fresh.png, launcher-save-box.png, launcher-continue.png, launcher-picker.png and
 //! launcher-card.png next to the exe; the result to launcher-smoke-result.json; exit 1 on failure.
@@ -26,6 +28,9 @@ pub(super) struct LauncherSmoke {
     place1: String,
     /// Frames since SAVE's question came up (None until it does).
     asked: Option<u32>,
+    /// The delete walk's sub-step, and SAVE 2 as game B saved it.
+    sub: u32,
+    save2: Vec<u8>,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
 }
@@ -67,7 +72,7 @@ pub(super) fn drive(
     let sm = &mut *sm;
     sm.frames += 1;
     sm.t += 1;
-    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1] {
+    for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Digit1, KeyCode::Delete] {
         keys.release(k);
     }
     let shot = |sm: &mut LauncherSmoke, c: &mut Commands, name: &str| {
@@ -165,7 +170,7 @@ pub(super) fn drive(
             }
         }
         // RETURN TO TITLE, answering NO to FireRed's save question (steps 3, 7 and 9 alike).
-        3 | 7 | 9 => {
+        3 | 7 | 9 | 11 => {
             if sm.t == 20 {
                 title.ask_return();
             } else if sm.t == 40 {
@@ -221,9 +226,86 @@ pub(super) fn drive(
                 140 => keys.press(KeyCode::Space),
                 t if t > 140 && !title.open => {
                     sm.check("LOAD GAME SAVE 1 brings back game A", s.game.map == sm.place1 && session.manual() == Some(1), format!("map {} (A at {}), save {:?}", s.game.map, sm.place1, session.manual()));
-                    sm.step = 98;
+                    sm.step = 11;
+                    sm.t = 0;
                 }
                 _ => {}
+            }
+        }
+        // (Step 11 returns to the title, then:) LOAD GAME and the delete key (H-18), one press per sub-step.
+        12 => {
+            if sm.t < 15 {
+                return;
+            }
+            sm.t = 0;
+            let sub = sm.sub;
+            sm.sub += 1;
+            let copies = || files::earlier_copies(&saves, Slot::Manual(2));
+            match sub {
+                0 => keys.press(KeyCode::ArrowDown),
+                1 => keys.press(KeyCode::Space),
+                2..=7 => {
+                    let cur = title.card_cursor();
+                    if cur < 2 {
+                        keys.press(KeyCode::ArrowDown);
+                    } else if cur > 2 {
+                        keys.press(KeyCode::ArrowUp);
+                    }
+                }
+                8 => {
+                    let cur = title.card_cursor();
+                    sm.check("the picker reaches SAVE 2", cur == 2, format!("card {cur}"));
+                    sm.save2 = std::fs::read(file(2)).unwrap_or_default();
+                    keys.press(KeyCode::Delete);
+                }
+                9 => {
+                    let asking = title.asking();
+                    sm.check("Delete on a save asks first", asking, format!("{asking}"));
+                    keys.press(KeyCode::Space);
+                }
+                10 => {
+                    sm.check("NO keeps the save", !title.asking() && file(2).exists(), format!("file {}", file(2).exists()));
+                    keys.press(KeyCode::Delete);
+                }
+                11 => keys.press(KeyCode::ArrowUp),
+                12 => keys.press(KeyCode::Space),
+                13 => {
+                    let kept = copies();
+                    let same = kept.first().and_then(|c| std::fs::read(&c.path).ok()).as_deref() == Some(&sm.save2[..]);
+                    sm.check("YES moves SAVE 2 to its earlier copies, byte for byte", !file(2).exists() && kept.len() == 1 && same, format!("file {}, copies {}", file(2).exists(), kept.len()));
+                    keys.press(KeyCode::Space);
+                }
+                14 => keys.press(KeyCode::Space),
+                15 => shot(sm, &mut c, "launcher-copies"),
+                16 => keys.press(KeyCode::Space),
+                17 => keys.press(KeyCode::ArrowUp),
+                18 => keys.press(KeyCode::Space),
+                19 => {
+                    let back = std::fs::read(file(2)).ok().as_deref() == Some(&sm.save2[..]);
+                    sm.check("PUT BACK restores SAVE 2 byte for byte", back, format!("file {}", file(2).exists()));
+                    keys.press(KeyCode::Delete);
+                }
+                20 => keys.press(KeyCode::ArrowUp),
+                21 => keys.press(KeyCode::Space),
+                22 | 23 => keys.press(KeyCode::Space),
+                24 => keys.press(KeyCode::Delete),
+                25 => {
+                    let asking = title.asking();
+                    sm.check("Delete on a copy asks first", asking, format!("{asking}"));
+                    keys.press(KeyCode::ArrowUp);
+                }
+                26 => keys.press(KeyCode::Space),
+                27 => {
+                    let left = copies();
+                    sm.check("a copy deleted for good is gone from the folder", left.is_empty() && !file(2).exists(), format!("copies {}", left.len()));
+                    keys.press(KeyCode::ArrowDown);
+                }
+                28 => keys.press(KeyCode::Delete),
+                _ => {
+                    let asking = title.asking();
+                    sm.check("Delete does nothing on an empty card", title.card_cursor() == 3 && !asking, format!("card {}, asking {asking}", title.card_cursor()));
+                    sm.step = 98;
+                }
             }
         }
         98 | 99 => {

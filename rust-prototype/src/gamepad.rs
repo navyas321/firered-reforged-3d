@@ -134,6 +134,8 @@ enum Ctx {
     SaveQuestion,
     /// The start menu (BL-2977): D-pad moves, A chooses, B closes, X party order, Menu closes.
     StartMenu,
+    /// The launcher (BL-3014): D-pad moves, A and Menu choose, B goes back, X deletes on LOAD GAME (H-18).
+    Launcher,
     Choice,
     /// A script's multiple choice (D-103): A is the first answer, X the second; B cancels where the
     /// choice lets B cancel (FireRed's ignore-B), else B is the second answer as on a yes / no.
@@ -265,7 +267,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
     // it keeps its old job (the settings).
     if button == B::Start {
         return vec![match ctx {
-            Ctx::Field | Ctx::StartMenu => KeyCode::Enter,
+            Ctx::Field | Ctx::StartMenu | Ctx::Launcher => KeyCode::Enter,
             Ctx::SaveQuestion => KeyCode::Backspace,
             _ => KeyCode::Tab,
         }];
@@ -304,6 +306,12 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             // SAVE's save to write (H-6): LB and RB, as Q and E.
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
+            _ => vec![],
+        },
+        Ctx::Launcher => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::Backspace],
+            B::West => vec![KeyCode::Delete],
             _ => vec![],
         },
         Ctx::StartMenu => match button {
@@ -433,8 +441,7 @@ fn context(
         // The launcher's questions and RETURN TO TITLE's, as SAVE's: B and Menu never answer YES.
         Ctx::SaveQuestion
     } else if launcher.open {
-        // The launcher: D-pad moves, A or Menu chooses, B goes back.
-        Ctx::StartMenu
+        Ctx::Launcher
     } else if menu.open && menu.asking.is_some() {
         Ctx::SaveQuestion
     } else if menu.open {

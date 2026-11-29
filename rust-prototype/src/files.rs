@@ -174,6 +174,17 @@ pub(super) fn remove(base: &Path, slot: Slot) -> Result<(), String> {
     Ok(())
 }
 
+/// Deletes one earlier copy for good (H-18): the only place the game deletes a save file. Refuses anything
+/// that is not an earlier copy (`native-state*.<kind>-<time>.bak`).
+pub(super) fn delete_copy(copy: &Path) -> Result<(), String> {
+    let name = copy.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let is_copy = name.starts_with("native-state") && name.ends_with(".bak") && name.matches('.').count() >= 2;
+    if !is_copy {
+        return Err("Only an earlier copy can be deleted for good.".into());
+    }
+    std::fs::remove_file(copy).map_err(|e| e.to_string())
+}
+
 /// PUT BACK: the copy becomes the save; what the save held (if anything) becomes a copy.
 pub(super) fn put_back(base: &Path, slot: Slot, copy: &Path) -> Result<(), String> {
     if !copy.exists() {
@@ -295,6 +306,11 @@ mod tests {
         assert_eq!(autos.len(), 1);
         assert_eq!(autos[0].why, "An earlier autosave");
         assert!(earlier_copies(&base, Slot::Manual(1)).is_empty());
+        // H-18: a copy deleted for good is gone; nothing but a copy can be deleted that way.
+        delete_copy(&autos[0].path).unwrap();
+        assert!(!autos[0].path.exists() && earlier_copies(&base, Slot::Autosave).is_empty());
+        assert!(delete_copy(&path(&base, Slot::Manual(2))).is_err(), "a save itself is never deleted");
+        assert!(path(&base, Slot::Manual(2)).exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 

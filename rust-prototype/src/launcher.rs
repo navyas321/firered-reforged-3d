@@ -92,7 +92,7 @@ impl CardButton {
         match self {
             CardButton::Load => "LOAD",
             CardButton::Copies => "EARLIER COPIES",
-            CardButton::Remove => "REMOVE",
+            CardButton::Remove => "DELETE",
             CardButton::Cancel => "CANCEL",
         }
     }
@@ -109,6 +109,12 @@ pub(super) fn card_buttons(card: &Card) -> Vec<CardButton> {
     }
 }
 
+/// A save the delete key (and DELETE) can move to its earlier copies: one with a game, or one that can't be
+/// read; never an empty card or a newer version's save (H-18, section 3).
+pub(super) fn deletable(card: &Card) -> bool {
+    card_buttons(card).contains(&CardButton::Remove)
+}
+
 /// The one line a card's state says (section 3).
 pub(super) fn card_line(card: &Card) -> Option<&'static str> {
     match card {
@@ -123,8 +129,11 @@ pub(super) fn card_line(card: &Card) -> Option<&'static str> {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Ask {
     NewGame,
-    Remove(Slot),
+    /// DELETE on a save (H-18): with its summary; the save goes to its earlier copies.
+    Remove(Slot, String),
     PutBack(Slot, PathBuf),
+    /// Delete on an earlier copy: for good.
+    DeleteCopy(PathBuf),
     /// In the game: FireRed's save question before the title (H-13).
     Title,
 }
@@ -133,7 +142,8 @@ impl Ask {
     fn question(&self) -> String {
         match self {
             Ask::NewGame => NEW_GAME_QUESTION.into(),
-            Ask::Remove(slot) => format!("Remove {}? It is kept under its earlier copies.", slot.name()),
+            Ask::Remove(slot, about) => format!("Delete {}? {about}. It is kept under EARLIER COPIES and can be put back.", slot.name()),
+            Ask::DeleteCopy(_) => "Delete this copy for good? It cannot be brought back.".into(),
             Ask::PutBack(slot, _) => format!("Put this copy back as {}? What it holds now is kept as a copy.", slot.name()),
             Ask::Title => super::start_menu::SAVE_QUESTION.into(),
         }
@@ -151,9 +161,11 @@ fn step(cursor: usize, n: usize, p: Press) -> usize {
 }
 
 /// The keyboard on the launcher: arrows or W / S move, Space or Enter chooses (Menu on a controller arrives
-/// as Enter: "press start"), Esc, Backspace or Shift go back.
+/// as Enter: "press start"), Esc, Backspace or Shift go back, Delete (X on a controller) deletes on LOAD GAME
+/// (H-18; it arrives as `PartyOrder`, the menus' X).
 fn key(k: KeyCode) -> Option<Press> {
     match k {
+        KeyCode::Delete => Some(Press::PartyOrder),
         KeyCode::ArrowUp | KeyCode::KeyW => Some(Press::Up),
         KeyCode::ArrowDown | KeyCode::KeyS => Some(Press::Down),
         KeyCode::Space | KeyCode::Enter => Some(Press::Choose),
@@ -234,6 +246,10 @@ impl Launcher {
         self.question = Some((Ask::Title, true));
         self.just_changed = true;
     }
+    /// The highlighted card in the picker (the smoke walks to a card by it).
+    pub fn card_cursor(&self) -> usize {
+        self.card_cursor
+    }
     fn card(&self, slot: Slot) -> Option<&Card> {
         Slot::ALL.iter().position(|s| *s == slot).and_then(|i| self.cards.get(i))
     }
@@ -270,13 +286,22 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
                     l.question = None;
                     l.pending = Some(Act::New);
                 }
-                (Ask::Remove(slot), Some(true)) => {
+                (Ask::Remove(slot, _), Some(true)) => {
                     l.question = None;
                     if let Err(e) = files::remove(&l.base, slot) {
                         l.line = Some(e);
                     }
                     l.refresh(&s.world);
                     l.page = Page::Cards;
+                }
+                (Ask::DeleteCopy(copy), Some(true)) => {
+                    l.question = None;
+                    if let Err(e) = files::delete_copy(&copy) {
+                        l.line = Some(e);
+                    }
+                    l.refresh(&s.world);
+                    let left = files::earlier_copies(&l.base, Slot::ALL[l.card_cursor]);
+                    l.page = if left.is_empty() { Page::Cards } else { Page::Copies(left, 0) };
                 }
                 (Ask::PutBack(slot, copy), Some(true)) => {
                     l.question = None;
@@ -302,12 +327,21 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
         Page::Cards => match pr {
             Press::Back => l.page = Page::Entries,
             Press::Choose => l.page = Page::Buttons(0),
+            // Delete (X): straight to DELETE's question; nothing on a card that cannot be deleted.
+            Press::PartyOrder if deletable(&l.cards[l.card_cursor]) => {
+                l.question = Some((Ask::Remove(slot, summary(slot, &l.cards[l.card_cursor])), false));
+            }
+            Press::PartyOrder => {}
             _ => l.card_cursor = step(l.card_cursor, Slot::ALL.len(), pr),
         },
         Page::Buttons(b) => {
             let buttons = card_buttons(&l.cards[l.card_cursor]);
             match pr {
                 Press::Back => l.page = Page::Cards,
+                Press::PartyOrder if deletable(&l.cards[l.card_cursor]) => {
+                    l.question = Some((Ask::Remove(slot, summary(slot, &l.cards[l.card_cursor])), false));
+                }
+                Press::PartyOrder => {}
                 Press::Choose => match buttons.get(b) {
                     Some(CardButton::Load) => l.pending = Some(Act::Load(slot)),
                     Some(CardButton::Copies) => {
@@ -318,7 +352,7 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
                             l.page = Page::Copies(copies, 0);
                         }
                     }
-                    Some(CardButton::Remove) => l.question = Some((Ask::Remove(slot), false)),
+                    Some(CardButton::Remove) => l.question = Some((Ask::Remove(slot, summary(slot, &l.cards[l.card_cursor])), false)),
                     Some(CardButton::Cancel) | None => l.page = Page::Cards,
                 },
                 _ => l.page = Page::Buttons(step(b, buttons.len(), pr)),
@@ -326,6 +360,11 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
         }
         Page::Copies(copies, c) => match pr {
             Press::Back => l.page = Page::Buttons(0),
+            Press::PartyOrder => {
+                if let Some(copy) = copies.get(c) {
+                    l.question = Some((Ask::DeleteCopy(copy.path.clone()), false));
+                }
+            }
             Press::Choose => {
                 if let Some(copy) = copies.get(c) {
                     l.question = Some((Ask::PutBack(slot, copy.path.clone()), false));
@@ -355,7 +394,7 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
                     Some(Entry::Quit) => l.pending = Some(Act::Quit),
                     None => {}
                 },
-                Press::Back => {}
+                Press::Back | Press::PartyOrder => {}
                 _ => l.cursor = step(l.cursor, list.len(), pr),
             }
         }
@@ -424,12 +463,22 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     use bevy::input::gamepad::GamepadButton as Gb;
     let back = l.page != Page::Entries || l.question.is_some();
-    let prompts: Vec<(&str, &str)> = match (pad_ui, back) {
+    let mut prompts: Vec<(&str, &str)> = match (pad_ui, back) {
         (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
         (true, false) => vec![(pad.name(Gb::South), "OK")],
         (false, true) => vec![("Space / Enter", "OK"), ("Esc", "BACK")],
         (false, false) => vec![("Space / Enter", "OK")],
     };
+    // The delete key, where it does something (H-18).
+    let delete_here = l.question.is_none()
+        && match &l.page {
+            Page::Cards | Page::Buttons(_) => l.cards.get(l.card_cursor).is_some_and(deletable),
+            Page::Copies(..) => true,
+            Page::Entries => false,
+        };
+    if delete_here {
+        prompts.insert(1, (if pad_ui { pad.name(Gb::West) } else { "Del" }, "DELETE"));
+    }
     let slot = Slot::ALL[l.card_cursor];
     let help = match (&l.line, &l.page) {
         (Some(line), _) => line.clone(),
@@ -598,6 +647,14 @@ mod tests {
         assert!(continue_line(Slot::Autosave, &timed).starts_with("AUTOSAVE, "));
         assert!(s.contains("PALLET TOWN") && s.contains("BADGES 0") && s.contains("POKéDEX 1"), "{s}");
         assert_eq!(summary(Slot::Autosave, &Card::Empty), "AUTOSAVE  No save");
-        assert_eq!(Ask::Remove(Slot::Manual(3)).question(), "Remove SAVE 3? It is kept under its earlier copies.");
+        assert_eq!(
+            Ask::Remove(Slot::Manual(3), "SAVE 3  ·  PALLET TOWN".into()).question(),
+            "Delete SAVE 3? SAVE 3  ·  PALLET TOWN. It is kept under EARLIER COPIES and can be put back."
+        );
+        assert_eq!(Ask::DeleteCopy(PathBuf::new()).question(), "Delete this copy for good? It cannot be brought back.");
+        // The delete key: a game or an unreadable save, never an empty card or a newer version's save.
+        assert!(deletable(&game()) && deletable(&Card::Unreadable));
+        assert!(!deletable(&Card::Empty) && !deletable(&Card::Newer));
+        assert_eq!(key(KeyCode::Delete), Some(Press::PartyOrder));
     }
 }
