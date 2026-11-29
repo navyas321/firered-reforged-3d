@@ -1077,6 +1077,12 @@ pub struct Battle {
     /// gDisableStructs[].truantCounter: a TRUANT Pokémon loafs while it is set; it flips at the end of each turn.
     #[serde(default)]
     pub truant: [bool; 2],
+    /// gTakenDmg and gTakenDmgByBattler: the damage each side has taken since its BIDE began (setbide sets it to
+    /// 0; the source never clears it otherwise), and from whom, for BIDE's double return.
+    #[serde(default)]
+    pub taken_damage: [u32; 2],
+    #[serde(default)]
+    pub taken_by: [usize; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1227,6 +1233,8 @@ impl Battle {
             first_turn: [2, 2],
             unable: [false; 2],
             truant: [false; 2],
+            taken_damage: [0; 2],
+            taken_by: [1, 0],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1267,6 +1275,8 @@ impl Battle {
             first_turn: [2, 2],
             unable: [false; 2],
             truant: [false; 2],
+            taken_damage: [0; 2],
+            taken_by: [1, 0],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1303,6 +1313,8 @@ impl Battle {
             first_turn: [2, 2],
             unable: [false; 2],
             truant: [false; 2],
+            taken_damage: [0; 2],
+            taken_by: [1, 0],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -2048,6 +2060,8 @@ impl Battle {
             };
             let hp_before = self.mons[0].hp;
             self.mons[0].hp = self.mons[0].hp.saturating_sub(damage);
+            self.taken_damage[0] += u32::from(damage);
+            self.taken_by[0] = 1;
             let dealt = hp_before - self.mons[0].hp;
             self.log.push(format!(
                 "{} damage{}",
@@ -2265,6 +2279,8 @@ impl Battle {
                 };
                 let hp_before = self.mons[foe].hp;
                 self.mons[foe].hp = self.mons[foe].hp.saturating_sub(damage);
+                self.taken_damage[foe] += u32::from(damage);
+                self.taken_by[foe] = actor;
                 let dealt = hp_before - self.mons[foe].hp;
                 self.log.push(format!(
                     "{} damage{}",

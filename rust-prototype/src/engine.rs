@@ -220,7 +220,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "jumpifhalfword" => (a(0) == "CMP_EQUAL" && a(1) == "gChosenMove") || (a(0) == "CMP_COMMON_BITS" && a(1) == "gBattleWeather"),
         "jumpifword" => a(1) == "gHitMarker" && compare(a(0), 0, 0).is_some() && bits_of(a(2), hit_marker_bit).is_some(),
         "jumpifabilitypresent" => a(0).starts_with("ABILITY_"),
-        "copyword" => a(0) == "gBattleMoveDamage" && a(1) == "gHpDealt",
+        "copyword" => a(0) == "gBattleMoveDamage" && matches!(a(1), "gHpDealt" | "sBIDE_DMG"),
         "manipulatedamage" => matches!(a(0), "0" | "1" | "2" | "DMG_CHANGE_SIGN" | "DMG_RECOIL_FROM_MISS" | "DMG_DOUBLED"),
         "copybyte" => {
             (a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT")
@@ -295,6 +295,8 @@ struct Run {
     typed: bool,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
+    /// gBattleScripting.bideDmg: what BIDE gives back.
+    bide_damage: i64,
     /// gBattleStruct->atkCancellerTracker: the next AtkCanceller step (it goes on from there when a step's
     /// script returns to attackcanceler).
     canceller: u8,
@@ -458,7 +460,7 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
 /// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
 /// stops the move sends the script to its own; asleep-but-waking, a thaw and confusion without a hit come back to
 /// attackcanceler (BattleScriptPushCursor) and the next step. Not built yet, as nothing can set them: DISABLE,
-/// TAUNT, IMPRISON, love, BIDE, a Pokémon Tower GHOST, and the flags step's DESTINY BOND and GRUDGE.
+/// TAUNT, IMPRISON, love, a Pokémon Tower GHOST, and the flags step's DESTINY BOND and GRUDGE.
 fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then> {
     const END: u8 = 15;
     let a = r.actor;
@@ -548,6 +550,20 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             10 if mon.status & (1 << 6) != 0 && b.rng.next() % 4 == 0 => {
                 b.unable[a] = true;
                 return Some(Then::Goto("BattleScript_MoveUsedIsParalyzed"));
+            }
+            // CANCELLER_BIDE: a turn less; still storing ("is storing energy!"); at the end, twice the damage
+            // taken back at whoever gave it, or "But it failed!" when there was none.
+            13 if mon.status2 & (0b11 << 8) != 0 => {
+                mon.status2 -= 1 << 8;
+                if mon.status2 & (0b11 << 8) != 0 {
+                    return Some(Then::Goto("BattleScript_BideStoringEnergy"));
+                }
+                if b.taken_damage[a] != 0 {
+                    r.bide_damage = i64::from(b.taken_damage[a]) * 2;
+                    r.foe = b.taken_by[a];
+                    return Some(Then::Goto("BattleScript_BideAttack"));
+                }
+                return Some(Then::Goto("BattleScript_BideNoEnergyToAttack"));
             }
             // CANCELLER_THAW: a thawing move thaws its user.
             14 if mon.status & (1 << 5) != 0 && r.mv.effect == "EFFECT_THAW_HIT" => {
@@ -839,6 +855,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         hit_marker: 0,
         typed: false,
         twoturn: 0,
+        bide_damage: 0,
         canceller: 0,
     }
 }
@@ -849,6 +866,9 @@ fn script_run(data: &BattleData, label: &str, attacker: usize, damage: i64) -> R
     let pc = *data.labels.get(label).ok_or_else(|| format!("no label {label}"))?;
     let mut r = new_run(pc, attacker, "MOVE_NONE".into(), move_of(data, "MOVE_NONE")?, false);
     r.damage = damage;
+    // DoBattlerEndTurnEffects sets HITMARKER_SKIP_DMG_TRACK before each step: what the end of the turn takes does
+    // not count for BIDE (the first datahpupdate clears it).
+    r.hit_marker |= hit_marker_bit("HITMARKER_SKIP_DMG_TRACK").unwrap_or(0);
     Ok(r)
 }
 
@@ -1224,6 +1244,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         b.mons[side].hp = (i64::from(before) - r.damage).min(i64::from(max)) as u16;
                     } else {
                         let damage = r.damage.min(i64::from(u16::MAX)) as u16;
+                        // gTakenDmg (gBattleMoveDamage, not what was left to take), unless HITMARKER_SKIP_DMG_TRACK.
+                        let skip = hit_marker_bit("HITMARKER_SKIP_DMG_TRACK").unwrap_or(0);
+                        if r.hit_marker & skip != 0 {
+                            r.hit_marker &= !skip;
+                        } else {
+                            b.taken_damage[side] = b.taken_damage[side].saturating_add(r.damage.min(i64::from(u32::MAX)) as u32);
+                            b.taken_by[side] = if arg(0) == "BS_TARGET" { r.actor } else { r.foe };
+                        }
                         b.mons[side].hp = before.saturating_sub(damage);
                         r.hp_dealt = before - b.mons[side].hp;
                         let passive = hit_marker_bit("HITMARKER_PASSIVE_DAMAGE").unwrap_or(0);
@@ -1290,11 +1318,18 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.chooser = 0; // B_MSG_LEECH_SEED_SET
                 }
             }
-            "copyword" => {
-                if arg(0) != "gBattleMoveDamage" || arg(1) != "gHpDealt" {
-                    return Err(format!("{}: copyword {} {} is not built yet", r.move_id, arg(0), arg(1)));
-                }
-                r.damage = i64::from(r.hp_dealt);
+            "copyword" => match (arg(0), arg(1)) {
+                ("gBattleMoveDamage", "gHpDealt") => r.damage = i64::from(r.hp_dealt),
+                ("gBattleMoveDamage", "sBIDE_DMG") => r.damage = r.bide_damage,
+                _ => return Err(format!("{}: copyword {} {} is not built yet", r.move_id, arg(0), arg(1))),
+            },
+            // Cmd_adjustsetdamage: FOCUS BAND and ENDURE only, neither in a battle yet.
+            "adjustsetdamage" => {}
+            // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
+            "setbide" => {
+                b.mons[actor].status2 |= (1 << 12) | (2 << 8);
+                b.locked_move[actor] = Some(r.move_id.clone());
+                b.taken_damage[actor] = 0;
             }
             // Cmd_manipulatedamage: DMG_CHANGE_SIGN, DMG_RECOIL_FROM_MISS (half, at least 1, at most half the
             // target's most HP), DMG_DOUBLED.
@@ -1398,6 +1433,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "checkteamslost",
         // M3: AtkCanceller's scripts.
         "cancelmultiturnmoves", "adjustnormaldamage2", "status2animation",
+        // M3: BIDE.
+        "setbide", "adjustsetdamage",
         // M3: LEECH SEED and the trap's turns.
         "setseeded", "copyword", "manipulatedamage",
         // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -2581,6 +2618,54 @@ old {:?}", new.log, old.log);
         b.chosen_move = [Some("MOVE_TACKLE".into()), Some("MOVE_GROWL".into())];
         end_of_turn(&mut b, &all).unwrap();
         assert!(!b.truant[0]);
+    }
+
+    /// M3: BIDE stores energy for two turns ("is storing energy!") and then gives back twice the damage taken since
+    /// it began ("unleashed energy!"), at whoever gave it; with nothing taken, "But it failed!". The end of the
+    /// turn's damage (poison) does not count (HITMARKER_SKIP_DMG_TRACK).
+    #[test]
+    fn bide_gives_back_twice_what_it_took() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_BIDE"));
+        set_on(true);
+        let mut checked = 0;
+        for seed in 1..30 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_BIDE", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+            b.mons[0].stats[0] = 999;
+            b.mons[0].hp = 999;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[0].status = 1 << 3; // poisoned: its damage must not count
+            b.play(&d2, 0).unwrap();
+            let after_first = b.taken_damage[0];
+            b.play(&d2, 1).unwrap();
+            assert!(b.log.iter().any(|l| l == "BULBASAUR is storing energy!"), "{:?}", b.log);
+            let taken = b.taken_damage[0];
+            let (foe_hp, hp2) = (b.mons[1].hp, b.mons[0].hp);
+            b.play(&d2, 1).unwrap();
+            assert!(b.log.iter().any(|l| l == "BULBASAUR unleashed energy!"), "{:?}", b.log);
+            if taken == 0 {
+                assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+                continue;
+            }
+            // The poison of two ends of turn is not in it: only TACKLE's hits.
+            assert_eq!(taken, u32::from(999 - hp2) - 2 * (999 / 8), "seed {seed}");
+            if b.mons[1].hp < foe_hp {
+                assert_eq!(u32::from(foe_hp - b.mons[1].hp), 2 * taken, "seed {seed}: after_first {after_first}");
+                checked += 1;
+            }
+        }
+        set_on(false);
+        assert!(checked >= 5, "{checked}");
+        // Nothing taken: "But it failed!".
+        let (mut b, d2) = engine_battle(&d, &all, 3, &["MOVE_BIDE", "MOVE_GROWL"], &["MOVE_GROWL"]);
+        set_on(true);
+        for pick in [0, 1, 1] {
+            b.play(&d2, pick).unwrap();
+        }
+        set_on(false);
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
