@@ -1976,7 +1976,10 @@ impl Battle {
         self.endured[side] = false;
         self.protect_uses[side] = 0;
         self.last_resulting_move[side] = None;
-        self.mons[side].status3 &= !SEMI_INVULNERABLE;
+        // SwitchInClearSetData (no BATON PASS): the one coming in starts with no status2 or status3 (confusion,
+        // FORESIGHT, the sports, LEECH SEED, out of reach, ...).
+        self.mons[side].status2 = 0;
+        self.mons[side].status3 = 0;
         // SwitchInClearSetData: the one coming in has no sure hit on it, and a sure hit this side took aim with
         // ends (STATUS3_ALWAYS_HITS; BATON PASS, which keeps them, is not built).
         self.mons[side].status3 &= !(0b11 << 3);

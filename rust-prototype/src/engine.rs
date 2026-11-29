@@ -119,6 +119,9 @@ fn sure_hit(b: &Battle, r: &Run) -> bool {
     b.mons[r.foe].status3 & (0b11 << 3) != 0 && b.sure_hit_by[r.foe] == Some(r.actor)
 }
 
+/// STATUS3_MUDSPORT and STATUS3_WATERSPORT (include/constants/battle.h).
+const STATUS3_MUDSPORT: u32 = 1 << 16;
+const STATUS3_WATERSPORT: u32 = 1 << 17;
 /// STATUS2_FORESIGHT (include/constants/battle.h).
 const STATUS2_FORESIGHT: u32 = 1 << 29;
 /// TYPE_FORESIGHT in gTypeEffectiveness: the entries after it are skipped for a target under FORESIGHT.
@@ -1579,7 +1582,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "damagecalc" => {
                 let physical = battle::is_physical(b.split, &r.mv);
                 let weather = if weather_has_effect2(b) { b.weather } else { 0 };
-                let power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
+                let mut power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
+                // CalculateBaseDamage (pokemon.c 2492-2495): MUD SPORT on any battler halves an ELECTRIC move's
+                // power, WATER SPORT a FIRE move's (ABILITYEFFECT_FIELD_SPORT, no HP test).
+                if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
+                    || (r.mv.move_type == 10 && b.mons.iter().any(|m| m.status3 & STATUS3_WATERSPORT != 0))
+                {
+                    power /= 2;
+                }
                 let base = battle::base_damage_in(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM");
                 r.damage = i64::from(base) * i64::from(r.multiplier);
             }
@@ -2017,6 +2027,17 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_setforesight: STATUS2_FORESIGHT on the target (FORESIGHT, ODOR SLEUTH).
             "setforesight" => b.mons[r.foe].status2 |= STATUS2_FORESIGHT,
+            // Cmd_settypebasedhalvers: MUD SPORT and WATER SPORT on the user (STATUS3_MUDSPORT / WATERSPORT, until
+            // it leaves the battle), with gSportsUsedStringIds' line; already up, it jumps (fails).
+            "settypebasedhalvers" => {
+                let (bit, chooser) = if r.mv.effect == "EFFECT_MUD_SPORT" { (STATUS3_MUDSPORT, 0) } else { (STATUS3_WATERSPORT, 1) };
+                if b.mons[actor].status3 & bit == 0 {
+                    b.mons[actor].status3 |= bit;
+                    r.chooser = chooser;
+                } else {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2164,6 +2185,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: MUD SPORT, WATER SPORT.
+    "settypebasedhalvers",
     // M3: FORESIGHT, ODOR SLEUTH.
     "setforesight",
     // M3: LOCK-ON, MIND READER.
@@ -4673,6 +4696,52 @@ old {:?}", new.log, old.log);
         };
         let (without, with) = (hits(false), hits(true));
         assert!(without < 50 && with > 85, "{without} {with}");
+    }
+
+    /// M3: MUD SPORT and WATER SPORT. The user gets the sport with its line ("But it failed!" if it has it); while
+    /// any battler has it, ELECTRIC (MUD SPORT) or FIRE (WATER SPORT) moves have half their power. A send-in
+    /// starts with no status2 or status3 (SwitchInClearSetData), so the sport leaves with its user.
+    #[test]
+    fn mud_and_water_sport_halve_power() {
+        let (d, all) = data();
+        for m in ["MOVE_MUD_SPORT", "MOVE_WATER_SPORT"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_MUD_SPORT", "MOVE_WATER_SPORT"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).last(), Some("Electricity's power was weakened!".to_string()));
+        assert_ne!(b.mons[0].status3 & STATUS3_MUDSPORT, 0);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(String::as_str), Some("But it failed!"));
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_ne!(b.mons[0].status3 & STATUS3_WATERSPORT, 0);
+        // The foe's moves (the sport is on any battler): same draws, with and without.
+        let dealt = |m: &str, sport: u32| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[1].status3 |= sport;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        let (plain, mud) = (dealt("MOVE_THUNDER_SHOCK", 0), dealt("MOVE_THUNDER_SHOCK", STATUS3_MUDSPORT));
+        assert!(mud < plain && mud * 2 <= plain + 3, "{plain} {mud}");
+        let (plain, wet) = (dealt("MOVE_EMBER", 0), dealt("MOVE_EMBER", STATUS3_WATERSPORT));
+        assert!(wet < plain && wet * 2 <= plain + 3, "{plain} {wet}");
+        assert_eq!(dealt("MOVE_EMBER", STATUS3_MUDSPORT), plain, "MUD SPORT leaves FIRE alone");
+        // A send-in clears it.
+        let fresh = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &all);
+        b.send_in(0, fresh);
+        assert_eq!((b.mons[0].status2, b.mons[0].status3), (0, 0));
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
