@@ -88,6 +88,9 @@ pub(super) struct Field {
     waiting: Option<Host>,
     remaining: f64,
     message_ack: bool,
+    /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
+    /// multiple choice that follows (cleared by closemessage).
+    last_page: String,
     comparison: u8,
     pub actors: Actors,
     actor_data: ActorData,
@@ -123,6 +126,7 @@ impl Field {
             waiting: None,
             remaining: 0.,
             message_ack: false,
+            last_page: String::new(),
             comparison: 0,
             actors: Actors::default(),
             actor_data: ActorData::source(),
@@ -647,7 +651,7 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
-/// The keyboard's cancel line on a multiple choice B may cancel (gamepad::choice_text names B instead).
+/// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
 pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
 
 pub(super) fn begin_wild_battle(
@@ -1059,6 +1063,7 @@ pub(super) fn update(
                             *index += 1;
                             return Ok(());
                         }
+                        field.last_page = pages[*index].clone();
                     }
                     simulation.game.dialogue = None;
                     if wait == Host::WaitMessage {
@@ -1307,7 +1312,10 @@ pub(super) fn update(
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
                         field.message_ack = false;
                     }
-                    Host::CloseMessage => simulation.game.dialogue = None,
+                    Host::CloseMessage => {
+                        simulation.game.dialogue = None;
+                        field.last_page.clear();
+                    }
                     Host::WaitMessage => {
                         field.waiting = Some(Host::WaitMessage);
                         return Ok(());
@@ -1330,8 +1338,8 @@ pub(super) fn update(
                             let text = format!("{}\n\n1: Yes    2: No", pages[*index]);
                             simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         } else {
-                            simulation.game.dialogue =
-                                Some((field.name.clone(), vec!["1: Yes    2: No".into()], 0));
+                            let text = if field.last_page.is_empty() { "1: Yes    2: No".to_string() } else { format!("{}\n\n1: Yes    2: No", field.last_page) };
+                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         }
                         field.waiting = Some(Host::YesNo(x, y));
                         return Ok(());
@@ -1347,7 +1355,8 @@ pub(super) fn update(
                             let text = format!("{}\n\n{answers}", pages[*index]);
                             simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         } else {
-                            simulation.game.dialogue = Some((field.name.clone(), vec![answers], 0));
+                            let text = if field.last_page.is_empty() { answers } else { format!("{}\n\n{answers}", field.last_page) };
+                            simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         }
                         field.waiting = Some(Host::Multichoice {
                             left,

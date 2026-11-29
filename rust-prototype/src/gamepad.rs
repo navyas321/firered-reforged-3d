@@ -733,20 +733,7 @@ pub(super) fn starter_choices(pad: &Pad) -> String {
     )
 }
 
-pub(super) fn continue_hint(pad: &Pad) -> String {
-    format!("{}: Continue", pad.name(GamepadButton::South))
-}
 
-/// Yes/No prompts are baked into the dialogue text as "1: Yes    2: No"; a multiple choice B may cancel
-/// adds "    Esc: Cancel" (field_screen::MULTI_CANCEL).
-pub(super) fn choice_text(pad: &Pad, text: &str) -> String {
-    use GamepadButton as B;
-    text.replace(
-        &format!("1: Yes    2: No{}", super::field_screen::MULTI_CANCEL),
-        &format!("{}: Yes    {}: No    {}: Cancel", pad.name(B::South), pad.name(B::West), pad.name(B::East)),
-    )
-    .replace("1: Yes    2: No", &format!("{}: Yes    {}: No", pad.name(B::South), pad.name(B::East)))
-}
 
 // ---------------------------------------------------------------------------------------------
 // `--pad-smoke`: drive a synthetic controller through Bevy's own gamepad pipeline (the same
@@ -1565,8 +1552,6 @@ mod tests {
     fn prompts_name_the_buttons_the_mapping_uses() {
         let pad = Pad { connected: true, active: true, ..Default::default() };
         assert_eq!(starter_choices(&pad), "Choose your partner:   X  Bulbasaur     Y  Charmander     B  Squirtle");
-        assert_eq!(choice_text(&pad, "Take it?\n\n1: Yes    2: No"), "Take it?\n\nA: Yes    B: No");
-        assert_eq!(choice_text(&pad, "Heal?\n\n1: Yes    2: No    Esc: Cancel"), "Heal?\n\nA: Yes    X: No    B: Cancel");
         // D-103: B cancels a multiple choice where it may, else answers the second; X is always the second.
         let multi = |b_cancels, b| keys_for(Ctx::MultiChoice { b_cancels }, Source::Button(b), true, &mut 0);
         assert_eq!(multi(true, B::East), [KeyCode::Backspace]);
@@ -1574,7 +1559,7 @@ mod tests {
         assert_eq!(multi(true, B::West), [KeyCode::Digit2]);
         assert_eq!(multi(true, B::South), [KeyCode::Digit1]);
         let ps = Pad { connected: true, active: true, style: Style::PlayStation, ..Default::default() };
-        assert_eq!(continue_hint(&ps), "Cross: Continue");
+        assert_eq!(ps.name(B::South), "Cross");
         assert_eq!(MOVE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["A", "B", "X", "Y"]);
     }
 }

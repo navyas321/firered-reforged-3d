@@ -210,6 +210,11 @@ struct Hud;
 /// Coloured lines after the text box's text (the Team screen's slots: a fainted one is greyed).
 #[derive(Component)]
 struct HudLine(usize);
+/// The text box's speaker chip and its name (presentation.rs).
+#[derive(Component)]
+struct SpeakerChip;
+#[derive(Component)]
+struct SpeakerText;
 /// The text box's text colour, and the grey of a fainted Pokemon's line.
 // The text box's ink (step L7: the parts' colours).
 const HUD_TEXT: Color = ui_tokens::INK;
@@ -1333,6 +1338,7 @@ fn hud(
     pad: Res<gamepad::Pad>,
     (field, mut shown, team, menu): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>, Res<start_menu::StartMenu>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
+    (mut chip, mut speaker): (Query<&mut Node, With<SpeakerChip>>, Query<&mut Text, (With<SpeakerText>, Without<Hud>)>),
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -1356,12 +1362,9 @@ fn hud(
             },
             if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::Start) } else { "Tab" }
         )
-    } else if let Some((name, lines, i)) = &s.game.dialogue {
-        if pad_ui {
-            format!("{name}\n\n{}\n\n{}", gamepad::choice_text(&pad, &lines[*i]), gamepad::continue_hint(&pad))
-        } else {
-            format!("{name}\n\n{}\n\nSpace / Enter: Continue", lines[*i])
-        }
+    } else if let Some((_, lines, i)) = &s.game.dialogue {
+        // The answers and Continue are in the prompt bar under the box (field_hud::reading).
+        field_hud::reading(&lines[*i], pad_ui, &pad).0
     } else {
         String::new()
     };
@@ -1388,6 +1391,19 @@ fn hud(
     }
     if text.0 != body {
         text.0 = body;
+    }
+    // The speaker's chip, while someone speaks.
+    let name = s.game.dialogue.as_ref().filter(|_| !p.menu).map_or("", |d| d.0.as_str());
+    for mut t in &mut speaker {
+        if t.0 != name {
+            t.0 = name.to_string();
+        }
+    }
+    let display = if name.is_empty() { Display::None } else { Display::Flex };
+    for mut n in &mut chip {
+        if n.display != display {
+            n.display = display;
+        }
     }
     // The Team screen's slots and PC line follow, each in its own colour.
     let lines: Vec<(String, bool)> = Vec::new();

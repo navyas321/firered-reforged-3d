@@ -38,6 +38,8 @@ pub(super) struct ServiceSmoke {
     talk_at: u32,
     healed_at: Option<u32>,
     shot_taken: bool,
+    /// The nurse's question with its answers in the prompt bar, as shown (D-103 follow-up).
+    choice_bar: Option<String>,
     lines: Vec<String>,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
@@ -94,6 +96,7 @@ pub(super) fn drive(
     mut field: ResMut<field_screen::Field>,
     hud: Query<&Text, With<Hud>>,
     mut exit: MessageWriter<AppExit>,
+    field_hud: Res<super::field_hud::FieldHud>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -167,6 +170,12 @@ pub(super) fn drive(
             if sm.healed_at.is_some_and(|h| sm.t > h + 20) && s.game.dialogue.is_some() {
                 shot(sm, &mut c, "service-nurse");
             }
+            // The question, once its answers are drawn in the bar and away from an answer's frame.
+            if field.wants_choice() && sm.choice_bar.is_none() && sm.t % 20 == 10 && field_hud.shown.prompts.iter().any(|x| x.1 == "YES") {
+                sm.choice_bar = Some(format!("{:?}; box: {text:?}", field_hud.shown.prompts));
+                c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("service-nurse-choice.png")));
+                sm.shots.push("service-nurse-choice.png".into());
+            }
             if talking && sm.t < 3000 {
                 if !hold {
                     converse(&mut *keys, &*field, sm.t);
@@ -179,6 +188,8 @@ pub(super) fn drive(
             }
             let lines = sm.lines.clone();
             sm.check("the nurse is talked to across her counter, scripts off", !lines.is_empty() && !p.field_scripts, format!("{lines:?}"));
+            let bar = sm.choice_bar.clone().unwrap_or_default();
+            sm.check("the nurse's question: its answers in the prompt bar, the question still in the box", bar.contains("YES") && !bar.contains("1: Yes") && !bar.ends_with("box: \"\""), bar);
             sm.check("the nurse heals the team", healed(&session), format!("{:?}", session.state.party.iter().map(|m| (m.hp, m.stats[0])).collect::<Vec<_>>()));
             let (map, _) = s.world.respawn(session.state.respawn);
             sm.check("healing at the nurse makes the Center the wake-up place", map == "viridian_center", format!("respawn {} -> {map}", session.state.respawn));

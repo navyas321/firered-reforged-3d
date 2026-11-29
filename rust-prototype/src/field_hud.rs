@@ -66,6 +66,28 @@ pub(super) fn prompts(pad_ui: bool, pad: &Pad, look: bool) -> Vec<(String, Strin
     v
 }
 
+/// A line the text box shows while someone speaks: the text without its answers, and the prompt bar's
+/// items for it: Continue, or the answers of a yes / no ("1: Yes    2: No") or of a multiple choice B may
+/// cancel (with field_screen::MULTI_CANCEL), named for the device in use (D-103).
+pub(super) fn reading(line: &str, pad_ui: bool, pad: &Pad) -> (String, Vec<(String, String)>) {
+    let p = |g: &str, a: &str| (g.to_string(), a.to_string());
+    let multi = format!("1: Yes    2: No{}", super::field_screen::MULTI_CANCEL);
+    let (text, items) = if let Some(t) = line.strip_suffix(multi.as_str()) {
+        let items = if pad_ui {
+            vec![p(pad.name(Gb::South), "YES"), p(pad.name(Gb::West), "NO"), p(pad.name(Gb::East), "CANCEL")]
+        } else {
+            vec![p("1", "YES"), p("2", "NO"), p("Esc", "CANCEL")]
+        };
+        (t, items)
+    } else if let Some(t) = line.strip_suffix("1: Yes    2: No") {
+        let items = if pad_ui { vec![p(pad.name(Gb::South), "YES"), p(pad.name(Gb::East), "NO")] } else { vec![p("1", "YES"), p("2", "NO")] };
+        (t, items)
+    } else {
+        (line, vec![if pad_ui { p(pad.name(Gb::South), "CONTINUE") } else { p("Space", "CONTINUE") }])
+    };
+    (text.trim_end().to_string(), items)
+}
+
 /// Draws the chip, the bar and the hint over the field.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -89,14 +111,20 @@ pub(super) fn draw(
     }
     let screen_over = p.menu || menu.open || team.open || bag.open || card.open || dex.open || battle.active;
     let visible = !screen_over && !p.hud_hidden;
-    let reading = super::text_box_needed(&p, &s, &session, &field);
+    let box_up = super::text_box_needed(&p, &s, &session, &field);
     let pad_ui = pad.shows_pad();
+    // While someone speaks the bar carries Continue or the answers, under the box, even with F1.
+    let speaking = s.game.dialogue.as_ref().filter(|_| !screen_over).map(|(_, lines, i)| reading(&lines[*i], pad_ui, &pad).1);
     let shown = Shown {
         visible,
         place: super::start_menu::place(&s),
-        prompts: if visible && !reading { prompts(pad_ui, &pad, p.third_person) } else { Vec::new() },
+        prompts: match speaking {
+            Some(items) => items,
+            None if visible && !box_up => prompts(pad_ui, &pad, p.third_person),
+            None => Vec::new(),
+        },
         hint: hint(&s)
-            .filter(|_| visible && !reading && !p.field_scripts && time.elapsed_secs() - hud.entered < HINT_SECS)
+            .filter(|_| visible && !box_up && !p.field_scripts && time.elapsed_secs() - hud.entered < HINT_SECS)
             .map(str::to_string),
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
@@ -109,7 +137,7 @@ pub(super) fn draw(
     }
     hud.drawn = Some(state);
     hud.shown = shown.clone();
-    if !shown.visible {
+    if !shown.visible && shown.prompts.is_empty() {
         return;
     }
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
@@ -119,8 +147,10 @@ pub(super) fn draw(
             GlobalZIndex(t::FIELD_HUD_Z),
         ))
         .with_children(|root| {
-            root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
-                .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &shown.place, None));
+            if shown.visible {
+                root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
+                    .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &shown.place, None));
+            }
             if let Some(h) = &shown.hint {
                 parts::help_line(root, &kit, h);
             }
@@ -147,5 +177,17 @@ mod tests {
         for (g, _) in &buttons {
             assert!(super::super::gamepad::keyboard_keys_named(g).is_empty(), "{g}");
         }
+    }
+
+    #[test]
+    fn a_speaking_line_puts_continue_or_its_answers_in_the_bar() {
+        let pad = Pad::default();
+        let (text, items) = reading("Take it?\n\n1: Yes    2: No", true, &pad);
+        assert_eq!(text, "Take it?");
+        assert_eq!(items, [("A".to_string(), "YES".to_string()), ("B".into(), "NO".into())]);
+        let (text, items) = reading("Heal?\n\n1: Yes    2: No    Esc: Cancel", true, &pad);
+        assert_eq!(text, "Heal?");
+        assert_eq!(items.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["A", "X", "B"]);
+        assert_eq!(reading("Hello!", false, &pad), ("Hello!".to_string(), vec![("Space".to_string(), "CONTINUE".to_string())]));
     }
 }

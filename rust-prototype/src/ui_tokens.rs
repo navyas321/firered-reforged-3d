@@ -323,6 +323,10 @@ pub const MENU_Z: i32 = 300;
 pub const FIELD_HUD_Z: i32 = 90;
 /// The field's place chip: as high as the start menu's chips.
 pub const FIELD_CHIP_TOP: f32 = 24.;
+/// The text box sits this far above the screen's bottom: over the prompt bar, which stays under it.
+pub const TEXT_BOX_BOTTOM: f32 = PROMPT_H + 14.;
+/// The speaker's chip straddles the text box's top edge, this far in from its left.
+pub const SPEAKER_LEFT: f32 = 22.;
 /// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.
 pub const SHEET_W: f32 = 1200.;
 pub const SHEET_GAP: f32 = 14.;
