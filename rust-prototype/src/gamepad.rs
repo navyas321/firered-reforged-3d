@@ -62,6 +62,64 @@ enum Dir {
     Right,
 }
 
+/// D-50: the deliberate keyboard-only actions, in one place (each with its reason). Every other action of
+/// every screen has a controller route, checked by the tests in controller_routes.rs.
+pub(super) const KEYBOARD_ONLY: [(KeyCode, &str); 2] = [
+    (KeyCode::KeyR, "OPTION: R twice starts a new game, until the launcher's NEW GAME (D-101)"),
+    (KeyCode::Escape, "a script's multiple choice: Esc cancels; on a controller B picks the second answer shown"),
+];
+
+#[cfg(test)]
+#[path = "controller_routes.rs"]
+mod controller_routes;
+
+/// D-50: the keyboard keys a shown text names, for the check that a screen on controller prompts names
+/// none. A key word used as a key ("Space: Interact", "Space / Enter", "arrows + Space", "Press Esc", or
+/// alone as a glyph), not as an ordinary word ("Enter the houses"); a text made only of one-letter keys
+/// ("Q / E", "T"); a key before a colon ("1: Yes") or before a battle button's two spaces ("1  TACKLE").
+/// A, B, X and Y are controller buttons and never count.
+pub(super) fn keyboard_keys_named(text: &str) -> Vec<String> {
+    const WORDS: [&str; 18] = [
+        "Space", "Enter", "Shift", "Esc", "Tab", "Backspace", "WASD", "F1", "F5", "F11", "F12", "Alt", "Arrows", "arrows", "PageDown", "Left", "Right", "Mouse",
+    ];
+    let pad_letter = |k: &str| ["A", "B", "X", "Y"].contains(&k);
+    let mut out: Vec<String> = Vec::new();
+    for w in WORDS {
+        for (i, _) in text.match_indices(w) {
+            let (before, after) = (&text[..i], &text[i + w.len()..]);
+            let whole = !before.chars().last().is_some_and(char::is_alphanumeric) && !after.chars().next().is_some_and(char::is_alphanumeric);
+            let after = after.trim_start_matches(' ');
+            let before = before.trim_end_matches(' ');
+            let as_key = text.trim() == w
+                || after.starts_with([':', '/', '+'])
+                || before.ends_with(['/', '+'])
+                || before.ends_with("Press")
+                || before.ends_with("press")
+                || before.ends_with("Hold");
+            if whole && as_key {
+                out.push(w.to_string());
+            }
+        }
+    }
+    let tokens: Vec<&str> = text.split(|c: char| c.is_whitespace() || c == '/').filter(|w| !w.is_empty()).collect();
+    if !tokens.is_empty() && tokens.iter().all(|k| k.chars().count() == 1 && k.chars().all(char::is_alphabetic)) {
+        out.extend(tokens.iter().filter(|k| !pad_letter(k)).map(|k| k.to_string()));
+    }
+    for w in text.split_whitespace() {
+        if let Some(k) = w.strip_suffix(':').filter(|k| k.chars().count() == 1 && !pad_letter(k)) {
+            out.push(k.to_string());
+        }
+    }
+    for line in text.lines() {
+        if let Some((k, _)) = line.split_once("  ").filter(|(k, _)| k.chars().count() == 1 && !pad_letter(k)) {
+            out.push(k.to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Source {
     Button(GamepadButton),
@@ -705,7 +763,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 45;
+const EXPECTED_CHECKS: usize = 46;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -725,11 +783,17 @@ pub(super) struct PadSmoke {
     first_bad: String,
     late_copy: Option<(KeyCode, f32)>,
     checks: Vec<serde_json::Value>,
+    /// D-50 over the whole run: frames in a row on controller prompts, frames scanned, the screens
+    /// scanned, and each text that named a keyboard key (with the keys).
+    pad_frames: u32,
+    scanned: u32,
+    screens: std::collections::BTreeSet<&'static str>,
+    named: std::collections::BTreeSet<String>,
 }
 
 impl PadSmoke {
     pub fn new(enabled: bool, report: std::path::PathBuf) -> Self {
-        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, mark: String::new(), mark_f: 0., mark_n: 0, walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![] }
+        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, mark: String::new(), mark_f: 0., mark_n: 0, walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![], pad_frames: 0, scanned: 0, screens: Default::default(), named: Default::default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         eprintln!("[pad-smoke] {} {name}: {detail}", if ok { "PASS" } else { "FAIL" });
@@ -778,6 +842,7 @@ pub(super) fn pad_smoke(
     mut commands: Commands,
     mut w: Writers,
     (time, option): (Res<Time>, Res<super::option_screen::OptionScreen>),
+    shown_texts: Query<(&Text, &InheritedVisibility, &ComputedNode)>,
 ) {
     use GamepadButton as B;
     // Plain &mut so t.check(..., t.mark) gets a two-phase borrow (ResMut's DerefMut does not).
@@ -788,6 +853,21 @@ pub(super) fn pad_smoke(
     t.frame += 1;
     if t.frame < 90 {
         return;
+    }
+    // D-50: once controller prompts have been up for a quarter of a second, no shown text names a key.
+    t.pad_frames = if pad.shows_pad() { t.pad_frames + 1 } else { 0 };
+    if t.pad_frames > 15 {
+        t.scanned += 1;
+        let (p, _, battle, _, menu) = &state;
+        t.screens.insert(if p.menu { "OPTION" } else if menu.asking.is_some() { "SAVE question" } else if menu.open { "start menu" } else if battle.active { "battle" } else { "field" });
+        for (text, visible, node) in &shown_texts {
+            if visible.get() && node.size().x > 0. {
+                let keys = keyboard_keys_named(&text.0);
+                if !keys.is_empty() {
+                    t.named.insert(format!("{:?} names {keys:?}", text.0));
+                }
+            }
+        }
     }
     if t.wait > 0 {
         t.wait -= 1;
@@ -1287,6 +1367,13 @@ pub(super) fn pad_smoke(
             let gone = t.pad.is_some_and(|e| pads.get(e).is_err());
             t.check("disconnect releases everything", gone && stuck.is_empty(), format!("virtual pad removed: {gone}, other pads connected: {}, keys still down: {stuck:?}", pad.connected));
             t.check("disconnect switches prompts back to keys", !pad.shows_pad() && hud.contains("Space: Interact"), format!("shows_pad = {}", pad.shows_pad()));
+            let named: Vec<String> = t.named.iter().take(8).cloned().collect();
+            let screens: Vec<&str> = t.screens.iter().copied().collect();
+            t.check(
+                "D-50: on controller prompts no shown text names a keyboard key",
+                t.named.is_empty() && t.scanned > 100 && t.screens.len() >= 4,
+                format!("{} frames scanned on {screens:?}; {} texts named keys: {named:?}", t.scanned, t.named.len()),
+            );
             let n = t.checks.len();
             t.check("every expected check ran", n == EXPECTED_CHECKS - 1, format!("{n} checks before this one, expected {}", EXPECTED_CHECKS - 1));
             let passed = t.checks.iter().all(|c| c["passed"] == true);
@@ -1457,6 +1544,20 @@ mod tests {
         prefs.save();
         assert!(!std::fs::read_to_string(&ini).unwrap().contains("game_speed"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keyboard_keys_in_shown_text_are_found() {
+        assert_eq!(keyboard_keys_named("Q / E"), ["E", "Q"]);
+        assert_eq!(keyboard_keys_named("Space / Enter"), ["Enter", "Space"]);
+        assert_eq!(keyboard_keys_named("1  TACKLE  PP 35"), ["1"]);
+        assert_eq!(keyboard_keys_named("Take it?\n\n1: Yes    2: No"), ["1", "2"]);
+        assert_eq!(keyboard_keys_named("WASD: Move   Shift: Run"), ["Shift", "WASD"]);
+        assert_eq!(keyboard_keys_named("1-6, or arrows + Space: Send in"), ["Space", "arrows"]);
+        assert_eq!(keyboard_keys_named("Press Esc to return"), ["Esc"]);
+        for fine in ["North: Route 1. Enter the houses and lab.", "-", "5", "A  TACKLE  PP 35", "LB / RB", "A: Yes    B: No", "D-pad", "SKY  Lv 3  HP 15/15", "HP 21 / 21", "Lv. 2-5", "RED saved the game.", "OFF", "POKéDEX", "X"] {
+            assert!(keyboard_keys_named(fine).is_empty(), "{fine}: {:?}", keyboard_keys_named(fine));
+        }
     }
 
     #[test]
