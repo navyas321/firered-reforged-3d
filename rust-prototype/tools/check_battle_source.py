@@ -201,6 +201,14 @@ int main(void) {{
         int value=original_damage(&a,&d,40,crit);
         printf("%s[%d,%d,%d,%d,%d]",comma?",":"",attack,defense,crit,st,value);comma=1;
     }}
+    puts("],\\\"damage_power\\\":[");comma=0;
+    {{int powers[]={{10,55,60,65,70,80}};
+    for(int p=0;p<6;p++)for(int at=5;at<=60;at+=5)for(int df=5;df<=60;df+=5)for(int crit=1;crit<=2;crit++){{
+        struct Mon a={{.attack=at,.level=20}},d={{.defense=df}};
+        a.statStages[1]=6;d.statStages[2]=6;
+        int value=original_damage(&a,&d,powers[p],crit);
+        printf("%s[%d,%d,%d,%d,%d]",comma?",":"",powers[p],at,df,crit,value);comma=1;
+    }}}}
     puts("],\\\"checks\\\":[");comma=0;
     gBattleTypeFlags=BATTLE_TYPE_FIRST_BATTLE;
     for(int seed=0;seed<128;seed++)for(int flags=0;flags<4;flags++)for(int actor=0;actor<2;actor++)for(int slot=0;slot<2;slot++){{
@@ -237,7 +245,7 @@ env = dict(os.environ); env['PATH'] = 'C:/msys64/mingw64/bin;' + env['PATH']
 subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-std=c17','-O2',str(OUT/'oracle.c'),'-o',str(OUT/'oracle.exe')], check=True, env=env)
 result = subprocess.run([str(OUT/'oracle.exe')],check=True,capture_output=True,text=True,env=env)
 vectors = json.loads(result.stdout)
-vectors['scope'] = 'Original C AI handlers/selection/processing, physical damage branch, accuracy/critical commands and stat calculation; bounded fixture, not complete-ROM timing parity'
+vectors['scope'] = 'Original C AI handlers/selection/processing, physical damage branch (power 40, and the powers of the moves added in BL-2968 batch 1 at level 20), accuracy/critical commands and stat calculation; bounded fixture, not complete-ROM timing parity'
 vectors['source_sha256'] = {name: hashlib.sha256((REF/name).read_bytes()).hexdigest() for name in ['src/pokemon.c','src/battle_ai_script_commands.c','src/random.c','src/battle_script_commands.c']}
 (ROOT/'data/battle-reference.json').write_text(json.dumps(vectors,separators=(',',':'))+'\n')
-print(f'Original C oracle: {len(vectors["ai"])} AI, {len(vectors["damage"])} damage, {len(vectors["checks"])} accuracy/critical, {len(vectors["stats"])} stat vectors.')
+print(f'Original C oracle: {len(vectors["ai"])} AI, {len(vectors["damage"])} damage, {len(vectors["damage_power"])} damage-at-power, {len(vectors["checks"])} accuracy/critical, {len(vectors["stats"])} stat vectors.')
