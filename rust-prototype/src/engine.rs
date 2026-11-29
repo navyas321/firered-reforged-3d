@@ -76,6 +76,7 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_RECOIL_25", 14),
     ("MOVE_EFFECT_RECOIL_33", 38),
     ("MOVE_EFFECT_CHARGING", 12),
+    ("MOVE_EFFECT_UPROAR", 10),
     ("MOVE_EFFECT_WRAP", 13),
     ("MOVE_EFFECT_THRASH", 53),
     ("MOVE_EFFECT_RECHARGE", 29),
@@ -89,6 +90,7 @@ fn status_flags(effect: u8) -> Option<(u32, u32)> {
         7 => (0, 7),
         8 => (0, 1 << 3),
         12 => (0, 1 << 12),
+        10 => (0, 0x70),
         29 => (0, 1 << 22),
         53 => (0, 0b11 << 10),
         _ => return None,
@@ -765,6 +767,16 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 Then::Call("BattleScript_StatDown")
             });
         }
+        // UPROAR: locked in for two to five turns (one draw), with its line; everyone in the battle stays awake.
+        10 => {
+            if mon.status2 & 0x70 != 0 {
+                return Ok(Then::Next);
+            }
+            b.mons[e].status2 |= 1 << 12;
+            b.locked_move[e] = Some(r.move_id.clone());
+            b.mons[e].status2 |= ((u32::from(b.rng.next()) & 3) + 2) << 4;
+            return Ok(Then::Call("BattleScript_MoveEffectUproar"));
+        }
         // WRAP: trapped for three to six turns (the counter runs down at the end of each turn), with the line of
         // the trapping move (gTrappingMoves' order: BIND, WRAP, FIRE SPIN, CLAMP, WHIRLPOOL, SAND TOMB).
         13 => {
@@ -1182,7 +1194,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.damage = (r.damage * random / 100).max(1);
                 }
             }
-            "status2animation" => {}
+            "status2animation" | "nop" => {}
             "accuracycheck" => {
                 if !battle::accuracy_roll(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng) {
                     r.out.result |= MISSED;
@@ -1367,6 +1379,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         r.out.result |= DOESNT_AFFECT_FOE;
                     }
                 }
+                if r.out.result & DOESNT_AFFECT_FOE != 0 {
+                    b.unable[actor] = true; // gProtectStructs[].targetNotAffected
+                }
             }
             "rolloutdamagecalculation" => {
                 if r.out.result & NO_EFFECT != 0 {
@@ -1509,6 +1524,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "setbide", "adjustsetdamage",
         // M3: ROLLOUT, ICE BALL, FURY CUTTER, DEFENSE CURL.
         "typecalc2", "rolloutdamagecalculation", "furycuttercalc", "setdefensecurlbit",
+        // M3: UPROAR.
+        "nop",
         // M3: LEECH SEED and the trap's turns.
         "setseeded", "copyword", "manipulatedamage",
         // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -1542,7 +1559,7 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
 /// battler in ENDTURN_ORDER's order, then the turn's random number (gRandomTurnNumber = Random()). Built: the order
 /// (GetWhoStrikesFirst with this turn's chosen moves, a draw on a speed tie), SAFEGUARD's end, and poison, bad
 /// poison and burn damage, LEECH SEED's drain and a trap's turns. A state whose end-of-turn step is not built yet
-/// (INGRAIN, a nightmare, a curse, an uproar) stops with its name. THRASH's turns run down here too. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
+/// (INGRAIN, a nightmare, a curse) stops with its name. UPROAR's and THRASH's turns run down here too. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
 /// abilities part) and held items. The faints are the battle's to resolve after (M4 note 10).
 pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // A status whose end-of-turn step is not built yet.
@@ -1551,7 +1568,6 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             (mon.status3 & (1 << 10), "INGRAIN"),
             (mon.status2 & (1 << 27), "a nightmare"),
             (mon.status2 & (1 << 28), "a curse"),
-            (mon.status2 & 0x70, "an uproar"),
         ];
         if let Some((_, what)) = unbuilt.iter().find(|(bits, _)| *bits != 0) {
             return Err(format!("end of turn: {what} on side {side} is not built yet"));
@@ -1630,6 +1646,30 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             } else {
                 run_script_with(b, data, "BattleScript_WrapEnds", side, 0, by)?;
             }
+        }
+        // ENDTURN_UPROAR: first every sleeper but a SOUNDPROOF one wakes ("woke up in the UPROAR!", the step run
+        // again after each); then a turn less: "is making an UPROAR!" while it lasts, "calmed down." at its end
+        // or when its user could not move this turn (CancelMultiTurnMoves).
+        if b.mons[side].status2 & 0x70 != 0 {
+            while let Some(sleeper) = (0..2).find(|&i| b.mons[i].status & 7 != 0 && b.mons[i].ability != 43) {
+                b.mons[sleeper].status &= !7;
+                b.mons[sleeper].status2 &= !(1 << 27);
+                run_script(b, data, "BattleScript_MonWokeUpInUproar", sleeper, 0)?;
+            }
+            b.mons[side].status2 -= 1 << 4;
+            let chooser = if b.unable[side] {
+                cancel_multi(b, side);
+                1 // B_MSG_UPROAR_ENDS
+            } else if b.mons[side].status2 & 0x70 != 0 {
+                b.mons[side].status2 |= 1 << 12;
+                0 // B_MSG_UPROAR_CONTINUES
+            } else {
+                cancel_multi(b, side);
+                1
+            };
+            let mut r = script_run(data, "BattleScript_PrintUproarOverTurns", side, 0)?;
+            r.chooser = chooser;
+            interpret(b, data, r, 0)?;
         }
         // ENDTURN_THRASH: one turn less; a Pokémon that could not move this turn stops; at the last turn it is
         // confused by fatigue (SetMoveEffect, primary: OWN TEMPO stops it silently).
@@ -2841,6 +2881,104 @@ old {:?}", new.log, old.log);
             }
             last = now;
         }
+    }
+
+    /// Fable's review: the doubled power reaches the damage. FURY CUTTER's second hit does what typed_damage_as gives
+    /// at twice the power, with the same draws in FireRed's order (accuracy, critical, the 85-100 roll).
+    #[test]
+    fn fury_cutter_s_second_hit_hits_at_twice_the_power() {
+        let (d, all) = data();
+        let mv = move_of(&all, "MOVE_FURY_CUTTER").unwrap();
+        let mut checked = 0;
+        for seed in 1..80 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_FURY_CUTTER"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            if !run_move(&mut b, &all, 0, 0).unwrap().hit || b.fury_cutter[0] != 1 {
+                continue;
+            }
+            let mut rng = b.rng.clone();
+            if u32::from(rng.next() % 100 + 1) > u32::from(mv.accuracy) {
+                continue;
+            }
+            let critical = rng.next() % 16 == 0;
+            let (base, _) = battle::typed_damage_as(&b.mons[0], &b.mons[1], 2 * mv.power, mv.move_type, critical, battle::is_physical(b.split, &mv));
+            let expected = (base * (100 - u32::from(rng.next() % 16)) / 100).max(1) as u16;
+            let hp = b.mons[1].hp;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!((b.fury_cutter[0], hp - b.mons[1].hp), (2, expected), "seed {seed}");
+            checked += 1;
+        }
+        assert!(checked >= 10, "{checked}");
+    }
+
+    /// M3: UPROAR locks its user in for two to five turns with "caused an UPROAR!", one PP; each end of turn says
+    /// "is making an UPROAR!" until "calmed down."; while it lasts every sleeper but a SOUNDPROOF one wakes ("woke
+    /// up in the UPROAR!") at the end of the turn, and a sleeper about to move wakes there (the canceller).
+    #[test]
+    fn uproar_keeps_everyone_awake() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_UPROAR"));
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let mut full = false;
+        for seed in 1..40 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_UPROAR", "MOVE_GROWL"], &["MOVE_GROWL"]);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            let pp = b.mons[0].pp[0];
+            b.play(&d2, 0).unwrap();
+            if !b.log.iter().any(|l| l == "BULBASAUR caused an UPROAR!") {
+                continue; // missed
+            }
+            let turns = 1 + ((b.mons[0].status2 >> 4) & 7);
+            assert!((2..=5).contains(&turns), "{turns}");
+            let mut played = 1;
+            while !b.log.iter().any(|l| l == "BULBASAUR calmed down.") && played < 7 {
+                assert!(b.log.iter().any(|l| l == "BULBASAUR is making an UPROAR!"), "{:?}", b.log);
+                b.play(&d2, 1).unwrap();
+                assert!(!b.log.iter().any(|l| l == "BULBASAUR used GROWL!"), "{:?}", b.log);
+                played += 1;
+            }
+            assert_eq!(played, turns, "seed {seed}");
+            assert_eq!(b.mons[0].pp[0], pp - 1, "one PP");
+            assert_eq!(b.mons[0].status2 & ((1 << 12) | 0x70), 0);
+            full = true;
+            break;
+        }
+        assert!(full);
+        set_on(false);
+        // The end of the turn wakes a sleeper; a SOUNDPROOF one sleeps on.
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_UPROAR"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        b.chosen_move = [Some("MOVE_UPROAR".into()), Some("MOVE_GROWL".into())];
+        b.mons[0].status2 |= (1 << 12) | (3 << 4);
+        b.mons[1].status = 3;
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].status & 7, 0);
+        assert_eq!(b.log[..2].to_vec(), vec!["Foe PIDGEY woke up in the UPROAR!".to_string(), "BULBASAUR is making an UPROAR!".to_string()]);
+        b.mons[1].status = 3;
+        b.mons[1].ability = 43; // SOUNDPROOF
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].status & 7, 3);
+        // The canceller: a sleeper about to move during an UPROAR wakes, then moves.
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_UPROAR"], &all);
+        b.mons[1].status2 |= 0x20;
+        b.mons[0].status = 3;
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].status & 7, 0);
+        assert_eq!(b.log.first().map(String::as_str), Some("BULBASAUR woke up in the UPROAR!"));
+        assert!(b.log.iter().any(|l| l == "BULBASAUR used GROWL!"), "{:?}", b.log);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
