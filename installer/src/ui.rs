@@ -99,6 +99,8 @@ pub struct App {
     not_added_again: Vec<String>,
     /// `--pictures`: each page drawn and saved, nothing else done.
     pictures: Option<crate::pictures::Pictures>,
+    /// The parts that drew wider than their panel last frame (the pictures' overflow check).
+    wide: Vec<&'static str>,
 }
 
 impl App {
@@ -161,6 +163,7 @@ impl App {
             imports: None,
             not_added_again: Vec::new(),
             pictures: pictures.map(crate::pictures::Pictures::new),
+            wide: Vec::new(),
         }
     }
 
@@ -527,14 +530,31 @@ impl eframe::App for App {
         if let Some(p) = self.pictures.as_mut() {
             if let Some(page) = p.page() {
                 // Working and Done need an install to show: a made-up one, halfway or finished.
-                if page != self.page {
+                if page != self.page || p.current() == Some("game-files-long") {
                     self.job = matches!(page, Page::Working | Page::Done).then(|| crate::pictures::sample_job(page == Page::Done));
                     self.started = Some(Instant::now());
                 }
+                // The longest names and a problem on every row (L3): a 120-letter path for each file.
+                if p.current() == Some("game-files") {
+                    for pick in [&mut self.game, &mut self.update] {
+                        pick.clear();
+                    }
+                    self.rom.clear();
+                    self.keys.clear();
+                }
+                if p.current() == Some("game-files-long") && self.rom.path.is_none() {
+                    let long = |f: &str| PathBuf::from(format!(r"C:\{}\{f}", "Very long folder name ".repeat(5).trim_end().replace(' ', "-")));
+                    let problem = "This is not the file setup expected. Choose your own copy of the game, as it came from the cartridge or the eShop.".to_string();
+                    (self.rom.path, self.rom.result) = (Some(long("Pokemon - FireRed Version (USA, Europe) (Rev 1) copy.gba")), Some(Err(problem.clone())));
+                    (self.game.path, self.game.result) = (Some(long("Pokemon Lets Go Pikachu [0100187003A36000][v0] copy.nsp")), Some(Err(problem.clone())));
+                    (self.update.path, self.update.result) = (Some(long("Pokemon Lets Go Pikachu [0100187003A36800][v131072] copy.nsp")), Some(Err(problem.clone())));
+                    (self.keys.path, self.keys.result) = (Some(long("prod.keys")), Some(Err(problem)));
+                }
                 self.page = page;
             }
-            p.frame(&ctx);
+            p.frame(&ctx, &self.wide);
         }
+        self.wide.clear();
         // A message belongs to the page it was shown on.
         if self.message_page != Some(self.page) {
             self.message = None;
@@ -569,11 +589,21 @@ impl eframe::App for App {
             .show(ui, |ui| self.steps(ui));
         egui::Panel::bottom("nav")
             .frame(Frame::new().fill(BAR).inner_margin(Margin::symmetric(24, 12)))
-            .show(ui, |ui| self.nav(ui, &ctx));
+            .show(ui, |ui| {
+                self.nav(ui, &ctx);
+                if ui.min_rect().width() > ui.max_rect().width() + 1.0 {
+                    self.wide.push("the bottom bar");
+                }
+            });
         egui::CentralPanel::default()
             .frame(Frame::new().fill(SCREEN).inner_margin(Margin::symmetric(28, 24)))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.page(ui, &ctx));
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    self.page(ui, &ctx);
+                    if ui.min_rect().width() > ui.max_rect().width() + 1.0 {
+                        self.wide.push("the page");
+                    }
+                });
             });
         if let Some(job) = &self.job {
             let s = job.status.lock().unwrap();

@@ -8,10 +8,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// The pages drawn, by name, and the two window sizes.
-pub const PAGES: [(Page, &str); 6] = [
+pub const PAGES: [(Page, &str); 7] = [
     (Page::Welcome, "welcome"),
     (Page::Location, "location"),
     (Page::GameFiles, "game-files"),
+    // The same page with the longest names and a problem on every row (L3, test 3).
+    (Page::GameFiles, "game-files-long"),
     (Page::Working, "working"),
     (Page::Done, "done"),
     (Page::Uninstall, "uninstall"),
@@ -29,12 +31,19 @@ pub struct Pictures {
     /// The picture, filled in by the window's screenshot callback.
     arrived: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     pub saved: Vec<String>,
+    /// Pictures whose page drew something wider than its panel (L3): must stay empty.
+    pub overflow: Vec<String>,
 }
 
 impl Pictures {
     pub fn new(dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
-        Self { dir, at: 0, frames: 0, asked: false, arrived: Arc::default(), saved: Vec::new() }
+        Self { dir, at: 0, frames: 0, asked: false, arrived: Arc::default(), saved: Vec::new(), overflow: Vec::new() }
+    }
+
+    /// The name of the picture being taken ("game-files-long"), to set up its page.
+    pub fn current(&self) -> Option<&'static str> {
+        self.page().map(|_| PAGES[self.at % PAGES.len()].1)
     }
 
     /// The page to show now, or None when every picture is saved (the window then closes).
@@ -50,9 +59,9 @@ impl Pictures {
 
     /// One frame: sizes the window, waits for the page to settle, asks for a picture, saves it when it
     /// arrives and moves on.
-    pub fn frame(&mut self, ctx: &egui::Context) {
+    pub fn frame(&mut self, ctx: &egui::Context, wide: &[&str]) {
         if self.page().is_none() {
-            let _ = std::fs::write(self.dir.join("setup-pictures.json"), serde_json::json!({ "saved": self.saved }).to_string());
+            let _ = std::fs::write(self.dir.join("setup-pictures.json"), serde_json::json!({ "saved": self.saved, "overflow": self.overflow }).to_string());
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -65,6 +74,9 @@ impl Pictures {
         let shot = self.arrived.lock().unwrap().take();
         if let Some(image) = shot {
             let name = self.name();
+            if !wide.is_empty() {
+                self.overflow.push(format!("{name}: {}", wide.join(", ")));
+            }
             if save_png(&self.dir.join(&name), &image).is_ok() {
                 self.saved.push(name);
             }

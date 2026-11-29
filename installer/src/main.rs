@@ -67,9 +67,12 @@ fn main() {
     if let Some(dir) = arg_value(&args, "--pictures") {
         let viewport = eframe::egui::ViewportBuilder::default().with_inner_size([900.0, 640.0]).with_visible(false);
         let options = eframe::NativeOptions { viewport, ..Default::default() };
-        let pictures = Some(PathBuf::from(dir));
+        let pictures = Some(PathBuf::from(&dir));
         let _ = eframe::run_native("FireRed Reforged 3D Setup", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, false, pictures)))));
-        return;
+        // Exit 3 when a page drew wider than its panel (L3's overflow check), so a script can fail on it.
+        let list: serde_json::Value = std::fs::read_to_string(PathBuf::from(&dir).join("setup-pictures.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let wide = list["overflow"].as_array().is_none_or(|o| !o.is_empty());
+        std::process::exit(if wide { 3 } else { 0 });
     }
     // One setup at a time: two would share (and wipe) the same work folder.
     if !system::single_instance() {
