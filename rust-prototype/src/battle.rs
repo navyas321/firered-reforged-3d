@@ -1054,6 +1054,12 @@ pub struct Battle {
     /// FireRed side timers: zero is inactive; Safeguard is initialized to five.
     #[serde(default)]
     pub safeguard_turns: [u8; 2],
+    /// gLockedMoves: the move a side is locked into while STATUS2_MULTIPLETURNS or STATUS2_RECHARGE is on (the new
+    /// engine's two-turn and recharge moves, M3); and gDisableStructs[].rechargeTimer.
+    #[serde(default)]
+    pub locked_move: [Option<String>; 2],
+    #[serde(default)]
+    pub recharge_timer: [u8; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1197,6 +1203,8 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            locked_move: [None, None],
+            recharge_timer: [0; 2],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1230,6 +1238,8 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            locked_move: [None, None],
+            recharge_timer: [0; 2],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1259,6 +1269,8 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            locked_move: [None, None],
+            recharge_timer: [0; 2],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1669,6 +1681,7 @@ impl Battle {
             return false;
         }
         self.mons[actor].status2 &= !(1 << 3);
+        self.cancel_multi_turn(actor);
         self.log.push(format!("{} flinched!", self.mons[actor].name));
         true
     }
@@ -1676,6 +1689,39 @@ impl Battle {
         for mon in &mut self.mons {
             mon.status2 &= !(1 << 3);
         }
+        // TurnValuesCleanUp: the recharge timer runs down, and its status goes with it.
+        for side in 0..2 {
+            if self.recharge_timer[side] != 0 {
+                self.recharge_timer[side] -= 1;
+                if self.recharge_timer[side] == 0 {
+                    self.mons[side].status2 &= !(1 << 22);
+                }
+            }
+        }
+    }
+    /// The slot of the move a side is locked into this turn (STATUS2_MULTIPLETURNS or STATUS2_RECHARGE): FireRed
+    /// skips that side's choice, the AI's included, and uses the locked move.
+    fn locked_slot(&self, side: usize) -> Option<usize> {
+        if self.mons[side].status2 & ((1 << 12) | (1 << 22)) == 0 {
+            return None;
+        }
+        let id = self.locked_move[side].as_ref()?;
+        self.mons[side].moves.iter().position(|m| m == id)
+    }
+    /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
+    fn cancel_multi_turn(&mut self, side: usize) {
+        self.mons[side].status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
+    }
+    /// CANCELLER_RECHARGE: the turn after a recharge move goes to recharging.
+    fn recharge_stops(&mut self, actor: usize) -> bool {
+        if self.mons[actor].status2 & (1 << 22) == 0 {
+            return false;
+        }
+        self.mons[actor].status2 &= !(1 << 22);
+        self.recharge_timer[actor] = 0;
+        self.cancel_multi_turn(actor);
+        self.log.push(format!("{} must recharge!", self.mons[actor].name));
+        true
     }
     fn thaw_for_move(&mut self, actor: usize, effect: &str) {
         if effect == "EFFECT_THAW_HIT" && self.mons[actor].status & (1 << 5) != 0 {
@@ -1847,15 +1893,22 @@ impl Battle {
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             return Ok(());
         }
-        let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
-        let slot = ai.slot;
-        self.last_ai = Some(ai);
+        let slot = match self.locked_slot(1) {
+            Some(slot) => slot,
+            None => {
+                let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
+                let slot = ai.slot;
+                self.last_ai = Some(ai);
+                slot
+            }
+        };
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
         let mv = &data.moves[&id];
         if self.sleep_stops(1)
             || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
+            || self.recharge_stops(1)
             || self.flinch_stops(1)
             || self.confusion_stops(1, data)
             || self.paralysis_stops(1)
@@ -2015,12 +2068,21 @@ impl Battle {
         if self.winner.is_some() {
             return Err("Battle has ended; reset to play again".into());
         }
-        if player_slot >= self.mons[0].moves.len() || self.mons[0].pp[player_slot] == 0 {
+        let player_locked = self.locked_slot(0);
+        let player_slot = player_locked.unwrap_or(player_slot);
+        if player_slot >= self.mons[0].moves.len() || (player_locked.is_none() && self.mons[0].pp[player_slot] == 0) {
             return Err("That move has no PP".into());
         }
-        let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
-        let slots = [player_slot, ai.slot];
-        self.last_ai = Some(ai);
+        let enemy_slot = match self.locked_slot(1) {
+            Some(slot) => slot,
+            None => {
+                let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
+                let slot = ai.slot;
+                self.last_ai = Some(ai);
+                slot
+            }
+        };
+        let slots = [player_slot, enemy_slot];
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         self.log.clear();
@@ -2053,6 +2115,7 @@ impl Battle {
             let mv = &data.moves[&id];
             if self.sleep_stops(actor)
                 || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
+                || self.recharge_stops(actor)
                 || self.flinch_stops(actor)
                 || self.confusion_stops(actor, data)
                 || self.paralysis_stops(actor)

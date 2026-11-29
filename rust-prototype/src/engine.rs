@@ -75,7 +75,26 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_TRI_ATTACK", 9),
     ("MOVE_EFFECT_RECOIL_25", 14),
     ("MOVE_EFFECT_RECOIL_33", 38),
+    ("MOVE_EFFECT_CHARGING", 12),
+    ("MOVE_EFFECT_RECHARGE", 29),
 ];
+
+/// sStatusFlagsForMoveEffects for the effects built so far: (status1, status2) bits.
+fn status_flags(effect: u8) -> Option<(u32, u32)> {
+    Some(match effect {
+        1 => (7, 0),
+        2..=6 => (1 << (effect + 1), 0),
+        7 => (0, 7),
+        8 => (0, 1 << 3),
+        12 => (0, 1 << 12),
+        29 => (0, 1 << 22),
+        _ => return None,
+    })
+}
+/// CancelMultiTurnMoves (nobody can be semi-invulnerable, roll out or fury cut yet).
+fn cancel_multi_turn(mon: &mut battle::Mon) {
+    mon.status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
+}
 const AFFECTS_USER: u8 = 1 << 6;
 const CERTAIN: u8 = 1 << 7;
 /// statbuffchange's flags (include/constants/battle_script_commands.h).
@@ -169,6 +188,7 @@ fn status2_bits(arg: &str) -> Option<u32> {
     match arg {
         "STATUS2_SUBSTITUTE" => Some(1 << 24),
         "STATUS2_CONFUSION" => Some(7),
+        "STATUS2_MULTIPLETURNS" => Some(1 << 12),
         _ => None,
     }
 }
@@ -179,7 +199,8 @@ fn args_built(op: &str, args: &[String]) -> bool {
     match op {
         "setmoveeffect" => effect_byte(a(0)).is_some(),
         "orword" | "orbyte" | "bicword" | "bicbyte" => flag_target(op, a(0), a(1)).is_some(),
-        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER") || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
+        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER" | "sB_ANIM_TURN")
+            || (a(0) == "sTWOTURN_STRINGID" && twoturn_value(a(1)).is_some()) || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
         "jumpifbyte" => {
             compare(a(0), 0, 0).is_some()
                 && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some()) || (a(1) == "gMoveResultFlags" && result_flag(a(2)).is_some()))
@@ -189,8 +210,14 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "jumpifhasnohp" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER"),
         "jumpiftype" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && battle::type_value(a(1)).is_ok(),
         "jumpifsideaffecting" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && a(1) == "SIDE_STATUS_SAFEGUARD",
-        "jumpifhalfword" => a(0) == "CMP_EQUAL" && a(1) == "gChosenMove",
-        "copybyte" => (a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT") || (a(0) == "gEffectBattler" && a(1) == "gBattlerTarget"),
+        "jumpifhalfword" => (a(0) == "CMP_EQUAL" && a(1) == "gChosenMove") || (a(0) == "CMP_COMMON_BITS" && a(1) == "gBattleWeather"),
+        "jumpifword" => a(1) == "gHitMarker" && compare(a(0), 0, 0).is_some() && bits_of(a(2), hit_marker_bit).is_some(),
+        "jumpifabilitypresent" => a(0).starts_with("ABILITY_"),
+        "copybyte" => {
+            (a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT")
+                || (a(0) == "gEffectBattler" && a(1) == "gBattlerTarget")
+                || (a(0) == "cMULTISTRING_CHOOSER" && a(1) == "sTWOTURN_STRINGID")
+        }
         "addbyte" => a(0) == "sMULTIHIT_STRING + 4",
         "copyarray" => a(0) == "gBattleTextBuff1" && a(1) == "sMULTIHIT_STRING",
         "moveendto" | "moveendcase" | "moveendfrom" => moveend_case(a(0)).is_some(),
@@ -257,6 +284,16 @@ struct Run {
     hit_marker: u32,
     /// Whether this hit's damagecalc has set the type's result flags already (typecalc then adds only LEVITATE).
     typed: bool,
+    /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
+    twoturn: usize,
+}
+
+/// B_MSG_TURN1_* (include/constants/battle_string_ids.h).
+fn twoturn_value(arg: &str) -> Option<usize> {
+    ["B_MSG_TURN1_RAZOR_WIND", "B_MSG_TURN1_SOLAR_BEAM", "B_MSG_TURN1_SKULL_BASH", "B_MSG_TURN1_SKY_ATTACK", "B_MSG_TURN1_FLY", "B_MSG_TURN1_DIG", "B_MSG_TURN1_DIVE", "B_MSG_TURN1_BOUNCE"]
+        .iter()
+        .position(|n| *n == arg)
+        .or_else(|| arg.parse().ok())
 }
 
 /// The gHitMarker flags scripts set or clear, by name; each is a bit of `Run::hit_marker`. Read so far:
@@ -483,6 +520,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             if status != 0 || uproar || matches!(ability, 72 | 15) {
                 return Ok(Then::Next); // VITAL SPIRIT, INSOMNIA
             }
+            cancel_multi_turn(&mut b.mons[e]);
             b.mons[e].status |= u32::from(b.rng.next() & 3) + 2;
             r.chooser = 0;
             return Ok(Then::Call("BattleScript_MoveEffectSleep"));
@@ -497,7 +535,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             return Ok(Then::Call("BattleScript_BRNPrevention"));
         }
         3 => !of_type(10) && ability != 41 && status == 0,
-        // No weather yet, so never "harsh sunlight".
+        // No weather yet, so never "harsh sunlight". A freeze ends a multi-turn move (below).
         4 => !of_type(15) && status == 0 && ability != 40,
         5 if ability == 7 => {
             if sure {
@@ -547,6 +585,18 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 Then::Call("BattleScript_StatDown")
             });
         }
+        // CHARGING: locked into the move for its second turn. RECHARGE: the next turn goes to recharging.
+        12 | 29 => {
+            let flag = status_flags(effect).map_or(0, |f| f.1);
+            if mon.status2 & flag == 0 {
+                b.mons[e].status2 |= flag;
+                b.locked_move[e] = Some(r.move_id.clone());
+                if effect == 29 {
+                    b.recharge_timer[e] = 2;
+                }
+            }
+            return Ok(Then::Next);
+        }
         // RECOIL_25 (TAKE DOWN, STRUGGLE) and RECOIL_33 (DOUBLE-EDGE): a share of what the hit took, at least 1.
         14 | 38 => {
             r.damage = i64::from((r.hp_dealt / if effect == 14 { 4 } else { 3 }).max(1));
@@ -566,6 +616,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         return Ok(Then::Next);
     }
     // Synchronize (MOVEEND_SYNCHRONIZE_TARGET) is not built yet: today's rules have no Synchronize either.
+    if effect == 4 {
+        cancel_multi_turn(&mut b.mons[e]);
+    }
     b.mons[e].status |= 1 << (effect + 1);
     r.chooser = 0; // B_MSG_STATUSED
     Ok(Then::Call(match effect {
@@ -615,6 +668,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
         moveend_again: false,
         hit_marker: 0,
         typed: false,
+        twoturn: 0,
     };
 
     eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
@@ -713,6 +767,9 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             "setbyte" => match arg(0) {
                 "sDMG_MULTIPLIER" => r.multiplier = arg(1).parse().unwrap_or(1),
                 "cMULTISTRING_CHOOSER" => r.chooser = arg(1).parse().unwrap_or(0),
+                "sTWOTURN_STRINGID" => r.twoturn = twoturn_value(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))?,
+                // The animation's turn: the director's (M4).
+                "sB_ANIM_TURN" => {}
                 "sMULTIHIT_EFFECT" => r.multihit_effect = if arg(1) == "0" { 0 } else { effect_byte(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))? },
                 other => return Err(format!("{}: setbyte {other} is not built yet", r.move_id)),
             },
@@ -781,14 +838,16 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                 }
             }
             // gChosenMove is the move being used: nothing calls another move yet (SLEEP TALK, METRONOME).
-            "jumpifhalfword" => {
-                if arg(0) != "CMP_EQUAL" || arg(1) != "gChosenMove" {
-                    return Err(format!("{}: jumpifhalfword {} {} is not built yet", r.move_id, arg(0), arg(1)));
+            "jumpifhalfword" => match arg(1) {
+                "gChosenMove" if arg(0) == "CMP_EQUAL" => {
+                    if r.move_id == arg(2) {
+                        jump(&mut r, arg(3))?;
+                    }
                 }
-                if r.move_id == arg(2) {
-                    jump(&mut r, arg(3))?;
-                }
-            }
+                // There is no weather in a battle yet: gBattleWeather is 0, which has no bits in common with any.
+                "gBattleWeather" if arg(0) == "CMP_COMMON_BITS" => {}
+                other => return Err(format!("{}: jumpifhalfword {} {other} is not built yet", r.move_id, arg(0))),
+            },
             "jumpifmovehadnoeffect" => {
                 if r.out.result & NO_EFFECT != 0 {
                     jump(&mut r, arg(0))?;
@@ -809,7 +868,9 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             "addbyte" => r.hits += 1,
             "copyarray" => r.buff1 = r.hits.to_string(),
             "copybyte" => {
-                if arg(0) == "gEffectBattler" {
+                if arg(0) == "cMULTISTRING_CHOOSER" {
+                    r.chooser = r.twoturn;
+                } else if arg(0) == "gEffectBattler" {
                     r.eff = r.foe;
                 } else {
                     r.effect = r.multihit_effect;
@@ -964,6 +1025,29 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             // The save's game statistics (GAME_STAT_USED_STRUGGLE and the like): the game keeps none, so there is
             // nothing to count yet.
             "incrementgamestat" => {}
+            "clearstatusfromeffect" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let (s1, s2) = status_flags(r.effect).ok_or_else(|| format!("{}: clearstatusfromeffect for effect {} is not built yet", r.move_id, r.effect))?;
+                b.mons[side].status &= !s1;
+                b.mons[side].status2 &= !s2;
+                r.effect = 0;
+                r.multihit_effect = 0;
+            }
+            "jumpifword" => {
+                if arg(1) != "gHitMarker" {
+                    return Err(format!("{}: jumpifword {} is not built yet", r.move_id, arg(1)));
+                }
+                let bits = bits_of(arg(2), hit_marker_bit).ok_or_else(|| format!("{}: jumpifword {}", r.move_id, arg(2)))?;
+                if compare(arg(0), r.hit_marker as usize, bits as usize).ok_or_else(|| format!("{}: jumpifword {}", r.move_id, arg(0)))? {
+                    jump(&mut r, arg(3))?;
+                }
+            }
+            "jumpifabilitypresent" => {
+                let ability = data.abilities.iter().position(|a| a == arg(0)).ok_or_else(|| format!("{}: no ability {}", r.move_id, arg(0)))?;
+                if b.mons.iter().any(|m| usize::from(m.ability) == ability && m.hp != 0) {
+                    jump(&mut r, arg(1))?;
+                }
+            }
             "jumpifmove" => {
                 if r.move_id == arg(0) {
                     jump(&mut r, arg(1))?;
@@ -1048,6 +1132,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "seteffectprimary", "jumpifability", "jumpiftype", "jumpifsideaffecting", "jumpifcantmakeasleep",
         // M3: recoil and healing.
         "tryhealhalfhealth", "jumpifmove", "incrementgamestat",
+        // M3: two-turn and recharge moves.
+        "clearstatusfromeffect", "jumpifword", "jumpifabilitypresent",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -1663,6 +1749,104 @@ mod tests {
         }
         set_on(false);
         assert!(done, "TAKE DOWN never hit");
+    }
+
+    /// A played battle on the new engine with some of the whole data's moves added to today's 52.
+    fn engine_battle(d: &battle::Data, all: &BattleData, seed: u32, mine: &[&str], theirs: &[&str]) -> (Battle, battle::Data) {
+        let mut d = d.clone();
+        for m in mine.iter().chain(theirs) {
+            d.moves.insert(m.to_string(), move_of(all, m).unwrap());
+        }
+        let mut b = Battle::new(&d, seed);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, mine, all);
+        b.mons[1] = mon(&d, "Pidgey", 40, theirs, all);
+        b.mons[0].stats[3] = 999; // the player moves first
+        (b, d)
+    }
+
+    /// M3: a two-turn move charges with FireRed's line and one PP, then hits on the next turn whatever the player
+    /// picks, without spending a PP; SKULL BASH raises DEFENSE as it charges; a locked foe is not asked what to do.
+    #[test]
+    fn two_turn_moves_charge_then_hit() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        for m in ["MOVE_RAZOR_WIND", "MOVE_SKULL_BASH", "MOVE_SKY_ATTACK", "MOVE_SOLAR_BEAM", "MOVE_HYPER_BEAM"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let (mut b, d2) = engine_battle(&d, &all, 3, &["MOVE_RAZOR_WIND", "MOVE_GROWL"], &["MOVE_GROWL"]);
+        let (pp, hp) = (b.mons[0].pp[0], b.mons[1].hp);
+        b.play(&d2, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "BULBASAUR whipped up a whirlwind!"), "{:?}", b.log);
+        assert_eq!((b.mons[0].pp[0], b.mons[1].hp), (pp - 1, hp), "{:?}", b.log);
+        assert_ne!(b.mons[0].status2 & (1 << 12), 0);
+        // Next turn the player picks GROWL; RAZOR WIND comes instead, with no PP spent.
+        b.play(&d2, 1).unwrap();
+        assert!(b.log.iter().any(|l| l == "BULBASAUR used RAZOR WIND!"), "{:?}", b.log);
+        assert!(!b.log.iter().any(|l| l.contains("BULBASAUR used GROWL")), "{:?}", b.log);
+        assert_eq!((b.mons[0].pp[0], b.mons[0].pp[1]), (pp - 1, all.moves["MOVE_GROWL"].pp as u8));
+        assert_eq!(b.mons[0].status2 & (1 << 12), 0);
+        // SKULL BASH: DEFENSE up as it charges.
+        let (mut b, d2) = engine_battle(&d, &all, 3, &["MOVE_SKULL_BASH"], &["MOVE_GROWL"]);
+        b.play(&d2, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "BULBASAUR lowered its head!") && b.log.iter().any(|l| l == "BULBASAUR's DEFENSE rose!"), "{:?}", b.log);
+        assert_eq!(b.mons[0].stages[1], 7);
+        // A foe locked into RAZOR WIND: the AI is not asked on its second turn (no draw for it).
+        let (mut b, d2) = engine_battle(&d, &all, 9, &["MOVE_GROWL"], &["MOVE_RAZOR_WIND", "MOVE_GROWL"]);
+        b.mons[1].status2 |= 1 << 12;
+        b.locked_move[1] = Some("MOVE_RAZOR_WIND".into());
+        b.last_ai = None;
+        b.play(&d2, 0).unwrap();
+        assert!(b.last_ai.is_none(), "the AI was asked");
+        assert!(b.log.iter().any(|l| l.ends_with("PIDGEY used RAZOR WIND!")), "{:?}", b.log);
+        set_on(false);
+    }
+
+    /// M3: HYPER BEAM: after a hit the next turn goes to "must recharge!" (no move, not asked), then the player
+    /// chooses again; after a miss there is nothing to recharge. A flinch ends a charging move (CANCELLER_FLINCH).
+    #[test]
+    fn recharge_takes_the_next_turn_and_a_flinch_ends_a_charge() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let mut checked = [false; 2];
+        for seed in 1..60 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_HYPER_BEAM", "MOVE_GROWL"], &["MOVE_GROWL"]);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.play(&d2, 0).unwrap();
+            let hit = b.mons[1].hp < 999;
+            checked[usize::from(hit)] = true;
+            b.play(&d2, 1).unwrap();
+            if hit {
+                assert!(b.log.iter().any(|l| l == "Bulbasaur must recharge!"), "{:?}", b.log);
+                assert!(!b.log.iter().any(|l| l.starts_with("BULBASAUR used")), "{:?}", b.log);
+                b.play(&d2, 1).unwrap();
+                assert!(b.log.iter().any(|l| l == "BULBASAUR used GROWL!"), "{:?}", b.log);
+            } else {
+                assert!(b.log.iter().any(|l| l == "BULBASAUR used GROWL!"), "{:?}", b.log);
+            }
+        }
+        assert_eq!(checked, [true, true]);
+        // A flinch on the second turn of a charge (a faster BITE): the move is lost and the lock ends.
+        let mut seen = false;
+        for seed in 1..400 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_BITE"], &["MOVE_RAZOR_WIND", "MOVE_GROWL"]);
+            b.mons[0] = mon(&d2, "Bulbasaur", 20, &["MOVE_BITE"], &all);
+            b.mons[0].stats[3] = 999;
+            b.mons[1].status2 |= 1 << 12;
+            b.locked_move[1] = Some("MOVE_RAZOR_WIND".into());
+            b.play(&d2, 0).unwrap();
+            if b.log.iter().any(|l| l.ends_with("flinched!")) {
+                assert_eq!(b.mons[1].status2 & (1 << 12), 0, "{:?}", b.log);
+                assert!(!b.log.iter().any(|l| l.contains("used RAZOR WIND")), "{:?}", b.log);
+                seen = true;
+                break;
+            }
+        }
+        set_on(false);
+        assert!(seen, "no flinch in 400 seeds");
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
