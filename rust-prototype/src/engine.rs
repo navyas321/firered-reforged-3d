@@ -7,8 +7,32 @@
 //! stops the move with an error naming it, so how far the engine has got is never guessed. Behind a hidden
 //! switch until M4: today's battles still run `Battle::play`. The battle's names stay as they are (`mons`, `log`,
 //! `used`, `winner`, design note M0 part 2), so the screens read the new engine unchanged.
-use crate::battle::{self, Battle, Mon};
+use crate::battle::{self, Battle};
 use crate::battle_data::BattleData;
+
+/// The whole battle data the engine runs on, once loaded, and the hidden switch (`--new-engine`) that turns it
+/// on for battles (M2 to M4; M4 makes it the only way).
+static DATA: std::sync::OnceLock<BattleData> = std::sync::OnceLock::new();
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Loads the data and turns the engine on for battles.
+pub fn enable(data: BattleData) {
+    let _ = DATA.set(data);
+    ON.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+/// The engine's data while it is on.
+pub fn active() -> Option<&'static BattleData> {
+    let on = TEST_ON.with(|t| t.get()).unwrap_or_else(|| ON.load(std::sync::atomic::Ordering::Relaxed));
+    if on { DATA.get() } else { None }
+}
+thread_local! {
+    /// A test's own switch, so tests that run side by side never see each other's (unit tests only).
+    static TEST_ON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+#[cfg(test)]
+fn set_on(on: bool) {
+    TEST_ON.with(|t| t.set(Some(on)));
+}
 
 /// What a move's script left to show: its lines are in the battle's `log`, the "used" line marked in `used`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +109,7 @@ pub fn run_move(b: &mut Battle, data: &BattleData, actor: usize, slot: usize) ->
     let mv = move_of(data, &move_id)?;
     let mut r = Run { pc, stack: vec![], actor, foe: 1 - actor, move_id, mv, out: Outcome::default(), damage: 0, multiplier: 1 };
     let mut crit_roll = false;
+    eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
     for _ in 0..10_000 {
         let Some((op, args)) = data.instructions.get(r.pc).cloned() else { return Err(format!("ran off the scripts at {}", r.pc)) };
         r.pc += 1;
@@ -241,9 +266,9 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
 
 /// A test battle's Pokémon: today's data for the kind, a move list of the whole data's moves.
 #[cfg(test)]
-fn mon(data: &battle::Data, species: &str, level: u16, moves: &[&str], all: &BattleData) -> Mon {
+fn mon(data: &battle::Data, species: &str, level: u16, moves: &[&str], all: &BattleData) -> battle::Mon {
     let index = data.species.iter().position(|s| s.name == species).unwrap();
-    let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+    let mut m = battle::Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
     m.moves = moves.iter().map(|s| s.to_string()).collect();
     m.pp = moves.iter().map(|s| all.moves[*s].pp as u8).collect();
     m
@@ -303,6 +328,31 @@ mod tests {
         if out.result & MISSED == 0 {
             assert_eq!(b.mons[1].hp, hp);
             assert!(b.log.iter().any(|l| l.starts_with("It doesn't affect")), "{:?}", b.log);
+        }
+    }
+
+    /// M2: a whole battle of plain hits gives the same HP, winner and random draws on both engines (only the
+    /// lines differ: the new engine prints FireRed's own).
+    #[test]
+    fn a_battle_of_plain_hits_ends_the_same_on_both_engines() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let fight = |on: bool, seed: u32| {
+            set_on(on);
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 12, &["MOVE_TACKLE", "MOVE_POUND"], &all);
+            b.mons[1] = mon(&d, "Rattata", 11, &["MOVE_TACKLE"], &all);
+            let mut turns = 0;
+            while b.winner.is_none() && turns < 40 {
+                b.play(&d, turns % 2).unwrap();
+                turns += 1;
+            }
+            set_on(false);
+            (b.mons[0].hp, b.mons[1].hp, b.winner, b.rng.calls, b.mons[0].pp.clone(), turns)
+        };
+        for seed in [1, 7, 42, 1234] {
+            assert_eq!(fight(true, seed), fight(false, seed), "seed {seed}");
         }
     }
 

@@ -1829,6 +1829,16 @@ impl Battle {
             return Ok(());
         }
         self.thaw_for_move(1, &mv.effect);
+        // M2 (hidden switch): a move whose whole script is built runs on the new engine.
+        if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
+            crate::engine::run_move(self, all, 1, slot)?;
+            if self.mons[0].hp == 0 {
+                self.resolve_faint(data, 1);
+            } else {
+                self.end_turn_status_damage(data);
+            }
+            return Ok(());
+        }
         self.mons[1].pp[slot] = self.mons[1].pp[slot].saturating_sub(1);
         self.mons[1].last_move = Some(id.clone());
         self.used.push((self.log.len(), 1));
@@ -2009,6 +2019,19 @@ impl Battle {
                 continue;
             }
             self.thaw_for_move(actor, &mv.effect);
+            // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
+            // battle's tutorial (which keeps its own lines).
+            if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
+                crate::engine::run_move(self, all, actor, slots[actor])?;
+                if self.mons[foe].hp == 0 {
+                    self.resolve_faint(data, actor);
+                    break;
+                }
+                if self.winner.is_some() {
+                    break;
+                }
+                continue;
+            }
             self.mons[actor].pp[slots[actor]] -= 1;
             self.mons[actor].last_move = Some(id.clone());
             self.used.push((self.log.len(), actor));

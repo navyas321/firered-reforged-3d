@@ -354,6 +354,17 @@ fn main() {
             std::process::exit(1)
         }
     };
+    // `--new-engine` (hidden, BL-3039 M2 to M4): moves whose whole FireRed script is built run on the new
+    // battle engine; the rest still on today's rules. Off unless asked for.
+    if args.iter().any(|a| a == "--new-engine") {
+        match firered_native_prototype::battle_data::BattleData::load(&path.with_file_name("battle_all.json")) {
+            Ok(all) => {
+                eprintln!("[engine] the new battle engine is on");
+                firered_native_prototype::engine::enable(all);
+            }
+            Err(e) => eprintln!("[engine] not on: {e}"),
+        }
+    }
     let asset_root = if base.join("assets").is_dir() {
         base.join("assets")
     } else {
