@@ -6,9 +6,11 @@ name: Build and release
 # - push / pull request / manual run: build, test, upload the setup exe as a workflow artifact
 # - push a tag like v0.2.0 (it must match the VERSION file): the same build, published as a release
 # The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
-# - documentation-only changes need none; "windows" is then skipped, which counts as passing;
+# - it runs the wording and licence checks first, so a documentation-only change is still checked;
+# - documentation-only changes need no build; "windows" is then skipped, which counts as passing;
 # - a push to main whose tree already has a green run (the merged pull request's) is not built again;
 # - pushes to the release's working branch (next/**) are built as a net nobody waits for.
+# - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
 
 on:
   push:
@@ -23,8 +25,10 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  # Never cancel a tag (release) build; newer pushes to a branch replace older runs.
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  # Only a pull request's newer push replaces its older run. Pushes to main, next/** and tags are never
+  # cancelled: on the working branch, with commits minutes apart, the run going finishes and only the
+  # newest waiting push runs after it.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   decide:
@@ -36,6 +40,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Player-facing wording (README, release notes, setup and game text)
+        run: python3 .github/scripts/check_wording.py
+      - name: The project's licence is the published text
+        run: python3 .github/scripts/check_licence.py
       - name: Is a build needed?
         id: decide
         env:
@@ -74,7 +82,9 @@ jobs:
 
   windows:
     needs: decide
-    if: needs.decide.outputs.build == 'true'
+    # Built when "decide" says so, and whenever "decide" did not succeed (a skipped required check counts
+    # as passing, so a failed decision must not skip the build).
+    if: ${{ !cancelled() && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 90
     defaults:
