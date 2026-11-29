@@ -370,7 +370,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         panel.spawn((SlotRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
             for slot in 0..6 {
                 let action = Action::Slot(slot);
-                row.spawn((Button,action,Node{width:percent(32),padding:UiRect::all(px(10)),..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
+                row.spawn((Button,action,Node{height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
                     .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));});
             }
         });
@@ -378,7 +378,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         panel.spawn((LearnRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
             for choice in 0..5 {
                 let action = Action::Forget(choice);
-                row.spawn((Button,action,Node{width:percent(if choice < 4 { 24 } else { 49 }),padding:UiRect::all(px(10)),..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
+                row.spawn((Button,action,Node{height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
                     .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));});
             }
         });
@@ -508,13 +508,15 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
 /// Whether this battle has the thing a button stands for: a move in that slot, a ball and running only
 /// against a wild Pokémon, the team in a world battle, and Restart and Return only in the rival's own
 /// battle. A button without it is not drawn at all (0.6.1: no "-" pills).
-pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool) -> bool {
+pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool, party: usize) -> bool {
     match action {
         Action::Move(slot) => slot < own_moves,
         Action::Catch | Action::Run => is_wild,
         Action::Team => integrated,
         Action::Reset | Action::Close => !integrated,
-        Action::Slot(_) | Action::Forget(_) => true,
+        // The chooser has a button for each Pokémon in the team, and no empty ones.
+        Action::Slot(slot) => slot < party,
+        Action::Forget(_) => true,
     }
 }
 pub(super) fn draw(
@@ -641,7 +643,7 @@ pub(super) fn draw(
     let own_moves = screen.battle.mons[0].moves.len();
     if screen.active {
         for (action, _, _, mut node) in &mut button_vis {
-            let want = if button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated) { Display::Flex } else { Display::None };
+            let want = if button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated, session.state.party.len()) { Display::Flex } else { Display::None };
             if node.display != want {
                 node.display = want;
             }
@@ -976,20 +978,21 @@ mod tests {
     #[test]
     fn a_button_is_drawn_only_for_what_the_battle_has() {
         // A wild battle in the world, two moves: both moves, the ball, running and the team.
-        let wild = |a| button_exists(a, 2, true, true);
+        let wild = |a| button_exists(a, 2, true, true, 3);
         assert!(wild(Action::Move(0)) && wild(Action::Move(1)));
         assert!(!wild(Action::Move(2)) && !wild(Action::Move(3)), "no button for a move the Pokemon does not have");
         assert!(wild(Action::Catch) && wild(Action::Run) && wild(Action::Team));
         assert!(!wild(Action::Reset) && !wild(Action::Close), "a world battle has no Restart or Return");
         // A trainer battle in the world: no ball, no running.
-        let trainer = |a| button_exists(a, 4, false, true);
+        let trainer = |a| button_exists(a, 4, false, true, 6);
         assert!((0..4).all(|s| trainer(Action::Move(s))));
         assert!(!trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
         // The rival's own battle screen: its two keys, and nothing it cannot do.
-        let rival = |a| button_exists(a, 2, false, false);
+        let rival = |a| button_exists(a, 2, false, false, 1);
         assert!(rival(Action::Reset) && rival(Action::Close));
         assert!(!rival(Action::Catch) && !rival(Action::Run) && !rival(Action::Team));
-        // The chooser's and the learning prompt's own buttons are always theirs.
-        assert!(wild(Action::Slot(5)) && wild(Action::Forget(4)));
+        // The chooser has one button for each Pokémon in the team; the learning prompt always its five.
+        assert!(wild(Action::Slot(2)) && !wild(Action::Slot(3)) && trainer(Action::Slot(5)));
+        assert!(wild(Action::Forget(4)));
     }
 }
