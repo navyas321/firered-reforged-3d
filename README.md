@@ -8,7 +8,7 @@
 ![Pallet Town in FireRed Reforged 3D](docs/screenshots/reforged-pallet.jpg)
 
 > [!IMPORTANT]
-> **This is a work in progress.** You can explore Pallet Town, Route 1 and Viridian City, choose a starter, catch wild Pokémon and build a team, battle your rival, and heal at Pokémon Centers. The rest of the story isn't playable yet.
+> **This is a work in progress.** You can explore Pallet Town, Route 1 and Viridian City, choose a starter, catch wild Pokémon and build a team that learns its moves as it levels up, battle your rival, heal at Pokémon Centers, and save from FireRed's start menu. The rest of the story isn't playable yet.
 >
 > **No game files are included.** To get the battle sprites, the music and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
@@ -114,7 +114,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story after the first rival battle. The start menu has POKéMON, SAVE and OPTION so far: the Bag, Pokédex and Trainer Card screens aren't built yet, so items can't be used. Pokémon learn new moves as they level up but don't evolve yet. Your whole team fights in wild battles, but in trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights. The PC can't be opened yet, there's no shop (Mart clerks give you Poké Balls for free), and nicknames can't be set. Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled. Gastly, Koffing and Weezing are shown without their gas. Building interiors and some townspeople still use simple stand-in models, and there are no sound effects besides the music. NIDORAN is written without its female and male signs for now. These are being worked on.
+The story after the first rival battle. The start menu has POKéMON, SAVE and OPTION so far: the Bag, Pokédex and Trainer Card screens aren't built yet, so items can't be used. Pokémon learn new moves as they level up, except some the battles can't run yet, which are remembered for later; they don't evolve yet. OPTION opens Settings in its old look. Your whole team fights in wild battles, but in trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights. The PC can't be opened yet, there's no shop (Mart clerks give you Poké Balls for free), and nicknames can't be set. Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled. Gastly, Koffing and Weezing are shown without their gas. Building interiors and some townspeople still use simple stand-in models, and there are no sound effects besides the music. NIDORAN is written without its female and male signs for now. These are being worked on.
 
 ## Credits and legal
 
