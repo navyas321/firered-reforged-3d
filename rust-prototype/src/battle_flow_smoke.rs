@@ -42,8 +42,8 @@ enum Case {
     Forget,
     /// BL-2967: the same question; B moves the cursor to "Do not learn", A: the moves stay as they were.
     Keep,
-    /// BL-2967, D-57: level 15 teaches POISON POWDER and SLEEP POWDER, which the battles can't run yet:
-    /// one line each, both remembered on the Pokémon in the order due, no question.
+    /// BL-2967, D-57: level 25 teaches SWEET SCENT, which the battles can't run yet: one line, remembered
+    /// on the Pokémon, no question. (Each move batch, BL-2968, moves this case to a move still not run.)
     Owed,
     Lose,
 }
@@ -271,7 +271,7 @@ pub(super) fn drive(
                 state.party.truncate(1);
                 let id = |n: &str| data.ids[n];
                 if let Some(m) = state.party.get_mut(0) {
-                    let target = if case == Case::Owed { 15 } else { 10 };
+                    let target = if case == Case::Owed { 25 } else { 10 };
                     if let Some(info) = data.species.get(&m.species) {
                         m.experience = data.experience[info.growth][target] - 1;
                     }
@@ -617,12 +617,9 @@ pub(super) fn drive(
                             }
                             _ => {
                                 !sm.forget_asked
-                                    && exact("Bulbasaur can't learn POISON POWDER in this version yet. It will be offered later.")
-                                    && exact("Bulbasaur can't learn SLEEP POWDER in this version yet. It will be offered later.")
+                                    && exact("Bulbasaur can't learn SWEET SCENT in this version yet. It will be offered later.")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
-                                    && lead.is_some_and(|m| {
-                                        m.level == 15 && m.owed_moves == vec![[id("MOVE_POISON_POWDER"), 15], [id("MOVE_SLEEP_POWDER"), 15]]
-                                    })
+                                    && lead.is_some_and(|m| m.level == 25 && m.owed_moves == vec![[id("MOVE_SWEET_SCENT"), 25]])
                             }
                         }
                     }
