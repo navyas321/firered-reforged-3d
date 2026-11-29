@@ -770,9 +770,9 @@ fn main() {
         .init_resource::<battle_director::Director>()
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .init_resource::<letsgo_material::LgImages>()
-        .insert_resource(letsgo_material::CharShading {
-            letsgo: args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).is_some_and(|v| v == "letsgo"),
-        })
+        .insert_resource(letsgo_material::CharShading::from_args(&args))
+        .init_resource::<letsgo_material::LookOnly>()
+        .init_resource::<letsgo_material::LgOwners>()
         .init_resource::<letsgo_material::LookPass>()
         // Controllers become key presses before any Update system reads input.
         .init_resource::<gamepad::Pad>()
