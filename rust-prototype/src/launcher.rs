@@ -76,6 +76,8 @@ pub(super) enum Act {
     Quit,
     /// RETURN TO TITLE, saving first (YES) or not (NO).
     Title { save: bool },
+    /// QUIT THE GAME from EXIT (BL-3060), saving first (YES) or not (NO).
+    Leave { save: bool },
 }
 
 /// A card's panel buttons (design section 3, LOAD GAME).
@@ -136,6 +138,8 @@ pub(super) enum Ask {
     DeleteCopy(PathBuf),
     /// In the game: FireRed's save question before the title (H-13).
     Title,
+    /// In the game: FireRed's save question before QUIT THE GAME (BL-3060).
+    Quit,
 }
 
 impl Ask {
@@ -145,7 +149,7 @@ impl Ask {
             Ask::Remove(slot, about) => format!("Delete {}? {about}. It is kept under EARLIER COPIES and can be put back.", slot.name()),
             Ask::DeleteCopy(_) => "Delete this copy for good? It cannot be brought back.".into(),
             Ask::PutBack(slot, _) => format!("Put this copy back as {}? What it holds now is kept as a copy.", slot.name()),
-            Ask::Title => super::start_menu::SAVE_QUESTION.into(),
+            Ask::Title | Ask::Quit => super::start_menu::SAVE_QUESTION.into(),
         }
     }
 }
@@ -253,7 +257,7 @@ impl Launcher {
         self.root
     }
     pub fn blocks_field(&self) -> bool {
-        self.open || self.just_changed || self.question.as_ref().is_some_and(|(a, _)| *a == Ask::Title)
+        self.open || self.just_changed || self.question.as_ref().is_some_and(|(a, _)| matches!(a, Ask::Title | Ask::Quit))
     }
     /// A YES / NO question is up (the controller answers it as SAVE's).
     pub fn asking(&self) -> bool {
@@ -262,6 +266,11 @@ impl Launcher {
     /// RETURN TO TITLE from OPTION, in the game: FireRed's save question first.
     pub fn ask_return(&mut self) {
         self.question = Some((Ask::Title, true));
+        self.just_changed = true;
+    }
+    /// QUIT THE GAME from EXIT (BL-3060): FireRed's save question first, then the game closes.
+    pub fn ask_quit(&mut self) {
+        self.question = Some((Ask::Quit, true));
         self.just_changed = true;
     }
     /// The highlighted card in the picker (the smoke walks to a card by it).
@@ -360,10 +369,18 @@ pub(super) fn controls(
             let back = matches!(pr, Press::Back);
             match (what, answer) {
                 // FireRed's save question: YES saves, NO does not, B stays in the game.
-                (Ask::Title, Some(_)) if back => l.question = None,
+                // The B that closes it must not also reach the field (where Esc with nothing open quits).
+                (Ask::Title | Ask::Quit, Some(_)) if back => {
+                    l.question = None;
+                    l.just_changed = true;
+                }
                 (Ask::Title, Some(save)) => {
                     l.question = None;
                     l.pending = Some(Act::Title { save });
+                }
+                (Ask::Quit, Some(save)) => {
+                    l.question = None;
+                    l.pending = Some(Act::Leave { save });
                 }
                 (Ask::NewGame, Some(true)) => {
                     l.question = None;

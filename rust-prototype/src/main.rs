@@ -1040,11 +1040,22 @@ fn input(
         let world = s.world.clone();
         title_screen.open_on(session.folder(), &world);
     }
+    // QUIT THE GAME from EXIT (BL-3060): FireRed's YES saves first; then the game closes.
+    // A save that fails keeps the game open, with the reason shown.
+    if let Some(launcher::Act::Leave { save }) = title_screen.pending {
+        title_screen.pending = None;
+        match if save { session.save_now(&s.game).map(|_| ()) } else { Ok(()) } {
+            Ok(()) => {
+                exit.write(AppExit::Success);
+            }
+            Err(e) => session.notice = Some((format!("Could not save: {e}"), 4.)),
+        }
+    }
     if let Some(act) = title_screen.pending.take() {
         let world = s.world.clone();
         let base = title_screen.base.clone();
         match act {
-            launcher::Act::Quit | launcher::Act::Title { .. } => {
+            launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. } => {
                 exit.write(AppExit::Success);
             }
             launcher::Act::Load(files::Slot::Autosave) => {
@@ -1064,7 +1075,7 @@ fn input(
                 *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);
             }
         }
-        if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. }) {
+        if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
             field.reset_world(&mut s);
             *field = field_screen::Field::new(session.state.rng.next16());
             battle.active = false;

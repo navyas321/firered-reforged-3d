@@ -217,7 +217,7 @@ pub(super) fn drive(
             }
         }
         // RETURN TO TITLE, answering NO to FireRed's save question (steps 3, 7 and 9 alike).
-        3 | 7 | 9 | 11 => {
+        3 | 7 | 9 => {
             if sm.t == 20 {
                 title.ask_return();
             } else if sm.t == 40 {
@@ -279,6 +279,58 @@ pub(super) fn drive(
                     sm.check("LOAD GAME SAVE 1 brings back game A", s.game.map == sm.place1 && session.manual() == Some(1), format!("map {} (A at {}), save {:?}", s.game.map, sm.place1, session.manual()));
                     sm.step = 11;
                     sm.t = 0;
+                }
+                _ => {}
+            }
+        }
+        // EXIT the way a player leaves (BL-3060), one press per sub-step: MENU, up to EXIT, "Leave the game?";
+        // QUIT THE GAME asks about saving first and B there keeps playing; then TO THE TITLE SCREEN, NO.
+        11 => {
+            if sm.t < 15 {
+                return;
+            }
+            sm.t = 0;
+            let sub = sm.sub;
+            sm.sub += 1;
+            let exit_at = start_menu::menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)).len() - 1;
+            match sub {
+                0 | 13 => keys.press(KeyCode::Enter),
+                1..=8 | 14..=21 => {
+                    if menu.highlighted() != exit_at {
+                        keys.press(KeyCode::ArrowUp);
+                    }
+                }
+                9 | 22 => {
+                    sm.check("MENU opens and reaches EXIT", menu.open && menu.highlighted() == exit_at, format!("open {}, row {}", menu.open, menu.highlighted()));
+                    keys.press(KeyCode::Space);
+                }
+                10 => {
+                    sm.check("EXIT asks \"Leave the game?\" instead of closing the menu", menu.open && menu.leaving == Some(0), format!("open {}, {:?}", menu.open, menu.leaving));
+                    shot(sm, &mut c, "start-exit");
+                    keys.press(KeyCode::ArrowDown);
+                }
+                11 => keys.press(KeyCode::Space),
+                12 => {
+                    sm.check("QUIT THE GAME asks FireRed's save question first", !menu.open && title.asking() && !title.open, format!("menu {}, asking {}", menu.open, title.asking()));
+                    keys.press(KeyCode::Escape);
+                }
+                23 => {
+                    sm.check("B on that question keeps playing; TO THE TITLE SCREEN is first", !title.asking() && menu.leaving == Some(0), format!("asking {}, {:?}", title.asking(), menu.leaving));
+                    keys.press(KeyCode::Space);
+                }
+                24 => {
+                    sm.check("TO THE TITLE SCREEN asks FireRed's save question", title.asking(), format!("{}", title.asking()));
+                    keys.press(KeyCode::ArrowDown);
+                }
+                25 => keys.press(KeyCode::Space),
+                _ if title.open => {
+                    sm.sub = 0;
+                    sm.next();
+                }
+                _ if sub > 40 => {
+                    sm.check("NO goes to the title screen", false, "title not open".into());
+                    sm.sub = 0;
+                    sm.next();
                 }
                 _ => {}
             }

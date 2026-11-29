@@ -57,13 +57,20 @@ impl Entry {
             Entry::Player => "Check your money and other game data.",
             Entry::Save => "Save your game with a complete record of your progress to take a break.",
             Entry::Option => "Adjust various game settings such as text speed, game rules, etc.",
-            Entry::Exit => "Close this MENU window.",
+            Entry::Exit => "Go to the title screen or quit the game.",
         }
     }
 }
 
 /// The entries shown: FireRed's order, each once it is earned (POKéDEX once the player has it, POKéMON
 /// with a team).
+impl StartMenu {
+    /// The highlighted row (for the smokes).
+    pub(super) fn highlighted(&self) -> usize {
+        self.cursor
+    }
+}
+
 pub(super) fn menu_entries(has_team: bool, has_dex: bool) -> Vec<Entry> {
     let mut v = if has_dex { vec![Entry::Pokedex] } else { Vec::new() };
     v.extend(entries(has_team));
@@ -110,12 +117,38 @@ pub(super) fn press(entries: &[Entry], cursor: usize, p: Press) -> (usize, Actio
         Press::Up => ((cursor + n - 1) % n, Action::Stay),
         Press::Down => ((cursor + 1) % n, Action::Stay),
         Press::Choose => match entries.get(cursor) {
-            Some(Entry::Exit) | None => (cursor, Action::Close),
+            None => (cursor, Action::Close),
             Some(e) => (cursor, Action::Open(*e)),
         },
         Press::Back => (cursor, Action::Close),
         Press::PartyOrder if entries.contains(&Entry::Pokemon) => (cursor, Action::Open(Entry::Pokemon)),
         Press::PartyOrder => (cursor, Action::Stay),
+    }
+}
+
+/// EXIT's question (BL-3060, D-178) and its three answers, top to bottom.
+pub(super) const LEAVE_QUESTION: &str = "Leave the game?";
+pub(super) const LEAVE_CHOICES: [&str; 3] = ["TO THE TITLE SCREEN", "QUIT THE GAME", "CANCEL"];
+
+/// An answer to EXIT's question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Leave {
+    Title,
+    Quit,
+    /// CANCEL or B: back to the menu.
+    Stay,
+}
+
+/// One press on EXIT's question: the highlighted answer after it, and the answer given (A on the
+/// highlighted one, B as CANCEL). Up and down wrap.
+pub(super) fn leave_press(cursor: usize, p: Press) -> (usize, Option<Leave>) {
+    let n = LEAVE_CHOICES.len();
+    match p {
+        Press::Up => ((cursor + n - 1) % n, None),
+        Press::Down => ((cursor + 1) % n, None),
+        Press::Choose => (cursor, Some([Leave::Title, Leave::Quit, Leave::Stay][cursor.min(n - 1)])),
+        Press::Back => (cursor, Some(Leave::Stay)),
+        Press::PartyOrder => (cursor, None),
     }
 }
 
@@ -185,6 +218,8 @@ pub(super) struct StartMenu {
     pub asking: Option<bool>,
     /// The question asked is the overwrite one (a save exists).
     pub overwriting: bool,
+    /// EXIT's question is open, with this answer highlighted (BL-3060).
+    pub leaving: Option<usize>,
 }
 
 impl StartMenu {
@@ -233,7 +268,7 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut card: ResMut<super::trainer_card::TrainerCard>,
     mut dex: ResMut<super::pokedex_screen::PokedexScreen>,
-    boxes: Res<super::boxes_screen::BoxesScreen>,
+    (boxes, mut title): (Res<super::boxes_screen::BoxesScreen>, ResMut<super::launcher::Launcher>),
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
@@ -293,6 +328,38 @@ pub(super) fn controls(
     if battle.active {
         menu.open = false;
         menu.just_changed = true;
+        return;
+    }
+    // EXIT's question (BL-3060): A, Space or Enter takes the highlighted answer (as on SAVE's question), B is
+    // CANCEL. Both ways of leaving ask FireRed's save question first, as RETURN TO TITLE does.
+    if let Some(cursor) = menu.leaving {
+        let pressed = [
+            (KeyCode::ArrowUp, Press::Up),
+            (KeyCode::KeyW, Press::Up),
+            (KeyCode::ArrowDown, Press::Down),
+            (KeyCode::KeyS, Press::Down),
+            (KeyCode::Space, Press::Choose),
+            (KeyCode::Enter, Press::Choose),
+            (KeyCode::Escape, Press::Back),
+            (KeyCode::Backspace, Press::Back),
+            (KeyCode::ShiftLeft, Press::Back),
+        ]
+        .into_iter()
+        .find(|(k, _)| keys.just_pressed(*k));
+        if let Some((_, pr)) = pressed {
+            let (cursor, answer) = leave_press(cursor, pr);
+            menu.leaving = Some(cursor);
+            match answer {
+                Some(Leave::Stay) => menu.leaving = None,
+                Some(leave) => {
+                    menu.leaving = None;
+                    menu.open = false;
+                    menu.just_changed = true;
+                    if leave == Leave::Title { title.ask_return() } else { title.ask_quit() }
+                }
+                None => {}
+            }
+        }
         return;
     }
     // SAVE's question (ask_key): A, Space or Enter answers what is highlighted; B is NO.
@@ -394,7 +461,7 @@ pub(super) fn controls(
                 menu.back_to = Some(Back::Settings);
             }
             Action::Open(Entry::Save) => menu.asking = Some(true),
-            Action::Open(_) => {}
+            Action::Open(Entry::Exit) => menu.leaving = Some(0),
         }
         break;
     }
@@ -431,7 +498,7 @@ pub(super) fn draw(
     let pad_ui = pad.shows_pad();
     let state = format!(
         "{cursor} {list:?} {:?} {:?} {} {} {} {} {pad_ui} {}",
-        (menu.asking, menu.overwriting),
+        (menu.asking, menu.overwriting, menu.leaving),
         session.manual(),
         session.state.money,
         session.state.play_seconds / 60,
@@ -466,7 +533,7 @@ pub(super) fn draw(
     let time = play_clock(session.state.play_seconds);
     let money = format!("${}", group_thousands(session.state.money));
     use bevy::input::gamepad::GamepadButton as Gb;
-    let mut prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some()) {
+    let mut prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some() || menu.leaving.is_some()) {
         (true, false) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")],
         (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
         // On the list Enter closes the menu (it opened it), so OK is Space alone here.
@@ -535,6 +602,26 @@ pub(super) fn draw(
             parts::help_line(root, &kit, help);
             parts::prompt_bar(root, &kit, &prompts);
             parts::version_mark(root, &kit);
+            // EXIT's question (BL-3060), where SAVE's stands: the question and its three answers.
+            if let Some(cursor) = menu.leaving {
+                root.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100.),
+                    height: percent(100.),
+                    padding: UiRect::right(px(t::MARGIN + t::MENU_W + t::GAP_BUTTONS)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|q| {
+                    parts::panel(q, Node { width: px(t::DIALOG_W), flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(t::PANEL_ROW_GAP), ..default() }, |b| {
+                        b.spawn(kit.text(t::BODY, LEAVE_QUESTION, t::INK));
+                        for (i, choice) in LEAVE_CHOICES.iter().enumerate() {
+                            parts::panel_button(b, &kit, choice, i == cursor, Accent::Flame);
+                        }
+                    });
+                });
+            }
             // SAVE's question, in the middle of the space left of the menu column, so it never covers the
             // highlighted SAVE row (Fable's review).
             if let Some(yes) = menu.asking {
@@ -666,6 +753,20 @@ mod tests {
         assert_eq!(f, want);
     }
 
+    /// BL-3060 (D-178): EXIT asks; A takes the highlighted answer, B is CANCEL, up and down wrap.
+    #[test]
+    fn exit_asks_title_quit_or_cancel() {
+        let e = entries(true);
+        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Open(Entry::Exit)), "EXIT asks instead of closing");
+        assert_eq!(press(&e, 5, Press::Back), (5, Action::Close), "B still just closes the menu");
+        assert_eq!(leave_press(0, Press::Choose), (0, Some(Leave::Title)));
+        assert_eq!(leave_press(0, Press::Down), (1, None));
+        assert_eq!(leave_press(1, Press::Choose), (1, Some(Leave::Quit)));
+        assert_eq!(leave_press(2, Press::Choose), (2, Some(Leave::Stay)));
+        assert_eq!(leave_press(0, Press::Up), (2, None));
+        assert_eq!(leave_press(1, Press::Back), (1, Some(Leave::Stay)));
+    }
+
     #[test]
     fn entries_appear_in_firered_order_once_earned() {
         // BL-2871 test 2: no POKéMON before a team.
@@ -684,7 +785,7 @@ mod tests {
         assert_eq!(press(&e, 2, Press::Choose), (2, Action::Open(Entry::Player)));
         assert_eq!(press(&e, 3, Press::Choose), (3, Action::Open(Entry::Save)));
         assert_eq!(press(&e, 4, Press::Choose), (4, Action::Open(Entry::Option)));
-        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Close));
+        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Open(Entry::Exit)));
         for c in 0..e.len() {
             assert_eq!(press(&e, c, Press::Back), (c, Action::Close));
             assert_eq!(press(&e, c, Press::PartyOrder), (c, Action::Open(Entry::Pokemon)));
