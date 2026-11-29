@@ -86,6 +86,37 @@ fn nature(data: &Data, m: &Pokemon) -> String {
     data.text.nature_names.get((m.personality % 25) as usize).cloned().unwrap_or_default()
 }
 
+/// INFO's facts as label and value (BL-3025 point 1): number, kind, trainer, ID and nature.
+fn info_pairs(data: &Data, m: &Pokemon) -> Vec<(String, String)> {
+    let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
+    vec![
+        ("No.".into(), format!("{dex:03}")),
+        ("KIND".into(), team_screen::species_name(data, m.species)),
+        ("OT".into(), "RED".into()),
+        ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
+        ("NATURE".into(), nature(data, m).to_uppercase()),
+    ]
+}
+
+/// SKILLS' numbers as label and value: HP first, then the stat and experience lines ("ATTACK 12" is
+/// ("ATTACK", "12")), eight in all so the two columns stay even.
+fn skill_pairs(hp: u16, max_hp: u16, lines: &[String]) -> Vec<(String, String)> {
+    let mut out = vec![("HP".to_string(), format!("{hp}/{max_hp}"))];
+    for line in lines {
+        let (label, value) = line.rsplit_once(' ').unwrap_or((line.as_str(), ""));
+        out.push((label.to_string(), value.to_string()));
+    }
+    out
+}
+
+/// One label (soft ink) and its value (bold ink, the same size) at either end of a row `width` wide.
+fn pair_row(p: &mut ChildSpawnerCommands, kit: &Kit, label: String, value: String, width: Val) {
+    p.spawn(Node { width, padding: UiRect::right(px(t::PANEL_PAD)), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
+        r.spawn(kit.text(t::BODY, label, t::INK_SOFT));
+        r.spawn(kit.text(t::ROW_NAME, value, t::INK));
+    });
+}
+
 /// The ability the Pokémon has (its kind's first or second, by its ability bit) and FireRed's line for it.
 fn ability(data: &Data, m: &Pokemon) -> (String, String) {
     let Some(info) = data.species.get(&m.species) else { return Default::default() };
@@ -393,11 +424,18 @@ pub(super) fn draw(
                                         }
                                     }
                                 }
-                                // Skills: the five stats in two columns, then experience and the ability.
+                                // INFO (BL-3025 point 1): each fact as a label and its value, one per row.
+                                Mode::Summary(0) => {
+                                    for (label, value) in info_pairs(data, m) {
+                                        pair_row(low, &kit, label, value, percent(100.));
+                                    }
+                                }
+                                // SKILLS (BL-3025 point 1): HP and the five stats, then experience, as label and number
+                                // pairs in two even columns; the ability under them.
                                 Mode::Summary(1) => {
                                     low.spawn(Node { flex_wrap: FlexWrap::Wrap, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|grid| {
-                                        for line in lines.iter().take(7) {
-                                            grid.spawn(Node { width: percent(50.), ..default() }).with_child(kit.text(t::BODY, line.clone(), t::INK));
+                                        for (label, value) in skill_pairs(m.hp, m.stats[0], &lines[..lines.len().min(7)]) {
+                                            pair_row(grid, &kit, label, value, percent(50.));
                                         }
                                     });
                                     if let Some(line) = lines.get(7) {
@@ -428,4 +466,21 @@ pub(super) fn draw(
         .id();
     screen.root = Some(root);
     screen.shown = shown;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SKILLS as label and number pairs (BL-3025 point 1): HP first, eight in all for two even columns.
+    #[test]
+    fn skills_are_label_and_number_pairs_with_hp_first() {
+        let lines: Vec<String> = ["ATTACK 12", "DEFENSE 11", "SP. ATK 14", "SP. DEF 13", "SPEED 10", "EXP. POINTS 135", "NEXT LV. 44"].map(String::from).to_vec();
+        let p = skill_pairs(19, 20, &lines);
+        assert_eq!(p.len(), 8);
+        assert_eq!(p[0], ("HP".to_string(), "19/20".to_string()));
+        assert_eq!(p[3], ("SP. ATK".to_string(), "14".to_string()));
+        assert_eq!(p[6], ("EXP. POINTS".to_string(), "135".to_string()));
+        assert_eq!(p[7], ("NEXT LV.".to_string(), "44".to_string()));
+    }
 }

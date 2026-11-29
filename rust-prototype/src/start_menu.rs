@@ -485,7 +485,10 @@ pub(super) fn draw(
             super::files::Card::Empty => "No save yet".to_string(),
             _ => super::launcher::summary(slot, &card),
         };
-        (slot.name(), holds)
+        let st = &session.state;
+        let badges = (0..8u16).filter(|i| st.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + i)).count();
+        let pokedex = usize::from(st.pokedex.count(true, st.national_pokedex_enabled()));
+        (slot.name(), holds, save_facts(badges, pokedex, st.play_seconds))
     });
     let root = c
         .spawn((
@@ -544,9 +547,19 @@ pub(super) fn draw(
                 .with_children(|q| {
                     q.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::GAP_BUTTONS), ..default() }).with_children(|col| {
                         // The save SAVE writes, with arrows, and what it holds now (H-6).
-                        if let Some((name, holds)) = &save_box {
-                            parts::panel(col, Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(4.), ..default() }, |b| {
+                        if let Some((name, holds, facts)) = &save_box {
+                            parts::panel(col, Node { width: px(t::DIALOG_W), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(4.), ..default() }, |b| {
                                 b.spawn(kit.text(t::ROW_NAME, format!("‹  {name}  ›"), t::INK));
+                                // FireRed's box beside its question: this game's player, badges, Pokédex and
+                                // time (BL-3025 point 6), then what the save holds now.
+                                b.spawn(Node { width: percent(100.), flex_direction: FlexDirection::Column, row_gap: px(2.), padding: UiRect::vertical(px(6.)), ..default() }).with_children(|rows| {
+                                    for (label, value) in facts {
+                                        rows.spawn(Node { width: percent(100.), justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|r| {
+                                            r.spawn(kit.text(t::BODY, *label, t::INK_SOFT));
+                                            r.spawn(kit.text(t::BODY, value.clone(), t::INK));
+                                        });
+                                    }
+                                });
                                 b.spawn(kit.text(t::BODY_SMALL, holds.clone(), t::INK_SOFT));
                             });
                         }
@@ -557,6 +570,11 @@ pub(super) fn draw(
         })
         .id();
     menu.root = Some(root);
+}
+
+/// FireRed's facts beside SAVE's question, for the game being saved: PLAYER, BADGES, POKéDEX, TIME.
+pub(super) fn save_facts(badges: usize, pokedex: usize, play_seconds: u64) -> Vec<(&'static str, String)> {
+    vec![("PLAYER", "RED".into()), ("BADGES", badges.to_string()), ("POKéDEX", pokedex.to_string()), ("TIME", play_clock(play_seconds))]
 }
 
 /// Play time as hours and minutes ("3:42"), as FireRed's Trainer Card writes it.
@@ -634,6 +652,14 @@ pub(super) fn group_thousands(n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FireRed's box beside SAVE's question (BL-3025 point 6): the game being saved, in FireRed's order.
+    #[test]
+    fn save_s_box_shows_firered_s_four_facts() {
+        let f = save_facts(2, 15, 3 * 3600 + 42 * 60 + 9);
+        let want: Vec<(&str, String)> = vec![("PLAYER", "RED".into()), ("BADGES", "2".into()), ("POKéDEX", "15".into()), ("TIME", "3:42".into())];
+        assert_eq!(f, want);
+    }
 
     #[test]
     fn entries_appear_in_firered_order_once_earned() {

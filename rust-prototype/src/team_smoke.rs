@@ -499,7 +499,14 @@ pub(super) fn drive(
         41 => {
             let ok = team.mode == team_screen::Mode::Summary(0) && shown.panel.iter().any(|l| l.ends_with(" nature.")) && shown.panel.iter().any(|l| l.starts_with("No. "));
             sm.check("SUMMARY's first page: number, kind, trainer and nature", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            let wide = overflow(screen.root);
+            sm.check("INFO: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-info");
+            // The picture is taken at the end of a later frame: Right waits for it, or it shows SKILLS.
+            sm.step = 38;
+            sm.wait = 10;
+        }
+        38 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 42;
             sm.wait = 30;
@@ -510,7 +517,13 @@ pub(super) fn drive(
                 && shown.panel.iter().any(|l| l.starts_with("NEXT LV. "))
                 && shown.panel.iter().any(|l| l.contains(": "));
             sm.check("right: the stats, experience and ability", ok, format!("{:?} {:?}", team.mode, shown.panel));
+            let wide = overflow(screen.root);
+            sm.check("SKILLS: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-skills");
+            sm.step = 39;
+            sm.wait = 10;
+        }
+        39 => {
             keys.press(KeyCode::ArrowRight);
             sm.step = 43;
             sm.wait = 30;
