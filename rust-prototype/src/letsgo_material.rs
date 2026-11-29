@@ -29,9 +29,6 @@ pub(super) const F_LOOK_ALBEDO: u32 = 8192;
 pub(super) const F_LOOK_LIGHT: u32 = 16384;
 /// Classic shading whose shaded side keeps its colour (the default, D-54; BL-2954, D-49).
 const F_CLASSIC_COLOUR: u32 = 32768;
-/// Foliage (Let's Go's tree and tall-grass shaders, BL-3047 LS-14a): shaded as one soft mass the Let's Go
-/// way, the shaded side in the material's own shadow colour, rather than leaf card by leaf card.
-const F_FOLIAGE: u32 = 65536;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -230,8 +227,6 @@ pub(super) fn swap(
         if kind == KIND_CHAR && shading.letsgo { flags |= F_LETSGO_CHAR; }
         if kind == KIND_CHAR && shading.classic_colour { flags |= F_CLASSIC_COLOUR; }
         if kind == KIND_CHAR { flags |= look.mode; }
-        let shader = lg["shader"].as_str().unwrap_or("");
-        if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
         let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
