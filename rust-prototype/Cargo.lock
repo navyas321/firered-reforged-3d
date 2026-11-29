@@ -2021,6 +2021,7 @@ dependencies = [
  "bevy",
  "serde",
  "serde_json",
+ "ttf-parser 0.21.1",
 ]
 
 [[package]]

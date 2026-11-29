@@ -22,6 +22,11 @@ mod roam_smoke;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
+mod portraits;
+mod style_sheet;
+mod ui_icons;
+mod ui_parts;
+mod ui_tokens;
 mod team_screen;
 mod team_smoke;
 mod service_smoke;
@@ -240,9 +245,9 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 17] = [
+const TEST_FLAGS: [&str; 18] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
-    "--model-load-probe", "--look-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
+    "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke",
 ];
 
@@ -345,6 +350,8 @@ fn main() {
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Before/after pictures of the character shading, see look_sheet (BL-2946).
     let look_sheet = args.iter().position(|a| a == "--look-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    // Pictures of the menu parts and the start menu (BL-2976, menu look step L1), see style_sheet.
+    let style_sheet = args.iter().position(|a| a == "--style-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let roam_mode = roam_smoke::Mode::parse(args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 1)).map(String::as_str));
     let roam_seed: u32 = args.iter().position(|a| a == "--roam-seed").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok())
         .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() | 1));
@@ -456,7 +463,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && look_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A random wild battle would derail any other scripted test run.
     if qa && !grass_smoke && !roam_smoke {
         prefs.wild_encounters = false;
@@ -507,6 +514,17 @@ fn main() {
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
+    }
+    if style_sheet.is_some() {
+        // The player's own camera on Route 1 behind the start menu; nothing moving.
+        prefs.path = base.join("style-sheet-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = true;
+        prefs.free_move = true;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.pokemon_models = true;
     }
     if look_sheet.is_some() {
         // The player's own camera (behind him, free movement), every model drawn, nothing else moving.
@@ -729,6 +747,7 @@ fn main() {
                                 && model_sheet.is_none()
                                 && model_probe.is_none()
                                 && look_sheet.is_none()
+                                && style_sheet.is_none()
                                 && !roam_smoke
                                 && !battle_flow
                                 && !team_smoke
@@ -796,6 +815,11 @@ fn main() {
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
+        .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
+        .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
+        .init_resource::<portraits::Portraits>()
+        .add_systems(Update, portraits::update)
+        .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, look_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
         .insert_resource(battle_flow_smoke::BattleFlowSmoke::new(battle_flow, base.join("battle-flow-smoke-result.json")))
@@ -1365,7 +1389,7 @@ fn speed_badge(
 /// The bundled UI font has no accented glyphs; show "Pokemon" instead of a missing box.
 fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
     for mut t in &mut q {
-        if !t.0.is_ascii() {
+        if t.0.contains(['¥', '\u{2640}', '\u{2642}']) {
             let fixed = font_safe(&t.0);
             if fixed != t.0 {
                 t.0 = fixed;
@@ -1373,27 +1397,20 @@ fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
         }
     }
 }
-/// The text with the characters the UI font lacks replaced. An é inside a capitalised word becomes
-/// E ("POKéMON" -> "POKEMON", as the game's own text shows it), elsewhere e ("Pokémon" -> "Pokemon").
+/// The text with the characters the UI font (Poppins, BL-2961 U-3) lacks replaced. Poppins writes é,
+/// the ellipsis and curly quotes, so "POKéMON" is written as FireRed writes it; only the gender signs
+/// (drawn as chips in the menus, U-4) have no glyph and become " F" and " M" in running text.
 fn font_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut prev = ' ';
     for c in text.chars() {
         match c {
-            'é' if prev.is_ascii_uppercase() => out.push('E'),
-            'é' => out.push('e'),
-            'É' => out.push('E'),
             // Money in the original texts reads like the game's own (D-43, see money()).
             '¥' => out.push('$'),
-            // Stopgaps until a font with the signs: "NIDORAN F", "NIDORAN M".
+            // No glyph in Poppins: "NIDORAN F", "NIDORAN M".
             '\u{2640}' => out.push_str(" F"),
             '\u{2642}' => out.push_str(" M"),
-            '…' => out.push_str("..."),
-            '“' | '”' => out.push('"'),
-            '‘' | '’' => out.push('\''),
             _ => out.push(c),
         }
-        prev = c;
     }
     out
 }
@@ -1447,16 +1464,19 @@ mod font_safe_tests {
         out
     }
 
-    /// D-43: the bundled UI font has ASCII only, so whatever font_safe leaves of a text the game can
-    /// show must be ASCII. Checks the strings in the game's code, every string in every data file (map
+    /// Whatever font_safe leaves of a text the game can show must have a glyph in the UI font, Poppins
+    /// (BL-2961 U-3; before it, D-43's ASCII-only font). Checks the strings in the game's code, every string in every data file (map
     /// names, people's lines, kinds, moves, items) and every original field text decoded as the field
     /// shows it. (It would have caught the yen sign's box.) Not covered: names the player types, which
     /// the game has no way to enter yet.
     #[test]
     fn every_character_the_game_shows_has_a_glyph() {
         let mut bad: std::collections::BTreeMap<char, String> = Default::default();
+        let bold = ttf_parser::Face::parse(super::ui_tokens::POPPINS_BOLD, 0).unwrap();
+        let medium = ttf_parser::Face::parse(super::ui_tokens::POPPINS_MEDIUM, 0).unwrap();
         let mut check = |text: &str, from: &str| {
-            for c in super::font_safe(text).chars().filter(|c| !c.is_ascii()) {
+            let lacks = |c: &char| !c.is_control() && (bold.glyph_index(*c).is_none() || medium.glyph_index(*c).is_none());
+            for c in super::font_safe(text).chars().filter(lacks) {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
         };
@@ -1525,10 +1545,11 @@ mod font_safe_tests {
     }
 
     #[test]
-    fn capitalised_words_keep_a_capital_e() {
-        assert_eq!(super::font_safe("Here, take some POKé BALLS."), "Here, take some POKE BALLS.");
-        assert_eq!(super::font_safe("POKéMON and Pokémon…"), "POKEMON and Pokemon...");
-        assert_eq!(super::font_safe("“Hi” ‘there’"), "\"Hi\" 'there'");
+    fn the_ui_font_writes_pokemon_with_its_accent() {
+        // The stopgap is gone (BL-2961): é, the ellipsis and curly quotes are written as they are.
+        assert_eq!(super::font_safe("Here, take some POKé BALLS."), "Here, take some POKé BALLS.");
+        assert_eq!(super::font_safe("POKéMON and Pokémon…"), "POKéMON and Pokémon…");
+        assert_eq!(super::font_safe("“Hi” ‘there’"), "“Hi” ‘there’");
         assert_eq!(super::font_safe("It cost ¥500! NIDORAN\u{2640} and NIDORAN\u{2642}"), "It cost $500! NIDORAN F and NIDORAN M");
     }
 }

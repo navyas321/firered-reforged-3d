@@ -1,0 +1,633 @@
+//! The menus' parts (BL-2961 design section 4; step L1): built once, every menu screen is made only of
+//! these. Each part is a spawn function taking its content and state; every colour and size comes from
+//! `ui_tokens` (a test keeps literals out of this file). Sizes are at 720p; the HUD scale scales them.
+use super::ui_icons::{Icon, Icons};
+use super::ui_tokens::{self as t, Accent, Fonts, Type};
+use bevy::prelude::*;
+use bevy::ui::{UiTransform, Val2};
+
+/// What every part needs to draw itself.
+pub struct Kit<'a> {
+    pub fonts: &'a Fonts,
+    pub icons: &'a Icons,
+    /// Draw with the mock-up's own accent colours (the comparison picture only).
+    pub mock: bool,
+}
+
+impl Kit<'_> {
+    /// A text node in a style and colour.
+    pub fn text(&self, style: Type, s: impl Into<String>, colour: Color) -> impl Bundle {
+        (Text::new(s.into()), self.fonts.font(style), TextColor(colour))
+    }
+    /// An accent's selection fill, left to right.
+    fn fill(&self, a: Accent) -> BackgroundGradient {
+        let (from, to) = if self.mock { (a.ramp().1, a.ramp().2) } else { a.fill() };
+        BackgroundGradient::from(LinearGradient::new(t::SELECT_ANGLE.to_radians(), vec![ColorStop::new(from, percent(0.)), ColorStop::new(to, percent(100.))]))
+    }
+    /// Text on an accent's fill.
+    fn on_fill(&self, a: Accent) -> Color {
+        if self.mock { t::ON_ACCENT } else { a.text() }
+    }
+}
+
+/// A rounded box's corner radius: half its height (a capsule) or the panel radius.
+fn round(r: f32) -> BorderRadius {
+    BorderRadius::all(px(r))
+}
+
+fn shadow((y, blur, colour): t::Shadow) -> BoxShadow {
+    BoxShadow(vec![ShadowStyle { color: colour, x_offset: px(0.), y_offset: px(y), spread_radius: px(0.), blur_radius: px(blur) }])
+}
+
+/// The portrait disc's radial light.
+fn disc_light(mid: Color, edge: Color) -> BackgroundGradient {
+    BackgroundGradient::from(RadialGradient::new(
+        UiPosition::TOP_LEFT.at_percent(t::DISC_LIGHT_AT.0, t::DISC_LIGHT_AT.1),
+        RadialGradientShape::FarthestCorner,
+        vec![ColorStop::new(t::DISC_LIGHT, percent(0.)), ColorStop::new(mid, percent(t::DISC_MID_STOP)), ColorStop::new(edge, percent(100.))],
+    ))
+}
+
+/// A picture of `icon`, `size` square.
+fn icon_image(kit: &Kit, icon: Icon, size: f32, tint: Color) -> impl Bundle {
+    (ImageNode::new(kit.icons.get(icon)).with_color(tint), Node { width: px(size), height: px(size), ..default() })
+}
+
+// ---- Backdrops ----------------------------------------------------------------------------------------
+
+/// The dimmed game behind the start menu.
+pub fn dim(p: &mut ChildSpawnerCommands) {
+    p.spawn((
+        Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+        BackgroundGradient::from(LinearGradient::new(
+            t::DIM_ANGLE.to_radians(),
+            vec![ColorStop::new(t::DIM_LEFT, percent(0.)), ColorStop::new(t::DIM_MID, percent(55.)), ColorStop::new(t::DIM_RIGHT, percent(100.))],
+        )),
+    ));
+}
+
+/// A full screen's soft backdrop.
+pub fn screen_backdrop(p: &mut ChildSpawnerCommands) {
+    p.spawn((
+        Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
+        BackgroundGradient::from(LinearGradient::new(
+            t::SCREEN_ANGLE.to_radians(),
+            vec![ColorStop::new(t::SCREEN_TOP, percent(0.)), ColorStop::new(t::SCREEN_BOTTOM, percent(100.))],
+        )),
+    ));
+}
+
+// ---- Cards --------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardState {
+    Normal,
+    Selected,
+    Fainted,
+    PickedUp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gender {
+    Male,
+    Female,
+}
+
+/// What a party card shows.
+#[derive(Clone, Debug)]
+pub struct CardInfo {
+    pub name: String,
+    pub level: u8,
+    pub hp: u16,
+    pub max_hp: u16,
+    pub gender: Option<Gender>,
+    /// FireRed's battle-box word: PSN, PAR, SLP, BRN, FRZ, or FNT when fainted.
+    pub status: Option<&'static str>,
+    pub portrait: Option<Handle<Image>>,
+}
+
+pub fn status_colour(word: &str) -> Color {
+    match word {
+        "PSN" => t::STATUS_PSN,
+        "PAR" => t::STATUS_PAR,
+        "SLP" => t::STATUS_SLP,
+        "BRN" => t::STATUS_BRN,
+        "FRZ" => t::STATUS_FRZ,
+        _ => t::STATUS_FNT,
+    }
+}
+
+/// HP bar colour by FireRed's thresholds: above half, half to a fifth, below a fifth.
+pub fn hp_colours(hp: u16, max: u16) -> (Color, Color) {
+    let max = max.max(1);
+    if u32::from(hp) * 2 > u32::from(max) {
+        (t::HP_OK_TOP, t::HP_OK)
+    } else if u32::from(hp) * 5 > u32::from(max) {
+        (t::HP_MID_TOP, t::HP_MID)
+    } else {
+        (t::HP_LOW_TOP, t::HP_LOW)
+    }
+}
+
+/// An HP bar `width` wide (a flexible one with `None`).
+pub fn hp_bar(p: &mut ChildSpawnerCommands, hp: u16, max: u16, width: Option<f32>) {
+    let (top, bottom) = hp_colours(hp, max);
+    let share = 100. * f32::from(hp) / f32::from(max.max(1));
+    p.spawn((
+        Node { width: width.map_or(Val::Auto, px), flex_grow: if width.is_none() { 1. } else { 0. }, height: px(t::HP_BAR_H), overflow: Overflow::clip(), ..default() },
+        BackgroundColor(t::TRACK),
+        round(t::HP_BAR_H / 2.),
+    ))
+    .with_children(|bar| {
+        bar.spawn((
+            Node { width: percent(share), height: percent(100.), ..default() },
+            BackgroundGradient::from(LinearGradient::to_bottom(vec![ColorStop::new(top, percent(0.)), ColorStop::new(bottom, percent(100.))])),
+            round(t::HP_BAR_H / 2.),
+        ));
+    });
+}
+
+/// The experience bar: `share` 0-1 of the way to the next level.
+pub fn exp_bar(p: &mut ChildSpawnerCommands, share: f32, width: Option<f32>) {
+    p.spawn((
+        Node { width: width.map_or(Val::Auto, px), flex_grow: if width.is_none() { 1. } else { 0. }, height: px(t::EXP_BAR_H), overflow: Overflow::clip(), ..default() },
+        BackgroundColor(t::TRACK),
+        round(t::EXP_BAR_H / 2.),
+    ))
+    .with_children(|bar| {
+        bar.spawn((
+            Node { width: percent(100. * share.clamp(0., 1.)), height: percent(100.), ..default() },
+            BackgroundGradient::from(LinearGradient::to_bottom(vec![ColorStop::new(t::EXP_TOP, percent(0.)), ColorStop::new(t::SKY, percent(100.))])),
+            round(t::EXP_BAR_H / 2.),
+        ));
+    });
+}
+
+/// A small word chip (status, FNT): white or ink on its colour.
+pub fn small_chip(p: &mut ChildSpawnerCommands, kit: &Kit, word: &str, colour: Color) {
+    p.spawn((
+        Node { height: px(t::SMALL_CHIP_H), padding: UiRect::horizontal(px(t::SMALL_CHIP_PAD)), align_items: AlignItems::Center, ..default() },
+        BackgroundColor(colour),
+        round(t::SMALL_CHIP_H / 2.),
+    ))
+    .with_child(kit.text(t::SMALL_CHIP, word, t::on_colour(colour)));
+}
+
+/// A gender sign, drawn (U-4).
+pub fn gender_chip(p: &mut ChildSpawnerCommands, kit: &Kit, g: Gender) {
+    let (icon, colour) = match g {
+        Gender::Male => (Icon::Male, t::MALE),
+        Gender::Female => (Icon::Female, t::FEMALE),
+    };
+    p.spawn((
+        Node { width: px(t::SMALL_CHIP_H), height: px(t::SMALL_CHIP_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        BackgroundColor(colour),
+        round(t::SMALL_CHIP_H / 2.),
+    ))
+    .with_child(icon_image(kit, icon, t::SMALL_CHIP_H - t::SMALL_CHIP_PAD, t::ON_ACCENT));
+}
+
+/// A type chip (FireRed's type index).
+pub fn type_chip(p: &mut ChildSpawnerCommands, kit: &Kit, ty: usize) {
+    let colour = t::TYPE_COLOURS[ty.min(17)];
+    p.spawn((
+        Node { height: px(t::TYPE_CHIP_H), padding: UiRect::horizontal(px(t::TYPE_CHIP_PAD)), align_items: AlignItems::Center, ..default() },
+        BackgroundColor(colour),
+        round(t::TYPE_CHIP_H / 2.),
+    ))
+    .with_child(kit.text(t::TYPE_CHIP, t::TYPE_NAMES[ty.min(17)], t::on_colour(colour)));
+}
+
+/// A party card: portrait disc, name, gender, status, level, HP bar and numbers.
+pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: CardState, accent: Accent) {
+    let fainted = state == CardState::Fainted;
+    let (bg, ink, disc_mid, disc_edge) =
+        if fainted { (t::FAINTED, t::FAINTED_INK, t::FAINTED_DISC, t::FAINTED_DISC) } else { (t::PAPER, t::INK, t::DISC_MID, t::DISC_EDGE) };
+    let mut e = p.spawn((
+        Node {
+            width: px(t::CARD_W),
+            height: px(t::CARD_H),
+            flex_shrink: 0.,
+            align_items: AlignItems::Center,
+            padding: UiRect::new(px(t::PAD_DISC), px(t::PAD_END), px(0.), px(0.)),
+            column_gap: px(t::CARD_GAP),
+            ..default()
+        },
+        BackgroundColor(bg),
+        round(t::CARD_H / 2.),
+        shadow(if state == CardState::PickedUp { t::SHADOW_PICKED } else { t::SHADOW_ON_GAME }),
+    ));
+    if state == CardState::Selected {
+        e.insert(Outline::new(px(t::OUTLINE_WIDTH), px(t::OUTLINE_OFFSET), accent.main()));
+    }
+    if state == CardState::PickedUp {
+        e.insert(UiTransform { translation: Val2::px(0., -t::PICKED_LIFT), ..default() });
+    }
+    e.with_children(|c| {
+        // The portrait disc, the model slightly overflowing it.
+        c.spawn((
+            Node { width: px(t::CARD_DISC), height: px(t::CARD_DISC), flex_shrink: 0., ..default() },
+            disc_light(disc_mid, disc_edge),
+            round(t::CARD_DISC / 2.),
+        ))
+        .with_children(|d| {
+            if let Some(img) = &info.portrait {
+                let tint = if fainted { t::FAINTED_PORTRAIT } else { t::UNTINTED };
+                d.spawn((
+                    ImageNode::new(img.clone()).with_color(tint),
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: px(t::PORTRAIT_OFFSET.0),
+                        top: px(t::PORTRAIT_OFFSET.1),
+                        width: px(t::PORTRAIT),
+                        height: px(t::PORTRAIT),
+                        ..default()
+                    },
+                ));
+            }
+        });
+        c.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
+            b.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|r| {
+                r.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|n| {
+                    n.spawn(kit.text(t::CARD_NAME, info.name.clone(), ink));
+                    if let Some(g) = info.gender {
+                        gender_chip(n, kit, g);
+                    }
+                    if let Some(s) = info.status {
+                        small_chip(n, kit, s, status_colour(s));
+                    }
+                });
+                r.spawn(Node { align_items: AlignItems::Baseline, column_gap: px(t::LEVEL_GAP), ..default() }).with_children(|l| {
+                    l.spawn(kit.text(t::LEVEL_LABEL, "Lv", if fainted { ink } else { t::INK_SOFT }));
+                    l.spawn(kit.text(t::LEVEL, info.level.to_string(), ink));
+                });
+            });
+            b.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
+                hp_bar(r, info.hp, info.max_hp, None);
+                r.spawn(Node { width: px(t::HP_NUMBERS_W), justify_content: JustifyContent::End, ..default() })
+                    .with_child(kit.text(t::NUMBER, format!("{}/{}", info.hp, info.max_hp), ink));
+            });
+        });
+    });
+}
+
+// ---- Buttons, rows, tabs ------------------------------------------------------------------------------
+
+/// A start-menu entry: icon disc and label; selected = accent gradient, grown, moved towards the centre,
+/// with the pointer on its left.
+pub fn menu_button(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, icon: Icon, icon_accent: Accent, selected: bool, accent: Accent) {
+    let mut e = p.spawn((
+        Node {
+            width: px(t::MENU_W),
+            height: px(t::MENU_H),
+            flex_shrink: 0.,
+            align_items: AlignItems::Center,
+            padding: UiRect::new(px(t::PAD_MENU), px(t::PAD_END), px(0.), px(0.)),
+            column_gap: px(t::MENU_GAP),
+            ..default()
+        },
+        round(t::MENU_H / 2.),
+    ));
+    if selected {
+        e.insert((
+            kit.fill(accent),
+            BoxShadow(vec![ShadowStyle { color: accent.glow(), x_offset: px(0.), y_offset: px(t::GLOW.0), spread_radius: px(0.), blur_radius: px(t::GLOW.1) }]),
+            UiTransform { translation: Val2::px(-t::SELECTED_SHIFT, 0.), scale: Vec2::splat(t::SELECTED_SCALE), ..default() },
+        ));
+    } else {
+        e.insert((BackgroundColor(t::PAPER), shadow(t::SHADOW_ON_GAME)));
+    }
+    e.with_children(|b| {
+        if selected {
+            b.spawn((
+                ImageNode::new(kit.icons.get(Icon::Pointer)),
+                Node { position_type: PositionType::Absolute, left: px(-t::POINTER_LEFT), width: px(t::POINTER), height: px(t::POINTER), ..default() },
+            ));
+        }
+        b.spawn((
+            Node { width: px(t::MENU_ICON), height: px(t::MENU_ICON), flex_shrink: 0., align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+            BackgroundColor(if selected { t::ON_ACCENT } else { t::tint(icon_accent) }),
+            round(t::MENU_ICON / 2.),
+        ))
+        .with_child(icon_image(kit, icon, t::MENU_ICON_ART, t::UNTINTED));
+        b.spawn(kit.text(t::MENU_ENTRY, label, if selected { kit.on_fill(accent) } else { t::INK }));
+    });
+}
+
+/// A button inside a panel (SUMMARY, SWITCH, Yes, No).
+pub fn panel_button(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, selected: bool, accent: Accent) {
+    let mut e = p.spawn((
+        Node { flex_grow: 1., height: px(t::PANEL_BUTTON_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        round(t::PANEL_BUTTON_H / 2.),
+    ));
+    if selected {
+        e.insert((kit.fill(accent), BoxShadow(vec![ShadowStyle { color: accent.glow(), x_offset: px(0.), y_offset: px(t::GLOW_SMALL.0), spread_radius: px(0.), blur_radius: px(t::GLOW_SMALL.1) }])));
+    } else {
+        e.insert(BackgroundColor(t::PAPER_2));
+    }
+    e.with_child(kit.text(t::PANEL_BUTTON, label, if selected { kit.on_fill(accent) } else { t::INK }));
+}
+
+/// A list row (Bag, Pokédex, Options): icon disc, name, count on the right.
+pub fn list_row(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32) {
+    let mut e = p.spawn((
+        Node {
+            width: px(width),
+            height: px(t::ROW_H),
+            flex_shrink: 0.,
+            align_items: AlignItems::Center,
+            padding: UiRect::new(px(t::PAD_DISC), px(t::PAD_END), px(0.), px(0.)),
+            column_gap: px(t::CARD_GAP),
+            ..default()
+        },
+        round(t::ROW_H / 2.),
+    ));
+    if selected {
+        e.insert((kit.fill(accent), BoxShadow(vec![ShadowStyle { color: accent.glow(), x_offset: px(0.), y_offset: px(t::GLOW_SMALL.0), spread_radius: px(0.), blur_radius: px(t::GLOW_SMALL.1) }])));
+    }
+    let ink = if selected { kit.on_fill(accent) } else { t::INK };
+    e.with_children(|r| {
+        r.spawn((
+            Node { width: px(t::ROW_ICON), height: px(t::ROW_ICON), flex_shrink: 0., align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+            BackgroundColor(if selected { t::ON_ACCENT } else { t::PAPER_2 }),
+            round(t::ROW_ICON / 2.),
+        ))
+        .with_child(icon_image(kit, icon, t::ROW_ICON_ART, t::UNTINTED));
+        r.spawn((Node { flex_grow: 1., ..default() }, kit.text(t::ROW_NAME, name, ink)));
+        r.spawn(kit.text(t::ROW_COUNT, count, if selected { ink } else { t::INK_SOFT }));
+    });
+}
+
+/// A device glyph: round for A B X Y, a pill for LB RB and keyboard keys.
+pub fn glyph(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str) {
+    let round_glyph = label.chars().count() == 1;
+    p.spawn((
+        Node {
+            min_width: px(t::GLYPH),
+            height: px(t::GLYPH),
+            padding: UiRect::horizontal(px(if round_glyph { 0. } else { t::GLYPH_PAD })),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        BackgroundColor(t::ON_ACCENT),
+        round(t::GLYPH / 2.),
+    ))
+    .with_child(kit.text(if round_glyph { t::GLYPH_TEXT } else { t::GLYPH_WIDE_TEXT }, label, t::INK));
+}
+
+/// Tabs in a header: LB, the pills, RB. Selected: paper with ink; the others the accent's deep shade.
+pub fn tabs(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, labels: &[&str], selected: usize, lb: &str, rb: &str) {
+    p.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::TAB_GAP), ..default() }).with_children(|r| {
+        glyph(r, kit, lb);
+        for (i, l) in labels.iter().enumerate() {
+            let on = i == selected;
+            let (bg, ink) = match (on, kit.mock) {
+                (true, _) => (t::PAPER, t::INK),
+                (false, true) => (t::PILL, t::ON_ACCENT),
+                (false, false) => (accent.fill().0, accent.text()),
+            };
+            r.spawn((
+                Node { height: px(t::TAB_H), padding: UiRect::horizontal(px(t::TAB_PAD)), align_items: AlignItems::Center, ..default() },
+                BackgroundColor(bg),
+                round(t::TAB_H / 2.),
+            ))
+            .with_child(kit.text(t::TAB, *l, ink));
+        }
+        glyph(r, kit, rb);
+    });
+}
+
+// ---- Chips, panels, header ----------------------------------------------------------------------------
+
+/// A top chip: place and time, or money.
+pub fn info_chip(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, main: &str, small: Option<&str>) {
+    p.spawn((
+        Node {
+            height: px(t::CHIP_H),
+            padding: UiRect::new(px(t::CHIP_PAD.0), px(t::CHIP_PAD.1), px(0.), px(0.)),
+            align_items: AlignItems::Center,
+            column_gap: px(t::CHIP_INNER_GAP),
+            ..default()
+        },
+        BackgroundColor(t::PAPER_SOFT),
+        round(t::CHIP_H / 2.),
+        shadow(t::SHADOW_CHIP),
+    ))
+    .with_children(|c| {
+        c.spawn(icon_image(kit, icon, t::CHIP_ICON, t::UNTINTED));
+        c.spawn(kit.text(t::CHIP, main, t::INK));
+        if let Some(s) = small {
+            c.spawn(kit.text(t::BODY_SMALL, s, t::INK_SOFT));
+        }
+    });
+}
+
+/// A panel on a light screen; `build` fills it.
+pub fn panel(p: &mut ChildSpawnerCommands, node: Node, build: impl FnOnce(&mut ChildSpawnerCommands)) {
+    p.spawn((node, BackgroundColor(t::PAPER), round(t::PANEL_RADIUS), shadow(t::SHADOW_ON_PAPER))).with_children(build);
+}
+
+/// A full screen's header band: accent gradient, icon disc, title, and a right-hand area.
+pub fn header(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, icon: Icon, title: &str, right: impl FnOnce(&mut ChildSpawnerCommands)) {
+    let stops = if kit.mock {
+        let (dark, main, light) = accent.ramp();
+        vec![ColorStop::new(dark, percent(0.)), ColorStop::new(main, percent(45.)), ColorStop::new(light, percent(100.))]
+    } else {
+        let (deep, main) = accent.fill();
+        vec![ColorStop::new(deep, percent(0.)), ColorStop::new(main, percent(100.))]
+    };
+    p.spawn((
+        Node {
+            width: percent(100.),
+            height: px(t::HEADER_H),
+            flex_shrink: 0.,
+            align_items: AlignItems::Center,
+            padding: UiRect::horizontal(px(t::MARGIN)),
+            column_gap: px(t::HEADER_GAP),
+            ..default()
+        },
+        BackgroundGradient::from(LinearGradient::new(t::SELECT_ANGLE.to_radians(), stops)),
+    ))
+    .with_children(|h| {
+        h.spawn((
+            Node { width: px(t::HEADER_ICON), height: px(t::HEADER_ICON), flex_shrink: 0., align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+            BackgroundColor(t::ON_ACCENT),
+            round(t::HEADER_ICON / 2.),
+        ))
+        .with_child(icon_image(kit, icon, t::HEADER_ICON_ART, t::UNTINTED));
+        h.spawn(kit.text(t::TITLE, title, kit.on_fill(accent)));
+        h.spawn(Node { flex_grow: 1., justify_content: JustifyContent::End, align_items: AlignItems::Center, column_gap: px(t::TAB_GAP), ..default() })
+            .with_children(right);
+    });
+}
+
+/// The big disc with its radial light, ground shadow and the model (`model`: drawn larger than the disc,
+/// standing out of it) or an item (centred, smaller) on it.
+pub fn big_disc(p: &mut ChildSpawnerCommands, picture: Option<Handle<Image>>, model: bool) {
+    p.spawn((Node { width: px(t::BIG_DISC), height: px(t::BIG_DISC), flex_shrink: 0., ..default() }, disc_light(t::BIG_DISC_MID, t::BIG_DISC_EDGE), round(t::BIG_DISC / 2.)))
+        .with_children(|d| {
+            d.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(t::GROUND_INSET),
+                    right: px(t::GROUND_INSET),
+                    bottom: px(t::GROUND_BOTTOM),
+                    height: px(t::GROUND_H),
+                    ..default()
+                },
+                BackgroundColor(t::GROUND_SHADOW),
+                round(t::GROUND_H / 2.),
+                BoxShadow(vec![ShadowStyle { color: t::GROUND_SHADOW, x_offset: px(0.), y_offset: px(0.), spread_radius: px(0.), blur_radius: px(t::GROUND_BLUR) }]),
+            ));
+            if let Some(img) = picture {
+                let (size, (left, top)) = if model {
+                    (t::BIG_PICTURE, t::BIG_PICTURE_OFFSET)
+                } else {
+                    (t::BIG_ITEM, ((t::BIG_DISC - t::BIG_ITEM) / 2., (t::BIG_DISC - t::BIG_ITEM) / 2. - t::GROUND_H / 2.))
+                };
+                d.spawn((
+                    ImageNode::new(img),
+                    Node { position_type: PositionType::Absolute, left: px(left), top: px(top), width: px(size), height: px(size), ..default() },
+                ));
+            }
+        });
+}
+
+/// The help line above the prompt bar.
+pub fn help_line(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str) {
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(t::MARGIN),
+            right: px(t::MARGIN),
+            bottom: px(t::HELP_BOTTOM),
+            height: px(t::HELP_H),
+            padding: UiRect::horizontal(px(t::HELP_PAD)),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        BackgroundColor(t::PAPER_SOFT),
+        round(t::HELP_H / 2.),
+        shadow(t::SHADOW_CHIP),
+    ))
+    .with_child(kit.text(t::BODY, text, t::INK));
+}
+
+/// The prompt bar: glyph and action pairs, right-aligned (the device in use, D-47).
+pub fn prompt_bar(p: &mut ChildSpawnerCommands, kit: &Kit, items: &[(&str, &str)]) {
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0.),
+            right: px(0.),
+            bottom: px(0.),
+            height: px(t::PROMPT_H),
+            padding: UiRect::horizontal(px(t::MARGIN)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::End,
+            column_gap: px(t::PROMPT_GAP),
+            ..default()
+        },
+        BackgroundColor(t::BAR),
+    ))
+    .with_children(|b| {
+        for (g, action) in items {
+            b.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::PROMPT_INNER_GAP), ..default() }).with_children(|i| {
+                glyph(i, kit, g);
+                i.spawn(kit.text(t::PROMPT, *action, t::ON_ACCENT));
+            });
+        }
+    });
+}
+
+/// A question with Yes and No, or a "how many" stepper (Toss), in a centred panel.
+pub fn dialog(p: &mut ChildSpawnerCommands, kit: &Kit, question: &str, yes_selected: bool, stepper: Option<u16>, accent: Accent) {
+    panel(
+        p,
+        Node { width: px(t::DIALOG_W), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
+        |d| {
+            d.spawn(kit.text(t::BODY, question, t::INK));
+            if let Some(n) = stepper {
+                let step = |s: &mut ChildSpawnerCommands, label: &str| {
+                    s.spawn((
+                        Node { width: px(t::PANEL_BUTTON_H), height: px(t::PANEL_BUTTON_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+                        BackgroundColor(t::PAPER_2),
+                        round(t::PANEL_BUTTON_H / 2.),
+                    ))
+                    .with_child(kit.text(t::DETAIL_NUMBER, label, t::INK));
+                };
+                d.spawn(Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, column_gap: px(t::STEPPER_GAP), ..default() }).with_children(|s| {
+                    step(s, "−");
+                    s.spawn((
+                        Node { min_width: px(t::STEPPER_W), height: px(t::PANEL_BUTTON_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+                        BackgroundColor(t::PAPER_2),
+                        round(t::PANEL_BUTTON_H / 2.),
+                    ))
+                    .with_child(kit.text(t::DETAIL_NUMBER, format!("× {n}"), t::INK));
+                    step(s, "+");
+                });
+            }
+            d.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                panel_button(r, kit, if stepper.is_some() { "TOSS" } else { "YES" }, yes_selected, accent);
+                panel_button(r, kit, if stepper.is_some() { "CANCEL" } else { "NO" }, !yes_selected, accent);
+            });
+        },
+    );
+}
+
+/// The dialogue text box with the speaker's name as a chip.
+pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, text: &str, width: f32) {
+    panel(
+        p,
+        Node { width: px(width), min_height: px(t::TEXT_BOX_H), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() },
+        |b| {
+            if let Some(s) = speaker {
+                b.spawn((
+                    Node { align_self: AlignSelf::Start, height: px(t::SPEAKER_H), padding: UiRect::horizontal(px(t::TAB_PAD)), align_items: AlignItems::Center, ..default() },
+                    kit.fill(Accent::Flame),
+                    round(t::SPEAKER_H / 2.),
+                ))
+                .with_child(kit.text(t::PANEL_BUTTON, s, kit.on_fill(Accent::Flame)));
+            }
+            b.spawn(kit.text(t::BODY, text, t::INK));
+        },
+    );
+}
+
+/// The nickname keyboard: the name so far, then rows of keys as panel buttons (team design section 16).
+pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, name: &str, max: usize, cursor: usize, accent: Accent) {
+    const ROWS: [&str; 3] = ["ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ."];
+    panel(
+        p,
+        Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::KEY_GAP), ..default() },
+        |b| {
+            b.spawn(Node { column_gap: px(t::KEY_GAP), justify_content: JustifyContent::Center, ..default() }).with_children(|n| {
+                for i in 0..max {
+                    let c = name.chars().nth(i).map_or(String::new(), |c| c.to_string());
+                    n.spawn((
+                        Node { width: px(t::NAME_SLOT_W), height: px(t::NAME_SLOT_H), justify_content: JustifyContent::Center, border: UiRect::bottom(px(t::NAME_SLOT_LINE)), ..default() },
+                        BorderColor::all(if i == name.chars().count() { accent.main() } else { t::TRACK }),
+                    ))
+                    .with_child(kit.text(t::DETAIL_NUMBER, c, t::INK));
+                }
+            });
+            let mut k = 0;
+            for row in ROWS {
+                b.spawn(Node { column_gap: px(t::KEY_GAP), ..default() }).with_children(|r| {
+                    for ch in row.chars() {
+                        let sel = k == cursor;
+                        k += 1;
+                        r.spawn((
+                            Node { width: px(t::KEY_W), height: px(t::KEY_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+                            round(t::KEY_H / 2.),
+                        ))
+                        .insert(if sel { BackgroundColor(t::CLEAR) } else { BackgroundColor(t::PAPER_2) })
+                        .insert_if(kit.fill(accent), || sel)
+                        .with_child(kit.text(t::PANEL_BUTTON, ch.to_string(), if sel { kit.on_fill(accent) } else { t::INK }));
+                    }
+                });
+            }
+        },
+    );
+}

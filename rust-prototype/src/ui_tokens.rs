@@ -1,0 +1,505 @@
+//! The menus' look in one place (BL-2961 design section 3; BL-2976 step L1): every colour, size, radius,
+//! shadow and type style the menu parts use. Sizes are for a 720-high window: the HUD scale (display.rs)
+//! scales them with the window, so they keep the 1280x720 layout at every size. Nothing else writes an
+//! interface colour or size; `ui_parts.rs` and the menu screens take them from here (a test checks).
+use bevy::prelude::*;
+
+// ---- Colours ----------------------------------------------------------------------------------------
+
+/// Text on light.
+pub const INK: Color = Color::srgb_u8(0x1E, 0x2A, 0x3A);
+/// Secondary text.
+pub const INK_SOFT: Color = Color::srgb_u8(0x5D, 0x6C, 0x82);
+/// Cards, panels, buttons.
+pub const PAPER: Color = Color::srgb_u8(0xFF, 0xFD, 0xF8);
+/// Unselected buttons inside a panel, icon discs.
+pub const PAPER_2: Color = Color::srgb_u8(0xF2, 0xEC, 0xE1);
+/// A card or chip over the dimmed game (paper at 96%).
+pub const PAPER_SOFT: Color = Color::srgba_u8(0xFF, 0xFD, 0xF8, 245);
+/// The game's accent; selection.
+pub const FLAME: Color = Color::srgb_u8(0xF0, 0x52, 0x2B);
+pub const FLAME_2: Color = Color::srgb_u8(0xFF, 0x7A, 0x3D);
+pub const FLAME_DARK: Color = Color::srgb_u8(0xC4, 0x3A, 0x17);
+/// Bag; the experience bar.
+pub const SKY: Color = Color::srgb_u8(0x2F, 0x8F, 0xE0);
+pub const SKY_2: Color = Color::srgb_u8(0x56, 0xB0, 0xF5);
+pub const SKY_DARK: Color = Color::srgb_u8(0x1F, 0x6F, 0xC0);
+/// Pokédex.
+pub const LEAF: Color = Color::srgb_u8(0x35, 0xB3, 0x6A);
+/// Trainer Card; money.
+pub const GOLD: Color = Color::srgb_u8(0xF2, 0xB0, 0x1E);
+/// Save.
+pub const TEAL: Color = Color::srgb_u8(0x17, 0xA7, 0xA0);
+/// Options; disabled.
+pub const SLATE: Color = Color::srgb_u8(0x6B, 0x7A, 0x90);
+/// HP above half, half to a fifth, below a fifth (FireRed's thresholds).
+pub const HP_OK: Color = Color::srgb_u8(0x43, 0xC9, 0x6A);
+pub const HP_MID: Color = Color::srgb_u8(0xF3, 0xC0, 0x2D);
+pub const HP_LOW: Color = Color::srgb_u8(0xE8, 0x4C, 0x3D);
+/// The lighter top of each HP fill (the bars are drawn with a soft top-to-bottom gradient).
+pub const HP_OK_TOP: Color = Color::srgb_u8(0x63, 0xE0, 0x85);
+pub const HP_MID_TOP: Color = Color::srgb_u8(0xFF, 0xD8, 0x66);
+pub const HP_LOW_TOP: Color = Color::srgb_u8(0xFF, 0x7B, 0x6B);
+pub const EXP_TOP: Color = Color::srgb_u8(0x7C, 0xC4, 0xFF);
+/// An empty bar's track.
+pub const TRACK: Color = Color::srgb_u8(0xD9, 0xD2, 0xC3);
+/// The prompt bar (#101622 at 88%).
+pub const BAR: Color = Color::srgba_u8(0x10, 0x16, 0x22, 224);
+/// Over the game behind the start menu, left to right.
+pub const DIM_LEFT: Color = Color::srgba_u8(0x0E, 0x16, 0x26, 184);
+pub const DIM_MID: Color = Color::srgba_u8(0x14, 0x1C, 0x2E, 133);
+pub const DIM_RIGHT: Color = Color::srgba_u8(0x3C, 0x1A, 0x0E, 128);
+/// Full screens' backdrop, top left to bottom right.
+pub const SCREEN_TOP: Color = Color::srgb_u8(0xFF, 0xF7, 0xEA);
+pub const SCREEN_BOTTOM: Color = Color::srgb_u8(0xF6, 0xEC, 0xD9);
+/// A fainted card, its disc, and its text.
+pub const FAINTED: Color = Color::srgb_u8(0xE6, 0xE1, 0xD8);
+pub const FAINTED_DISC: Color = Color::srgb_u8(0xCF, 0xC9, 0xBD);
+pub const FAINTED_INK: Color = Color::srgb_u8(0x6B, 0x74, 0x84);
+/// The portrait disc's radial light (centre, middle, edge).
+pub const DISC_LIGHT: Color = Color::WHITE;
+pub const DISC_MID: Color = Color::srgb_u8(0xFF, 0xE3, 0xC9);
+pub const DISC_EDGE: Color = Color::srgb_u8(0xFF, 0xD0, 0xA8);
+/// The big disc's ground shadow.
+pub const GROUND_SHADOW: Color = Color::srgba_u8(120, 60, 10, 56);
+/// Text and glyphs on an accent or on the prompt bar.
+pub const ON_ACCENT: Color = Color::WHITE;
+/// A picture drawn as it is (no tint), and nothing at all.
+pub const UNTINTED: Color = Color::WHITE;
+pub const CLEAR: Color = Color::NONE;
+/// The tabs' unselected pill (white at 22%).
+pub const PILL: Color = Color::srgba_u8(255, 255, 255, 56);
+/// Shadows: under a card or button on the dimmed game, under a panel on a light screen.
+pub const SHADOW_DARK: Color = Color::srgba_u8(0, 0, 0, 71);
+pub const SHADOW_WARM: Color = Color::srgba_u8(60, 40, 10, 46);
+/// Status chips (FireRed's battle box words).
+pub const STATUS_PSN: Color = Color::srgb_u8(0x8E, 0x4B, 0xBD);
+pub const STATUS_PAR: Color = Color::srgb_u8(0xB8, 0x8A, 0x00);
+pub const STATUS_SLP: Color = Color::srgb_u8(0x5A, 0x67, 0x7C);
+pub const STATUS_BRN: Color = Color::srgb_u8(0xB2, 0x3A, 0x12);
+pub const STATUS_FRZ: Color = Color::srgb_u8(0x1F, 0x6C, 0xA0);
+pub const STATUS_FNT: Color = Color::srgb_u8(0x6E, 0x77, 0x87);
+/// Gender chips.
+pub const MALE: Color = Color::srgb_u8(0x2F, 0x7F, 0xD6);
+pub const FEMALE: Color = Color::srgb_u8(0xE0, 0x4F, 0x8A);
+
+/// FireRed's types in its own order (NORMAL 0 to DARK 17; 9 is "???"), the chip colour of each. Fire
+/// (#F08030) is the design's; the build proposes the rest. A type whose colour is too light for white text
+/// at chip size is written in ink instead (`type_text`).
+pub const TYPE_COLOURS: [Color; 18] = [
+    Color::srgb_u8(0xA8, 0xA8, 0x78), // NORMAL
+    Color::srgb_u8(0xC0, 0x30, 0x28), // FIGHTING
+    Color::srgb_u8(0xA8, 0x90, 0xF0), // FLYING
+    Color::srgb_u8(0xA0, 0x40, 0xA0), // POISON
+    Color::srgb_u8(0xE0, 0xC0, 0x68), // GROUND
+    Color::srgb_u8(0xB8, 0xA0, 0x38), // ROCK
+    Color::srgb_u8(0xA8, 0xB8, 0x20), // BUG
+    Color::srgb_u8(0x70, 0x58, 0x98), // GHOST
+    Color::srgb_u8(0xB8, 0xB8, 0xD0), // STEEL
+    Color::srgb_u8(0x68, 0xA0, 0x90), // ???
+    Color::srgb_u8(0xF0, 0x80, 0x30), // FIRE
+    Color::srgb_u8(0x68, 0x90, 0xF0), // WATER
+    Color::srgb_u8(0x78, 0xC8, 0x50), // GRASS
+    Color::srgb_u8(0xF8, 0xD0, 0x30), // ELECTRIC
+    Color::srgb_u8(0xF8, 0x58, 0x88), // PSYCHIC
+    Color::srgb_u8(0x98, 0xD8, 0xD8), // ICE
+    Color::srgb_u8(0x70, 0x38, 0xF8), // DRAGON
+    Color::srgb_u8(0x70, 0x58, 0x48), // DARK
+];
+pub const TYPE_NAMES: [&str; 18] = [
+    "NORMAL", "FIGHTING", "FLYING", "POISON", "GROUND", "ROCK", "BUG", "GHOST", "STEEL", "???", "FIRE", "WATER",
+    "GRASS", "ELECTRIC", "PSYCHIC", "ICE", "DRAGON", "DARK",
+];
+
+/// The screens' accents (U-7): the selection gradient's two ends and the header's dark start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accent {
+    Flame,
+    Sky,
+    Leaf,
+    Gold,
+    Teal,
+    Slate,
+}
+
+impl Accent {
+    pub const ALL: [Accent; 6] = [Accent::Flame, Accent::Sky, Accent::Leaf, Accent::Gold, Accent::Teal, Accent::Slate];
+    /// A selection's or header's fill, left to right: the deep shade to the main colour (design section 3
+    /// as corrected for contrast: fills never run from the main colour to a lighter one).
+    pub fn fill(self) -> (Color, Color) {
+        match self {
+            Accent::Flame => (Color::srgb_u8(0xC4, 0x3A, 0x17), Color::srgb_u8(0xF0, 0x52, 0x2B)),
+            Accent::Sky => (Color::srgb_u8(0x1F, 0x6F, 0xC0), Color::srgb_u8(0x2F, 0x8F, 0xE0)),
+            Accent::Slate => (Color::srgb_u8(0x55, 0x63, 0x7A), Color::srgb_u8(0x6B, 0x7A, 0x90)),
+            Accent::Leaf => (Color::srgb_u8(0x1F, 0x7F, 0x49), Color::srgb_u8(0x2A, 0x9A, 0x58)),
+            Accent::Teal => (Color::srgb_u8(0x0E, 0x7C, 0x77), Color::srgb_u8(0x12, 0x8A, 0x84)),
+            Accent::Gold => (Color::srgb_u8(0xF2, 0xB0, 0x1E), Color::srgb_u8(0xFF, 0xC9, 0x4D)),
+        }
+    }
+    /// Text on the fill: white, except ink on gold.
+    pub fn text(self) -> Color {
+        if self == Accent::Gold { INK } else { ON_ACCENT }
+    }
+    /// The accent's main colour (outlines, the name slot's line).
+    pub fn main(self) -> Color {
+        self.fill().1
+    }
+    /// The mock-up's own colours (header dark start, main, light end), drawn only for the comparison
+    /// picture (`--style-sheet <dir> --mock-colours`); they fail the contrast test, which is why `fill`
+    /// replaced them.
+    pub fn ramp(self) -> (Color, Color, Color) {
+        match self {
+            Accent::Flame => (FLAME_DARK, FLAME, FLAME_2),
+            Accent::Sky => (SKY_DARK, SKY, SKY_2),
+            Accent::Leaf => (Color::srgb_u8(0x22, 0x8A, 0x4E), LEAF, Color::srgb_u8(0x5C, 0xCF, 0x8A)),
+            Accent::Gold => (Color::srgb_u8(0xC6, 0x86, 0x08), GOLD, Color::srgb_u8(0xFF, 0xC9, 0x4D)),
+            Accent::Teal => (Color::srgb_u8(0x0E, 0x7F, 0x7A), TEAL, Color::srgb_u8(0x3C, 0xC6, 0xBE)),
+            Accent::Slate => (Color::srgb_u8(0x4E, 0x5B, 0x70), SLATE, Color::srgb_u8(0x8C, 0x99, 0xAD)),
+        }
+    }
+    /// The selected button's glow, the accent at about half strength.
+    pub fn glow(self) -> Color {
+        self.main().with_alpha(GLOW_ALPHA)
+    }
+}
+
+// ---- Shape ------------------------------------------------------------------------------------------
+
+/// Panels' corner radius; capsules use half their height.
+pub const PANEL_RADIUS: f32 = 28.;
+/// Distance from the screen edges.
+pub const MARGIN: f32 = 40.;
+/// Gaps between cards, between buttons.
+pub const GAP_CARDS: f32 = 9.;
+pub const GAP_BUTTONS: f32 = 10.;
+pub const GAP_PANEL_BUTTONS: f32 = 12.;
+/// A shadow: (y offset, blur, colour).
+pub type Shadow = (f32, f32, Color);
+/// Under a card or button on the dimmed game.
+pub const SHADOW_ON_GAME: Shadow = (5., 16., SHADOW_DARK);
+/// Under a panel on a light screen.
+pub const SHADOW_ON_PAPER: Shadow = (6., 20., SHADOW_WARM);
+/// The selected card's outline and its distance from the card.
+pub const OUTLINE_WIDTH: f32 = 4.;
+pub const OUTLINE_OFFSET: f32 = 2.;
+/// The selected menu button: grown by this factor and moved this far towards the screen's centre.
+pub const SELECTED_SCALE: f32 = 1.04;
+pub const SELECTED_SHIFT: f32 = 18.;
+/// A picked-up card is lifted this much, with a stronger shadow.
+pub const PICKED_LIFT: f32 = 6.;
+pub const SHADOW_PICKED: Shadow = (11., 24., SHADOW_DARK);
+
+// Part sizes (design section 4).
+pub const CARD_W: f32 = 420.;
+pub const CARD_H: f32 = 78.;
+pub const CARD_DISC: f32 = 62.;
+pub const MENU_W: f32 = 340.;
+pub const MENU_H: f32 = 62.;
+pub const MENU_ICON: f32 = 44.;
+pub const PANEL_BUTTON_H: f32 = 50.;
+pub const ROW_H: f32 = 58.;
+pub const ROW_ICON: f32 = 42.;
+pub const HEADER_H: f32 = 68.;
+pub const HEADER_ICON: f32 = 42.;
+pub const TAB_H: f32 = 36.;
+pub const HP_BAR_H: f32 = 12.;
+pub const EXP_BAR_H: f32 = 8.;
+pub const CHIP_H: f32 = 40.;
+pub const SMALL_CHIP_H: f32 = 18.;
+pub const BIG_DISC: f32 = 250.;
+pub const HELP_H: f32 = 46.;
+pub const PROMPT_H: f32 = 44.;
+pub const GLYPH: f32 = 26.;
+pub const DIALOG_W: f32 = 520.;
+pub const TEXT_BOX_H: f32 = 132.;
+pub const KEY_W: f32 = 54.;
+/// Space inside capsules: left (beside the disc), right.
+pub const PAD_DISC: f32 = 8.;
+pub const PAD_END: f32 = 22.;
+pub const POINTER: f32 = 22.;
+
+// Inner spacing and positions taken from the mock-up (design/menu-mock/mock.html).
+pub const PAD_MENU: f32 = 10.;
+pub const CARD_GAP: f32 = 14.;
+pub const CARD_ROW_GAP: f32 = 6.;
+pub const MENU_GAP: f32 = 16.;
+pub const CHIP_GAP: f32 = 8.;
+pub const LEVEL_GAP: f32 = 3.;
+pub const HP_NUMBERS_W: f32 = 62.;
+pub const SMALL_CHIP_PAD: f32 = 8.;
+pub const TYPE_CHIP_H: f32 = 24.;
+pub const TYPE_CHIP_PAD: f32 = 14.;
+pub const MENU_ICON_ART: f32 = 26.;
+pub const ROW_ICON_ART: f32 = 24.;
+pub const HEADER_ICON_ART: f32 = 26.;
+pub const HEADER_GAP: f32 = 16.;
+pub const GLYPH_PAD: f32 = 9.;
+pub const TAB_GAP: f32 = 12.;
+pub const TAB_PAD: f32 = 16.;
+pub const CHIP_PAD: (f32, f32) = (12., 18.);
+pub const CHIP_INNER_GAP: f32 = 10.;
+pub const CHIP_ICON: f32 = 22.;
+pub const HELP_BOTTOM: f32 = 58.;
+pub const HELP_PAD: f32 = 24.;
+pub const PROMPT_GAP: f32 = 30.;
+pub const PROMPT_INNER_GAP: f32 = 9.;
+pub const PANEL_PAD: f32 = 28.;
+pub const PANEL_ROW_GAP: f32 = 18.;
+pub const STEPPER_GAP: f32 = 16.;
+pub const STEPPER_W: f32 = 120.;
+pub const SPEAKER_H: f32 = 30.;
+pub const KEY_GAP: f32 = 8.;
+pub const KEY_H: f32 = 46.;
+pub const NAME_SLOT_W: f32 = 34.;
+pub const NAME_SLOT_H: f32 = 40.;
+pub const NAME_SLOT_LINE: f32 = 3.;
+/// The pointer sits this far left of the selected button's edge.
+pub const POINTER_LEFT: f32 = 30.;
+/// The card portrait: the model drawn slightly larger than its disc, offset up and left.
+pub const PORTRAIT: f32 = 74.;
+pub const PORTRAIT_OFFSET: (f32, f32) = (-6., -11.);
+/// A fainted card's portrait: dimmed and faded (UI images can be tinted, not turned grey).
+pub const FAINTED_PORTRAIT: Color = Color::srgba(0.62, 0.62, 0.62, 0.75);
+/// The big disc's light, its model and its ground shadow.
+pub const BIG_DISC_MID: Color = Color::srgb_u8(0xFF, 0xE1, 0xC2);
+pub const BIG_DISC_EDGE: Color = Color::srgb_u8(0xFF, 0xC9, 0x99);
+pub const BIG_PICTURE: f32 = 274.;
+/// An item on the big disc.
+pub const BIG_ITEM: f32 = 150.;
+pub const BIG_PICTURE_OFFSET: (f32, f32) = (-12., -30.);
+pub const GROUND_INSET: f32 = 40.;
+pub const GROUND_BOTTOM: f32 = 14.;
+pub const GROUND_H: f32 = 22.;
+pub const GROUND_BLUR: f32 = 5.;
+/// The discs' radial light: its centre (percent across, down) and where the middle colour sits.
+pub const DISC_LIGHT_AT: (f32, f32) = (35., 30.);
+pub const DISC_MID_STOP: f32 = 70.;
+/// Gradient angles in degrees, as the mock-up's CSS (0 = up, 90 = right).
+pub const SELECT_ANGLE: f32 = 100.;
+pub const DIM_ANGLE: f32 = 120.;
+pub const SCREEN_ANGLE: f32 = 160.;
+/// The selected button's coloured glow (y offset, blur) and a smaller one for panel buttons and rows.
+pub const GLOW: (f32, f32) = (8., 22.);
+pub const GLOW_SMALL: (f32, f32) = (6., 16.);
+/// Under the top chips and the help line.
+pub const SHADOW_CHIP: Shadow = (4., 14., Color::srgba_u8(0, 0, 0, 64));
+
+/// Where the start menu's top chips and its two columns start, from the top.
+pub const CHIP_TOP: f32 = 28.;
+pub const COLUMN_TOP: f32 = 84.;
+/// The menus draw above the HUD and the battle screen.
+pub const MENU_Z: i32 = 300;
+/// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.
+pub const SHEET_W: f32 = 1200.;
+pub const SHEET_GAP: f32 = 14.;
+pub const SHEET_LABEL_GAP: f32 = 8.;
+pub const SHEET_SECTION_GAP: f32 = 22.;
+pub const SHEET_POINTER_ROOM: f32 = 48.;
+pub const SHEET_BUTTON_PAIR_W: f32 = 380.;
+pub const SHEET_ROW_W: f32 = 380.;
+pub const SHEET_BAR_W: f32 = 280.;
+pub const SHEET_TEXT_BOX_W: f32 = 420.;
+pub const SHEET_BAR_BLOCK_H: f32 = 110.;
+pub const SHEET_LABEL: Type = Type { bold: false, size: 15. };
+
+/// An icon disc's light tint of an entry's accent (unselected menu buttons).
+pub fn tint(a: Accent) -> Color {
+    PAPER.mix(&a.ramp().1, TINT_SHARE)
+}
+pub const TINT_SHARE: f32 = 0.16;
+
+// ---- Type (Poppins) ---------------------------------------------------------------------------------
+
+/// A text style: bold or medium, size at 720p.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Type {
+    pub bold: bool,
+    pub size: f32,
+}
+
+pub const TITLE: Type = Type { bold: true, size: 26. };
+pub const MENU_ENTRY: Type = Type { bold: true, size: 22. };
+pub const CARD_NAME: Type = Type { bold: true, size: 20. };
+/// The detail panel's name (the POKéMON screen, step L3).
+#[allow(dead_code)]
+pub const DETAIL_NAME: Type = Type { bold: true, size: 34. };
+/// Text on an accent fill is Bold 19 or larger, so 3 to 1 contrast applies (design section 3, corrected).
+pub const PANEL_BUTTON: Type = Type { bold: true, size: 19. };
+pub const ROW_NAME: Type = Type { bold: true, size: 19. };
+pub const BODY: Type = Type { bold: false, size: 18. };
+pub const BODY_SMALL: Type = Type { bold: false, size: 15. };
+pub const PROMPT: Type = Type { bold: false, size: 16. };
+pub const NUMBER: Type = Type { bold: true, size: 14. };
+pub const LEVEL: Type = Type { bold: true, size: 18. };
+pub const LEVEL_LABEL: Type = Type { bold: true, size: 14. };
+pub const CHIP: Type = Type { bold: true, size: 17. };
+pub const SMALL_CHIP: Type = Type { bold: true, size: 11. };
+pub const TYPE_CHIP: Type = Type { bold: true, size: 13. };
+pub const GLYPH_TEXT: Type = Type { bold: true, size: 14. };
+pub const GLYPH_WIDE_TEXT: Type = Type { bold: true, size: 12. };
+pub const ROW_COUNT: Type = Type { bold: true, size: 19. };
+/// A count or total in a header (on its fill).
+pub const HEADER_INFO: Type = Type { bold: true, size: 19. };
+pub const TAB: Type = Type { bold: true, size: 16. };
+pub const DETAIL_NUMBER: Type = Type { bold: true, size: 24. };
+/// Nothing smaller than this at 720p.
+#[cfg(test)]
+pub const MIN_TEXT: f32 = 11.;
+
+/// Every style above, for the size and contrast tests.
+#[cfg(test)]
+pub const ALL_TYPES: [Type; 21] = [
+    TITLE, MENU_ENTRY, CARD_NAME, DETAIL_NAME, PANEL_BUTTON, ROW_NAME, BODY, BODY_SMALL, PROMPT, NUMBER, LEVEL,
+    LEVEL_LABEL, CHIP, SMALL_CHIP, TYPE_CHIP, GLYPH_TEXT, GLYPH_WIDE_TEXT, ROW_COUNT, TAB, DETAIL_NUMBER, HEADER_INFO,
+];
+
+/// Poppins, embedded in the game (OFL: fonts/OFL.txt, shipped in the licences folder).
+pub const POPPINS_BOLD: &[u8] = include_bytes!("../fonts/Poppins-Bold.ttf");
+pub const POPPINS_MEDIUM: &[u8] = include_bytes!("../fonts/Poppins-Medium.ttf");
+
+/// The two faces, loaded once at start.
+#[derive(Resource, Clone)]
+pub struct Fonts {
+    pub bold: Handle<Font>,
+    pub medium: Handle<Font>,
+}
+
+impl Fonts {
+    pub fn load(fonts: &mut Assets<Font>) -> Self {
+        Self {
+            bold: fonts.add(Font::try_from_bytes(POPPINS_BOLD.to_vec()).expect("Poppins Bold")),
+            medium: fonts.add(Font::try_from_bytes(POPPINS_MEDIUM.to_vec()).expect("Poppins Medium")),
+        }
+    }
+    pub fn font(&self, t: Type) -> TextFont {
+        TextFont { font: if t.bold { self.bold.clone() } else { self.medium.clone() }, font_size: t.size, ..default() }
+    }
+}
+
+// ---- Contrast (design section 9, test 2) ------------------------------------------------------------
+
+/// WCAG relative luminance of an sRGB colour (alpha ignored).
+pub fn luminance(c: Color) -> f32 {
+    let s = c.to_srgba();
+    let lin = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * lin(s.red) + 0.7152 * lin(s.green) + 0.0722 * lin(s.blue)
+}
+
+/// WCAG contrast ratio of two colours.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// White on a chip colour, or ink when white would be too faint (the type chips' text).
+pub fn on_colour(bg: Color) -> Color {
+    if contrast(ON_ACCENT, bg) >= 4.5 { ON_ACCENT } else { INK }
+}
+
+/// Every text and background pair the parts draw: (what, text, background, style).
+#[cfg(test)]
+pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
+    let mut v = vec![
+        ("ink on paper".to_string(), INK, PAPER, BODY),
+        ("soft ink on paper".into(), INK_SOFT, PAPER, LEVEL_LABEL),
+        ("ink on paper-2".into(), INK, PAPER_2, PANEL_BUTTON),
+        ("soft ink on paper-2".into(), INK_SOFT, PAPER_2, BODY_SMALL),
+        ("fainted ink on fainted card".into(), FAINTED_INK, FAINTED, CARD_NAME),
+        ("white on the prompt bar".into(), ON_ACCENT, BAR.with_alpha(1.), PROMPT),
+        ("ink on a white glyph".into(), INK, ON_ACCENT, GLYPH_TEXT),
+        ("ink on a selected tab".into(), INK, PAPER, TAB),
+    ];
+    for a in Accent::ALL {
+        let (deep, main) = a.fill();
+        for (style, what) in [(MENU_ENTRY, "menu entry"), (PANEL_BUTTON, "panel button"), (ROW_NAME, "row"), (ROW_COUNT, "row count"), (TITLE, "header title"), (HEADER_INFO, "header count")] {
+            v.push((format!("{what} on {a:?} (deep end)"), a.text(), deep, style));
+            v.push((format!("{what} on {a:?} (main end)"), a.text(), main, style));
+        }
+        v.push((format!("unselected tab on {a:?}"), a.text(), deep, TAB));
+    }
+    // The gender chips carry a drawn sign, not text.
+    for (c, name) in [(STATUS_PSN, "PSN"), (STATUS_PAR, "PAR"), (STATUS_SLP, "SLP"), (STATUS_BRN, "BRN"), (STATUS_FRZ, "FRZ"), (STATUS_FNT, "FNT")] {
+        v.push((format!("chip {name}"), on_colour(c), c, SMALL_CHIP));
+    }
+    for (c, name) in TYPE_COLOURS.iter().zip(TYPE_NAMES) {
+        v.push((format!("type {name}"), on_colour(*c), *c, TYPE_CHIP));
+    }
+    v
+}
+
+/// Large text for contrast (WCAG): Bold from 18.66 px (14 pt), any weight from 24 px (18 pt).
+#[cfg(test)]
+pub fn large(t: Type) -> bool {
+    (t.bold && t.size >= LARGE_BOLD) || t.size >= LARGE_ANY
+}
+#[cfg(test)]
+pub const LARGE_BOLD: f32 = 18.66;
+#[cfg(test)]
+pub const LARGE_ANY: f32 = 24.;
+pub const GLOW_ALPHA: f32 = 0.5;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_text_pair_is_readable() {
+        // Design section 9 test 2: 4.5 to 1, or 3 to 1 for text of 20 and above.
+        let bad: Vec<String> = text_pairs()
+            .into_iter()
+            .filter(|(_, fg, bg, style)| contrast(*fg, *bg) < if large(*style) { 3. } else { 4.5 })
+            .map(|(what, fg, bg, style)| format!("{what}: {:.2} at {}", contrast(fg, bg), style.size))
+            .collect();
+        assert!(bad.is_empty(), "too little contrast: {bad:#?}");
+    }
+
+    #[test]
+    fn no_interface_colour_or_size_is_written_outside_this_file() {
+        // Design section 9 test 1: the menus' parts and screens take every colour and size from here.
+        let colour = regex_lite_colour();
+        let mut bad = Vec::new();
+        for file in MENU_FILES {
+            let text = std::fs::read_to_string(file).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if colour.iter().any(|c| code.contains(c)) || has_number_in(code, "px(") || has_number_in(code, "font_size:") {
+                    bad.push(format!("{file}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "literals outside ui_tokens.rs: {bad:#?}");
+    }
+
+    /// The menu files the literal test reads (new menu screens are added here).
+    const MENU_FILES: [&str; 2] = ["src/ui_parts.rs", "src/style_sheet.rs"];
+
+    fn regex_lite_colour() -> [&'static str; 6] {
+        ["Color::srgb", "Color::rgb", "Color::hsl", "Color::WHITE", "Color::BLACK", "Color::NONE"]
+    }
+
+    /// `marker` followed by a number other than zero (px(12.), font_size: 18.).
+    fn has_number_in(code: &str, marker: &str) -> bool {
+        code.match_indices(marker).any(|(i, _)| {
+            let rest = code[i + marker.len()..].trim_start().trim_start_matches('-');
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+            !digits.is_empty() && digits.trim_end_matches('.').parse::<f32>().is_ok_and(|v| v != 0.)
+        })
+    }
+
+    #[test]
+    fn nothing_is_smaller_than_eleven_at_720p() {
+        assert!(ALL_TYPES.iter().all(|t| t.size >= MIN_TEXT));
+    }
+
+    #[test]
+    fn the_embedded_font_has_every_letter_the_game_writes() {
+        // é, the ellipsis, "$", digits, capitals and the quote marks of the game's texts (design U-3).
+        let face = ttf_parser::Face::parse(POPPINS_BOLD, 0).expect("Poppins Bold parses");
+        let medium = ttf_parser::Face::parse(POPPINS_MEDIUM, 0).expect("Poppins Medium parses");
+        let needed = "POKéMON Pokémon … $0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz .,!?'-/:()“”‘’×";
+        for c in needed.chars().filter(|c| *c != ' ') {
+            assert!(face.glyph_index(c).is_some(), "Poppins Bold has no {c:?}");
+            assert!(medium.glyph_index(c).is_some(), "Poppins Medium has no {c:?}");
+        }
+    }
+}
