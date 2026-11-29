@@ -694,6 +694,10 @@ pub struct State {
     /// in older saves, so the catch-up runs once when one loads; a new game starts with it done.
     #[serde(default)]
     pub moves_caught_up: bool,
+    /// The wild kinds met in battle on each map, by map and species id: the Pokédex's "Found here" page
+    /// lists only these (BL-2910, M-9). Absent in older saves, so it starts empty there.
+    #[serde(default)]
+    pub met_here: std::collections::BTreeMap<String, Vec<u16>>,
 }
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FieldPoison {
@@ -815,7 +819,18 @@ impl State {
             play_seconds: 0,
             moves_caught_up: true,
             respawn: default_respawn(),
+            met_here: Default::default(),
         }
+    }
+    /// A wild kind met in battle on this map (once per kind).
+    pub fn meet_here(&mut self, map: &str, species: u16) {
+        let kinds = self.met_here.entry(map.to_string()).or_default();
+        if !kinds.contains(&species) {
+            kinds.push(species);
+        }
+    }
+    pub fn met_here(&self, map: &str, species: u16) -> bool {
+        self.met_here.get(map).is_some_and(|k| k.contains(&species))
     }
     pub fn add_party(&mut self, mon: Pokemon) -> Result<(), String> {
         if self.party.len() >= 6 {

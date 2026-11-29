@@ -3,8 +3,10 @@
 //! totals; the Kanto list in order (the National list once it is enabled): number, name, a mark for caught
 //! and one for seen, "-----" for a kind not seen yet; a panel for the highlighted kind with its picture,
 //! FireRed's category, height and weight (FireRed USA's feet and pounds) and, once caught, FireRed's
-//! entry text. Up and down move (held: they repeat, the list end to end in under 6 s); LB / RB (Q / E)
-//! jump a page. B closes it and the menu comes back. The picture is FireRed's battle picture or the letter
+//! entry text. Up and down move (held: they repeat, the list end to end in under 6 s); left and right
+//! jump a page. LB / RB (Q / E) change the tab (D-97): the list, and FOUND HERE, the wild kinds of the
+//! map the player stands on that they have met there, with their levels (BL-2910; M-9: never the ones not
+//! met yet). B closes it and the menu comes back. The picture is FireRed's battle picture or the letter
 //! disc for now; the 3D model on the big disc comes with the menu's polish pass (provisional, P-9).
 use super::persistence;
 use super::ui_icons::{Icon, Icons};
@@ -12,11 +14,12 @@ use super::ui_parts::{self as parts, Kit, Portrait};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use bevy::input::gamepad::GamepadButton as Gb;
 use bevy::prelude::*;
-use firered_native_prototype::core::Data;
+use firered_native_prototype::core::{Data, State};
+use firered_native_prototype::encounter::{WildGroup, whats_here};
 
 /// FLAG_SYS_POKEDEX_GET (set when Oak gives the Pokédex; the quick start sets it).
 pub(super) const POKEDEX_FLAG: u16 = 0x829;
-/// Rows shown at once, and one page for LB / RB.
+/// Rows shown at once, and one page for left / right.
 pub(super) const ROWS: usize = 8;
 /// A held key repeats after this long, this often (151 rows in about 4 s).
 const REPEAT_AFTER: f32 = 0.3;
@@ -32,13 +35,22 @@ pub(super) struct Shown {
     /// The panel: name, category line, height, weight, entry text (empty until caught).
     pub panel: Vec<String>,
     pub prompts: Vec<(String, String)>,
+    /// 0 the list, 1 FOUND HERE.
+    pub tab: usize,
+    /// FOUND HERE: the place, then each kind met there: name, levels, caught. `None`: no wild Pokémon here.
+    pub place: String,
+    pub here: Option<Vec<(String, String, bool)>>,
 }
+
+/// The tabs, in order.
+pub(super) const TABS: [&str; 2] = ["LIST", "FOUND HERE"];
 
 #[derive(Resource, Default)]
 pub(super) struct PokedexScreen {
     pub open: bool,
     pub just_closed: bool,
     pub cursor: usize,
+    pub tab: usize,
     held: f32,
     repeat: f32,
     pub root: Option<Entity>,
@@ -73,7 +85,24 @@ pub(super) fn height_weight(data: &Data, species: u16) -> (String, String) {
     (format!("{}'{:02}\"", inches / 12, inches % 12), format!("{}.{} lbs.", tenths / 10, tenths % 10))
 }
 
-/// Opens or closes on its keys; up / down with repeat; LB / RB a page.
+/// FOUND HERE's rows for a map's land table: the kinds met there, most common first, with their levels.
+/// `None` when the map has no wild Pokémon on land.
+pub(super) fn found_here(data: &Data, st: &State, map: &str, land: Option<&WildGroup>) -> Option<Vec<(String, String, bool)>> {
+    let land = land?;
+    let rows = whats_here(land)
+        .into_iter()
+        .filter_map(|h| {
+            let id = data.id(&format!("SPECIES_{}", h.species.to_ascii_uppercase())).ok()?;
+            st.met_here(map, id).then(|| {
+                let levels = if h.min_level == h.max_level { format!("Lv. {}", h.min_level) } else { format!("Lv. {}-{}", h.min_level, h.max_level) };
+                (super::team_screen::species_name(data, id), levels, st.pokedex.caught(id))
+            })
+        })
+        .collect();
+    Some(rows)
+}
+
+/// Opens or closes on its keys; up / down with repeat; left / right a page; LB / RB the tab.
 pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>, time: Res<Time<Real>>) {
     dex.just_closed = false;
     if !dex.open {
@@ -106,10 +135,17 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
             }
         }
     }
-    if keys.just_pressed(KeyCode::KeyQ) {
+    if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
+        dex.tab = (dex.tab + 1) % TABS.len();
+        return;
+    }
+    if dex.tab != 0 {
+        return;
+    }
+    if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA) {
         steps -= ROWS as i32;
     }
-    if keys.just_pressed(KeyCode::KeyE) {
+    if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD) {
         steps += ROWS as i32;
     }
     if steps != 0 {
@@ -120,7 +156,7 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
 }
 
 /// What the screen shows now.
-pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui: bool, pad: &super::gamepad::Pad) -> Shown {
+pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui: bool, pad: &super::gamepad::Pad, (place, map, land): (&str, &str, Option<&WildGroup>)) -> Shown {
     let data = &session.data;
     let st = &session.state;
     let national = st.national_pokedex_enabled();
@@ -153,12 +189,24 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         vec!["-----".into()]
     };
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
-    let prompts = if pad_ui {
-        vec![p(pad.name(Gb::LeftTrigger), "PAGE UP"), p(pad.name(Gb::RightTrigger), "PAGE DOWN"), p(pad.name(Gb::East), "BACK")]
-    } else {
-        vec![p("Q", "PAGE UP"), p("E", "PAGE DOWN"), p("Shift", "BACK")]
-    };
-    Shown { seen: st.pokedex.count(false, national), owned: st.pokedex.count(true, national), rows, cursor_number: number, panel, prompts }
+    let tab_keys = if pad_ui { format!("{} / {}", pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { "Q / E".into() };
+    let mut prompts = Vec::new();
+    if dex.tab == 0 {
+        prompts.push(p(if pad_ui { pad.name(Gb::DPadLeft) } else { "Left / Right" }, "PAGE"));
+    }
+    prompts.push(p(&tab_keys, if dex.tab == 0 { "FOUND HERE" } else { "LIST" }));
+    prompts.push(p(if pad_ui { pad.name(Gb::East) } else { "Shift" }, "BACK"));
+    Shown {
+        seen: st.pokedex.count(false, national),
+        owned: st.pokedex.count(true, national),
+        rows,
+        cursor_number: number,
+        panel,
+        prompts,
+        tab: dex.tab,
+        place: place.to_string(),
+        here: found_here(data, st, map, land),
+    }
 }
 
 /// Draws the screen while it is open.
@@ -171,6 +219,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     server: Res<AssetServer>,
+    (s, field): (Res<super::Simulation>, Res<super::field_screen::Field>),
 ) {
     let dex = &mut *dex;
     if !dex.open {
@@ -181,7 +230,10 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let shown = shown(dex, &session, pad.shows_pad(), &pad);
+    let map = s.game.map.clone();
+    let place = super::start_menu::place(&s);
+    let land = field.encounter_data.encounters.get(&map).and_then(|m| m.land.as_ref());
+    let shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
     let state = format!("{shown:?}");
     if dex.drawn.as_ref() == Some(&state) {
         return;
@@ -204,8 +256,40 @@ pub(super) fn draw(
         .with_children(|root| {
             parts::screen_backdrop(root);
             parts::header(root, &kit, accent, Icon::Pokedex, "POKéDEX", |r| {
+                let (l, rr) = if pad.shows_pad() { (pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { ("Q", "E") };
+                parts::tabs(r, &kit, accent, &TABS, shown.tab, l, rr);
                 r.spawn(kit.text(t::CHIP, format!("SEEN {}   OWN {}", shown.seen, shown.owned), accent.text()));
             });
+            if shown.tab == 1 {
+                root.spawn(Node {
+                    flex_grow: 1.,
+                    padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(t::GAP_DEX_ROWS),
+                    ..default()
+                })
+                .with_children(|col| {
+                    col.spawn(kit.text(t::DETAIL_NAME, shown.place.clone(), t::INK));
+                    match &shown.here {
+                        None => {
+                            col.spawn(kit.text(t::BODY, "No wild POKéMON live here.", t::INK));
+                        }
+                        Some(rows) if rows.is_empty() => {
+                            col.spawn(kit.text(t::BODY, "No wild POKéMON met here yet.", t::INK));
+                        }
+                        Some(rows) => {
+                            for (name, levels, caught) in rows {
+                                let icon = if *caught { Icon::Ball } else { Icon::Pokedex };
+                                parts::list_row(col, &kit, icon, name, levels, false, accent, t::CARD_W);
+                            }
+                        }
+                    }
+                });
+                parts::help_line(root, &kit, "The wild POKéMON you have met where you are standing.");
+                let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
+                parts::prompt_bar(root, &kit, &pr);
+                return;
+            }
             root.spawn(Node {
                 flex_grow: 1.,
                 padding: UiRect::new(px(t::MARGIN), px(t::MARGIN), px(t::SCREEN_TOP_GAP), px(t::SCREEN_BOTTOM_GAP)),
@@ -263,5 +347,22 @@ mod tests {
         // Bulbasaur: 0.7 m and 6.9 kg are 2'04" and 15.2 lbs. in FireRed (USA).
         let (h, w) = height_weight(&data, data.ids["SPECIES_BULBASAUR"]);
         assert_eq!((h.as_str(), w.as_str()), ("2'04\"", "15.2 lbs."));
+    }
+
+    #[test]
+    fn found_here_lists_only_the_kinds_met_there() {
+        let data = Data::source();
+        let mut st = State::new(&data, 1, 1);
+        let enc = firered_native_prototype::encounter::Data::source();
+        let land = enc.encounters["route1"].land.as_ref();
+        assert_eq!(found_here(&data, &st, "route1", land), Some(vec![]));
+        assert_eq!(found_here(&data, &st, "route1", None), None);
+        let pidgey = data.ids["SPECIES_PIDGEY"];
+        st.meet_here("route1", pidgey);
+        st.meet_here("route1", pidgey);
+        // Met on another map: not listed on Route 1.
+        st.meet_here("route2", data.ids["SPECIES_RATTATA"]);
+        assert_eq!(st.met_here["route1"], [pidgey]);
+        assert_eq!(found_here(&data, &st, "route1", land), Some(vec![("PIDGEY".into(), "Lv. 2-5".into(), false)]));
     }
 }

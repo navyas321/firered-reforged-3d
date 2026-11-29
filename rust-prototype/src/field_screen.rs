@@ -688,6 +688,7 @@ pub(super) fn begin_wild_battle(
         target_previously_caught: state.pokedex.caught(wild.species),
     };
     state.pokedex.set_seen(wild.species, wild.personality)?;
+    state.meet_here(&simulation.game.map, wild.species);
     battle.battle = firered_native_prototype::battle::Battle::wild(
         &battle.data,
         player,

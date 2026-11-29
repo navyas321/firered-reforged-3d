@@ -381,12 +381,12 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         91 => {
-            keys.press(KeyCode::KeyE);
+            keys.press(KeyCode::ArrowRight);
             sm.step = 92;
             sm.wait = 10;
         }
         92 => {
-            sm.check("RB jumps a page", dex.cursor == pokedex_screen::ROWS, format!("cursor {}", dex.cursor));
+            sm.check("Right jumps a page", dex.cursor == pokedex_screen::ROWS, format!("cursor {}", dex.cursor));
             keys.press(KeyCode::ArrowUp);
             sm.step = 93;
             sm.wait = 10;
@@ -398,7 +398,27 @@ pub(super) fn drive(
             sm.step = 94;
             sm.wait = 10;
         }
+        // FOUND HERE (BL-2910): a kind met in battle on this map (as a wild battle records it; the
+        // battle-flow smoke checks that part) is listed with its levels.
         94 => {
+            let pidgey = session.data.ids["SPECIES_PIDGEY"];
+            let map = s.game.map.clone();
+            session.state.meet_here(&map, pidgey);
+            keys.press(KeyCode::KeyE);
+            sm.step = 96;
+            sm.wait = 20;
+        }
+        96 => {
+            let rows = dex.shown.here.clone().unwrap_or_default();
+            let ok = dex.tab == 1 && rows.len() == 1 && rows[0].0 == "PIDGEY" && rows[0].1.starts_with("Lv. ") && !dex.shown.place.is_empty();
+            sm.check("RB opens FOUND HERE: only the kind met on this map, with its levels", ok, format!("tab {}, {} {:?}", dex.tab, dex.shown.place, dex.shown.here));
+            let wide = overflow(dex.root);
+            sm.check("FOUND HERE: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "pokedex-found-here");
+            sm.step = 97;
+            sm.wait = 10;
+        }
+        97 => {
             keys.press(KeyCode::ShiftLeft);
             sm.step = 95;
             sm.wait = 20;

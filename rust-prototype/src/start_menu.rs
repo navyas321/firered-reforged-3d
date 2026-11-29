@@ -382,7 +382,7 @@ pub(super) fn controls(
 }
 
 /// The map's name as the chip shows it ("ROUTE 1").
-fn place(s: &Simulation) -> String {
+pub(super) fn place(s: &Simulation) -> String {
     s.world.maps.iter().find(|m| m.id == s.game.map).map_or_else(|| s.game.map.to_uppercase(), |m| m.name.to_uppercase())
 }
 

@@ -347,6 +347,9 @@ pub(super) fn drive(
                 sm.case += 1;
                 return;
             }
+            if !session.state.met_here("route1", session.data.ids["SPECIES_PIDGEY"]) {
+                sm.failures.push(format!("{tag}: the wild battle did not record PIDGEY as met on Route 1 (FOUND HERE)"));
+            }
             let b = &mut battle.battle;
             match case {
                 Case::Win => b.mons[1].hp = 1,
