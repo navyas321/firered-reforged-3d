@@ -21,6 +21,7 @@ mod roaming;
 mod roam_smoke;
 mod model_sheet;
 mod model_probe;
+mod look_sheet;
 mod team_screen;
 mod team_smoke;
 mod service_smoke;
@@ -239,10 +240,10 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 16] = [
+const TEST_FLAGS: [&str; 17] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
-    "--model-load-probe", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke", "--field-smoke",
-    "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke",
+    "--model-load-probe", "--look-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
+    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke",
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -342,6 +343,8 @@ fn main() {
     let service_smoke = args.iter().any(|a| a == "--service-smoke");
     let model_sheet = args.iter().position(|a| a == "--model-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let model_probe = args.iter().position(|a| a == "--model-load-probe").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    // Before/after pictures of the character shading, see look_sheet (BL-2946).
+    let look_sheet = args.iter().position(|a| a == "--look-sheet").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     let roam_mode = roam_smoke::Mode::parse(args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 1)).map(String::as_str));
     let roam_seed: u32 = args.iter().position(|a| a == "--roam-seed").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok())
         .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos() | 1));
@@ -453,7 +456,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke;
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && look_sheet.is_none();
     // A random wild battle would derail any other scripted test run.
     if qa && !grass_smoke && !roam_smoke {
         prefs.wild_encounters = false;
@@ -504,6 +507,21 @@ fn main() {
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
+    }
+    if look_sheet.is_some() {
+        // The player's own camera (behind him, free movement), every model drawn, nothing else moving.
+        prefs.path = base.join("look-sheet-config.ini");
+        prefs.quick_start = true;
+        prefs.third_person = true;
+        prefs.free_move = true;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.pokemon_models = true;
+        prefs.red_model = true;
+        prefs.character_animation = true;
+        prefs.battle_3d = true;
+        prefs.letsgo_shading = true;
     }
     if model_sheet.is_some() || model_probe.is_some() {
         // The look report needs models and their idle animations, whatever the player's config says.
@@ -689,6 +707,13 @@ fn main() {
                         title: "FireRed Reforged 3D".into(),
                         resolution: (1280, 720).into(),
                         mode: start_mode,
+                        // `--no-vsync` (hidden): frames not held to the display's refresh, so a frame-time
+                        // measurement sees the real cost (the look sheet's `--crowd`).
+                        present_mode: if args.iter().any(|a| a == "--no-vsync") {
+                            bevy::window::PresentMode::AutoNoVsync
+                        } else {
+                            bevy::window::PresentMode::default()
+                        },
                         // Test runs keep the window hidden so they never flash up or take focus
                         // on a PC someone is using (the controller smoke feeds synthetic input and
                         // needs no focus). A test run asked to be fullscreen has to be shown.
@@ -703,6 +728,7 @@ fn main() {
                                 && !grass_smoke
                                 && model_sheet.is_none()
                                 && model_probe.is_none()
+                                && look_sheet.is_none()
                                 && !roam_smoke
                                 && !battle_flow
                                 && !team_smoke
@@ -744,6 +770,10 @@ fn main() {
         .init_resource::<battle_director::Director>()
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .init_resource::<letsgo_material::LgImages>()
+        .insert_resource(letsgo_material::CharShading {
+            letsgo: args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).is_some_and(|v| v == "letsgo"),
+        })
+        .init_resource::<letsgo_material::LookPass>()
         // Controllers become key presses before any Update system reads input.
         .init_resource::<gamepad::Pad>()
         .init_resource::<team_screen::Team>()
@@ -765,6 +795,8 @@ fn main() {
         .insert_resource(roam_smoke::RoamSmoke::new(roam_smoke, roam_mode, base.join("roam-smoke-result.json")))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
+        .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
+        .add_systems(PreUpdate, look_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
         .insert_resource(battle_flow_smoke::BattleFlowSmoke::new(battle_flow, base.join("battle-flow-smoke-result.json")))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
@@ -783,7 +815,7 @@ fn main() {
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::images, letsgo_material::sky).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky).chain())
         .add_systems(
             Update,
             (
