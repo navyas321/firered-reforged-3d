@@ -114,6 +114,61 @@ pub(super) fn text(f: &Facts) -> String {
     out
 }
 
+/// The rules in plain words (RP-4): the preset as OPTION names it, and with CUSTOM each row that differs
+/// from MODERN.
+pub(super) fn rules_words(r: firered_native_prototype::core::Rules) -> String {
+    use firered_native_prototype::core::{Preset, Rules};
+    let on = |b: bool| if b { "ON" } else { "OFF" };
+    match r.preset() {
+        Preset::Modern => "MODERN".into(),
+        Preset::FireRed => "FIRERED ORIGINAL".into(),
+        Preset::Custom => {
+            let m = Rules::modern();
+            let mut rows = Vec::new();
+            for (name, mine, theirs) in [
+                ("BOXES FROM THE MENU", r.boxes_from_menu, m.boxes_from_menu),
+                ("REMEMBER MOVES", r.remember_moves, m.remember_moves),
+                ("PHYSICAL / SPECIAL", r.split, m.split),
+                ("AUTOSAVE", r.autosave.unwrap_or(true), m.autosave.unwrap_or(true)),
+            ] {
+                if mine != theirs {
+                    rows.push(format!("{name} {}", on(mine)));
+                }
+            }
+            format!("CUSTOM (from MODERN: {})", rows.join(", "))
+        }
+    }
+}
+
+/// The Windows version (RP-4), as the system reports it, without opening anything.
+#[cfg(windows)]
+pub(super) fn windows_version() -> String {
+    #[repr(C)]
+    struct Info {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        csd: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(info: *mut Info) -> i32;
+    }
+    let mut info = Info { size: std::mem::size_of::<Info>() as u32, major: 0, minor: 0, build: 0, platform: 0, csd: [0; 128] };
+    // SAFETY: RtlGetVersion fills a caller-owned OSVERSIONINFOW whose size is set.
+    if unsafe { RtlGetVersion(&mut info) } == 0 {
+        format!("Windows {}.{} build {}", info.major, info.minor, info.build)
+    } else {
+        "Windows (version not known)".into()
+    }
+}
+#[cfg(not(windows))]
+pub(super) fn windows_version() -> String {
+    std::env::consts::OS.to_string()
+}
+
 /// Which game files Setup has brought in, as yes or no per game (RP-4): by the folders the imports make.
 pub(super) fn imports(assets: &Path) -> Vec<(String, bool)> {
     let some = |p: PathBuf| std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some());
@@ -133,7 +188,7 @@ pub(super) fn press(
     p: Res<Preferences>,
     battle: Res<battle_screen::Screen>,
     (menu, pad, log, mut screen): (Res<start_menu::StartMenu>, Res<gamepad::Pad>, Res<GameLog>, ResMut<ReportScreen>),
-    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+    (window, adapter): (Single<&Window, With<bevy::window::PrimaryWindow>>, Option<Res<bevy::render::renderer::RenderAdapterInfo>>),
 ) {
     // OPTION's REPORT A PROBLEM asks a few frames ahead, once OPTION is off the screen (RP-2).
     let asked = screen.pending == 1;
@@ -160,12 +215,24 @@ pub(super) fn press(
     let facts = Facts {
         version: format!("{} (build {})", env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local")),
         when: stamp.clone(),
-        place: format!("{} ({}), tile {}, {}, facing {:?}", map.name, map.source, s.game.position.0, s.game.position.1, s.game.facing),
+        place: format!("{} ({}), tile {}, {}, facing {}", map.name, map.source, s.game.position.0, s.game.position.1, match (s.game.facing.0, s.game.facing.1) {
+            (0, -1) => "north",
+            (0, 1) => "south",
+            (1, 0) => "east",
+            (-1, 0) => "west",
+            _ => "nowhere",
+        }),
         open,
-        rules: format!("{:?}", session.state.rules),
+        rules: rules_words(session.state.rules.unwrap_or_else(firered_native_prototype::core::Rules::modern)),
         settings: std::fs::read_to_string(&p.path).unwrap_or_default(),
         device: if pad.shows_pad() { "a controller".into() } else { "keyboard and mouse".into() },
-        screen: format!("{} x {}", window.physical_width(), window.physical_height()),
+        screen: format!(
+            "{} x {}; graphics: {}; {}",
+            window.physical_width(),
+            window.physical_height(),
+            adapter.as_ref().map_or("not known yet".to_string(), |a| format!("{} ({:?}, driver {} {})", a.name, a.backend, a.driver, a.driver_info)),
+            windows_version()
+        ),
         imports: imports(&game.join("assets")),
         lines: log.lines(),
     };
@@ -575,6 +642,20 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         let out = with_answers(text, Some(1), "  fell through the bridge ");
         assert!(out.contains("Kind: STUCK OR CANNOT GO ON\nThe player's line: fell through the bridge\n"), "{out}");
         assert!(with_answers(text, None, "").contains("Kind: not chosen\n"));
+    }
+
+    /// RP-4: the rules in plain words, as OPTION names them.
+    #[test]
+    fn the_rules_read_as_option_names_them() {
+        use firered_native_prototype::core::Rules;
+        assert_eq!(rules_words(Rules::modern()), "MODERN");
+        assert_eq!(rules_words(Rules::firered()), "FIRERED ORIGINAL");
+        let mut r = Rules::modern();
+        r.remember_moves = !r.remember_moves;
+        let w = rules_words(r);
+        assert!(w.starts_with("CUSTOM (from MODERN: REMEMBER MOVES "), "{w}");
+        assert!(!w.contains('{') && !w.contains("Rules"), "{w}");
+        assert!(windows_version().starts_with("Windows"));
     }
 
     #[test]

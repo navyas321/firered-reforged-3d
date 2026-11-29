@@ -467,6 +467,10 @@ pub(super) fn drive(
                 "error": (!session.error.is_empty()).then(|| session.error.clone()),
             });
             let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+            // The report the F8 step made stays readable after the run (RP-6 review): its text beside the result.
+            if let Some(report) = std::fs::read_dir(sm.saves.join("reports")).into_iter().flatten().flatten().map(|e| e.path().join("report.txt")).find(|p| p.exists()) {
+                let _ = std::fs::copy(report, path.with_file_name("launcher-smoke-report.txt"));
+            }
             let _ = std::fs::remove_dir_all(&sm.saves);
             exit.write(if passed { AppExit::Success } else { AppExit::from_code(1) });
             sm.result = None;
