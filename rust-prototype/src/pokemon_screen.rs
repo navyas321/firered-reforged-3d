@@ -306,7 +306,7 @@ pub(super) fn draw(
                     Node { flex_grow: 1., padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() },
                     |p| {
                         if let Mode::Name(entry) = &team.mode {
-                            parts::text_entry(p, &kit, entry, accent);
+                            parts::text_entry(p, &kit, entry, accent, Some(portraits.picture(team.cursor)));
                             return;
                         }
                         p.spawn(Node { column_gap: px(t::PANEL_ROW_GAP), align_items: AlignItems::Center, ..default() }).with_children(|top| {
