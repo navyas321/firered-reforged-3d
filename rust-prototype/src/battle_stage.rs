@@ -217,8 +217,9 @@ pub(super) fn hud_style(
     screen: Res<battle_screen::Screen>,
     mut panel: Query<(&mut Node, &mut BackgroundColor), (With<battle_screen::Panel>, Without<battle_screen::MonImage>)>,
     mut images: Query<(&mut Node, &ChildOf), (With<battle_screen::MonImage>, Without<battle_screen::Panel>)>,
-    mut boxes: Query<(&mut Node, &mut BackgroundColor, Option<&ChildOf>, Has<battle_screen::Header>, Has<battle_screen::Subtitle>, Has<battle_screen::Status>), (Without<battle_screen::Panel>, Without<battle_screen::MonImage>, Without<battle_screen::Log>)>,
-    mut log: Query<(&mut Node, &mut Text, &mut BackgroundColor), (With<battle_screen::Log>, Without<battle_screen::Panel>, Without<battle_screen::MonImage>)>,
+    mut boxes: Query<(&mut Node, &mut BackgroundColor, Option<&ChildOf>, Has<battle_screen::Header>, Has<battle_screen::Subtitle>, Has<battle_screen::Status>), (Without<battle_screen::Panel>, Without<battle_screen::MonImage>, Without<battle_screen::Log>, Without<battle_screen::LogBox>)>,
+    mut log: Query<&mut Text, With<battle_screen::Log>>,
+    mut log_box: Query<(&mut Node, &mut BackgroundColor), (With<battle_screen::LogBox>, Without<battle_screen::Panel>, Without<battle_screen::MonImage>)>,
     (field_hud, shown): (Query<&ChildOf, With<Hud>>, Res<TextBoxShown>),
     mut c: Commands,
     mut hud_hidden: Local<bool>,
@@ -236,7 +237,7 @@ pub(super) fn hud_style(
     }
     if on && screen.active {
         // Only the latest lines; the full log stays in the battle state.
-        for (_, mut text, _) in &mut log {
+        for mut text in &mut log {
             let lines: Vec<&str> = text.0.lines().collect();
             if lines.len() > 2 {
                 text.0 = lines[lines.len() - 2..].join("\n");
@@ -248,7 +249,8 @@ pub(super) fn hud_style(
     }
     *last = Some(on);
     let panel_color = super::ui_tokens::BATTLE_GROUND;
-    let card_color = super::ui_tokens::BATTLE_INFO_FILL;
+    let card_color = super::ui_tokens::BATTLE_CARD_FILL;
+    let text_color = super::ui_tokens::BATTLE_INFO_FILL;
     let mut cards = Vec::new();
     for (mut node, parent) in &mut images {
         node.display = if on { Display::None } else { Display::Flex };
@@ -270,17 +272,23 @@ pub(super) fn hud_style(
     }
     for (mut node, mut bg) in &mut panel {
         bg.0 = if on { panel_color.with_alpha(0.) } else { panel_color };
-        node.padding = UiRect::all(px(if on { 20 } else { 28 }));
+        node.padding = if on { UiRect { bottom: px(super::ui_tokens::BATTLE_STAGE_BOTTOM), ..UiRect::all(px(20)) } } else { UiRect::all(px(28)) };
+        // Over the stage the text box is pushed down by an auto margin, and the layout then leaves out the
+        // column's gaps (the buttons sat against the text box and too high): the room is the text box's
+        // own bottom margin instead.
+        node.row_gap = px(if on { 0. } else { 12. });
     }
     for (mut node, _, _, header, subtitle, status) in &mut boxes {
         if header || subtitle || status {
             node.display = if on { Display::None } else { Display::Flex };
         }
     }
-    for (mut node, _, mut bg) in &mut log {
+    // The battle text's box: the fill and the padding are the box's, so the text never touches its edge.
+    let (across, down) = super::ui_tokens::BATTLE_TEXT_PAD;
+    for (mut node, mut bg) in &mut log_box {
         node.flex_grow = if on { 0. } else { 1. };
-        node.margin = if on { UiRect { top: Val::Auto, ..default() } } else { UiRect::ZERO };
-        node.padding = if on { UiRect::all(px(12)) } else { UiRect::ZERO };
-        bg.0 = if on { super::ui_tokens::TEXT_BOX_FILL } else { Color::NONE };
+        node.margin = if on { UiRect { top: Val::Auto, bottom: px(super::ui_tokens::BATTLE_STAGE_GAP), ..default() } } else { UiRect::ZERO };
+        node.padding = if on { UiRect::axes(px(across), px(down)) } else { UiRect::ZERO };
+        bg.0 = if on { text_color.with_alpha(super::ui_tokens::BATTLE_GLASS) } else { Color::NONE };
     }
 }

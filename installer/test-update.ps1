@@ -134,3 +134,6 @@ try {
 }
 if ($script:failed) { Write-Host "$($script:failed) check(s) failed"; exit 1 }
 Write-Host 'All update checks passed'
+# The clean-up above ends with reg.exe, which answers 1 when the entry is already gone; a caller that reads
+# $LASTEXITCODE (the CI step does) must get this script's own result.
+exit 0

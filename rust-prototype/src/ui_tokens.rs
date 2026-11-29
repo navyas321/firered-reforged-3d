@@ -461,14 +461,37 @@ pub fn on_colour(bg: Color) -> Color {
 /// The field text box and the battle message box.
 pub const TEXT_BOX_FILL: Color = PAPER_SOFT;
 pub const TEXT_BOX_RADIUS: f32 = 18.;
-/// Battle: the flat battle screen's ground, the info cards, the buttons (idle, highlighted, greyed).
-pub const BATTLE_GROUND: Color = SCREEN_TOP;
-pub const BATTLE_INFO_FILL: Color = PAPER_SOFT;
-pub const BATTLE_BUTTON: Color = PAPER_2;
-pub const BATTLE_BUTTON_PICKED: Color = FLAME;
-pub const BATTLE_INK_OFF: Color = FAINTED_INK;
-/// Half a battle button's height: a capsule.
-pub const BATTLE_BUTTON_RADIUS: f32 = 23.;
+/// Battle (0.6.1, owner: "Menus stay paperwhite but battles are old style", and "the entire health bar the
+/// new style as it looks better"): the two Pokémon boxes keep the menu's paper look; the battle text and the
+/// buttons are the old dark, see-through style.
+pub const BATTLE_GROUND: Color = Color::srgb_u8(19, 31, 44);
+/// The two Pokémon boxes: paper, as the menu's cards.
+pub const BATTLE_CARD_FILL: Color = PAPER_SOFT;
+pub const BATTLE_CARD_INK: Color = INK;
+pub const BATTLE_CARD_TRACK: Color = TRACK;
+pub const BATTLE_CARD_RADIUS: f32 = 18.;
+/// The battle text box.
+pub const BATTLE_INFO_FILL: Color = Color::srgb_u8(31, 48, 61);
+/// How solid the battle text box is over the 3D stage: the scene shows through.
+pub const BATTLE_GLASS: f32 = 0.78;
+pub const BATTLE_BUTTON: Color = Color::srgb_u8(48, 76, 91);
+pub const BATTLE_BUTTON_PICKED: Color = Color::srgb_u8(67, 104, 119);
+pub const BATTLE_INK: Color = Color::WHITE;
+pub const BATTLE_INK_SOFT: Color = Color::srgb_u8(168, 191, 209);
+/// The battle text: the old warm white.
+pub const BATTLE_INK_LOG: Color = Color::srgb_u8(255, 244, 211);
+/// A choice that cannot be made now: dimmer than white, still 4.5 to 1 on a battle button.
+pub const BATTLE_INK_OFF: Color = Color::srgb_u8(178, 188, 198);
+/// Corners: a little round, not a capsule (the old style was square).
+pub const BATTLE_BOX_RADIUS: f32 = 12.;
+pub const BATTLE_BUTTON_RADIUS: f32 = 12.;
+/// The battle text box's padding: across, and above and below.
+pub const BATTLE_TEXT_PAD: (f32, f32) = (20., 14.);
+/// Over the 3D stage: the room between the text box and the buttons, and under the buttons.
+pub const BATTLE_STAGE_GAP: f32 = 26.;
+pub const BATTLE_STAGE_BOTTOM: f32 = 14.;
+/// A battle button's height (the row of moves and actions).
+pub const BATTLE_BUTTON_HEIGHT: f32 = 62.;
 pub const BATTLE_BAR_RADIUS: f32 = 6.;
 
 /// Every text and background pair the parts draw: (what, text, background, style).
@@ -484,6 +507,10 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("ink in the text box".into(), INK, TEXT_BOX_FILL.with_alpha(1.), BODY),
         ("white on a highlighted battle button".into(), ON_ACCENT, BATTLE_BUTTON_PICKED, PANEL_BUTTON),
         ("a greyed battle button".into(), BATTLE_INK_OFF, BATTLE_BUTTON, PANEL_BUTTON),
+        ("a battle button".into(), BATTLE_INK, BATTLE_BUTTON, PANEL_BUTTON),
+        ("a battle card".into(), BATTLE_CARD_INK, BATTLE_CARD_FILL.with_alpha(1.), BODY),
+        ("the battle text".into(), BATTLE_INK_LOG, BATTLE_INFO_FILL, BODY),
+        ("the flat battle screen's small text".into(), BATTLE_INK_SOFT, BATTLE_GROUND, BODY),
         ("soft ink on paper-2".into(), INK_SOFT, PAPER_2, BODY_SMALL),
         ("fainted ink on fainted card".into(), FAINTED_INK, FAINTED, CARD_NAME),
         ("a letter on its disc".into(), LETTER_INK, LETTER_DISC, LETTER_CARD),
