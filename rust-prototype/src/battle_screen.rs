@@ -289,6 +289,9 @@ pub(super) struct Panel;
 pub(super) struct Status;
 #[derive(Component)]
 pub(super) struct Log;
+/// The box around the battle text: it carries the fill and the padding (0.6.1).
+#[derive(Component)]
+pub(super) struct LogBox;
 #[derive(Component)]
 pub(super) struct MonLabel(usize);
 #[derive(Component)]
@@ -328,24 +331,26 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         display:Display::None,..default()
     },BackgroundColor(super::ui_tokens::BATTLE_GROUND)))
     .with_children(|panel| {
-        panel.spawn((Header,Text::new("FIRST RIVAL BATTLE"),TextFont{font_size:28.,..default()},TextColor(super::ui_tokens::INK)));
-        panel.spawn((Subtitle,Text::new("Original FireRed trainer AI and four opening moves. Fixed test starter and random seed."),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::INK_SOFT)));
+        panel.spawn((Header,Text::new("FIRST RIVAL BATTLE"),TextFont{font_size:28.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));
+        panel.spawn((Subtitle,Text::new("Original FireRed trainer AI and four opening moves. Fixed test starter and random seed."),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
         panel.spawn(Node{width:percent(100),height:px(255),column_gap:px(24),..default()}).with_children(|row| {
             for (index,name) in [(0,"charmander"),(1,"squirtle")] {
-                row.spawn((Node{width:percent(50),padding:UiRect::all(px(16)),column_gap:px(16),align_items:AlignItems::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_INFO_FILL),BorderRadius::all(px(super::ui_tokens::TEXT_BOX_RADIUS)))).with_children(|card| {
+                row.spawn((Node{width:percent(50),padding:UiRect::all(px(16)),column_gap:px(16),align_items:AlignItems::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL),BorderRadius::all(px(super::ui_tokens::BATTLE_CARD_RADIUS)))).with_children(|card| {
                     card.spawn((MonImage(index),ImageNode::new(server.load(format!("battle/{name}.png"))),Node{width:px(192),height:px(192),..default()}));
                     card.spawn(Node{flex_direction:FlexDirection::Column,flex_grow:1.,row_gap:px(12),..default()}).with_children(|info| {
-                        info.spawn((MonLabel(index),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::INK)));
-                        info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
+                        info.spawn((MonLabel(index),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                        info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
                             track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(super::ui_tokens::HP_OK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
                         });
                     });
                 });
             }
         });
-        panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::INK_SOFT)));
-        panel.spawn((Log,Text::new(""),Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::TEXT_BOX_RADIUS)),TextFont{font_size:21.,..default()},TextColor(super::ui_tokens::INK)));
-        panel.spawn((ActionRow,Node{column_gap:px(10),height:px(54),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
+        panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
+        panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
+            b.spawn((Log,Text::new(""),TextFont{font_size:21.,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
+        });
+        panel.spawn((ActionRow,Node{column_gap:px(10),height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
             for (action,label) in [
                 (Action::Move(0),"1 Move 1"),
                 (Action::Move(1),"2 Move 2"),
@@ -358,7 +363,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 (Action::Close,"Esc Return"),
             ] {
                 row.spawn((Button,action,Node{padding:UiRect::all(px(12)),align_items:AlignItems::Center,justify_content:JustifyContent::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(label),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::INK)));});
+                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(label),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));});
             }
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
@@ -366,7 +371,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             for slot in 0..6 {
                 let action = Action::Slot(slot);
                 row.spawn((Button,action,Node{width:percent(32),padding:UiRect::all(px(10)),..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::INK)));});
+                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));});
             }
         });
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
@@ -374,7 +379,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
             for choice in 0..5 {
                 let action = Action::Forget(choice);
                 row.spawn((Button,action,Node{width:percent(if choice < 4 { 24 } else { 49 }),padding:UiRect::all(px(10)),..default()},BackgroundColor(super::ui_tokens::BATTLE_BUTTON),BorderRadius::all(px(super::ui_tokens::BATTLE_BUTTON_RADIUS))))
-                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::INK)));});
+                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(super::ui_tokens::BATTLE_INK)));});
             }
         });
     });
@@ -500,12 +505,24 @@ fn battle_key(keys: &ButtonInput<KeyCode>, screen: &Screen) -> Option<Action> {
         None
     }
 }
+/// Whether this battle has the thing a button stands for: a move in that slot, a ball and running only
+/// against a wild Pokémon, the team in a world battle, and Restart and Return only in the rival's own
+/// battle. A button without it is not drawn at all (0.6.1: no "-" pills).
+pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, integrated: bool) -> bool {
+    match action {
+        Action::Move(slot) => slot < own_moves,
+        Action::Catch | Action::Run => is_wild,
+        Action::Team => integrated,
+        Action::Reset | Action::Close => !integrated,
+        Action::Slot(_) | Action::Forget(_) => true,
+    }
+}
 pub(super) fn draw(
     screen: Res<Screen>,
     p: Res<Preferences>,
     pad: Res<super::gamepad::Pad>,
     mut shown: Local<Option<(bool, super::gamepad::Style)>>,
-    mut panels: Query<&mut Node, With<Panel>>,
+    mut panels: Query<&mut Node, (With<Panel>, Without<Button>)>,
     mut labels: Query<(&MonLabel, &mut Text)>,
     mut bars: Query<(&HpBar, &mut Node, &mut BackgroundColor), (Without<Panel>, Without<Button>)>,
     mut log: Query<
@@ -533,9 +550,9 @@ pub(super) fn draw(
     directed: (
         Res<super::battle_director::Director>,
         Local<(usize, bool)>,
-        Query<(&Action, &mut Visibility, &mut BackgroundColor), With<Button>>,
+        Query<(&Action, &mut Visibility, &mut BackgroundColor, &mut Node), With<Button>>,
         Res<super::persistence::Session>,
-        Query<(&mut Node, Has<SlotRow>, Has<LearnRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>)>, Without<Panel>, Without<HpBar>)>,
+        Query<(&mut Node, Has<SlotRow>, Has<LearnRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>)>, Without<Panel>, Without<HpBar>, Without<Button>)>,
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor),
@@ -619,10 +636,21 @@ pub(super) fn draw(
     let now = (director.player.shown.len(), director.choosing());
     let played_changed = *played != now;
     *played = now;
+    // A button for something this battle does not have (a fifth move slot, a ball against a trainer, the
+    // rival battle's own two keys in a world battle) takes no room at all: no "-" pills (0.6.1).
+    let own_moves = screen.battle.mons[0].moves.len();
+    if screen.active {
+        for (action, _, _, mut node) in &mut button_vis {
+            let want = if button_exists(*action, own_moves, screen.battle.is_wild, screen.integrated) { Display::Flex } else { Display::None };
+            if node.display != want {
+                node.display = want;
+            }
+        }
+    }
     if screen.active && screen.integrated {
         let up = director.choosing();
         let party = session.state.party.len();
-        for (action, mut v, mut bg) in &mut button_vis {
+        for (action, mut v, mut bg, _) in &mut button_vis {
             // A world battle returns by itself and cannot restart: no Return or Restart button.
             let shown = match action {
                 Action::Close | Action::Reset => false,
@@ -649,7 +677,7 @@ pub(super) fn draw(
             }
         }
     } else {
-        for (_, mut v, _) in &mut button_vis {
+        for (_, mut v, _, _) in &mut button_vis {
             if *v != Visibility::Inherited {
                 *v = Visibility::Inherited;
             }
@@ -775,7 +803,7 @@ pub(super) fn draw(
     }
     let grey = super::ui_tokens::BATTLE_INK_OFF;
     for (label, mut text, mut color) in &mut buttons {
-        let mut c = super::ui_tokens::INK;
+        let mut c = super::ui_tokens::BATTLE_INK;
         match label.0 {
             Action::Team => {
                 text.0 = if screen.integrated {
@@ -937,5 +965,31 @@ pub(super) fn replay(
     if replay.frame > 1500 {
         exit.write(AppExit::error());
         replay.enabled = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{button_exists, Action};
+
+    /// 0.6.1: a button is drawn only for something this battle has. No "-" pills.
+    #[test]
+    fn a_button_is_drawn_only_for_what_the_battle_has() {
+        // A wild battle in the world, two moves: both moves, the ball, running and the team.
+        let wild = |a| button_exists(a, 2, true, true);
+        assert!(wild(Action::Move(0)) && wild(Action::Move(1)));
+        assert!(!wild(Action::Move(2)) && !wild(Action::Move(3)), "no button for a move the Pokemon does not have");
+        assert!(wild(Action::Catch) && wild(Action::Run) && wild(Action::Team));
+        assert!(!wild(Action::Reset) && !wild(Action::Close), "a world battle has no Restart or Return");
+        // A trainer battle in the world: no ball, no running.
+        let trainer = |a| button_exists(a, 4, false, true);
+        assert!((0..4).all(|s| trainer(Action::Move(s))));
+        assert!(!trainer(Action::Catch) && !trainer(Action::Run) && trainer(Action::Team));
+        // The rival's own battle screen: its two keys, and nothing it cannot do.
+        let rival = |a| button_exists(a, 2, false, false);
+        assert!(rival(Action::Reset) && rival(Action::Close));
+        assert!(!rival(Action::Catch) && !rival(Action::Run) && !rival(Action::Team));
+        // The chooser's and the learning prompt's own buttons are always theirs.
+        assert!(wild(Action::Slot(5)) && wild(Action::Forget(4)));
     }
 }
