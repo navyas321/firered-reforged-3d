@@ -828,7 +828,11 @@ fn main() {
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, look_sheet::drive.after(gamepad::translate))
         .add_systems(PreUpdate, roam_smoke::drive.after(gamepad::translate))
-        .insert_resource(battle_flow_smoke::BattleFlowSmoke::new(battle_flow, base.join("battle-flow-smoke-result.json")))
+        .insert_resource(battle_flow_smoke::BattleFlowSmoke::new(
+            battle_flow,
+            base.join("battle-flow-smoke-result.json"),
+            args.iter().position(|a| a == "--battle-flow-cases").and_then(|i| args.get(i + 1)).map(String::as_str),
+        ))
         .add_systems(PreUpdate, battle_flow_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))

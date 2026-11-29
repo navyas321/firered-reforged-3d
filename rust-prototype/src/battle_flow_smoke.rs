@@ -66,6 +66,25 @@ const CASES: [Case; 16] = [
     Case::Lose,
 ];
 
+/// A case's name on the command line and in the result: its name in lower case ("twoturns", "sendin").
+fn case_name(case: Case) -> String {
+    format!("{case:?}").to_lowercase()
+}
+
+/// The cases named in `list` in the order of CASES, or all of them; and a failure per unknown name.
+fn select_cases(list: Option<&str>) -> (Vec<Case>, Vec<String>) {
+    let Some(list) = list else { return (CASES.to_vec(), Vec::new()) };
+    let names: Vec<&str> = list.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+    let failures = names
+        .iter()
+        .filter(|n| !CASES.iter().any(|c| case_name(*c) == **n))
+        .map(|n| format!("--battle-flow-cases: no case named {n:?}"))
+        .collect();
+    let cases: Vec<Case> = CASES.iter().copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
+    let failures = if cases.is_empty() { [failures, vec!["--battle-flow-cases names no case".into()]].concat() } else { failures };
+    (cases, failures)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 enum Stage {
     #[default]
@@ -112,14 +131,19 @@ pub(super) struct BattleFlowSmoke {
     step_secs: f32,
     failures: Vec<String>,
     done: bool,
+    /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
+    cases: Vec<Case>,
 }
 
 impl BattleFlowSmoke {
-    pub fn new(enabled: bool, result: PathBuf) -> Self {
-        Self { result: enabled.then_some(result), ..default() }
+    /// `cases`: the value of `--battle-flow-cases` (names as `case_name` gives them, comma-separated), or
+    /// None for every case. An unknown name is a failure of the run, not a smaller run.
+    pub fn new(enabled: bool, result: PathBuf, cases: Option<&str>) -> Self {
+        let (cases, failures) = select_cases(cases);
+        Self { result: enabled.then_some(result), cases, failures, ..default() }
     }
     fn case(&self) -> Option<Case> {
-        CASES.get(self.case).copied()
+        self.cases.get(self.case).copied()
     }
     fn set(&mut self, stage: Stage) {
         self.stage = stage;
@@ -176,10 +200,12 @@ pub(super) fn drive(
     };
     let Some(case) = sm.case() else {
         // All cases played: write the result.
-        let passed = sm.failures.is_empty() && sm.results.len() == CASES.len();
+        let passed = sm.failures.is_empty() && sm.results.len() == sm.cases.len();
         let json = serde_json::json!({
             "passed": passed,
             "cases": sm.results,
+            // Every case the game knows, so a run of some cases can be checked against the whole list.
+            "all_cases": CASES.iter().map(|c| case_name(*c)).collect::<Vec<_>>(),
             "failures": sm.failures,
             "pictures": sm.shots,
             "frames": sm.frames,
@@ -191,7 +217,7 @@ pub(super) fn drive(
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
         return;
     };
-    let tag = format!("{case:?}").to_lowercase();
+    let tag = case_name(case);
     if sm.frames > 60_000 {
         let state = format!(
             "{tag}: ran out of time in {:?}; battle active {} winner {:?} hp {}/{} choosing {} lines {:?}",
@@ -199,7 +225,7 @@ pub(super) fn drive(
             director.choosing(), director.player.shown
         );
         sm.failures.push(state);
-        sm.case = CASES.len();
+        sm.case = sm.cases.len();
         return;
     }
     match sm.stage {
@@ -235,6 +261,14 @@ pub(super) fn drive(
                 }
                 // The switching cases: the starter and the Pidgey caught earlier, plus a Rattata where a
                 // third is needed (fainted for the refusals, healthy for the chooser after a faint).
+                if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp | Case::SendIn) {
+                    // A run of some cases only (--battle-flow-cases) has not played Catch: the same Pidgey.
+                    if state.party.len() < 2 {
+                        if let Ok(m) = firered_native_prototype::encounter::create_land_mon(data, state, "PIDGEY", 3) {
+                            let _ = state.give_mon(data, m);
+                        }
+                    }
+                }
                 if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp) {
                     state.party.truncate(2);
                     // A nickname: a shown name must never be used as a kind (the model or picture lookups
@@ -656,5 +690,26 @@ pub(super) fn drive(
                 keys.press(KeyCode::ArrowDown);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_case_by_default_and_named_ones_in_order() {
+        assert_eq!(select_cases(None).0, CASES.to_vec());
+        let (cases, failures) = select_cases(Some("lose, win,twoturns"));
+        assert_eq!(cases, vec![Case::Win, Case::TwoTurns, Case::Lose]);
+        assert!(failures.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_or_empty_list_fails_the_run() {
+        let (cases, failures) = select_cases(Some("win,nope"));
+        assert_eq!(cases, vec![Case::Win]);
+        assert_eq!(failures.len(), 1);
+        assert!(!select_cases(Some(",")).1.is_empty());
     }
 }

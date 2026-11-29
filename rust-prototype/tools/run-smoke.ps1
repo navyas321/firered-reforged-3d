@@ -9,7 +9,11 @@
 # The smoke's result file and pictures are deleted first. Then each of these fails the run, whatever else
 # the file says: a non-zero exit code, no result file in the run's folder, a file older than the run, a
 # "started" before the run began, a "commit" that is not this build's, "passed" not true.
-# Returns the result (with result_file and run_dir added). Examples:
+# A build with uncommitted changes (a "-dirty-<hash>" stamp) is refused unless -Quick is given: -Quick is
+# the quick gate before a commit (tools/quick.ps1). Its runs go to runs-quick/<build>, marked as quick-gate
+# results; nothing there counts for the full gate, a milestone or a release, which need a clean stamp.
+# -Name puts the run in its own folder under the build's (runs/<build>/<name>), so runs can go in parallel.
+# Returns the result (with result_file, run_dir and quick_gate added). Examples:
 #   ./tools/run-smoke.ps1 -Mode team-smoke -Exe target/release/firered-native-prototype.exe
 #   ./tools/run-smoke.ps1 -Mode check -Arguments '--check' -NoResult
 param(
@@ -20,6 +24,12 @@ param(
     [string]$Commit,
     [string]$Log,
     [switch]$NoResult,
+    # The quick gate: a dirty stamp is accepted and the run goes to runs-quick.
+    [switch]$Quick,
+    # Print the stamp a build made now would carry, and stop (tools/smokes.ps1 reads it once per run set).
+    [switch]$PrintCommit,
+    # This run's own folder under the build's folder.
+    [string]$Name,
     [int]$TimeoutSeconds = 600,
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
@@ -50,6 +60,10 @@ function New-Link([string]$path, [string]$target) {
 }
 
 if (!$Commit) { $Commit = Get-BuildCommit $root }
+if ($PrintCommit) { return $Commit }
+if ($Commit -match '-dirty-' -and !$Quick) {
+    throw "${Mode}: build $Commit has uncommitted changes; it counts only for the quick gate (-Quick). Commit, rebuild and run again."
+}
 if (!$Arguments) { $Arguments = @("--$Mode") }
 # A controller on this PC (a real one, or a streaming host's virtual one) must not change a test's
 # result: every smoke but the controller smoke runs with controllers ignored.
@@ -64,21 +78,46 @@ if ($InPlace) {
     $game = $Exe
 } else {
     # runs/<first 12 of the commit>[-<changes hash>]: one folder per build of this worktree.
-    $name = $Commit.Substring(0, [Math]::Min(12, $Commit.Length))
-    if ($Commit -match '-dirty-(\w+)$') { $name += '-' + $Matches[1] }
-    $runs = Join-Path $root 'runs'
-    $dir = if ($RunDir) { $RunDir } else { Join-Path $runs $name }
+    $buildName = $Commit.Substring(0, [Math]::Min(12, $Commit.Length))
+    if ($Commit -match '-dirty-(\w+)$') { $buildName += '-' + $Matches[1] }
+    $runs = Join-Path $root $(if ($Quick) { 'runs-quick' } else { 'runs' })
+    $buildDir = if ($RunDir) { $RunDir } else { Join-Path $runs $buildName }
+    $dir = if ($Name) { Join-Path $buildDir ($Name -replace '[^\w-]+', '_') } else { $buildDir }
     New-Item -ItemType Directory -Force $dir | Out-Null
+    if ($Quick) {
+        'Quick-gate results (tools/quick.ps1): not valid for the full gate, a milestone or a release.' |
+            Set-Content -Encoding ascii (Join-Path $buildDir 'QUICK-GATE-ONLY.txt')
+    }
     if (!$RunDir) {
-        Get-ChildItem $runs -Directory | Where-Object { $_.Name -ne $name } | ForEach-Object {
+        Get-ChildItem $runs -Directory | Where-Object { $_.Name -ne $buildName } | ForEach-Object {
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $_.FullName  # a folder still in use stays
         }
     }
+    # One copy of the exe per build folder; a named run's folder links to that copy (the exe is ~180 MB).
+    # Runs started side by side (tools/smokes.ps1) take turns here, one process at a time.
+    $copy = Join-Path $buildDir 'game.exe'
     $game = Join-Path $dir 'game.exe'
-    $have = Get-Item $game -ErrorAction SilentlyContinue
-    $want = Get-Item $Exe
-    if (!$have -or $have.Length -ne $want.Length -or $have.LastWriteTimeUtc -ne $want.LastWriteTimeUtc) {
-        Copy-Item -Force $Exe $game
+    $lock = [System.Threading.Mutex]::new($false, 'Local\fr3d-run-smoke-exe')
+    try {
+        $owned = $false
+        try { $owned = $lock.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
+        if (!$owned) { throw "${Mode}: another run held the exe copy for 2 minutes" }
+        $want = Get-Item $Exe
+        $have = Get-Item $copy -ErrorAction SilentlyContinue
+        if (!$have -or $have.Length -ne $want.Length -or $have.LastWriteTimeUtc -ne $want.LastWriteTimeUtc) {
+            Copy-Item -Force $Exe $copy
+        }
+        if ($game -ne $copy) {
+            $linked = Get-Item $game -ErrorAction SilentlyContinue
+            $now = Get-Item $copy
+            if (!$linked -or $linked.Length -ne $now.Length -or $linked.LastWriteTimeUtc -ne $now.LastWriteTimeUtc) {
+                Remove-Item -Force -ErrorAction SilentlyContinue $game
+                New-Item -ItemType HardLink -Path $game -Target $copy | Out-Null
+            }
+        }
+    } finally {
+        if ($owned) { $lock.ReleaseMutex() }
+        $lock.Dispose()
     }
     foreach ($dll in Get-ChildItem $Assets -Filter '*.dll') { Copy-Item -Force $dll.FullName $dir }
     if (Test-Path (Join-Path $Assets 'config.ini')) { Copy-Item -Force (Join-Path $Assets 'config.ini') $dir }
@@ -134,5 +173,6 @@ if ($fail) { throw "${Mode} failed: $($fail -join '; ')" }
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result
     $r | Add-Member -NotePropertyName run_dir -NotePropertyValue $dir
+    $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
 }
 $r

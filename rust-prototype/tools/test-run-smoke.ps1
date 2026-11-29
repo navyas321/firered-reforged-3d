@@ -2,7 +2,8 @@
 # result file from this very build is planted in the run's folder before each case. A run that crashes,
 # a run that writes nothing, a result from another build, a result from before the run and a fresh passing
 # result written outside the run's folder must each fail; a fresh passing result from this build in the
-# run's folder must pass. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
+# run's folder must pass. A result from a build with uncommitted changes must fail without -Quick (the
+# quick gate's switch) and pass with it. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
 $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-run-smoke-test-" + $PID)
@@ -31,19 +32,23 @@ $shell = (Get-Command powershell.exe).Source
 $commit = 'test-build-1'
 $wrong = @()
 try {
-    foreach ($case in 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass') {
-        ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
+    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick'
+    foreach ($case in $cases) {
+        $stamp = if ($case -like 'dirty*') { "$commit-dirty-0123456789ab" } else { $commit }
+        $do = if ($case -like 'dirty*') { 'pass' } else { $case }
+        $quick = @{ Quick = ($case -eq 'dirty-quick') }
+        ('{"passed":true,"commit":"' + $stamp + '","started":1}') | Set-Content -Encoding ascii $result
         (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
         $passed = $true
         $why = ''
         try {
-            $stubArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', $case, '-Commit', $commit)
-            & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $commit -TimeoutSeconds 60 | Out-Null
+            $stubArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', $do, '-Commit', $stamp)
+            & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $stamp -TimeoutSeconds 60 @quick | Out-Null
         } catch {
             $passed = $false
             $why = $_.Exception.Message
         }
-        $want = $case -eq 'pass'
+        $want = $case -in 'pass', 'dirty-quick'
         $said = if ($passed) { 'passed' } else { "failed ($why)" }
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         Write-Output ('{0,-12} {1}' -f $case, $said)
@@ -52,4 +57,4 @@ try {
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run'
+Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick'

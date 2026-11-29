@@ -342,7 +342,7 @@ pub(super) fn images(mut events: MessageReader<AssetEvent<Image>>, mut images: R
             continue;
         }
         let clamp = lg_images.clamp.contains(&id);
-        let Some(mut image) = images.get_mut(id) else { continue };
+        let Some(image) = images.get_mut(id) else { continue };
         let w = size.width as usize;
         let h = size.height as usize;
         let data = image.data.take().unwrap_or_default();
