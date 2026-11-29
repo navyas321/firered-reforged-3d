@@ -130,7 +130,8 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
     } else {
-        ("Space", "Shift", "T", "Q", "E")
+        // Esc closes the whole screen here, so BACK is Shift alone.
+        (super::prompt_keys::OK, "Shift", "T", "Q", "E")
     };
     match &team.mode {
         Mode::Name(_) if pad_ui => vec![p(a, "TYPE"), p(b, "DELETE"), p(lb, "PAGE"), p(pad.name(Gb::Start), "OK")],

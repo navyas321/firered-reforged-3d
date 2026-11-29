@@ -468,8 +468,9 @@ pub(super) fn draw(
     let mut prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some()) {
         (true, false) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")],
         (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
-        (false, false) => vec![("Space", "OK"), ("Esc", "BACK"), ("T", "PARTY ORDER")],
-        (false, true) => vec![("Space / Enter", "OK"), ("Esc", "BACK")],
+        // On the list Enter closes the menu (it opened it), so OK is Space alone here.
+        (false, false) => vec![("Space", "OK"), (super::prompt_keys::BACK, "BACK"), ("T", "PARTY ORDER")],
+        (false, true) => vec![(super::prompt_keys::OK, "OK"), (super::prompt_keys::BACK, "BACK")],
     };
     // SAVE's save to write (H-6), when saving is on.
     let switch = if pad_ui { format!("{} / {}", pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { "Q / E".into() };
