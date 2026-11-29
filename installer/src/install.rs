@@ -571,7 +571,8 @@ fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
 
 fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
     let repo = repo(work);
-    let roms = repo.join("FireRedLeafGreenRecomp/variants/firered/roms");
+    // The importers read the player's file here (BL-2990: inside the project, not the third-party folder).
+    let roms = repo.join("rust-prototype/rom");
     std::fs::create_dir_all(&roms).map_err(|e| e.to_string())?;
     let copy = roms.join("firered_usa.gba");
     std::fs::copy(&rom.path, &copy).map_err(|_| "Your FireRed file can't be read. Is it on a drive that's still connected?".to_string())?;

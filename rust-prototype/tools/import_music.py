@@ -16,7 +16,7 @@ if not library.exists():
 sys.path.insert(0,str(TOOL/'src'))
 from gba_audio.native import extract_songs, FMT_MP2K
 from gba_audio.wav import render_pak_song
-rom=(ROOT.parent/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba').read_bytes()
+rom=(ROOT/'rom/firered_usa.gba').read_bytes()  # the player's own file, copied here by Setup (BL-2990)
 assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417')  # also accept USA Rev 1
 SYMBOLS='firered_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'firered.tsv'  # Rev 1 addresses differ
 symbols={}

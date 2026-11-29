@@ -524,7 +524,7 @@ for m in maps:
 # Independently compare all imported map cells and used behavior attributes against a local
 # USA FireRed ROM (v1.0 or Rev 1) when one is present. Without a ROM (e.g. CI), the maps come from
 # the pinned pret source alone and the cross-check is skipped.
-project=ROOT.parent;rom_path=project/'FireRedLeafGreenRecomp/variants/firered/roms/firered_usa.gba'
+project=ROOT.parent;rom_path=ROOT/'rom/firered_usa.gba'  # the player's own file (BL-2990)
 rom=rom_path.read_bytes() if rom_path.exists() else None
 if rom is None:
     print('No ROM at', rom_path, '- skipping the ROM cross-check')
