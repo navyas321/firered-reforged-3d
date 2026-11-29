@@ -15,6 +15,7 @@ mod gamepad;
 mod input_gate;
 mod music;
 mod models;
+mod files;
 mod imports;
 mod persistence;
 mod presentation;

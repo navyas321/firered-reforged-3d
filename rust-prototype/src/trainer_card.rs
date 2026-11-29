@@ -14,7 +14,7 @@ use bevy::prelude::*;
 pub(super) const BADGES: [&str; 8] =
     ["BOULDERBADGE", "CASCADEBADGE", "THUNDERBADGE", "RAINBOWBADGE", "SOULBADGE", "MARSHBADGE", "VOLCANOBADGE", "EARTHBADGE"];
 /// FLAG_BADGE01_GET (SYS_FLAGS + 0x20, SYS_FLAGS = 0x800).
-const FIRST_BADGE_FLAG: u16 = 0x820;
+pub(super) const FIRST_BADGE_FLAG: u16 = 0x820;
 
 /// What the card shows, as label and value, and the badges won.
 #[derive(Clone, Debug, Default, PartialEq)]

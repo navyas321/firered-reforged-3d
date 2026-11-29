@@ -276,9 +276,8 @@ pub const MARKER: &str = ".fr3d-install";
 /// (written when the game closes without saving, BL-2862) and its backups.
 pub fn is_save_file(name: &str) -> bool {
     name == "config.ini"
-        || name == "native-state.json"
-        || name == "native-state.recovery.json"
-        || (name.starts_with("native-state") && name.ends_with(".bak"))
+        || (name.starts_with("native-state") && (name.ends_with(".json") || name.ends_with(".bak")))
+        || name == "native-files.ini"
 }
 
 /// Files setup itself adds besides the game files.
@@ -416,7 +415,7 @@ mod tests {
         let dir = guard.path().to_path_buf();
         assert!(folder_is_ours_or_empty(&dir.join("not-there-yet")), "missing folder");
         assert!(folder_is_ours_or_empty(&dir), "empty folder");
-        for f in ["config.ini", "native-state.json", "native-state.recovery.json", "native-state.bak", "native-state.reset-1.bak", "Setup.exe", "setup-log.txt"] {
+        for f in ["config.ini", "native-state.json", "native-state.recovery.json", "native-state.bak", "native-state.reset-1.bak", "native-state-2.json", "native-state-3.recovery.json", "native-files.ini", "Setup.exe", "setup-log.txt"] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
         assert!(folder_is_ours_or_empty(&dir), "save + setup files only");

@@ -218,6 +218,20 @@ fn new_state(data: &Data, seed: u32) -> State {
     State::new(data, seed, (seed.rotate_left(13) & 0xffff) as u16)
 }
 
+/// What a launcher card shows for a save that reads (BL-3014 T1).
+pub(super) fn read_summary(path: &Path, data: &Data, world: &World) -> Result<super::files::Summary, String> {
+    let saved = read_save(path, data, world)?;
+    let st = &saved.state;
+    Ok(super::files::Summary {
+        place: world.map(&saved.exploration_fixture.map).name.clone(),
+        saved_at: saved.saved_at,
+        play_seconds: st.play_seconds,
+        badges: (0..8u16).filter(|i| st.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + i)).count(),
+        pokedex: usize::from(st.pokedex.count(true, st.national_pokedex_enabled())),
+        team: st.party.iter().map(|m| m.species).collect(),
+    })
+}
+
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -268,7 +282,10 @@ impl Session {
         if had_save {
             std::fs::rename(&self.path, &backup).map_err(|e| e.to_string())?;
         }
-        let _ = std::fs::remove_file(self.recovery_path());
+        // The old game's autosave goes to its earlier copies too (the launcher design, H-5: nothing deleted).
+        if self.recovery_path().exists() {
+            let _ = std::fs::rename(self.recovery_path(), self.path.with_extension(format!("autosave-{}.bak", now_secs())));
+        }
         let old_state = self.state.clone();
         let old_actors = std::mem::take(&mut self.actors);
         let old_initialized = self.actor_initialized;
