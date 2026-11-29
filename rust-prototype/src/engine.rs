@@ -119,6 +119,82 @@ fn sure_hit(b: &Battle, r: &Run) -> bool {
     b.mons[r.foe].status3 & (0b11 << 3) != 0 && b.sure_hit_by[r.foe] == Some(r.actor)
 }
 
+/// STATUS2_FORESIGHT (include/constants/battle.h).
+const STATUS2_FORESIGHT: u32 = 1 << 29;
+/// TYPE_FORESIGHT in gTypeEffectiveness: the entries after it are skipped for a target under FORESIGHT.
+const FORESIGHT: u8 = 0xFE;
+/// gTypeEffectiveness (battle_main.c 312-424) in its order: attacking type, defending type, multiplier (TYPE_MUL_*:
+/// 0, 5, 20), with the TYPE_FORESIGHT marker before NORMAL and FIGHTING against GHOST.
+const TYPE_TABLE: &[(u8, u8, u8)] = &[
+    (0, 5, 5), (0, 8, 5), (10, 10, 5), (10, 11, 5), (10, 12, 20), (10, 15, 20), (10, 6, 20), (10, 5, 5),
+    (10, 16, 5), (10, 8, 20), (11, 10, 20), (11, 11, 5), (11, 12, 5), (11, 4, 20), (11, 5, 20), (11, 16, 5),
+    (13, 11, 20), (13, 13, 5), (13, 12, 5), (13, 4, 0), (13, 2, 20), (13, 16, 5), (12, 10, 5), (12, 11, 20),
+    (12, 12, 5), (12, 3, 5), (12, 4, 20), (12, 2, 5), (12, 6, 5), (12, 5, 20), (12, 16, 5), (12, 8, 5),
+    (15, 11, 5), (15, 12, 20), (15, 15, 5), (15, 4, 20), (15, 2, 20), (15, 16, 20), (15, 8, 5), (15, 10, 5),
+    (1, 0, 20), (1, 15, 20), (1, 3, 5), (1, 2, 5), (1, 14, 5), (1, 6, 5), (1, 5, 20), (1, 17, 20), (1, 8, 20),
+    (3, 12, 20), (3, 3, 5), (3, 4, 5), (3, 5, 5), (3, 7, 5), (3, 8, 0), (4, 10, 20), (4, 13, 20), (4, 12, 5),
+    (4, 3, 20), (4, 2, 0), (4, 6, 5), (4, 5, 20), (4, 8, 20), (2, 13, 5), (2, 12, 20), (2, 1, 20), (2, 6, 20),
+    (2, 5, 5), (2, 8, 5), (14, 1, 20), (14, 3, 20), (14, 14, 5), (14, 17, 0), (14, 8, 5), (6, 10, 5), (6, 12, 20),
+    (6, 1, 5), (6, 3, 5), (6, 2, 5), (6, 14, 20), (6, 7, 5), (6, 17, 20), (6, 8, 5), (5, 10, 20), (5, 15, 20),
+    (5, 1, 5), (5, 4, 5), (5, 2, 20), (5, 6, 20), (5, 8, 5), (7, 0, 0), (7, 14, 20), (7, 17, 5), (7, 8, 5),
+    (7, 7, 20), (16, 16, 20), (16, 8, 5), (17, 1, 5), (17, 14, 20), (17, 7, 20), (17, 17, 5), (17, 8, 5),
+    (8, 10, 5), (8, 11, 5), (8, 13, 5), (8, 15, 20), (8, 5, 20), (8, 8, 5), (FORESIGHT, FORESIGHT, 0), (0, 7, 0),
+    (1, 7, 0),
+];
+
+/// ModulateDmgByType (battle_script_commands.c 1240-1272): the damage times the multiplier / 10 (at least 1 unless
+/// x0), and the result flags (super and not very effective cancel each other; only for a move with power and
+/// no "no effect" yet).
+fn modulate(damage: &mut i64, result: &mut u8, mul: u8, power: u32) {
+    *damage = *damage * i64::from(mul) / 10;
+    if *damage == 0 && mul != 0 {
+        *damage = 1;
+    }
+    match mul {
+        0 => {
+            *result |= DOESNT_AFFECT_FOE;
+            *result &= !(NOT_VERY_EFFECTIVE | SUPER_EFFECTIVE);
+        }
+        5 if power != 0 && *result & NO_EFFECT == 0 => {
+            if *result & SUPER_EFFECTIVE != 0 {
+                *result &= !SUPER_EFFECTIVE;
+            } else {
+                *result |= NOT_VERY_EFFECTIVE;
+            }
+        }
+        20 if power != 0 && *result & NO_EFFECT == 0 => {
+            if *result & NOT_VERY_EFFECTIVE != 0 {
+                *result &= !NOT_VERY_EFFECTIVE;
+            } else {
+                *result |= SUPER_EFFECTIVE;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Cmd_typecalc's walk over gTypeEffectiveness for a move of `move_type` against `types` (the second only when it
+/// differs), stopping at TYPE_FORESIGHT for a target under FORESIGHT.
+fn type_walk(mut damage: i64, mut result: u8, move_type: u8, types: [u8; 2], foresight: bool, power: u32) -> (i64, u8) {
+    for &(atk, def, mul) in TYPE_TABLE {
+        if atk == FORESIGHT {
+            if foresight {
+                break;
+            }
+            continue;
+        }
+        if atk == move_type {
+            if def == types[0] {
+                modulate(&mut damage, &mut result, mul, power);
+            }
+            if def == types[1] && types[0] != types[1] {
+                modulate(&mut damage, &mut result, mul, power);
+            }
+        }
+    }
+    (damage, result)
+}
+
 /// A B_WEATHER_* name a script tests.
 fn weather_bits(name: &str) -> Option<u16> {
     Some(match name {
@@ -437,8 +513,6 @@ struct Run {
     moveend_again: bool,
     /// gHitMarker, as far as the built scripts set it (HIT_MARKERS).
     hit_marker: u32,
-    /// Whether this hit's damagecalc has set the type's result flags already (typecalc then adds only LEVITATE).
-    typed: bool,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
     /// gDynamicBasePower: the move's power for this use when a command set it (ROLLOUT, FURY CUTTER), else 0.
@@ -1028,7 +1102,6 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         moveend_state: 0,
         moveend_again: false,
         hit_marker: 0,
-        typed: false,
         twoturn: 0,
         bide_damage: 0,
         dynamic_power: 0,
@@ -1311,7 +1384,6 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // MoveValuesCleanUp.
             "movevaluescleanup" => {
-                r.typed = false;
                 r.miss_type = 0;
                 r.out.result = 0;
                 r.out.critical = false;
@@ -1441,7 +1513,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     continue;
                 }
                 let weather = if weather_has_effect(b) { b.weather } else { 0 };
-                if !battle::accuracy_roll_in(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng, weather) {
+                // A target under FORESIGHT has its evasion left out (only the user's accuracy stage, 1045-1048).
+                let mut target = b.mons[r.foe].clone();
+                if target.status2 & STATUS2_FORESIGHT != 0 {
+                    target.stages[6] = 6;
+                }
+                if !battle::accuracy_roll_in(&r.mv, actor, b.flags, &b.mons[actor], &target, &mut b.rng, weather) {
                     r.out.result |= MISSED;
                     jump(&mut r, arg(0))?;
                 }
@@ -1469,53 +1546,51 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "critcalc" => r.out.critical = critcalc(b, &r),
             // Cmd_typecalc: damagecalc has applied the type already (typed_damage_as); what is left is its result
             // flags for a move without damagecalc (THUNDER WAVE), and LEVITATE against a GROUND move.
+            // Cmd_typecalc (battle_script_commands.c 1274-1342): not for STRUGGLE. STAB (x 15 / 10); LEVITATE
+            // against GROUND; else every gTypeEffectiveness entry for the move's type in the table's order, each
+            // rounding (ModulateDmgByType), the ones after TYPE_FORESIGHT skipped for a target under FORESIGHT.
+            // WONDER GUARD is not built (a named stop).
             "typecalc" => {
                 if r.move_id != "MOVE_STRUGGLE" {
-                    let t = &b.mons[r.foe];
-                    if t.ability == 26 && r.mv.move_type == 4 {
+                    let move_type = r.mv.move_type;
+                    if b.mons[actor].types.contains(&move_type) {
+                        r.damage = r.damage * 15 / 10;
+                    }
+                    let t = b.mons[r.foe].clone();
+                    if t.ability == 26 && move_type == 4 {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                         r.miss_type = 4; // B_MSG_GROUND_MISS
-                        b.unable[actor] = true;
-                    } else if !r.typed {
-                        let mut e = battle::type_matchup(r.mv.move_type, t.types[0]);
-                        if t.types[1] != t.types[0] {
-                            e = e * battle::type_matchup(r.mv.move_type, t.types[1]) / 10;
-                        }
-                        if e == 0 {
-                            b.unable[actor] = true;
-                        }
-                        r.out.result |= match e {
-                            0 => DOESNT_AFFECT_FOE,
-                            e if e > 10 => SUPER_EFFECTIVE,
-                            e if e < 10 => NOT_VERY_EFFECTIVE,
-                            _ => 0,
-                        };
+                    } else {
+                        let power = data.moves.get(&r.move_id).map_or(0, |m| m.power);
+                        let foresight = t.status2 & STATUS2_FORESIGHT != 0;
+                        (r.damage, r.out.result) = type_walk(r.damage, r.out.result, move_type, t.types, foresight, power);
+                    }
+                    if t.ability == 25 && r.out.result & NO_EFFECT == 0 {
+                        return Err(format!("{}: WONDER GUARD is not built yet", r.move_id));
+                    }
+                    if r.out.result & DOESNT_AFFECT_FOE != 0 {
+                        b.unable[actor] = true; // gProtectStructs[].targetNotAffected
                     }
                 }
             }
-            "damagecalc" | "adjustnormaldamage" => {
-                if op == "adjustnormaldamage" {
-                    hang_on(b, &mut r, true);
+            // Cmd_damagecalc (battle_script_commands.c 1209-1223): CalculateBaseDamage (with the critical hit) times
+            // sDMG_MULTIPLIER; STAB and the type come in typecalc, the random 85 to 100 in adjustnormaldamage, each
+            // rounding where FireRed rounds. CHARGE and HELPING HAND are not built.
+            "damagecalc" => {
+                let physical = battle::is_physical(b.split, &r.mv);
+                let weather = if weather_has_effect2(b) { b.weather } else { 0 };
+                let power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
+                let base = battle::base_damage_in(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM");
+                r.damage = i64::from(base) * i64::from(r.multiplier);
+            }
+            // Cmd_adjustnormaldamage: ApplyRandomDmgMultiplier (a draw every time; 85 to 100 percent of a damage that
+            // is not 0, at least 1), then FALSE SWIPE and ENDURE (FOCUS BAND waits for held items).
+            "adjustnormaldamage" => {
+                let random = 100 - i64::from(b.rng.next() % 16);
+                if r.damage != 0 {
+                    r.damage = (r.damage * random / 100).max(1);
                 }
-                if op == "damagecalc" {
-                    r.typed = true;
-                    let physical = battle::is_physical(b.split, &r.mv);
-                    let weather = if weather_has_effect2(b) { b.weather } else { 0 };
-                    let power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
-                    let (base, effectiveness) = battle::typed_damage_in(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM");
-                    // ApplyRandomDmgMultiplier: 85 to 100 percent, drawn here as today's rules draw it.
-                    let random = 100 - u32::from(b.rng.next() % 16);
-                    r.damage = if base == 0 { 0 } else { i64::from((base * random / 100).max(1) * r.multiplier) };
-                    if effectiveness == 0 {
-                        b.unable[actor] = true; // gProtectStructs[].targetNotAffected
-                    }
-                    r.out.result |= match effectiveness {
-                        0 => DOESNT_AFFECT_FOE,
-                        e if e > 10 => SUPER_EFFECTIVE,
-                        e if e < 10 => NOT_VERY_EFFECTIVE,
-                        _ => 0,
-                    };
-                }
+                hang_on(b, &mut r, true);
             }
             // What is shown: the director plays these as beats (M4); the lines come from FireRed's strings.
             "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" => {}
@@ -1626,14 +1701,27 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // WONDER GUARD waits for its ability.
             "typecalc2" => {
                 let t = &b.mons[r.foe];
-                if t.ability == 26 && r.mv.move_type == 4 {
+                // gBattleMoves[].type (not a dynamic type); a 0 for either type ends the walk with DOESNT_AFFECT_FOE;
+                // the SE / NVE flags it gathers only feed WONDER GUARD (not built: a named stop).
+                let move_type = move_of(data, &r.move_id)?.move_type;
+                if t.ability == 26 && move_type == 4 {
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                     r.miss_type = 4; // B_MSG_GROUND_MISS
                 } else {
-                    let first = battle::type_matchup(r.mv.move_type, t.types[0]);
-                    let second = if t.types[1] != t.types[0] { battle::type_matchup(r.mv.move_type, t.types[1]) } else { 10 };
-                    if first == 0 || second == 0 {
-                        r.out.result |= DOESNT_AFFECT_FOE;
+                    for &(atk, def, mul) in TYPE_TABLE {
+                        if atk == FORESIGHT {
+                            if t.status2 & STATUS2_FORESIGHT != 0 {
+                                break;
+                            }
+                            continue;
+                        }
+                        if atk == move_type && mul == 0 && (def == t.types[0] || (def == t.types[1] && t.types[0] != t.types[1])) {
+                            r.out.result |= DOESNT_AFFECT_FOE;
+                            break;
+                        }
+                    }
+                    if t.ability == 25 {
+                        return Err(format!("{}: WONDER GUARD is not built yet", r.move_id));
                     }
                 }
                 if r.out.result & DOESNT_AFFECT_FOE != 0 {
@@ -1927,6 +2015,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 b.mons[r.foe].status3 = (b.mons[r.foe].status3 & !(0b11 << 3)) | (2 << 3);
                 b.sure_hit_by[r.foe] = Some(actor);
             }
+            // Cmd_setforesight: STATUS2_FORESIGHT on the target (FORESIGHT, ODOR SLEUTH).
+            "setforesight" => b.mons[r.foe].status2 |= STATUS2_FORESIGHT,
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2074,6 +2164,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: FORESIGHT, ODOR SLEUTH.
+    "setforesight",
     // M3: LOCK-ON, MIND READER.
     "setalwayshitflag",
     // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
@@ -4526,6 +4618,61 @@ old {:?}", new.log, old.log);
             misses += usize::from(!tackle_hits(&mut b));
         }
         assert!(misses > 20, "{misses}");
+    }
+
+    /// M3: the type in FireRed's order, and FORESIGHT. Cmd_typecalc walks gTypeEffectiveness in the table's order,
+    /// rounding at each entry: FIRE against WATER/GRASS halves before doubling (3 -> 1 -> 2), and GROUND against
+    /// FLYING/ROCK leaves 1 after the x0 (no effect still). FORESIGHT stops the walk before NORMAL and FIGHTING
+    /// against GHOST, and leaves the target's evasion out of the accuracy.
+    #[test]
+    fn the_type_in_firered_s_order_and_foresight() {
+        let (d, all) = data();
+        for m in ["MOVE_FORESIGHT", "MOVE_ODOR_SLEUTH"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        assert_eq!(type_walk(3, 0, 10, [12, 11], false, 40), (2, 0), "WATER's x0.5 first, then GRASS's x2");
+        assert_eq!(type_walk(3, 0, 10, [11, 12], false, 40), (2, 0), "the slots' order does not matter");
+        assert_eq!(type_walk(10, 0, 4, [5, 2], false, 40), (1, DOESNT_AFFECT_FOE), "FLYING's x0, then ROCK's x2 on 0");
+        assert_eq!(type_walk(10, 0, 0, [7, 7], false, 40), (0, DOESNT_AFFECT_FOE));
+        assert_eq!(type_walk(10, 0, 0, [7, 7], true, 40), (10, 0), "FORESIGHT");
+        assert_eq!(type_walk(10, 0, 1, [7, 0], true, 40), (20, SUPER_EFFECTIVE), "FIGHTING on GHOST/NORMAL under FORESIGHT");
+        assert_eq!(type_walk(10, 0, 12, [11, 11], false, 0), (20, 0), "no SE flag for a move without power");
+        // FORESIGHT in a battle: the line, then TACKLE reaches a GHOST.
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_FORESIGHT", "MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        b.mons[1].types = [7, 7];
+        b.mons[1].stats[0] = 999;
+        b.mons[1].hp = 999;
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_eq!(b.mons[1].hp, 999);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).last(), Some("BULBASAUR identified Foe PIDGEY!".to_string()));
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert!(b.mons[1].hp < 999, "{:?}", b.log);
+        // Evasion at +6 is left out under FORESIGHT.
+        let hits = |foresight: bool| {
+            (1..100)
+                .filter(|&seed| {
+                    let mut b = Battle::new(&d, seed);
+                    b.flags = 3;
+                    b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &all);
+                    b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+                    b.mons[1].stats[0] = 999;
+                    b.mons[1].hp = 999;
+                    b.mons[1].stages[6] = 12;
+                    if foresight {
+                        b.mons[1].status2 |= STATUS2_FORESIGHT;
+                    }
+                    run_move(&mut b, &all, 0, 0).unwrap();
+                    b.mons[1].hp < 999
+                })
+                .count()
+        };
+        let (without, with) = (hits(false), hits(true));
+        assert!(without < 50 && with > 85, "{without} {with}");
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
