@@ -64,10 +64,8 @@ enum Dir {
 
 /// D-50: the deliberate keyboard-only actions, in one place (each with its reason). Every other action of
 /// every screen has a controller route, checked by the tests in controller_routes.rs.
-pub(super) const KEYBOARD_ONLY: [(KeyCode, &str); 2] = [
-    (KeyCode::KeyR, "OPTION: R twice starts a new game, until the launcher's NEW GAME (D-101)"),
-    (KeyCode::Escape, "a script's multiple choice: Esc cancels; on a controller B picks the second answer shown"),
-];
+#[cfg_attr(not(test), allow(dead_code))] // read by the tests in controller_routes.rs
+pub(super) const KEYBOARD_ONLY: [(KeyCode, &str); 1] = [(KeyCode::KeyR, "OPTION: R twice starts a new game, until the launcher's NEW GAME (D-101)")];
 
 #[cfg(test)]
 #[path = "controller_routes.rs"]
@@ -137,6 +135,9 @@ enum Ctx {
     /// The start menu (BL-2977): D-pad moves, A chooses, B closes, X party order, Menu closes.
     StartMenu,
     Choice,
+    /// A script's multiple choice (D-103): A is the first answer, X the second; B cancels where the
+    /// choice lets B cancel (FireRed's ignore-B), else B is the second answer as on a yes / no.
+    MultiChoice { b_cancels: bool },
     Dialogue,
     Starter,
     Field,
@@ -318,6 +319,13 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::East => vec![KeyCode::Digit2],
             _ => vec![],
         },
+        Ctx::MultiChoice { b_cancels } => match button {
+            B::South => vec![KeyCode::Digit1],
+            B::West => vec![KeyCode::Digit2],
+            B::East if b_cancels => vec![KeyCode::Backspace],
+            B::East => vec![KeyCode::Digit2],
+            _ => vec![],
+        },
         Ctx::Dialogue => match button {
             B::South | B::East => vec![KeyCode::Space],
             _ => vec![],
@@ -424,7 +432,10 @@ fn context(
     } else if battle.active {
         Ctx::Battle { over: battle.battle.winner.is_some() }
     } else if field.active() && field.wants_choice() {
-        Ctx::Choice
+        match field.multichoice_b_cancels() {
+            Some(b_cancels) => Ctx::MultiChoice { b_cancels },
+            None => Ctx::Choice,
+        }
     } else if session.question.is_some() {
         // The start question (save or recovery point): A / B answer 1 / 2.
         Ctx::Choice
@@ -742,12 +753,15 @@ pub(super) fn continue_hint(pad: &Pad) -> String {
     format!("{}: Continue", pad.name(GamepadButton::South))
 }
 
-/// Yes/No prompts are baked into the dialogue text as "1: Yes    2: No".
+/// Yes/No prompts are baked into the dialogue text as "1: Yes    2: No"; a multiple choice B may cancel
+/// adds "    Esc: Cancel" (field_screen::MULTI_CANCEL).
 pub(super) fn choice_text(pad: &Pad, text: &str) -> String {
+    use GamepadButton as B;
     text.replace(
-        "1: Yes    2: No",
-        &format!("{}: Yes    {}: No", pad.name(GamepadButton::South), pad.name(GamepadButton::East)),
+        &format!("1: Yes    2: No{}", super::field_screen::MULTI_CANCEL),
+        &format!("{}: Yes    {}: No    {}: Cancel", pad.name(B::South), pad.name(B::West), pad.name(B::East)),
     )
+    .replace("1: Yes    2: No", &format!("{}: Yes    {}: No", pad.name(B::South), pad.name(B::East)))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1565,6 +1579,13 @@ mod tests {
         let pad = Pad { connected: true, active: true, ..Default::default() };
         assert_eq!(starter_choices(&pad), "Choose your partner:   X  Bulbasaur     Y  Charmander     B  Squirtle");
         assert_eq!(choice_text(&pad, "Take it?\n\n1: Yes    2: No"), "Take it?\n\nA: Yes    B: No");
+        assert_eq!(choice_text(&pad, "Heal?\n\n1: Yes    2: No    Esc: Cancel"), "Heal?\n\nA: Yes    X: No    B: Cancel");
+        // D-103: B cancels a multiple choice where it may, else answers the second; X is always the second.
+        let multi = |b_cancels, b| keys_for(Ctx::MultiChoice { b_cancels }, Source::Button(b), true, &mut 0);
+        assert_eq!(multi(true, B::East), [KeyCode::Backspace]);
+        assert_eq!(multi(false, B::East), [KeyCode::Digit2]);
+        assert_eq!(multi(true, B::West), [KeyCode::Digit2]);
+        assert_eq!(multi(true, B::South), [KeyCode::Digit1]);
         assert!(field_controls(&pad, true).contains("A: Interact") && field_controls(&pad, true).contains("Y: Rival battle"));
         let ps = Pad { connected: true, active: true, style: Style::PlayStation, ..Default::default() };
         assert_eq!(continue_hint(&ps), "Cross: Continue");

@@ -154,6 +154,13 @@ impl Field {
         self.vm.is_some()
     }
     /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
+    /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
+    pub fn multichoice_b_cancels(&self) -> Option<bool> {
+        match self.waiting {
+            Some(Host::Multichoice { ignore_b, .. }) => Some(!ignore_b),
+            _ => None,
+        }
+    }
     pub fn wants_choice(&self) -> bool {
         matches!(self.waiting, Some(Host::YesNo(..)) | Some(Host::Multichoice { .. }))
     }
@@ -642,6 +649,9 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
+/// The keyboard's cancel line on a multiple choice B may cancel (gamepad::choice_text names B instead).
+pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
+
 pub(super) fn begin_wild_battle(
     species_name: &str,
     level: u8,
@@ -1077,12 +1087,14 @@ pub(super) fn update(
                     session.state.events.var_set(0x800d, choice)?;
                     simulation.game.dialogue = None;
                 }
-                Host::Multichoice { .. } => {
+                Host::Multichoice { ignore_b, .. } => {
+                    // B cancels (MULTI_B_PRESSED) unless the choice ignores B, as in FireRed (D-103).
+                    let cancel = !ignore_b && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Backspace));
                     let choice = if keys.just_pressed(KeyCode::Digit1) {
                         Some(0)
                     } else if keys.just_pressed(KeyCode::Digit2) {
                         Some(1)
-                    } else if keys.just_pressed(KeyCode::Escape) {
+                    } else if cancel {
                         Some(0x7f)
                     } else {
                         None
@@ -1332,12 +1344,12 @@ pub(super) fn update(
                         multichoice_id,
                         ignore_b,
                     } => {
+                        let answers = format!("1: Yes    2: No{}", if ignore_b { "" } else { MULTI_CANCEL });
                         if let Some((_, pages, index)) = &simulation.game.dialogue {
-                            let text = format!("{}\n\n1: Yes    2: No", pages[*index]);
+                            let text = format!("{}\n\n{answers}", pages[*index]);
                             simulation.game.dialogue = Some((field.name.clone(), vec![text], 0));
                         } else {
-                            simulation.game.dialogue =
-                                Some((field.name.clone(), vec!["1: Yes    2: No".into()], 0));
+                            simulation.game.dialogue = Some((field.name.clone(), vec![answers], 0));
                         }
                         field.waiting = Some(Host::Multichoice {
                             left,

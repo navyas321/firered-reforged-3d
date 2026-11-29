@@ -77,7 +77,8 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     // The field: scripts, the start question, walking, the camera.
     ("field_screen.rs", "continue the text", &[K::Enter, K::Space], Key(Ctx::Dialogue, b(B::South))),
     ("field_screen.rs", "Yes / No", &[K::Digit1, K::Digit2], Key(Ctx::Choice, b(B::South))),
-    ("field_screen.rs", "cancel a script's choice", &[K::Escape], KeyboardOnly),
+    ("field_screen.rs", "cancel a script's multiple choice (where B may)", &[K::Escape, K::Backspace], Key(Ctx::MultiChoice { b_cancels: true }, b(B::East))),
+    ("field_screen.rs", "a multiple choice's answers", &[K::Digit1, K::Digit2], Key(Ctx::MultiChoice { b_cancels: true }, b(B::West))),
     ("main.rs", "open and close OPTION", &[K::Tab], Key(Ctx::Menu, b(B::East))),
     ("main.rs", "hide or show the text box", &[K::F1], Gesture("tap View")),
     ("main.rs", "close OPTION; leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
