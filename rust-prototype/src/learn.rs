@@ -34,6 +34,43 @@ pub fn new_moves(data: &Data, mon: &Pokemon, from: u8) -> Vec<(u16, u16)> {
         .collect()
 }
 
+/// The level-up moves a Pokemon passed while a version that taught none (0.4.0) levelled it: those of its
+/// kind learned above the highest learn level among the level-up moves it knows, at or below `level`, that
+/// it neither knows nor is already owed, as `[move, level]` in learnset order. That version could not
+/// teach a move after a Pokemon was made, so this is exact. Nothing for one that knows none of them.
+pub fn missed_moves(data: &Data, species: u16, level: u8, moves: &[u16; 4], owed: &[[u16; 2]]) -> Vec<[u16; 2]> {
+    let Some(info) = data.species.get(&species) else { return Vec::new() };
+    let Some(highest) = info.learnset.iter().filter(|&&[_, m]| m != 0 && moves.contains(&m)).map(|&[l, _]| l).max() else {
+        return Vec::new();
+    };
+    info.learnset
+        .iter()
+        .filter(|&&[l, m]| m != 0 && l > highest && l <= u16::from(level) && !moves.contains(&m) && !owed.iter().any(|&[o, _]| o == m))
+        .map(|&[l, m]| [m, l])
+        .collect()
+}
+
+/// Once per save from before this version: every team and PC Pokemon is owed the moves it passed
+/// (`missed_moves`), offered at its next level-up like any owed move. Never runs twice, and never for a
+/// game started in this version.
+pub fn catch_up(data: &Data, state: &mut crate::core::State) {
+    if state.moves_caught_up {
+        return;
+    }
+    for mon in &mut state.party {
+        let missed = missed_moves(data, mon.species, mon.level, &mon.moves, &mon.owed_moves);
+        mon.owed_moves.extend(missed);
+    }
+    for mon in state.storage.boxes.iter_mut().flatten().flatten() {
+        let Some(info) = data.species.get(&mon.species) else { continue };
+        let table = &data.experience[info.growth];
+        let level = (1..=100).take_while(|&n| table[n] <= mon.experience).last().unwrap_or(0) as u8;
+        let missed = missed_moves(data, mon.species, level, &mon.moves, &mon.owed_moves);
+        mon.owed_moves.extend(missed);
+    }
+    state.moves_caught_up = true;
+}
+
 fn full_pp(data: &Data, move_id: u16) -> Result<u8, String> {
     data.moves.get(&move_id).map(|m| m.pp).ok_or_else(|| format!("Missing move {move_id}"))
 }
@@ -131,6 +168,39 @@ mod tests {
     fn mon(d: &Data, kind: &str, level: u8) -> Pokemon {
         let mut rng = Rng { state: 7, calls: 0 };
         Pokemon::create(d, &mut rng, d.ids[kind], level, 0, Some(0), OtId::Player, 1).expect("mon")
+    }
+
+    #[test]
+    fn a_pokemon_that_grew_in_0_4_0_is_owed_the_moves_it_passed_once() {
+        let d = data();
+        let (ember, claw) = (mv(&d, "MOVE_EMBER"), mv(&d, "MOVE_METAL_CLAW"));
+        // A 0.4.0 save: a level 14 Charmander that still knows only SCRATCH and GROWL.
+        let mut state = crate::core::State::new(&d, 1, 1);
+        assert!(state.moves_caught_up, "a new game needs no catch-up");
+        state.moves_caught_up = false;
+        let mut grown = mon(&d, "SPECIES_CHARMANDER", 14);
+        grown.moves = [mv(&d, "MOVE_SCRATCH"), mv(&d, "MOVE_GROWL"), 0, 0];
+        // A wild one made at 14 knows its moves up to 14: nothing missed.
+        let wild = mon(&d, "SPECIES_CHARMANDER", 14);
+        assert!(wild.moves.contains(&ember) && wild.moves.contains(&claw));
+        state.party = vec![grown, wild];
+        catch_up(&d, &mut state);
+        assert_eq!(state.party[0].owed_moves, vec![[ember, 7], [claw, 13]], "in learnset order");
+        assert!(state.party[1].owed_moves.is_empty());
+        assert!(state.moves_caught_up);
+        // A second load adds nothing.
+        catch_up(&d, &mut state);
+        assert_eq!(state.party[0].owed_moves.len(), 2);
+        // The next level-up offers them, then the new level's move.
+        let m = &mut state.party[0];
+        m.level = 15;
+        let steps = level_up(&d, m, 14, |_| true).unwrap();
+        assert_eq!(&steps[..2], &[Step::Learned { move_id: ember, slot: 2 }, Step::Learned { move_id: claw, slot: 3 }]);
+        assert!(m.owed_moves.is_empty());
+        // One that knows none of its kind's level-up moves is left alone.
+        let mut odd = mon(&d, "SPECIES_CHARMANDER", 14);
+        odd.moves = [mv(&d, "MOVE_TACKLE"), 0, 0, 0];
+        assert!(missed_moves(&d, odd.species, odd.level, &odd.moves, &odd.owed_moves).is_empty());
     }
 
     #[test]

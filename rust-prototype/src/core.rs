@@ -651,6 +651,10 @@ pub struct State {
     pub play_seconds: u64,
     #[serde(default = "default_respawn")]
     pub respawn: u16,
+    /// The moves Pokemon passed in a version that taught none (0.4.0) are owed (learn::catch_up). Absent
+    /// in older saves, so the catch-up runs once when one loads; a new game starts with it done.
+    #[serde(default)]
+    pub moves_caught_up: bool,
 }
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FieldPoison {
@@ -770,6 +774,7 @@ impl State {
             map: "PalletTown_PlayersHouse_2F".into(),
             position: [6, 6],
             play_seconds: 0,
+            moves_caught_up: true,
             respawn: default_respawn(),
         }
     }
