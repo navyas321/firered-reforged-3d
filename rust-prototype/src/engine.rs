@@ -77,6 +77,7 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_RECOIL_33", 38),
     ("MOVE_EFFECT_CHARGING", 12),
     ("MOVE_EFFECT_WRAP", 13),
+    ("MOVE_EFFECT_THRASH", 53),
     ("MOVE_EFFECT_RECHARGE", 29),
 ];
 
@@ -89,6 +90,7 @@ fn status_flags(effect: u8) -> Option<(u32, u32)> {
         8 => (0, 1 << 3),
         12 => (0, 1 << 12),
         29 => (0, 1 << 22),
+        53 => (0, 0b11 << 10),
         _ => return None,
     })
 }
@@ -618,6 +620,15 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             r.chooser = TRAPPING.iter().position(|m| *m == r.move_id).unwrap_or(TRAPPING.len() - 1).min(TRAPPING.len() - 1);
             return Ok(Then::Call("BattleScript_MoveEffectWrap"));
         }
+        // THRASH: locked into the move for two or three turns (one draw), then confused by fatigue (end of turn).
+        53 => {
+            if mon.status2 & (0b11 << 10) == 0 {
+                b.mons[e].status2 |= 1 << 12;
+                b.locked_move[e] = Some(r.move_id.clone());
+                b.mons[e].status2 |= ((u32::from(b.rng.next()) & 1) + 2) << 10;
+            }
+            return Ok(Then::Next);
+        }
         // CHARGING: locked into the move for its second turn. RECHARGE: the next turn goes to recharging.
         12 | 29 => {
             let flag = status_flags(effect).map_or(0, |f| f.1);
@@ -1020,10 +1031,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     let t = &b.mons[r.foe];
                     if t.ability == 26 && r.mv.move_type == 4 {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                        b.unable[actor] = true;
                     } else if !r.typed {
                         let mut e = battle::type_matchup(r.mv.move_type, t.types[0]);
                         if t.types[1] != t.types[0] {
                             e = e * battle::type_matchup(r.mv.move_type, t.types[1]) / 10;
+                        }
+                        if e == 0 {
+                            b.unable[actor] = true;
                         }
                         r.out.result |= match e {
                             0 => DOESNT_AFFECT_FOE,
@@ -1042,6 +1057,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // ApplyRandomDmgMultiplier: 85 to 100 percent, drawn here as today's rules draw it.
                     let random = 100 - u32::from(b.rng.next() % 16);
                     r.damage = if base == 0 { 0 } else { i64::from((base * random / 100).max(1) * r.multiplier) };
+                    if effectiveness == 0 {
+                        b.unable[actor] = true; // gProtectStructs[].targetNotAffected
+                    }
                     r.out.result |= match effectiveness {
                         0 => DOESNT_AFFECT_FOE,
                         e if e > 10 => SUPER_EFFECTIVE,
@@ -1148,6 +1166,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 "2" | "DMG_DOUBLED" => r.damage *= 2,
                 other => return Err(format!("{}: manipulatedamage {other}", r.move_id)),
             },
+            "confuseifrepeatingattackends" => {
+                if b.mons[r.actor].status2 & (0b11 << 10) == 0 {
+                    r.effect = 53 | AFFECTS_USER;
+                }
+            }
             "jumpifmove" => {
                 if r.move_id == arg(0) {
                     jump(&mut r, arg(1))?;
@@ -1237,6 +1260,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "checkteamslost",
         // M3: LEECH SEED and the trap's turns.
         "setseeded", "copyword", "manipulatedamage",
+        // M3: THRASH, PETAL DANCE, OUTRAGE.
+        "confuseifrepeatingattackends",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -1266,7 +1291,7 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
 /// battler in ENDTURN_ORDER's order, then the turn's random number (gRandomTurnNumber = Random()). Built: the order
 /// (GetWhoStrikesFirst with this turn's chosen moves, a draw on a speed tie), SAFEGUARD's end, and poison, bad
 /// poison and burn damage, LEECH SEED's drain and a trap's turns. A state whose end-of-turn step is not built yet
-/// (INGRAIN, a nightmare, a curse, an uproar, a rampage) stops with its name. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
+/// (INGRAIN, a nightmare, a curse, an uproar) stops with its name. THRASH's turns run down here too. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
 /// abilities part) and held items. The faints are the battle's to resolve after (M4 note 10).
 pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // A status whose end-of-turn step is not built yet.
@@ -1276,7 +1301,6 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             (mon.status2 & (1 << 27), "a nightmare"),
             (mon.status2 & (1 << 28), "a curse"),
             (mon.status2 & 0x70, "an uproar"),
-            (mon.status2 & (0b11 << 10), "a rampage (THRASH)"),
         ];
         if let Some((_, what)) = unbuilt.iter().find(|(bits, _)| *bits != 0) {
             return Err(format!("end of turn: {what} on side {side} is not built yet"));
@@ -1353,6 +1377,24 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                 run_script_with(b, data, "BattleScript_WrapTurnDmg", side, (max / 16).max(1), by)?;
             } else {
                 run_script_with(b, data, "BattleScript_WrapEnds", side, 0, by)?;
+            }
+        }
+        // ENDTURN_THRASH: one turn less; a Pokémon that could not move this turn stops; at the last turn it is
+        // confused by fatigue (SetMoveEffect, primary: OWN TEMPO stops it silently).
+        if b.mons[side].status2 & (0b11 << 10) != 0 {
+            b.mons[side].status2 -= 1 << 10;
+            if b.unable[side] {
+                cancel_multi_turn(&mut b.mons[side]);
+            } else if b.mons[side].status2 & (0b11 << 10) == 0 && b.mons[side].status2 & (1 << 12) != 0 {
+                b.mons[side].status2 &= !(1 << 12);
+                if b.mons[side].status2 & 7 == 0 {
+                    let mut r = script_run(data, "BattleScript_ThrashConfuses", side, 0)?;
+                    r.effect = 7 | AFFECTS_USER;
+                    set_move_effect(b, &mut r, true, false)?;
+                    if b.mons[side].status2 & 7 != 0 {
+                        interpret(b, data, r, 0)?;
+                    }
+                }
             }
         }
     }
@@ -2241,6 +2283,59 @@ old {:?}", new.log, old.log);
         assert_eq!(log.first().map(String::as_str), Some("Foe PIDGEY's SHED SKIN cured its poison problem!"), "{log:?}");
         // Cured before the poison step: no poison damage that turn.
         assert_eq!(b.mons[1].hp, b.mons[1].stats[0]);
+    }
+
+    /// M3: THRASH locks its user in for two or three turns (one PP), whatever the player picks, then confuses it
+    /// by fatigue with FireRed's line; a turn it could not move ends the rampage with no confusion; OWN TEMPO
+    /// keeps it from the confusion without a line.
+    #[test]
+    fn thrash_rampages_then_confuses() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_THRASH") && runs_today(&all, "MOVE_OUTRAGE") && runs_today(&all, "MOVE_PETAL_DANCE"));
+        set_on(true);
+        let mut checked = 0;
+        for seed in 1..40 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_THRASH", "MOVE_GROWL"], &["MOVE_GROWL"]);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            let pp = b.mons[0].pp[0];
+            b.play(&d2, 0).unwrap();
+            if b.mons[0].status2 & (0b11 << 10) == 0 {
+                continue; // missed: no rampage
+            }
+            let turns = 1 + ((b.mons[0].status2 >> 10) & 3);
+            let mut played = 1;
+            while b.mons[0].status2 & (1 << 12) != 0 && played < 5 {
+                b.play(&d2, 1).unwrap();
+                assert!(!b.log.iter().any(|l| l.contains("BULBASAUR used GROWL")), "{:?}", b.log);
+                played += 1;
+            }
+            assert!((2..=3).contains(&played) && played == turns, "seed {seed}: {played} of {turns}");
+            assert_eq!(b.mons[0].pp[0], pp - 1, "one PP for the whole rampage");
+            assert!((1..=5).contains(&(b.mons[0].status2 & 7)), "confused");
+            assert!(b.log.iter().any(|l| l == "BULBASAUR became confused due to fatigue!"), "{:?}", b.log);
+            checked += 1;
+        }
+        set_on(false);
+        assert!(checked >= 10, "{checked}");
+        // The end of the turn by itself: a turn it could not move ends the rampage; OWN TEMPO, no confusion.
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        b.chosen_move = [Some("MOVE_GROWL".into()), Some("MOVE_GROWL".into())];
+        b.mons[0].status2 |= (1 << 12) | (2 << 10);
+        b.unable[0] = true;
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].status2 & ((1 << 12) | (0b11 << 10) | 7), 0);
+        b.unable[0] = false;
+        b.mons[0].status2 |= (1 << 12) | (1 << 10);
+        b.mons[0].ability = 20; // OWN TEMPO
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].status2 & ((1 << 12) | 7), 0);
+        assert!(b.log.is_empty(), "{:?}", b.log);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

@@ -1070,6 +1070,10 @@ pub struct Battle {
     /// gDisableStructs[].isFirstTurn: 2 when a Pokémon comes in, one less each turn (SPEED BOOST waits for it).
     #[serde(default)]
     pub first_turn: [u8; 2],
+    /// WasUnableToUseMove this turn (the protect struct's flags: fully paralysed, flinched, hurt in its confusion,
+    /// or its move could not touch the target); cleared when a turn starts. THRASH's end of turn reads it.
+    #[serde(default)]
+    pub unable: [bool; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1218,6 +1222,7 @@ impl Battle {
             chosen_move: [None, None],
             wrapped_move: [None, None],
             first_turn: [2, 2],
+            unable: [false; 2],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1256,6 +1261,7 @@ impl Battle {
             chosen_move: [None, None],
             wrapped_move: [None, None],
             first_turn: [2, 2],
+            unable: [false; 2],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1290,6 +1296,7 @@ impl Battle {
             chosen_move: [None, None],
             wrapped_move: [None, None],
             first_turn: [2, 2],
+            unable: [false; 2],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1617,6 +1624,7 @@ impl Battle {
             "{} is paralyzed! It can't move!",
             self.mons[actor].name
         ));
+        self.unable[actor] = true;
         true
     }
     fn confusion_stops(&mut self, actor: usize, data: &Data) -> bool {
@@ -1641,6 +1649,7 @@ impl Battle {
         self.mons[actor].hp = self.mons[actor].hp.saturating_sub(damage);
         self.log
             .push(format!("It hurt itself in its confusion! {damage} damage"));
+        self.unable[actor] = true;
         if self.mons[actor].hp == 0 {
             self.resolve_faint(data, actor ^ 1);
         }
@@ -1700,6 +1709,7 @@ impl Battle {
             return false;
         }
         self.mons[actor].status2 &= !(1 << 3);
+        self.unable[actor] = true;
         self.cancel_multi_turn(actor);
         self.log.push(format!("{} flinched!", self.mons[actor].name));
         true
@@ -1708,6 +1718,7 @@ impl Battle {
         for mon in &mut self.mons {
             mon.status2 &= !(1 << 3);
         }
+        self.unable = [false; 2];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
