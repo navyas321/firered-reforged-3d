@@ -99,7 +99,7 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Start menu | Enter | Menu |
 | Run | Hold Shift | Hold B |
 | Look around | Mouse (click the game first; Esc frees the mouse), Q / E | Right stick, LB / RB |
-| Options | Tab, or OPTION in the start menu | OPTION in the start menu |
+| Settings | Tab, or OPTION in the start menu | OPTION in the start menu |
 | Team: see your Pokémon, change their order | T | X |
 | Game speed 1x / 2x / 4x | Z | Hold L3 (press the left stick in) |
 | Fullscreen on or off | F12 (or F11, or Alt+Enter) | Hold View |
@@ -138,7 +138,7 @@ Your Let's Go files were added by an older version. Open **FireRed Reforged 3D S
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
 
 **I'm stuck and can't move.**
-Open OPTION (Tab, or OPTION in the start menu), go to HELP and choose **I'm stuck**: you go back to the last Pokémon Center you used, or home, at no cost.
+Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): you go back to the last Pokémon Center you used, or home, at no cost.
 
 **I updated, but there's no battle music and Charmander's flame is missing.**
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
