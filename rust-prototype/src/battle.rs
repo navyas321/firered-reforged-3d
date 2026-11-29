@@ -689,7 +689,12 @@ pub fn typed_damage_in(
     }
     (damage, effectiveness)
 }
-/// Cmd_accuracycheck and Cmd_critcalc for the supported battle state.
+/// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
+pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
+
+/// Cmd_accuracycheck and Cmd_critcalc for the supported battle state. A target in the air, underground or
+/// underwater (only the new engine's moves put one there) makes today's moves miss without a draw
+/// (AccuracyCalcHelper; the moves that reach it, GUST, EARTHQUAKE, SURF and the rest, are the engine's).
 pub fn accuracy_and_critical(
     mv: &Move,
     actor: usize,
@@ -698,6 +703,9 @@ pub fn accuracy_and_critical(
     defender: &Mon,
     rng: &mut Rng,
 ) -> (bool, bool) {
+    if defender.status3 & SEMI_INVULNERABLE != 0 {
+        return (false, false);
+    }
     if !accuracy_roll(mv, actor, flags, attacker, defender, rng) {
         return (false, false);
     }
@@ -1906,12 +1914,14 @@ impl Battle {
         self.endured[side] = false;
         self.protect_uses[side] = 0;
         self.last_resulting_move[side] = None;
+        self.mons[side].status3 &= !SEMI_INVULNERABLE;
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
         self.rollout_timer[side] = 0;
         self.fury_cutter[side] = 0;
         self.mons[side].status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
+        self.mons[side].status3 &= !SEMI_INVULNERABLE;
     }
     /// CANCELLER_RECHARGE: the turn after a recharge move goes to recharging.
     fn recharge_stops(&mut self, actor: usize) -> bool {

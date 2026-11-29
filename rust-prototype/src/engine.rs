@@ -152,6 +152,7 @@ fn status_flags(effect: u8) -> Option<(u32, u32)> {
 /// and the FURY CUTTER counter (M4 note 16). Nobody can be semi-invulnerable yet (FLY, DIG, DIVE, BOUNCE).
 fn cancel_multi(b: &mut Battle, side: usize) {
     b.mons[side].status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
+    b.mons[side].status3 &= !battle::SEMI_INVULNERABLE;
     b.rollout_timer[side] = 0;
     b.fury_cutter[side] = 0;
 }
@@ -283,6 +284,17 @@ fn chooser_value(arg: &str) -> Option<usize> {
     }
 }
 
+/// The status3 bits jumpifnostatus3 can test.
+fn status3_bits(arg: &str) -> Option<u32> {
+    match arg {
+        "STATUS3_ON_AIR" => Some(1 << 6),
+        "STATUS3_UNDERGROUND" => Some(1 << 7),
+        "STATUS3_MINIMIZED" => Some(1 << 8),
+        "STATUS3_UNDERWATER" => Some(1 << 18),
+        _ => None,
+    }
+}
+
 /// The status2 bits jumpifstatus2 can test so far.
 fn status2_bits(arg: &str) -> Option<u32> {
     match arg {
@@ -321,6 +333,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
         }
         "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER"),
         "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
+        "jumpifnostatus3" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status3_bits(a(1)).is_some(),
         // NO_ACC_CALC, NO_ACC_CALC_CHECK_LOCK_ON and FUTURE SIGHT's own moves take other paths (not built).
         "accuracycheck" => a(1) == "ACC_CURR_MOVE",
         "copyarraywithindex" => a(0) == "gBattlerAttacker" && a(1) == "gBattlerByTurnOrder" && a(2) == "gBattleCommunication",
@@ -1108,8 +1121,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(1))?;
                 }
             }
-            // No Pokémon is underground or underwater before M3 (Dig, Dive).
-            "jumpifnostatus3" => jump(&mut r, arg(2))?,
+            // Cmd_jumpifnostatus3: jump when the battler has none of the bits (GUST and TWISTER at FLY and
+            // BOUNCE, EARTHQUAKE at DIG, SURF and WHIRLPOOL at DIVE, STOMP at MINIMIZE).
+            "jumpifnostatus3" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let bits = status3_bits(arg(1)).ok_or_else(|| format!("{}: jumpifnostatus3 {}", r.move_id, arg(1)))?;
+                if b.mons[side].status3 & bits == 0 {
+                    jump(&mut r, arg(2))?;
+                }
+            }
             "orword" | "orbyte" | "bicword" | "bicbyte" => {
                 let bits = flag_target(&op, arg(0), arg(1)).ok_or_else(|| format!("{}: {op} {} {} is not built yet", r.move_id, arg(0), arg(1)))?;
                 match (op.as_str(), arg(0)) {
@@ -1340,6 +1360,24 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !(actor == 0 && b.flags & 2 == 0) && protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
+                    jump(&mut r, arg(0))?;
+                    continue;
+                }
+                // AccuracyCalcHelper (battle_script_commands.c 958-984): a target in the air, underground or
+                // underwater is missed (no draw) unless the script set the matching HITMARKER_IGNORE_* (GUST,
+                // TWISTER, THUNDER, SKY UPPERCUT; EARTHQUAKE, MAGNITUDE; SURF, WHIRLPOOL); each marker is cleared
+                // once its check is passed. LOCK-ON and MIND READER (STATUS3_ALWAYS_HITS) are not built yet.
+                let mut semi_miss = false;
+                for (bit, marker) in [(1u32 << 6, "HITMARKER_IGNORE_ON_AIR"), (1 << 7, "HITMARKER_IGNORE_UNDERGROUND"), (1 << 18, "HITMARKER_IGNORE_UNDERWATER")] {
+                    let m = hit_marker_bit(marker).unwrap_or(0);
+                    if r.hit_marker & m == 0 && b.mons[r.foe].status3 & bit != 0 {
+                        semi_miss = true;
+                        break;
+                    }
+                    r.hit_marker &= !m;
+                }
+                if semi_miss {
+                    r.out.result |= MISSED;
                     jump(&mut r, arg(0))?;
                     continue;
                 }
@@ -1703,6 +1741,21 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.out.result |= MISSED;
                 }
             }
+            // Cmd_setsemiinvulnerablebit and clearsemiinvulnerablebit (battle_script_commands.c 8618-8655): FLY
+            // and BOUNCE in the air, DIG underground, DIVE underwater, by the move.
+            "setsemiinvulnerablebit" | "clearsemiinvulnerablebit" => {
+                let bit = match r.move_id.as_str() {
+                    "MOVE_FLY" | "MOVE_BOUNCE" => 1 << 6,
+                    "MOVE_DIG" => 1 << 7,
+                    "MOVE_DIVE" => 1 << 18,
+                    _ => 0,
+                };
+                if op == "setsemiinvulnerablebit" {
+                    b.mons[actor].status3 |= bit;
+                } else {
+                    b.mons[actor].status3 &= !bit;
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -1837,6 +1890,8 @@ const BUILT: &[&str] = &[
     "negativedamage",
     // M3: PROTECT, DETECT, ENDURE.
     "setprotectlike",
+    // M3: FLY, DIG, DIVE, BOUNCE.
+    "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -3812,6 +3867,63 @@ old {:?}", new.log, old.log);
         b.log.clear();
         run_move(&mut b, &all, 0, 1).unwrap();
         assert_eq!(flat(&b.log), vec!["BULBASAUR used MUD-SLAP!", "Foe PIDGEY makes GROUND moves miss with LEVITATE!"]);
+    }
+
+    /// M3: FLY, DIG, DIVE and BOUNCE. The first turn says only where the user went and puts it out of reach: the foe's
+    /// move misses without a draw, unless it is one that reaches it (GUST in the air, SURF underwater), which
+    /// hits for double. The second turn comes back and hits, with no PP spent. A cancel (a stop on the second
+    /// turn) brings the user back.
+    #[test]
+    fn fly_dig_dive_and_bounce_go_out_of_reach() {
+        let (d, all) = data();
+        for m in ["MOVE_FLY", "MOVE_DIG", "MOVE_DIVE", "MOVE_BOUNCE"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let flat = |log: &[String]| log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        for (m, line, bit) in [
+            ("MOVE_DIG", "BULBASAUR dug a hole!", 1u32 << 7),
+            ("MOVE_FLY", "BULBASAUR flew up high!", 1 << 6),
+            ("MOVE_DIVE", "BULBASAUR hid underwater!", 1 << 18),
+            ("MOVE_BOUNCE", "BULBASAUR sprang up!", 1 << 6),
+        ] {
+            let (mut b, d2) = engine_battle(&d, &all, 5, &[m, "MOVE_GROWL"], &["MOVE_TACKLE"]);
+            b.mons[1].types = [0, 0]; // NORMAL: DIG reaches it
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            let (hp, pp) = (b.mons[0].hp, b.mons[0].pp[0]);
+            b.play(&d2, 0).unwrap();
+            assert_eq!(
+                flat(&b.log),
+                // BattleScriptFirstChargingTurn has no attackstring: the first turn's only line is where it went.
+                vec![line.to_string(), "Foe PIDGEY used TACKLE!".into(), "Foe PIDGEY's attack missed!".into()]
+            );
+            assert_eq!((b.mons[0].hp, b.mons[0].status3 & bit != 0, b.mons[0].pp[0]), (hp, true, pp - 1));
+            b.play(&d2, 1).unwrap();
+            assert!(flat(&b.log)[0] == format!("BULBASAUR used {}!", m.trim_start_matches("MOVE_")), "{:?}", b.log);
+            assert!(b.mons[1].hp < 999, "{m} {:?}", b.log);
+            assert_eq!((b.mons[0].status3 & battle::SEMI_INVULNERABLE, b.mons[0].pp[0]), (0, pp - 1));
+        }
+        // GUST reaches a flying Pokémon at double damage; SURF one underwater.
+        for (m, reach) in [("MOVE_FLY", "MOVE_GUST"), ("MOVE_DIVE", "MOVE_SURF")] {
+            let dealt = |out_of_reach: bool| {
+                let (mut b, d2) = engine_battle(&d, &all, 8, &[m, "MOVE_GROWL"], &[reach]);
+                b.mons[0].stats[0] = 999;
+                b.mons[0].hp = 999;
+                b.play(&d2, if out_of_reach { 0 } else { 1 }).unwrap();
+                999 - b.mons[0].hp
+            };
+            let (away, here) = (dealt(true), dealt(false));
+            assert!(here > 0 && away > here * 3 / 2, "{m} {reach}: {away} {here}");
+        }
+        set_on(false);
+        // A cancel (CancelMultiTurnMoves) brings the user back.
+        let mut b = Battle::new(&d, 1);
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_DIG"], &all);
+        b.mons[0].status3 |= 1 << 7;
+        cancel_multi(&mut b, 0);
+        assert_eq!(b.mons[0].status3, 0);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
