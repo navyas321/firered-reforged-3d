@@ -113,6 +113,12 @@ fn hang_on(b: &Battle, r: &mut Run, false_swipe: bool) {
     }
 }
 
+/// STATUS3_ALWAYS_HITS on the target with gDisableStructs.battlerWithSureHit the user: in a single battle only
+/// the other side can have taken aim, so the bits alone say it.
+fn sure_hit(b: &Battle, r: &Run) -> bool {
+    b.mons[r.foe].status3 & (0b11 << 3) != 0
+}
+
 /// A B_WEATHER_* name a script tests.
 fn weather_bits(name: &str) -> Option<u16> {
     Some(match name {
@@ -1392,12 +1398,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_accuracycheck's NO_ACC_CALC and NO_ACC_CALC_CHECK_LOCK_ON (battle_script_commands.c 1002-1010):
             // no roll; a target out of reach makes it jump (no MISSED flag), else a protected one makes it miss.
-            // LOCK-ON and MIND READER's sure hit (STATUS3_ALWAYS_HITS) are not built: a stop if one is up.
+            // LOCK-ON and MIND READER's sure hit (STATUS3_ALWAYS_HITS, set by this user) passes CHECK_LOCK_ON.
             "accuracycheck" if matches!(arg(1), "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON") => {
-                if b.mons[r.foe].status3 & (0b11 << 3) != 0 {
-                    return Err(format!("{}: LOCK-ON's sure hit is not built yet", r.move_id));
-                }
-                if b.mons[r.foe].status3 & battle::SEMI_INVULNERABLE != 0 {
+                if sure_hit(b, &r) && arg(1) == "NO_ACC_CALC_CHECK_LOCK_ON" {
+                    // Taken aim at: on, with no PROTECT test.
+                } else if b.mons[r.foe].status3 & battle::SEMI_INVULNERABLE != 0 {
                     jump(&mut r, arg(0))?;
                 } else if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
@@ -1416,7 +1421,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // AccuracyCalcHelper (battle_script_commands.c 958-984): a target in the air, underground or
                 // underwater is missed (no draw) unless the script set the matching HITMARKER_IGNORE_* (GUST,
                 // TWISTER, THUNDER, SKY UPPERCUT; EARTHQUAKE, MAGNITUDE; SURF, WHIRLPOOL); each marker is cleared
-                // once its check is passed. LOCK-ON and MIND READER (STATUS3_ALWAYS_HITS) are not built yet.
+                // once its check is passed. Before them all: a target this user took aim at (LOCK-ON, MIND
+                // READER) is hit with no roll, out of reach or not (960-964).
+                if sure_hit(b, &r) {
+                    continue;
+                }
                 let mut semi_miss = false;
                 for (bit, marker) in [(1u32 << 6, "HITMARKER_IGNORE_ON_AIR"), (1 << 7, "HITMARKER_IGNORE_UNDERGROUND"), (1 << 18, "HITMARKER_IGNORE_UNDERWATER")] {
                     let m = hit_marker_bit(marker).unwrap_or(0);
@@ -1831,7 +1840,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Random() % 100 + 1 is below accuracy + the level difference and the user's level is at least the
             // target's (the draw is made either way): all the target's HP (MOVE_RESULT_ONE_HIT_KO), or all but 1
             // after ENDURE. Failing, it says "attack missed!" (user's level high enough) or "is unaffected!".
-            // FOCUS BAND waits for held items in battle; LOCK-ON's sure hit is not built.
+            // FOCUS BAND waits for held items in battle.
             "tryKO" => {
                 let (user, target) = (&b.mons[actor], &b.mons[r.foe]);
                 if target.ability == 5 {
@@ -1840,8 +1849,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     continue;
                 }
                 let (ul, tl) = (user.level, target.level);
-                let chance = (r.mv.accuracy as u16).wrapping_add(ul.wrapping_sub(tl));
-                let hits = b.rng.next() % 100 + 1 < chance && ul >= tl;
+                // Taken aim at by this user with its level high enough: a sure KO, no draw; otherwise the draw.
+                let hits = if sure_hit(b, &r) && ul >= tl {
+                    true
+                } else {
+                    let chance = (r.mv.accuracy as u16).wrapping_add(ul.wrapping_sub(tl));
+                    b.rng.next() % 100 + 1 < chance && ul >= tl
+                };
                 if hits {
                     let hp = i64::from(b.mons[r.foe].hp);
                     if b.endured[r.foe] {
@@ -1907,6 +1921,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_copyfoestats: PSYCH UP takes every stat stage of the target (the jump is never used).
             "copyfoestats" => b.mons[actor].stages = b.mons[r.foe].stages,
+            // Cmd_setalwayshitflag: the target can be hit for sure by this user until the end of next turn
+            // (STATUS3_ALWAYS_HITS_TURN(2); gDisableStructs.battlerWithSureHit is the user: in a single battle
+            // always the other side).
+            "setalwayshitflag" => {
+                b.mons[r.foe].status3 = (b.mons[r.foe].status3 & !(0b11 << 3)) | (2 << 3);
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2054,6 +2074,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: LOCK-ON, MIND READER.
+    "setalwayshitflag",
     // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
     "damagetohalftargethp", "cureifburnedparalysedorpoisoned", "copyfoestats",
     // M3: SWAGGER, FLATTER.
@@ -2302,6 +2324,10 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                     }
                 }
             }
+        }
+        // ENDTURN_LOCK_ON (after DISABLE and ENCORE, not built): the sure hit's turns run down.
+        if b.mons[side].status3 & (0b11 << 3) != 0 {
+            b.mons[side].status3 -= 1 << 3;
         }
     }
     // gRandomTurnNumber.
@@ -4402,6 +4428,58 @@ old {:?}", new.log, old.log);
             }
         }
         assert!((10..55).contains(&raised), "{raised}");
+    }
+
+    /// M3: LOCK-ON and MIND READER. The user takes aim ("took aim at"); until the end of the next turn its moves
+    /// hit that target with no roll, even at -6 accuracy and out of reach, and a one-hit KO move KOs it with no
+    /// draw (the user's level high enough). Two ends of turn wear it off; a send-in ends it.
+    #[test]
+    fn lock_on_makes_the_next_move_hit() {
+        let (d, all) = data();
+        for m in ["MOVE_LOCK_ON", "MOVE_MIND_READER"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let aim = |seed: u32, second: &str| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_LOCK_ON", second], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.chosen_move = [Some("MOVE_LOCK_ON".into()), Some("MOVE_GROWL".into())];
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let b = aim(1, "MOVE_TACKLE");
+        assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).last(), Some("BULBASAUR took aim at Foe PIDGEY!".to_string()));
+        assert_eq!(b.mons[1].status3 & (0b11 << 3), 2 << 3);
+        for seed in 1..60 {
+            // At -6 accuracy and the target underground, TACKLE still hits: no roll.
+            let mut b = aim(seed, "MOVE_TACKLE");
+            b.mons[0].stages[5] = 0;
+            b.mons[1].status3 |= 1 << 7;
+            run_move(&mut b, &all, 0, 1).unwrap();
+            assert!(b.mons[1].hp < 999, "seed {seed}: {:?}", b.log);
+            // SHEER COLD KOs at the same level, with no draw.
+            let mut b = aim(seed, "MOVE_SHEER_COLD");
+            let calls = b.rng.calls;
+            run_move(&mut b, &all, 0, 1).unwrap();
+            assert_eq!(b.mons[1].hp, 0, "seed {seed}: {:?}", b.log);
+            assert!(b.rng.calls - calls <= 1, "the critical draw at most");
+        }
+        // Two ends of turn wear it off.
+        let mut b = aim(1, "MOVE_TACKLE");
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].status3 & (0b11 << 3), 1 << 3);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].status3 & (0b11 << 3), 0);
+        // A send-in on the user's side ends it.
+        let mut b = aim(1, "MOVE_TACKLE");
+        let fresh = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &all);
+        b.send_in(0, fresh);
+        assert_eq!(b.mons[1].status3 & (0b11 << 3), 0);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

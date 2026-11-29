@@ -1970,6 +1970,10 @@ impl Battle {
         self.protect_uses[side] = 0;
         self.last_resulting_move[side] = None;
         self.mons[side].status3 &= !SEMI_INVULNERABLE;
+        // SwitchInClearSetData: the one coming in has no sure hit on it, and a sure hit this side took aim with
+        // ends (STATUS3_ALWAYS_HITS; BATON PASS, which keeps them, is not built).
+        self.mons[side].status3 &= !(0b11 << 3);
+        self.mons[side ^ 1].status3 &= !(0b11 << 3);
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
