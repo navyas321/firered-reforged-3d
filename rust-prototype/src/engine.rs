@@ -206,6 +206,16 @@ fn stat_id(arg: &str) -> Option<u8> {
     ["STAT_HP", "STAT_ATK", "STAT_DEF", "STAT_SPEED", "STAT_SPATK", "STAT_SPDEF", "STAT_ACC", "STAT_EVASION"].iter().position(|s| *s == arg).map(|i| i as u8)
 }
 
+/// A stat stage value in a script: MIN_STAT_STAGE, DEFAULT_STAT_STAGE, MAX_STAT_STAGE or a number.
+fn stage_value(arg: &str) -> Option<usize> {
+    match arg {
+        "MIN_STAT_STAGE" => Some(0),
+        "DEFAULT_STAT_STAGE" => Some(6),
+        "MAX_STAT_STAGE" => Some(12),
+        n => n.parse().ok(),
+    }
+}
+
 /// A jumpifbyte value on the multistring chooser: a number or the stat lines' B_MSG names.
 fn chooser_value(arg: &str) -> Option<usize> {
     match arg {
@@ -233,13 +243,14 @@ fn args_built(op: &str, args: &[String]) -> bool {
     match op {
         "setmoveeffect" => effect_byte(a(0)).is_some(),
         "orword" | "orbyte" | "bicword" | "bicbyte" => flag_target(op, a(0), a(1)).is_some(),
-        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER" | "sB_ANIM_TURN")
+        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER" | "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED")
             || (a(0) == "sTWOTURN_STRINGID" && twoturn_value(a(1)).is_some()) || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
         "jumpifbyte" => {
             compare(a(0), 0, 0).is_some()
                 && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some()) || (a(1) == "gMoveResultFlags" && result_flag(a(2)).is_some()))
         }
         "jumpifstatus" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status1_bits(a(1)).is_some(),
+        "jumpifstat" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && compare(a(1), 0, 0).is_some() && stat_id(a(2)).is_some_and(|s| s > 0) && stage_value(a(3)).is_some(),
         "jumpifability" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && a(1).starts_with("ABILITY_"),
         "jumpifhasnohp" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER"),
         "jumpiftype" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && battle::type_value(a(1)).is_ok(),
@@ -1026,8 +1037,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 "sDMG_MULTIPLIER" => r.multiplier = arg(1).parse().unwrap_or(1),
                 "cMULTISTRING_CHOOSER" => r.chooser = arg(1).parse().unwrap_or(0),
                 "sTWOTURN_STRINGID" => r.twoturn = twoturn_value(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))?,
-                // The animation's turn: the director's (M4).
-                "sB_ANIM_TURN" => {}
+                // The animation's turn and whether the stats' animation has played: the director's (M4).
+                "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED" => {}
                 "sMULTIHIT_EFFECT" => r.multihit_effect = if arg(1) == "0" { 0 } else { effect_byte(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))? },
                 other => return Err(format!("{}: setbyte {other} is not built yet", r.move_id)),
             },
@@ -1195,6 +1206,18 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "status2animation" | "nop" => {}
+            // Cmd_playstatchangeanimation only chooses and plays the animation (the director's, M4).
+            "playstatchangeanimation" => {}
+            // Cmd_jumpifstat: a stat stage against a value (MIN_STAT_STAGE 0 to MAX_STAT_STAGE 12).
+            "jumpifstat" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let stat = stat_id(arg(2)).filter(|s| *s > 0).ok_or_else(|| format!("{}: jumpifstat {}", r.move_id, arg(2)))?;
+                let value = stage_value(arg(3)).ok_or_else(|| format!("{}: jumpifstat {}", r.move_id, arg(3)))?;
+                let stage = usize::from(b.mons[side].stages[usize::from(stat) - 1]);
+                if compare(arg(1), stage, value).ok_or_else(|| format!("{}: jumpifstat {}", r.move_id, arg(1)))? {
+                    jump(&mut r, arg(4))?;
+                }
+            }
             "accuracycheck" => {
                 if !battle::accuracy_roll(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng) {
                     r.out.result |= MISSED;
@@ -1496,50 +1519,67 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
     Ok(r)
 }
 
+/// Every command the engine has built (a command built only in part also needs `args_built`).
+const BUILT: &[&str] = &[
+    "goto", "call", "return", "end", "end2", "end3", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
+    "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
+    "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
+    // M3: the added effects.
+    "setmoveeffect", "statusanimation", "chosenstatus2animation", "updatestatusicon", "printstring", "printfromtable",
+    // M3: stat changes.
+    "setstatchanger", "statbuffchange", "setgraphicalstatchangevalues", "jumpifbyte", "jumpifstatus2",
+    // M3: multi-hit moves and the move's end.
+    "setmultihitcounter", "initmultihitstring", "jumpifhasnohp", "jumpifhalfword", "jumpifstatus", "movevaluescleanup", "copybyte",
+    "jumpifmovehadnoeffect", "addbyte", "copyarray", "decrementmultihit", "moveendto", "moveendcase", "moveendfrom", "moveendfromto",
+    "bicbyte", "bicword",
+    // M3: status moves.
+    "seteffectprimary", "jumpifability", "jumpiftype", "jumpifsideaffecting", "jumpifcantmakeasleep",
+    // M3: recoil and healing.
+    "tryhealhalfhealth", "jumpifmove", "incrementgamestat",
+    // M3: two-turn and recharge moves.
+    "clearstatusfromeffect", "jumpifword", "jumpifabilitypresent",
+    "checkteamslost",
+    // M3: AtkCanceller's scripts.
+    "cancelmultiturnmoves", "adjustnormaldamage2", "status2animation",
+    // M3: BIDE.
+    "setbide", "adjustsetdamage",
+    // M3: ROLLOUT, ICE BALL, FURY CUTTER, DEFENSE CURL.
+    "typecalc2", "rolloutdamagecalculation", "furycuttercalc", "setdefensecurlbit",
+    // M3: UPROAR.
+    "nop",
+    // M3: moves that change two stats (BULK UP, CALM MIND, COSMIC POWER, DRAGON DANCE, TICKLE).
+    "jumpifstat", "playstatchangeanimation",
+    // M3: LEECH SEED and the trap's turns.
+    "setseeded", "copyword", "manipulatedamage",
+    // M3: THRASH, PETAL DANCE, OUTRAGE.
+    "confuseifrepeatingattackends",
+];
+
 /// Whether a move's whole script uses only the commands built so far (for M2's coverage count).
 pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
-    const BUILT: &[&str] = &[
-        "goto", "call", "return", "end", "end2", "end3", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
-        "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
-        "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
-        "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
-        // M3: the added effects.
-        "setmoveeffect", "statusanimation", "chosenstatus2animation", "updatestatusicon", "printstring", "printfromtable",
-        // M3: stat changes.
-        "setstatchanger", "statbuffchange", "setgraphicalstatchangevalues", "jumpifbyte", "jumpifstatus2",
-        // M3: multi-hit moves and the move's end.
-        "setmultihitcounter", "initmultihitstring", "jumpifhasnohp", "jumpifhalfword", "jumpifstatus", "movevaluescleanup", "copybyte",
-        "jumpifmovehadnoeffect", "addbyte", "copyarray", "decrementmultihit", "moveendto", "moveendcase", "moveendfrom", "moveendfromto",
-        "bicbyte", "bicword",
-        // M3: status moves.
-        "seteffectprimary", "jumpifability", "jumpiftype", "jumpifsideaffecting", "jumpifcantmakeasleep",
-        // M3: recoil and healing.
-        "tryhealhalfhealth", "jumpifmove", "incrementgamestat",
-        // M3: two-turn and recharge moves.
-        "clearstatusfromeffect", "jumpifword", "jumpifabilitypresent",
-        "checkteamslost",
-        // M3: AtkCanceller's scripts.
-        "cancelmultiturnmoves", "adjustnormaldamage2", "status2animation",
-        // M3: BIDE.
-        "setbide", "adjustsetdamage",
-        // M3: ROLLOUT, ICE BALL, FURY CUTTER, DEFENSE CURL.
-        "typecalc2", "rolloutdamagecalculation", "furycuttercalc", "setdefensecurlbit",
-        // M3: UPROAR.
-        "nop",
-        // M3: LEECH SEED and the trap's turns.
-        "setseeded", "copyword", "manipulatedamage",
-        // M3: THRASH, PETAL DANCE, OUTRAGE.
-        "confuseifrepeatingattackends",
-    ];
-    let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
+    missing(data, move_id, BUILT).is_empty()
+}
+
+/// What keeps a move off the engine: each command (with its first argument) its script can reach that is not built
+/// yet; empty when the move runs. "no script" for a move without one.
+pub fn missing(data: &BattleData, move_id: &str, built: &[&str]) -> Vec<String> {
+    let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return vec!["no script".into()] };
+    let mut out = Vec::new();
     // Follow the script and every label it can reach.
     let mut seen = std::collections::HashSet::new();
     let mut todo = vec![*start];
     while let Some(mut pc) = todo.pop() {
         while seen.insert(pc) {
             let Some((op, args)) = data.instructions.get(pc) else { break };
-            if !BUILT.contains(&op.as_str()) || !args_built(op, args) {
-                return false;
+            if !built.contains(&op.as_str()) || !args_built(op, args) {
+                let what = match args.first() {
+                    Some(a) if built.contains(&op.as_str()) => format!("{op} {a}"),
+                    _ => op.clone(),
+                };
+                if !out.contains(&what) {
+                    out.push(what);
+                }
             }
             for a in args {
                 if let Some(t) = data.labels.get(a) {
@@ -1552,7 +1592,7 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
             pc += 1;
         }
     }
-    true
+    out
 }
 
 /// BattleTurnPassed's middle (BL-3039 M3, end of turn): DoFieldEndTurnEffects, then DoBattlerEndTurnEffects for each
@@ -2979,6 +3019,82 @@ old {:?}", new.log, old.log);
         assert_eq!(b.mons[0].status & 7, 0);
         assert_eq!(b.log.first().map(String::as_str), Some("BULBASAUR woke up in the UPROAR!"));
         assert!(b.log.iter().any(|l| l == "BULBASAUR used GROWL!"), "{:?}", b.log);
+    }
+
+    /// What still keeps moves off the engine, most moves first (run with --nocapture to read it).
+    #[test]
+    fn what_keeps_moves_off_the_engine() {
+        let (_, all) = data();
+        let mut count: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        for m in all.moves.keys().filter(|m| *m != "MOVE_NONE") {
+            let miss = missing(&all, m, BUILT);
+            for x in &miss {
+                let e = count.entry(x.clone()).or_default();
+                e.0 += 1;
+                if miss.len() == 1 {
+                    e.1 += 1;
+                }
+            }
+        }
+        let mut v: Vec<_> = count.into_iter().collect();
+        v.sort_by(|a, b| (b.1 .0, b.1 .1).cmp(&(a.1 .0, a.1 .1)));
+        for (what, (all_n, alone)) in v.iter().take(30) {
+            println!("{alone:3} alone {all_n:3} in all  {what}");
+        }
+    }
+
+    /// M3: the moves that change two stats. BULK UP raises ATTACK and DEFENSE with a line each; with one at +6
+    /// only the other goes up; with both at +6 the move says neither can (BattleScript_CantRaiseMultipleStats).
+    /// TICKLE lowers the foe's ATTACK and DEFENSE the same way, after its accuracy roll.
+    #[test]
+    fn two_stat_moves_change_both_or_say_why_not() {
+        let (d, all) = data();
+        for m in ["MOVE_BULK_UP", "MOVE_CALM_MIND", "MOVE_COSMIC_POWER", "MOVE_DRAGON_DANCE", "MOVE_TICKLE"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 2);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.log.iter().all(|l| !l.contains('{')), "{:?}", b.log);
+            b
+        };
+        let b = go("MOVE_BULK_UP", &|_| {});
+        assert_eq!((b.mons[0].stages[0], b.mons[0].stages[1]), (7, 7));
+        assert!(b.log.contains(&"BULBASAUR's ATTACK rose!".to_string()) && b.log.contains(&"BULBASAUR's DEFENSE rose!".to_string()), "{:?}", b.log);
+        let b = go("MOVE_BULK_UP", &|b| b.mons[0].stages[0] = 12);
+        assert_eq!((b.mons[0].stages[0], b.mons[0].stages[1]), (12, 7), "{:?}", b.log);
+        let b = go("MOVE_BULK_UP", &|b| {
+            b.mons[0].stages[0] = 12;
+            b.mons[0].stages[1] = 12;
+        });
+        assert_eq!(b.log.len(), 2, "{:?}", b.log);
+        assert!(b.log[1].contains("won't go") && b.log[1].contains("higher"), "{:?}", b.log);
+        let b = go("MOVE_DRAGON_DANCE", &|_| {});
+        assert_eq!((b.mons[0].stages[0], b.mons[0].stages[2]), (7, 7));
+        // TICKLE: both down on a hit; at -6 both, it says neither can go lower.
+        let mut seen = false;
+        for seed in 1..20 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_TICKLE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            if b.mons[1].stages[0] == 5 {
+                assert_eq!(b.mons[1].stages[1], 5);
+                seen = true;
+            }
+        }
+        assert!(seen);
+        let b = go("MOVE_TICKLE", &|b| {
+            b.mons[1].stages[0] = 0;
+            b.mons[1].stages[1] = 0;
+        });
+        assert!(b.log.last().is_some_and(|l| l.contains("won't go") && l.contains("lower")), "{:?}", b.log);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
