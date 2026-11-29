@@ -301,6 +301,9 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
         Ctx::SaveQuestion => match button {
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
+            // SAVE's save to write (H-6): LB and RB, as Q and E.
+            B::LeftTrigger => vec![KeyCode::KeyQ],
+            B::RightTrigger => vec![KeyCode::KeyE],
             _ => vec![],
         },
         Ctx::StartMenu => match button {

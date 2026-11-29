@@ -137,6 +137,7 @@ pub(super) fn earlier_copies(base: &Path, slot: Slot) -> Vec<Copy> {
                 "reset" => "Replaced by a new game",
                 "removed" => "Removed",
                 "replaced" => "Replaced by an earlier copy",
+                "overwritten" => "Replaced by another game",
                 "autosave" => "An earlier autosave",
                 _ => return None,
             };

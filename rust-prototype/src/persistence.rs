@@ -108,6 +108,11 @@ pub(super) struct Session {
     active: bool,
     /// The save file could not be read at start: the first save sets it aside instead of writing over it.
     unreadable: bool,
+    /// Which file the unreadable one is (SAVE moves between saves, H-6).
+    unreadable_at: Option<PathBuf>,
+    /// The save this game came from or was last saved to: SAVE over any other save keeps that one as an
+    /// earlier copy first (H-8). None for a new game.
+    loaded_from: Option<PathBuf>,
     pub error: String,
     /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
     pub notice: Option<(String, f32)>,
@@ -323,6 +328,8 @@ impl Session {
             path,
             active: enabled,
             unreadable: false,
+            unreadable_at: None,
+            loaded_from: None,
             error: String::new(),
             notice: None,
             autosave: false,
@@ -338,6 +345,7 @@ impl Session {
                 Err(e) => {
                     session.error = format!("Your save could not be read ({e}). The file is kept as it was, and set aside when you next save.");
                     session.unreadable = true;
+                    session.unreadable_at = Some(session.path.clone());
                     None
                 }
             }
@@ -346,6 +354,7 @@ impl Session {
         };
         if let Some(saved) = save {
             session.apply(saved, game, world);
+            session.loaded_from = Some(session.path.clone());
         }
         // No question at start any more (the launcher design v2, H-17): CONTINUE loads the newest save and
         // LOAD GAME the others, the autosave among them.
@@ -364,7 +373,11 @@ impl Session {
         };
         let mut session = Self::open(target, true, game, world);
         match found {
-            Ok(saved) => session.apply(saved, game, world),
+            // The autosave's game saves to its own manual save (H-9); one from before 0.7.0 is SAVE 1's.
+            Ok(saved) => {
+                session.apply(saved, game, world);
+                session.loaded_from = Some(session.path.clone());
+            }
             Err(e) => session.error = format!("The autosave could not be read ({e})."),
         }
         session
@@ -433,6 +446,7 @@ impl Session {
                 // A save that could not be read is never written over: it goes aside first.
                 set_aside_unreadable(path)?;
                 self.unreadable = false;
+                self.unreadable_at = None;
             } else {
                 // Never write over an older version's save without its one-time copy.
                 keep_older_save(path)?;
@@ -484,14 +498,42 @@ impl Session {
     pub fn has_save(&self) -> bool {
         self.active && self.path.is_file()
     }
+    /// The manual save SAVE writes (1 to 3), or None for a file that is not one (tests).
+    pub fn manual(&self) -> Option<usize> {
+        super::files::manual_of(&self.path).filter(|_| self.active)
+    }
+    /// The folder the saves are in.
+    pub fn folder(&self) -> PathBuf {
+        self.path.parent().map(Path::to_path_buf).unwrap_or_default()
+    }
+    /// SAVE's Left and Right (H-6): the manual save the next SAVE writes.
+    pub fn choose_manual(&mut self, n: usize) {
+        if self.manual().is_none() || !(1..=super::files::MANUAL).contains(&n) {
+            return;
+        }
+        self.path = super::files::path(&self.folder(), super::files::Slot::Manual(n));
+        self.unreadable = self.unreadable_at.as_ref() == Some(&self.path);
+    }
     /// Save now (SAVE or F5). Returns FireRed's line for the text box (save.inc gText_PlayerSavedTheGame).
     pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
         if !self.active {
             return Err("Saving is off for this run".into());
         }
+        // Another game's save is kept as an earlier copy before this game takes its place (H-8).
+        if self.path.is_file() && !self.unreadable && self.loaded_from.as_ref() != Some(&self.path) {
+            let mut t = now_secs();
+            let copy = loop {
+                let c = self.path.with_extension(format!("overwritten-{t}.bak"));
+                if !c.exists() {
+                    break c;
+                }
+                t += 1;
+            };
+            std::fs::rename(&self.path, copy).map_err(|e| e.to_string())?;
+        }
         self.store(&self.path.clone(), game)?;
-        // The save is now the newest: the recovery point is no longer needed.
-        let _ = std::fs::remove_file(self.recovery_path());
+        self.loaded_from = Some(self.path.clone());
+        // The one autosave is left as it is: it may be another game's (H-3), and CONTINUE takes the newer.
         Ok("RED saved the game.".into())
     }
     /// The quiet recovery point (never asked for; see the module notes).
@@ -825,6 +867,40 @@ mod tests {
         assert!(loaded.error.is_empty(), "{}", loaded.error);
         loaded.save_now(&game).unwrap();
         assert!(path(&base, Slot::Manual(2)).exists() && !path(&base, Slot::Manual(1)).exists(), "saves back to SAVE 2");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// H-6, H-8: SAVE writes the save chosen with Left and Right; writing over another game's save keeps that
+    /// one as an earlier copy first; saving again over its own does not.
+    #[test]
+    fn save_moves_between_saves_and_keeps_another_game_s() {
+        use super::super::files::{Slot, earlier_copies, path};
+        let world = world();
+        let base = std::env::temp_dir().join(format!("fr3d-save-choice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // Game A in SAVE 1.
+        let mut a = Game::new(&world, "pallet");
+        let mut first = Session::open_with_seed(path(&base, Slot::Manual(1)), true, &mut a, &world, 1);
+        first.save_now(&a).unwrap();
+        let game_a = std::fs::read(path(&base, Slot::Manual(1))).unwrap();
+        // Game B, a new game, proposed the first empty save: SAVE 2. Right moves it to SAVE 3, Left back to 1.
+        let mut b = Game::new(&world, "pallet");
+        let mut second = Session::new_game(path(&base, Slot::Manual(2)), &mut b, &world);
+        assert_eq!(second.manual(), Some(2));
+        second.choose_manual(3);
+        assert_eq!(second.manual(), Some(3));
+        second.choose_manual(1);
+        assert!(second.has_save(), "SAVE 1 holds game A: FireRed's overwrite question follows");
+        b.facing = Cell(1, 0);
+        second.save_now(&b).unwrap();
+        let copies = earlier_copies(&base, Slot::Manual(1));
+        assert_eq!(copies.len(), 1, "game A kept: {copies:?}");
+        assert_eq!(copies[0].why, "Replaced by another game");
+        assert_eq!(std::fs::read(&copies[0].path).unwrap(), game_a);
+        // Saving game B again over its own save keeps no copy.
+        second.save_now(&b).unwrap();
+        assert_eq!(earlier_copies(&base, Slot::Manual(1)).len(), 1);
         let _ = std::fs::remove_dir_all(&base);
     }
 

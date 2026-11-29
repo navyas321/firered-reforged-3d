@@ -71,6 +71,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("start_menu.rs", "choose", &[K::Space, K::Enter], Key(Ctx::StartMenu, b(B::South))),
     ("start_menu.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),
     ("start_menu.rs", "party order", &[K::KeyT], Key(Ctx::StartMenu, b(B::West))),
+    ("start_menu.rs", "choose the save SAVE writes", &[K::KeyQ, K::KeyE], Key(Ctx::SaveQuestion, b(B::RightTrigger))),
     ("launcher.rs", "move the cursor", &MOVE, Key(Ctx::StartMenu, b(B::DPadUp))),
     ("launcher.rs", "choose", &[K::Space, K::Enter], Key(Ctx::StartMenu, b(B::South))),
     ("launcher.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),

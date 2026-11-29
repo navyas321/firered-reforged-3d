@@ -292,6 +292,19 @@ pub(super) fn controls(
     }
     // SAVE's question (ask_key): A, Space or Enter answers what is highlighted; B is NO.
     if let Some(yes) = menu.asking {
+        // Q and E (LB and RB) choose the save SAVE writes (the launcher design, H-6; not Left and Right, which
+        // move between YES and NO here); FireRed's questions follow.
+        let side = keys.get_just_pressed().find_map(|k| match k {
+            KeyCode::KeyQ => Some(-1),
+            KeyCode::KeyE => Some(1),
+            _ => None,
+        });
+        if let (Some(d), Some(n)) = (side, session.manual()) {
+            let count = super::files::MANUAL as i32;
+            session.choose_manual(((n as i32 - 1 + d).rem_euclid(count) + 1) as usize);
+            menu.overwriting = false;
+            return;
+        }
         if let Some(pr) = keys.get_just_pressed().find_map(|k| ask_key(*k)) {
             let (yes, answer) = ask(yes, pr);
             menu.asking = Some(yes);
@@ -412,8 +425,9 @@ pub(super) fn draw(
     let cursor = menu.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
     let state = format!(
-        "{cursor} {list:?} {:?} {} {} {} {} {pad_ui} {}",
+        "{cursor} {list:?} {:?} {:?} {} {} {} {} {pad_ui} {}",
         (menu.asking, menu.overwriting),
+        session.manual(),
         session.state.money,
         session.state.play_seconds / 60,
         place(&s),
@@ -447,13 +461,28 @@ pub(super) fn draw(
     let time = play_clock(session.state.play_seconds);
     let money = format!("${}", group_thousands(session.state.money));
     use bevy::input::gamepad::GamepadButton as Gb;
-    let prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some()) {
+    let mut prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some()) {
         (true, false) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")],
         (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
         (false, false) => vec![("Space", "OK"), ("Esc", "BACK"), ("T", "PARTY ORDER")],
         (false, true) => vec![("Space / Enter", "OK"), ("Esc", "BACK")],
     };
+    // SAVE's save to write (H-6), when saving is on.
+    let switch = if pad_ui { format!("{} / {}", pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { "Q / E".into() };
+    if menu.asking.is_some() && session.manual().is_some() {
+        prompts.insert(1, (switch.as_str(), "SAVE"));
+    }
     let help = list.get(cursor).map_or("", |e| e.help());
+    // SAVE's box: the manual save it writes and what that save holds now.
+    let save_box = menu.asking.and(session.manual()).map(|n| {
+        let slot = super::files::Slot::Manual(n);
+        let card = super::files::card(&session.folder(), slot, &s.world);
+        let holds = match &card {
+            super::files::Card::Empty => "No save yet".to_string(),
+            _ => super::launcher::summary(slot, &card),
+        };
+        (slot.name(), holds)
+    });
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
@@ -506,7 +535,18 @@ pub(super) fn draw(
                     align_items: AlignItems::Center,
                     ..default()
                 })
-                .with_children(|q| parts::dialog(q, &kit, if menu.overwriting { OVERWRITE_QUESTION } else { SAVE_QUESTION }, yes, None, Accent::Teal));
+                .with_children(|q| {
+                    q.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::GAP_BUTTONS), ..default() }).with_children(|col| {
+                        // The save SAVE writes, with arrows, and what it holds now (H-6).
+                        if let Some((name, holds)) = &save_box {
+                            parts::panel(col, Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(4.), ..default() }, |b| {
+                                b.spawn(kit.text(t::ROW_NAME, format!("‹  {name}  ›"), t::INK));
+                                b.spawn(kit.text(t::BODY_SMALL, holds.clone(), t::INK_SOFT));
+                            });
+                        }
+                        parts::dialog(col, &kit, if menu.overwriting { OVERWRITE_QUESTION } else { SAVE_QUESTION }, yes, None, Accent::Teal);
+                    });
+                });
             }
         })
         .id();
