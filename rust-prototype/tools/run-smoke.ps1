@@ -13,7 +13,7 @@
 # the quick gate before a commit (tools/quick.ps1). Its runs go to runs-quick/<build>, marked as quick-gate
 # results; nothing there counts for the full gate, a milestone or a release, which need a clean stamp.
 # -Name puts the run in its own folder under the build's (runs/<build>/<name>), so runs can go in parallel.
-# Returns the result (with result_file, run_dir and quick_gate added). Examples:
+# Returns the result (with result_file, run_dir, quick_gate and slot_waited_s added). Examples:
 #   ./tools/run-smoke.ps1 -Mode team-smoke -Exe target/release/firered-native-prototype.exe
 #   ./tools/run-smoke.ps1 -Mode check -Arguments '--check' -NoResult
 param(
@@ -188,6 +188,7 @@ while (!$slot) {
     if ($slotWaited -ge 600) { break }
     Start-Sleep -Milliseconds 250  # fg-wait-ok: bounded by the ten minutes above
 }
+$slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
 try {
     $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -230,5 +231,7 @@ if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result
     $r | Add-Member -NotePropertyName run_dir -NotePropertyValue $dir
     $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
+    # How long this run waited for one of the three game slots (another set was running).
+    $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
 }
 $r

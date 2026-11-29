@@ -106,6 +106,8 @@ while ($pending.Count -or $running) {
             $runDir = Split-Path $r.run_dir -Parent
             $row.commit = $r.commit
             $row.started = $r.started
+            $row.slot_waited_s = $r.slot_waited_s
+            if ($r.slot_waited_s -gt 0) { $line += ", waited $($r.slot_waited_s) s for a slot" }
             $row.folder = Split-Path $r.run_dir -Leaf
             $row.result = $row.folder + '/' + (Split-Path $r.result_file -Leaf)
             $line += ' (' + $r.commit + ')'
