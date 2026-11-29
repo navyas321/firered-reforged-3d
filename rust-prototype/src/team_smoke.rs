@@ -782,6 +782,11 @@ pub(super) fn drive(
             session.save_for_test(None);
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_file(persistence::recovery_path(&path));
+            sm.step = 109;
+            sm.wait = 10;
+        }
+        // The picture above is taken first: the menu opening hides the text box.
+        109 => {
             keys.press(KeyCode::Enter);
             sm.step = 110;
             sm.step_frames = 0;

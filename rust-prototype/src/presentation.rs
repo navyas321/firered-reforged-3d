@@ -311,8 +311,8 @@ pub(super) fn setup(
             padding: UiRect::all(px(16)),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.12, 0.19, 0.23, 0.96)),
-        BorderRadius::all(px(8)),
+        BackgroundColor(super::ui_tokens::TEXT_BOX_FILL),
+        BorderRadius::all(px(super::ui_tokens::TEXT_BOX_RADIUS)),
     ))
     .with_children(|panel| {
         panel

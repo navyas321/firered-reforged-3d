@@ -210,8 +210,9 @@ struct Hud;
 #[derive(Component)]
 struct HudLine(usize);
 /// The text box's text colour, and the grey of a fainted Pokemon's line.
-const HUD_TEXT: Color = Color::srgb(1., 247. / 255., 215. / 255.);
-const HUD_GREY: Color = Color::srgb(150. / 255., 150. / 255., 140. / 255.);
+// The text box's ink (step L7: the parts' colours).
+const HUD_TEXT: Color = ui_tokens::INK;
+const HUD_GREY: Color = ui_tokens::INK_SOFT;
 /// The corner badge shown while the game runs faster than 1x (D-24), and its text.
 #[derive(Component)]
 struct SpeedBadge;

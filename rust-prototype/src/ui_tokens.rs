@@ -430,6 +430,21 @@ pub fn on_colour(bg: Color) -> Color {
     if contrast(ON_ACCENT, bg) >= 4.5 { ON_ACCENT } else { INK }
 }
 
+// ---- Step L7: the field text box and the battle boxes in the parts' look (U-9; layout unchanged) ----
+
+/// The field text box and the battle message box.
+pub const TEXT_BOX_FILL: Color = PAPER_SOFT;
+pub const TEXT_BOX_RADIUS: f32 = 18.;
+/// Battle: the flat battle screen's ground, the info cards, the buttons (idle, highlighted, greyed).
+pub const BATTLE_GROUND: Color = SCREEN_TOP;
+pub const BATTLE_INFO_FILL: Color = PAPER_SOFT;
+pub const BATTLE_BUTTON: Color = PAPER_2;
+pub const BATTLE_BUTTON_PICKED: Color = FLAME;
+pub const BATTLE_INK_OFF: Color = FAINTED_INK;
+/// Half a battle button's height: a capsule.
+pub const BATTLE_BUTTON_RADIUS: f32 = 23.;
+pub const BATTLE_BAR_RADIUS: f32 = 6.;
+
 /// Every text and background pair the parts draw: (what, text, background, style).
 #[cfg(test)]
 pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
@@ -437,6 +452,9 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("ink on paper".to_string(), INK, PAPER, BODY),
         ("soft ink on paper".into(), INK_SOFT, PAPER, LEVEL_LABEL),
         ("ink on paper-2".into(), INK, PAPER_2, PANEL_BUTTON),
+        ("ink in the text box".into(), INK, TEXT_BOX_FILL.with_alpha(1.), BODY),
+        ("white on a highlighted battle button".into(), ON_ACCENT, BATTLE_BUTTON_PICKED, PANEL_BUTTON),
+        ("a greyed battle button".into(), BATTLE_INK_OFF, BATTLE_BUTTON, PANEL_BUTTON),
         ("soft ink on paper-2".into(), INK_SOFT, PAPER_2, BODY_SMALL),
         ("fainted ink on fainted card".into(), FAINTED_INK, FAINTED, CARD_NAME),
         ("a letter on its disc".into(), LETTER_INK, LETTER_DISC, LETTER_CARD),
