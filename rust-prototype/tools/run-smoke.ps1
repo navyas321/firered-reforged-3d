@@ -226,7 +226,15 @@ if (!$NoResult) {
         if ($r.passed -ne $true) { $fail += 'the result says it did not pass' }
     }
 }
-if ($fail) { throw "${Mode} failed: $($fail -join '; ')" }
+if ($fail) {
+    # A rerun writes the logs anew: keep what the failed run printed, and its result, under the time it failed.
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    foreach ($f in @("$Log.log", "$Log-errors.log", $Result) | Where-Object { $_ -and (Test-Path $_) }) {
+        $kept = [IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".failed-$stamp" + [IO.Path]::GetExtension($f)))
+        Copy-Item -Force $f $kept -ErrorAction SilentlyContinue
+    }
+    throw "${Mode} failed: $($fail -join '; ') (kept: *.failed-$stamp.* in $dir)"
+}
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result
     $r | Add-Member -NotePropertyName run_dir -NotePropertyValue $dir
