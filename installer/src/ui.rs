@@ -23,10 +23,9 @@ const OK: Color32 = c(palette::LEAF);
 const BAD: Color32 = c(palette::REFUSE);
 const DIM: Color32 = c(palette::INK_SOFT);
 const INK: Color32 = c(palette::INK);
-const SIDEBAR: Color32 = c(palette::PAPER_2);
 const CARD: Color32 = c(palette::PAPER);
 const SCREEN: Color32 = c(palette::SCREEN_TOP);
-const SCREEN_LOW: Color32 = c(palette::SCREEN_BOTTOM);
+const BAR: Color32 = c(palette::BAR);
 const QUIET: Color32 = c(palette::PAPER_2);
 const TRACK: Color32 = c(palette::TRACK);
 const SHADOW: Color32 = c(palette::SHADOW_WARM);
@@ -470,13 +469,18 @@ impl eframe::App for App {
         if self.close_when_done && !running {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        egui::Panel::left("steps")
-            .exact_size(230.0)
+        // SL-1, SL-3, SL-5: the header in the game's flame, the steps as pills under it, the prompt bar.
+        egui::Panel::top("header")
+            .exact_size(64.0)
             .resizable(false)
-            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::same(20)))
-            .show(ui, |ui| self.sidebar(ui));
+            .frame(Frame::new().fill(ACCENT).inner_margin(Margin::symmetric(24, 10)))
+            .show(ui, |ui| self.header(ui));
+        egui::Panel::top("steps")
+            .resizable(false)
+            .frame(Frame::new().fill(SCREEN).inner_margin(Margin { left: 28, right: 28, top: 14, bottom: 10 }))
+            .show(ui, |ui| self.steps(ui));
         egui::Panel::bottom("nav")
-            .frame(Frame::new().fill(SCREEN_LOW).inner_margin(Margin::symmetric(24, 14)))
+            .frame(Frame::new().fill(BAR).inner_margin(Margin::symmetric(24, 12)))
             .show(ui, |ui| self.nav(ui, &ctx));
         egui::CentralPanel::default()
             .frame(Frame::new().fill(SCREEN).inner_margin(Margin::symmetric(28, 24)))
@@ -499,19 +503,25 @@ impl eframe::App for App {
 pub(crate) const OTHER_GAMES: &str = "Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.";
 
 impl App {
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+    /// The header: the game's icon and name, and the version on the right, white on flame.
+    fn header(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_centered(|ui| {
             if let Some(icon) = &self.icon {
-                ui.add(egui::Image::new(icon).fit_to_exact_size(Vec2::splat(44.0)));
+                ui.add(egui::Image::new(icon).fit_to_exact_size(Vec2::splat(40.0)).corner_radius(CornerRadius::same(10)));
             }
-            ui.vertical(|ui| {
-                ui.label(RichText::new("FireRed").size(20.0).strong().color(ACCENT));
-                ui.label(RichText::new("Reforged 3D").size(20.0).strong());
+            ui.add_space(4.0);
+            ui.label(RichText::new("FireRed Reforged 3D").size(21.0).family(egui::FontFamily::Name("bold".into())).color(Color32::WHITE));
+            ui.label(RichText::new("Setup").size(21.0).color(Color32::WHITE));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !self.version.is_empty() {
+                    ui.label(RichText::new(format!("Version {}", self.version)).small().color(Color32::WHITE));
+                }
             });
         });
-        ui.add_space(6.0);
-        ui.label(RichText::new("Setup").color(DIM));
-        ui.add_space(22.0);
+    }
+
+    /// The steps as a row of pills (SL-3): the current one filled, finished ones with a tick.
+    fn steps(&mut self, ui: &mut egui::Ui) {
         let fresh = self.installed.is_none();
         let steps: Vec<(Page, &str)> = if matches!(self.page, Page::Uninstall | Page::Removed) {
             vec![(Page::Uninstall, "Remove"), (Page::Removed, "Done")]
@@ -521,23 +531,25 @@ impl App {
             vec![(Page::Welcome, "Welcome"), (Page::GameFiles, "Your game files"), (Page::Working, "Installing"), (Page::Done, "Ready to play")]
         };
         let current = steps.iter().position(|(p, _)| *p == self.page).unwrap_or(0);
-        for (i, (_, name)) in steps.iter().enumerate() {
-            let m = if i < current {
-                Mark::Done
-            } else if i == current {
-                Mark::Current
-            } else {
-                Mark::Waiting
-            };
-            ui.horizontal(|ui| {
-                mark(ui, m);
-                let text = RichText::new(*name);
-                ui.label(if i == current { text.strong().color(INK) } else { text.color(DIM) });
-            });
-        }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            if !self.version.is_empty() {
-                ui.label(RichText::new(format!("Version {}", self.version)).small().color(DIM));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (i, (_, name)) in steps.iter().enumerate() {
+                let (fill, ink) = if i == current { (ACCENT, Color32::WHITE) } else { (CARD, if i < current { INK } else { DIM }) };
+                Frame::new()
+                    .fill(fill)
+                    .corner_radius(CornerRadius::same(PILL))
+                    .stroke(if i == current { egui::Stroke::NONE } else { egui::Stroke::new(1.0, TRACK) })
+                    .inner_margin(Margin { left: if i < current { 8 } else { 14 }, right: 14, top: 5, bottom: 5 })
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if i < current {
+                                mark(ui, Mark::Done);
+                            }
+                            let text = RichText::new(*name).color(ink);
+                            ui.label(if i == current { text.family(egui::FontFamily::Name("bold".into())) } else { text });
+                        });
+                    });
             }
         });
     }
