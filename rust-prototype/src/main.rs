@@ -20,6 +20,7 @@ mod imports;
 mod launcher;
 mod launcher_smoke;
 mod menu_repeat;
+mod prompt_keys;
 mod persistence;
 mod presentation;
 mod slice_start;

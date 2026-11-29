@@ -174,7 +174,7 @@ pub(super) fn shown(dex: &PokedexScreen, session: &persistence::Session, pad_ui:
         prompts.push(p(if pad_ui { pad.name(Gb::DPadLeft) } else { "Left / Right" }, "PAGE"));
     }
     prompts.push(p(&tab_keys, if dex.tab == 0 { "FOUND HERE" } else { "LIST" }));
-    prompts.push(p(if pad_ui { pad.name(Gb::East) } else { "Shift" }, "BACK"));
+    prompts.push(p(if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK }, "BACK"));
     Shown {
         seen: st.pokedex.count(false, national),
         owned: st.pokedex.count(true, national),

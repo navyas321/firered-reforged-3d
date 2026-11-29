@@ -99,7 +99,7 @@ pub(super) fn draw(
     card.drawn = Some(state);
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Gold;
-    let back = if pad_ui { pad.name(Gb::East) } else { "Shift" };
+    let back = if pad_ui { pad.name(Gb::East) } else { super::prompt_keys::BACK };
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },

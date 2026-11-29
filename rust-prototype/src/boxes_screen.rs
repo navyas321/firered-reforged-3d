@@ -279,7 +279,7 @@ pub(super) fn draw(
     let prompts = if pad_ui {
         vec![p(pad.name(Gb::South), if screen.held.is_some() { "PUT DOWN" } else { "CHOOSE" }), p(&format!("{lb} / {rb}"), "BOX"), p(pad.name(Gb::East), "BACK")]
     } else {
-        vec![p("Space", if screen.held.is_some() { "PUT DOWN" } else { "CHOOSE" }), p("Q / E", "BOX"), p("Shift", "BACK")]
+        vec![p(super::prompt_keys::OK, if screen.held.is_some() { "PUT DOWN" } else { "CHOOSE" }), p("Q / E", "BOX"), p(super::prompt_keys::BACK, "BACK")]
     };
     let shown = Shown {
         box_name: format!("BOX {}", screen.box_id + 1),

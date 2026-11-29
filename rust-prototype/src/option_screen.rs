@@ -161,7 +161,7 @@ pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&st
             p(pad.name(Gb::East), "BACK"),
         ]
     } else {
-        vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Tab", "BACK")]
+        vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Esc / Tab", "BACK")]
     };
     let more_below = top + ROWS_SHOWN < rows.len();
     Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below }

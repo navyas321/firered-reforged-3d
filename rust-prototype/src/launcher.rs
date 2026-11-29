@@ -585,8 +585,8 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
     let mut prompts: Vec<(&str, &str)> = match (pad_ui, back) {
         (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
         (true, false) => vec![(pad.name(Gb::South), "OK")],
-        (false, true) => vec![("Space / Enter", "OK"), ("Esc", "BACK")],
-        (false, false) => vec![("Space / Enter", "OK")],
+        (false, true) => vec![(super::prompt_keys::OK, "OK"), (super::prompt_keys::BACK, "BACK")],
+        (false, false) => vec![(super::prompt_keys::OK, "OK")],
     };
     // On EARLIER COPIES the OK key's name is what it does, so the rows need not say it (Fable's review).
     if matches!(l.page, Page::Copies(..)) && l.question.is_none() {
