@@ -237,6 +237,19 @@ impl Simulation {
         self.dirty = true;
     }
 }
+/// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
+/// is one too). Keep every test mode here: `test_run` decides from this list alone.
+const TEST_FLAGS: [&str; 16] = [
+    "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
+    "--model-load-probe", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke", "--field-smoke",
+    "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke",
+];
+
+/// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
+fn test_run(args: &[String]) -> bool {
+    args.iter().any(|a| TEST_FLAGS.contains(&a.as_str()) || a.starts_with("--battle"))
+}
+
 fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
@@ -393,20 +406,7 @@ fn main() {
         game.position = Cell(4, 15);
         game.facing = Cell(1, 0);
     }
-    let qa = capture.is_some()
-        || pad_smoke
-        || probe.is_some()
-        || grass_smoke
-        || roam_smoke
-        || model_sheet.is_some()
-        || model_probe.is_some()
-        || bot.enabled
-        || smoke
-        || field_smoke
-        || scene_smoke
-        || team_smoke
-        || service_smoke
-        || args.iter().any(|a| a.starts_with("--battle"));
+    let qa = test_run(&args);
     if qa
         && !field_smoke
         && !field_dialogue
@@ -655,8 +655,9 @@ fn main() {
             dirty: true,
         })
         // Every test run is silent (smokes, the controller smoke, the story bot, captures): they run
-        // hidden on a PC someone may be using or streaming from.
-        .insert_resource(music::Music::new(asset_root.clone(), qa || capture.is_some() || battle_smoke))
+        // hidden on a PC someone may be using or streaming from. music::SoundGate also keeps any hidden
+        // window silent, in case a test run is missing from TEST_FLAGS.
+        .insert_resource(music::Music::new(asset_root.clone(), qa))
         .insert_resource(prefs)
         .insert_resource(bot)
         .insert_resource(Capture {
@@ -1364,6 +1365,22 @@ fn font_safe(text: &str) -> String {
     }
     out
 }
+#[cfg(test)]
+mod test_run_tests {
+    use super::{TEST_FLAGS, test_run};
+
+    #[test]
+    fn every_test_flag_makes_a_silent_test_run_and_play_does_not() {
+        let run = |a: &[&str]| test_run(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        for flag in TEST_FLAGS {
+            assert!(run(&["game.exe", flag]), "{flag} is not a test run");
+        }
+        assert!(run(&["game.exe", "--battle-smoke"]) && run(&["game.exe", "--battle-turns"]));
+        assert!(!run(&["game.exe"]));
+        assert!(!run(&["game.exe", "--fullscreen"]) && !run(&["game.exe", "--windowed"]));
+    }
+}
+
 #[cfg(test)]
 mod font_safe_tests {
     /// The string literals on one line of Rust, comments and char literals left out.
