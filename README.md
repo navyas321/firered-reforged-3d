@@ -52,10 +52,11 @@ Setup only reads these files.
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery and battle arenas.
 - **Let's Go update** (.nsp): the game's update 1.0.2 (v131072), copied the same way. Recommended: it's the version setup was tested with. Other versions may work too.
 - **Keys** (prod.keys): the keys file from your own Switch, the same file Switch emulators ask for. Needed to open the Let's Go files.
+- **Pokémon Brilliant Diamond or Shining Pearl** (.nsp): optional, not used yet.
 
 Without any of them you can still play: the towns and routes show with simpler 3D characters and textures, without battle sprites or music.
 
-You do not need Pokémon Colosseum, Pokémon XD or Pokémon Stadium 2. Setup does not use them. They are only for Pokémon beyond the first 151, which the game does not have yet.
+Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.
 
 ## Controls
 
@@ -123,6 +124,6 @@ FireRed Reforged 3D builds on:
 
 This is an unofficial fan project and is not for sale. Pokémon is © Nintendo / Creatures Inc. / Game Freak / The Pokémon Company. This project is not affiliated with or endorsed by them. No copyrighted game files are included; screenshots are shown for documentation only.
 
-`FireRedLeafGreenRecomp/`, `gbarecomp/` and `recomp-ui/` keep their own licence (PolyForm Noncommercial 1.0.0, see their `LICENSE` files), and `deps/` keep their own licences. FireRed Reforged 3D's additions are offered under the same non-commercial terms as the code they build on. Downloads contain no ROM, BIOS or Let's Go files; they include map and tile data generated from the public pret/pokefirered decompilation.
+FireRed Reforged 3D's own work is under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE)). [LICENSING.md](LICENSING.md) says, part by part, who wrote what and which terms apply: the first version by the project's original author, `FireRedLeafGreenRecomp/` (with `gbarecomp/` and `recomp-ui/`) and `deps/` keep their own terms. Downloads contain no ROM, BIOS or Let's Go files; they include map and tile data generated from the public pret/pokefirered decompilation.
 
 For developers: building from source, the import tools and how releases are made are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), and the technical background of the projects in this repository is in [docs/PROJECTS.md](docs/PROJECTS.md).

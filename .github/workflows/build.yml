@@ -48,6 +48,10 @@ jobs:
         working-directory: .
         run: python .github/scripts/check_wording.py
 
+      - name: The project's licence is the published text
+        working-directory: .
+        run: python .github/scripts/check_licence.py
+
       - name: Version
         id: version
         run: |

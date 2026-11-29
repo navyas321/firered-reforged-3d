@@ -329,6 +329,9 @@ def write_notices():
     shutil.copy2(STAGE / 'importer' / 'hactool' / 'LICENSE', lic / 'hactool-LICENSE.txt')
     # The menus' font, embedded in the game (BL-2961 U-3): SIL Open Font License 1.1.
     shutil.copy2(ROOT / 'rust-prototype' / 'fonts' / 'OFL.txt', lic / 'Poppins-OFL.txt')
+    # The project's own licence and the part-by-part map (BL-2986).
+    shutil.copy2(ROOT / 'LICENSE', lic / 'FireRed-Reforged-3D-LICENSE.txt')
+    shutil.copy2(ROOT / 'LICENSING.md', lic / 'FireRed-Reforged-3D-LICENSING.md')
     audio = STAGE / 'importer' / 'repo' / 'rust-prototype' / 'reference' / 'gba-audio-tools'
     src = lic / 'gba-audio-tools-source'
     shutil.copytree(audio, src, ignore=shutil.ignore_patterns('_native*', '__pycache__'))

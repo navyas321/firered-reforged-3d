@@ -73,6 +73,7 @@ try {
     }
     $assetSet = (@(Get-ChildItem (Join-Path $dir 'assets') -Directory | ForEach-Object { $_.Name }) | Sort-Object) -join ','
     Test-Check 'exactly the shipped asset folders' ($assetSet -eq 'shaders,textures') "($assetSet)"
+    Test-Check 'the project licence and its map installed' ((Test-Path (Join-Path $dir 'licenses\FireRed-Reforged-3D-LICENSE.txt')) -and (Test-Path (Join-Path $dir 'licenses\FireRed-Reforged-3D-LICENSING.md')))
     Test-Check 'licences and notices installed' ((Test-Path (Join-Path $dir 'licenses\THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\LICENSE')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\BUILD.txt')) -and (Test-Path (Join-Path $dir 'licenses\Poppins-OFL.txt')))
     $crates = Get-Content (Join-Path $dir 'licenses\rust-crates.txt') -Raw -ErrorAction SilentlyContinue
     Test-Check 'Rust crate notices for the game and setup' ($crates -match '(?m)^bevy \S+ .*\bgame\b' -and $crates -match '(?m)^eframe \S+ .*\bsetup\b' -and $crates -match 'Apache License')
