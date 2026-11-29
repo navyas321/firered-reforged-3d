@@ -91,6 +91,10 @@ struct Save {
     actors: std::collections::HashMap<String, Vec<firered_native_prototype::actors::Template>>,
     #[serde(default)]
     actor_initialized: bool,
+    /// The manual save the game was last saved to (1 to 3), so a game loaded from the AUTOSAVE saves back to
+    /// its own (the launcher design, H-9). Missing in saves made before 0.7.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    manual: Option<u8>,
 }
 
 /// Asked at start: the recovery point is newer than the save.
@@ -366,6 +370,24 @@ impl Session {
         }
         session
     }
+    /// LOAD GAME on the AUTOSAVE (H-5, H-9): the autosave's game, whose SAVE writes the manual save that game
+    /// last used (SAVE 1 when it never saved). Used by the launcher (T2).
+    #[allow(dead_code)]
+    pub fn open_autosave(base: &Path, game: &mut Game, world: &World) -> Self {
+        let autosave = super::files::path(base, super::files::Slot::Autosave);
+        let data = Data::source();
+        let found = read_save(&autosave, &data, world);
+        let manual = found.as_ref().ok().and_then(|s| s.manual).map_or(1, usize::from).clamp(1, super::files::MANUAL);
+        let mut session = Self::open(super::files::path(base, super::files::Slot::Manual(manual)), true, game, world);
+        match found {
+            Ok(saved) => {
+                session.apply(saved, game, world);
+                session.question = None;
+            }
+            Err(e) => session.error = format!("The autosave could not be read ({e})."),
+        }
+        session
+    }
     fn apply(&mut self, saved: Save, game: &mut Game, world: &World) {
         game.map = saved.exploration_fixture.map;
         game.position = saved.exploration_fixture.cell;
@@ -424,6 +446,7 @@ impl Session {
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
+            manual: super::files::manual_of(&self.path).map(|n| n as u8),
         };
         let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
         // Write a temporary file, keep the previous save as .bak, then move the new one in.
@@ -510,8 +533,13 @@ pub(super) fn quiet(in_battle: bool, game: &Game) -> bool {
     !in_battle && !game.busy() && game.dialogue.is_none()
 }
 
+/// The autosave beside a save. SAVE 1 to SAVE 3 share one AUTOSAVE, today's `native-state.recovery.json`
+/// (the launcher design v2, H-3); any other file (the tests' and the packaged check's) has its own.
 pub(super) fn recovery_path(save: &Path) -> PathBuf {
-    save.with_extension("recovery.json")
+    match super::files::manual_of(save) {
+        Some(_) => super::files::path(save.parent().unwrap_or(Path::new("")), super::files::Slot::Autosave),
+        None => save.with_extension("recovery.json"),
+    }
 }
 
 /// Recovery moments: after a battle, a heal or a map change (never during a battle or a dialogue), and
@@ -801,6 +829,34 @@ mod tests {
         let mut game = Game::new(&world, "pallet");
         assert!(Session::open_with_seed(path.clone(), true, &mut game, &world, 5).question.is_none(), "not offered again");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The launcher design v2 (H-3, H-9): SAVE 2's autosave is the one AUTOSAVE, and a game loaded from it
+    /// saves back to SAVE 2.
+    #[test]
+    fn the_three_saves_share_one_autosave_that_remembers_its_save() {
+        use super::super::files::{Slot, path};
+        let world = world();
+        let base = std::env::temp_dir().join(format!("fr3d-autosave-one-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        assert_eq!(recovery_path(&path(&base, Slot::Manual(2))), path(&base, Slot::Autosave));
+        assert_eq!(recovery_path(&path(&base, Slot::Manual(1))), path(&base, Slot::Autosave));
+        assert_eq!(recovery_path(Path::new("x/native-integration-1.json")), Path::new("x/native-integration-1.recovery.json"));
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(path(&base, Slot::Manual(2)), true, &mut game, &world, 4);
+        session.autosave = true;
+        session.save_now(&game).unwrap();
+        game.facing = Cell(1, 0);
+        session.save_recovery(&game).unwrap();
+        assert!(path(&base, Slot::Autosave).exists());
+        let mut game = Game::new(&world, "pallet");
+        let mut loaded = Session::open_autosave(&base, &mut game, &world);
+        assert_eq!(game.facing, Cell(1, 0), "the autosave's game");
+        assert!(loaded.question.is_none() && loaded.error.is_empty(), "{}", loaded.error);
+        loaded.save_now(&game).unwrap();
+        assert!(path(&base, Slot::Manual(2)).exists() && !path(&base, Slot::Manual(1)).exists(), "saves back to SAVE 2");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// BL-2948: a recovery point is written only at a quiet moment, never mid-battle or while a script runs.
