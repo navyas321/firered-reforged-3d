@@ -1064,6 +1064,9 @@ pub struct Battle {
     /// switch, an item or a run.
     #[serde(default)]
     pub chosen_move: [Option<String>; 2],
+    /// gBattleStruct->wrappedMove: the move that trapped each side (WRAP, BIND), for its end-of-turn lines.
+    #[serde(default)]
+    pub wrapped_move: [Option<String>; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1210,6 +1213,7 @@ impl Battle {
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
+            wrapped_move: [None, None],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1246,6 +1250,7 @@ impl Battle {
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
+            wrapped_move: [None, None],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1278,6 +1283,7 @@ impl Battle {
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
+            wrapped_move: [None, None],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1714,6 +1720,16 @@ impl Battle {
         }
         let id = self.locked_move[side].as_ref()?;
         self.mons[side].moves.iter().position(|m| m == id)
+    }
+    /// A Pokémon comes in on `side` (SwitchInClearSetData's part that the battle keeps so far): the other side is
+    /// freed from a trap this side set (in a single battle every trap on the other side is this side's), and the
+    /// side's locked move and recharge go with the one leaving. The field calls this for every send-in.
+    pub fn send_in(&mut self, side: usize, mon: Mon) {
+        self.mons[side] = mon;
+        self.mons[side ^ 1].status2 &= !(0b111 << 13);
+        self.wrapped_move[side ^ 1] = None;
+        self.locked_move[side] = None;
+        self.recharge_timer[side] = 0;
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {

@@ -505,7 +505,7 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         let _ = session.state.pokedex.set_seen(kind, next.personality);
     }
     b.log.push(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()));
-    b.mons[1] = next;
+    b.send_in(1, next);
     b.winner = None;
     b.exp_share = 0;
     let current = field.wild_party_slot;
@@ -533,7 +533,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 let out = screen.battle.mons[0].name.to_uppercase();
                 screen.battle.log.push(format!("{out}, come back!"));
             }
-            screen.battle.mons[0] = incoming;
+            screen.battle.send_in(0, incoming);
             screen.battle.log.push(format!("Go! {name}!"));
             field.wild_party_slot = next;
             screen.party_slot = next;
@@ -688,7 +688,7 @@ fn send_now(
         return;
     };
     let name = incoming.name.to_uppercase();
-    screen.battle.mons[0] = incoming;
+    screen.battle.send_in(0, incoming);
     screen.battle.log.push(format!("Go! {name}!"));
     field.wild_party_slot = next;
     screen.party_slot = next;

@@ -76,6 +76,7 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_RECOIL_25", 14),
     ("MOVE_EFFECT_RECOIL_33", 38),
     ("MOVE_EFFECT_CHARGING", 12),
+    ("MOVE_EFFECT_WRAP", 13),
     ("MOVE_EFFECT_RECHARGE", 29),
 ];
 
@@ -213,6 +214,8 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "jumpifhalfword" => (a(0) == "CMP_EQUAL" && a(1) == "gChosenMove") || (a(0) == "CMP_COMMON_BITS" && a(1) == "gBattleWeather"),
         "jumpifword" => a(1) == "gHitMarker" && compare(a(0), 0, 0).is_some() && bits_of(a(2), hit_marker_bit).is_some(),
         "jumpifabilitypresent" => a(0).starts_with("ABILITY_"),
+        "copyword" => a(0) == "gBattleMoveDamage" && a(1) == "gHpDealt",
+        "manipulatedamage" => matches!(a(0), "0" | "1" | "2" | "DMG_CHANGE_SIGN" | "DMG_RECOIL_FROM_MISS" | "DMG_DOUBLED"),
         "copybyte" => {
             (a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT")
                 || (a(0) == "gEffectBattler" && a(1) == "gBattlerTarget")
@@ -587,6 +590,18 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 Then::Call("BattleScript_StatDown")
             });
         }
+        // WRAP: trapped for three to six turns (the counter runs down at the end of each turn), with the line of
+        // the trapping move (gTrappingMoves' order: BIND, WRAP, FIRE SPIN, CLAMP, WHIRLPOOL, SAND TOMB).
+        13 => {
+            if mon.status2 & (0b111 << 13) != 0 {
+                return Ok(Then::Next);
+            }
+            b.mons[e].status2 |= ((u32::from(b.rng.next()) & 3) + 3) << 13;
+            b.wrapped_move[e] = Some(r.move_id.clone());
+            const TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SPIN", "MOVE_CLAMP", "MOVE_WHIRLPOOL", "MOVE_SAND_TOMB"];
+            r.chooser = TRAPPING.iter().position(|m| *m == r.move_id).unwrap_or(TRAPPING.len() - 1).min(TRAPPING.len() - 1);
+            return Ok(Then::Call("BattleScript_MoveEffectWrap"));
+        }
         // CHARGING: locked into the move for its second turn. RECHARGE: the next turn goes to recharging.
         12 | 29 => {
             let flag = status_flags(effect).map_or(0, |f| f.1);
@@ -697,7 +712,12 @@ fn script_run(data: &BattleData, label: &str, attacker: usize, damage: i64) -> R
 
 /// Runs a script that is not a move's, to its end.
 fn run_script(b: &mut Battle, data: &BattleData, label: &str, attacker: usize, damage: i64) -> Result<(), String> {
-    let r = script_run(data, label, attacker, damage)?;
+    run_script_with(b, data, label, attacker, damage, String::new())
+}
+/// The same with gBattleTextBuff1 set (the trapping move's name).
+fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usize, damage: i64, buff1: String) -> Result<(), String> {
+    let mut r = script_run(data, label, attacker, damage)?;
+    r.buff1 = buff1;
     interpret(b, data, r, 0).map(|_| ())
 }
 
@@ -1083,6 +1103,35 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(1))?;
                 }
             }
+            // Cmd_setseeded: a miss, a seed already there or a GRASS target fail with their lines; otherwise the
+            // target is seeded for the user (STATUS3_LEECHSEED and the user's battler in the low bits).
+            "setseeded" => {
+                let t = &mut b.mons[r.foe];
+                if r.out.result & NO_EFFECT != 0 || t.status3 & (1 << 2) != 0 {
+                    r.out.result |= MISSED;
+                    r.chooser = 1; // B_MSG_LEECH_SEED_MISS
+                } else if t.types.contains(&12) {
+                    r.out.result |= MISSED;
+                    r.chooser = 2; // B_MSG_LEECH_SEED_FAIL
+                } else {
+                    t.status3 |= (1 << 2) | r.actor as u32;
+                    r.chooser = 0; // B_MSG_LEECH_SEED_SET
+                }
+            }
+            "copyword" => {
+                if arg(0) != "gBattleMoveDamage" || arg(1) != "gHpDealt" {
+                    return Err(format!("{}: copyword {} {} is not built yet", r.move_id, arg(0), arg(1)));
+                }
+                r.damage = i64::from(r.hp_dealt);
+            }
+            // Cmd_manipulatedamage: DMG_CHANGE_SIGN, DMG_RECOIL_FROM_MISS (half, at least 1, at most half the
+            // target's most HP), DMG_DOUBLED.
+            "manipulatedamage" => match arg(0) {
+                "0" | "DMG_CHANGE_SIGN" => r.damage = -r.damage,
+                "1" | "DMG_RECOIL_FROM_MISS" => r.damage = (r.damage / 2).max(1).min(i64::from(b.mons[r.foe].stats[0] / 2)),
+                "2" | "DMG_DOUBLED" => r.damage *= 2,
+                other => return Err(format!("{}: manipulatedamage {other}", r.move_id)),
+            },
             "jumpifmove" => {
                 if r.move_id == arg(0) {
                     jump(&mut r, arg(1))?;
@@ -1170,6 +1219,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         // M3: two-turn and recharge moves.
         "clearstatusfromeffect", "jumpifword", "jumpifabilitypresent",
         "checkteamslost",
+        // M3: LEECH SEED and the trap's turns.
+        "setseeded", "copyword", "manipulatedamage",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -1198,15 +1249,14 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
 /// BattleTurnPassed's middle (BL-3039 M3, end of turn): DoFieldEndTurnEffects, then DoBattlerEndTurnEffects for each
 /// battler in ENDTURN_ORDER's order, then the turn's random number (gRandomTurnNumber = Random()). Built: the order
 /// (GetWhoStrikesFirst with this turn's chosen moves, a draw on a speed tie), SAFEGUARD's end, and poison, bad
-/// poison and burn damage. A state whose end-of-turn step is not built yet (a seed, a trap, a nightmare, a curse,
-/// an uproar, a rampage) stops with its name. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
+/// poison and burn damage, LEECH SEED's drain and a trap's turns. A state whose end-of-turn step is not built yet
+/// (INGRAIN, a nightmare, a curse, an uproar, a rampage) stops with its name. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
 /// abilities part) and held items. The faints are the battle's to resolve after (M4 note 10).
 pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // A status whose end-of-turn step is not built yet.
     for (side, mon) in b.mons.iter().enumerate() {
         let unbuilt = [
-            (mon.status3 & ((1 << 2) | (1 << 10)), "a LEECH SEED or INGRAIN"),
-            (mon.status2 & (0b111 << 13), "a trap (WRAP, BIND)"),
+            (mon.status3 & (1 << 10), "INGRAIN"),
             (mon.status2 & (1 << 27), "a nightmare"),
             (mon.status2 & (1 << 28), "a curse"),
             (mon.status2 & 0x70, "an uproar"),
@@ -1229,6 +1279,12 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // DoBattlerEndTurnEffects, each battler through every step before the next.
     for side in order {
         let max = i64::from(b.mons[side].stats[0]);
+        // ENDTURN_LEECH_SEED (after INGRAIN, the end-of-turn abilities and the first item step): the seeded one
+        // loses an eighth, the one that seeded it gains what it lost (LIQUID OOZE: loses it instead).
+        let seed = b.mons[side].status3;
+        if seed & (1 << 2) != 0 && b.mons[(seed & 3) as usize].hp != 0 && b.mons[side].hp != 0 {
+            run_script(b, data, "BattleScript_LeechSeedTurnDrain", side, (max / 8).max(1))?;
+        }
         if b.mons[side].status & (1 << 3) != 0 && b.mons[side].hp != 0 {
             run_script(b, data, "BattleScript_PoisonTurnDmg", side, (max / 8).max(1))?;
         }
@@ -1241,6 +1297,16 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         }
         if b.mons[side].status & (1 << 4) != 0 && b.mons[side].hp != 0 {
             run_script(b, data, "BattleScript_BurnTurnDmg", side, (max / 8).max(1))?;
+        }
+        // ENDTURN_WRAP (after nightmares and curse): one turn less; still trapped, a sixteenth; else freed.
+        if b.mons[side].status2 & (0b111 << 13) != 0 && b.mons[side].hp != 0 {
+            b.mons[side].status2 -= 1 << 13;
+            let by = b.wrapped_move[side].as_ref().map(|m| data.move_names.get(m).cloned().unwrap_or_default()).unwrap_or_default();
+            if b.mons[side].status2 & (0b111 << 13) != 0 {
+                run_script_with(b, data, "BattleScript_WrapTurnDmg", side, (max / 16).max(1), by)?;
+            } else {
+                run_script_with(b, data, "BattleScript_WrapEnds", side, 0, by)?;
+            }
         }
     }
     // gRandomTurnNumber.
@@ -1990,8 +2056,96 @@ old {:?}", new.log, old.log);
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.rng.calls - calls, 2);
         // What is not built yet is named.
-        b.mons[1].status2 |= 1 << 13;
-        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("trap"));
+        b.mons[1].status3 |= 1 << 10;
+        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("INGRAIN"));
+    }
+
+    /// M3: WRAP traps for three to six turns from one draw, with the trapping move's line; each end of turn takes
+    /// a sixteenth ("is hurt by WRAP!") until the last, "was freed from WRAP!"; the trap keeps it from switching.
+    #[test]
+    fn wrap_traps_then_frees_with_firered_s_lines() {
+        let (d, all) = data();
+        let b = first_seed(
+            &d,
+            &all,
+            |b| {
+                b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_WRAP"], &all);
+                b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            },
+            |_, out| out.hit,
+            true,
+        );
+        let mut b = b;
+        let turns = (b.mons[1].status2 >> 13) & 7;
+        assert!((3..=6).contains(&turns), "{turns}");
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY was WRAPPED by BULBASAUR!"), "{:?}", b.log);
+        assert_eq!(b.wrapped_move[1].as_deref(), Some("MOVE_WRAP"));
+        b.chosen_move = [Some("MOVE_WRAP".into()), Some("MOVE_GROWL".into())];
+        let sixteenth = (b.mons[1].stats[0] / 16).max(1);
+        for left in (0..turns).rev() {
+            b.log.clear();
+            let hp = b.mons[1].hp;
+            end_of_turn(&mut b, &all).unwrap();
+            if left > 0 {
+                assert_eq!((b.log.as_slice(), hp - b.mons[1].hp), (&["Foe PIDGEY is hurt by WRAP!".to_string()][..], sixteenth));
+            } else {
+                assert_eq!((b.log.as_slice(), hp), (&["Foe PIDGEY was freed from WRAP!".to_string()][..], b.mons[1].hp));
+            }
+        }
+        assert_eq!(b.mons[1].status2 & (0b111 << 13), 0);
+        // A trap ends when the one that set it leaves (SwitchInClearSetData).
+        b.mons[1].status2 |= 4 << 13;
+        b.wrapped_move[1] = Some("MOVE_WRAP".into());
+        b.send_in(0, mon(&d, "Charmander", 20, &["MOVE_GROWL"], &all));
+        assert_eq!((b.mons[1].status2 & (0b111 << 13), b.wrapped_move[1].clone()), (0, None));
+    }
+
+    /// M3: LEECH SEED seeds for the user ("was seeded!"), fails on GRASS ("It doesn't affect") and on one already
+    /// seeded; each end of turn the seeded one loses an eighth and the user gains what it lost; LIQUID OOZE turns
+    /// the gain into a loss.
+    #[test]
+    fn leech_seed_drains_at_the_end_of_the_turn() {
+        let (d, all) = data();
+        let seeded = |grass: bool| {
+            first_seed(
+                &d,
+                &all,
+                |b| {
+                    b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_LEECH_SEED"], &all);
+                    b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+                    if grass {
+                        b.mons[1].types = [12, 12];
+                    }
+                },
+                |b, _| !b.log.iter().any(|l| l.contains("evaded")),
+                true,
+            )
+        };
+        let b = seeded(true);
+        assert_eq!(b.mons[1].status3, 0);
+        assert!(b.log.iter().any(|l| l.starts_with("It doesn't affect")), "{:?}", b.log);
+        let mut b = seeded(false);
+        assert_eq!(b.mons[1].status3, (1 << 2) | 0, "seeded for side 0");
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY was seeded!"), "{:?}", b.log);
+        // Seeding again fails.
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().rev().take(1).any(|l| l == "Foe PIDGEY evaded the attack!"), "{:?}", b.log);
+        // The drain.
+        b.chosen_move = [Some("MOVE_LEECH_SEED".into()), Some("MOVE_GROWL".into())];
+        b.mons[0].hp = 1;
+        let (hp1, eighth) = (b.mons[1].hp, (b.mons[1].stats[0] / 8).max(1));
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!((b.mons[1].hp, b.mons[0].hp), (hp1 - eighth, 1 + eighth));
+        assert_eq!(b.log, vec!["Foe PIDGEY's health is sapped by LEECH SEED!".to_string()]);
+        // LIQUID OOZE (64): the user loses it instead.
+        b.mons[1].ability = 64;
+        b.mons[0].hp = 30;
+        let hp1 = b.mons[1].hp;
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!((b.mons[1].hp, b.mons[0].hp), (hp1 - eighth, 30 - eighth));
+        assert_eq!(b.log, vec!["It sucked up the LIQUID OOZE!".to_string()]);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
