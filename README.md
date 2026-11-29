@@ -1,6 +1,6 @@
 # FireRed Reforged 3D
 
-**Pokémon FireRed rebuilt as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
+**Pokémon FireRed remade from scratch as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
 ![Red on Route 1 with wild Pidgey walking and flying around him](docs/screenshots/reforged-wild.jpg)
 
@@ -16,6 +16,7 @@
 
 ## What makes it special
 
+- **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
 - **It is FireRed underneath.** The same towns and routes, the same people where FireRed puts them, the same wild Pokémon in the same grass with the same odds, and the same catch and damage numbers, checked against the original game's code.
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
