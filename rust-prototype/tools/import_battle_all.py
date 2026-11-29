@@ -106,8 +106,49 @@ for name, body in re.findall(r'^(\w+)::\n((?:\s*\.string ".*"\n)+)', read('data/
 table_body = re.search(r'gBattleStringsTable\[[^\]]*\]\s*=\s*\{(.*?)\n\};', message, re.S)[1]
 table = re.findall(r'\[(STRINGID_\w+)\s*-\s*BATTLESTRINGS_TABLE_START\]\s*=\s*(\w+)', table_body)
 strings = {sid: texts[t] for sid, t in table if t in texts}
-string_tables = {name: re.findall(r'=\s*(STRINGID_\w+)', body) for name, body in
+# Each id table by index: an entry is either designated ("[B_MSG_LEECH_SEED_SET] = STRINGID_PKMNSEEDED", its index
+# the constant's value) or by position (gWrappedStringIds lists one per trapping move); comments are dropped first.
+msg_values = {n: int(v, 0) for h in sorted((REF / 'include/constants').glob('*.h')) for n, v in
+              re.findall(r'^#define (\w+)\s+(\d+|0x[0-9a-fA-F]+)\s*(?://.*)?$', h.read_text(encoding='utf-8', errors='replace'), re.M)}
+# And the values of the headers' enums (BALL_NO_SHAKES for gBallEscapeStringIds): counted from 0, or from "= n".
+def uncommented(text):
+    return re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)
+
+
+for h in sorted((REF / 'include').rglob('*.h')):
+    for body in re.findall(r'\benum\s*\w*\s*\{(.*?)\}', h.read_text(encoding='utf-8', errors='replace'), re.S):
+        n = 0
+        for entry in (e.strip() for e in uncommented(body).split(',')):
+            m = re.fullmatch(r'(\w+)(?:\s*=\s*(\d+|0x[0-9a-fA-F]+))?', entry)
+            if not m:
+                break
+            n = int(m[2], 0) if m[2] else n
+            msg_values.setdefault(m[1], n)
+            n += 1
+
+
+def id_table(body):
+    body = uncommented(body)
+    slots, at = {}, 0
+    for entry in (e.strip() for e in body.split(',')):
+        if not entry:
+            continue
+        m = re.fullmatch(r'\[(\w+)\]\s*=\s*(STRINGID_\w+)', entry)
+        if m:
+            at = msg_values[m[1]] if m[1] in msg_values else int(m[1], 0)
+            entry = m[2]
+        assert re.fullmatch(r'STRINGID_\w+', entry), entry
+        slots[at] = entry
+        at += 1
+    assert sorted(slots) == list(range(len(slots))), sorted(slots)
+    return [slots[i] for i in range(len(slots))]
+
+
+string_tables = {name: id_table(body) for name, body in
                  re.findall(r'^const u16 (g\w+StringIds)\[\]\s*=\s*\{(.*?)\};', message, re.M | re.S)}
+assert all(string_tables.values()), [k for k, v in string_tables.items() if not v]
+assert string_tables['gWrappedStringIds'][1] == 'STRINGID_PKMNWRAPPEDBY', string_tables['gWrappedStringIds']
+assert string_tables['gLeechSeedStringIds'][3] == 'STRINGID_PKMNSAPPEDBYLEECHSEED', string_tables['gLeechSeedStringIds']
 # Each move's name as the battle shows it (gMoveNames: some differ from the id, THUNDERSHOCK for THUNDER_SHOCK).
 move_names = dict(re.findall(r'\[(MOVE_\w+)\]\s*=\s*_\("([^"]*)"\)', read('src/data/text/move_names.h')))
 item_holds = {i['itemId']: [i['holdEffect'], i['holdEffectParam']] for i in items if i['holdEffect'] != 'HOLD_EFFECT_NONE'}
