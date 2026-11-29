@@ -1423,8 +1423,13 @@ fn hud(
             ("1", "2")
         };
         body = match &q.saved {
-            Some(saved) => format!("You stopped at {} at {} without saving.\n\n{one}: Continue from there    {two}: Go back to your save from {saved}", q.place, q.stopped),
-            None => format!("You stopped at {} at {} without saving.\n\n{one}: Continue from there    {two}: Start a new game", q.place, q.stopped),
+            Some(saved) => format!(
+                "You stopped at {} {} without saving.\n\n{one}: Continue from there    {two}: Go back to your save from {}",
+                q.place,
+                q.stopped,
+                saved.trim_start_matches("on ")
+            ),
+            None => format!("You stopped at {} {} without saving.\n\n{one}: Continue from there    {two}: Start a new game", q.place, q.stopped),
         };
     }
     if let Some((line, _)) = &session.notice {
