@@ -892,6 +892,36 @@ pub(super) fn drive(
             let wide = overflow(option.root);
             sm.check(&format!("OPTION {}: no text wider than its box", option_screen::GROUPS[g].0), wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, &format!("option-{}", option_screen::GROUPS[g].0.to_lowercase()));
+            // GAME's last row, GAME SPEED (BL-3025 point 10): Up wraps to it, Right steps 1x -> 2x.
+            if g == 0 {
+                keys.press(KeyCode::ArrowUp);
+                sm.step = 114;
+            } else {
+                sm.step = 112;
+            }
+            sm.wait = 10;
+        }
+        114 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 115;
+            sm.wait = 10;
+        }
+        115 => {
+            let row = option.shown.rows.iter().find(|r| r.2).cloned().unwrap_or_default();
+            sm.check("OPTION GAME SPEED: Right makes the game 2x", row.0 == "GAME SPEED" && row.1 == "2x" && prefs.game_speed == 2, format!("{row:?}, speed {}", prefs.game_speed));
+            // Twice more: 4x, then back to 1x for the rest of the run.
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 116;
+            sm.wait = 10;
+        }
+        116 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 117;
+            sm.wait = 10;
+        }
+        117 => {
+            sm.check("OPTION GAME SPEED: 4x, then back to 1x", prefs.game_speed == 1 && option.shown.rows.iter().any(|r| r.0 == "GAME SPEED" && r.1 == "1x"), format!("speed {}", prefs.game_speed));
+            keys.press(KeyCode::ArrowDown);
             sm.step = 112;
             sm.wait = 10;
         }

@@ -29,6 +29,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::KeyO, "BATTLE STYLE", "SHIFT: when a trainer's POKéMON faints, you may change POKéMON before the next. SET: you may not."),
         row(KeyCode::KeyJ, "WILD POKéMON WALK AROUND", "Wild POKéMON walk in the grass and touching one starts a battle. Off: FireRed's random encounters."),
         row(KeyCode::KeyN, "WILD POKéMON IN TALL GRASS", "Off: no wild battles at all."),
+        row(KeyCode::KeyZ, "GAME SPEED", "How fast the game runs: 1x, 2x or 4x. Each time the game starts it is 1x."),
     ]),
     ("RULES", &[
         row(KeyCode::F13, "RULES", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
@@ -188,11 +189,12 @@ pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode
 }
 
 /// The rows whose value is not ON or OFF, and the rules' rows (they live in the save, not config.ini).
-pub(super) fn special_value(label: &str, battle_set: bool, rules: firered_native_prototype::core::Rules) -> Option<String> {
+pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, rules: firered_native_prototype::core::Rules) -> Option<String> {
     use firered_native_prototype::core::Preset;
     let on_off = |b: bool| if b { "ON" } else { "OFF" }.to_string();
     match label {
         "BATTLE STYLE" => Some(if battle_set { "SET" } else { "SHIFT" }.into()),
+        "GAME SPEED" => Some(format!("{}x", game_speed.max(1))),
         "RULES" => Some(match rules.preset() {
             Preset::Modern => "MODERN",
             Preset::FireRed => "FIRERED ORIGINAL",
@@ -227,7 +229,7 @@ pub(super) fn draw(
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let rules = session.state.rules();
-    let special = |label: &str| special_value(label, p.battle_set, rules);
+    let special = |label: &str| special_value(label, p.battle_set, p.game_speed, rules);
     let shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
     let state = format!("{shown:?}");
     if screen.drawn.as_ref() == Some(&state) {
@@ -287,19 +289,21 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), keys.len(), "a key on two rows");
         // Up from a group's first row wraps to its last; down from its last to its first.
-        let (_, first) = group_of(3);
-        assert_eq!(first, 3);
+        let (_, first) = group_of(4);
+        assert_eq!(first, 4);
         // BATTLE STYLE shows SHIFT or SET, not ON or OFF.
-        let s = shown(0, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
+        let s = shown(0, |_| false, |l| special_value(l, false, 2, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
         assert_eq!(s.rows[0], ("BATTLE STYLE".to_string(), "SHIFT".to_string(), true));
-        // RULES (rows 3 to 7): up from its first row wraps to its last; it shows the preset's name.
-        assert_eq!(step(3, -1), 7);
-        assert_eq!(step(7, 1), 3);
-        let r = shown(3, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        // GAME SPEED shows the speed (D-24, BL-3025 point 10).
+        assert_eq!(s.rows[3], ("GAME SPEED".to_string(), "2x".to_string(), false));
+        // RULES (rows 4 to 8): up from its first row wraps to its last; it shows the preset's name.
+        assert_eq!(step(4, -1), 8);
+        assert_eq!(step(8, 1), 4);
+        let r = shown(4, |_| false, |l| special_value(l, false, 1, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
-        assert_eq!(change_group(1, 1), 3);
+        assert_eq!(change_group(1, 1), 4);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
         // The ADVANCED group scrolls and keeps the cursor on screen.
         let last = count() - 1;

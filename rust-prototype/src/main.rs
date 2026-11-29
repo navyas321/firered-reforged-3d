@@ -1175,6 +1175,10 @@ fn input(
             p.music = !p.music;
             p.save();
         }
+        // GAME SPEED (BL-3025 point 10): the same steps as Z on the field; never saved (D-24).
+        if pick == Some(KeyCode::KeyZ) {
+            p.game_speed = next_game_speed(p.game_speed);
+        }
         if pick == Some(KeyCode::Digit8) {
             p.battle_slice = !p.battle_slice;
             if !p.battle_slice {
