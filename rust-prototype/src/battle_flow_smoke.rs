@@ -323,9 +323,11 @@ pub(super) fn drive(
                     b.mons[0].stats[3] = 1;
                     b.mons[1].stats[3] = 255;
                 }
+                // The foe's hit must land (Tackle hits 95%): its accuracy at the top stage.
                 Case::SendIn | Case::Choose => {
                     b.mons[0].hp = 1;
                     b.mons[1].stats[1] = 200;
+                    b.mons[1].stages[5] = 12;
                 }
                 Case::Switch | Case::Refused | Case::LevelUp => {}
                 Case::Forget | Case::Keep | Case::Owed => b.mons[1].hp = 1,
@@ -334,11 +336,13 @@ pub(super) fn drive(
                     b.mons[1].hp = 500;
                     b.mons[1].stats[0] = 500;
                     b.mons[1].stats[1] = 200;
+                    b.mons[1].stages[5] = 12;
                 }
                 Case::Lose => {
                     b.mons[0].hp = 1;
                     b.mons[1].hp = 500;
                     b.mons[1].stats[0] = 500;
+                    b.mons[1].stages[5] = 12;
                 }
             }
             sm.set(Stage::Fight);

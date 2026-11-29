@@ -2079,6 +2079,19 @@ mod tests {
                 "C damage fixture {v:?}"
             );
         }
+        // BL-2968 batch 1: the same formula at the new moves' powers (10-80), a level-20 attacker.
+        let at_power = vectors["damage_power"].as_array().unwrap();
+        assert!(at_power.len() >= 6 * 12 * 12 * 2);
+        for row in at_power {
+            let v: Vec<u32> = row.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as u32).collect();
+            let mut b = Battle::new(&d, 0);
+            b.mons[0].level = 20;
+            b.mons[0].stats[1] = v[1] as u16;
+            b.mons[1].stats[2] = v[2] as u16;
+            b.mons[0].stages[0] = 6;
+            b.mons[1].stages[1] = 6;
+            assert_eq!(base_damage(&b.mons[0], &b.mons[1], v[0] as u16, 0, v[3] == 2), v[4], "C damage-at-power fixture {v:?}");
+        }
         for row in vectors["checks"].as_array().unwrap() {
             let v: Vec<u32> = row
                 .as_array()
@@ -3140,6 +3153,107 @@ mod tests {
             }
         }
         assert!(saw_blocked_turn);
+    }
+
+    #[test]
+    fn batch_one_moves_carry_source_data_and_run_through_their_effects() {
+        // BL-2968 batch 1 (D-57): eleven moves the early kinds learn, whose effects the battles already run.
+        let data = Data::source();
+        let core = crate::core::Data::source();
+        let expect: [(&str, u16, u16, u8, &str, u8, u8); 11] = [
+            // name, power, accuracy, pp, effect, type (pokefirered battle_moves.h), secondary chance
+            ("MOVE_HORN_ATTACK", 65, 100, 25, "EFFECT_HIT", 0, 0),
+            ("MOVE_SLAM", 80, 75, 20, "EFFECT_HIT", 0, 0),
+            ("MOVE_WING_ATTACK", 60, 100, 35, "EFFECT_HIT", 2, 0),
+            ("MOVE_BUBBLE_BEAM", 65, 100, 20, "EFFECT_SPEED_DOWN_HIT", 11, 10),
+            ("MOVE_CONSTRICT", 10, 100, 35, "EFFECT_SPEED_DOWN_HIT", 0, 10),
+            ("MOVE_RAZOR_LEAF", 55, 95, 25, "EFFECT_HIGH_CRITICAL", 12, 0),
+            ("MOVE_SLASH", 70, 100, 20, "EFFECT_HIGH_CRITICAL", 0, 0),
+            ("MOVE_SLEEP_POWDER", 0, 75, 15, "EFFECT_SLEEP", 12, 0),
+            ("MOVE_SPORE", 0, 100, 15, "EFFECT_SLEEP", 12, 0),
+            ("MOVE_AERIAL_ACE", 60, 0, 20, "EFFECT_ALWAYS_HIT", 2, 0),
+            ("MOVE_SMOKESCREEN", 0, 100, 20, "EFFECT_ACCURACY_DOWN", 0, 0),
+        ];
+        for (name, power, accuracy, pp, effect, move_type, chance) in expect {
+            let m = &data.moves[name];
+            assert_eq!(
+                (m.power, m.accuracy, m.pp, m.effect.as_str(), m.move_type, m.secondary_chance),
+                (power, accuracy, pp, effect, move_type, chance),
+                "{name}"
+            );
+            // The level-up rules count it as a move the battles run (BL-2967).
+            assert!(core.ids.contains_key(name));
+        }
+
+        // Aerial Ace never misses: no accuracy roll even against the highest evasion.
+        let attacker = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0);
+        let mut defender = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0);
+        let mut aerial_ace = data.moves["MOVE_AERIAL_ACE"].clone();
+        aerial_ace.accuracy = 1;
+        let mut blind = attacker.clone();
+        blind.stages[5] = 0;
+        defender.stages[6] = 12;
+        let mut rng = Rng { state: 0, calls: 0 };
+        assert!(accuracy_and_critical(&aerial_ace, 1, 1, &blind, &defender, &mut rng).0);
+        assert_eq!(rng.calls, 1);
+        defender.stages[6] = 6;
+
+        // Slash and Razor Leaf use the high critical-hit stage.
+        let crit_seed = (0..u32::MAX)
+            .find(|seed| {
+                let mut candidate = Rng { state: *seed, calls: 0 };
+                let value = candidate.next();
+                value % 8 == 0 && value % 16 != 0
+            })
+            .unwrap();
+        for name in ["MOVE_SLASH", "MOVE_RAZOR_LEAF"] {
+            let mut mv = data.moves[name].clone();
+            mv.accuracy = 0;
+            let mut rng = Rng { state: crit_seed, calls: 0 };
+            assert!(accuracy_and_critical(&mv, 1, 1, &attacker, &defender, &mut rng).1, "{name}");
+        }
+
+        // Bubble Beam and Constrict lower Speed one stage at their 10% chance.
+        let proc_seed = (0..u32::MAX)
+            .find(|seed| {
+                let mut candidate = Rng { state: *seed, calls: 0 };
+                candidate.next() % 100 == 5
+            })
+            .unwrap();
+        for name in ["MOVE_BUBBLE_BEAM", "MOVE_CONSTRICT"] {
+            let mut battle = Battle::from_matchup(&data, attacker.clone(), defender.clone(), proc_seed);
+            battle.damaging_secondary(&data.moves[name], 1, false);
+            assert_eq!(battle.mons[1].stages[2], 5, "{name}");
+        }
+
+        // Spore puts the foe to sleep; Smokescreen lowers its accuracy; Horn Attack deals damage. Each
+        // through a whole turn, costing one PP.
+        let mut slept = false;
+        let mut blinded = false;
+        let mut hurt = false;
+        for seed in 0..4096 {
+            for (name, done) in [("MOVE_SPORE", &mut slept), ("MOVE_SMOKESCREEN", &mut blinded), ("MOVE_HORN_ATTACK", &mut hurt)] {
+                if *done {
+                    continue;
+                }
+                let mut fixture = Battle::new(&data, seed);
+                fixture.flags = 2;
+                fixture.mons[0].moves[0] = name.into();
+                fixture.mons[0].pp[0] = data.moves[name].pp;
+                let hp = fixture.mons[1].hp;
+                fixture.play(&data, 0).unwrap();
+                assert_eq!(fixture.mons[0].pp[0], data.moves[name].pp - 1, "{name}");
+                *done = match name {
+                    "MOVE_SPORE" => fixture.mons[1].status & 7 != 0,
+                    "MOVE_SMOKESCREEN" => fixture.mons[1].stages[5] == 5,
+                    _ => fixture.mons[1].hp < hp,
+                };
+            }
+            if slept && blinded && hurt {
+                break;
+            }
+        }
+        assert!(slept && blinded && hurt, "spore {slept}, smokescreen {blinded}, horn attack {hurt}");
     }
 
     #[test]

@@ -43,7 +43,10 @@ for name in all_species_names:
     ev_yield=[int(re.search(r'\.'+key+r' = (\d+)',b)[1]) for key in
               ['evYield_HP','evYield_Attack','evYield_Defense','evYield_Speed','evYield_SpAttack','evYield_SpDefense']]
     species.append(dict(name=name, base=bases, moves=moves, exp_yield=exp_yield, ev_yield=ev_yield))
-needed_moves = {'MOVE_SCRATCH', 'MOVE_GROWL', 'MOVE_TACKLE', 'MOVE_TAIL_WHIP', 'MOVE_SAND_ATTACK', 'MOVE_QUICK_ATTACK', 'MOVE_STRING_SHOT', 'MOVE_POISON_STING', 'MOVE_HARDEN', 'MOVE_THUNDER_SHOCK', 'MOVE_PECK', 'MOVE_LEER', 'MOVE_KARATE_CHOP', 'MOVE_LOW_KICK', 'MOVE_DEFENSE_CURL', 'MOVE_ROCK_THROW', 'MOVE_BIND', 'MOVE_ROCK_TOMB', 'MOVE_EMBER', 'MOVE_WATER_GUN', 'MOVE_VINE_WHIP', 'MOVE_LEECH_SEED', 'MOVE_LEECH_LIFE', 'MOVE_POUND', 'MOVE_WRAP', 'MOVE_SING', 'MOVE_TELEPORT', 'MOVE_ABSORB', 'MOVE_RAPID_SPIN', 'MOVE_RECOVER', 'MOVE_SWIFT', 'MOVE_BUBBLE', 'MOVE_WATER_SPORT', 'MOVE_WITHDRAW', 'MOVE_GUST', 'MOVE_KINESIS', 'MOVE_CONFUSION'}
+needed_moves = {'MOVE_SCRATCH', 'MOVE_GROWL', 'MOVE_TACKLE', 'MOVE_TAIL_WHIP', 'MOVE_SAND_ATTACK', 'MOVE_QUICK_ATTACK', 'MOVE_STRING_SHOT', 'MOVE_POISON_STING', 'MOVE_HARDEN', 'MOVE_THUNDER_SHOCK', 'MOVE_PECK', 'MOVE_LEER', 'MOVE_KARATE_CHOP', 'MOVE_LOW_KICK', 'MOVE_DEFENSE_CURL', 'MOVE_ROCK_THROW', 'MOVE_BIND', 'MOVE_ROCK_TOMB', 'MOVE_EMBER', 'MOVE_WATER_GUN', 'MOVE_VINE_WHIP', 'MOVE_LEECH_SEED', 'MOVE_LEECH_LIFE', 'MOVE_POUND', 'MOVE_WRAP', 'MOVE_SING', 'MOVE_TELEPORT', 'MOVE_ABSORB', 'MOVE_RAPID_SPIN', 'MOVE_RECOVER', 'MOVE_SWIFT', 'MOVE_BUBBLE', 'MOVE_WATER_SPORT', 'MOVE_WITHDRAW', 'MOVE_GUST', 'MOVE_KINESIS', 'MOVE_CONFUSION',
+                # BL-2968 batch 1 (D-57): moves the early kinds learn whose effects the battles already run.
+                'MOVE_HORN_ATTACK', 'MOVE_SLAM', 'MOVE_WING_ATTACK', 'MOVE_BUBBLE_BEAM', 'MOVE_CONSTRICT', 'MOVE_RAZOR_LEAF',
+                'MOVE_SLASH', 'MOVE_SLEEP_POWDER', 'MOVE_SPORE', 'MOVE_AERIAL_ACE', 'MOVE_SMOKESCREEN'}
 moves = {}
 for name in sorted(list(needed_moves)):
     b = block(moves_text, name)
