@@ -55,6 +55,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          echo 'THROWAWAY TEST (not to be merged): decide fails on purpose; windows must still run'; exit 1
           say() { echo "build=$1" >> "$GITHUB_OUTPUT"; echo "build=$1: $2"; }
           case "$EVENT" in
             workflow_dispatch) say true 'run by hand'; exit 0 ;;
