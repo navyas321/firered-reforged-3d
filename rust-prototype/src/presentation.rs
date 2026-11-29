@@ -25,6 +25,8 @@ pub(super) struct Art {
     kit_tree: Handle<Scene>,
     /// Route 1's signpost (BL-3047 W1, LS-6), when the player's import has it (Setup's kit recipe 2).
     kit_signpost: Option<Handle<Scene>>,
+    /// Pallet Town's white fence, one section along x, and its length in tiles (BL-3047, LS-5).
+    kit_fence: Option<(Handle<Scene>, f32)>,
     kit_grass_piece: Handle<Scene>,
     kit_flower: Handle<Scene>,
     kit_cliff: Handle<StandardMaterial>,
@@ -306,6 +308,15 @@ pub(super) fn setup(
             let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
             let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/signpost.glb");
             file.exists().then(|| scene("letsgo/kit/signpost.glb"))
+        },
+        kit_fence: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let manifest = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
+            std::fs::read_to_string(manifest)
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| v["fence"]["size"][0].as_f64())
+                .map(|len| (scene("letsgo/kit/fence.glb"), len as f32))
         },
         kit_grass_piece: scene("letsgo/kit/grass.glb"),
         kit_flower: scene("letsgo/kit/flower.glb"),
@@ -1027,6 +1038,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                             tree(c, &a, x as f32 + 0.5, z as f32 + 0.5);
                         }
                     }
+                } else if tile == b'X' && !covered && kit && a.kit_fence.is_some() && super::scenery_fit::FENCES.contains(&mid) {
+                    // A fence cell: Let's Go's fence is laid along the whole run below.
                 } else if tile == b'X' && !covered && kit {
                     c.spawn((Geometry, Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
                         Transform::from_translation(p + Vec3::Y * (0.25 + lift(p.x, p.z)) + origin()).with_scale(Vec3::new(0.98, 0.5, 0.98))));
@@ -1098,6 +1111,25 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                     );
                     c.entity(wave).insert((NotShadowCaster, NotShadowReceiver));
                 }
+            }
+        }
+    }
+    // FireRed's fence runs outdoors, as Let's Go's white fence (LS-5): whole sections, each stretched by
+    // the same factor so they start and end with the run (scenery_fit::spans), standing on the ground.
+    if let (true, Some((fence, len))) = (kit, &a.kit_fence) {
+        for run in super::scenery_fit::runs(m) {
+            let (factor, starts) = super::scenery_fit::spans(*len, &run);
+            let (from, to) = run.edges();
+            let each = (to - from) / starts.len() as f32;
+            for s in starts {
+                let mid = s + each / 2.;
+                let (x, z) = if run.along_x { (mid, run.line as f32) } else { (run.line as f32, mid) };
+                let turn = if run.along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
+                c.spawn((
+                    Geometry,
+                    SceneRoot(fence.clone()),
+                    Transform::from_translation(Vec3::new(x, lift(x, z), z) + origin()).with_rotation(turn).with_scale(Vec3::new(factor, 1., 1.)),
+                ));
             }
         }
     }

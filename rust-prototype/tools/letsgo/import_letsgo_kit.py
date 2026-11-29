@@ -82,9 +82,11 @@ def whole_model(d, texdir, out):
     piece_from_tris(m, texdir, tris, out, ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2))
     return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)])
 
-def cut_material(mdl, texdir, out, material):
+def cut_material(mdl, texdir, out, material, first_along_x=None):
     """Every triangle of one material in an area model, as a piece standing on y=0 (BL-3047 W1: Route 1's
-    signpost, which the area import drops, is placed on FireRed's sign cells instead)."""
+    signpost, which the area import drops, is placed on FireRed's sign cells instead). With
+    `first_along_x`, only the first mesh of that material running along x at least that long (one fence
+    section)."""
     m = gfbmdl.load(mdl)
     tris = []
     for grp in m['groups']:
@@ -92,6 +94,10 @@ def cut_material(mdl, texdir, out, material):
         if not any(m['materials'][p['material']]['name'] == material for p in mesh['polys']):
             continue
         n, cols = decode_vertices(mesh)
+        if first_along_x is not None:
+            xs_, zs_ = [p[0] for p in cols[0]], [p[2] for p in cols[0]]
+            if tris or max(xs_) - min(xs_) < first_along_x or max(zs_) - min(zs_) > 50:
+                continue
         nr = norms(cols, n)
         for poly in mesh['polys']:
             if m['materials'][poly['material']]['name'] != material:
@@ -174,6 +180,10 @@ def main(romfs, out):
     rmdl = max(rfiles, key=lambda f: len(f[1]))[1]
     manifest['signpost'] = dict(path='letsgo/kit/signpost.glb', source='area02/road001_00 bm_signboard01_01',
                                 **cut_material(rmdl, area, os.path.join(kit, 'signpost.glb'), 'bm_signboard01_01'))
+    # Pallet Town's white fence, one section along x (LS-5): laid along FireRed's fence runs where an area
+    # model has none (Route 1)
+    manifest['fence'] = dict(path='letsgo/kit/fence.glb', source='area02/town001_00 fence01_01_area02',
+                             **cut_material(mdl, area, os.path.join(kit, 'fence.glb'), 'fence01_01_area02', first_along_x=300))
     # ground textures for tiles
     for name in ('grass01_com', 'soil01_com', 'cliff01_com', 'rock01_com'):
         shutil.copy2(os.path.join(area, name + '.png'), os.path.join(kit, name + '.png'))
