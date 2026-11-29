@@ -6,33 +6,38 @@ Pokémon FireRed, rebuilt as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.4.0: a real team
+### What's new in 0.5.0: a new look
 
-- **All 151 Pokémon in 3D.** Every Pokémon has its Let's Go model, size and idle animation, from your own copy of Let's Go.
-- **Your progress is kept, with no setting to turn on.** The game continues from your save when it starts. Save with F5, or in Settings. If the game closes before you save, it offers the last recovery point (after a battle, a heal or a new map) next time.
-- **Battles start and end like FireRed.** The screen flashes, the lines come one at a time (hold Space or A to speed them up), the Poké Ball flies and shakes, and the battle returns to the field by itself.
-- **A team that fights together.** When your Pokémon faints and others can still fight, you choose who goes in next. Switch Pokémon during a battle with 6, or RT on a controller; a switch costs your turn. You lose only when your whole team has fainted.
-- **Pokémon grow.** Experience is shared between the Pokémon that fought, and they level up by FireRed's rules, their stats growing with them.
-- **The Team screen.** Press T, or X on a controller, to see your six with their levels and HP and to change their order. The first healthy one goes into battle first.
-- **Healing.** Talk to the nurse at a Pokémon Center, across the counter, or to Mom at home, and your team is healed. The Pokémon Center you heal at is where you wake up after a loss.
-- **Poké Balls.** Any Mart clerk tops you up to 10 Poké Balls, for free.
-- **Smaller fixes.** Wild Pokémon in the grass keep off people. *I'm stuck* also frees you from a stuck event. With Steam running, keyboard keys are no longer ignored while a controller button is held. If adding game files fails partway, Setup says what went wrong instead of waiting forever. Money is shown with a $ sign.
+- **The start menu.** Press Enter, or Menu on a controller, wherever you can walk. Your team is on the left with their pictures, levels, HP, status and gender, the place and play time top left, your money top right, and FireRed's own help line for each entry. POKéMON opens the Team screen, SAVE asks *Would you like to save the game?* first, OPTION opens Settings, EXIT closes it. The world stands still while it is open.
+- **Every Pokémon has a picture in the menu**: its 3D model, else its FireRed battle sprite, else its first letter, so the menu works with or without your Let's Go files.
+- **New lettering and panels** in the menu, written in the Poppins font. POKé BALL and POKéMON now show their accent, as in FireRed.
+- **Pokémon learn their moves.** At each new level a Pokémon learns its FireRed move; with four already it asks *Forget which move?* Eleven more moves now work in battles. A move the battles can't run yet is remembered and offered at a later level-up in a later version.
+- **Pokémon that grew in 0.4.0 are offered the moves they missed**, the next time they level up.
+- **People and Pokémon keep their colour in the shade.**
+- **Battle boxes** show each Pokémon's name, level, status and HP bar.
+- **Prompts follow the device you're using.** Buttons are named for your controller or your keyboard, whichever you touched last. Keys sent by software that copies a controller, such as Steam's desktop layout, are ignored while you use the controller.
+- **No sound while the game's window is hidden.**
+- **Play time** is counted and saved; an older save starts from 0:00.
+- **Space talks** in the field; Enter now opens the menu (it still continues text in a conversation).
 
-**Updating from 0.3.0:** open the new setup and click **Update to version 0.4.0**; your save and settings are kept. To get all 151 Pokémon, then click **Add or change game files**: Setup says *Added by an older version. Choose your files again to get all 151 Pokémon.* Choose your Let's Go files and keys again and click **Add files**; it takes a few minutes. The first time 0.4.0 saves, it keeps a copy of your 0.3.0 save beside it, as *native-state.format1.bak*.
+**Updating from 0.4.0:** open the new setup and click **Update to version 0.5.0**. Your save and settings are kept, and the save format is unchanged.
 
 **Not yet:**
 
-- There is no start menu yet, so there are no Bag, Pokédex or Trainer Card screens, and items can't be used. Settings, the Team screen and saving have their own keys.
-- Pokémon level up but don't learn new moves yet, and they don't evolve.
-- The team works in wild battles. In trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights, and the Pokémon button is greyed.
+- The menu's Bag, Pokédex and Trainer Card screens aren't built yet, so those entries don't show, and items can't be used.
+- Options still has its old look.
+- Pokémon don't evolve yet.
 - The PC only counts the Pokémon sent to it; it can't be opened yet.
-- There is no shop: Poké Balls come free from Mart clerks.
-- Healing plays no jingle, and the game has no other sound effects outside the music yet.
+- These moves the early Pokémon learn by level 25 don't work in battles yet, so they are remembered for later: ACID, ASTONISH, BITE, CURSE, DISABLE, DOUBLE KICK, DOUBLE SLAP, DOUBLE TEAM, ENCORE, FOCUS ENERGY, FOLLOW ME, FURY ATTACK, FURY SWIPES, GROWTH, HELPING HAND, HYPER FANG, MAGNITUDE, METAL CLAW, MINIMIZE, MUD SPORT, POISON POWDER, PURSUIT, ROLLOUT, SCARY FACE, SELF DESTRUCT, STUN SPORE, SUPERSONIC, SWEET SCENT, THUNDER WAVE, WHIRLWIND, YAWN.
+- The team works in wild battles. In trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights.
 - Nicknames can't be set yet.
+- There is no shop: Poké Balls come free from Mart clerks.
+- The game has no sound effects outside the music yet.
 - Past Route 4, some wild Pokémon know moves the battles can't run yet, so they can't be battled.
 - Gastly, Koffing and Weezing are shown without their gas.
-- Some letters show plainly until a font with them arrives: "POKE BALL" without its accent, and NIDORAN F and NIDORAN M without their signs.
+- NIDORAN F and NIDORAN M show without their signs.
+- Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.
 
-The start menu with the Bag and the Pokédex, new moves, evolution and the shop are next.
+The Bag, the Pokédex, the Trainer Card, evolution and the PC are next.
 
 See the [README](https://github.com/navyas321/firered-reforged-3d#readme) for controls and questions.

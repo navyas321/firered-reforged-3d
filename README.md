@@ -17,6 +17,7 @@
 - **One-file setup.** Download one file and open it. A first-time setup screen, like the ones Switch emulators use, lets you point it at your own game files with **Browse** buttons and does the rest.
 - **Controller support.** Xbox and PlayStation controllers work without any setup, and every on-screen prompt shows the button on the controller you are holding.
 - **Fullscreen and sharp graphics.** Switch to borderless fullscreen with one key, and the 3D world is drawn at 1080p, or at your screen's own resolution (up to 4K) in fullscreen.
+- **FireRed's start menu, in a new look.** Press Enter, or Menu on a controller: your team with their pictures, the place, play time and money, and FireRed's own help line. Your Pokémon learn their moves as they level up.
 - **A team that fights together.** Switch Pokémon in battle, choose who goes in when one faints, share the experience and watch them level up. The Team screen shows your six and changes their order.
 - **Wild Pokémon you can see.** In the tall grass of Routes 1 to 4, Route 22 and Viridian Forest, wild Pokémon walk around; walk into one to battle it. To play with FireRed's hidden encounters instead, turn off *Wild Pokemon walk around* in Settings.
 - **Battle music** from your own FireRed file, and a game speed of 1x, 2x or 4x for walking around.
@@ -27,7 +28,8 @@
 | | |
 |---|---|
 | ![Route 1](docs/screenshots/reforged-route1.jpg) | ![Rival battle](docs/screenshots/reforged-battle.jpg) |
-| ![Controller prompts](docs/screenshots/reforged-controller.jpg) | ![Setup: your game files](docs/screenshots/reforged-setup-files.jpg) |
+| ![The start menu](docs/screenshots/reforged-menu.jpg) | ![Controller prompts](docs/screenshots/reforged-controller.jpg) |
+| ![Setup: your game files](docs/screenshots/reforged-setup-files.jpg) | |
 
 ## Install
 
