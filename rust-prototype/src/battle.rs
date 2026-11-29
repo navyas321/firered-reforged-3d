@@ -3313,6 +3313,29 @@ mod tests {
         assert!(saw_blocked_turn);
     }
 
+    /// BL-2916 / BL-3010 (N-11): every kind a battle-ready kind evolves into by level is battle-ready, so an
+    /// evolution never has to wait for battle data.
+    #[test]
+    fn every_level_evolution_of_a_battle_ready_kind_is_battle_ready() {
+        let data = Data::source();
+        let core = crate::core::Data::source();
+        let ready = |name: &str| data.species.iter().any(|s| s.name.eq_ignore_ascii_case(name));
+        let mut missing = Vec::new();
+        for s in &data.species {
+            let Some(id) = core.ids.get(&format!("SPECIES_{}", s.name.to_ascii_uppercase())) else { continue };
+            for (method, _, into) in &core.species[id].evolutions {
+                if method != "EVO_LEVEL" {
+                    continue;
+                }
+                let name = core.ids.iter().find(|(k, v)| **v == *into && k.starts_with("SPECIES_")).map(|(k, _)| k[8..].to_string()).unwrap_or_default();
+                if !ready(&name) {
+                    missing.push(format!("{} -> {name}", s.name));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "evolutions into kinds with no battle data: {missing:?}");
+    }
+
     /// BL-2989 G2: every battle move has a category; with the split GUST and SWIFT are special and
     /// RAZOR LEAF and VINE WHIP physical; without it, FireRed's by-type answer is unchanged.
     #[test]

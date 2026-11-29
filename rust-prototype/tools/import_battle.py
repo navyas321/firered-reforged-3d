@@ -30,7 +30,11 @@ party = read('src/data/trainer_parties.h')
 assert re.search(r'sParty_RivalOaksLabSquirtle\[\].*?\.iv = 0,.*?\.lvl = 5,.*?SPECIES_SQUIRTLE', party, re.S)
 assert 'AI_SCRIPT_CHECK_BAD_MOVE | AI_SCRIPT_TRY_TO_FAINT | AI_SCRIPT_CHECK_VIABILITY' in trainer
 species = []
-all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata', 'Caterpie', 'Metapod', 'Butterfree', 'Weedle', 'Kakuna', 'Beedrill', 'Pikachu', 'Spearow', 'Mankey', 'Geodude', 'Onix', 'Sandshrew', 'Zubat', 'Paras', 'Clefairy', 'Ekans', 'Nidoran_F', 'Nidoran_M', 'Jigglypuff', 'Abra', 'Bellsprout', 'Oddish', 'Staryu', 'Starmie', 'Horsea', 'Goldeen', 'Shellder', 'Pidgeotto', 'Raticate', 'Kadabra']
+all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata', 'Caterpie', 'Metapod', 'Butterfree', 'Weedle', 'Kakuna', 'Beedrill', 'Pikachu', 'Spearow', 'Mankey', 'Geodude', 'Onix', 'Sandshrew', 'Zubat', 'Paras', 'Clefairy', 'Ekans', 'Nidoran_F', 'Nidoran_M', 'Jigglypuff', 'Abra', 'Bellsprout', 'Oddish', 'Staryu', 'Starmie', 'Horsea', 'Goldeen', 'Shellder', 'Pidgeotto', 'Raticate', 'Kadabra',
+                     # BL-2916 / BL-3010: every kind a battle-ready kind evolves into by level (N-11).
+                     'Ivysaur', 'Venusaur', 'Charmeleon', 'Charizard', 'Wartortle', 'Blastoise', 'Pidgeot', 'Fearow',
+                     'Arbok', 'Sandslash', 'Nidorina', 'Nidorino', 'Golbat', 'Gloom', 'Weepinbell', 'Parasect', 'Primeape',
+                     'Graveler', 'Seadra', 'Seaking']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in

@@ -172,6 +172,7 @@ pub(super) fn drive(
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
     log: Query<&Text, With<battle_screen::Log>>,
+    evo: Res<super::evolution_screen::Evolution>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -578,6 +579,19 @@ pub(super) fn drive(
         Stage::Back => {
             if director.returning() {
                 shot(&mut c, sm, format!("{tag}-return"));
+                return;
+            }
+            // A level-up past the kind's evolution level evolves it after the battle (BL-3010; the owed case's
+            // Bulbasaur reaches 25): B stops it in the hold, A closes FireRed's "stopped evolving" line.
+            if let Some(run) = &evo.run {
+                if sm.stage_frames % 10 == 0 {
+                    let stopped = run.phase == super::evolution_screen::Phase::Stopped;
+                    keys.press(if stopped { KeyCode::Space } else { KeyCode::ShiftLeft });
+                }
+                return;
+            }
+            // Not started yet: the battle's level-ups are still queued for it (it starts the next frame).
+            if evo.blocks_field() || !evo.queue.is_empty() || !battle.evolve_after.is_empty() {
                 return;
             }
             // A whiteout's lines are read first (the lose case).
