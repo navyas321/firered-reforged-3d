@@ -34,6 +34,8 @@ param(
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
     [switch]$InPlace,
+    # Tests only: the pause after a start in milliseconds (the default is four seconds, none with -InPlace).
+    [int]$StartGapMs = -1,
     # Builds from before the commit stamp (finding when something broke): the result is still deleted
     # first and must be newer than the run, but it carries no commit or start time to check.
     [switch]$Unstamped
@@ -232,12 +234,16 @@ try {
     try {
         try { $gateOwned = $gate.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $gateOwned = $true }
         try { $p = Start-Process @how } catch { throw "${Mode}: could not start the game ($game): $($_.Exception.Message)" }
-        if (!$InPlace) { Start-Sleep -Milliseconds 4000 }  # fg-wait-ok: four seconds
+        # Read at once: a process that has ended before its handle is first read gives no exit code, and a
+        # game that loses the graphics device ends within a second or two, inside the pause below (found by
+        # the build session: such runs showed "no result file" and never their exit code).
+        $null = $p.Handle
+        $gap = if ($StartGapMs -ge 0) { $StartGapMs } elseif ($InPlace) { 0 } else { 4000 }
+        if ($gap) { Start-Sleep -Milliseconds $gap }  # fg-wait-ok: four seconds at most
     } finally {
         if ($gateOwned) { $gate.ReleaseMutex() }
         $gate.Dispose()
     }
-    $null = $p.Handle  # keeps the exit code readable after the process ends
     if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
         $p.Kill()
         throw "${Mode}: no end after $TimeoutSeconds s (stopped)"

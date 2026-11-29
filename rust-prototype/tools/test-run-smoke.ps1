@@ -42,11 +42,14 @@ $shell = (Get-Command powershell.exe).Source
 $commit = 'test-build-1'
 $wrong = @()
 try {
-    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick', 'lost-once', 'lost-twice', 'three'
+    # 'lost-early' is 'lost-once' with the pause after a start in force: the game has ended before the pause
+    # is over, as a real lost start does, and its exit code must still be read.
+    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick', 'lost-once', 'lost-early', 'lost-twice', 'three'
     foreach ($case in $cases) {
         $stamp = if ($case -like 'dirty*') { "$commit-dirty-0123456789ab" } else { $commit }
-        $do = if ($case -like 'dirty*') { 'pass' } else { $case }
+        $do = if ($case -like 'dirty*') { 'pass' } elseif ($case -eq 'lost-early') { 'lost-once' } else { $case }
         $quick = @{ Quick = ($case -eq 'dirty-quick') }
+        if ($case -eq 'lost-early') { $quick.StartGapMs = 1500 }
         ('{"passed":true,"commit":"' + $stamp + '","started":1}') | Set-Content -Encoding ascii $result
         (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
         $passed = $true
@@ -56,13 +59,13 @@ try {
             $out = & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $stamp -TimeoutSeconds 60 @quick
             # BL-3081: a run started again after a lost device says so; an ordinary pass says it was not.
             $again = [int]$out.device_lost_retries
-            if ($case -eq 'lost-once' -and $again -ne 1) { throw "passed, but device_lost_retries is $again, not 1" }
+            if ($case -in 'lost-once', 'lost-early' -and $again -ne 1) { throw "passed, but device_lost_retries is $again, not 1" }
             if ($case -eq 'pass' -and $again -ne 0) { throw "passed, but device_lost_retries is $again, not 0" }
         } catch {
             $passed = $false
             $why = $_.Exception.Message
         }
-        $want = $case -in 'pass', 'dirty-quick', 'lost-once'
+        $want = $case -in 'pass', 'dirty-quick', 'lost-once', 'lost-early'
         $said = if ($passed) { 'passed' } else { "failed ($why)" }
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         Write-Output ('{0,-12} {1}' -f $case, $said)
