@@ -1857,6 +1857,27 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     return Err(format!("{}: DESTINY BOND is not built yet", r.move_id));
                 }
             }
+            // Cmd_selectfirstvalidtarget: the first battler that is not the user and is in (a single battle: the foe).
+            "selectfirstvalidtarget" => r.foe = 1 - actor,
+            // Cmd_jumpifnexttargetvalid: only a double battle has a next target; in a single battle it goes on.
+            "jumpifnexttargetvalid" => {}
+            // Cmd_magnitudedamagecalculation: Random() % 100 picks MAGNITUDE 4 to 10 (5, 10, 20, 30, 20, 10, 5 in
+            // 100) and its power (10 to 150), the number in gBattleTextBuff1; the target as selectfirstvalidtarget.
+            "magnitudedamagecalculation" => {
+                let roll = b.rng.next() % 100;
+                let (power, magnitude) = match roll {
+                    0..=4 => (10, 4),
+                    5..=14 => (30, 5),
+                    15..=34 => (50, 6),
+                    35..=64 => (70, 7),
+                    65..=84 => (90, 8),
+                    85..=94 => (110, 9),
+                    _ => (150, 10),
+                };
+                r.dynamic_power = power;
+                r.buff1 = magnitude.to_string();
+                r.foe = 1 - actor;
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2004,6 +2025,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: moves that hit every foe (EARTHQUAKE, MAGNITUDE), single battles.
+    "selectfirstvalidtarget", "jumpifnexttargetvalid", "magnitudedamagecalculation",
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
     // M3: damage by level, friendship and HP.
@@ -4196,6 +4219,48 @@ old {:?}", new.log, old.log);
         assert_eq!((hp, log.last().map(String::as_str)), (999, Some("But it failed!")));
         let (hp, log, _) = go(1, &|b| b.protected[1] = true);
         assert_eq!((hp, log.last().map(String::as_str)), (999, Some("Foe PIDGEY protected itself!")));
+    }
+
+    /// M3: EARTHQUAKE and MAGNITUDE (BattleScript_HitsAllWithUndergroundBonusLoop, one target in a single
+    /// battle): they reach a Pokémon underground at double damage. MAGNITUDE draws its strength first, says
+    /// "MAGNITUDE n!" and hits at that power (4 to 10 in 5, 10, 20, 30, 20, 10, 5 out of 100).
+    #[test]
+    fn earthquake_and_magnitude_hit_dig_for_double() {
+        let (d, all) = data();
+        for m in ["MOVE_EARTHQUAKE", "MOVE_MAGNITUDE"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let go = |m: &str, seed: u32, dug: bool| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            if dug {
+                b.mons[1].status3 |= 1 << 7;
+            }
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (999 - b.mons[1].hp, b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>())
+        };
+        let (plain, _) = go("MOVE_EARTHQUAKE", 3, false);
+        let (dug, _) = go("MOVE_EARTHQUAKE", 3, true);
+        assert!(plain > 0 && dug > plain * 3 / 2, "{plain} {dug}");
+        let mut seen = [0; 11];
+        for seed in 1..400 {
+            let (dealt, log) = go("MOVE_MAGNITUDE", seed, false);
+            let n: usize = log.iter().find_map(|l| l.strip_prefix("MAGNITUDE ").and_then(|x| x.strip_suffix('!'))).expect("the line").parse().unwrap();
+            assert!((4..=10).contains(&n), "{log:?}");
+            assert_eq!(log[0], "BULBASAUR used MAGNITUDE!");
+            if dealt > 0 {
+                seen[n] += 1;
+            }
+        }
+        assert!(seen[4] > 5 && seen[7] > 90 && seen[10] > 5 && seen[7] > seen[6] && seen[6] > seen[5], "{seen:?}");
+        let (_, log) = go("MOVE_MAGNITUDE", 5, true);
+        assert!(!log.iter().any(|l| l.ends_with("attack missed!")), "MAGNITUDE reaches DIG: {log:?}");
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
