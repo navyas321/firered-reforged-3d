@@ -84,6 +84,7 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_RECHARGE", 29),
     ("MOVE_EFFECT_ALL_STATS_UP", 34),
     ("MOVE_EFFECT_SP_ATK_TWO_DOWN", 59),
+    ("MOVE_EFFECT_ATK_DEF_DOWN", 37),
 ];
 
 /// gBattleWeather's groups (include/constants/battle.h).
@@ -1046,6 +1047,8 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         // ALL_STATS_UP (ANCIENT POWER, SILVER WIND) and SP_ATK_TWO_DOWN (OVERHEAT, PSYCHO BOOST): their scripts
         // (battle_script_commands.c 2682, 2765), no status flag to test first.
         34 => return Ok(Then::Call("BattleScript_AllStatsUp")),
+        // ATK_DEF_DOWN (SUPERPOWER, 2707): its script, the user's ATTACK and DEFENSE one each.
+        37 => return Ok(Then::Call("BattleScript_AtkDefDown")),
         59 => return Ok(Then::Call("BattleScript_SAtkDown2")),
         // RECOIL_25 (TAKE DOWN, STRUGGLE) and RECOIL_33 (DOUBLE-EDGE): a share of what the hit took, at least 1.
         14 | 38 => {
@@ -2135,6 +2138,34 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.multiplier = 2;
                 }
             }
+            // Cmd_psywavedamageeffect: a draw Random() % 16 until it is at most 10 (each draw made), then the
+            // user's level x (draw x 10 + 50) / 100. PSYWAVE.
+            "psywavedamageeffect" => {
+                let mut n = b.rng.next() % 16;
+                while n > 10 {
+                    n = b.rng.next() % 16;
+                }
+                r.damage = i64::from(b.mons[actor].level) * (i64::from(n) * 10 + 50) / 100;
+            }
+            // Cmd_presentdamagecalculation: Random() & 0xFF: below 102 power 40, below 178 80, below 204 120 (to
+            // BattleScript_HitFromCritCalc); else a quarter of the target's most HP back (at least 1): "already at
+            // full HP" when it is, else BattleScript_PresentHealTarget with DOESNT_AFFECT_FOE cleared. PRESENT.
+            "presentdamagecalculation" => {
+                let roll = b.rng.next() & 0xFF;
+                if roll < 204 {
+                    r.dynamic_power = if roll < 102 { 40 } else if roll < 178 { 80 } else { 120 };
+                    jump(&mut r, "BattleScript_HitFromCritCalc")?;
+                } else {
+                    let t = &b.mons[r.foe];
+                    r.damage = -(i64::from(t.stats[0] / 4).max(1));
+                    if t.hp == t.stats[0] {
+                        jump(&mut r, "BattleScript_AlreadyAtFullHp")?;
+                    } else {
+                        r.out.result &= !DOESNT_AFFECT_FOE;
+                        jump(&mut r, "BattleScript_PresentHealTarget")?;
+                    }
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2282,6 +2313,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: PSYWAVE, PRESENT (with ATK_DEF_DOWN, SUPERPOWER, in BUILT_EFFECTS).
+    "psywavedamageeffect", "presentdamagecalculation",
     // M3: COUNTER, MIRROR COAT, REVENGE.
     "counterdamagecalculator", "mirrorcoatdamagecalculator", "doubledamagedealtifdamaged",
     // M3: INGRAIN.
@@ -5180,6 +5213,80 @@ old {:?}", new.log, old.log);
         assert_eq!(returned("MOVE_MIRROR_COAT", false), (true, true), "no split: GRASS is special");
         assert_eq!(returned("MOVE_COUNTER", false), (true, false));
         set_on(false);
+    }
+
+    /// M3: PSYWAVE deals level x (50 to 150 in tens) / 100, redrawing above 10; PRESENT hits at 40, 80 or 120 (in
+    /// 102, 76, 26 out of 256) or heals the target a quarter (52 in 256; "HP is full!" at full); SUPERPOWER lowers
+    /// the user's ATTACK and DEFENSE after its hit.
+    #[test]
+    fn psywave_present_and_superpower() {
+        let (d, all) = data();
+        for m in ["MOVE_PSYWAVE", "MOVE_PRESENT", "MOVE_SUPERPOWER"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let go = |m: &str, seed: u32, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 500;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+            (b, log)
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 1..200 {
+            let (b, _) = go("MOVE_PSYWAVE", seed, &|_| {});
+            let dealt = 500 - b.mons[1].hp;
+            if dealt > 0 {
+                assert!((0..=10).any(|k| dealt == 40 * (50 + 10 * k) / 100), "{dealt}");
+                seen.insert(dealt);
+            }
+        }
+        // 40 x (50, 60, ... 150) / 100: 20, 24, 28, ... 60, eleven values.
+        assert_eq!(seen.len(), 11, "{seen:?}");
+        let (mut hits, mut heals, mut full) = (0, 0, 0);
+        for seed in 1..400 {
+            let (b, log) = go("MOVE_PRESENT", seed, &|_| {});
+            if b.mons[1].hp > 500 {
+                heals += 1;
+                assert_eq!(b.mons[1].hp, 500 + 999 / 4, "{log:?}");
+                assert!(log.contains(&"Foe PIDGEY regained health!".to_string()), "{log:?}");
+            } else if b.mons[1].hp < 500 {
+                hits += 1;
+            }
+            let (_, log) = go("MOVE_PRESENT", seed, &|b| b.mons[1].hp = 999);
+            if log.last().is_some_and(|l| l.ends_with("HP is full!")) {
+                full += 1;
+            }
+        }
+        assert!(heals > 40 && heals < 120 && hits > 250 && full > 40, "{heals} {hits} {full}");
+        // The three powers: no critical hit against BATTLE ARMOR, so each hit is 85 to 100 % of 40, 80 or 120's
+        // damage: bands at about 1, 2 and 3 times the smallest, in 102, 76 and 26 out of 204.
+        let mut dealt: Vec<u16> = (1..600)
+            .filter_map(|seed| {
+                let (b, _) = go("MOVE_PRESENT", seed, &|b| b.mons[1].ability = 4);
+                (b.mons[1].hp < 500).then(|| 500 - b.mons[1].hp)
+            })
+            .collect();
+        dealt.sort();
+        let least = u32::from(dealt[0]);
+        let band = |lo: u32, hi: u32| dealt.iter().filter(|&&x| u32::from(x) * 10 >= lo * least && u32::from(x) * 10 < hi * least).count();
+        let (one, two, three) = (band(10, 15), band(15, 27), band(27, 40));
+        let n = dealt.len();
+        assert_eq!(one + two + three, n, "{dealt:?}");
+        assert!(one * 100 > n * 38 && two * 100 > n * 26 && three * 100 > n * 6 && three * 100 < n * 22, "{one} {two} {three}");
+        // SUPERPOWER.
+        for seed in 1..10 {
+            let (b, log) = go("MOVE_SUPERPOWER", seed, &|_| {});
+            if b.mons[1].hp < 500 {
+                assert_eq!((b.mons[0].stages[0], b.mons[0].stages[1]), (5, 5), "{log:?}");
+            }
+        }
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
