@@ -23,7 +23,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Made from scratch.** This is a ground-up remake: a new game, written from nothing for today's PCs. It is not a ROM hack and it is not an emulator.
 - **Modern rules or FireRed's original: your choice.** One setting switches the whole game between Modern (each move is physical or special by itself, as in today's games; the PC's boxes from the menu; forgotten moves learned again) and FireRed original, which plays as the 2004 game did. Each rule can also be set by itself.
 - **Real 3D Pokémon, in the look of Let's Go.** All 151 as animated 3D models, not sprites stood up in a 3D scene, with Let's Go's scenery and people where they have been fitted, made from your own copy of the game.
-- **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break.
+- **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
 - **A team that grows.** Catch Pokémon, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
 - **A start screen and three save files.** CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave. Each save keeps earlier copies you can put back, so a save written by mistake is never the end of a game.
@@ -34,7 +34,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | | |
 |---|---|
 | ![Pallet Town](docs/screenshots/reforged-pallet.jpg) | ![Route 1](docs/screenshots/reforged-route1.jpg) |
-| *Pallet Town in Let's Go's scenery, from Professor Oak's lab, laid out exactly as FireRed's map.* | *Route 1 runs straight on from Pallet Town, with no loading in between.* |
+| *Pallet Town in Let's Go's scenery, laid out exactly as FireRed's map.* | *Route 1 runs straight on from Pallet Town, with no loading in between.* |
 | ![A battle](docs/screenshots/reforged-battle.jpg) | ![The start menu](docs/screenshots/reforged-menu.jpg) |
 | *Battles use FireRed's moves and numbers, with the Pokémon as 3D models.* | *FireRed's start menu with your team's pictures, in a modern look.* |
 | ![Learning a new move](docs/screenshots/reforged-learn.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |

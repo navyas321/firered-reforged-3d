@@ -110,7 +110,8 @@ Taken hidden and silent from a release build's own folder (as `tools/run-smoke.p
 | Picture | Arguments after `--capture <png> --ignore-controllers` |
 |---|---|
 | `reforged-wild.jpg`: wild Pokémon around Red | `--map route1 --at 18 11.4 3.0 --roaming --roam-seed 23 --capture-after 39 --no-hud` |
-| `reforged-pallet.jpg` | `--no-hud` |
+| `reforged-pallet.jpg` | `--no-hud --capture-after 8` |
+| `reforged-route1.jpg` | `--route --no-hud --capture-after 8` |
 | `reforged-battle.jpg`: the rival battle, Charmander's flame lit | `--battle --capture-after 8` |
 | `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
 | `reforged-rules.jpg` | the Team smoke's `option-rules.png` |
@@ -120,7 +121,7 @@ Taken hidden and silent from a release build's own folder (as `tools/run-smoke.p
 
 `--roaming` keeps the wild Pokémon walking in a capture run (test runs otherwise switch them off) and gives
 Red his starter, since they only come out for a player with a team. `--capture-after <seconds>` takes the
-picture after that much real time instead of on frame 160.
+picture after that much real time instead of on frame 160. Take scenery pictures with `--capture-after 8`: right after a start the leaf materials are not all ready on frame 160.
 
 Rules that hold for every change:
 
