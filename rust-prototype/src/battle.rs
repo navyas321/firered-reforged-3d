@@ -646,6 +646,24 @@ pub fn accuracy_and_critical(
     defender: &Mon,
     rng: &mut Rng,
 ) -> (bool, bool) {
+    if !accuracy_roll(mv, actor, flags, attacker, defender, rng) {
+        return (false, false);
+    }
+    if mv.power == 0 {
+        return (true, false);
+    }
+    (true, critical_roll(mv, flags, defender, rng))
+}
+
+/// Cmd_accuracycheck: whether the move hits (one draw, when the move checks accuracy at all).
+pub fn accuracy_roll(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
     // Accuracy 0 moves use scripts without Cmd_accuracycheck.
@@ -674,15 +692,17 @@ pub fn accuracy_and_critical(
         let (numerator, denominator) = RATIOS[combined];
         let accuracy = u32::from(mv.accuracy) * numerator / denominator;
         if u32::from(rng.next() % 100 + 1) > accuracy {
-            return (false, false);
+            return false;
         }
     }
-    if mv.power == 0 {
-        return (true, false);
-    }
+    true
+}
+
+/// Cmd_critcalc: whether this hit is a critical one.
+pub fn critical_roll(mv: &Move, flags: u8, defender: &Mon, rng: &mut Rng) -> bool {
     // Cmd_critcalc short-circuits before Random for critical-hit immunity.
     if matches!(defender.ability, 4 | 75) {
-        return (true, false);
+        return false;
     }
     // C evaluates the random roll before the first-battle critical gate.
     let divisor = if mv.effect == "EFFECT_HIGH_CRITICAL" {
@@ -691,7 +711,7 @@ pub fn accuracy_and_critical(
         16
     };
     let roll = rng.next() % divisor == 0;
-    (true, roll && flags & 1 != 0)
+    roll && flags & 1 != 0
 }
 
 #[derive(Clone, Debug, Serialize)]

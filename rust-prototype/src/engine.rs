@@ -6,8 +6,10 @@
 //! M2 builds the plain damaging move's path (BattleScript_EffectHit and the miss path). M3 adds the added
 //! effects a hit can have (setmoveeffect, seteffectwithchance and SetMoveEffect): poison, burn, freeze,
 //! paralysis, bad poison, confusion, flinching and TRI ATTACK's pick, with their lines; and stat changes
-//! (setstatchanger, statbuffchange, ChangeStatBuffs), from a move (GROWL) or as a hit's added effect. A command
-//! not built yet
+//! (setstatchanger, statbuffchange, ChangeStatBuffs), from a move (GROWL) or as a hit's added effect; and
+//! moves that hit two to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. Of
+//! the move's end (Cmd_moveend's cases) only MOVEEND_DEFROST is built; the others change nothing yet (no Rage,
+//! Synchronize, contact abilities or held items in a battle so far). A command not built yet
 //! stops the move with an error naming it, so how far the engine has got is never guessed. Behind a hidden
 //! switch until M4: today's battles still run `Battle::play`. The battle's names stay as they are (`mons`, `log`,
 //! `used`, `winner`, design note M0 part 2), so the screens read the new engine unchanged.
@@ -171,8 +173,19 @@ fn args_built(op: &str, args: &[String]) -> bool {
     let a = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     match op {
         "setmoveeffect" => effect_byte(a(0)).is_some(),
-        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER"),
-        "jumpifbyte" => a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some() && compare(a(0), 0, 0).is_some(),
+        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER") || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
+        "jumpifbyte" => {
+            compare(a(0), 0, 0).is_some()
+                && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some()) || (a(1) == "gMoveResultFlags" && result_flag(a(2)).is_some()))
+        }
+        "jumpifstatus" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status1_bits(a(1)).is_some(),
+        "jumpifhasnohp" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER"),
+        "jumpifhalfword" => a(0) == "CMP_EQUAL" && a(1) == "gChosenMove",
+        "copybyte" => a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT",
+        "addbyte" => a(0) == "sMULTIHIT_STRING + 4",
+        "copyarray" => a(0) == "gBattleTextBuff1" && a(1) == "sMULTIHIT_STRING",
+        "moveendto" | "moveendcase" | "moveendfrom" => moveend_case(a(0)).is_some(),
+        "moveendfromto" => moveend_case(a(0)).is_some() && moveend_case(a(1)).is_some(),
         "jumpifstatus2" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status2_bits(a(1)).is_some(),
         "setstatchanger" => stat_id(a(0)).is_some(),
         "statbuffchange" => stat_flags(a(0)).is_some(),
@@ -221,6 +234,54 @@ struct Run {
     scr: usize,
     /// gSpecialStatuses[].statLowered: an ability's "prevents stat loss" said once a move.
     stat_lowered: [bool; 2],
+    /// gMultiHitCounter, the hits shown in "Hit N time(s)!" and sMULTIHIT_EFFECT.
+    hits_left: u8,
+    hits: u8,
+    multihit_effect: u8,
+    /// gBattleScripting.moveendState, and whether a moveend command is being run again after a case's script.
+    moveend_state: u8,
+    moveend_again: bool,
+}
+
+/// Cmd_moveend's cases (include/constants/battle_script_commands.h).
+fn moveend_case(arg: &str) -> Option<u8> {
+    const CASES: [&str; 18] = [
+        "MOVEEND_RAGE", "MOVEEND_DEFROST", "MOVEEND_SYNCHRONIZE_TARGET", "MOVEEND_ON_DAMAGE_ABILITIES", "MOVEEND_IMMUNITY_ABILITIES",
+        "MOVEEND_SYNCHRONIZE_ATTACKER", "MOVEEND_CHOICE_MOVE", "MOVEEND_CHANGED_ITEMS", "MOVEEND_ATTACKER_INVISIBLE",
+        "MOVEEND_ATTACKER_VISIBLE", "MOVEEND_TARGET_VISIBLE", "MOVEEND_ITEM_EFFECTS_ALL", "MOVEEND_KINGSROCK_SHELLBELL",
+        "MOVEEND_SUBSTITUTE", "MOVEEND_UPDATE_LAST_MOVES", "MOVEEND_MIRROR_MOVE", "MOVEEND_NEXT_TARGET", "MOVEEND_COUNT",
+    ];
+    CASES.iter().position(|c| *c == arg).map(|i| i as u8).or_else(|| arg.parse().ok().filter(|n: &u8| *n <= 17))
+}
+const MOVEEND_COUNT: u8 = 17;
+
+/// The status1 bits jumpifstatus can test.
+fn status1_bits(arg: &str) -> Option<u32> {
+    Some(match arg {
+        "STATUS1_SLEEP" => 7,
+        "STATUS1_POISON" => 1 << 3,
+        "STATUS1_BURN" => 1 << 4,
+        "STATUS1_FREEZE" => 1 << 5,
+        "STATUS1_PARALYSIS" => 1 << 6,
+        "STATUS1_TOXIC_POISON" => 1 << 7,
+        "STATUS1_PSN_ANY" => (1 << 3) | (1 << 7),
+        "STATUS1_ANY" => 0xff,
+        _ => return None,
+    })
+}
+
+/// gMoveResultFlags by name.
+fn result_flag(arg: &str) -> Option<u8> {
+    Some(match arg {
+        "MOVE_RESULT_MISSED" => MISSED,
+        "MOVE_RESULT_SUPER_EFFECTIVE" => SUPER_EFFECTIVE,
+        "MOVE_RESULT_NOT_VERY_EFFECTIVE" => NOT_VERY_EFFECTIVE,
+        "MOVE_RESULT_DOESNT_AFFECT_FOE" => DOESNT_AFFECT_FOE,
+        "MOVE_RESULT_FAILED" => FAILED,
+        "MOVE_RESULT_FOE_ENDURED" => 1 << 6,
+        "MOVE_RESULT_NO_EFFECT" => NO_EFFECT,
+        _ => return None,
+    })
 }
 
 /// A move from the whole data, in the shape the checked rules take.
@@ -265,7 +326,7 @@ fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
 
 /// Shows a FireRed line. One with a placeholder the engine does not fill yet stops the move, named.
 fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), String> {
-    if let Some(text) = data.strings.get(id) {
+    if let Some(text) = data.strings.get(id).filter(|t| !t.is_empty()) {
         let l = line(b, data, text, r);
         if l.contains('{') {
             return Err(format!("{}: the line {id} has a placeholder not built yet: {l}", r.move_id));
@@ -465,10 +526,13 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
         buff2: String::new(),
         scr: actor,
         stat_lowered: [false; 2],
+        hits_left: 0,
+        hits: 0,
+        multihit_effect: 0,
+        moveend_state: 0,
+        moveend_again: false,
     };
-    let mut crit_roll = false;
-    // MOVEEND_DEFROST runs once: after its script returns, moveendall goes on past it.
-    let mut defrost_checked = false;
+
     eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
     for _ in 0..10_000 {
         let Some((op, args)) = data.instructions.get(r.pc).cloned() else { return Err(format!("ran off the scripts at {}", r.pc)) };
@@ -505,24 +569,46 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                 None => break,
             },
             "end" | "end2" | "end3" => break,
-            "moveendall" => {
-                // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target. The rest of the move's end
-                // (Synchronize, items, Rage) is not built yet.
-                let t = r.foe;
-                if !defrost_checked
-                    && b.mons[t].status & (1 << 5) != 0
-                    && b.mons[t].hp != 0
-                    && r.out.damage != 0
-                    && r.out.result & NO_EFFECT == 0
-                    && r.mv.move_type == 10
-                {
-                    defrost_checked = true;
-                    b.mons[t].status &= !(1 << 5);
+            // Cmd_moveend through its macros: each sets the state (setbyte sMOVEEND_STATE), then runs cases in
+            // mode 0 (to the end), 1 (one case) or 2 (up to a case). A case that shows something pushes this
+            // command and runs its script; on return the command goes on from the next case.
+            "moveendall" | "moveendcase" | "moveendfrom" | "moveendto" | "moveendfromto" => {
+                let case = |i: usize| moveend_case(arg(i)).ok_or_else(|| format!("{}: {op} {}", r.move_id, arg(i)));
+                let (start, mode, stop) = match op.as_str() {
+                    "moveendall" => (0, 0, 0),
+                    "moveendcase" => (case(0)?, 1, 0),
+                    "moveendfrom" => (case(0)?, 0, 0),
+                    "moveendto" => (0, 2, case(0)?),
+                    _ => (case(0)?, 2, case(1)?),
+                };
+                if !std::mem::take(&mut r.moveend_again) {
+                    r.moveend_state = start;
+                }
+                let mut shown = false;
+                while r.moveend_state != MOVEEND_COUNT && !shown {
+                    // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
+                    let t = r.foe;
+                    if r.moveend_state == 1
+                        && b.mons[t].status & (1 << 5) != 0
+                        && b.mons[t].hp != 0
+                        && r.out.damage != 0
+                        && r.out.result & NO_EFFECT == 0
+                        && r.mv.move_type == 10
+                    {
+                        b.mons[t].status &= !(1 << 5);
+                        shown = true;
+                    }
+                    r.moveend_state += 1;
+                    if (mode == 1 && !shown) || (mode == 2 && stop == r.moveend_state) {
+                        r.moveend_state = MOVEEND_COUNT;
+                    }
+                }
+                if shown {
+                    r.moveend_again = true;
                     r.stack.push(r.pc - 1);
                     jump(&mut r, "BattleScript_DefrostedViaFireMove")?;
                     continue;
                 }
-                break;
             }
             "jumpifnotmove" => {
                 if r.move_id != arg(0) {
@@ -544,16 +630,74 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             "setbyte" => match arg(0) {
                 "sDMG_MULTIPLIER" => r.multiplier = arg(1).parse().unwrap_or(1),
                 "cMULTISTRING_CHOOSER" => r.chooser = arg(1).parse().unwrap_or(0),
+                "sMULTIHIT_EFFECT" => r.multihit_effect = if arg(1) == "0" { 0 } else { effect_byte(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))? },
                 other => return Err(format!("{}: setbyte {other} is not built yet", r.move_id)),
             },
             "jumpifbyte" => {
-                if arg(1) != "cMULTISTRING_CHOOSER" {
-                    return Err(format!("{}: jumpifbyte on {} is not built yet", r.move_id, arg(1)));
-                }
-                let y = chooser_value(arg(2)).ok_or_else(|| format!("{}: jumpifbyte value {}", r.move_id, arg(2)))?;
-                if compare(arg(0), r.chooser, y).ok_or_else(|| format!("{}: jumpifbyte {}", r.move_id, arg(0)))? {
+                let (x, y) = match arg(1) {
+                    "cMULTISTRING_CHOOSER" => (r.chooser, chooser_value(arg(2))),
+                    "gMoveResultFlags" => (usize::from(r.out.result), result_flag(arg(2)).map(usize::from)),
+                    other => return Err(format!("{}: jumpifbyte on {other} is not built yet", r.move_id)),
+                };
+                let y = y.ok_or_else(|| format!("{}: jumpifbyte value {}", r.move_id, arg(2)))?;
+                if compare(arg(0), x, y).ok_or_else(|| format!("{}: jumpifbyte {}", r.move_id, arg(0)))? {
                     jump(&mut r, arg(3))?;
                 }
+            }
+            "jumpifstatus" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let bits = status1_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus {} is not built yet", r.move_id, arg(1)))?;
+                if b.mons[side].status & bits != 0 {
+                    jump(&mut r, arg(2))?;
+                }
+            }
+            "jumpifhasnohp" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                if b.mons[side].hp == 0 {
+                    jump(&mut r, arg(1))?;
+                }
+            }
+            // gChosenMove is the move being used: nothing calls another move yet (SLEEP TALK, METRONOME).
+            "jumpifhalfword" => {
+                if arg(0) != "CMP_EQUAL" || arg(1) != "gChosenMove" {
+                    return Err(format!("{}: jumpifhalfword {} {} is not built yet", r.move_id, arg(0), arg(1)));
+                }
+                if r.move_id == arg(2) {
+                    jump(&mut r, arg(3))?;
+                }
+            }
+            "jumpifmovehadnoeffect" => {
+                if r.out.result & NO_EFFECT != 0 {
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // Multi-hit moves.
+            "setmultihitcounter" => {
+                r.hits_left = match arg(0).parse::<u8>().unwrap_or(0) {
+                    0 => {
+                        // Two or three hits three times in eight each, four or five once in eight each.
+                        let n = (b.rng.next() & 3) as u8;
+                        if n > 1 { (b.rng.next() & 3) as u8 + 2 } else { n + 2 }
+                    }
+                    n => n,
+                };
+            }
+            "initmultihitstring" => r.hits = 0,
+            "addbyte" => r.hits += 1,
+            "copyarray" => r.buff1 = r.hits.to_string(),
+            "copybyte" => r.effect = r.multihit_effect,
+            "decrementmultihit" => {
+                r.hits_left = r.hits_left.saturating_sub(1);
+                if r.hits_left != 0 {
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // MoveValuesCleanUp.
+            "movevaluescleanup" => {
+                r.out.result = 0;
+                r.out.critical = false;
+                r.multiplier = 1;
+                r.effect = 0;
             }
             "jumpifstatus2" => {
                 let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
@@ -584,9 +728,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             // The move's turn.
             "attackcanceler" => {}
             "accuracycheck" => {
-                let (hit, critical) = battle::accuracy_and_critical(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng);
-                crit_roll = critical;
-                if !hit {
+                if !battle::accuracy_roll(&r.mv, actor, b.flags, &b.mons[actor], &b.mons[r.foe], &mut b.rng) {
                     r.out.result |= MISSED;
                     jump(&mut r, arg(0))?;
                 }
@@ -603,7 +745,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                     *pp = pp.saturating_sub(1);
                 }
             }
-            "critcalc" => r.out.critical = crit_roll,
+            "critcalc" => r.out.critical = battle::critical_roll(&r.mv, b.flags, &b.mons[r.foe], &mut b.rng),
             "damagecalc" | "typecalc" | "adjustnormaldamage" => {
                 if op == "damagecalc" {
                     let physical = battle::is_physical(b.split, &r.mv);
@@ -626,7 +768,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                     let damage = r.damage.min(u32::from(u16::MAX)) as u16;
                     let before = b.mons[r.foe].hp;
                     b.mons[r.foe].hp = before.saturating_sub(damage);
-                    r.out.damage = before - b.mons[r.foe].hp;
+                    r.out.damage += before - b.mons[r.foe].hp;
                     r.out.hit = true;
                 }
             }
@@ -700,6 +842,9 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "setmoveeffect", "statusanimation", "chosenstatus2animation", "updatestatusicon", "printstring", "printfromtable",
         // M3: stat changes.
         "setstatchanger", "statbuffchange", "setgraphicalstatchangevalues", "jumpifbyte", "jumpifstatus2",
+        // M3: multi-hit moves and the move's end.
+        "setmultihitcounter", "initmultihitstring", "jumpifhasnohp", "jumpifhalfword", "jumpifstatus", "movevaluescleanup", "copybyte",
+        "jumpifmovehadnoeffect", "addbyte", "copyarray", "decrementmultihit", "moveendto", "moveendcase", "moveendfrom", "moveendfromto",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -716,7 +861,7 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
                     todo.push(*t);
                 }
             }
-            if matches!(op.as_str(), "goto" | "return" | "end" | "end2" | "end3" | "moveendall") {
+            if matches!(op.as_str(), "goto" | "return" | "end" | "end2" | "end3") {
                 break;
             }
             pc += 1;
@@ -1024,6 +1169,77 @@ mod tests {
         assert!(b.log.iter().any(|l| l.ends_with(" PIDGEY's SPEED fell!")), "{:?}", b.log);
     }
 
+    /// M3: multi-hit moves. DOUBLE KICK hits twice and FURY ATTACK two to five times (three in eight each for two
+    /// and three, one in eight each for four and five), each hit with its own critical roll and damage roll, then
+    /// "Hit N time(s)!"; a fainted target ends the hits; a target the move cannot touch takes none.
+    #[test]
+    fn multi_hit_moves_hit_as_often_as_firered_says() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_DOUBLE_KICK") && runs_today(&all, "MOVE_FURY_ATTACK"));
+        let hits_line = |b: &Battle| b.log.iter().find_map(|l| l.strip_prefix("Hit ")?.strip_suffix(" time(s)!")?.parse::<u32>().ok());
+        let mut seen = [0u32; 6];
+        for seed in 1..400 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_FURY_ATTACK"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 60, &["MOVE_TACKLE"], &all);
+            b.log.clear();
+            let calls = b.rng.calls;
+            let out = run_move(&mut b, &all, 0, 0).unwrap();
+            if !out.hit {
+                assert_eq!(hits_line(&b), None, "{:?}", b.log);
+                continue;
+            }
+            let n = hits_line(&b).unwrap_or_else(|| panic!("{:?}", b.log));
+            assert!((2..=5).contains(&n), "{n}");
+            seen[n as usize] += 1;
+            // Accuracy, the count (one draw, or a second when the first is 2 or 3: four or five need it, two or
+            // three may come from either), a critical and a damage roll each hit, then the added-effect chance.
+            let count_draws = b.rng.calls - calls - (1 + 2 * n + 1);
+            assert!(count_draws == 2 || (count_draws == 1 && n <= 3), "seed {seed}: {count_draws} {:?}", b.log);
+        }
+        assert!(seen[2] > seen[4] && seen[3] > seen[5] && seen[4] > 0 && seen[5] > 0, "{seen:?}");
+        // DOUBLE KICK: twice, or once when the first hit knocks the target out.
+        let b = first_seed(
+            &d,
+            &all,
+            |b| {
+                b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_DOUBLE_KICK"], &all);
+                b.mons[1] = mon(&d, "Pidgey", 60, &["MOVE_TACKLE"], &all);
+            },
+            |_, out| out.hit,
+            true,
+        );
+        assert_eq!(hits_line(&b), Some(2), "{:?}", b.log);
+        let b = first_seed(
+            &d,
+            &all,
+            |b| {
+                b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_DOUBLE_KICK"], &all);
+                b.mons[1] = mon(&d, "Pidgey", 5, &["MOVE_TACKLE"], &all);
+                b.mons[1].hp = 1;
+            },
+            |_, out| out.hit,
+            true,
+        );
+        assert_eq!((hits_line(&b), b.mons[1].hp), (Some(1), 0), "{:?}", b.log);
+        // A Ghost takes no hits from a FIGHTING move: "It doesn't affect", no count.
+        let b = first_seed(
+            &d,
+            &all,
+            |b| {
+                b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_DOUBLE_KICK"], &all);
+                b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+                b.mons[1].types = [7, 7];
+            },
+            |b, _| !b.log.iter().any(|l| l.contains("missed")),
+            true,
+        );
+        assert_eq!(hits_line(&b), None, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.starts_with("It doesn't affect")), "{:?}", b.log);
+        assert_eq!(b.mons[1].hp, b.mons[1].stats[0]);
+    }
+
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
     #[test]
     fn a_command_not_built_yet_is_named_not_guessed() {
@@ -1037,6 +1253,6 @@ mod tests {
         assert!(err.contains("MOVE_HAZE") && err.contains("not built yet"), "{err}");
         let count = all.moves.keys().filter(|m| runs_today(&all, m)).count();
         println!("M3: {count} of 354 moves run on the new engine");
-        assert!(count >= 90, "{count} moves run on the new engine");
+        assert!(count >= 150, "{count} moves run on the new engine");
     }
 }
