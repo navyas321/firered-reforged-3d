@@ -416,7 +416,7 @@ impl eframe::App for App {
 }
 
 /// Under the game files list (BL-2955): the games Setup does not read.
-pub(crate) const OTHER_GAMES: &str = "You do not need Pokémon Colosseum, Pokémon XD or Pokémon Stadium 2. Setup does not use them. They are only for Pokémon beyond the first 151, which the game does not have yet.";
+pub(crate) const OTHER_GAMES: &str = "Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It is planned as the source of Pokémon beyond the first 151.";
 
 impl App {
     fn sidebar(&mut self, ui: &mut egui::Ui) {
