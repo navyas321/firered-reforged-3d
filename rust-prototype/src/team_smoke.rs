@@ -3,9 +3,14 @@
 //! (greyed, and the next one goes first) and one more in the PC; picks slot 1 up and swaps it with slot 3; picks a slot up and puts it back with
 //! B; holds Down and checks that only the cursor moved, not the player; checks that it does not open
 //! during text; closes it with Esc (which, reaching the field, would close the game) and takes a step.
-//! Checks every text box line fits without wrapping. Pictures: team-one.png, team-six.png next to the
-//! exe; the result to team-smoke-result.json; exit 1 on failure.
-use super::{HUD_GREY, Hud, HudLine, Simulation, persistence, team_screen};
+//! Checks every text box line fits without wrapping. Then opens the start menu (BL-2977), checks each
+//! card's picture, opens POKeMON from it, closes it (the menu comes back) and closes the menu with B.
+//! With --no-models (as without Let's Go files) or --hide-model caterpie (one kind missing among five
+//! with models), the cards show FireRed's battle picture or the letter disc instead (D-71).
+//! Pictures: team-one, team-six, team-menu and team-menu-pokemon (.png, with -no-models or -one-missing
+//! added in those runs) next to the exe; the result to team-smoke-result.json; exit 1 on failure.
+use super::ui_parts::Portrait;
+use super::{HUD_GREY, Hud, HudLine, Simulation, battle_screen, models, persistence, portraits, start_menu, team_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::text::TextLayoutInfo;
@@ -25,11 +30,31 @@ pub(super) struct TeamSmoke {
     position: Option<(Cell, [f32; 2])>,
     step_frames: u32,
     done: bool,
+    /// Kinds run without their model (--no-models: all of them; --hide-model a,b: those).
+    no_models: bool,
+    hidden: Vec<String>,
+    /// Added to every picture's name in those runs.
+    suffix: String,
 }
 
 impl TeamSmoke {
     pub fn new(enabled: bool, result: PathBuf) -> Self {
-        Self { result: enabled.then_some(result), ..default() }
+        let args: Vec<String> = std::env::args().collect();
+        let no_models = args.iter().any(|a| a == "--no-models");
+        let hidden: Vec<String> = args.iter().position(|a| a == "--hide-model").and_then(|i| args.get(i + 1)).map(|l| l.split(',').map(String::from).collect()).unwrap_or_default();
+        let suffix = if no_models { "-no-models" } else if hidden.is_empty() { "" } else { "-one-missing" }.to_string();
+        Self { result: enabled.then_some(result), no_models, hidden, suffix, ..default() }
+    }
+    /// What a card should show for a kind in this run: its model, else FireRed's battle picture when the
+    /// ROM provided one, else its first letter.
+    fn expected(&self, kind: &str) -> &'static str {
+        if !self.no_models && !self.hidden.iter().any(|h| h == kind) {
+            "model"
+        } else if models::asset_root().join(battle_screen::sprite_path(kind, true)).is_file() {
+            "battle picture"
+        } else {
+            "letter"
+        }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         if !ok {
@@ -58,6 +83,7 @@ pub(super) fn drive(
     (hud, spans): (Query<(&Text, &TextLayoutInfo), With<Hud>>, Query<(&HudLine, &TextSpan, &TextColor)>),
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
+    (menu, pictures): (Res<start_menu::StartMenu>, Res<portraits::Portraits>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -65,7 +91,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight] {
         keys.release(k);
     }
     // Down is held on purpose in two steps; a tap everywhere else.
@@ -108,9 +134,9 @@ pub(super) fn drive(
         return;
     }
     let shot = |sm: &mut TeamSmoke, c: &mut Commands, name: &str| {
-        let file = path.with_file_name(format!("{name}.png"));
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file));
-        sm.shots.push(format!("{name}.png"));
+        let name = format!("{name}{}.png", sm.suffix);
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
+        sm.shots.push(name);
     };
     let fits = |sm: &mut TeamSmoke, what: &str, text: &str, layout: &TextLayoutInfo| {
         let (written, drawn) = wrapped(text, layout);
@@ -278,9 +304,119 @@ pub(super) fn drive(
             if moved || sm.step_frames > 120 {
                 keys.release(KeyCode::ArrowDown);
                 sm.check("the player can walk after it closes", moved, format!("{} frames, at {:?}", sm.step_frames, s.game.position));
-                sm.step = 99;
+                sm.step = 16;
                 sm.wait = 5;
             }
+        }
+        // The start menu (BL-2977): Enter opens it; the cards' pictures, once the models are drawn.
+        16 => {
+            keys.press(KeyCode::Enter);
+            sm.step_frames = 0;
+            sm.step = 17;
+            sm.wait = 20;
+        }
+        17 => {
+            sm.step_frames += 1;
+            if !pictures.done && sm.step_frames < 900 {
+                return;
+            }
+            sm.check("Enter opens the start menu", menu.open, format!("open = {}", menu.open));
+            let kinds: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+            let shown: Vec<String> = kinds
+                .iter()
+                .enumerate()
+                .map(|(i, k)| {
+                    let got = match pictures.picture(i) {
+                        Portrait::Model(_) => "model",
+                        Portrait::Battle(_) => "battle picture",
+                        Portrait::Letter(_) => "letter",
+                        Portrait::Item(_) => "item",
+                    };
+                    format!("{k}: {got} (expected {})", sm.expected(k))
+                })
+                .collect();
+            let right = kinds.iter().enumerate().all(|(i, k)| shown[i].starts_with(&format!("{k}: {} ", sm.expected(k))));
+            sm.check("each card shows its model, else its battle picture, else its letter", right && kinds.len() == 6, shown.join("; "));
+            shot(sm, &mut c, "team-menu");
+            sm.step = 18;
+            sm.wait = 30;
+        }
+        // POKeMON (the cursor starts on it) opens the Team screen.
+        18 => {
+            keys.press(KeyCode::Space);
+            sm.step = 19;
+            sm.wait = 20;
+        }
+        19 => {
+            sm.check("POKeMON in the start menu opens the Team screen", team.open && !menu.open, format!("team {}, start menu {}", team.open, menu.open));
+            shot(sm, &mut c, "team-menu-pokemon");
+            sm.step = 20;
+            sm.wait = 30;
+        }
+        20 => {
+            keys.press(KeyCode::KeyT);
+            sm.step = 21;
+            sm.wait = 20;
+        }
+        21 => {
+            sm.check("closing the Team screen returns to the start menu", !team.open && menu.open, format!("team {}, start menu {}", team.open, menu.open));
+            keys.press(KeyCode::Backspace);
+            sm.step = 22;
+            sm.wait = 20;
+        }
+        22 => {
+            sm.check("B closes the start menu", !menu.open, format!("open = {}", menu.open));
+            keys.press(KeyCode::Enter);
+            sm.step = 23;
+            sm.wait = 20;
+        }
+        // SAVE asks FireRed's question first: NO goes back to the menu, YES saves (test runs never save:
+        // the game says so) and closes the menu.
+        23 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 24;
+            sm.wait = 6;
+        }
+        24 => {
+            keys.press(KeyCode::Space);
+            sm.step = 25;
+            sm.wait = 20;
+        }
+        25 => {
+            sm.check("SAVE asks first, YES highlighted", menu.open && menu.asking == Some(true), format!("open {}, asking {:?}", menu.open, menu.asking));
+            shot(sm, &mut c, "team-menu-save");
+            sm.step = 26;
+            sm.wait = 30;
+        }
+        26 => {
+            keys.press(KeyCode::ArrowRight);
+            sm.step = 27;
+            sm.wait = 6;
+        }
+        27 => {
+            sm.check("right moves to NO", menu.asking == Some(false), format!("asking {:?}", menu.asking));
+            keys.press(KeyCode::Space);
+            sm.step = 28;
+            sm.wait = 10;
+        }
+        28 => {
+            let notice = session.notice.as_ref().map(|n| n.0.clone());
+            sm.check("NO goes back to the menu without saving", menu.open && menu.asking.is_none() && notice.is_none(), format!("open {}, asking {:?}, notice {notice:?}", menu.open, menu.asking));
+            keys.press(KeyCode::Space);
+            sm.step = 29;
+            sm.wait = 10;
+        }
+        29 => {
+            sm.check("SAVE again asks again", menu.asking == Some(true), format!("asking {:?}", menu.asking));
+            keys.press(KeyCode::Space);
+            sm.step = 30;
+            sm.wait = 10;
+        }
+        30 => {
+            let notice = session.notice.as_ref().map(|n| n.0.clone()).unwrap_or_default();
+            sm.check("YES saves and closes the menu", !menu.open && notice.contains("Saving is off for this run"), format!("open {}, notice {notice:?}", menu.open));
+            sm.step = 99;
+            sm.wait = 5;
         }
         _ => {}
     }

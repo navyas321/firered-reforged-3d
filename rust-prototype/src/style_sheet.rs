@@ -5,7 +5,7 @@
 //! `start-menu-1440.png` (2560x1440), and `style-sheet.json` (what was drawn, any error). The team is made
 //! by the game's own Pokémon creation and levelled by experience, as a save holds it.
 use super::ui_icons::{Icon, Icons};
-use super::ui_parts::{self as parts, CardInfo, CardState, Gender, Kit};
+use super::ui_parts::{self as parts, CardInfo, CardState, Gender, Kit, Portrait};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use super::{Simulation, models, persistence, portraits};
 use bevy::prelude::*;
@@ -43,6 +43,10 @@ pub(super) struct StyleSheet {
 }
 
 impl StyleSheet {
+    /// This run is the style sheet (it draws its own portraits).
+    pub fn active(&self) -> bool {
+        self.dir.is_some()
+    }
     pub fn new(dir: Option<PathBuf>) -> Self {
         Self { dir, mock: std::env::args().any(|a| a == "--mock-colours"), ..default() }
     }
@@ -88,7 +92,7 @@ fn save_picture(images: &Assets<Image>, handle: &Handle<Image>, path: &std::path
 const WIDE: [&str; 4] = ["BUTTERFREE", "ONIX", "GYARADOS", "DRAGONITE"];
 
 /// The wide and long kinds as cards and on big discs, over the screen backdrop.
-fn spawn_wide(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entity {
+fn spawn_wide(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
     c.spawn((SheetRoot, full_screen(), GlobalZIndex(t::MENU_Z)))
         .with_children(|root| {
             parts::screen_backdrop(root);
@@ -110,7 +114,7 @@ fn spawn_wide(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entity
                 });
                 section(col, kit, "The same on the big disc", |r| {
                     for i in 0..WIDE.len() {
-                        parts::big_disc(r, pictures.get(i).cloned(), true);
+                        parts::big_disc(r, kit, pictures.get(i).cloned());
                     }
                 });
             });
@@ -144,6 +148,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
     mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>, Without<SheetRoot>)>,
+    server: Res<AssetServer>,
 ) {
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
@@ -182,7 +187,7 @@ pub(super) fn drive(
             s.place("route1", Cell(10, 6), Some(Cell(10, 5)));
             let Some(catalog) = catalog else { return };
             let keys: Vec<String> = TEAM.iter().map(|e| e.0.to_lowercase()).collect();
-            portraits.draw(&mut c, &mut images, &catalog, &keys, &parts_q);
+            portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
             sheet.stage = Stage::Portraits;
             sheet.frames = 0;
         }
@@ -199,7 +204,7 @@ pub(super) fn drive(
                 save_picture(&images, img, &dir.join(format!("portrait-{i}.png")));
             }
             set_size(SHEET_SIZES[0]);
-            sheet.root = Some(spawn_sheet(&mut c, &kit, &portraits.images));
+            sheet.root = Some(spawn_sheet(&mut c, &kit, &portraits.pictures()));
             sheet.stage = Stage::Sheet;
             sheet.frames = 0;
         }
@@ -215,7 +220,7 @@ pub(super) fn drive(
                 save_picture(&images, img, &dir.join(format!("portrait-{}.png", WIDE[i].to_lowercase())));
             }
             set_size(MENU_SIZES[0]);
-            sheet.root = Some(spawn_wide(&mut c, &kit, &portraits.images));
+            sheet.root = Some(spawn_wide(&mut c, &kit, &portraits.pictures()));
             sheet.stage = Stage::Wide;
             sheet.frames = 0;
         }
@@ -245,12 +250,12 @@ pub(super) fn drive(
             }
             if sheet.stage == Stage::Sheet {
                 set_size(MENU_SIZES[0]);
-                sheet.root = Some(spawn_start_menu(&mut c, &kit, &session, &portraits.images));
+                sheet.root = Some(spawn_start_menu(&mut c, &kit, &session, &portraits.pictures()));
                 sheet.stage = Stage::Menu;
             } else if sheet.stage == Stage::Menu {
                 let Some(catalog) = catalog else { return };
                 let keys: Vec<String> = WIDE.iter().map(|k| k.to_lowercase()).collect();
-                portraits.draw(&mut c, &mut images, &catalog, &keys, &parts_q);
+                portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
                 sheet.stage = Stage::WidePortraits;
             } else {
                 let json = serde_json::json!({
@@ -287,7 +292,7 @@ fn make_team(session: &mut persistence::Session) -> Result<(), String> {
     Ok(())
 }
 
-fn card_infos(session: &persistence::Session, pictures: &[Handle<Image>]) -> Vec<CardInfo> {
+fn card_infos(session: &persistence::Session, pictures: &[Portrait]) -> Vec<CardInfo> {
     session
         .state
         .party
@@ -319,7 +324,7 @@ fn section(p: &mut ChildSpawnerCommands, kit: &Kit, title: &str, build: impl FnO
 }
 
 /// Every part in every state, on one sheet 1280 x 2160 at the 720p layout.
-fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entity {
+fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
     let pic = |i: usize| pictures.get(i).cloned();
     let sample = CardInfo { name: "CHARMANDER".into(), level: 14, hp: 41, max_hp: 41, gender: Some(Gender::Male), status: None, portrait: pic(0) };
     let poisoned = CardInfo { name: "PIKACHU".into(), level: 8, hp: 18, max_hp: 23, gender: None, status: Some("PSN"), portrait: pic(2) };
@@ -412,8 +417,8 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entit
                     parts::exp_bar(r, 0.62, Some(t::SHEET_BAR_W));
                 });
                 section(col, kit, "Big disc; dialogs (Yes / No, and Toss's how many); text box; nickname keyboard", |r| {
-                    parts::big_disc(r, pic(2), true);
-                    parts::big_disc(r, Some(kit.icons.get(Icon::Potion)), false);
+                    parts::big_disc(r, kit, pic(2));
+                    parts::big_disc(r, kit, Some(Portrait::Item(kit.icons.get(Icon::Potion))));
                     r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::GAP_CARDS), ..default() }).with_children(|d| {
                         parts::dialog(d, kit, "Would you like to save the game?", true, None, Accent::Teal);
                         parts::dialog(d, kit, "Toss how many POTIONS?", false, Some(2), Accent::Sky);
@@ -436,7 +441,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entit
 
 /// The start menu over the game, as mock-up 1: chips, the party, the column with POKéMON highlighted, the
 /// help line and the prompt bar.
-fn spawn_start_menu(c: &mut Commands, kit: &Kit, session: &persistence::Session, pictures: &[Handle<Image>]) -> Entity {
+fn spawn_start_menu(c: &mut Commands, kit: &Kit, session: &persistence::Session, pictures: &[Portrait]) -> Entity {
     let cards = card_infos(session, pictures);
     let money = format!("${}", group_thousands(session.state.money));
     c.spawn((SheetRoot, full_screen(), GlobalZIndex(t::MENU_Z)))
@@ -501,6 +506,7 @@ pub(super) fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>) {
         let _ = fonts.insert(&Handle::<Font>::default(), medium);
     }
     c.insert_resource(Fonts::load(&mut fonts));
+    parts::warm(&mut c);
 }
 
 #[cfg(test)]

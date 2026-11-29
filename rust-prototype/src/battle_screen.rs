@@ -259,7 +259,7 @@ impl Screen {
     }
 }
 
-fn sprite_path(name: &str, is_foe: bool) -> String {
+pub(super) fn sprite_path(name: &str, is_foe: bool) -> String {
     let lower = name.to_lowercase();
     if is_foe {
         if lower == "squirtle" {

@@ -2,8 +2,8 @@
 //! Menu on a controller opens it wherever you can walk; the world stands still while it is open. The
 //! party is on the left (state only), FireRed's column on the right, FireRed's help sentence for the
 //! highlighted entry, and a prompt bar for the device in use. An entry appears once it is earned and
-//! once its screen exists: POKéMON (with a team) opens the Team screen, SAVE saves, OPTION opens the
-//! settings, EXIT closes; POKéDEX, BAG and the Trainer Card join with their screens (L3 to L6). The
+//! once its screen exists: POKéMON (with a team) opens the Team screen, SAVE asks FireRed's question and
+//! saves on YES, OPTION opens the settings, EXIT closes; POKéDEX, BAG and the Trainer Card join with their screens (L3 to L6). The
 //! cursor stays where it was; the menu comes back after the Team screen or the settings close, as in
 //! FireRed. X (T on the keyboard) still opens party order directly (D-40).
 use super::ui_icons::{Icon, Icons};
@@ -112,6 +112,20 @@ pub(super) fn press(entries: &[Entry], cursor: usize, p: Press) -> (usize, Actio
     }
 }
 
+/// FireRed's question on SAVE.
+pub(super) const SAVE_QUESTION: &str = "Would you like to save the game?";
+
+/// One press while SAVE's question is asked: the highlighted answer after it (true = YES), and the answer
+/// given: Some(true) saves, Some(false) goes back to the menu, None keeps asking.
+pub(super) fn ask(yes: bool, p: Press) -> (bool, Option<bool>) {
+    match p {
+        Press::Up | Press::Down => (!yes, None),
+        Press::Choose => (yes, Some(yes)),
+        Press::Back => (yes, Some(false)),
+        Press::PartyOrder => (yes, None),
+    }
+}
+
 /// Where the menu returns once a screen it opened closes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Back {
@@ -135,6 +149,8 @@ pub(super) struct StartMenu {
     portrait_keys: Vec<String>,
     /// Seconds of play not yet counted into the save.
     play_fraction: f32,
+    /// SAVE's question is open, with YES (true) or NO highlighted.
+    pub asking: Option<bool>,
 }
 
 impl StartMenu {
@@ -214,6 +230,41 @@ pub(super) fn controls(
         menu.just_changed = true;
         return;
     }
+    // SAVE's question: left, right, up or down move between YES and NO; A answers; B is NO.
+    if let Some(yes) = menu.asking {
+        let keys_for = [
+            (KeyCode::ArrowLeft, Press::Up),
+            (KeyCode::KeyA, Press::Up),
+            (KeyCode::ArrowUp, Press::Up),
+            (KeyCode::KeyW, Press::Up),
+            (KeyCode::ArrowRight, Press::Down),
+            (KeyCode::KeyD, Press::Down),
+            (KeyCode::ArrowDown, Press::Down),
+            (KeyCode::KeyS, Press::Down),
+            (KeyCode::Space, Press::Choose),
+            (KeyCode::Enter, Press::Back),
+            (KeyCode::Escape, Press::Back),
+            (KeyCode::Backspace, Press::Back),
+            (KeyCode::ShiftLeft, Press::Back),
+        ];
+        if let Some((_, pr)) = keys_for.iter().find(|(k, _)| keys.just_pressed(*k)) {
+            let (yes, answer) = ask(yes, *pr);
+            menu.asking = Some(yes);
+            match answer {
+                Some(true) => {
+                    // As F5: the line shows in the text box once the menu closes.
+                    let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+                    session.notice = Some((line, 4.));
+                    menu.asking = None;
+                    menu.open = false;
+                    menu.just_changed = true;
+                }
+                Some(false) => menu.asking = None,
+                None => {}
+            }
+        }
+        return;
+    }
     let presses = [
         (KeyCode::ArrowUp, Press::Up),
         (KeyCode::KeyW, Press::Up),
@@ -254,13 +305,7 @@ pub(super) fn controls(
                 p.reset_pending = false;
                 menu.back_to = Some(Back::Settings);
             }
-            Action::Open(Entry::Save) => {
-                // As F5: the line shows in the text box once the menu closes.
-                let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-                session.notice = Some((line, 4.));
-                menu.open = false;
-                menu.just_changed = true;
-            }
+            Action::Open(Entry::Save) => menu.asking = Some(true),
             Action::Open(_) => {}
         }
         break;
@@ -282,7 +327,7 @@ pub(super) fn draw(
     fonts: Option<Res<Fonts>>,
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
-    (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
+    portraits: Res<portraits::Portraits>,
 ) {
     let menu = &mut *menu;
     if !menu.open {
@@ -293,19 +338,12 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    // The team's portraits, drawn once per team (portraits.rs).
-    let keys: Vec<String> = session.state.party.iter().map(|m| super::battle_screen::party_name_of(&session.data, m).to_lowercase()).collect();
-    if keys != menu.portrait_keys {
-        if let Some(catalog) = catalog {
-            portraits.draw(&mut c, &mut images, &catalog, &keys, &parts_q);
-            menu.portrait_keys = keys;
-        }
-    }
     let list = entries(!session.state.party.is_empty());
     let cursor = menu.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
     let state = format!(
-        "{cursor} {list:?} {} {} {} {} {pad_ui} {}",
+        "{cursor} {list:?} {:?} {} {} {} {} {pad_ui} {}",
+        menu.asking,
         session.state.money,
         session.state.play_seconds / 60,
         place(&s),
@@ -332,7 +370,7 @@ pub(super) fn draw(
             max_hp: m.stats[0],
             gender: gender(&session.data, m),
             status: if m.hp == 0 { Some("FNT") } else { status_word(m.status) },
-            portrait: portraits.done.then(|| portraits.images.get(i).cloned()).flatten(),
+            portrait: Some(portraits.picture(i)),
         })
         .collect();
     let time = play_clock(session.state.play_seconds);
@@ -386,6 +424,18 @@ pub(super) fn draw(
             });
             parts::help_line(root, &kit, help);
             parts::prompt_bar(root, &kit, &prompts);
+            // SAVE's question, in the middle of the screen.
+            if let Some(yes) = menu.asking {
+                root.spawn(Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100.),
+                    height: percent(100.),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|q| parts::dialog(q, &kit, SAVE_QUESTION, yes, None, Accent::Teal));
+            }
         })
         .id();
     menu.root = Some(root);
@@ -397,18 +447,40 @@ pub(super) fn play_clock(secs: u64) -> String {
 }
 
 /// The Pokémon's gender from its personality and its kind's gender ratio (pokemon.c GetGenderFromSpeciesAndPersonality).
-fn gender(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> Option<parts::Gender> {
-    let ratio = data.species.get(&m.species)?.fields.get("genderRatio")?.trim().to_string();
-    let threshold: u32 = match ratio.as_str() {
-        "MON_GENDERLESS" => return None,
-        "MON_MALE" => 0,
-        "MON_FEMALE" => 254,
-        r => {
-            let pct: f32 = r.strip_prefix("PERCENT_FEMALE(")?.strip_suffix(')')?.parse().ok()?;
-            ((pct * 255. / 100.) as u32).min(254)
-        }
-    };
-    Some(if threshold == 254 || (threshold != 0 && (m.personality & 0xFF) < threshold) { parts::Gender::Female } else { parts::Gender::Male })
+/// The kind's gender ratio is the u8 FireRed keeps (import_core.py): 0 male only, 254 female only, 255
+/// genderless, otherwise female when it is above the personality's low byte.
+pub(super) fn gender(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> Option<parts::Gender> {
+    let ratio: u32 = data.species.get(&m.species)?.fields.get("genderRatio")?.trim().parse().ok()?;
+    match ratio {
+        255 => None,
+        254 => Some(parts::Gender::Female),
+        0 => Some(parts::Gender::Male),
+        r if r > (m.personality & 0xFF) => Some(parts::Gender::Female),
+        _ => Some(parts::Gender::Male),
+    }
+}
+
+/// Draws the team's portraits whenever the team's kinds change (once per team, not on every opening),
+/// so they are ready when the menu opens. The style sheet draws its own.
+pub(super) fn portraits_for_team(
+    mut c: Commands,
+    mut menu: ResMut<StartMenu>,
+    session: Res<persistence::Session>,
+    sheet: Res<super::style_sheet::StyleSheet>,
+    (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
+    server: Res<AssetServer>,
+) {
+    if sheet.active() {
+        return;
+    }
+    // By kind, whatever the player named them (a nickname is not a model).
+    let keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+    if keys == menu.portrait_keys && !portraits.redraw {
+        return;
+    }
+    let Some(catalog) = catalog else { return };
+    portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
+    menu.portrait_keys = keys;
 }
 
 /// FireRed's battle-box word for a status (D-51).
@@ -480,5 +552,36 @@ mod tests {
         assert_eq!(group_thousands(1240), "1,240");
         assert_eq!(play_clock(3 * 3600 + 42 * 60 + 17), "3:42");
         assert_eq!(play_clock(59), "0:00");
+    }
+
+    #[test]
+    fn save_asks_first_yes_saves_no_and_b_go_back() {
+        let list = entries(true);
+        let save = list.iter().position(|e| *e == Entry::Save).unwrap();
+        assert_eq!(press(&list, save, Press::Choose), (save, Action::Open(Entry::Save)));
+        // YES is highlighted first; moving toggles; A answers what is highlighted.
+        assert_eq!(ask(true, Press::Choose), (true, Some(true)));
+        assert_eq!(ask(true, Press::Down), (false, None));
+        assert_eq!(ask(false, Press::Up), (true, None));
+        assert_eq!(ask(false, Press::Choose), (false, Some(false)));
+        // B never saves.
+        assert_eq!(ask(true, Press::Back), (true, Some(false)));
+        assert_eq!(ask(true, Press::PartyOrder), (true, None));
+    }
+
+    #[test]
+    fn a_card_s_gender_follows_the_kind_s_ratio_and_the_personality() {
+        let data = firered_native_prototype::core::Data::source();
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut mon = |kind: &str, personality: u32| {
+            let id = data.id(kind).unwrap();
+            firered_native_prototype::core::Pokemon::create(&data, &mut rng, id, 5, 0, Some(personality), firered_native_prototype::core::OtId::Player, 1).unwrap()
+        };
+        // Bulbasaur: 12.5% female (ratio 31): female below 31, male from 31.
+        assert_eq!(gender(&data, &mon("SPECIES_BULBASAUR", 0x10)), Some(parts::Gender::Female));
+        assert_eq!(gender(&data, &mon("SPECIES_BULBASAUR", 0x1F)), Some(parts::Gender::Male));
+        assert_eq!(gender(&data, &mon("SPECIES_NIDORAN_F", 0xFF)), Some(parts::Gender::Female));
+        assert_eq!(gender(&data, &mon("SPECIES_NIDORAN_M", 0x00)), Some(parts::Gender::Male));
+        assert_eq!(gender(&data, &mon("SPECIES_MAGNEMITE", 0x40)), None);
     }
 }

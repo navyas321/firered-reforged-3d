@@ -6,6 +6,8 @@
 //! model fills the same share of every picture, centred (orthographic, so the measure holds exactly). Then the final render is copied into a still picture and the cameras, lights
 //! and models are removed. The cards show the still pictures.
 use super::models::{self, Catalog, Character, Role};
+use super::ui_parts::Portrait;
+use std::collections::HashSet;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::{RenderTarget, ScalingMode, visibility::RenderLayers};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -33,6 +35,8 @@ const VIEW: Vec3 = Vec3::new(0.45, 0.12, 0.89);
 const MAX_RETRIES: u32 = 20;
 /// A pixel counts as drawn above this alpha.
 const DRAWN: u8 = 8;
+/// A model not on screen after this many frames is given up (its card keeps the fallback picture).
+const WAIT_LIMIT: u32 = 600;
 
 #[derive(Component)]
 pub(super) struct PortraitPart;
@@ -52,8 +56,22 @@ enum Phase {
 /// The team's pictures, by team slot.
 #[derive(Resource, Default)]
 pub(super) struct Portraits {
-    /// The still pictures (filled in as each final render is copied; the cards use these).
+    /// The still pictures by team slot (filled in as each final render is copied; the cards use these
+    /// through `picture`).
     pub images: Vec<Handle<Image>>,
+    /// The team slot each drawn picture belongs to (a kind with no model is not drawn).
+    slots: Vec<usize>,
+    /// The kinds by team slot, and each slot's picture until (or unless) its model's is ready.
+    keys: Vec<String>,
+    fallback: Vec<Portrait>,
+    /// Drawn pictures whose model drew nothing at all.
+    blank: Vec<bool>,
+    /// Frames spent waiting for the models to appear.
+    waited: u32,
+    /// Kinds whose model never appeared (a missing or broken file): not drawn again.
+    pub failed: HashSet<String>,
+    /// A model was given up: draw the set again without it.
+    pub redraw: bool,
     /// The cameras' render targets.
     targets: Vec<Handle<Image>>,
     /// Which copy request belongs to which slot.
@@ -80,13 +98,20 @@ fn origin(i: usize) -> Vec3 {
 }
 
 impl Portraits {
-    /// Starts drawing a picture of each kind (by team slot); replaces any earlier set.
-    pub fn draw(&mut self, c: &mut Commands, images: &mut Assets<Image>, catalog: &Catalog, keys: &[String], parts: &Query<Entity, With<PortraitPart>>) {
+    /// Starts drawing a picture of each kind (by team slot, model keys); replaces any earlier set.
+    pub fn draw(&mut self, c: &mut Commands, images: &mut Assets<Image>, server: &AssetServer, catalog: &Catalog, keys: &[String], parts: &Query<Entity, With<PortraitPart>>) {
         for e in parts.iter() {
             c.entity(e).despawn();
         }
-        *self = Portraits::default();
-        for (i, key) in keys.iter().enumerate().take(6) {
+        let failed = std::mem::take(&mut self.failed);
+        *self = Portraits { failed, ..default() };
+        let keys = &keys[..keys.len().min(6)];
+        self.keys = keys.to_vec();
+        self.images = vec![Handle::default(); keys.len()];
+        self.fallback = keys.iter().map(|k| fallback(server, k)).collect();
+        let todo = drawable(keys, |k| catalog.has(k) && !self.failed.contains(k));
+        for i in todo {
+            let key = &keys[i];
             let layer = RenderLayers::layer(LAYER_BASE + i);
             let image = images.add(Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb));
             let at = origin(i);
@@ -113,18 +138,52 @@ impl Portraits {
                 layer,
             ));
             self.targets.push(image);
-            self.images.push(Handle::default());
+            self.slots.push(i);
+            self.blank.push(false);
             self.drawn.push(None);
             self.aim.push((centre, h * 4.));
             self.models.push(model);
             self.cameras.push(camera);
         }
+        // Nothing to draw (no kind has a model): the fallbacks are the pictures.
+        self.done = self.models.is_empty();
+    }
+
+    /// Team slot `i`'s picture: its model's, once every picture is ready and if it drew; else FireRed's
+    /// battle picture or the letter disc.
+    pub fn picture(&self, i: usize) -> Portrait {
+        let drawn = self.slots.iter().position(|s| *s == i).filter(|d| self.done && !self.blank[*d]);
+        match drawn {
+            Some(_) => Portrait::Model(self.images[i].clone()),
+            None => self.fallback.get(i).cloned().unwrap_or(Portrait::Letter('?')),
+        }
+    }
+
+    /// Every team slot's picture.
+    pub fn pictures(&self) -> Vec<Portrait> {
+        (0..self.keys.len()).map(|i| self.picture(i)).collect()
     }
 
     fn ask_copies(&mut self, c: &mut Commands) {
         self.copied = 0;
         self.copies = self.targets.clone().into_iter().map(|t| c.spawn(Screenshot::image(t)).observe(copied).id()).collect();
     }
+}
+
+/// The team slots whose kind has a model (the others keep their fallback picture).
+fn drawable(keys: &[String], has: impl Fn(&str) -> bool) -> Vec<usize> {
+    (0..keys.len()).filter(|&i| has(&keys[i])).collect()
+}
+
+/// A kind's picture without its model: FireRed's front battle picture when the player's ROM provided one
+/// (assets/battle), else its first letter.
+fn fallback(server: &AssetServer, key: &str) -> Portrait {
+    let file = super::battle_screen::sprite_path(key, true);
+    if models::asset_root().join(&file).is_file() { Portrait::Battle(server.load(file)) } else { letter(key) }
+}
+
+fn letter(key: &str) -> Portrait {
+    Portrait::Letter(key.chars().next().filter(char::is_ascii_alphabetic).map_or('?', |c| c.to_ascii_uppercase()))
 }
 
 /// An orthographic view `span` metres high and wide.
@@ -190,13 +249,28 @@ pub(super) fn update(
     children: Query<&Children>,
     meshes: Query<(&Aabb, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
+    (server, scenes): (Res<AssetServer>, Query<&SceneRoot>),
 ) {
-    if portraits.done || portraits.models.is_empty() {
+    if portraits.done || portraits.models.is_empty() || portraits.redraw {
         return;
     }
     match portraits.phase {
         Phase::Waiting => {
-            if !portraits.models.iter().all(|e| roots.get(*e).is_ok_and(|(r, v)| r.animated() && v.get())) {
+            let ready: Vec<bool> = portraits.models.iter().map(|e| roots.get(*e).is_ok_and(|(r, v)| r.animated() && v.get())).collect();
+            if ready.contains(&false) {
+                // A model whose file is missing or broken never appears: give it up (its card keeps the
+                // fallback picture) and draw the others again.
+                portraits.waited += 1;
+                let broken = |d: usize| scenes.get(portraits.models[d]).is_ok_and(|s| matches!(server.load_state(s.0.id()), bevy::asset::LoadState::Failed(_)));
+                let given_up: Vec<usize> = (0..ready.len()).filter(|&d| !ready[d] && (broken(d) || portraits.waited >= WAIT_LIMIT)).collect();
+                if !given_up.is_empty() {
+                    for d in given_up {
+                        let key = portraits.keys[portraits.slots[d]].clone();
+                        portraits.framing.push(format!("{key}: its model did not appear; the card shows its other picture"));
+                        portraits.failed.insert(key);
+                    }
+                    portraits.redraw = true;
+                }
                 return;
             }
             if portraits.frames == 0 {
@@ -230,7 +304,8 @@ pub(super) fn update(
             for i in 0..portraits.models.len() {
                 let (aim, span) = portraits.aim[i];
                 let Some(drawn) = portraits.drawn[i] else {
-                    portraits.framing.push(format!("slot {i}: nothing drawn in the first pass"));
+                    portraits.framing.push(format!("slot {i}: nothing drawn in the first pass; the card shows its other picture"));
+                    portraits.blank[i] = true;
                     continue;
                 };
                 let (new_aim, new_span) = reframe(aim, span, VIEW.normalize(), drawn);
@@ -272,7 +347,8 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
             copy.texture_descriptor.format,
             bevy::asset::RenderAssetUsages::RENDER_WORLD | bevy::asset::RenderAssetUsages::MAIN_WORLD,
         );
-        portraits.images[slot] = images.add(still);
+        let team = portraits.slots[slot];
+        portraits.images[team] = images.add(still);
     }
     portraits.copied += 1;
     if portraits.phase == Phase::Copying && portraits.copied == portraits.copies.len() {
@@ -286,6 +362,25 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kind_with_no_model_gets_no_picture_and_the_others_keep_their_slots() {
+        let keys: Vec<String> = ["bulbasaur", "no-model", "pidgey"].map(String::from).into();
+        let slots = drawable(&keys, |k| k != "no-model");
+        assert_eq!(slots, [0, 2]);
+        let fallback: Vec<Portrait> = keys.iter().map(|k| letter(k)).collect();
+        let mut p = Portraits { images: vec![Handle::default(); 3], blank: vec![false; slots.len()], slots, keys, fallback, ..default() };
+        assert_eq!(p.picture(0), Portrait::Letter('B'), "the fallback until every picture is ready");
+        p.done = true;
+        assert!(matches!(p.picture(0), Portrait::Model(_)) && matches!(p.picture(2), Portrait::Model(_)));
+        assert_eq!(p.picture(1), Portrait::Letter('N'));
+        assert_eq!(p.picture(5), Portrait::Letter('?'));
+        // A model that drew nothing keeps the fallback too.
+        p.blank[1] = true;
+        assert_eq!(p.picture(2), Portrait::Letter('P'));
+        assert_eq!(letter("nidoran_f"), Portrait::Letter('N'));
+        assert_eq!(letter("#412"), Portrait::Letter('?'));
+    }
 
     #[test]
     fn the_drawn_box_is_found_and_reframing_centres_and_fills_it() {

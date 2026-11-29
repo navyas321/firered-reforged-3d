@@ -801,7 +801,7 @@ fn main() {
         .init_resource::<gamepad::Pad>()
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
-        .add_systems(Update, start_menu::draw)
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).

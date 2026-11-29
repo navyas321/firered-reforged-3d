@@ -53,6 +53,22 @@ fn icon_image(kit: &Kit, icon: Icon, size: f32, tint: Color) -> impl Bundle {
     (ImageNode::new(kit.icons.get(icon)).with_color(tint), Node { width: px(size), height: px(size), ..default() })
 }
 
+/// A node, all but invisible, that uses every kind of drawing the parts use (linear and radial gradients,
+/// a shadow, an outline), spawned at start: Bevy prepares each kind's shader the first time it is drawn,
+/// over a few frames, so without this the first opening of a menu showed it without its dim and fills.
+pub fn warm(c: &mut Commands) {
+    c.spawn((
+        Node { position_type: PositionType::Absolute, width: px(t::WARM_SIZE), height: px(t::WARM_SIZE), ..default() },
+        BackgroundGradient(vec![
+            LinearGradient::new(0., vec![ColorStop::new(t::WARM_COLOUR, percent(0.)), ColorStop::new(t::WARM_COLOUR, percent(100.))]).into(),
+            RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner, vec![ColorStop::new(t::WARM_COLOUR, percent(0.)), ColorStop::new(t::WARM_COLOUR, percent(100.))]).into(),
+        ]),
+        BoxShadow(vec![ShadowStyle { color: t::WARM_COLOUR, x_offset: px(0.), y_offset: px(0.), spread_radius: px(0.), blur_radius: px(t::WARM_SIZE) }]),
+        Outline::new(px(t::WARM_SIZE), px(0.), t::WARM_COLOUR),
+        round(t::WARM_SIZE / 2.),
+    ));
+}
+
 // ---- Backdrops ----------------------------------------------------------------------------------------
 
 /// The dimmed game behind the start menu.
@@ -93,6 +109,17 @@ pub enum Gender {
     Female,
 }
 
+/// What a disc shows for a Pokemon, in this order of preference (portraits.rs): a picture of its 3D model,
+/// FireRed's battle picture (when the player's ROM provided one), or its first letter on a plain disc.
+/// `Item` is an item's icon in the big disc.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Portrait {
+    Model(Handle<Image>),
+    Battle(Handle<Image>),
+    Letter(char),
+    Item(Handle<Image>),
+}
+
 /// What a party card shows.
 #[derive(Clone, Debug)]
 pub struct CardInfo {
@@ -103,7 +130,7 @@ pub struct CardInfo {
     pub gender: Option<Gender>,
     /// FireRed's battle-box word: PSN, PAR, SLP, BRN, FRZ, or FNT when fainted.
     pub status: Option<&'static str>,
-    pub portrait: Option<Handle<Image>>,
+    pub portrait: Option<Portrait>,
 }
 
 pub fn status_colour(word: &str) -> Color {
@@ -224,26 +251,16 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
         e.insert(UiTransform { translation: Val2::px(0., -t::PICKED_LIFT), ..default() });
     }
     e.with_children(|c| {
-        // The portrait disc, the model slightly overflowing it.
-        c.spawn((
-            Node { width: px(t::CARD_DISC), height: px(t::CARD_DISC), flex_shrink: 0., ..default() },
-            disc_light(disc_mid, disc_edge),
-            round(t::CARD_DISC / 2.),
-        ))
-        .with_children(|d| {
-            if let Some(img) = &info.portrait {
-                let tint = if fainted { t::FAINTED_PORTRAIT } else { t::UNTINTED };
-                d.spawn((
-                    ImageNode::new(img.clone()).with_color(tint),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: px(t::PORTRAIT_OFFSET.0),
-                        top: px(t::PORTRAIT_OFFSET.1),
-                        width: px(t::PORTRAIT),
-                        height: px(t::PORTRAIT),
-                        ..default()
-                    },
-                ));
+        // The portrait disc, the model slightly overflowing it (a letter disc is plain).
+        let mut disc = c.spawn((Node { width: px(t::CARD_DISC), height: px(t::CARD_DISC), flex_shrink: 0., ..default() }, round(t::CARD_DISC / 2.)));
+        if matches!(info.portrait, Some(Portrait::Letter(_))) {
+            disc.insert(BackgroundColor(if fainted { t::FAINTED_DISC } else { t::LETTER_DISC }));
+        } else {
+            disc.insert(disc_light(disc_mid, disc_edge));
+        }
+        disc.with_children(|d| {
+            if let Some(picture) = &info.portrait {
+                picture_in(d, kit, picture, fainted, false);
             }
         });
         c.spawn(Node { flex_grow: 1., flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() }).with_children(|b| {
@@ -464,9 +481,21 @@ pub fn header(p: &mut ChildSpawnerCommands, kit: &Kit, accent: Accent, icon: Ico
 
 /// The big disc with its radial light, ground shadow and the model (`model`: drawn larger than the disc,
 /// standing out of it) or an item (centred, smaller) on it.
-pub fn big_disc(p: &mut ChildSpawnerCommands, picture: Option<Handle<Image>>, model: bool) {
-    p.spawn((Node { width: px(t::BIG_DISC), height: px(t::BIG_DISC), flex_shrink: 0., ..default() }, disc_light(t::BIG_DISC_MID, t::BIG_DISC_EDGE), round(t::BIG_DISC / 2.)))
-        .with_children(|d| {
+pub fn big_disc(p: &mut ChildSpawnerCommands, kit: &Kit, picture: Option<Portrait>) {
+    let letter = matches!(picture, Some(Portrait::Letter(_)));
+    let mut disc = p.spawn((Node { width: px(t::BIG_DISC), height: px(t::BIG_DISC), flex_shrink: 0., ..default() }, round(t::BIG_DISC / 2.)));
+    if letter {
+        disc.insert(BackgroundColor(t::LETTER_DISC));
+    } else {
+        disc.insert(disc_light(t::BIG_DISC_MID, t::BIG_DISC_EDGE));
+    }
+    disc.with_children(|d| {
+            if letter {
+                if let Some(picture) = &picture {
+                    picture_in(d, kit, picture, false, true);
+                }
+                return;
+            }
             d.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -480,18 +509,33 @@ pub fn big_disc(p: &mut ChildSpawnerCommands, picture: Option<Handle<Image>>, mo
                 round(t::GROUND_H / 2.),
                 BoxShadow(vec![ShadowStyle { color: t::GROUND_SHADOW, x_offset: px(0.), y_offset: px(0.), spread_radius: px(0.), blur_radius: px(t::GROUND_BLUR) }]),
             ));
-            if let Some(img) = picture {
-                let (size, (left, top)) = if model {
-                    (t::BIG_PICTURE, t::BIG_PICTURE_OFFSET)
-                } else {
-                    (t::BIG_ITEM, ((t::BIG_DISC - t::BIG_ITEM) / 2., (t::BIG_DISC - t::BIG_ITEM) / 2. - t::GROUND_H / 2.))
-                };
-                d.spawn((
-                    ImageNode::new(img),
-                    Node { position_type: PositionType::Absolute, left: px(left), top: px(top), width: px(size), height: px(size), ..default() },
-                ));
+            if let Some(picture) = &picture {
+                picture_in(d, kit, picture, false, true);
             }
         });
+}
+
+/// A Pokemon's (or an item's) picture inside its disc: a card's (`big` false) or the big disc.
+fn picture_in(d: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, fainted: bool, big: bool) {
+    let disc = if big { t::BIG_DISC } else { t::CARD_DISC };
+    // Centred, raised by half the ground shadow in the big disc so it stands on it.
+    let centred = |size: f32| ((disc - size) / 2., (disc - size) / 2. - if big { t::GROUND_H / 2. } else { 0. }, size);
+    let (img, (left, top, size)) = match picture {
+        Portrait::Model(img) if big => (img, (t::BIG_PICTURE_OFFSET.0, t::BIG_PICTURE_OFFSET.1, t::BIG_PICTURE)),
+        Portrait::Model(img) => (img, (t::PORTRAIT_OFFSET.0, t::PORTRAIT_OFFSET.1, t::PORTRAIT)),
+        Portrait::Battle(img) => (img, centred(if big { t::BATTLE_BIG } else { t::BATTLE_CARD })),
+        Portrait::Item(img) => (img, centred(t::BIG_ITEM)),
+        Portrait::Letter(ch) => {
+            d.spawn(Node { width: percent(100.), height: percent(100.), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() })
+                .with_child(kit.text(if big { t::LETTER_BIG } else { t::LETTER_CARD }, ch.to_string(), t::LETTER_INK));
+            return;
+        }
+    };
+    let tint = if fainted { t::FAINTED_PORTRAIT } else { t::UNTINTED };
+    d.spawn((
+        ImageNode::new(img.clone()).with_color(tint),
+        Node { position_type: PositionType::Absolute, left: px(left), top: px(top), width: px(size), height: px(size), ..default() },
+    ));
 }
 
 /// The help line above the prompt bar.
