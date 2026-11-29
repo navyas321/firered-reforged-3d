@@ -284,6 +284,17 @@ pub(super) fn draw(
 mod tests {
     use super::*;
 
+    /// D-185 (BL-3067): every group and row name is in capitals, as FireRed has them.
+    #[test]
+    fn group_and_row_names_are_in_capitals() {
+        for (group, rows) in GROUPS {
+            assert!(!group.chars().any(|c| c.is_ascii_lowercase()), "{group:?}");
+            for r in rows {
+                assert!(!r.label.chars().any(|c| c.is_ascii_lowercase()), "{:?}", r.label);
+            }
+        }
+    }
+
     #[test]
     fn every_row_once_and_the_cursor_stays_in_its_group() {
         let keys: Vec<KeyCode> = all().map(|r| r.key).collect();

@@ -505,9 +505,10 @@ pub(super) fn controls(
 /// One card's row in the picker: the save's name, and its place or what it is (the rest is on the help line).
 fn card_row(slot: Slot, card: &Card) -> (String, String) {
     let what = match card {
-        Card::Empty => "No save".to_string(),
-        Card::Unreadable => "Can't be read".into(),
-        Card::Newer => "Newer version".into(),
+        // States are named in capitals, as FireRed names them (D-185).
+        Card::Empty => "NO SAVE".to_string(),
+        Card::Unreadable => "CAN'T BE READ".into(),
+        Card::Newer => "NEWER VERSION".into(),
         Card::Game(s) => short_place(&s.place),
     };
     (slot.name(), what)
@@ -736,6 +737,19 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
 
 #[cfg(test)]
 mod tests {
+    /// D-185 (BL-3067): everything the player chooses or that names a state is in capitals, as FireRed has
+    /// them (its é in POKéMON is FireRed's own); sentences stay in sentence case.
+    #[test]
+    fn choices_and_states_are_in_capitals() {
+        let caps = |s: &str| !s.chars().any(|c| c.is_ascii_lowercase());
+        let mut labels: Vec<String> = [Entry::Continue, Entry::Load, Entry::New, Entry::Option, Entry::Quit].iter().map(|e| e.label().to_string()).collect();
+        labels.extend([CardButton::Load, CardButton::Copies, CardButton::Remove, CardButton::Cancel].iter().map(|b| b.label().to_string()));
+        labels.extend([Card::Empty, Card::Unreadable, Card::Newer].iter().map(|c| card_row(Slot::Autosave, c).1));
+        labels.extend(super::super::start_menu::LEAVE_CHOICES.iter().map(|s| s.to_string()));
+        for l in &labels {
+            assert!(caps(l), "{l:?} is not in capitals");
+        }
+    }
     use super::super::files::Summary;
     use super::*;
 
@@ -807,7 +821,7 @@ mod tests {
         }
         assert!(continue_line(Slot::Autosave, &timed).starts_with("AUTOSAVE, "));
         assert!(s.contains("PALLET TOWN") && s.contains("BADGES 0") && s.contains("POKéDEX 1"), "{s}");
-        assert_eq!(summary(Slot::Autosave, &Card::Empty), "AUTOSAVE  No save");
+        assert_eq!(summary(Slot::Autosave, &Card::Empty), "AUTOSAVE  NO SAVE");
         assert_eq!(
             Ask::Remove(Slot::Manual(3), "SAVE 3  ·  PALLET TOWN".into()).question(),
             "Delete SAVE 3? SAVE 3  ·  PALLET TOWN. It is kept under EARLIER COPIES and can be put back."

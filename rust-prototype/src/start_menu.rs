@@ -551,7 +551,7 @@ pub(super) fn draw(
         let slot = super::files::Slot::Manual(n);
         let card = super::files::card(&session.folder(), slot, &s.world);
         let holds = match &card {
-            super::files::Card::Empty => "No save yet".to_string(),
+            super::files::Card::Empty => "NO SAVE".to_string(),
             _ => super::launcher::summary(slot, &card),
         };
         let st = &session.state;
@@ -744,6 +744,15 @@ pub(super) fn group_thousands(n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D-185 (BL-3067): the menu's entries and SAVE's YES / NO are in capitals, as FireRed has them.
+    #[test]
+    fn entries_are_in_capitals() {
+        let all = [Entry::Pokedex, Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit];
+        for e in all {
+            assert!(!e.label().chars().any(|c| c.is_ascii_lowercase()), "{:?}", e.label());
+        }
+    }
 
     /// FireRed's box beside SAVE's question (BL-3025 point 6): the game being saved, in FireRed's order.
     #[test]
