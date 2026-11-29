@@ -154,7 +154,7 @@ pub(super) fn draw(
     mut evo: ResMut<Evolution>,
     session: Res<Session>,
     pad: Res<super::gamepad::Pad>,
-    (fonts, icons, server): (Option<Res<Fonts>>, Option<Res<Icons>>, Res<AssetServer>),
+    (fonts, icons, server, portraits): (Option<Res<Fonts>>, Option<Res<Icons>>, Res<AssetServer>, Res<super::portraits::Portraits>),
 ) {
     let evo = &mut *evo;
     let Some(run) = evo.run.clone() else {
@@ -180,7 +180,8 @@ pub(super) fn draw(
         Phase::Done | Phase::Stopped => vec![if pad_ui { p(pad.name(Gb::South), "OK") } else { p("Space", "OK") }],
     };
     let shown = Shown { line: line(&run, &into_name), kind, prompts };
-    let state = format!("{shown:?}");
+    // The team's model picture once it is drawn (the evolved kind's after the team is drawn again).
+    let state = format!("{shown:?} {}", portraits.done);
     if evo.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -189,7 +190,7 @@ pub(super) fn draw(
     }
     evo.drawn = Some(state);
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
-    let picture = super::portraits::fallback(&server, &super::models::species_key(&session.data, shown.kind));
+    let picture = portraits.of_kind(&server, &super::models::species_key(&session.data, shown.kind));
     let root = c
         .spawn((
             Node {

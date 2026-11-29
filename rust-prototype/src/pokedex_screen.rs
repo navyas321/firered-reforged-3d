@@ -219,7 +219,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     server: Res<AssetServer>,
-    (s, field): (Res<super::Simulation>, Res<super::field_screen::Field>),
+    (s, field, portraits): (Res<super::Simulation>, Res<super::field_screen::Field>, Res<super::portraits::Portraits>),
 ) {
     let dex = &mut *dex;
     if !dex.open {
@@ -234,7 +234,7 @@ pub(super) fn draw(
     let place = super::start_menu::place(&s);
     let land = field.encounter_data.encounters.get(&map).and_then(|m| m.land.as_ref());
     let shown = shown(dex, &session, pad.shows_pad(), &pad, (&place, &map, land));
-    let state = format!("{shown:?}");
+    let state = format!("{shown:?} {}", portraits.done);
     if dex.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -247,7 +247,7 @@ pub(super) fn draw(
     let data = &session.data;
     let list = dex_list(data, session.state.national_pokedex_enabled());
     let highlighted = list.iter().find(|(n, _)| *n == shown.cursor_number).map(|(_, id)| *id);
-    let picture = highlighted.filter(|_| shown.panel.len() > 1).map(|id| super::portraits::fallback(&server, &super::models::species_key(data, id)));
+    let picture = highlighted.filter(|_| shown.panel.len() > 1).map(|id| portraits.of_kind(&server, &super::models::species_key(data, id)));
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), flex_direction: FlexDirection::Column, ..default() },

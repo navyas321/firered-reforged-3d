@@ -159,6 +159,17 @@ impl Portraits {
         }
     }
 
+    /// A kind's picture on any screen (BL-3025): the team's model picture when a team member is that kind
+    /// and it is drawn, else the kind's fallback (FireRed's battle picture, else its letter).
+    pub fn of_kind(&self, server: &AssetServer, key: &str) -> Portrait {
+        self.keys
+            .iter()
+            .position(|k| k == key)
+            .map(|i| self.picture(i))
+            .filter(|p| matches!(p, Portrait::Model(_)))
+            .unwrap_or_else(|| fallback(server, key))
+    }
+
     /// Every team slot's picture.
     pub fn pictures(&self) -> Vec<Portrait> {
         (0..self.keys.len()).map(|i| self.picture(i)).collect()
