@@ -442,6 +442,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
         }
         "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER"),
         "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
+        "setword" => a(0) == "gBattleMoveDamage" && a(1).parse::<i64>().is_ok(),
         "jumpifnostatus3" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status3_bits(a(1)).is_some(),
         // NO_ACC_CALC, NO_ACC_CALC_CHECK_LOCK_ON and FUTURE SIGHT's own moves take other paths (not built).
         // FUTURE SIGHT and DOOM DESIRE name their own move here (not built).
@@ -673,8 +674,14 @@ fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
         .replace("{B_ATK_ABILITY}", &ability(actor))
         .replace("{B_DEF_ABILITY}", &ability(foe))
         .replace("{B_EFF_ABILITY}", &ability(eff))
-        // B_TXT_ATK_PREFIX3: sText_AllyPkmnPrefix3 or sText_FoePkmnPrefix4.
+        // B_TXT_ATK_PREFIX1 to 3 and DEF_PREFIX1 to 3 (battle_message.c 2144-2180): the sText_AllyPkmnPrefix and
+        // sText_FoePkmnPrefix strings they pick are all "Ally" and "Foe", by the battler's side.
+        .replace("{B_ATK_PREFIX1}", if actor == 0 { "Ally" } else { "Foe" })
+        .replace("{B_ATK_PREFIX2}", if actor == 0 { "Ally" } else { "Foe" })
         .replace("{B_ATK_PREFIX3}", if actor == 0 { "Ally" } else { "Foe" })
+        .replace("{B_DEF_PREFIX1}", if foe == 0 { "Ally" } else { "Foe" })
+        .replace("{B_DEF_PREFIX2}", if foe == 0 { "Ally" } else { "Foe" })
+        .replace("{B_DEF_PREFIX3}", if foe == 0 { "Ally" } else { "Foe" })
         .replace("{B_SCR_ACTIVE_NAME_WITH_PREFIX}", &name(r.scr))
         .replace("{B_SCR_ACTIVE_ABILITY}", &ability(r.scr))
         .replace("{B_CURRENT_MOVE}", &move_name)
@@ -2041,6 +2048,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(0))?;
                 }
             }
+            // Cmd_setword gBattleMoveDamage, n: a set damage (SONIC BOOM 20, DRAGON RAGE 40).
+            "setword" => r.damage = arg(1).parse().map_err(|_| format!("{}: setword {}", r.move_id, arg(1)))?,
+            // Cmd_setsafeguard (battle_script_commands.c): five turns of SAFEGUARD on the user's side, or "But it
+            // failed!" (MISSED, B_MSG_SIDE_STATUS_FAILED) when it is up already.
+            "setsafeguard" => {
+                if b.safeguard_turns[actor] != 0 {
+                    r.out.result |= MISSED;
+                    r.chooser = 0; // B_MSG_SIDE_STATUS_FAILED
+                } else {
+                    b.safeguard_turns[actor] = 5;
+                    r.chooser = 5; // B_MSG_SET_SAFEGUARD
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2188,6 +2208,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: SONIC BOOM, DRAGON RAGE, SAFEGUARD.
+    "setword", "setsafeguard",
     // M3: MUD SPORT, WATER SPORT.
     "settypebasedhalvers",
     // M3: FORESIGHT, ODOR SLEUTH.
@@ -4772,6 +4794,49 @@ old {:?}", new.log, old.log);
         assert_eq!((b.mons[0].stages, b.mons[0].last_move.clone(), b.mons[0].status2), ([6; 7], None, 0));
         assert_eq!(b.mons[1].status2, 1 << 17, "infatuation with side 1 is not side 0's");
         assert_eq!((b.mons[1].status3, b.sure_hit_by[1], b.protect_uses[0], b.first_turn[0]), (0, None, 0, 2));
+    }
+
+    /// M3: SONIC BOOM and DRAGON RAGE deal 20 and 40 whatever the stats (not a GHOST for SONIC BOOM; ENDURE and
+    /// FALSE SWIPE's "1 HP left" through adjustsetdamage). SAFEGUARD covers the user's side for five turns with its
+    /// line, or fails when it is up.
+    #[test]
+    fn set_damage_and_safeguard() {
+        let (d, all) = data();
+        for m in ["MOVE_SONIC_BOOM", "MOVE_DRAGON_RAGE", "MOVE_SAFEGUARD"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let hit = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 60, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (999 - b.mons[1].hp, b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>())
+        };
+        assert_eq!(hit("MOVE_SONIC_BOOM", &|_| {}).0, 20);
+        assert_eq!(hit("MOVE_DRAGON_RAGE", &|_| {}).0, 40);
+        assert_eq!(hit("MOVE_SONIC_BOOM", &|b| b.mons[1].types = [7, 7]).0, 0);
+        let (dealt, log) = hit("MOVE_DRAGON_RAGE", &|b| {
+            b.mons[1].hp = 30;
+            b.endured[1] = true;
+        });
+        assert_eq!((dealt, log.last().map(String::as_str)), (999 - 1, Some("Foe PIDGEY ENDURED the hit!")));
+        // SAFEGUARD.
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_SAFEGUARD"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.safeguard_turns[0], 5);
+        assert_eq!(b.log.last().map(|l| l.replace('\n', " ")), Some("Ally's party is covered by a veil!".to_string()));
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(String::as_str), Some("But it failed!"));
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

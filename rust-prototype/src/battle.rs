@@ -1971,6 +1971,9 @@ impl Battle {
     ///   gLastHitBy and the taken-move records are not kept here) and the locked and chosen move.
     /// It does not touch gProtectStructs: FaintClearSetData clears those, and a send-in follows a faint or a
     /// switch made before any move of the turn, so PROTECT and ENDURE are already off; they are cleared here too.
+    /// Also cleared by the function, each to get its line here when its move or ability comes: the substitute's
+    /// HP; the DISABLE, ENCORE, TAUNT and CHARGE timers; FLASH FIRE's flag (gBattleResources->flags); the choiced
+    /// move.
     pub fn send_in(&mut self, side: usize, mon: Mon) {
         self.mons[side] = mon;
         let new = &mut self.mons[side];
