@@ -1248,6 +1248,10 @@ pub struct Battle {
     /// MOVE_UNAVAILABLE (a turn stopped before the move), which PROTECT's count reads alike.
     #[serde(default)]
     pub last_resulting_move: [Option<String>; 2],
+    /// gDisableStructs[].battlerWithSureHit: who took aim at each side (LOCK-ON, MIND READER); read with the
+    /// side's STATUS3_ALWAYS_HITS bits.
+    #[serde(default)]
+    pub sure_hit_by: [Option<usize>; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1408,6 +1412,7 @@ impl Battle {
             endured: [false; 2],
             protect_uses: [0; 2],
             last_resulting_move: [None, None],
+            sure_hit_by: [None, None],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1458,6 +1463,7 @@ impl Battle {
             endured: [false; 2],
             protect_uses: [0; 2],
             last_resulting_move: [None, None],
+            sure_hit_by: [None, None],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1504,6 +1510,7 @@ impl Battle {
             endured: [false; 2],
             protect_uses: [0; 2],
             last_resulting_move: [None, None],
+            sure_hit_by: [None, None],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1973,7 +1980,11 @@ impl Battle {
         // SwitchInClearSetData: the one coming in has no sure hit on it, and a sure hit this side took aim with
         // ends (STATUS3_ALWAYS_HITS; BATON PASS, which keeps them, is not built).
         self.mons[side].status3 &= !(0b11 << 3);
-        self.mons[side ^ 1].status3 &= !(0b11 << 3);
+        self.sure_hit_by[side] = None;
+        if self.sure_hit_by[side ^ 1] == Some(side) {
+            self.mons[side ^ 1].status3 &= !(0b11 << 3);
+            self.sure_hit_by[side ^ 1] = None;
+        }
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {

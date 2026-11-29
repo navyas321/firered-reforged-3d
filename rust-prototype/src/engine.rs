@@ -113,10 +113,10 @@ fn hang_on(b: &Battle, r: &mut Run, false_swipe: bool) {
     }
 }
 
-/// STATUS3_ALWAYS_HITS on the target with gDisableStructs.battlerWithSureHit the user: in a single battle only
-/// the other side can have taken aim, so the bits alone say it.
+/// STATUS3_ALWAYS_HITS on the target and gDisableStructs[target].battlerWithSureHit == gBattlerAttacker, as every
+/// reader tests it (battle_script_commands.c 960, 1022, 7137-7150).
 fn sure_hit(b: &Battle, r: &Run) -> bool {
-    b.mons[r.foe].status3 & (0b11 << 3) != 0
+    b.mons[r.foe].status3 & (0b11 << 3) != 0 && b.sure_hit_by[r.foe] == Some(r.actor)
 }
 
 /// A B_WEATHER_* name a script tests.
@@ -1921,11 +1921,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_copyfoestats: PSYCH UP takes every stat stage of the target (the jump is never used).
             "copyfoestats" => b.mons[actor].stages = b.mons[r.foe].stages,
-            // Cmd_setalwayshitflag: the target can be hit for sure by this user until the end of next turn
-            // (STATUS3_ALWAYS_HITS_TURN(2); gDisableStructs.battlerWithSureHit is the user: in a single battle
-            // always the other side).
+            // Cmd_setalwayshitflag: the target can be hit for sure by this user through the end of the next
+            // turn (STATUS3_ALWAYS_HITS_TURN(2), a two-bit counter; gDisableStructs.battlerWithSureHit the user).
             "setalwayshitflag" => {
                 b.mons[r.foe].status3 = (b.mons[r.foe].status3 & !(0b11 << 3)) | (2 << 3);
+                b.sure_hit_by[r.foe] = Some(actor);
             }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
@@ -4480,6 +4480,52 @@ old {:?}", new.log, old.log);
         let fresh = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &all);
         b.send_in(0, fresh);
         assert_eq!(b.mons[1].status3 & (0b11 << 3), 0);
+    }
+
+    /// M3 (Fable's review of part 25): the sure hit is this user's only (battlerWithSureHit), and it lasts through
+    /// the turn after it was set: one end of turn leaves it, the second takes it off, and the move rolls again.
+    #[test]
+    fn lock_on_is_the_users_and_lasts_one_more_turn() {
+        let (d, all) = data();
+        let setup = |seed: u32| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_LOCK_ON", "MOVE_TACKLE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.chosen_move = [Some("MOVE_TACKLE".into()), Some("MOVE_GROWL".into())];
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.sure_hit_by[1], Some(0));
+            b.mons[0].stages[5] = 0; // -6 accuracy: about a third hit without the sure hit
+            b
+        };
+        let tackle_hits = |b: &mut Battle| {
+            let hp = b.mons[1].hp;
+            run_move(b, &all, 0, 1).unwrap();
+            b.mons[1].hp < hp
+        };
+        let (mut after_one, mut after_two) = (0, 0);
+        for seed in 1..80 {
+            let mut b = setup(seed);
+            end_of_turn(&mut b, &all).unwrap();
+            after_one += usize::from(tackle_hits(&mut b));
+            let mut b = setup(seed);
+            end_of_turn(&mut b, &all).unwrap();
+            end_of_turn(&mut b, &all).unwrap();
+            after_two += usize::from(tackle_hits(&mut b));
+        }
+        assert_eq!(after_one, 79, "the turn after: still sure");
+        assert!(after_two < 60, "two ends of turn later it rolls again: {after_two}");
+        // The bits with someone else as battlerWithSureHit are no sure hit for this user.
+        let mut misses = 0;
+        for seed in 1..80 {
+            let mut b = setup(seed);
+            b.sure_hit_by[1] = Some(1);
+            misses += usize::from(!tackle_hits(&mut b));
+        }
+        assert!(misses > 20, "{misses}");
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
