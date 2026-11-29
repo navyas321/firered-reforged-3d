@@ -12,7 +12,8 @@ terms.
 ## Who wrote what
 
 The project began as another person's work, published in October 2026 by its original author (GitHub:
-benpushkarev-commits). That first version came without a licence file of its own. It is kept here as
+benpushkarev-commits). That first version came without a licence file of its own. Its README described
+it as a non-commercial fan project and carried a "licence: non-commercial" badge. It is kept here as
 it was published, and the licence above does not cover it. The owner's work since then is covered.
 
 Shares of lines last changed by each author, from `git blame` on commit 5e81c9a (code files only):
@@ -29,11 +30,14 @@ Shares of lines last changed by each author, from `git blame` on commit 5e81c9a 
 
 ## Other projects' folders
 
-`FireRedLeafGreenRecomp/`, with `gbarecomp/` and `recomp-ui/` inside it: these folders come from another
-project and carry that project's own LICENSE file, kept here unchanged. It is titled PolyForm
-Noncommercial License 1.0.0 but is shorter than the published text of that licence (it has no
-Distribution License, Notices, Changes and New Works License or Patent License sections). The terms for
-these folders are whatever that file says; this project adds nothing to them and takes nothing away.
+`FireRedLeafGreenRecomp/` and `FireRedLeafGreenRecomp/gbarecomp/` come from another project and each
+carry that project's own LICENSE file, kept here unchanged. It is titled PolyForm Noncommercial License
+1.0.0 but is shorter than the published text of that licence (it has no Distribution License, Notices,
+Changes and New Works License or Patent License sections). The terms for these folders are whatever that
+file says; this project adds nothing to them and takes nothing away.
+
+`FireRedLeafGreenRecomp/recomp-ui/` carries its own LICENSE file, an MIT licence (Copyright (c) 2026
+Matthew Stanley), kept here unchanged.
 
 `deps/` (SDL2 and toml++) keep their own licences, in their folders.
 
