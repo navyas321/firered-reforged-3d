@@ -20,12 +20,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $root = Split-Path $PSScriptRoot -Parent
-# The battle-flow smoke plays 16 battles (about 2.6 minutes in one run); it is split into three parts that
+# The battle-flow smoke plays 18 battles (about 2.6 minutes in one run); it is split into three parts that
 # run side by side. A part plays its cases in order; each case sets up the team it needs.
 $flow = @(
     'win,twoturns,catch,failcatch,run,failrun',
     'sendin,switch,refused,choose,loseafterswitch,trainer',
-    'levelup,forget,keep,owed,lose'
+    'levelup,forget,jump,keep,owed,lose'
 )
 $smokes = @(
     @{ Label = 'check'; Mode = 'check'; NoResult = $true },
