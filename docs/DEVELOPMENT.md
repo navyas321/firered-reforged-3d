@@ -112,6 +112,7 @@ Taken hidden and silent from a release build's own folder (as `tools/run-smoke.p
 | `reforged-wild.jpg`: wild Pokémon around Red | `--map route1 --at 18 11.4 3.0 --roaming --roam-seed 23 --capture-after 39 --no-hud` |
 | `reforged-pallet.jpg` | `--no-hud` |
 | `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
+| `reforged-rules.jpg` | the Team smoke's `option-rules.png` |
 
 `--roaming` keeps the wild Pokémon walking in a capture run (test runs otherwise switch them off) and gives
 Red his starter, since they only come out for a player with a team. `--capture-after <seconds>` takes the

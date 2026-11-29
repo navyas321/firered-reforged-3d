@@ -619,9 +619,12 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
         let _ = std::fs::remove_file(f);
     }
     if let Ok(entries) = std::fs::read_dir(directory) {
-        let prefix = format!("native-integration-{}.reset-", std::process::id());
+        // Every copy this check's save left (a reset's, an autosave kept aside): nothing of it may stay in the
+        // game folder, or uninstall cannot remove the folder.
+        let prefix = format!("native-integration-{}.", std::process::id());
         for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&prefix) && name.ends_with(".bak") {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
