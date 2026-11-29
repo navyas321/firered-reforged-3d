@@ -1067,6 +1067,9 @@ pub struct Battle {
     /// gBattleStruct->wrappedMove: the move that trapped each side (WRAP, BIND), for its end-of-turn lines.
     #[serde(default)]
     pub wrapped_move: [Option<String>; 2],
+    /// gDisableStructs[].isFirstTurn: 2 when a Pokémon comes in, one less each turn (SPEED BOOST waits for it).
+    #[serde(default)]
+    pub first_turn: [u8; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1214,6 +1217,7 @@ impl Battle {
             recharge_timer: [0; 2],
             chosen_move: [None, None],
             wrapped_move: [None, None],
+            first_turn: [2, 2],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1251,6 +1255,7 @@ impl Battle {
             recharge_timer: [0; 2],
             chosen_move: [None, None],
             wrapped_move: [None, None],
+            first_turn: [2, 2],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1284,6 +1289,7 @@ impl Battle {
             recharge_timer: [0; 2],
             chosen_move: [None, None],
             wrapped_move: [None, None],
+            first_turn: [2, 2],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1702,6 +1708,10 @@ impl Battle {
         for mon in &mut self.mons {
             mon.status2 &= !(1 << 3);
         }
+        // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
+        for t in &mut self.first_turn {
+            *t = t.saturating_sub(1);
+        }
         // TurnValuesCleanUp: the recharge timer runs down, and its status goes with it.
         for side in 0..2 {
             if self.recharge_timer[side] != 0 {
@@ -1726,6 +1736,7 @@ impl Battle {
     /// side's locked move and recharge go with the one leaving. The field calls this for every send-in.
     pub fn send_in(&mut self, side: usize, mon: Mon) {
         self.mons[side] = mon;
+        self.first_turn[side] = 2;
         self.mons[side ^ 1].status2 &= !(0b111 << 13);
         self.wrapped_move[side ^ 1] = None;
         self.locked_move[side] = None;

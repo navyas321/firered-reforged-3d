@@ -1279,6 +1279,37 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // DoBattlerEndTurnEffects, each battler through every step before the next.
     for side in order {
         let max = i64::from(b.mons[side].stats[0]);
+        // ENDTURN_ABILITIES (after INGRAIN): RAIN DISH (no weather yet, so never), SHED SKIN (a third, drawn only
+        // when there is a status), SPEED BOOST (not on the turn it came in). TRUANT's turn counter belongs to
+        // AtkCanceller's TRUANT step, not ported yet (M4 note 5).
+        if b.mons[side].hp != 0 {
+            match b.mons[side].ability {
+                61 if b.mons[side].status & 0xff != 0 && b.rng.next() % 3 == 0 => {
+                    let status = b.mons[side].status;
+                    // The source names the status with gStatusConditionString_*Jpn, Japanese even in the English
+                    // game; the game's font has no Japanese, so the English words stand in until decided (M4 note 13).
+                    let word = if status & (1 << 5) != 0 {
+                        "ICE"
+                    } else if status & (1 << 4) != 0 {
+                        "BURN"
+                    } else if status & (1 << 6) != 0 {
+                        "PARALYSIS"
+                    } else if status & 7 != 0 {
+                        "SLEEP"
+                    } else {
+                        "POISON"
+                    };
+                    b.mons[side].status = 0;
+                    b.mons[side].status2 &= !(1 << 27);
+                    run_script_with(b, data, "BattleScript_ShedSkinActivates", side, 0, word.into())?;
+                }
+                3 if b.mons[side].stages[2] < 12 && b.first_turn[side] != 2 => {
+                    b.mons[side].stages[2] += 1;
+                    run_script(b, data, "BattleScript_SpeedBoostActivates", side, 0)?;
+                }
+                _ => {}
+            }
+        }
         // ENDTURN_LEECH_SEED (after INGRAIN, the end-of-turn abilities and the first item step): the seeded one
         // loses an eighth, the one that seeded it gains what it lost (LIQUID OOZE: loses it instead).
         let seed = b.mons[side].status3;
@@ -2146,6 +2177,54 @@ old {:?}", new.log, old.log);
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!((b.mons[1].hp, b.mons[0].hp), (hp1 - eighth, 30 - eighth));
         assert_eq!(b.log, vec!["It sucked up the LIQUID OOZE!".to_string()]);
+    }
+
+    /// M3: the end-of-turn abilities. SPEED BOOST raises SPEED at the end of each turn but the one its Pokémon came
+    /// in (isFirstTurn), never past +6; SHED SKIN draws a third only when there is a status, and cures it with its
+    /// line; with no status nothing is drawn.
+    #[test]
+    fn end_of_turn_abilities_follow_firered() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 4);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        b.mons[1].ability = 3; // SPEED BOOST
+        b.chosen_move = [Some("MOVE_GROWL".into()), Some("MOVE_GROWL".into())];
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].stages[2], 6, "not on the turn it came in");
+        b.first_turn = [1, 1];
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].stages[2], 7);
+        assert_eq!(b.log.last().map(String::as_str), Some("Foe PIDGEY's SPEED BOOST raised its SPEED!"));
+        b.mons[1].stages[2] = 12;
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(b.log.is_empty() && b.mons[1].stages[2] == 12, "{:?}", b.log);
+        // SHED SKIN (61): no status, no draw (only the turn's own).
+        b.mons[1].ability = 61;
+        let calls = b.rng.calls;
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.rng.calls - calls, 1);
+        // Poisoned: one draw more each turn, a cure one time in three, with its line.
+        let mut cured = None;
+        for turn in 0..60 {
+            b.mons[1].status = 1 << 3;
+            b.mons[1].hp = b.mons[1].stats[0];
+            b.log.clear();
+            let calls = b.rng.calls;
+            end_of_turn(&mut b, &all).unwrap();
+            assert_eq!(b.rng.calls - calls, 2, "turn {turn}");
+            if b.mons[1].status == 0 {
+                cured = Some(b.log.clone());
+                break;
+            }
+        }
+        let log = cured.expect("never cured in 60 turns");
+        assert_eq!(log.first().map(String::as_str), Some("Foe PIDGEY's SHED SKIN cured its POISON problem!"), "{log:?}");
+        // Cured before the poison step: no poison damage that turn.
+        assert_eq!(b.mons[1].hp, b.mons[1].stats[0]);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
