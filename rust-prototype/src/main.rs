@@ -868,6 +868,12 @@ fn main() {
         .add_plugins(
             DefaultPlugins
                 .set(bevy::log::LogPlugin { custom_layer: report::log_layer, ..default() })
+                // `--no-gpu-preprocessing` (hidden, BL-3081 (b)): Bevy's GPU mesh preprocessing off, to test
+                // whether the device lost at start comes from its compute passes. Not a default.
+                .set(bevy::pbr::PbrPlugin {
+                    use_gpu_instance_buffer_builder: !args.iter().any(|a| a == "--no-gpu-preprocessing"),
+                    ..default()
+                })
                 .set(AssetPlugin {
                     file_path: asset_root.to_string_lossy().into_owned(),
                     ..default()
