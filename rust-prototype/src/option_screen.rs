@@ -113,6 +113,8 @@ pub(super) struct Shown {
     pub rows: Vec<(String, String, bool)>,
     pub help: String,
     pub prompts: Vec<(String, String)>,
+    /// The group has rows below the ones shown (BL-3025: the "More below" mark).
+    pub more_below: bool,
 }
 
 #[derive(Resource, Default)]
@@ -157,7 +159,8 @@ pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&st
     } else {
         vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Tab", "BACK")]
     };
-    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts }
+    let more_below = top + ROWS_SHOWN < rows.len();
+    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below }
 }
 
 /// The keyboard on OPTION: up and down move the cursor the controller's D-pad moves, Q / E change the
@@ -255,6 +258,9 @@ pub(super) fn draw(
                 for (name, value, selected) in &shown.rows {
                     parts::list_row(col, &kit, Icon::Options, name, value, *selected, accent, t::OPTION_ROW_W);
                 }
+                if shown.more_below {
+                    col.spawn(kit.text(t::BODY_SMALL, "More below", t::INK_SOFT));
+                }
             });
             parts::help_line(root, &kit, &shown.help);
             let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
@@ -296,5 +302,9 @@ mod tests {
         let s = shown(last, |_| true, |_| None, false, &Pad::default());
         assert_eq!(s.rows.len(), ROWS_SHOWN);
         assert!(s.rows.last().unwrap().2);
+        // "More below" while rows are hidden below, not at the group's end or in a group that fits.
+        assert!(!s.more_below);
+        assert!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below);
+        assert!(!shown(0, |_| true, |_| None, false, &Pad::default()).more_below);
     }
 }
