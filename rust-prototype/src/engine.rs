@@ -94,9 +94,34 @@ fn status_flags(effect: u8) -> Option<(u32, u32)> {
         _ => return None,
     })
 }
-/// CancelMultiTurnMoves (nobody can be semi-invulnerable, roll out or fury cut yet).
-fn cancel_multi_turn(mon: &mut battle::Mon) {
-    mon.status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
+/// CancelMultiTurnMoves (battle_util.c 203 to 214): the locked move, rampage, uproar and bide; the ROLLOUT timer
+/// and the FURY CUTTER counter (M4 note 16). Nobody can be semi-invulnerable yet (FLY, DIG, DIVE, BOUNCE).
+fn cancel_multi(b: &mut Battle, side: usize) {
+    b.mons[side].status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
+    b.rollout_timer[side] = 0;
+    b.fury_cutter[side] = 0;
+}
+
+/// Cmd_rolloutdamagecalculation's power: doubled for each hit already made in the five (timer counts down from
+/// 5), doubled again after DEFENSE CURL.
+pub fn rollout_power(base: u16, timer: u8, curl: bool) -> u16 {
+    let mut power = u32::from(base);
+    for _ in 1..(5 - u32::from(timer)) {
+        power *= 2;
+    }
+    if curl {
+        power *= 2;
+    }
+    power.min(u32::from(u16::MAX)) as u16
+}
+
+/// Cmd_furycuttercalc's power: doubled for each hit after the first, the counter stopping at 5.
+pub fn fury_cutter_power(base: u16, counter: u8) -> u16 {
+    let mut power = u32::from(base);
+    for _ in 1..u32::from(counter) {
+        power *= 2;
+    }
+    power.min(u32::from(u16::MAX)) as u16
 }
 const AFFECTS_USER: u8 = 1 << 6;
 const CERTAIN: u8 = 1 << 7;
@@ -295,6 +320,8 @@ struct Run {
     typed: bool,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
+    /// gDynamicBasePower: the move's power for this use when a command set it (ROLLOUT, FURY CUTTER), else 0.
+    dynamic_power: u16,
     /// gBattleScripting.bideDmg: what BIDE gives back.
     bide_damage: i64,
     /// gBattleStruct->atkCancellerTracker: the next AtkCanceller step (it goes on from there when a step's
@@ -510,7 +537,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             }
             // CANCELLER_TRUANT: loafing every other turn (the counter flips at the end of each turn).
             3 if mon.ability == 54 && b.truant[a] => {
-                cancel_multi_turn(&mut b.mons[a]);
+                cancel_multi(b, a);
                 r.out.result |= MISSED;
                 r.chooser = 0; // B_MSG_LOAFING
                 return Some(Then::Goto("BattleScript_MoveUsedLoafingAround"));
@@ -519,14 +546,14 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             4 if mon.status2 & (1 << 22) != 0 => {
                 mon.status2 &= !(1 << 22);
                 b.recharge_timer[a] = 0;
-                cancel_multi_turn(&mut b.mons[a]);
+                cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedMustRecharge"));
             }
             // CANCELLER_FLINCH.
             5 if mon.status2 & (1 << 3) != 0 => {
                 mon.status2 &= !(1 << 3);
                 b.unable[a] = true;
-                cancel_multi_turn(&mut b.mons[a]);
+                cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedFlinched"));
             }
             // CANCELLER_CONFUSED: one turn less; still confused, half the time it hits itself (POUND's power 40 at
@@ -673,7 +700,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             if status != 0 || uproar || matches!(ability, 72 | 15) {
                 return Ok(Then::Next); // VITAL SPIRIT, INSOMNIA
             }
-            cancel_multi_turn(&mut b.mons[e]);
+            cancel_multi(b, e);
             b.mons[e].status |= u32::from(b.rng.next() & 3) + 2;
             r.chooser = 0;
             return Ok(Then::Call("BattleScript_MoveEffectSleep"));
@@ -791,7 +818,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     }
     // Synchronize (MOVEEND_SYNCHRONIZE_TARGET) is not built yet: today's rules have no Synchronize either.
     if effect == 4 {
-        cancel_multi_turn(&mut b.mons[e]);
+        cancel_multi(b, e);
     }
     b.mons[e].status |= 1 << (effect + 1);
     r.chooser = 0; // B_MSG_STATUSED
@@ -856,6 +883,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         typed: false,
         twoturn: 0,
         bide_damage: 0,
+        dynamic_power: 0,
         canceller: 0,
     }
 }
@@ -1144,7 +1172,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "cancelmultiturnmoves" => {
                 let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
-                cancel_multi_turn(&mut b.mons[side]);
+                cancel_multi(b, side);
             }
             // ApplyRandomDmgMultiplier (85 to 100 percent, drawn even for no damage); FOCUS BAND and ENDURE wait
             // for held items and ENDURE.
@@ -1211,7 +1239,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if op == "damagecalc" {
                     r.typed = true;
                     let physical = battle::is_physical(b.split, &r.mv);
-                    let (base, effectiveness) = battle::typed_damage_as(&b.mons[actor], &b.mons[r.foe], r.mv.power, r.mv.move_type, r.out.critical, physical);
+                    let (base, effectiveness) = battle::typed_damage_as(&b.mons[actor], &b.mons[r.foe], if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power }, r.mv.move_type, r.out.critical, physical);
                     // ApplyRandomDmgMultiplier: 85 to 100 percent, drawn here as today's rules draw it.
                     let random = 100 - u32::from(b.rng.next() % 16);
                     r.damage = if base == 0 { 0 } else { i64::from((base * random / 100).max(1) * r.multiplier) };
@@ -1326,6 +1354,50 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_adjustsetdamage: FOCUS BAND and ENDURE only, neither in a battle yet.
             "adjustsetdamage" => {}
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
+            // Cmd_typecalc2: LEVITATE against GROUND, and "doesn't affect" (the other flags come with damagecalc).
+            // WONDER GUARD waits for its ability.
+            "typecalc2" => {
+                let t = &b.mons[r.foe];
+                if t.ability == 26 && r.mv.move_type == 4 {
+                    r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                } else {
+                    let first = battle::type_matchup(r.mv.move_type, t.types[0]);
+                    let second = if t.types[1] != t.types[0] { battle::type_matchup(r.mv.move_type, t.types[1]) } else { 10 };
+                    if first == 0 || second == 0 {
+                        r.out.result |= DOESNT_AFFECT_FOE;
+                    }
+                }
+            }
+            "rolloutdamagecalculation" => {
+                if r.out.result & NO_EFFECT != 0 {
+                    cancel_multi(b, actor);
+                    jump(&mut r, "BattleScript_MoveMissedPause")?;
+                    continue;
+                }
+                if b.mons[actor].status2 & (1 << 12) == 0 {
+                    b.rollout_timer[actor] = 5;
+                    b.mons[actor].status2 |= 1 << 12;
+                    b.locked_move[actor] = Some(r.move_id.clone());
+                }
+                b.rollout_timer[actor] = b.rollout_timer[actor].saturating_sub(1);
+                if b.rollout_timer[actor] == 0 {
+                    b.mons[actor].status2 &= !(1 << 12);
+                }
+                r.dynamic_power = rollout_power(r.mv.power, b.rollout_timer[actor], b.mons[actor].status2 & (1 << 30) != 0);
+            }
+            "furycuttercalc" => {
+                if r.out.result & NO_EFFECT != 0 {
+                    b.fury_cutter[actor] = 0;
+                    jump(&mut r, "BattleScript_MoveMissedPause")?;
+                    continue;
+                }
+                if b.fury_cutter[actor] != 5 {
+                    b.fury_cutter[actor] += 1;
+                }
+                r.dynamic_power = fury_cutter_power(r.mv.power, b.fury_cutter[actor]);
+            }
+            // Cmd_setdefensecurlbit (DEFENSE CURL; ROLLOUT reads it).
+            "setdefensecurlbit" => b.mons[actor].status2 |= 1 << 30,
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
                 b.locked_move[actor] = Some(r.move_id.clone());
@@ -1435,6 +1507,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "cancelmultiturnmoves", "adjustnormaldamage2", "status2animation",
         // M3: BIDE.
         "setbide", "adjustsetdamage",
+        // M3: ROLLOUT, ICE BALL, FURY CUTTER, DEFENSE CURL.
+        "typecalc2", "rolloutdamagecalculation", "furycuttercalc", "setdefensecurlbit",
         // M3: LEECH SEED and the trap's turns.
         "setseeded", "copyword", "manipulatedamage",
         // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -1562,7 +1636,7 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         if b.mons[side].status2 & (0b11 << 10) != 0 {
             b.mons[side].status2 -= 1 << 10;
             if b.unable[side] {
-                cancel_multi_turn(&mut b.mons[side]);
+                cancel_multi(b, side);
             } else if b.mons[side].status2 & (0b11 << 10) == 0 && b.mons[side].status2 & (1 << 12) != 0 {
                 b.mons[side].status2 &= !(1 << 12);
                 if b.mons[side].status2 & 7 == 0 {
@@ -2666,6 +2740,107 @@ old {:?}", new.log, old.log);
         }
         set_on(false);
         assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+    }
+
+    /// BIDE with a faster foe (Fable's review): the sum is read at the canceller on the third turn, so the foe's hit
+    /// that turn is in the return too.
+    #[test]
+    fn bide_reads_its_sum_when_it_unleashes() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let mut checked = 0;
+        for seed in 1..30 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_BIDE", "MOVE_GROWL"], &["MOVE_TACKLE"]);
+            b.mons[0].stats[3] = 1; // the foe moves first every turn
+            b.mons[1].stats[3] = 999;
+            for m in 0..2 {
+                b.mons[m].stats[0] = 999;
+                b.mons[m].hp = 999;
+            }
+            b.play(&d2, 0).unwrap();
+            b.play(&d2, 1).unwrap();
+            let (taken2, foe_hp) = (b.taken_damage[0], b.mons[1].hp);
+            b.play(&d2, 1).unwrap();
+            let taken3 = b.taken_damage[0];
+            if b.mons[1].hp < foe_hp && taken3 > taken2 {
+                assert_eq!(u32::from(foe_hp - b.mons[1].hp), 2 * taken3, "seed {seed}: the third hit counts");
+                checked += 1;
+            }
+        }
+        set_on(false);
+        assert!(checked >= 5, "{checked}");
+    }
+
+    /// M3: ROLLOUT and FURY CUTTER's powers (Cmd_rolloutdamagecalculation, Cmd_furycuttercalc).
+    #[test]
+    fn rollout_and_fury_cutter_powers_double() {
+        assert_eq!([4, 3, 2, 1, 0].map(|t| rollout_power(30, t, false)), [30, 60, 120, 240, 480]);
+        assert_eq!([4, 3, 2, 1, 0].map(|t| rollout_power(30, t, true)), [60, 120, 240, 480, 960]);
+        assert_eq!([1, 2, 3, 4, 5].map(|c| fury_cutter_power(10, c)), [10, 20, 40, 80, 160]);
+    }
+
+    /// M3: ROLLOUT locks its user in for five hits, then lets go; a miss ends it at once; a stop on its second turn
+    /// (a flinch, CancelMultiTurnMoves) resets its timer (M4 note 16). FURY CUTTER's counter climbs to 5 and a miss
+    /// resets it.
+    #[test]
+    fn rollout_rolls_five_times_and_fury_cutter_counts() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_ROLLOUT") && runs_today(&all, "MOVE_ICE_BALL") && runs_today(&all, "MOVE_FURY_CUTTER"));
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let mut full = false;
+        for seed in 1..40 {
+            let (mut b, d2) = engine_battle(&d, &all, seed, &["MOVE_ROLLOUT", "MOVE_GROWL"], &["MOVE_GROWL"]);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            let pp = b.mons[0].pp[0];
+            let mut timers = vec![];
+            for turn in 0..5 {
+                b.play(&d2, if turn == 0 { 0 } else { 1 }).unwrap();
+                timers.push(b.rollout_timer[0]);
+                if b.rollout_timer[0] == 0 {
+                    break;
+                }
+            }
+            if timers == [4, 3, 2, 1, 0] {
+                assert_eq!(b.mons[0].status2 & (1 << 12), 0, "let go after five");
+                assert_eq!(b.mons[0].pp[0], pp - 1, "one PP");
+                full = true;
+            } else {
+                // A miss on the way: the lock and the timer go at once.
+                assert_eq!((b.rollout_timer[0], b.mons[0].status2 & (1 << 12)), (0, 0), "{timers:?}");
+            }
+        }
+        assert!(full, "no five-hit ROLLOUT in 40 seeds");
+        set_on(false);
+        // A flinch on the second turn: the timer and the lock go (the canceller's CancelMultiTurnMoves).
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_ROLLOUT"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+        b.mons[0].status2 |= (1 << 12) | (1 << 3);
+        b.rollout_timer[0] = 4;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.rollout_timer[0], b.mons[0].status2 & (1 << 12)), (0, 0));
+        // FURY CUTTER: the counter climbs on each hit, stops at 5, and a miss resets it.
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_FURY_CUTTER"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 60, &["MOVE_GROWL"], &all);
+        b.mons[1].stats[0] = 999;
+        let mut last = 0;
+        for _ in 0..12 {
+            b.mons[1].hp = 999;
+            let out = run_move(&mut b, &all, 0, 0).unwrap();
+            let now = b.fury_cutter[0];
+            if out.hit {
+                assert_eq!(now, (last + 1).min(5));
+            } else {
+                assert_eq!(now, 0);
+            }
+            last = now;
+        }
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

@@ -1083,6 +1083,11 @@ pub struct Battle {
     pub taken_damage: [u32; 2],
     #[serde(default)]
     pub taken_by: [usize; 2],
+    /// gDisableStructs[].rolloutTimer and furyCutterCounter (ROLLOUT, ICE BALL; FURY CUTTER).
+    #[serde(default)]
+    pub rollout_timer: [u8; 2],
+    #[serde(default)]
+    pub fury_cutter: [u8; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1235,6 +1240,8 @@ impl Battle {
             truant: [false; 2],
             taken_damage: [0; 2],
             taken_by: [1, 0],
+            rollout_timer: [0; 2],
+            fury_cutter: [0; 2],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1277,6 +1284,8 @@ impl Battle {
             truant: [false; 2],
             taken_damage: [0; 2],
             taken_by: [1, 0],
+            rollout_timer: [0; 2],
+            fury_cutter: [0; 2],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1315,6 +1324,8 @@ impl Battle {
             truant: [false; 2],
             taken_damage: [0; 2],
             taken_by: [1, 0],
+            rollout_timer: [0; 2],
+            fury_cutter: [0; 2],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1767,6 +1778,8 @@ impl Battle {
         self.mons[side] = mon;
         self.first_turn[side] = 2;
         self.truant[side] = false;
+        self.rollout_timer[side] = 0;
+        self.fury_cutter[side] = 0;
         self.mons[side ^ 1].status2 &= !(0b111 << 13);
         self.wrapped_move[side ^ 1] = None;
         self.locked_move[side] = None;
@@ -1774,6 +1787,8 @@ impl Battle {
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
+        self.rollout_timer[side] = 0;
+        self.fury_cutter[side] = 0;
         self.mons[side].status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
     }
     /// CANCELLER_RECHARGE: the turn after a recharge move goes to recharging.
