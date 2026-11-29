@@ -300,6 +300,10 @@ pub fn card(p: &mut ChildSpawnerCommands, kit: &Kit, info: &CardInfo, state: Car
 /// A start-menu entry: icon disc and label; selected = accent gradient, grown, moved towards the centre,
 /// with the pointer on its left.
 pub fn menu_button(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, icon: Icon, icon_accent: Accent, selected: bool, accent: Accent) {
+    menu_button_with(p, kit, label, icon, icon_accent, selected, accent, ());
+}
+/// `menu_button` with more components on its root (a mouse target, BL-3014 H-14).
+pub fn menu_button_with(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, icon: Icon, icon_accent: Accent, selected: bool, accent: Accent, extra: impl Bundle) {
     let mut e = p.spawn((
         Node {
             width: px(t::MENU_W),
@@ -312,6 +316,7 @@ pub fn menu_button(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, icon: I
         },
         round(t::MENU_H / 2.),
     ));
+    e.insert(extra);
     if selected {
         e.insert((
             kit.fill(accent),
@@ -340,10 +345,15 @@ pub fn menu_button(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, icon: I
 
 /// A button inside a panel (SUMMARY, SWITCH, Yes, No).
 pub fn panel_button(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, selected: bool, accent: Accent) {
+    panel_button_with(p, kit, label, selected, accent, ());
+}
+/// `panel_button` with more components on its root (a mouse target, BL-3014 H-14).
+pub fn panel_button_with(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, selected: bool, accent: Accent, extra: impl Bundle) {
     let mut e = p.spawn((
         Node { flex_grow: 1., height: px(t::PANEL_BUTTON_H), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
         round(t::PANEL_BUTTON_H / 2.),
     ));
+    e.insert(extra);
     if selected {
         e.insert((kit.fill(accent), BoxShadow(vec![ShadowStyle { color: accent.glow(), x_offset: px(0.), y_offset: px(t::GLOW_SMALL.0), spread_radius: px(0.), blur_radius: px(t::GLOW_SMALL.1) }])));
     } else {
@@ -354,6 +364,10 @@ pub fn panel_button(p: &mut ChildSpawnerCommands, kit: &Kit, label: &str, select
 
 /// A list row (Bag, Pokédex, Options): icon disc, name, count on the right.
 pub fn list_row(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32) {
+    list_row_with(p, kit, icon, name, count, selected, accent, width, ());
+}
+/// `list_row` with more components on its root (a mouse target, BL-3014 H-14).
+pub fn list_row_with(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str, count: &str, selected: bool, accent: Accent, width: f32, extra: impl Bundle) {
     let mut e = p.spawn((
         Node {
             width: px(width),
@@ -366,6 +380,7 @@ pub fn list_row(p: &mut ChildSpawnerCommands, kit: &Kit, icon: Icon, name: &str,
         },
         round(t::ROW_H / 2.),
     ));
+    e.insert(extra);
     if selected {
         e.insert((kit.fill(accent), BoxShadow(vec![ShadowStyle { color: accent.glow(), x_offset: px(0.), y_offset: px(t::GLOW_SMALL.0), spread_radius: px(0.), blur_radius: px(t::GLOW_SMALL.1) }])));
     }
@@ -626,6 +641,10 @@ pub fn prompt_bar(p: &mut ChildSpawnerCommands, kit: &Kit, items: &[(&str, &str)
 }
 
 /// A question with Yes and No, or a "how many" stepper (Toss), in a centred panel.
+/// A dialog's YES (true) or NO button, for the mouse (the screens that read it answer on a click).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialogAnswer(pub bool);
+
 pub fn dialog(p: &mut ChildSpawnerCommands, kit: &Kit, question: &str, yes_selected: bool, stepper: Option<u16>, accent: Accent) {
     panel(
         p,
@@ -653,8 +672,8 @@ pub fn dialog(p: &mut ChildSpawnerCommands, kit: &Kit, question: &str, yes_selec
                 });
             }
             d.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
-                panel_button(r, kit, if stepper.is_some() { "TOSS" } else { "YES" }, yes_selected, accent);
-                panel_button(r, kit, if stepper.is_some() { "CANCEL" } else { "NO" }, !yes_selected, accent);
+                panel_button_with(r, kit, if stepper.is_some() { "TOSS" } else { "YES" }, yes_selected, accent, (Button, DialogAnswer(true)));
+                panel_button_with(r, kit, if stepper.is_some() { "CANCEL" } else { "NO" }, !yes_selected, accent, (Button, DialogAnswer(false)));
             });
         },
     );

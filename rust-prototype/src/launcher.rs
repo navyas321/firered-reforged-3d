@@ -8,7 +8,7 @@
 use super::files::{self, Card, Slot};
 use super::start_menu::{Press, ask, ask_key};
 use super::ui_icons::{Icon, Icons};
-use super::ui_parts::{self as parts, Kit};
+use super::ui_parts::{self as parts, DialogAnswer, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
@@ -174,8 +174,20 @@ fn key(k: KeyCode) -> Option<Press> {
     }
 }
 
+/// How much wider the picker's column is than the entries' (px at 1280x720).
+const PICKER_EXTRA: f32 = 110.;
+
 /// NEW GAME's one question when any save exists (section 3).
 pub(super) const NEW_GAME_QUESTION: &str = "Start a new game? Your saves are kept.";
+
+/// What a mouse is over on the launcher (H-14): an entry, a card, a card's button or an earlier copy.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Hit {
+    Entry(usize),
+    Card(usize),
+    Button(usize),
+    Copy(usize),
+}
 
 /// Which page of the launcher is up.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -211,6 +223,8 @@ pub(super) struct Launcher {
     from_option: bool,
     /// Opened or closed this frame: the key that did it must not also act on the field.
     pub just_changed: bool,
+    /// A left click this frame, on what the mouse is over (chosen as A would).
+    click: bool,
     root: Option<Entity>,
     drawn: Option<String>,
 }
@@ -255,9 +269,73 @@ impl Launcher {
     }
 }
 
-/// Moves the cursor, opens the picker's pages, asks, and hands the choice to the field's input.
-pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Launcher>, mut p: ResMut<Preferences>, s: Res<Simulation>) {
+/// The mouse on the launcher (H-14): moving it over an entry, card, button, copy or answer highlights it; a
+/// left click chooses it as A would (`controls` reads the click); a right click goes back as B. A mouse that
+/// has not moved never takes the highlight back from the keys (the page is drawn again after each key).
+pub(super) fn mouse(
+    hits: Query<(&Interaction, &Hit), Changed<Interaction>>,
+    answers: Query<(&Interaction, &DialogAnswer), Changed<Interaction>>,
+    mut moved: MessageReader<bevy::window::CursorMoved>,
+    mut launcher: ResMut<Launcher>,
+) {
     let l = &mut *launcher;
+    let moving = moved.read().count() > 0;
+    for (interaction, answer) in &answers {
+        if *interaction == Interaction::None || (*interaction == Interaction::Hovered && !moving) {
+            continue;
+        }
+        if let Some((_, yes)) = l.question.as_mut() {
+            *yes = answer.0;
+            l.click |= *interaction == Interaction::Pressed;
+        }
+    }
+    if l.question.is_some() || !l.open {
+        return;
+    }
+    for (interaction, hit) in &hits {
+        if *interaction == Interaction::None || (*interaction == Interaction::Hovered && !moving) {
+            continue;
+        }
+        let over = match (*hit, &mut l.page) {
+            (Hit::Entry(i), Page::Entries) => {
+                l.cursor = i;
+                true
+            }
+            (Hit::Card(i), Page::Cards) => {
+                l.card_cursor = i;
+                true
+            }
+            (Hit::Button(j), Page::Buttons(b)) => {
+                *b = j;
+                true
+            }
+            (Hit::Copy(i), Page::Copies(_, c)) => {
+                *c = i;
+                true
+            }
+            // A card clicked while its buttons are open: that card's buttons instead.
+            (Hit::Card(i), Page::Buttons(_)) => {
+                l.card_cursor = i;
+                l.page = Page::Cards;
+                true
+            }
+            _ => false,
+        };
+        l.click |= over && *interaction == Interaction::Pressed;
+    }
+}
+
+/// Moves the cursor, opens the picker's pages, asks, and hands the choice to the field's input.
+pub(super) fn controls(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut launcher: ResMut<Launcher>,
+    mut p: ResMut<Preferences>,
+    s: Res<Simulation>,
+) {
+    let l = &mut *launcher;
+    let clicked = std::mem::take(&mut l.click);
+    let right = buttons.just_pressed(MouseButton::Right);
     let fresh = l.just_changed;
     l.just_changed = false;
     if l.from_option && !p.menu {
@@ -271,7 +349,8 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
         return;
     }
     if let Some((what, yes)) = l.question.clone() {
-        if let Some(pr) = keys.get_just_pressed().find_map(|k| ask_key(*k)) {
+        let press = if clicked { Some(Press::Choose) } else if right { Some(Press::Back) } else { keys.get_just_pressed().find_map(|k| ask_key(*k)) };
+        if let Some(pr) = press {
             let (yes, answer) = ask(yes, pr);
             l.question = Some((what.clone(), yes));
             let back = matches!(pr, Press::Back);
@@ -320,7 +399,8 @@ pub(super) fn controls(keys: Res<ButtonInput<KeyCode>>, mut launcher: ResMut<Lau
     if !l.open {
         return;
     }
-    let Some(pr) = keys.get_just_pressed().find_map(|k| key(*k)) else { return };
+    let press = if clicked { Some(Press::Choose) } else if right { Some(Press::Back) } else { keys.get_just_pressed().find_map(|k| key(*k)) };
+    let Some(pr) = press else { return };
     l.line = None;
     let slot = Slot::ALL[l.card_cursor];
     match l.page.clone() {
@@ -491,6 +571,8 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
     };
     let continue_text = l.newest.and_then(|n| l.card(n).map(|c| continue_line(n, c)));
     let open = l.open;
+    // The picker's column is wider than the entries', so "AUTOSAVE" and a place fit on one line.
+    let column_w = if l.page == Page::Entries { t::MENU_W } else { t::MENU_W + PICKER_EXTRA };
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
@@ -517,7 +599,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                     position_type: PositionType::Absolute,
                     right: px(t::MARGIN),
                     top: px(t::COLUMN_TOP),
-                    width: px(t::MENU_W),
+                    width: px(column_w),
                     flex_direction: FlexDirection::Column,
                     row_gap: px(t::GAP_BUTTONS),
                     ..default()
@@ -525,7 +607,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                 .with_children(|m| match &l.page {
                     Page::Entries => {
                         for (i, e) in list.iter().enumerate() {
-                            parts::menu_button(m, &kit, e.label(), e.icon(), Accent::Flame, i == cursor, Accent::Flame);
+                            parts::menu_button_with(m, &kit, e.label(), e.icon(), Accent::Flame, i == cursor, Accent::Flame, (Button, Hit::Entry(i)));
                             if *e == Entry::Continue {
                                 if let Some(line) = &continue_text {
                                     m.spawn(kit.text(t::BODY_SMALL, line.clone(), t::PAPER));
@@ -543,7 +625,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                                     list.spawn(kit.text(t::TAB, "MANUAL SAVES", t::INK_SOFT));
                                 }
                                 let (name, place) = card_row(*s, &l.cards[i]);
-                                parts::list_row(list, &kit, Icon::Save, &name, &place, i == l.card_cursor, Accent::Flame, t::MENU_W - t::PANEL_PAD);
+                                parts::list_row_with(list, &kit, Icon::Save, &name, &place, i == l.card_cursor, Accent::Flame, column_w - t::PANEL_PAD, (Button, Hit::Card(i)));
                             }
                         });
                     }
@@ -551,7 +633,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                         parts::panel(m, Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD / 2.)), row_gap: px(6.), ..default() }, |list| {
                             list.spawn(kit.text(t::TAB, format!("EARLIER COPIES OF {}", slot.name()), t::INK_SOFT));
                             for (i, copy) in copies.iter().enumerate().take(6) {
-                                parts::list_row(list, &kit, Icon::Save, &copy_row(copy), "PUT BACK", i == *c, Accent::Flame, t::MENU_W - t::PANEL_PAD);
+                                parts::list_row_with(list, &kit, Icon::Save, &copy_row(copy), "PUT BACK", i == *c, Accent::Flame, column_w - t::PANEL_PAD, (Button, Hit::Copy(i)));
                             }
                         });
                     }
@@ -560,7 +642,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                 if let Page::Buttons(b) = &l.page {
                     root.spawn(Node {
                         position_type: PositionType::Absolute,
-                        right: px(t::MARGIN + t::MENU_W + t::GAP_BUTTONS),
+                        right: px(t::MARGIN + column_w + t::GAP_BUTTONS),
                         top: px(t::COLUMN_TOP),
                         width: px(t::BOX_ACTIONS_W),
                         flex_direction: FlexDirection::Column,
@@ -569,7 +651,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                     })
                     .with_children(|col| {
                         for (j, button) in card_buttons(&l.cards[l.card_cursor]).iter().enumerate() {
-                            parts::panel_button(col, &kit, button.label(), j == *b, Accent::Flame);
+                            parts::panel_button_with(col, &kit, button.label(), j == *b, Accent::Flame, (Button, Hit::Button(j)));
                         }
                     });
                 }

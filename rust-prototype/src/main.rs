@@ -959,7 +959,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::controls, start_menu::controls, input).chain(),
+                (boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -1056,6 +1056,10 @@ fn input(
     if title_screen.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
+        // The mouse is free on the launcher (H-14); a click into the game captures it again, as always.
+        p.captured = false;
+        window.1.visible = true;
+        window.1.grab_mode = CursorGrabMode::None;
         return;
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and

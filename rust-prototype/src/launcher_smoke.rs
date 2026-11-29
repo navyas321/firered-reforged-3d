@@ -67,6 +67,12 @@ pub(super) fn drive(
     session: Res<persistence::Session>,
     menu: Res<start_menu::StartMenu>,
     mut exit: MessageWriter<AppExit>,
+    (targets, mut window, mut moved, mut clicks): (
+        Query<(&launcher::Hit, &ComputedNode, &bevy::ui::UiGlobalTransform)>,
+        Query<(Entity, &mut Window), With<bevy::window::PrimaryWindow>>,
+        MessageWriter<bevy::window::CursorMoved>,
+        MessageWriter<bevy::input::mouse::MouseButtonInput>,
+    ),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -96,8 +102,20 @@ pub(super) fn drive(
                 sm.check("a first start shows NEW GAME, OPTION and QUIT", title.open && entries == [launcher::Entry::New, launcher::Entry::Option, launcher::Entry::Quit], format!("open {}, {entries:?}", title.open));
                 shot(sm, &mut c, "launcher-fresh");
             } else if sm.t == 80 {
-                keys.press(KeyCode::Space);
-            } else if sm.t > 80 && !title.open {
+                // The mouse (H-14): over NEW GAME, the first entry here, then a left click.
+                let target = targets.iter().find(|(h, _, _)| **h == launcher::Hit::Entry(0)).map(|(_, n, g)| (g.translation, n.inverse_scale_factor()));
+                if let (Some((at, inv)), Ok((w, mut win))) = (target, window.single_mut()) {
+                    win.set_cursor_position(Some(at * inv));
+                    moved.write(bevy::window::CursorMoved { window: w, position: at * inv, delta: None });
+                }
+                sm.check("the mouse finds NEW GAME on the launcher", target.is_some(), format!("{target:?}"));
+            } else if sm.t == 90 || sm.t == 93 {
+                if let Ok((w, _)) = window.single() {
+                    let state = if sm.t == 90 { bevy::input::ButtonState::Pressed } else { bevy::input::ButtonState::Released };
+                    clicks.write(bevy::input::mouse::MouseButtonInput { button: MouseButton::Left, state, window: w });
+                }
+            } else if sm.t > 90 && !title.open {
+                sm.check("a left click on NEW GAME starts a new game", true, "launcher closed".into());
                 sm.next();
             }
         }
