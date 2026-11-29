@@ -212,11 +212,11 @@ pub(super) struct Pad {
 impl Pad {
     /// Prompts should name controller buttons rather than keyboard keys.
     pub fn shows_pad(&self) -> bool {
-        (self.active && self.connected) || prompts_forced()
+        (self.active && self.connected) || prompts_forced().is_some()
     }
     /// On-screen name of a controller button for the controller in use.
     pub fn name(&self, b: GamepadButton) -> &'static str {
-        button_name(self.style, b)
+        button_name(prompts_forced().unwrap_or(self.style), b)
     }
 }
 
@@ -503,11 +503,18 @@ fn context(
 /// `--ignore-controllers`: the game reads no controller at all. tools/run-smoke.ps1 passes it to every
 /// smoke but the controller smoke, so a controller on the test PC (a real one, or a streaming host's
 /// virtual one) can never change a test's result.
-/// `--pad-prompts` (pictures only): prompts name controller buttons although no controller is in use, so a
-/// hidden run can show every battle state as a controller player sees it.
-pub(super) fn prompts_forced() -> bool {
-    static FORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FORCED.get_or_init(|| std::env::args().any(|a| a == "--pad-prompts"))
+/// `--pad-prompts` and `--ps-prompts` (pictures only): prompts name controller buttons although no
+/// controller is in use, with Xbox or PlayStation names, so a hidden run can show every battle state as a
+/// controller player sees it.
+pub(super) fn prompts_forced() -> Option<Style> {
+    static FORCED: std::sync::OnceLock<Option<Style>> = std::sync::OnceLock::new();
+    *FORCED.get_or_init(|| {
+        std::env::args().find_map(|a| match a.as_str() {
+            "--pad-prompts" => Some(Style::Xbox),
+            "--ps-prompts" => Some(Style::PlayStation),
+            _ => None,
+        })
+    })
 }
 
 pub(super) fn controllers_ignored() -> bool {
