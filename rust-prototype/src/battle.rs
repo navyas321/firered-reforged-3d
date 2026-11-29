@@ -1378,6 +1378,71 @@ impl Battle {
             _ => {}
         }
     }
+    /// The status moves (BL-2968 batch 2): EFFECT_PARALYZE (STUN SPORE, THUNDER WAVE), EFFECT_POISON
+    /// (POISON POWDER) and EFFECT_CONFUSE (SUPERSONIC), with BattleScript_EffectParalyze, EffectPoison and
+    /// EffectConfuse's checks in their order (the hit has been rolled already) and FireRed's lines.
+    fn status_move(&mut self, mv: &Move, foe: usize) {
+        let name = self.mons[foe].name.clone();
+        let (ability, status) = (self.mons[foe].ability, self.mons[foe].status);
+        let substitute = self.mons[foe].status2 & (1 << 24) != 0;
+        let line = match mv.effect.as_str() {
+            "EFFECT_PARALYZE" => {
+                // Cmd_typecalc: THUNDER WAVE does not affect GROUND.
+                let immune = type_matchup(mv.move_type, self.mons[foe].types[0]) == 0
+                    || type_matchup(mv.move_type, self.mons[foe].types[1]) == 0;
+                if ability == 7 {
+                    format!("{name}'s LIMBER prevents paralysis!")
+                } else if substitute {
+                    "But it failed!".into()
+                } else if immune {
+                    format!("It doesn't affect {name}\u{2026}")
+                } else if status & (1 << 6) != 0 {
+                    format!("{name} is already paralyzed!")
+                } else if status != 0 {
+                    "But it failed!".into()
+                } else if self.safeguard_turns[foe] != 0 {
+                    format!("{name}'s party is protected by SAFEGUARD!")
+                } else {
+                    self.mons[foe].status = 1 << 6;
+                    format!("{name} is paralyzed! It may be unable to move!")
+                }
+            }
+            "EFFECT_POISON" => {
+                if ability == 17 {
+                    format!("{name}'s IMMUNITY prevents poisoning!")
+                } else if substitute {
+                    "But it failed!".into()
+                } else if status & ((1 << 3) | (1 << 7)) != 0 {
+                    format!("{name} is already poisoned.")
+                } else if self.mons[foe].poison_immune {
+                    format!("It doesn't affect {name}\u{2026}")
+                } else if status != 0 {
+                    "But it failed!".into()
+                } else if self.safeguard_turns[foe] != 0 {
+                    format!("{name}'s party is protected by SAFEGUARD!")
+                } else {
+                    self.mons[foe].status = 1 << 3;
+                    format!("{name} was poisoned!")
+                }
+            }
+            "EFFECT_CONFUSE" => {
+                if ability == 20 {
+                    format!("{name}'s OWN TEMPO prevents confusion!")
+                } else if substitute {
+                    "But it failed!".into()
+                } else if self.mons[foe].status2 & 7 != 0 {
+                    format!("{name} is already confused!")
+                } else if self.safeguard_turns[foe] != 0 {
+                    format!("{name}'s party is protected by SAFEGUARD!")
+                } else {
+                    self.mons[foe].status2 |= u32::from(self.rng.next() % 4 + 2);
+                    format!("{name} became confused!")
+                }
+            }
+            _ => return,
+        };
+        self.log.push(line);
+    }
     fn apply_absorb(&mut self, mv: &Move, actor: usize, foe: usize, dealt: u16) -> bool {
         if mv.effect != "EFFECT_ABSORB" || dealt == 0 {
             return false;
@@ -1794,6 +1859,7 @@ impl Battle {
                 "EFFECT_SAFEGUARD" => {
                     self.set_safeguard(1);
                 }
+                "EFFECT_PARALYZE" | "EFFECT_POISON" | "EFFECT_CONFUSE" => self.status_move(&mv, 0),
                 _ => {}
             }
         }
@@ -2008,6 +2074,7 @@ impl Battle {
                     "EFFECT_SAFEGUARD" => {
                         self.set_safeguard(actor);
                     }
+                    "EFFECT_PARALYZE" | "EFFECT_POISON" | "EFFECT_CONFUSE" => self.status_move(&mv, foe),
                     _ => return Err("Unsupported move effect".into()),
                 }
             }
@@ -3158,6 +3225,68 @@ mod tests {
             }
         }
         assert!(saw_blocked_turn);
+    }
+
+    #[test]
+    fn batch_two_status_moves_follow_firered_s_checks() {
+        // BL-2968 batch 2: the status moves, with battle_moves.h's values.
+        let data = Data::source();
+        for (name, accuracy, pp, effect, move_type) in [
+            ("MOVE_STUN_SPORE", 75, 30, "EFFECT_PARALYZE", 12),
+            ("MOVE_THUNDER_WAVE", 100, 20, "EFFECT_PARALYZE", 13),
+            ("MOVE_POISON_POWDER", 75, 35, "EFFECT_POISON", 3),
+            ("MOVE_SUPERSONIC", 55, 20, "EFFECT_CONFUSE", 0),
+        ] {
+            let m = &data.moves[name];
+            assert_eq!((m.power, m.accuracy, m.pp, m.effect.as_str(), m.move_type), (0, accuracy, pp, effect, move_type), "{name}");
+        }
+        let attacker = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0);
+        let defender = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0);
+        let fresh = || Battle::from_matchup(&data, attacker.clone(), defender.clone(), 0);
+        let name = defender.name.clone();
+        let last = |b: &Battle| b.log.last().cloned().unwrap_or_default();
+        // Paralysis, then "already"; LIMBER; GROUND against THUNDER WAVE; SAFEGUARD.
+        let mut b = fresh();
+        b.status_move(&data.moves["MOVE_STUN_SPORE"], 1);
+        assert_eq!((b.mons[1].status, last(&b)), (1 << 6, format!("{name} is paralyzed! It may be unable to move!")));
+        b.status_move(&data.moves["MOVE_STUN_SPORE"], 1);
+        assert_eq!(last(&b), format!("{name} is already paralyzed!"));
+        let mut b = fresh();
+        b.mons[1].ability = 7;
+        b.status_move(&data.moves["MOVE_THUNDER_WAVE"], 1);
+        assert_eq!((b.mons[1].status, last(&b)), (0, format!("{name}'s LIMBER prevents paralysis!")));
+        let mut b = fresh();
+        b.mons[1].types = [4, 4];
+        b.status_move(&data.moves["MOVE_THUNDER_WAVE"], 1);
+        assert_eq!((b.mons[1].status, last(&b)), (0, format!("It doesn't affect {name}\u{2026}")));
+        let mut b = fresh();
+        b.safeguard_turns[1] = 5;
+        b.status_move(&data.moves["MOVE_STUN_SPORE"], 1);
+        assert_eq!((b.mons[1].status, last(&b)), (0, format!("{name}'s party is protected by SAFEGUARD!")));
+        // Poison, then "already"; a POISON or STEEL kind is not affected; another status fails.
+        let mut b = fresh();
+        b.status_move(&data.moves["MOVE_POISON_POWDER"], 1);
+        assert_eq!((b.mons[1].status, last(&b)), (1 << 3, format!("{name} was poisoned!")));
+        b.status_move(&data.moves["MOVE_POISON_POWDER"], 1);
+        assert_eq!(last(&b), format!("{name} is already poisoned."));
+        let mut b = fresh();
+        b.mons[1].poison_immune = true;
+        b.status_move(&data.moves["MOVE_POISON_POWDER"], 1);
+        assert_eq!((b.mons[1].status, last(&b)), (0, format!("It doesn't affect {name}\u{2026}")));
+        let mut b = fresh();
+        b.mons[1].status = 1 << 6;
+        b.status_move(&data.moves["MOVE_POISON_POWDER"], 1);
+        assert_eq!(last(&b), "But it failed!");
+        // Confusion for 2 to 5 turns, then "already"; OWN TEMPO.
+        let mut b = fresh();
+        b.status_move(&data.moves["MOVE_SUPERSONIC"], 1);
+        assert!((2..=5).contains(&(b.mons[1].status2 & 7)) && last(&b) == format!("{name} became confused!"));
+        b.status_move(&data.moves["MOVE_SUPERSONIC"], 1);
+        assert_eq!(last(&b), format!("{name} is already confused!"));
+        let mut b = fresh();
+        b.mons[1].ability = 20;
+        b.status_move(&data.moves["MOVE_SUPERSONIC"], 1);
+        assert_eq!((b.mons[1].status2 & 7, last(&b)), (0, format!("{name}'s OWN TEMPO prevents confusion!")));
     }
 
     #[test]
