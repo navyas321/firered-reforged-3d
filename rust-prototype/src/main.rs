@@ -973,6 +973,7 @@ fn main() {
         .add_systems(Update, models::cache.after(models::update))
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
+        .add_systems(Update, models::fill_bases)
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))

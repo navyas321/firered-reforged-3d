@@ -437,6 +437,11 @@ pub(super) struct Scenery {
     /// Maps whose ground is FireRed's own (D-184, LS-3b): the import dropped the model's ground, and the game
     /// draws one from the height map, which follows FireRed's ledge rows.
     pub own_ground: std::collections::HashSet<String>,
+    /// The base height of each outdoor map without a Let's Go height map (S2a, SW-15): the height of the edge
+    /// of the nearest connected map that has one, so the border is level (Viridian City stands where Route 1's
+    /// north edge is). Filled once the world is loaded (`spread`).
+    pub bases: HashMap<String, f32>,
+    bases_done: bool,
 }
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
 pub(super) struct Heights {
@@ -469,8 +474,53 @@ impl Scenery {
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
-        self.heights.get(map).map_or(0., |h| h.at(x, z))
+        self.heights.get(map).map_or_else(|| self.bases.get(map).copied().unwrap_or(0.), |h| h.at(x, z))
     }
+}
+
+/// The base heights of S2a: each map with a height map gives the maps beside it the mean height of the edge
+/// they meet; a map without one passes its base on to its own neighbours, breadth first.
+pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &HashMap<String, Heights>) -> HashMap<String, f32> {
+    let mut out: HashMap<String, f32> = HashMap::new();
+    let mut queue = std::collections::VecDeque::new();
+    for (id, h) in heights {
+        let m = world.map(id);
+        let (w, d) = (m.width() as i32, m.height() as i32);
+        for c in &m.connections {
+            if heights.contains_key(&c.map) || out.contains_key(&c.map) || world.map(&c.map).indoor {
+                continue;
+            }
+            let edge: Vec<(f32, f32)> = match c.direction.as_str() {
+                "up" => (0..w).map(|x| (x as f32, 0.)).collect(),
+                "down" => (0..w).map(|x| (x as f32, (d - 1) as f32)).collect(),
+                "left" => (0..d).map(|z| (0., z as f32)).collect(),
+                _ => (0..d).map(|z| ((w - 1) as f32, z as f32)).collect(),
+            };
+            let base = edge.iter().map(|(x, z)| h.at(*x, *z)).sum::<f32>() / edge.len().max(1) as f32;
+            out.insert(c.map.clone(), base);
+            queue.push_back(c.map.clone());
+        }
+    }
+    while let Some(id) = queue.pop_front() {
+        let base = out[&id];
+        for c in &world.map(&id).connections {
+            if heights.contains_key(&c.map) || out.contains_key(&c.map) || world.map(&c.map).indoor {
+                continue;
+            }
+            out.insert(c.map.clone(), base);
+            queue.push_back(c.map.clone());
+        }
+    }
+    out
+}
+
+/// Fills the base heights once the world is there (S2a).
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>) {
+    if scenery.bases_done {
+        return;
+    }
+    scenery.bases = spread_bases(&s.world, &scenery.heights);
+    scenery.bases_done = true;
 }
 /// Let's Go kit pieces (tree, grass, flowers, ground textures) present in assets/letsgo/kit.
 #[derive(Resource, Default)]
@@ -1060,6 +1110,29 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{spread_bases, Heights};
+    use std::collections::HashMap;
+    /// S2a (SW-15): the maps beside a map with a height map take the height of the edge they meet, and pass
+    /// it on: with Route 1's north edge at 3.5, Viridian City and the maps beyond it stand at 3.5.
+    #[test]
+    fn a_map_without_terrain_stands_level_with_its_neighbour() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let r1 = world.map("route1");
+        let (w, h) = (r1.width(), r1.height());
+        let res = 4usize;
+        // Route 1 rising from 0.5 in the south to 3.5 in the north.
+        let grid: Vec<f32> = (0..h * res).flat_map(|j| std::iter::repeat(3.5 - 3.0 * j as f32 / (h * res - 1) as f32).take(w * res)).collect();
+        let mut heights = HashMap::new();
+        heights.insert("route1".to_string(), Heights { res: res as f32, width: w, height: h, grid, trees: vec![] });
+        let bases = spread_bases(&world, &heights);
+        let viridian = bases["viridian"];
+        assert!((viridian - 3.5).abs() < 0.1, "Viridian City at {viridian}");
+        assert!((bases["pallet"] - 0.5).abs() < 0.1, "Pallet Town (no height map here) at {}", bases["pallet"]);
+        let beyond = world.map("viridian").connections.iter().map(|c| c.map.clone()).find(|m| m != "route1").unwrap();
+        assert_eq!(bases[&beyond], viridian, "{beyond} carries Viridian City's base on");
+        assert!(!bases.contains_key("route1"));
+    }
+
     /// BL-3059: the stage follows the battle's lines. The side whose "used" line comes up attacks; the
     /// other shows its hit at the clip's contact; a faint waits for its own line; nothing is left
     /// waiting once the turn's lines are over.

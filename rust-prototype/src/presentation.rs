@@ -1456,7 +1456,9 @@ pub(super) fn rebuild(
             }
         }
         if !lg || scenery.overlay.contains(id.as_str()) {
-            ORIGIN.with(|v| v.set(*o));
+            // A map without a Let's Go height map stands at its base height (S2a), level with its neighbour.
+            let base = if scenery.heights.contains_key(id.as_str()) { 0. } else { scenery.ground(preferences.letsgo_scenery, id, 0., 0.) };
+            ORIGIN.with(|v| v.set(*o + Vec3::Y * base));
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
             let own = lg && scenery.own_ground.contains(id.as_str());
             if let (true, Some(g)) = (own, ground) {
