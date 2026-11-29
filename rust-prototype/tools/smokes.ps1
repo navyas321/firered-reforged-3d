@@ -45,7 +45,9 @@ $smokes = @(
     # The start menu with no Let's Go models at all, and with one kind missing among five with models.
     @{ Label = 'team-smoke --no-models'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--no-models') },
     @{ Label = 'team-smoke --hide-model caterpie'; Mode = 'team-smoke'; Arguments = @('--team-smoke', '--hide-model', 'caterpie') },
-    @{ Label = 'service-smoke'; Mode = 'service-smoke' }
+    @{ Label = 'service-smoke'; Mode = 'service-smoke' },
+    # The launcher (BL-3014): a fresh folder, NEW GAME, SAVE, CONTINUE, LOAD GAME, deleting a save.
+    @{ Label = 'launcher-smoke'; Mode = 'launcher-smoke' }
 )
 if ($ListLabels) { $smokes | ForEach-Object { $_.Label }; return }
 if ($Only) {
