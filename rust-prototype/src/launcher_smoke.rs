@@ -411,8 +411,27 @@ pub(super) fn drive(
                 _ => {
                     let asking = title.asking();
                     sm.check("Delete does nothing on an empty card", title.card_cursor() == 3 && !asking, format!("card {}, asking {asking}", title.card_cursor()));
-                    sm.step = 98;
+                    sm.step = 13;
+                    sm.t = 0;
                 }
+            }
+        }
+        // RP1: F8 saves a report beside the saves, with its three files and nothing personal in it.
+        13 => {
+            if sm.t == 10 {
+                keys.press(KeyCode::F8);
+            } else if sm.t == 90 {
+                let reports = session.folder().join("reports");
+                let dirs: Vec<std::path::PathBuf> = std::fs::read_dir(&reports).into_iter().flatten().flatten().map(|e| e.path()).collect();
+                let files: Vec<String> = dirs.first().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+                let mut sorted = files.clone();
+                sorted.sort();
+                sm.check("F8 saves a report with its three files", dirs.len() == 1 && sorted == crate::report::FILES, format!("{} folder(s): {files:?}", dirs.len()));
+                let text = dirs.first().and_then(|d| std::fs::read_to_string(d.join("report.txt")).ok()).unwrap_or_default();
+                let named = [std::env::var("USERNAME").ok(), std::env::var("COMPUTERNAME").ok()].into_iter().flatten().filter(|n| n.len() >= 2).any(|n| text.to_lowercase().contains(&n.to_lowercase()));
+                sm.check("the report names no user and no PC, and says where the player is", !named && text.contains("Where: ") && text.contains("The game's last"), format!("{} letters; names the user or PC: {named}", text.len()));
+                sm.step = 98;
+                sm.t = 0;
             }
         }
         98 | 99 => {

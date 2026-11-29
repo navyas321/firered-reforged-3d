@@ -1,4 +1,14 @@
 #![windows_subsystem = "windows"]
+/// Every line the game prints also goes into the memory of its last lines that a report of a problem
+/// carries (RP-4, report.rs). Defined before the modules, so it stands in for std's in all of them.
+macro_rules! eprintln {
+    () => { ::std::eprintln!() };
+    ($($t:tt)*) => {{
+        let line = format!($($t)*);
+        ::std::eprintln!("{line}");
+        $crate::report::log_line(&line);
+    }};
+}
 mod bag_draw;
 mod boxes_screen;
 mod bag_screen;
@@ -51,6 +61,7 @@ mod pokedex_screen;
 mod pokemon_screen;
 mod team_screen;
 mod trainer_card;
+mod report;
 mod team_smoke;
 mod service_smoke;
 mod smoke_report;
@@ -136,7 +147,7 @@ struct Preferences {
     /// The fullscreen value config.ini holds. `--fullscreen` / `--windowed` change only
     /// `fullscreen` for that run, so saving another setting does not store the override.
     saved_fullscreen: bool,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 /// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
@@ -831,6 +842,7 @@ fn main() {
         })
         .add_plugins(
             DefaultPlugins
+                .set(bevy::log::LogPlugin { custom_layer: report::log_layer, ..default() })
                 .set(AssetPlugin {
                     file_path: asset_root.to_string_lossy().into_owned(),
                     ..default()
@@ -974,6 +986,8 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::fill_bases)
+        .insert_resource(report::game_log().clone())
+        .add_systems(Update, report::press)
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
