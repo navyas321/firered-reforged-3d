@@ -902,7 +902,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, start_menu::controls, input).chain(),
+                (boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -944,11 +944,11 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, menu, bag, card, dex, evo): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>),
+    (team, menu, bag, card, dex, evo, boxes): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>),
 ) {
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;

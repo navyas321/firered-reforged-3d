@@ -115,6 +115,20 @@ impl BoxesScreen {
     }
 }
 
+/// A Pokémon Center's PC (BL-3011): FireRed's "RED booted up the PC.", then straight into the boxes. The
+/// boxes keep a Pokémon's condition here too while the boxes keep it from the menu (N-4; the Rules row
+/// that turns this off, and FireRed's healing with it, comes with the Rules group).
+pub(super) fn pc(mut sim: ResMut<super::Simulation>, mut screen: ResMut<BoxesScreen>, mut waiting: Local<bool>) {
+    if std::mem::take(&mut sim.game.pending_pc) {
+        sim.game.dialogue = Some((String::new(), vec!["RED booted up the PC.".into()], 0));
+        *waiting = true;
+    }
+    if *waiting && sim.game.dialogue.is_none() {
+        *waiting = false;
+        screen.open_from_menu();
+    }
+}
+
 /// Puts the held Pokémon down at the cursor (or swaps), as one of the core's box actions.
 fn put_down(screen: &mut BoxesScreen, session: &mut Session) -> Result<(), String> {
     let Some((from_box, from)) = screen.held.take() else { return Ok(()) };

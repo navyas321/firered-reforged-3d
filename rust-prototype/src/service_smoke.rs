@@ -19,6 +19,7 @@ enum Stage {
     #[default]
     Starter,
     Nurse,
+    Pc,
     Mom,
     Clerk,
     ClerkAgain,
@@ -97,6 +98,7 @@ pub(super) fn drive(
     hud: Query<&Text, With<Hud>>,
     mut exit: MessageWriter<AppExit>,
     field_hud: Res<super::field_hud::FieldHud>,
+    boxes: Res<super::boxes_screen::BoxesScreen>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -105,7 +107,7 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.t += 1;
-    for k in [KeyCode::Digit1, KeyCode::Space] {
+    for k in [KeyCode::Digit1, KeyCode::Space, KeyCode::ArrowDown, KeyCode::ShiftLeft] {
         keys.release(k);
     }
     let text = hud.single().map(|t| t.0.clone()).unwrap_or_default();
@@ -193,9 +195,40 @@ pub(super) fn drive(
             sm.check("the nurse heals the team", healed(&session), format!("{:?}", session.state.party.iter().map(|m| (m.hp, m.stats[0])).collect::<Vec<_>>()));
             let (map, _) = s.world.respawn(session.state.respawn);
             sm.check("healing at the nurse makes the Center the wake-up place", map == "viridian_center", format!("respawn {} -> {map}", session.state.respawn));
-            hurt(&mut session);
-            s.place("home", Cell(8, 5), Some(Cell(0, -1)));
-            sm.next(Stage::Mom);
+            // The Center's PC is above the tile left of the counter's end (BL-3011).
+            s.place("viridian_center", Cell(11, 2), Some(Cell(0, -1)));
+            sm.next(Stage::Pc);
+        }
+        // The PC: FireRed's line, then the boxes; with one Pokemon, DEPOSIT is refused with FireRed's line.
+        Stage::Pc => {
+            match sm.t {
+                60 => keys.press(KeyCode::Space),
+                90 => {
+                    let line = s.game.dialogue.as_ref().map(|d| d.1.join(" ")).unwrap_or_default();
+                    sm.check("A at the Center's PC: RED booted up the PC.", line == "RED booted up the PC.", format!("{line:?}"));
+                    keys.press(KeyCode::Space);
+                }
+                120 => {
+                    sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == "BOX 1", format!("open {}", boxes.open));
+                    shot(sm, &mut c, "service-pc");
+                    keys.press(KeyCode::Space);
+                }
+                140 => keys.press(KeyCode::ArrowDown),
+                160 => keys.press(KeyCode::Space),
+                180 => {
+                    let one = session.state.party.len() == 1;
+                    sm.check("the last Pokemon cannot be deposited: That's your last POKeMON!", one && boxes.shown.line == "That's your last POKéMON!", format!("party {}, line {:?}", session.state.party.len(), boxes.shown.line));
+                    keys.press(KeyCode::ShiftLeft);
+                }
+                200 => keys.press(KeyCode::ShiftLeft),
+                230 => {
+                    sm.check("B closes the boxes and the field is back", !boxes.open, format!("open {}", boxes.open));
+                    hurt(&mut session);
+                    s.place("home", Cell(8, 5), Some(Cell(0, -1)));
+                    sm.next(Stage::Mom);
+                }
+                _ => {}
+            }
         }
         Stage::Mom => {
             if sm.t < 60 {

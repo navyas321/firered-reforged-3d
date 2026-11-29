@@ -269,7 +269,7 @@ pub(super) fn controls(
         return;
     }
     if !team.open {
-        if keys.just_pressed(KeyCode::KeyT) && can_open(&p, &s, &battle, director.returning(), &field, &session) {
+        if keys.just_pressed(KeyCode::KeyT) && !boxes.blocks_field() && can_open(&p, &s, &battle, director.returning(), &field, &session) {
             team.open_at(true);
         }
         return;
