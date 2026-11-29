@@ -9,12 +9,31 @@ use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Vec2};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-const ACCENT: Color32 = Color32::from_rgb(232, 65, 44);
-const OK: Color32 = Color32::from_rgb(92, 196, 120);
-const BAD: Color32 = Color32::from_rgb(240, 98, 98);
-const DIM: Color32 = Color32::from_rgb(150, 156, 168);
-const SIDEBAR: Color32 = Color32::from_rgb(24, 26, 32);
-const CARD: Color32 = Color32::from_rgb(38, 41, 49);
+// The game's menu look (SETUP-new-look.md L1, SL-1 and SL-9): the same numbers, from the shared palette.
+// Some of the palette is for the pages of step L2.
+#[allow(dead_code)]
+#[path = "../../rust-prototype/src/palette.rs"]
+mod palette;
+const fn c(v: [u8; 4]) -> Color32 {
+    Color32::from_rgba_unmultiplied_const(v[0], v[1], v[2], v[3])
+}
+const ACCENT: Color32 = c(palette::FLAME);
+const ACCENT_DARK: Color32 = c(palette::FLAME_DARK);
+const OK: Color32 = c(palette::LEAF);
+const BAD: Color32 = c(palette::REFUSE);
+const DIM: Color32 = c(palette::INK_SOFT);
+const INK: Color32 = c(palette::INK);
+const SIDEBAR: Color32 = c(palette::PAPER_2);
+const CARD: Color32 = c(palette::PAPER);
+const SCREEN: Color32 = c(palette::SCREEN_TOP);
+const SCREEN_LOW: Color32 = c(palette::SCREEN_BOTTOM);
+const QUIET: Color32 = c(palette::PAPER_2);
+const TRACK: Color32 = c(palette::TRACK);
+const SHADOW: Color32 = c(palette::SHADOW_WARM);
+/// A pill: half the 34 px button height.
+const PILL: u8 = 17;
+/// A card's corners (the game's panel radius, scaled to Setup's smaller window).
+const CARD_RADIUS: u8 = (palette::PANEL_RADIUS * 0.6) as u8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -208,7 +227,14 @@ impl App {
 }
 
 fn style(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Dark);
+    // The game's lettering: Poppins Medium for text, Bold for strong text and headings (SL-8).
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("poppins".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Medium.ttf"))));
+    fonts.font_data.insert("poppins-bold".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../rust-prototype/fonts/Poppins-Bold.ttf"))));
+    fonts.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "poppins".into());
+    fonts.families.insert(egui::FontFamily::Name("bold".into()), vec!["poppins-bold".into(), "poppins".into()]);
+    ctx.set_fonts(fonts);
+    ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|s| {
         use egui::{FontFamily, FontId, TextStyle};
         s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, FontFamily::Proportional));
@@ -217,10 +243,32 @@ fn style(ctx: &egui::Context) {
         s.text_styles.insert(TextStyle::Small, FontId::new(12.5, FontFamily::Proportional));
         s.spacing.button_padding = Vec2::new(14.0, 7.0);
         s.spacing.item_spacing = Vec2::new(10.0, 9.0);
-        s.visuals.selection.bg_fill = ACCENT;
-        s.visuals.hyperlink_color = Color32::from_rgb(255, 140, 110);
-        s.visuals.panel_fill = Color32::from_rgb(30, 33, 40);
-        s.visuals.extreme_bg_color = Color32::from_rgb(20, 22, 27);
+        s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, FontFamily::Name("bold".into())));
+        let v = &mut s.visuals;
+        v.override_text_color = Some(INK);
+        v.selection.bg_fill = ACCENT;
+        v.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
+        v.hyperlink_color = ACCENT_DARK;
+        v.panel_fill = SCREEN;
+        v.window_fill = CARD;
+        v.extreme_bg_color = CARD;
+        v.faint_bg_color = QUIET;
+        // Pill buttons and fields in the game's quiet paper; the main action is the flame pill.
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+            w.corner_radius = CornerRadius::same(PILL);
+            w.fg_stroke.color = INK;
+        }
+        v.widgets.noninteractive.corner_radius = CornerRadius::same(CARD_RADIUS / 2);
+        v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, TRACK);
+        v.widgets.inactive.weak_bg_fill = QUIET;
+        v.widgets.inactive.bg_fill = QUIET;
+        // A thin edge so a quiet pill still reads on the paper behind it.
+        v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, TRACK);
+        v.widgets.hovered.weak_bg_fill = TRACK;
+        v.widgets.hovered.bg_fill = TRACK;
+        v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        v.widgets.active.weak_bg_fill = TRACK;
+        v.widgets.active.bg_fill = TRACK;
     });
 }
 
@@ -259,7 +307,7 @@ fn version_newer(candidate: &str, installed: &str) -> bool {
 }
 
 fn primary(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).strong().color(Color32::WHITE)).fill(ACCENT).min_size(Vec2::new(120.0, 34.0))
+    egui::Button::new(RichText::new(text).strong().color(Color32::WHITE)).fill(ACCENT).corner_radius(CornerRadius::same(PILL)).min_size(Vec2::new(120.0, 34.0))
 }
 
 fn secondary(text: &str) -> egui::Button<'_> {
@@ -269,7 +317,8 @@ fn secondary(text: &str) -> egui::Button<'_> {
 fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     Frame::new()
         .fill(CARD)
-        .corner_radius(CornerRadius::same(10))
+        .corner_radius(CornerRadius::same(CARD_RADIUS))
+        .shadow(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: SHADOW })
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -373,7 +422,7 @@ fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&st
         let name_w = (ui.available_width() - 200.0).max(80.0);
         ui.allocate_ui_with_layout(Vec2::new(name_w, 34.0), left, |ui| {
             ui.set_min_width(name_w);
-            let color = if current.is_some() { Color32::WHITE } else { DIM };
+            let color = if current.is_some() { INK } else { DIM };
             ui.add(egui::Label::new(RichText::new(shown).color(color)).truncate());
         });
         if ui.add(secondary("Browse…")).clicked() {
@@ -427,10 +476,10 @@ impl eframe::App for App {
             .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::same(20)))
             .show(ui, |ui| self.sidebar(ui));
         egui::Panel::bottom("nav")
-            .frame(Frame::new().fill(Color32::from_rgb(30, 33, 40)).inner_margin(Margin::symmetric(24, 14)))
+            .frame(Frame::new().fill(SCREEN_LOW).inner_margin(Margin::symmetric(24, 14)))
             .show(ui, |ui| self.nav(ui, &ctx));
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(Color32::from_rgb(30, 33, 40)).inner_margin(Margin::symmetric(28, 24)))
+            .frame(Frame::new().fill(SCREEN).inner_margin(Margin::symmetric(28, 24)))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.page(ui, &ctx));
             });
@@ -483,7 +532,7 @@ impl App {
             ui.horizontal(|ui| {
                 mark(ui, m);
                 let text = RichText::new(*name);
-                ui.label(if i == current { text.strong().color(Color32::WHITE) } else { text.color(DIM) });
+                ui.label(if i == current { text.strong().color(INK) } else { text.color(DIM) });
             });
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -563,7 +612,7 @@ impl App {
                     }
                 }
                 Page::Uninstall => {
-                    let remove = egui::Button::new(RichText::new("Remove").strong().color(Color32::WHITE)).fill(Color32::from_rgb(180, 50, 50)).min_size(Vec2::new(120.0, 34.0));
+                    let remove = egui::Button::new(RichText::new("Remove").strong().color(Color32::WHITE)).fill(BAD).corner_radius(CornerRadius::same(PILL)).min_size(Vec2::new(120.0, 34.0));
                     if ui.add(remove).clicked() {
                         if let Some((dir, _)) = &self.installed {
                             match install::uninstall(dir, self.keep_save) {
@@ -810,7 +859,7 @@ impl App {
             ui.add_space(4.0);
             match self.letsgo() {
                 Err(e) => {
-                    marked(ui, Mark::Bad, RichText::new(e).color(Color32::from_rgb(240, 190, 90)));
+                    marked(ui, Mark::Bad, RichText::new(e).color(ACCENT_DARK));
                 }
                 Ok(Some(lg)) => {
                     let gb = install::letsgo_space(&lg).div_ceil(1 << 30);
