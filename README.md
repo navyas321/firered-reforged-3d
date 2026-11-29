@@ -2,9 +2,9 @@
 
 **Pokémon FireRed rebuilt as a 3D game for Windows:** FireRed's own towns, routes, people, wild Pokémon and battle rules, with the look of Pokémon: Let's Go.
 
-![Red on Route 1 with wild Pidgey and Rattata walking in the grass around him](docs/screenshots/reforged-wild.jpg)
+![Red on Route 1 with wild Pidgey walking and flying around him](docs/screenshots/reforged-wild.jpg)
 
-*Route 1, with wild Pidgey and Rattata out in the grass around Red.*
+*Route 1, with wild Pidgey out of the grass around Red.*
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -143,7 +143,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after your first rival battle, and Pokémon don't evolve yet. The Bag, Pokédex and Trainer Card aren't in the start menu yet, so items can't be used, and the PC can't be opened. Past Route 4 some wild Pokémon know moves the battles can't run yet, so wild battles there aren't ready; in trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights. Buildings and most townspeople use simple stand-in models, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after your first rival battle, and Pokémon don't evolve yet. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. The Bag, Pokédex and Trainer Card aren't in the start menu yet, so items can't be used, and the PC can't be opened. Past Route 4 some wild Pokémon know moves the battles can't run yet, so wild battles there aren't ready; in trainer battles, which need the story scripts turned on, only your first healthy Pokémon fights. Buildings and most townspeople use simple stand-in models, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 
