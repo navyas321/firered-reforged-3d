@@ -1642,6 +1642,21 @@ impl Battle {
             .push(format!("{} is frozen solid!", self.mons[actor].name));
         true
     }
+    /// A flinch (set only by the new engine's added effects, M3) stops the move and is used up; any flinch
+    /// left from the last turn is cleared when a turn starts (TurnValuesCleanUp).
+    fn flinch_stops(&mut self, actor: usize) -> bool {
+        if self.mons[actor].status2 & (1 << 3) == 0 {
+            return false;
+        }
+        self.mons[actor].status2 &= !(1 << 3);
+        self.log.push(format!("{} flinched!", self.mons[actor].name));
+        true
+    }
+    fn clear_flinches(&mut self) {
+        for mon in &mut self.mons {
+            mon.status2 &= !(1 << 3);
+        }
+    }
     fn thaw_for_move(&mut self, actor: usize, effect: &str) {
         if effect == "EFFECT_THAW_HIT" && self.mons[actor].status & (1 << 5) != 0 {
             self.mons[actor].status &= !(1 << 5);
@@ -1816,10 +1831,12 @@ impl Battle {
         let slot = ai.slot;
         self.last_ai = Some(ai);
         self.turn = (self.turn + 1).min(255);
+        self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
         let mv = &data.moves[&id];
         if self.sleep_stops(1)
             || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
+            || self.flinch_stops(1)
             || self.confusion_stops(1, data)
             || self.paralysis_stops(1)
         {
@@ -1831,7 +1848,7 @@ impl Battle {
         self.thaw_for_move(1, &mv.effect);
         // M2 (hidden switch): a move whose whole script is built runs on the new engine.
         if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
-            crate::engine::run_move(self, all, 1, slot)?;
+            crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
             if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
             } else {
@@ -1983,6 +2000,7 @@ impl Battle {
         let slots = [player_slot, ai.slot];
         self.last_ai = Some(ai);
         self.turn = (self.turn + 1).min(255);
+        self.clear_flinches();
         self.log.clear();
         self.log_starts = self.log_starts.wrapping_add(1);
         let p_mv = &self.mons[0].moves[slots[0]];
@@ -2013,6 +2031,7 @@ impl Battle {
             let mv = &data.moves[&id];
             if self.sleep_stops(actor)
                 || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
+                || self.flinch_stops(actor)
                 || self.confusion_stops(actor, data)
                 || self.paralysis_stops(actor)
             {
@@ -2022,7 +2041,7 @@ impl Battle {
             // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
             // battle's tutorial (which keeps its own lines).
             if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
-                crate::engine::run_move(self, all, actor, slots[actor])?;
+                crate::engine::run_move_in_turn(self, all, actor, slots[actor], actor == first)?;
                 if self.mons[foe].hp == 0 {
                     self.resolve_faint(data, actor);
                     break;
