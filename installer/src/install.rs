@@ -712,9 +712,16 @@ fn pokemon_added(line: &str) -> String {
     };
     let mut out = format!("{}.", count.replace("Pokemon", "Pokémon"));
     if !missing.is_empty() {
+        // Each word capitalised by its first character, never by byte (BL-2949: an empty word, from "a__b"
+        // or a trailing "_", or a first letter of more than one byte, panicked here).
+        let capital = |w: &str| {
+            let mut c = w.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        };
         let names: Vec<String> = missing
             .split(", ")
-            .map(|k| k.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect::<Vec<_>>().join(" "))
+            .map(|k| k.split('_').filter(|w| !w.is_empty()).map(capital).collect::<Vec<_>>().join(" "))
+            .filter(|n| !n.is_empty())
             .collect();
         out += &format!(" Not added: {}.", names.join(", "));
     }
@@ -926,6 +933,11 @@ mod tests {
         assert_eq!(
             super::pokemon_added("pokemon: 148 of 151 Pokemon added (not added: metapod, mr_mime, ditto); 210.4 MB of models; 59 s"),
             "148 of 151 Pokémon added. Not added: Metapod, Mr Mime, Ditto."
+        );
+        // BL-2949: empty words, a trailing "_" and a first letter of two bytes no longer panic.
+        assert_eq!(
+            super::pokemon_added("pokemon: 149 of 151 Pokemon added (not added: mr__mime, nidoran_, éclair, ); 1 s"),
+            "149 of 151 Pokémon added. Not added: Mr Mime, Nidoran, Éclair."
         );
     }
 
