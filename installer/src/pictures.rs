@@ -8,10 +8,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// The pages drawn, by name, and the two window sizes.
-pub const PAGES: [(Page, &str); 5] = [
+pub const PAGES: [(Page, &str); 6] = [
     (Page::Welcome, "welcome"),
     (Page::Location, "location"),
     (Page::GameFiles, "game-files"),
+    (Page::Working, "working"),
     (Page::Done, "done"),
     (Page::Uninstall, "uninstall"),
 ];
@@ -76,6 +77,22 @@ impl Pictures {
             self.asked = true;
         }
     }
+}
+
+/// A made-up install for the Working and Done pictures: halfway through, or finished.
+pub fn sample_job(finished: bool) -> crate::install::Job {
+    use crate::install::{Part, State, Status};
+    let part = |title: &str, state| Part { title: title.into(), state, message: String::new() };
+    let mid = if finished { State::Done } else { State::Running };
+    let last = if finished { State::Done } else { State::Waiting };
+    let status = Status {
+        parts: vec![part("Install the game", State::Done), part("Battle sprites and music from Pokémon FireRed", mid), part("Shortcuts", last)],
+        activity: "Adding battle sprites and music".into(),
+        fraction: Some(0.42),
+        finished,
+        ..Default::default()
+    };
+    crate::install::Job { status: Arc::new(Mutex::new(status)), cancel: Arc::default() }
 }
 
 fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), String> {

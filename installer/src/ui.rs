@@ -365,6 +365,49 @@ fn mark(ui: &mut egui::Ui, m: Mark) {
     }
 }
 
+/// Working's bar in the look of the game's HP bar (SL-6): a rounded track, filled in flame, the share in
+/// words beside it; a moving piece when the step cannot measure itself.
+fn bar(ui: &mut egui::Ui, fraction: Option<f32>) {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 56.0).max(80.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 12.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(6), TRACK);
+        let (from, to) = match fraction {
+            Some(f) => (0.0, f.clamp(0.0, 1.0)),
+            None => {
+                let t = (ui.input(|i| i.time) * 0.6).fract() as f32;
+                ui.ctx().request_repaint();
+                ((t * 1.3 - 0.3).max(0.0), (t * 1.3).min(1.0))
+            }
+        };
+        if to > from {
+            let fill = egui::Rect::from_min_max(egui::pos2(rect.left() + rect.width() * from, rect.top()), egui::pos2(rect.left() + rect.width() * to, rect.bottom()));
+            p.rect_filled(fill, CornerRadius::same(6), ACCENT);
+        }
+        if let Some(f) = fraction {
+            ui.label(RichText::new(format!("{:.0}%", f * 100.0)).strong());
+        }
+    });
+}
+
+/// A pill switch in the game's colours (SL-7): flame when on.
+fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) {
+    ui.horizontal(|ui| {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 22.0), egui::Sense::click());
+        if response.clicked() {
+            *on = !*on;
+        }
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(11), if *on { ACCENT } else { TRACK });
+        let x = if *on { rect.right() - 11.0 } else { rect.left() + 11.0 };
+        p.circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
+        if ui.add(egui::Label::new(label).sense(egui::Sense::click())).clicked() {
+            *on = !*on;
+        }
+    });
+}
+
 /// A game file card's state (SETUP-new-look.md SL-4), as the chip in its title row says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FileChip {
@@ -483,6 +526,11 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         if let Some(p) = self.pictures.as_mut() {
             if let Some(page) = p.page() {
+                // Working and Done need an install to show: a made-up one, halfway or finished.
+                if page != self.page {
+                    self.job = matches!(page, Page::Working | Page::Done).then(|| crate::pictures::sample_job(page == Page::Done));
+                    self.started = Some(Instant::now());
+                }
                 self.page = page;
             }
             p.frame(&ctx);
@@ -977,11 +1025,7 @@ impl App {
         ui.add_space(12.0);
         if !s.finished {
             ui.label(&s.activity);
-            let bar = match s.fraction {
-                Some(f) => egui::ProgressBar::new(f).show_percentage(),
-                None => egui::ProgressBar::new(0.0).animate(true),
-            };
-            ui.add(bar.fill(ACCENT));
+            bar(ui, s.fraction);
             if let Some(t) = self.started {
                 let secs = t.elapsed().as_secs();
                 ui.label(RichText::new(format!("{}:{:02} elapsed", secs / 60, secs % 60)).small().color(DIM));
@@ -1003,7 +1047,7 @@ impl App {
         }
         if game_ok {
             ui.add_space(4.0);
-            ui.checkbox(&mut self.fullscreen, "Play in fullscreen (F12, or hold View on a controller, switches it any time)");
+            toggle(ui, &mut self.fullscreen, "Play in fullscreen (F12, or hold View on a controller, switches it any time)");
             ui.add_space(8.0);
             card(ui, |ui| {
                 ui.label(RichText::new("Controls").strong());
