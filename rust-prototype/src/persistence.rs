@@ -4,7 +4,8 @@
 //! - You choose when to save (SAVE in the start menu, or F5). Nothing is written every frame.
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
 //!   change and on a normal exit, never during a battle, a script or a dialogue (an exit then keeps the
-//!   last one). If it is newer than your save
+//!   last one). It is OPTION's AUTOSAVE (BL-2960), off by default: off, nothing is written, and an
+//!   autosave already there is offered once and then kept aside as `native-state.autosave-<time>.bak`. If it is newer than your save
 //!   when the game starts, you are asked which one to continue from.
 //! - `save_format`: missing means 1 (v0.2.0); this version writes 2 (nicknames, saved_at). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
@@ -116,6 +117,8 @@ pub(super) struct Session {
     pub question: Option<Question>,
     /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
     pub notice: Option<(String, f32)>,
+    /// OPTION's AUTOSAVE (BL-2960, D-79): off by default; off, no autosave is written at all.
+    pub autosave: bool,
 }
 
 fn now_secs() -> u64 {
@@ -317,6 +320,7 @@ impl Session {
             error: String::new(),
             question: None,
             notice: None,
+            autosave: false,
         };
         if !enabled {
             return session;
@@ -373,6 +377,12 @@ impl Session {
     /// The answer to the start question: true continues from the recovery point.
     pub fn answer(&mut self, from_recovery: bool, game: &mut Game, world: &World) {
         if let Some(q) = self.question.take() {
+            // With AUTOSAVE off, an autosave left by an earlier version is offered this once, then kept
+            // aside under its own name (never deleted) so it is not offered again (D-79).
+            if !self.autosave {
+                let aside = self.path.with_extension(format!("autosave-{}.bak", now_secs()));
+                let _ = std::fs::rename(self.recovery_path(), aside);
+            }
             if from_recovery {
                 self.apply(*q.recovery, game, world);
             } else if q.saved.is_none() {
@@ -476,7 +486,7 @@ impl Session {
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
-        if !self.active || self.question.is_some() {
+        if !self.active || !self.autosave || self.question.is_some() {
             return Ok(());
         }
         self.store(&self.recovery_path(), game)
@@ -523,7 +533,7 @@ pub(super) fn update(
     if *due && quiet(battle.active, game) {
         *due = false;
         if let Err(e) = session.save_recovery(game) {
-            session.error = format!("The recovery point could not be written: {e}");
+            session.error = format!("The autosave could not be written: {e}");
         }
     }
 }
@@ -564,6 +574,7 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
         session.save_now(&game)?;
         let mut restored = Game::new(world, "pallet");
         let mut loaded = Session::open(path.clone(), true, &mut restored, world);
+        loaded.autosave = true;
         if !loaded.error.is_empty()
             || Position::capture(&game) != Position::capture(&restored)
             || !restored.flags.contains("FLAG_GOT_POTION_ON_ROUTE_1")
@@ -694,6 +705,7 @@ mod tests {
         // A recovery point from an earlier session, then a save file that cannot be read.
         let mut game = Game::new(&world, "pallet");
         let mut earlier = Session::open_with_seed(path.clone(), true, &mut game, &world, 3);
+        earlier.autosave = true;
         game.facing = Cell(1, 0);
         earlier.save_recovery(&game).unwrap();
         let bad = b"not a save".to_vec();
@@ -740,6 +752,41 @@ mod tests {
         assert_eq!(new_game_seed(&args), 77);
         let data = Data::source();
         assert_eq!(new_state(&data, 77).trainer_id, new_state(&data, 77).trainer_id);
+    }
+
+    /// BL-2960: AUTOSAVE off writes nothing; on writes as before; an autosave already there is offered
+    /// once with it off, then kept aside and not offered again.
+    #[test]
+    fn autosave_is_off_by_default_and_an_old_one_is_offered_once() {
+        let world = world();
+        let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("native-state.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+        assert!(!session.autosave, "off by default");
+        session.save_now(&game).unwrap();
+        session.save_recovery(&game).unwrap();
+        assert!(!recovery_path(&path).exists(), "off writes nothing");
+        // On: written as before (an earlier version's autosave, made a second after the save).
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        session.autosave = true;
+        game.facing = Cell(1, 0);
+        session.save_recovery(&game).unwrap();
+        assert!(recovery_path(&path).exists(), "on writes it");
+        // With it off at the next start: offered once, then kept aside.
+        let mut game = Game::new(&world, "pallet");
+        let mut next = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+        assert!(next.question.is_some(), "offered once");
+        next.answer(true, &mut game, &world);
+        assert_eq!(game.facing, Cell(1, 0));
+        assert!(!recovery_path(&path).exists());
+        let kept = std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("native-state.autosave-"));
+        assert!(kept, "kept aside, not deleted");
+        let mut game = Game::new(&world, "pallet");
+        assert!(Session::open_with_seed(path.clone(), true, &mut game, &world, 5).question.is_none(), "not offered again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// BL-2948: a recovery point is written only at a quiet moment, never mid-battle or while a script runs.
