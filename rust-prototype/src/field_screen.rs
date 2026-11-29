@@ -426,6 +426,30 @@ pub(super) fn send_in(
     }
 }
 
+/// The battle-flow smoke's trainer battle (BL-2951): started as a script's trainerbattle would start it
+/// (single battle, the script waiting), each of the trainer's Pokémon on 1 HP when `weak`.
+pub(super) fn begin_trainer_battle_for_smoke(
+    trainer: u16,
+    weak: bool,
+    field: &mut Field,
+    simulation: &mut Simulation,
+    session: &mut Session,
+    battle: &mut super::battle_screen::Screen,
+) -> Result<(), String> {
+    field.vm = Some(Vm::start(&field.data, "EventScript_Return")?);
+    field.waiting = Some(Host::TrainerBattle { mode: 0, trainer, flags: 0 });
+    field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
+    simulation.game.script_locked = true;
+    start_trainer_battle(field, battle, session, trainer)?;
+    if weak {
+        battle.battle.mons[1].hp = 1;
+        for m in &mut field.trainer_bench {
+            m.hp = 1;
+        }
+    }
+    Ok(())
+}
+
 /// A trainer's Pokémon fainted and the trainer has another (BL-2951): once its experience and moves are
 /// done, "X fainted!" and "BUG CATCHER RICK sent out CATERPIE!", and the battle goes on against it.
 fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {

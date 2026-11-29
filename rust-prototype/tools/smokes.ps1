@@ -24,7 +24,7 @@ $root = Split-Path $PSScriptRoot -Parent
 # run side by side. A part plays its cases in order; each case sets up the team it needs.
 $flow = @(
     'win,twoturns,catch,failcatch,run,failrun',
-    'sendin,switch,refused,choose,loseafterswitch',
+    'sendin,switch,refused,choose,loseafterswitch,trainer',
     'levelup,forget,keep,owed,lose'
 )
 $smokes = @(
