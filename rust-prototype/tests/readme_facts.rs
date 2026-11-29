@@ -208,7 +208,7 @@ fn the_readme_the_release_notes_and_setup_say_it_is_made_from_scratch() {
     let readme = std::fs::read_to_string(repo.join("README.md")).unwrap();
     let opening: String = readme.lines().take(3).collect::<Vec<_>>().join("\n");
     assert!(opening.contains("remade from scratch"), "the README's first sentence should say \"remade from scratch\"");
-    assert!(readme.contains("**Made from scratch.**"), "\"What makes it special\" should open with \"Made from scratch.\"");
+    assert!(readme.contains("**Made from scratch.**"), "\"What makes it special\" should say \"Made from scratch.\"");
     for file in [".github/release/NOTES.md", "installer/src/ui.rs"] {
         let text = std::fs::read_to_string(repo.join(file)).unwrap();
         assert!(text.contains("remade from scratch"), "{file} should say \"remade from scratch\"");
