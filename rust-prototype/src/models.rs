@@ -776,9 +776,12 @@ pub(super) fn update(
     if directed && director.player.serial != cue.serial {
         cue.serial = director.player.serial;
         let line = director.player.line().unwrap_or_default();
-        if battle.battle.used.get(cue.next_used).is_some_and(|(at, _)| battle.battle.log.get(*at).is_some_and(|l| l == line)) {
-            attack_now = Some(battle.battle.used[cue.next_used].1);
-            cue.next_used += 1;
+        // The first "used" line not shown yet that reads as this one. One that was never shown is passed
+        // over, so a line the stage missed cannot stop every later attack of the battle from animating.
+        let used = &battle.battle.used;
+        if let Some(i) = (cue.next_used..used.len()).find(|i| battle.battle.log.get(used[*i].0).is_some_and(|l| l == line)) {
+            attack_now = Some(used[i].1);
+            cue.next_used = i + 1;
         }
         faint_line = line.contains("fainted");
     }

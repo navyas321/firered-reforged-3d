@@ -522,6 +522,20 @@ pub(super) fn controllers_ignored() -> bool {
     *IGNORED.get_or_init(|| std::env::args().any(|a| a == "--ignore-controllers"))
 }
 
+/// `--pad-smoke` (BL-3075): the game reads only the controller the smoke itself makes, which the smoke
+/// names here when it connects it. Every other smoke ignores controllers altogether; this one cannot, so
+/// without this a controller on the test PC (the owner's own, plugged in) changed its result.
+static SMOKE_PAD: std::sync::Mutex<Option<Entity>> = std::sync::Mutex::new(None);
+fn own_pad_only() -> bool {
+    static OWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OWN.get_or_init(|| std::env::args().any(|a| a == "--pad-smoke"))
+}
+/// Whether the game reads this controller: none in a run that ignores controllers; in the controller
+/// smoke only the smoke's own (`own`); otherwise every one.
+fn pad_is_read(entity: Entity, ignored: bool, own_only: bool, own: Option<Entity>) -> bool {
+    !ignored && (!own_only || own == Some(entity))
+}
+
 pub(super) fn translate(
     pads: Query<(Entity, &Gamepad)>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -535,7 +549,9 @@ pub(super) fn translate(
     let (p, s, battle, field, session, menu, launcher) = state;
     let pad = &mut *pad;
     pad.option_pick = None;
-    pad.connected = !pads.is_empty() && !controllers_ignored();
+    let own = *SMOKE_PAD.lock().unwrap_or_else(|e| e.into_inner());
+    let read = |e: Entity| pad_is_read(e, controllers_ignored(), own_pad_only(), own);
+    pad.connected = pads.iter().any(|(e, _)| read(e));
     let ctx = context(&p, &s, &battle, &field, &session, &menu, &launcher);
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
@@ -576,7 +592,7 @@ pub(super) fn translate(
     let mut look = Vec2::ZERO;
     let mut look_style = None;
     let mut reading = PadReading::default();
-    for (entity, gamepad) in pads.iter().filter(|_| !controllers_ignored()) {
+    for (entity, gamepad) in pads.iter().filter(|(e, _)| read(*e)) {
         // The raw controller for input_gate: buttons, analog triggers and both sticks.
         reading.buttons |= BUTTONS.iter().any(|b| !matches!(b, GamepadButton::LeftTrigger2 | GamepadButton::RightTrigger2) && gamepad.pressed(*b));
         for t in [GamepadButton::LeftTrigger2, GamepadButton::RightTrigger2] {
@@ -813,7 +829,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 46;
+const EXPECTED_CHECKS: usize = 48;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -823,6 +839,9 @@ pub(super) struct PadSmoke {
     step: usize,
     wait: u32,
     pad: Option<Entity>,
+    /// BL-3075: a second controller the game must not read, and whether its A and stick are held yet.
+    stray: Option<Entity>,
+    stray_held: bool,
     mark: String,
     mark_f: f32,
     mark_n: usize,
@@ -843,7 +862,7 @@ pub(super) struct PadSmoke {
 
 impl PadSmoke {
     pub fn new(enabled: bool, report: std::path::PathBuf) -> Self {
-        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, mark: String::new(), mark_f: 0., mark_n: 0, walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![], pad_frames: 0, scanned: 0, screens: Default::default(), named: Default::default() }
+        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, stray: None, stray_held: false, mark: String::new(), mark_f: 0., mark_n: 0, walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![], pad_frames: 0, scanned: 0, screens: Default::default(), named: Default::default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         eprintln!("[pad-smoke] {} {name}: {detail}", if ok { "PASS" } else { "FAIL" });
@@ -893,6 +912,7 @@ pub(super) fn pad_smoke(
     mut w: Writers,
     (time, option, field_hud): (Res<Time>, Res<super::option_screen::OptionScreen>, Res<super::field_hud::FieldHud>),
     shown_texts: Query<(&Text, &InheritedVisibility, &ComputedNode)>,
+    cursor: Single<&bevy::window::CursorOptions, With<PrimaryWindow>>,
 ) {
     use GamepadButton as B;
     // Plain &mut so t.check(..., t.mark) gets a two-phase borrow (ResMut's DerefMut does not).
@@ -951,15 +971,39 @@ pub(super) fn pad_smoke(
         0 => {
             let e = commands.spawn_empty().id();
             t.pad = Some(e);
+            *SMOKE_PAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
             out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(e, GamepadConnection::Connected {
                 name: "pad-smoke virtual controller".into(),
                 vendor_id: None,
                 product_id: None,
             })));
+            // BL-3075: a second controller, standing for one plugged into the test PC, with A held and its
+            // stick pushed right for the whole run. The game must not read it: every check below holds
+            // although it is there.
+            let stray = commands.spawn_empty().id();
+            t.stray = Some(stray);
+            out.push(RawGamepadEvent::Connection(GamepadConnectionEvent::new(stray, GamepadConnection::Connected {
+                name: "pad-smoke stray controller".into(),
+                vendor_id: None,
+                product_id: None,
+            })));
+            t.wait = 4;
+        }
+        1 if !t.stray_held => {
+            // Once the stray is connected: A down and the stick hard right, never released.
+            if let Some(stray) = t.stray {
+                out.push(RawGamepadEvent::from(RawGamepadButtonChangedEvent::new(stray, B::South, 1.0)));
+                out.push(RawGamepadEvent::from(RawGamepadAxisChangedEvent::new(stray, GamepadAxis::LeftStickX, 1.0)));
+            }
+            t.stray_held = true;
+            t.step = step;
             t.wait = 10;
         }
         1 => {
             let live = id.is_some_and(|e| pads.get(e).is_ok());
+            let stray_live = t.stray.is_some_and(|e| pads.get(e).is_ok());
+            let party = session.state.party.len();
+            t.check("a controller that is not the smoke's own is not read (BL-3075)", stray_live && party == 0 && !pad.active, format!("stray pad has Gamepad: {stray_live}, A held on it; party size {party}, pad.active = {}", pad.active));
             t.check("controller connects", live && pad.connected, format!("virtual pad has Gamepad: {live}, Pad.connected = {}", pad.connected));
             t.check("prompts name keyboard keys before the pad is used", hud.contains("1  Bulbasaur") && !pad.active, format!("pad.active = {}; HUD: {}", pad.active, hud.lines().nth(1).unwrap_or("")));
             out.push(b(B::West, 1.0));
@@ -973,6 +1017,7 @@ pub(super) fn pad_smoke(
             let party = session.state.party.len();
             t.check("X picks the first starter", party > 0, format!("party size {party} after X"));
             t.check("prompts switch to controller buttons", pad.active && talk == "A", format!("pad.active = {}; bar: {bar}", pad.active));
+            t.check("the pointer is hidden while the controller is in use (BL-3044)", !cursor.visible, format!("pointer visible: {}", cursor.visible));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-field.png")));
             t.mark = pos(&s);
             out.push(b(B::DPadUp, 1.0));
@@ -1210,7 +1255,7 @@ pub(super) fn pad_smoke(
             let turn = battle.battle.turn as usize;
             t.check("Y opens the rival battle", battle.active, format!("battle.active = {}", battle.active));
             t.check("held button does not leak into the battle", turn == t.mark_n, format!("turn {} -> {turn} while Y stayed held", t.mark_n));
-            let ok = labels.iter().any(|l| l.starts_with("A  ")) && labels.iter().any(|l| l == "View  Return") && !labels.iter().any(|l| l == "Esc  Return");
+            let ok = labels.iter().any(|l| l.starts_with("A  ")) && labels.iter().any(|l| l == "View  RETURN") && !labels.iter().any(|l| l == "Esc  RETURN");
             t.check("battle buttons name controller buttons", ok, format!("labels: {labels:?}"));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-battle.png")));
             out.push(b(B::North, 0.0));
@@ -1224,7 +1269,7 @@ pub(super) fn pad_smoke(
             t.wait = 30;
         }
         34 => {
-            let ok = labels.iter().any(|l| l == "Esc  Return") && labels.iter().any(|l| l.starts_with("1  ")) && !labels.iter().any(|l| l == "View  Return");
+            let ok = labels.iter().any(|l| l == "Esc  RETURN") && labels.iter().any(|l| l.starts_with("1  ")) && !labels.iter().any(|l| l == "View  RETURN");
             t.check("battle prompts follow a switch to the keyboard", ok, format!("labels: {labels:?}"));
             // A keyboard move: the battle redraws in keyboard mode whether or not the prompt-mode
             // trigger works, so the pad-return check below depends only on that trigger.
@@ -1251,7 +1296,7 @@ pub(super) fn pad_smoke(
         38 => {
             let now = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             t.check("D-pad leaves the battle unchanged", now == t.mark_n && battle.active, format!("turn*10000+log {} -> {now}, active {}", t.mark_n, battle.active));
-            let ok = labels.iter().any(|l| l == "View  Return") && labels.iter().any(|l| l.starts_with("A  "));
+            let ok = labels.iter().any(|l| l == "View  RETURN") && labels.iter().any(|l| l.starts_with("A  "));
             t.check("battle prompts follow a switch back to the pad", ok, format!("labels: {labels:?}"));
             t.mark_n = battle.battle.turn as usize * 10_000 + battle.battle.log.len();
             out.push(b(B::South, 1.0));
@@ -1472,6 +1517,18 @@ pub(super) fn pad_smoke(
 mod tests {
     use super::*;
     use GamepadButton as B;
+
+    /// BL-3075: no controller in a run that ignores them; only the smoke's own in the controller smoke
+    /// (none before it exists); every controller in a player's run.
+    #[test]
+    fn the_controller_smoke_reads_only_its_own_controller() {
+        let mut world = World::new();
+        let (own, other) = (world.spawn_empty().id(), world.spawn_empty().id());
+        assert!(pad_is_read(own, false, false, None) && pad_is_read(other, false, false, None), "a player's run");
+        assert!(!pad_is_read(own, true, false, None) && !pad_is_read(own, true, true, Some(own)), "ignored");
+        assert!(pad_is_read(own, false, true, Some(own)) && !pad_is_read(other, false, true, Some(own)), "the smoke");
+        assert!(!pad_is_read(other, false, true, None), "before the smoke's controller exists");
+    }
 
     fn map(ctx: Ctx, b: GamepadButton) -> Vec<KeyCode> {
         keys_for(ctx, Source::Button(b), true, &mut 0)

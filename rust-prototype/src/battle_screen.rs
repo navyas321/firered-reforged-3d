@@ -323,6 +323,9 @@ pub(super) enum Action {
     /// "Forget which move?": 0-3 a move, 4 "Do not learn" (BL-2967).
     Forget(usize),
 }
+/// What the battle's buttons say besides a move's or a Pokémon's name: in capitals, as FireRed writes its
+/// own choices (owner: "Do what pkmn actual uses", D-185; FireRed's own lower-case e with an accent kept).
+const CHOICES: [&str; 6] = ["POKéMON", "POKé BALL", "RUN", "RESTART", "RETURN", "DO NOT LEARN"];
 /// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
 #[derive(Component)]
 pub(super) struct LearnRow;
@@ -387,11 +390,11 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 (Action::Move(1),"2 Move 2"),
                 (Action::Move(2),"3 Move 3"),
                 (Action::Move(3),"4 Move 4"),
-                (Action::Catch,"C Poké Ball"),
-                (Action::Run,"5 Run"),
-                (Action::Team,"6 Pokémon"),
-                (Action::Reset,"R Restart"),
-                (Action::Close,"Esc Return"),
+                (Action::Catch,"C POKé BALL"),
+                (Action::Run,"5 RUN"),
+                (Action::Team,"6 POKéMON"),
+                (Action::Reset,"R RESTART"),
+                (Action::Close,"Esc RETURN"),
             ] {
                 battle_button(row, action, label);
             }
@@ -862,7 +865,7 @@ pub(super) fn draw(
                 if !can_switch {
                     c = grey;
                 }
-                if screen.integrated { ((if ui { n(Gb::RightTrigger2) } else { "6" }).to_string(), "Pokémon".into()) } else { none() }
+                if screen.integrated { ((if ui { n(Gb::RightTrigger2) } else { "6" }).to_string(), CHOICES[0].into()) } else { none() }
             }
             Action::Slot(slot) => {
                 let Some(m) = session.state.party.get(slot) else {
@@ -887,7 +890,7 @@ pub(super) fn draw(
                     c = super::ui_tokens::ON_ACCENT;
                 }
                 let words = match (&learning, choice) {
-                    (Some(_), 4) => "Do not learn".to_string(),
+                    (Some(_), 4) => CHOICES[5].to_string(),
                     (Some(ask), _) => session.state.party.get(ask.slot).map_or_else(String::new, |m| {
                         let id = m.moves[choice];
                         if id == 0 { "-".into() } else { firered_native_prototype::learn::move_label(&session.data, id) }
@@ -917,15 +920,15 @@ pub(super) fn draw(
                 }
             }
             Action::Catch => {
-                if screen.battle.is_wild { ((if ui { n(Gb::LeftTrigger) } else { "C" }).to_string(), "Poké Ball".into()) } else { none() }
+                if screen.battle.is_wild { ((if ui { n(Gb::LeftTrigger) } else { "C" }).to_string(), CHOICES[1].into()) } else { none() }
             }
             Action::Run => {
-                if screen.battle.is_wild { ((if ui { n(Gb::RightTrigger) } else { "5" }).to_string(), "Run".into()) } else { none() }
+                if screen.battle.is_wild { ((if ui { n(Gb::RightTrigger) } else { "5" }).to_string(), CHOICES[2].into()) } else { none() }
             }
             Action::Reset => {
-                if screen.integrated { none() } else { ((if ui { n(Gb::RightThumb) } else { "R" }).to_string(), "Restart".into()) }
+                if screen.integrated { none() } else { ((if ui { n(Gb::RightThumb) } else { "R" }).to_string(), CHOICES[3].into()) }
             }
-            Action::Close => ((if ui { n(Gb::Select) } else { "Esc" }).to_string(), "Return".into()),
+            Action::Close => ((if ui { n(Gb::Select) } else { "Esc" }).to_string(), CHOICES[4].into()),
         };
         let said = if key.is_empty() { words.clone() } else { format!("{key}  {words}") };
         if text.0 != words {
@@ -1065,6 +1068,10 @@ mod tests {
         assert!(!wild(Action::Move(2)) && !wild(Action::Move(3)), "no button for a move the Pokemon does not have");
         assert!(wild(Action::Catch) && wild(Action::Run) && wild(Action::Team));
         assert!(!wild(Action::Reset) && !wild(Action::Close), "a world battle has no Restart or Return");
+        // D-185: every choice is in capitals, as FireRed's are (its accented e is its own).
+        for choice in super::CHOICES {
+            assert!(choice.chars().all(|c| !c.is_lowercase() || c == 'é'), "{choice} is not in capitals");
+        }
         // A trainer battle in the world: no ball, no running.
         let trainer = |a| button_exists(a, 4, false, true, 6);
         assert!((0..4).all(|s| trainer(Action::Move(s))));
