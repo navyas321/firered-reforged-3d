@@ -175,6 +175,20 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon) -> Vec<String> {
     out
 }
 
+/// A move's category chip under the split (BL-2989 G2): its word and colour, or none with the split off.
+fn category_chip(data: &Data, battle: &firered_native_prototype::battle::Data, id: u16, split: bool) -> Option<(&'static str, Color)> {
+    use firered_native_prototype::battle::Category;
+    if !split {
+        return None;
+    }
+    let key = data.ids.iter().find(|(k, v)| **v == id && k.starts_with("MOVE_")).map(|(k, _)| k.clone())?;
+    Some(match battle.moves.get(&key)?.category? {
+        Category::Physical => ("PHYSICAL", t::CATEGORY_PHYSICAL),
+        Category::Special => ("SPECIAL", t::CATEGORY_SPECIAL),
+        Category::Status => ("STATUS", t::CATEGORY_STATUS),
+    })
+}
+
 /// Text on the header's accent fill.
 fn kit_on_header(accent: Accent) -> Color {
     accent.text()
@@ -228,6 +242,7 @@ pub(super) fn draw(
     }
     screen.drawn = Some(state);
     let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data);
+    let rules = session.state.rules();
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Flame;
     let cards: Vec<(CardInfo, CardState)> = party
@@ -334,6 +349,9 @@ pub(super) fn draw(
                                         let id = m.moves[*slot];
                                         low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
                                             parts::type_chip(r, &kit, move_type(data, id));
+                                            if let Some((word, colour)) = category_chip(data, &battle.data, id, rules.split) {
+                                                parts::small_chip(r, &kit, word, colour);
+                                            }
                                             r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
                                             r.spawn(Node { flex_grow: 1., ..default() });
                                             let numbers = if summary {
@@ -359,7 +377,8 @@ pub(super) fn draw(
                                     }
                                     for (k, id) in list.iter().enumerate() {
                                         let can = runnable.contains(id);
-                                        let count = if can { format!("PP {}", data.moves.get(id).map_or(0, |x| x.pp)) } else { "NOT YET".into() };
+                                        let word = category_chip(data, &battle.data, *id, rules.split).map(|(w, _)| format!("{w}  ")).unwrap_or_default();
+                                        let count = if can { format!("{word}PP {}", data.moves.get(id).map_or(0, |x| x.pp)) } else { "NOT YET".into() };
                                         parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &move_name(data, *id), &count, k == cursor, accent, t::REMEMBER_ROW_W);
                                     }
                                     if let Some(id) = list.get(cursor) {

@@ -339,6 +339,10 @@ pub const BOX_RING: f32 = 2.;
 pub const BOX_ACTIONS_W: f32 = 300.;
 /// REMEMBER MOVES' rows in the POKéMON screen's panel.
 pub const REMEMBER_ROW_W: f32 = 600.;
+/// The category chips (BL-2989 G2): physical, special, status.
+pub const CATEGORY_PHYSICAL: Color = Color::srgb_u8(0xC0, 0x3A, 0x1E);
+pub const CATEGORY_SPECIAL: Color = Color::srgb_u8(0x2C, 0x5C, 0xB8);
+pub const CATEGORY_STATUS: Color = Color::srgb_u8(0x5D, 0x6C, 0x82);
 /// The evolution scene's text box.
 pub const EVOLUTION_BOX_W: f32 = 1100.;
 /// The style sheet's own layout (BL-2976): its width inside the margins, label and gaps, sample widths.
@@ -474,6 +478,9 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("ink on paper".to_string(), INK, PAPER, BODY),
         ("soft ink on paper".into(), INK_SOFT, PAPER, LEVEL_LABEL),
         ("ink on paper-2".into(), INK, PAPER_2, PANEL_BUTTON),
+        ("a physical chip".into(), ON_ACCENT, CATEGORY_PHYSICAL, CHIP),
+        ("a special chip".into(), ON_ACCENT, CATEGORY_SPECIAL, CHIP),
+        ("a status chip".into(), ON_ACCENT, CATEGORY_STATUS, CHIP),
         ("ink in the text box".into(), INK, TEXT_BOX_FILL.with_alpha(1.), BODY),
         ("white on a highlighted battle button".into(), ON_ACCENT, BATTLE_BUTTON_PICKED, PANEL_BUTTON),
         ("a greyed battle button".into(), BATTLE_INK_OFF, BATTLE_BUTTON, PANEL_BUTTON),

@@ -34,6 +34,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F13, "RULES", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
+        row(KeyCode::F16, "PHYSICAL / SPECIAL", "Each move is physical or special by itself, as in later games. Off: by its type, as in FireRed."),
     ]),
     ("DISPLAY", &[
         row(KeyCode::KeyF, "Fullscreen", "Fill the screen, or play in a window."),
@@ -193,6 +194,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, rules: firered_native
         .into()),
         "BOXES FROM THE MENU" => Some(on_off(rules.boxes_from_menu)),
         "REMEMBER MOVES" => Some(on_off(rules.remember_moves)),
+        "PHYSICAL / SPECIAL" => Some(on_off(rules.split)),
         _ => None,
     }
 }
@@ -280,8 +282,8 @@ mod tests {
         let s = shown(0, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
         assert_eq!(s.rows[0], ("BATTLE STYLE".to_string(), "SHIFT".to_string(), true));
         // RULES (rows 3 to 5): up from its first row wraps to its last; it shows the preset's name.
-        assert_eq!(step(3, -1), 5);
-        assert_eq!(step(5, 1), 3);
+        assert_eq!(step(3, -1), 6);
+        assert_eq!(step(6, 1), 3);
         let r = shown(3, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");

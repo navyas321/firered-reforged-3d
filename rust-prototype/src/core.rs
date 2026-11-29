@@ -858,6 +858,13 @@ pub struct Rules {
     pub boxes_from_menu: bool,
     /// REMEMBER MOVES on the Summary (BL-3012).
     pub remember_moves: bool,
+    /// The physical / special split (BL-2989 G2): a move is physical or special by itself, not its type.
+    #[serde(default = "yes")]
+    pub split: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Which preset the rules match.
@@ -870,10 +877,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true }
+        Self { boxes_from_menu: true, remember_moves: true, split: true }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false }
+        Self { boxes_from_menu: false, remember_moves: false, split: false }
     }
     /// The preset row's value: a preset's name when every row matches it, else Custom.
     pub fn preset(self) -> Preset {

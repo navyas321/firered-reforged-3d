@@ -376,6 +376,7 @@ fn start_trainer_battle(
         first,
         session.state.rng.state,
     );
+    battle.battle.split = session.state.rules().split;
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
     if matches!(trainer, 326..=328) {
@@ -774,6 +775,7 @@ pub(super) fn begin_wild_battle(
         state.rng.state,
     );
     battle.battle.set_catch_context(catch_context);
+    battle.battle.split = state.rules().split;
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.

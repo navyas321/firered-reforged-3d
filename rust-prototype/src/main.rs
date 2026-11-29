@@ -1131,6 +1131,11 @@ fn input(
             r.remember_moves = !r.remember_moves;
             session.state.rules = Some(r);
         }
+        if pick == Some(KeyCode::F16) {
+            let mut r = session.state.rules();
+            r.split = !r.split;
+            session.state.rules = Some(r);
+        }
         if pick == Some(KeyCode::KeyO) {
             p.battle_set = !p.battle_set;
             p.save();

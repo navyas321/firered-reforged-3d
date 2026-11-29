@@ -28,6 +28,52 @@ pub struct Move {
     pub move_type: u8,
     #[serde(default)]
     pub secondary_chance: u8,
+    /// The move's category under the physical / special split (BL-2989 G2), from `CATEGORIES`.
+    #[serde(skip)]
+    pub category: Option<Category>,
+}
+
+/// A move's category under the physical / special split.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    Physical,
+    Special,
+    Status,
+}
+
+/// D-111: the category each move in the battle data has had since the games that introduced the
+/// physical / special split (listed by the planning session, 2026-11-29). In 0.7.0 Let's Go's own table
+/// replaces it. A move added to the battle data without a row fails a unit test.
+const CATEGORIES: [(&str, Category); 52] = {
+    use Category::*;
+    [
+        ("MOVE_AERIAL_ACE", Physical), ("MOVE_BIND", Physical), ("MOVE_CONSTRICT", Physical), ("MOVE_HORN_ATTACK", Physical),
+        ("MOVE_KARATE_CHOP", Physical), ("MOVE_LEECH_LIFE", Physical), ("MOVE_LOW_KICK", Physical), ("MOVE_PECK", Physical),
+        ("MOVE_POISON_STING", Physical), ("MOVE_POUND", Physical), ("MOVE_QUICK_ATTACK", Physical), ("MOVE_RAPID_SPIN", Physical),
+        ("MOVE_RAZOR_LEAF", Physical), ("MOVE_ROCK_THROW", Physical), ("MOVE_ROCK_TOMB", Physical), ("MOVE_SCRATCH", Physical),
+        ("MOVE_SLAM", Physical), ("MOVE_SLASH", Physical), ("MOVE_TACKLE", Physical), ("MOVE_VINE_WHIP", Physical),
+        ("MOVE_WING_ATTACK", Physical), ("MOVE_WRAP", Physical),
+        ("MOVE_ABSORB", Special), ("MOVE_BUBBLE", Special), ("MOVE_BUBBLE_BEAM", Special), ("MOVE_CONFUSION", Special),
+        ("MOVE_EMBER", Special), ("MOVE_GUST", Special), ("MOVE_SWIFT", Special), ("MOVE_THUNDER_SHOCK", Special),
+        ("MOVE_WATER_GUN", Special),
+        ("MOVE_DEFENSE_CURL", Status), ("MOVE_GROWL", Status), ("MOVE_HARDEN", Status), ("MOVE_KINESIS", Status),
+        ("MOVE_LEECH_SEED", Status), ("MOVE_LEER", Status), ("MOVE_POISON_POWDER", Status), ("MOVE_RECOVER", Status),
+        ("MOVE_SAND_ATTACK", Status), ("MOVE_SING", Status), ("MOVE_SLEEP_POWDER", Status), ("MOVE_SMOKESCREEN", Status),
+        ("MOVE_SPORE", Status), ("MOVE_STRING_SHOT", Status), ("MOVE_STUN_SPORE", Status), ("MOVE_SUPERSONIC", Status),
+        ("MOVE_TAIL_WHIP", Status), ("MOVE_TELEPORT", Status), ("MOVE_THUNDER_WAVE", Status), ("MOVE_WATER_SPORT", Status),
+        ("MOVE_WITHDRAW", Status),
+    ]
+};
+
+/// A move's category (BL-2989 G2): None for a move with no row.
+pub fn category(id: &str) -> Option<Category> {
+    CATEGORIES.iter().find(|(m, _)| *m == id).map(|(_, c)| *c)
+}
+
+/// Whether a damaging move uses Attack and Defense: by the move's category with the split (Modern), by
+/// its type as in FireRed without it.
+pub fn is_physical(split: bool, mv: &Move) -> bool {
+    if split { mv.category == Some(Category::Physical) } else { mv.move_type < 9 }
 }
 #[derive(Clone, Deserialize)]
 pub struct Data {
@@ -48,6 +94,9 @@ impl Data {
     pub fn source() -> Self {
         let mut data: Self = serde_json::from_str(include_str!("../data/battle.json"))
             .expect("Imported battle data");
+        for (id, mv) in &mut data.moves {
+            mv.category = category(id);
+        }
         let core = crate::core::Data::source();
         for species in &mut data.species {
             let symbol = format!("SPECIES_{}", species.name.to_ascii_uppercase());
@@ -412,12 +461,24 @@ pub fn base_damage(
     move_type: u8,
     critical: bool,
 ) -> u32 {
-    let (attack_stat, defense_stat, attack_stage, defense_stage) = if move_type < 9 {
-        (1, 2, 0, 1)
-    } else if move_type > 9 {
-        (4, 5, 3, 4)
-    } else {
+    base_damage_as(attacker, defender, power, move_type, critical, move_type < 9)
+}
+/// `base_damage` with the physical-or-special question answered by the caller (the split, BL-2989 G2):
+/// the stats used and the burn penalty follow `physical`; everything else is FireRed's.
+pub fn base_damage_as(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+) -> u32 {
+    let (attack_stat, defense_stat, attack_stage, defense_stage) = if move_type == 9 {
         return 2;
+    } else if physical {
+        (1, 2, 0, 1)
+    } else {
+        (4, 5, 3, 4)
     };
     let atk = if critical && attacker.stages[attack_stage] <= 6 {
         attacker.stats[attack_stat] as u32
@@ -431,7 +492,7 @@ pub fn base_damage(
     };
     let mut damage = atk * power as u32 * (2 * attacker.level as u32 / 5 + 2) / def / 50;
     // CalculateBaseDamage halves only the physical branch, before its final +2.
-    if move_type < 9 && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
+    if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
         damage /= 2;
     }
     (damage.max(1) + 2) * if critical { 2 } else { 1 }
@@ -545,7 +606,18 @@ pub fn typed_damage(
     move_type: u8,
     critical: bool,
 ) -> (u32, u32) {
-    let mut damage = base_damage(attacker, defender, power, move_type, critical);
+    typed_damage_as(attacker, defender, power, move_type, critical, move_type < 9)
+}
+/// `typed_damage` with the physical-or-special question answered by the caller (BL-2989 G2).
+pub fn typed_damage_as(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+) -> (u32, u32) {
+    let mut damage = base_damage_as(attacker, defender, power, move_type, critical, physical);
     if attacker.types.contains(&move_type) {
         damage = damage * 15 / 10;
     }
@@ -722,6 +794,11 @@ fn effective_speed(mon: &Mon) -> u32 {
 /// BattleAI_SetupAIData / BattleAI_ChooseMoveOrAction / original script order.
 /// The duplicate candidate when a later slot becomes best is retained from C.
 pub fn choose(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng) -> Result<AiDecision, String> {
+    choose_as(data, user, foe, rng, false)
+}
+/// `choose`, its damage estimate under the split when `split` (BL-2989 G2: the opponent scores a move by
+/// the stats it uses).
+pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool) -> Result<AiDecision, String> {
     let mut scores = [0; 4];
     let simulated = std::array::from_fn(|_| 100 - rng.next() % 16);
     for i in 0..user.moves.len() {
@@ -872,7 +949,7 @@ pub fn choose(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng) -> Result<AiDec
                         } else {
                             mv.power
                         };
-                        let damage = typed_damage(user, foe, power, mv.move_type, false).0;
+                        let damage = typed_damage_as(user, foe, power, mv.move_type, false, is_physical(split, mv)).0;
                         jump = mv.power >= 2
                             && damage != 0
                             && foe.hp as u32 <= (damage * simulated[slot] as u32 / 100).max(1)
@@ -953,6 +1030,9 @@ pub struct Battle {
     /// FireRed side timers: zero is inactive; Safeguard is initialized to five.
     #[serde(default)]
     pub safeguard_turns: [u8; 2],
+    /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
+    #[serde(default)]
+    pub split: bool,
 }
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
@@ -1084,6 +1164,7 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            split: false,
             benched_standing: 0,
             exp_share: 0,
             fled: false,
@@ -1115,6 +1196,7 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            split: false,
             benched_standing: 0,
             exp_share: 0,
             fled: false,
@@ -1142,6 +1224,7 @@ impl Battle {
             is_wild: true,
             caught: false,
             log_starts: 0,
+            split: false,
             benched_standing: 0,
             exp_share: 0,
             fled: false,
@@ -1722,7 +1805,7 @@ impl Battle {
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             return Ok(());
         }
-        let ai = choose(data, &self.mons[1], &self.mons[0], &mut self.rng)?;
+        let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
         let slot = ai.slot;
         self.last_ai = Some(ai);
         self.turn = (self.turn + 1).min(255);
@@ -1764,12 +1847,13 @@ impl Battle {
             return Ok(());
         }
         if mv.power != 0 {
-            let (base, effectiveness) = typed_damage(
+            let (base, effectiveness) = typed_damage_as(
                 &self.mons[1],
                 &self.mons[0],
                 self.move_power(mv),
                 mv.move_type,
                 critical,
+                is_physical(self.split, mv),
             );
             let random = (100 - self.rng.next() % 16) as u32;
             let damage = if base == 0 {
@@ -1877,7 +1961,7 @@ impl Battle {
         if player_slot >= self.mons[0].moves.len() || self.mons[0].pp[player_slot] == 0 {
             return Err("That move has no PP".into());
         }
-        let ai = choose(data, &self.mons[1], &self.mons[0], &mut self.rng)?;
+        let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
         let slots = [player_slot, ai.slot];
         self.last_ai = Some(ai);
         self.turn = (self.turn + 1).min(255);
@@ -1944,12 +2028,13 @@ impl Battle {
             }
             if mv.power != 0 {
                 // Cmd_critcalc consumes Random even while tutorial flag gates crits.
-                let (base, effectiveness) = typed_damage(
+                let (base, effectiveness) = typed_damage_as(
                     &self.mons[actor],
                     &self.mons[foe],
                     self.move_power(mv),
                     mv.move_type,
                     critical,
+                    is_physical(self.split, mv),
                 );
                 let random = (100 - self.rng.next() % 16) as u32;
                 let damage = if base == 0 {
@@ -3126,6 +3211,7 @@ mod tests {
             effect: "EFFECT_FREEZE_HIT".into(),
             move_type: 15,
             secondary_chance: 100,
+            category: None,
         };
         let mut battle = Battle::from_matchup(&data, attacker, target, 0);
 
@@ -3225,6 +3311,32 @@ mod tests {
             }
         }
         assert!(saw_blocked_turn);
+    }
+
+    /// BL-2989 G2: every battle move has a category; with the split GUST and SWIFT are special and
+    /// RAZOR LEAF and VINE WHIP physical; without it, FireRed's by-type answer is unchanged.
+    #[test]
+    fn the_split_asks_the_move_and_firered_original_is_unchanged() {
+        let data = Data::source();
+        let missing: Vec<&String> = data.moves.iter().filter(|(_, m)| m.category.is_none()).map(|(id, _)| id).collect();
+        assert!(missing.is_empty(), "battle moves with no category: {missing:?}");
+        let flips: Vec<&str> = data.moves.iter().filter(|(_, m)| m.power != 0 && is_physical(true, m) != is_physical(false, m)).map(|(id, _)| id.as_str()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        assert_eq!(flips, ["MOVE_GUST", "MOVE_RAZOR_LEAF", "MOVE_SWIFT", "MOVE_VINE_WHIP"]);
+        // GUST with the split uses Sp. Atk: a strong special attacker hits harder than without it.
+        let mut user = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0);
+        user.stats[1] = 10;
+        user.stats[4] = 200;
+        let target = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0);
+        let gust = &data.moves["MOVE_GUST"];
+        let with = typed_damage_as(&user, &target, gust.power, gust.move_type, false, is_physical(true, gust)).0;
+        let without = typed_damage_as(&user, &target, gust.power, gust.move_type, false, is_physical(false, gust)).0;
+        assert!(with > without, "{with} vs {without}");
+        // FireRed original: the old by-type function and the split-aware one agree on every move.
+        for (id, m) in &data.moves {
+            if m.power != 0 {
+                assert_eq!(typed_damage(&user, &target, m.power, m.move_type, false), typed_damage_as(&user, &target, m.power, m.move_type, false, is_physical(false, m)), "{id}");
+            }
+        }
     }
 
     #[test]
