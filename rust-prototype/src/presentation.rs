@@ -23,6 +23,8 @@ pub(super) struct Art {
     kit_grass: Handle<StandardMaterial>,
     kit_path: Handle<StandardMaterial>,
     kit_tree: Handle<Scene>,
+    /// Route 1's signpost (BL-3047 W1, LS-6), when the player's import has it (Setup's kit recipe 2).
+    kit_signpost: Option<Handle<Scene>>,
     kit_grass_piece: Handle<Scene>,
     kit_flower: Handle<Scene>,
     kit_cliff: Handle<StandardMaterial>,
@@ -300,6 +302,11 @@ pub(super) fn setup(
         kit_grass,
         kit_path,
         kit_tree: scene("letsgo/kit/tree.glb"),
+        kit_signpost: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/signpost.glb");
+            file.exists().then(|| scene("letsgo/kit/signpost.glb"))
+        },
         kit_grass_piece: scene("letsgo/kit/grass.glb"),
         kit_flower: scene("letsgo/kit/flower.glb"),
         kit_cliff,
@@ -1118,6 +1125,13 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         );
                     }
                 }
+            }
+            // Outdoors with the Let's Go kit, a sign is Let's Go's wooden signpost, its face to the south where
+            // FireRed's player reads it (LS-6); otherwise the drawn board.
+            "sign" if kit && a.kit_signpost.is_some() => {
+                let at = cell_position(p.at);
+                let at = Vec3::new(at.x, lift(at.x, at.z), at.z);
+                c.spawn((Geometry, SceneRoot(a.kit_signpost.clone().unwrap()), Transform::from_translation(at + origin())));
             }
             "sign" => {
                 let p = cell_position(p.at);
