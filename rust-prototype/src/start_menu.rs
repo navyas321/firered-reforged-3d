@@ -534,6 +534,7 @@ pub(super) fn draw(
             });
             parts::help_line(root, &kit, help);
             parts::prompt_bar(root, &kit, &prompts);
+            parts::version_mark(root, &kit);
             // SAVE's question, in the middle of the space left of the menu column, so it never covers the
             // highlighted SAVE row (Fable's review).
             if let Some(yes) = menu.asking {

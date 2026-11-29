@@ -640,6 +640,30 @@ pub fn prompt_bar(p: &mut ChildSpawnerCommands, kit: &Kit, items: &[(&str, &str)
     });
 }
 
+/// The game's name and version as the build carries them, for the left end of the prompt bar.
+pub fn version_line() -> String {
+    format!("FireRed Reforged 3D {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The version at the left end of the prompt bar, small and quiet (owner, 2026-11-29: "Add current version
+/// somewhere relevant like in pause screen or inside options menu"). Drawn on the start menu and on OPTION.
+#[derive(Component)]
+pub struct VersionMark;
+pub fn version_mark(p: &mut ChildSpawnerCommands, kit: &Kit) {
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(t::MARGIN),
+            bottom: px(0.),
+            height: px(t::PROMPT_H),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        VersionMark,
+    ))
+    .with_child(kit.text(t::BODY_SMALL, version_line(), t::BATTLE_INK_SOFT));
+}
+
 /// A question with Yes and No, or a "how many" stepper (Toss), in a centred panel.
 /// A dialog's YES (true) or NO button, for the mouse (the screens that read it answer on a click).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]

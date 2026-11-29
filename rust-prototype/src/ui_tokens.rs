@@ -511,6 +511,7 @@ pub fn text_pairs() -> Vec<(String, Color, Color, Type)> {
         ("a battle card".into(), BATTLE_CARD_INK, BATTLE_CARD_FILL.with_alpha(1.), BODY),
         ("the battle text".into(), BATTLE_INK_LOG, BATTLE_INFO_FILL, BODY),
         ("the flat battle screen's small text".into(), BATTLE_INK_SOFT, BATTLE_GROUND, BODY),
+        ("the version in the prompt bar".into(), BATTLE_INK_SOFT, BAR, BODY_SMALL),
         ("soft ink on paper-2".into(), INK_SOFT, PAPER_2, BODY_SMALL),
         ("fainted ink on fainted card".into(), FAINTED_INK, FAINTED, CARD_NAME),
         ("a letter on its disc".into(), LETTER_INK, LETTER_DISC, LETTER_CARD),

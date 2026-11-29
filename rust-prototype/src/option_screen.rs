@@ -273,6 +273,7 @@ pub(super) fn draw(
             parts::help_line(root, &kit, &shown.help);
             let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
             parts::prompt_bar(root, &kit, &pr);
+            parts::version_mark(root, &kit);
         })
         .id();
     screen.root = Some(root);
