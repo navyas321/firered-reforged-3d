@@ -21,9 +21,6 @@ use firered_native_prototype::encounter::{WildGroup, whats_here};
 pub(super) const POKEDEX_FLAG: u16 = 0x829;
 /// Rows shown at once, and one page for left / right.
 pub(super) const ROWS: usize = 8;
-/// A held key repeats after this long, this often (151 rows in about 4 s).
-const REPEAT_AFTER: f32 = 0.3;
-const REPEAT_EVERY: f32 = 0.025;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Shown {
@@ -51,8 +48,6 @@ pub(super) struct PokedexScreen {
     pub just_closed: bool,
     pub cursor: usize,
     pub tab: usize,
-    held: f32,
-    repeat: f32,
     pub root: Option<Entity>,
     drawn: Option<String>,
     pub shown: Shown,
@@ -103,7 +98,7 @@ pub(super) fn found_here(data: &Data, st: &State, map: &str, land: Option<&WildG
 }
 
 /// Opens or closes on its keys; up / down with repeat; left / right a page; LB / RB the tab.
-pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>, time: Res<Time<Real>>) {
+pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>, repeat: Res<super::menu_repeat::MenuRepeat>) {
     dex.just_closed = false;
     if !dex.open {
         return;
@@ -114,27 +109,11 @@ pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<Key
         dex.just_closed = true;
         return;
     }
-    let up = keys.pressed(KeyCode::ArrowUp) || keys.pressed(KeyCode::KeyW);
-    let down = keys.pressed(KeyCode::ArrowDown) || keys.pressed(KeyCode::KeyS);
-    let fresh = keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::KeyS);
-    let mut steps = 0i32;
-    if up || down {
-        let dir = if up { -1 } else { 1 };
-        if fresh {
-            dex.held = 0.;
-            dex.repeat = 0.;
-            steps = dir;
-        } else {
-            dex.held += time.delta_secs();
-            if dex.held > REPEAT_AFTER {
-                dex.repeat += time.delta_secs();
-                while dex.repeat >= REPEAT_EVERY {
-                    dex.repeat -= REPEAT_EVERY;
-                    steps += dir;
-                }
-            }
-        }
-    }
+    // A held key repeats by the one rule for every list (menu_repeat.rs, BL-3025 point 8).
+    let up = keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::KeyW);
+    let down = keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::KeyS);
+    let mut steps = if up { -1i32 } else if down { 1 } else { 0 };
+    let fresh = !repeat.repeated;
     if keys.just_pressed(KeyCode::KeyQ) || keys.just_pressed(KeyCode::KeyE) {
         dex.tab = (dex.tab + 1) % TABS.len();
         return;

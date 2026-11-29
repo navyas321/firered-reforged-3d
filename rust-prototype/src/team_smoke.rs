@@ -107,8 +107,8 @@ pub(super) fn drive(
     for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX] {
         keys.release(k);
     }
-    // Down is held on purpose in two steps; a tap everywhere else.
-    if !matches!(sm.step, 12 | 15) {
+    // Down is held on purpose in three steps; a tap everywhere else.
+    if !matches!(sm.step, 12 | 15 | 98) {
         keys.release(KeyCode::ArrowDown);
     }
     if sm.wait > 0 {
@@ -429,8 +429,20 @@ pub(super) fn drive(
             let unseen = dex.shown.panel == ["-----"];
             sm.check("an unseen kind shows -----", dex.cursor == pokedex_screen::ROWS - 1 && unseen, format!("cursor {}, {:?}", dex.cursor, dex.shown.panel));
             shot(sm, &mut c, "pokedex-unseen");
-            sm.step = 94;
+            sm.step = 98;
+            sm.step_frames = 0;
             sm.wait = 10;
+        }
+        // Down held on the Pokédex (BL-3025 point 8, menu_repeat.rs): one step, then it repeats.
+        98 => {
+            keys.press(KeyCode::ArrowDown);
+            sm.step_frames += 1;
+            let moved = dex.cursor.saturating_sub(pokedex_screen::ROWS - 1);
+            if moved >= 6 || sm.step_frames > 900 {
+                sm.check("Down held on the Pokédex repeats", moved >= 6, format!("moved {moved} in {} frames", sm.step_frames));
+                sm.step = 94;
+                sm.wait = 10;
+            }
         }
         // FOUND HERE (BL-2910): a kind met in battle on this map (as a wild battle records it; the
         // battle-flow smoke checks that part) is listed with its levels.
