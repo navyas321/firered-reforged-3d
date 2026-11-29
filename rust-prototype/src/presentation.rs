@@ -1168,7 +1168,7 @@ pub(super) fn effects(
     }
 }
 #[derive(Component)]
-pub(super) struct LetsGoScene(String, usize);
+pub(super) struct LetsGoScene(pub String, pub usize);
 /// (offset of the previous map in the current map's frame, previous map id)
 #[derive(Resource, Default)]
 pub(super) struct WorldShift(pub Vec3, pub String);
