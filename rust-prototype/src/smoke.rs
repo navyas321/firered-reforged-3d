@@ -1,5 +1,6 @@
 //! Actual input replay across imported rooms and Route 1, at one simulation tick per render frame.
 use super::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::collections::{HashMap, VecDeque};
 #[derive(Clone)]
 struct Step {
@@ -28,6 +29,12 @@ pub(super) struct Replay {
     dialogues: usize,
     free_mode: bool,
     report: PathBuf,
+    /// grid, diagonal or free: names this run's pictures (smoke-<mode>-*.png).
+    mode: &'static str,
+    /// The first script line answered has had its picture taken.
+    script_shot: bool,
+    /// Frames left before closing after a timeout (the timeout picture is being saved).
+    closing: Option<u32>,
 }
 impl Replay {
     pub fn new(enabled: bool, report: PathBuf, diagonal: bool, free_mode: bool) -> Self {
@@ -58,6 +65,9 @@ impl Replay {
             dialogues: 0,
             free_mode,
             report,
+            mode: if free_mode { "free" } else if diagonal { "diagonal" } else { "grid" },
+            script_shot: false,
+            closing: None,
         };
         if diagonal {
             replay
@@ -122,6 +132,7 @@ fn route(world: &World, start: (String, Cell), target: (String, Cell)) -> VecDeq
     path
 }
 pub(super) fn replay(
+    mut c: Commands,
     mut r: ResMut<Replay>,
     mut s: ResMut<Simulation>,
     mut p: ResMut<Preferences>,
@@ -133,10 +144,21 @@ pub(super) fn replay(
     }
     r.frames += 1;
     keys.reset_all();
+    // After a timeout: the result is written; close once the picture of the screen is saved.
+    if let Some(left) = r.closing {
+        if left == 0 {
+            exit.write(AppExit::error());
+            r.enabled = false;
+        } else {
+            r.closing = Some(left - 1);
+        }
+        return;
+    }
     if r.frames > if r.free_mode { 8000 } else { 30_000 } {
+        let shot = r.report.with_file_name(format!("smoke-{}-timeout.png", r.mode));
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(shot));
         crate::smoke_report::write(&r.report,serde_json::json!({"passed":false,"reason":"timeout","goal":r.goal,"map":s.game.map,"position":s.free.position,"next":r.path.front().map(|v|format!("{} {:?}",v.map,v.to))}).to_string()).unwrap();
-        exit.write(AppExit::error());
-        r.enabled = false;
+        r.closing = Some(30);
         return;
     }
     if r.free_mode && r.frames % 600 == 0 {
@@ -224,8 +246,15 @@ pub(super) fn replay(
             r.pending = true;
         }
         Goal::Talk => {
-            if s.game.busy() {
+            // A script that holds the player (Mom's heal, a nurse) keeps the game busy while its text waits
+            // for A: answer that text as a player does; wait only while nothing waits for a key.
+            if s.game.busy() && s.game.dialogue.is_none() {
                 return;
+            }
+            if s.game.busy() && !r.script_shot {
+                r.script_shot = true;
+                let shot = r.report.with_file_name(format!("smoke-{}-script-line.png", r.mode));
+                c.spawn(Screenshot::primary_window()).observe(save_to_disk(shot));
             }
             if r.pending && s.game.dialogue.is_none() {
                 r.pending = false;

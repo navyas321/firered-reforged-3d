@@ -89,7 +89,7 @@ Every change is checked at four levels before it merges (the PR template asks fo
 | Check | How |
 |---|---|
 | Build | `build.ps1 -Release`, `cargo test --release` and `cargo build --release` in `installer/` |
-| Smoke | `build.ps1 -Release` (without `-CI`) runs the field, scene and controller smoke tests; `installer\test-setup.ps1 -Setup dist\FireRed-Reforged-3D-Setup.exe [-Rom <gba>] [-LetsGo <nsp> -Update <nsp> -Keys <prod.keys>]` installs, checks and uninstalls |
+| Smoke | `tools\smokes.ps1` runs every in-game smoke test (below); `installer\test-setup.ps1 -Setup dist\FireRed-Reforged-3D-Setup.exe [-Rom <gba>] [-LetsGo <nsp> -Update <nsp> -Keys <prod.keys>]` installs, checks and uninstalls |
 | Regression | Capture the same scenes before and after (`--capture <png>` with `--classic`, `--settings`, `--battle`, `--interior`, `--route`, `--fullscreen`, `--no-hud`) and compare; captures must not log `panicked` |
 | Negative | What happens without the precondition: no ROM files, wrong files, a running game, a minimised window |
 
@@ -102,6 +102,23 @@ Rules that hold for every change:
   without a GPU or game files; in-game behaviour is verified on a real PC with real files.
 - **Never ship a red check.** If a smoke test or capture fails, fix it or revert; never commit around it.
 - Capture runs exit 0 even when a system panics, so always check their stderr for `panicked`.
+
+### Smoke tests and where they run
+
+Each smoke test runs through `tools/run-smoke.ps1`, which runs it from this build's own folder
+(`rust-prototype/runs/<build>`) and counts its result only if this run of this build wrote it: no
+result, an old one, another build's or a crash all fail. Every smoke but the controller smoke runs with
+`--ignore-controllers`, so a controller on the PC cannot change a result.
+
+| Where | What runs |
+|---|---|
+| CI (no GPU, no game files) | Unit tests, the core check, the battle reference vectors, Setup's own tests and `test-setup.ps1`, the wording check, and `tools/test-run-smoke.ps1` (the runner refuses old and foreign results). No in-game smoke test. |
+| `build.ps1 -Release` on a PC | `--check`, the field, scene and controller smoke tests |
+| `tools/smokes.ps1` on a PC | All of them: `--check`, the replay (`--smoke`, `--diagonal-smoke`, `--free-smoke`), field, scene, battle, controller, grass, roam, battle flow, Team and services smoke tests |
+
+`tools/smokes.ps1` runs before every merge that touches movement, maps, scripts, battles or screens;
+its output goes in the pull request. Before a release, the release's author runs it on the release
+commit and sends its run folder (`rust-prototype/runs/<build>`) with the request for the release review.
 
 ## Builds and releases
 
