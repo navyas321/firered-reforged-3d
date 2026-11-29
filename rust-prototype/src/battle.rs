@@ -707,7 +707,7 @@ fn target<'a>(arg: &str, user: &'a Mon, foe: &'a Mon) -> &'a Mon {
         foe
     }
 }
-fn type_value(value: &str) -> Result<u8, String> {
+pub fn type_value(value: &str) -> Result<u8, String> {
     Ok(match value {
         "TYPE_NORMAL" => 0,
         "TYPE_FIGHTING" => 1,

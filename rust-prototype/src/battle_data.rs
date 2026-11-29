@@ -60,6 +60,9 @@ pub struct BattleData {
     pub item_holds: HashMap<String, (String, i64)>,
     /// The battle's lines by STRINGID, with FireRed's placeholders and control codes as written.
     pub strings: HashMap<String, String>,
+    /// Each move's name as the battle shows it.
+    #[serde(default)]
+    pub move_names: HashMap<String, String>,
     /// The id tables printfromtable picks from (gMissStringIds and the like).
     pub string_tables: HashMap<String, Vec<String>>,
 }

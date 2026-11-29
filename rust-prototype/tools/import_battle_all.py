@@ -108,6 +108,8 @@ table = re.findall(r'\[(STRINGID_\w+)\s*-\s*BATTLESTRINGS_TABLE_START\]\s*=\s*(\
 strings = {sid: texts[t] for sid, t in table if t in texts}
 string_tables = {name: re.findall(r'=\s*(STRINGID_\w+)', body) for name, body in
                  re.findall(r'^const u16 (g\w+StringIds)\[\]\s*=\s*\{(.*?)\};', message, re.M | re.S)}
+# Each move's name as the battle shows it (gMoveNames: some differ from the id, THUNDERSHOCK for THUNDER_SHOCK).
+move_names = dict(re.findall(r'\[(MOVE_\w+)\]\s*=\s*_\("([^"]*)"\)', read('src/data/text/move_names.h')))
 item_holds = {i['itemId']: [i['holdEffect'], i['holdEffectParam']] for i in items if i['holdEffect'] != 'HOLD_EFFECT_NONE'}
 
 # The original's own counts (design section 1): 354 moves and MOVE_NONE, 214 effects with one script each, 77
@@ -123,6 +125,7 @@ assert len(strings) == len(table) and len(table) >= 370, (len(strings), len(tabl
 # Texts keep FireRed's own control codes as written (\n, \p, \l).
 assert strings['STRINGID_ATTACKMISSED'] == "{B_ATK_NAME_WITH_PREFIX}'s\\nattack missed!", strings.get('STRINGID_ATTACKMISSED')
 assert string_tables['gMissStringIds'][0] == 'STRINGID_ATTACKMISSED'
+assert len(move_names) == 355 and move_names['MOVE_THUNDER_SHOCK'] == 'THUNDERSHOCK', len(move_names)
 # The table has 412 slots: SPECIES_NONE ({0}) and 25 old Unown filled by a macro are placeholders; the 386 kinds
 # are written out.
 assert len(re.findall(r'^\s*\[SPECIES_\w+\]\s*=', read('src/data/pokemon/species_info.h'), re.M)) == 412
@@ -141,6 +144,7 @@ data = dict(
     hold_effects=hold_effects,
     item_holds=item_holds,
     strings=strings,
+    move_names=move_names,
     string_tables=string_tables,
     counts=dict(moves=len(moves) - 1, effects=len(effect_names), kinds=kinds, abilities=len(abilities) - 1,
                 hold_effects=len(hold_effects), scripts=len(labels), instructions=len(instructions)),
