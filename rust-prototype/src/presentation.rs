@@ -86,10 +86,11 @@ fn spawn_markers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map) {
     // An arrow on the floor at `p`, pointing along `yaw` (0 = towards +z).
     let arrow = |c: &mut Commands, p: Vec3, yaw: f32, material: &Handle<StandardMaterial>| {
         let along = Quat::from_rotation_y(yaw);
-        marker_piece(c, material, a, p + along * Vec3::new(0., 0., -0.08), Vec3::new(0.1, 0.02, 0.42), yaw);
+        // The shaft runs from the back of the tile to the tip; each arm runs from the tip back to one side.
+        marker_piece(c, material, a, p + along * Vec3::new(0., 0., -0.03), Vec3::new(0.09, 0.02, 0.46), yaw);
         for side in [-1., 1.] {
-            let head = p + along * Vec3::new(side * 0.1, 0., 0.1);
-            marker_piece(c, material, a, head, Vec3::new(0.08, 0.02, 0.3), yaw + side * 0.8);
+            let arm = p + along * Vec3::new(side * 0.08, 0., 0.11);
+            marker_piece(c, material, a, arm, Vec3::new(0.09, 0.02, 0.26), yaw - side * std::f32::consts::FRAC_PI_4);
         }
     };
     for (cell, mark) in firered_native_prototype::markers(m) {
