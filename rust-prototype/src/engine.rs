@@ -5,7 +5,9 @@
 //!
 //! M2 builds the plain damaging move's path (BattleScript_EffectHit and the miss path). M3 adds the added
 //! effects a hit can have (setmoveeffect, seteffectwithchance and SetMoveEffect): poison, burn, freeze,
-//! paralysis, bad poison, confusion, flinching and TRI ATTACK's pick, with their lines. A command not built yet
+//! paralysis, bad poison, confusion, flinching and TRI ATTACK's pick, with their lines; and stat changes
+//! (setstatchanger, statbuffchange, ChangeStatBuffs), from a move (GROWL) or as a hit's added effect. A command
+//! not built yet
 //! stops the move with an error naming it, so how far the engine has got is never guessed. Behind a hidden
 //! switch until M4: today's battles still run `Battle::play`. The battle's names stay as they are (`mons`, `log`,
 //! `used`, `winner`, design note M0 part 2), so the screens read the new engine unchanged.
@@ -69,6 +71,27 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
 ];
 const AFFECTS_USER: u8 = 1 << 6;
 const CERTAIN: u8 = 1 << 7;
+/// statbuffchange's flags (include/constants/battle_script_commands.h).
+const ALLOW_PTR: u8 = 1 << 0;
+const NOT_PROTECT_AFFECTED: u8 = 1 << 5;
+/// The stat-changing move effects: +1, -1, +2 and -2 for ATTACK to evasion, from these numbers.
+const STAT_EFFECTS: [(&str, u8); 4] = [("PLUS_1", 15), ("MINUS_1", 22), ("PLUS_2", 39), ("MINUS_2", 46)];
+const STAT_WORDS: [&str; 7] = ["ATK", "DEF", "SPD", "SP_ATK", "SP_DEF", "ACC", "EVS"];
+/// gStatNamesTable.
+const STAT_NAMES: [&str; 8] = ["HP", "ATTACK", "DEFENSE", "SPEED", "SP. ATK", "SP. DEF", "accuracy", "evasiveness"];
+/// A stat-changing move effect as (stat id, change).
+fn stat_effect(effect: u8) -> Option<(u8, i8)> {
+    STAT_EFFECTS.iter().find_map(|&(_, first)| {
+        let i = effect.checked_sub(first).filter(|i| *i < 7)?;
+        let change = match first {
+            15 => 1,
+            22 => -1,
+            39 => 2,
+            _ => -2,
+        };
+        Some((i + 1, change))
+    })
+}
 
 /// A setmoveeffect argument ("MOVE_EFFECT_BURN", or with "| MOVE_EFFECT_AFFECTS_USER | MOVE_EFFECT_CERTAIN") as
 /// FireRed's byte, if its effect is built.
@@ -78,7 +101,14 @@ fn effect_byte(arg: &str) -> Option<u8> {
         byte |= match part {
             "MOVE_EFFECT_AFFECTS_USER" => AFFECTS_USER,
             "MOVE_EFFECT_CERTAIN" => CERTAIN,
-            name => BUILT_EFFECTS.iter().find(|(n, _)| *n == name)?.1,
+            name => match BUILT_EFFECTS.iter().find(|(n, _)| *n == name) {
+                Some(&(_, byte)) => byte,
+                None => {
+                    let rest = name.strip_prefix("MOVE_EFFECT_")?;
+                    let (stat, change) = STAT_WORDS.iter().enumerate().find_map(|(i, w)| Some((i as u8, rest.strip_prefix(w)?.strip_prefix('_')?)))?;
+                    STAT_EFFECTS.iter().find(|(c, _)| *c == change)?.1 + stat
+                }
+            },
         };
     }
     Some(byte)
@@ -92,6 +122,75 @@ enum Then {
     Call(&'static str),
     /// On to a script that does not return.
     Goto(&'static str),
+    /// BattleScriptPush(a label) and on to a script that returns there (ChangeStatBuffs's ability lines).
+    PushGoto(String, &'static str),
+    /// On to a label named in the script.
+    Jump(String),
+}
+
+/// A statbuffchange flags argument ("MOVE_EFFECT_AFFECTS_USER | STAT_CHANGE_ALLOW_PTR") as its byte.
+fn stat_flags(arg: &str) -> Option<u8> {
+    arg.split('|').map(str::trim).try_fold(0, |byte, part| {
+        Some(
+            byte | match part {
+                "MOVE_EFFECT_AFFECTS_USER" => AFFECTS_USER,
+                "MOVE_EFFECT_CERTAIN" => CERTAIN,
+                "STAT_CHANGE_ALLOW_PTR" => ALLOW_PTR,
+                "STAT_CHANGE_NOT_PROTECT_AFFECTED" => NOT_PROTECT_AFFECTED,
+                _ => return None,
+            },
+        )
+    })
+}
+
+/// A setstatchanger stat ("STAT_ATK") as FireRed's id.
+fn stat_id(arg: &str) -> Option<u8> {
+    ["STAT_HP", "STAT_ATK", "STAT_DEF", "STAT_SPEED", "STAT_SPATK", "STAT_SPDEF", "STAT_ACC", "STAT_EVASION"].iter().position(|s| *s == arg).map(|i| i as u8)
+}
+
+/// A jumpifbyte value on the multistring chooser: a number or the stat lines' B_MSG names.
+fn chooser_value(arg: &str) -> Option<usize> {
+    match arg {
+        "B_MSG_STAT_WONT_INCREASE" | "B_MSG_STAT_WONT_DECREASE" => Some(2),
+        "B_MSG_STAT_ROSE_EMPTY" | "B_MSG_STAT_FELL_EMPTY" => Some(3),
+        n => n.parse().ok(),
+    }
+}
+
+/// The status2 bits jumpifstatus2 can test so far.
+fn status2_bits(arg: &str) -> Option<u32> {
+    match arg {
+        "STATUS2_SUBSTITUTE" => Some(1 << 24),
+        "STATUS2_CONFUSION" => Some(7),
+        _ => None,
+    }
+}
+
+/// Whether a command's arguments are ones the engine has built (for the commands built only in part).
+fn args_built(op: &str, args: &[String]) -> bool {
+    let a = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
+    match op {
+        "setmoveeffect" => effect_byte(a(0)).is_some(),
+        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER"),
+        "jumpifbyte" => a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some() && compare(a(0), 0, 0).is_some(),
+        "jumpifstatus2" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status2_bits(a(1)).is_some(),
+        "setstatchanger" => stat_id(a(0)).is_some(),
+        "statbuffchange" => stat_flags(a(0)).is_some(),
+        _ => true,
+    }
+}
+
+/// jumpifbyte's comparisons.
+fn compare(op: &str, x: usize, y: usize) -> Option<bool> {
+    Some(match op {
+        "CMP_EQUAL" => x == y,
+        "CMP_NOT_EQUAL" => x != y,
+        "CMP_GREATER_THAN" => x > y,
+        "CMP_LESS_THAN" => x < y,
+        "CMP_COMMON_BITS" => x & y != 0,
+        "CMP_NO_COMMON_BITS" => x & y == 0,
+        _ => return None,
+    })
 }
 
 /// The script state of one move.
@@ -113,6 +212,15 @@ struct Run {
     chooser: usize,
     /// Whether the foe still moves this turn (GetBattlerTurnOrderNum > gCurrentTurnActionNumber), for flinching.
     foe_moves_later: bool,
+    /// gBattleScripting.statChanger: the stat id and its change.
+    stat: (u8, i8),
+    /// gBattleTextBuff1 and 2 (the stat's name; "fell!", "harshly fell!", "rose!" or "sharply rose!").
+    buff1: String,
+    buff2: String,
+    /// gBattleScripting.battler.
+    scr: usize,
+    /// gSpecialStatuses[].statLowered: an ability's "prevents stat loss" said once a move.
+    stat_lowered: [bool; 2],
 }
 
 /// A move from the whole data, in the shape the checked rules take.
@@ -130,7 +238,8 @@ pub fn move_of(data: &BattleData, id: &str) -> Result<battle::Move, String> {
 }
 
 /// A battle line with FireRed's placeholders filled and its control codes read as spaces.
-fn line(b: &Battle, data: &BattleData, text: &str, actor: usize, foe: usize, eff: usize, move_id: &str) -> String {
+fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
+    let (actor, foe, eff, move_id) = (r.actor, r.foe, r.eff, r.move_id.as_str());
     let name = |side: usize| {
         let n = b.mons[side].name.to_uppercase();
         if side == 0 { n } else if b.is_wild { format!("Wild {n}") } else { format!("Foe {n}") }
@@ -144,8 +253,11 @@ fn line(b: &Battle, data: &BattleData, text: &str, actor: usize, foe: usize, eff
         .replace("{B_ATK_ABILITY}", &ability(actor))
         .replace("{B_DEF_ABILITY}", &ability(foe))
         .replace("{B_EFF_ABILITY}", &ability(eff))
+        .replace("{B_SCR_ACTIVE_NAME_WITH_PREFIX}", &name(r.scr))
+        .replace("{B_SCR_ACTIVE_ABILITY}", &ability(r.scr))
         .replace("{B_CURRENT_MOVE}", &move_name)
-        .replace("{B_BUFF2}", &format!("{move_name}!"))
+        .replace("{B_BUFF1}", &r.buff1)
+        .replace("{B_BUFF2}", &r.buff2)
         .replace("\\n", " ")
         .replace("\\l", " ")
         .replace("\\p", " ")
@@ -154,13 +266,68 @@ fn line(b: &Battle, data: &BattleData, text: &str, actor: usize, foe: usize, eff
 /// Shows a FireRed line. One with a placeholder the engine does not fill yet stops the move, named.
 fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), String> {
     if let Some(text) = data.strings.get(id) {
-        let l = line(b, data, text, r.actor, r.foe, r.eff, &r.move_id);
+        let l = line(b, data, text, r);
         if l.contains('{') {
             return Err(format!("{}: the line {id} has a placeholder not built yet: {l}", r.move_id));
         }
         b.log.push(l);
     }
     Ok(())
+}
+
+/// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
+/// says whether it worked (STAT_CHANGE_WORKED) and where the script goes when an ability stops it. Nothing in a
+/// battle can set Mist or Protect yet, so their checks never stop a change.
+fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u8, ptr: &str) -> (bool, Then) {
+    let active = if flags & AFFECTS_USER != 0 { r.actor } else { r.foe };
+    let certain = flags & CERTAIN != 0;
+    let rest = flags & !(AFFECTS_USER | CERTAIN | NOT_PROTECT_AFFECTED);
+    let curse = r.move_id == "MOVE_CURSE";
+    r.buff1 = STAT_NAMES[usize::from(stat)].into();
+    let i = usize::from(stat) - 1;
+    let ability = b.mons[active].ability;
+    let stopped_by = |r: &mut Run, script: &'static str, once: bool| -> (bool, Then) {
+        if rest != ALLOW_PTR {
+            return (false, Then::Next);
+        }
+        if once && r.stat_lowered[active] {
+            return (false, Then::Jump(ptr.into()));
+        }
+        r.scr = active;
+        if once {
+            r.stat_lowered[active] = true;
+        }
+        (false, Then::PushGoto(ptr.into(), script))
+    };
+    if change < 0 {
+        if matches!(ability, 29 | 73) && !certain && !curse {
+            return stopped_by(r, "BattleScript_AbilityNoStatLoss", true); // CLEAR BODY, WHITE SMOKE
+        }
+        if ability == 51 && !certain && stat == 6 {
+            return stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false); // KEEN EYE
+        }
+        if ability == 52 && !certain && stat == 1 {
+            return stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false); // HYPER CUTTER
+        }
+        if ability == 19 && rest == 0 {
+            return (false, Then::Next); // SHIELD DUST
+        }
+        r.buff2 = format!("{}fell!", if change == -2 { "harshly " } else { "" });
+        r.chooser = if b.mons[active].stages[i] == 0 { 2 } else { usize::from(r.foe == active) };
+    } else {
+        r.buff2 = format!("{}rose!", if change == 2 { "sharply " } else { "" });
+        r.chooser = if b.mons[active].stages[i] == 12 { 2 } else { usize::from(r.foe == active) };
+    }
+    b.mons[active].stages[i] = (i16::from(b.mons[active].stages[i]) + i16::from(change)).clamp(0, 12) as u8;
+    // B_MSG_STAT_WONT_INCREASE and B_MSG_STAT_WONT_DECREASE are both 2: FireRed tests the number.
+    if r.chooser == 2 {
+        if rest & ALLOW_PTR != 0 {
+            r.out.result |= MISSED;
+        } else {
+            return (false, Then::Next);
+        }
+    }
+    (true, Then::Next)
 }
 
 /// SetMoveEffect for the effects M3 has built, in FireRed's order of checks.
@@ -229,6 +396,20 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             }
             return Ok(Then::Next);
         }
+        // ATTACK to evasion, +1, -1, +2 or -2: ChangeStatBuffs without ALLOW_PTR or CERTAIN, so an ability that
+        // stops it says nothing.
+        e if stat_effect(e).is_some() => {
+            let (stat, change) = stat_effect(e).unwrap_or_default();
+            let user = if affects_user { AFFECTS_USER } else { 0 };
+            let (worked, _) = change_stat_buffs(b, r, change, stat, user, "");
+            return Ok(if !worked {
+                Then::Next
+            } else if change > 0 {
+                Then::Call("BattleScript_StatUp")
+            } else {
+                Then::Call("BattleScript_StatDown")
+            });
+        }
         9 => {
             if status != 0 {
                 return Ok(Then::Next);
@@ -279,6 +460,11 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
         eff: 1 - actor,
         chooser: 0,
         foe_moves_later,
+        stat: (0, 0),
+        buff1: String::new(),
+        buff2: String::new(),
+        scr: actor,
+        stat_lowered: [false; 2],
     };
     let mut crit_roll = false;
     // MOVEEND_DEFROST runs once: after its script returns, moveendall goes on past it.
@@ -300,6 +486,11 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                     jump(r, label)
                 }
                 Then::Goto(label) => jump(r, label),
+                Then::Jump(label) => jump(r, &label),
+                Then::PushGoto(back, label) => {
+                    r.stack.push(*data.labels.get(&back).ok_or_else(|| format!("no label {back}"))?);
+                    jump(r, label)
+                }
             }
         };
         match op.as_str() {
@@ -341,15 +532,55 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             // No Pokémon is underground or underwater before M3 (Dig, Dive).
             "jumpifnostatus3" => jump(&mut r, arg(2))?,
             "orword" | "orbyte" => {
-                if arg(0) == "gMoveResultFlags" && arg(1) == "MOVE_RESULT_MISSED" {
-                    r.out.result |= MISSED;
+                if arg(0) == "gMoveResultFlags" {
+                    r.out.result |= match arg(1) {
+                        "MOVE_RESULT_MISSED" => MISSED,
+                        "MOVE_RESULT_FAILED" => FAILED,
+                        "MOVE_RESULT_DOESNT_AFFECT_FOE" => DOESNT_AFFECT_FOE,
+                        other => return Err(format!("{}: the result flag {other} is not built yet", r.move_id)),
+                    };
                 }
             }
-            "setbyte" => {
-                if arg(0) == "sDMG_MULTIPLIER" {
-                    r.multiplier = arg(1).parse().unwrap_or(1);
+            "setbyte" => match arg(0) {
+                "sDMG_MULTIPLIER" => r.multiplier = arg(1).parse().unwrap_or(1),
+                "cMULTISTRING_CHOOSER" => r.chooser = arg(1).parse().unwrap_or(0),
+                other => return Err(format!("{}: setbyte {other} is not built yet", r.move_id)),
+            },
+            "jumpifbyte" => {
+                if arg(1) != "cMULTISTRING_CHOOSER" {
+                    return Err(format!("{}: jumpifbyte on {} is not built yet", r.move_id, arg(1)));
+                }
+                let y = chooser_value(arg(2)).ok_or_else(|| format!("{}: jumpifbyte value {}", r.move_id, arg(2)))?;
+                if compare(arg(0), r.chooser, y).ok_or_else(|| format!("{}: jumpifbyte {}", r.move_id, arg(0)))? {
+                    jump(&mut r, arg(3))?;
                 }
             }
+            "jumpifstatus2" => {
+                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let bits = status2_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus2 {} is not built yet", r.move_id, arg(1)))?;
+                if b.mons[side].status2 & bits != 0 {
+                    jump(&mut r, arg(2))?;
+                }
+            }
+            // Stat changes.
+            "setstatchanger" => {
+                let stat = stat_id(arg(0)).ok_or_else(|| format!("{}: setstatchanger {}", r.move_id, arg(0)))?;
+                let n: i8 = arg(1).parse().map_err(|_| format!("{}: setstatchanger {}", r.move_id, arg(1)))?;
+                r.stat = (stat, if arg(2) == "TRUE" { -n } else { n });
+            }
+            "statbuffchange" => {
+                let flags = stat_flags(arg(0)).ok_or_else(|| format!("{}: statbuffchange {}", r.move_id, arg(0)))?;
+                let (stat, change) = r.stat;
+                let (worked, t) = change_stat_buffs(b, &mut r, change, stat, flags, arg(1));
+                if !worked {
+                    if matches!(t, Then::Next) {
+                        // FireRed would run the command again for ever; no script of a built move gets here.
+                        return Err(format!("{}: statbuffchange did not work and has nowhere to go", r.move_id));
+                    }
+                    then(&mut r, t)?;
+                }
+            }
+            "setgraphicalstatchangevalues" => {}
             // The move's turn.
             "attackcanceler" => {}
             "accuracycheck" => {
@@ -363,7 +594,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             "attackstring" => {
                 // STRINGID_USEDMOVE is built in code (sText_AttackerUsedX with the move's name and "!").
                 b.used.push((b.log.len(), actor));
-                let l = line(b, data, "{B_ATK_NAME_WITH_PREFIX} used\\n{B_BUFF2}", r.actor, r.foe, r.eff, &r.move_id);
+                let l = line(b, data, "{B_ATK_NAME_WITH_PREFIX} used\\n{B_CURRENT_MOVE}!", &r);
                 b.log.push(l);
                 b.mons[actor].last_move = Some(r.move_id.clone());
             }
@@ -407,6 +638,8 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             "resultmessage" => {
                 let id = if r.out.result & MISSED != 0 {
                     "STRINGID_ATTACKMISSED"
+                } else if r.out.result & !MISSED == FAILED {
+                    "STRINGID_BUTITFAILED"
                 } else if r.out.result & DOESNT_AFFECT_FOE != 0 {
                     "STRINGID_ITDOESNTAFFECT"
                 } else if r.out.result & SUPER_EFFECTIVE != 0 {
@@ -465,6 +698,8 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
         // M3: the added effects.
         "setmoveeffect", "statusanimation", "chosenstatus2animation", "updatestatusicon", "printstring", "printfromtable",
+        // M3: stat changes.
+        "setstatchanger", "statbuffchange", "setgraphicalstatchangevalues", "jumpifbyte", "jumpifstatus2",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -473,7 +708,7 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
     while let Some(mut pc) = todo.pop() {
         while seen.insert(pc) {
             let Some((op, args)) = data.instructions.get(pc) else { break };
-            if !BUILT.contains(&op.as_str()) || (op == "setmoveeffect" && effect_byte(&args[0]).is_none()) {
+            if !BUILT.contains(&op.as_str()) || !args_built(op, args) {
                 return false;
             }
             for a in args {
@@ -700,17 +935,106 @@ mod tests {
         assert!(b.log.iter().any(|l| l.ends_with(" RATTATA was defrosted!")), "{:?}", b.log);
     }
 
+    /// M3: a whole battle of stat moves (GROWL, TAIL WHIP, LEER, HARDEN, SAND ATTACK, STRING SHOT) and BUBBLE's
+    /// SPEED drop gives the same HP, stages, winner and random draws on both engines.
+    #[test]
+    fn a_battle_of_stat_moves_ends_the_same_on_both_engines() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mine = ["MOVE_GROWL", "MOVE_TAIL_WHIP", "MOVE_BUBBLE", "MOVE_WITHDRAW"];
+        let theirs = ["MOVE_LEER", "MOVE_HARDEN", "MOVE_SAND_ATTACK", "MOVE_STRING_SHOT"];
+        for m in mine.iter().chain(&theirs) {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let fight = |on: bool, seed: u32| {
+            set_on(on);
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Squirtle", 14, &mine, &all);
+            b.mons[1] = mon(&d, "Pidgey", 13, &theirs, &all);
+            let mut turns = 0;
+            while b.winner.is_none() && turns < 30 {
+                b.play(&d, [0, 1, 2, 2, 3, 2][turns % 6]).unwrap();
+                turns += 1;
+            }
+            set_on(false);
+            (b.mons[0].hp, b.mons[1].hp, b.mons[0].stages, b.mons[1].stages, b.winner, b.rng.calls, b.mons[0].pp.clone(), turns)
+        };
+        for seed in 1..=16 {
+            assert_eq!(fight(true, seed), fight(false, seed), "seed {seed}");
+        }
+    }
+
+    /// M3: FireRed's stat lines: a fall, "won't go lower!" at the floor (the move then counts as missed), a
+    /// rise and "won't go higher!", and CLEAR BODY's line, said in FireRed's words.
+    #[test]
+    fn stat_changes_say_firered_s_lines() {
+        let (d, all) = data();
+        let hit = |moves: &[&str], prep: &dyn Fn(&mut Battle), done: &dyn Fn(&Battle) -> bool| {
+            first_seed(
+                &d,
+                &all,
+                |b| {
+                    b.mons[0] = mon(&d, "Squirtle", 14, moves, &all);
+                    b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_TACKLE"], &all);
+                    prep(b);
+                },
+                |b, _| done(b),
+                true,
+            )
+        };
+        let said = |b: &Battle, s: &str| b.log.iter().any(|l| l.ends_with(s));
+        let b = hit(&["MOVE_GROWL"], &|_| {}, &|b| b.mons[1].stages[0] == 5);
+        assert!(said(&b, " PIDGEY's ATTACK fell!"), "{:?}", b.log);
+        // At the floor: the line, no change, and a seed where GROWL hit says it (one that missed says so).
+        let b = hit(&["MOVE_GROWL"], &|b| b.mons[1].stages[0] = 0, &|b| !b.log.iter().any(|l| l.contains("missed")));
+        assert_eq!(b.mons[1].stages[0], 0);
+        assert!(said(&b, " PIDGEY's ATTACK won't go lower!"), "{:?}", b.log);
+        let b = hit(&["MOVE_HARDEN"], &|_| {}, &|_| true);
+        assert_eq!(b.mons[0].stages[1], 7);
+        assert!(said(&b, "SQUIRTLE's DEFENSE rose!"), "{:?}", b.log);
+        let b = hit(&["MOVE_HARDEN"], &|b| b.mons[0].stages[1] = 12, &|_| true);
+        assert_eq!(b.mons[0].stages[1], 12);
+        assert!(said(&b, "SQUIRTLE's DEFENSE won't go higher!"), "{:?}", b.log);
+        // CLEAR BODY (29) stops GROWL with its own line.
+        let b = first_seed(
+            &d,
+            &all,
+            |b| {
+                b.mons[0] = mon(&d, "Squirtle", 14, &["MOVE_GROWL"], &all);
+                b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_TACKLE"], &all);
+                b.mons[1].ability = 29;
+            },
+            |b, _| !b.log.iter().any(|l| l.contains("missed")),
+            true,
+        );
+        assert_eq!(b.mons[1].stages[0], 6);
+        assert!(b.log.iter().any(|l| l.contains("CLEAR BODY") && !l.contains('{')), "{:?}", b.log);
+        // BUBBLE's added SPEED drop, in FireRed's words.
+        let b = first_seed(
+            &d,
+            &all,
+            |b| {
+                b.mons[0] = mon(&d, "Squirtle", 14, &["MOVE_BUBBLE"], &all);
+                b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_TACKLE"], &all);
+            },
+            |b, _| b.mons[1].stages[2] == 5,
+            true,
+        );
+        assert!(b.log.iter().any(|l| l.ends_with(" PIDGEY's SPEED fell!")), "{:?}", b.log);
+    }
+
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
     #[test]
     fn a_command_not_built_yet_is_named_not_guessed() {
         let (d, all) = data();
         assert!(runs_today(&all, "MOVE_TACKLE") && runs_today(&all, "MOVE_POUND"));
-        assert!(!runs_today(&all, "MOVE_SWORDS_DANCE"));
+        assert!(!runs_today(&all, "MOVE_HAZE"));
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
-        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_SWORDS_DANCE"], &all);
+        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_HAZE"], &all);
         let err = run_move(&mut b, &all, 0, 0).unwrap_err();
-        assert!(err.contains("MOVE_SWORDS_DANCE") && err.contains("not built yet"), "{err}");
+        assert!(err.contains("MOVE_HAZE") && err.contains("not built yet"), "{err}");
         let count = all.moves.keys().filter(|m| runs_today(&all, m)).count();
         println!("M3: {count} of 354 moves run on the new engine");
         assert!(count >= 90, "{count} moves run on the new engine");
