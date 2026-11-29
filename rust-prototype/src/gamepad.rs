@@ -412,6 +412,14 @@ fn context(
 }
 
 /// PreUpdate, after Bevy's input systems: turn controller state into key presses for this frame.
+/// `--ignore-controllers`: the game reads no controller at all. tools/run-smoke.ps1 passes it to every
+/// smoke but the controller smoke, so a controller on the test PC (a real one, or a streaming host's
+/// virtual one) can never change a test's result.
+pub(super) fn controllers_ignored() -> bool {
+    static IGNORED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IGNORED.get_or_init(|| std::env::args().any(|a| a == "--ignore-controllers"))
+}
+
 pub(super) fn translate(
     pads: Query<(Entity, &Gamepad)>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
@@ -424,7 +432,7 @@ pub(super) fn translate(
 ) {
     let (p, s, battle, field, session) = state;
     let pad = &mut *pad;
-    pad.connected = !pads.is_empty();
+    pad.connected = !pads.is_empty() && !controllers_ignored();
     let ctx = context(&p, &s, &battle, &field, &session);
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
@@ -465,7 +473,7 @@ pub(super) fn translate(
     let mut look = Vec2::ZERO;
     let mut look_style = None;
     let mut reading = PadReading::default();
-    for (entity, gamepad) in &pads {
+    for (entity, gamepad) in pads.iter().filter(|_| !controllers_ignored()) {
         // The raw controller for input_gate: buttons, analog triggers and both sticks.
         reading.buttons |= BUTTONS.iter().any(|b| !matches!(b, GamepadButton::LeftTrigger2 | GamepadButton::RightTrigger2) && gamepad.pressed(*b));
         for t in [GamepadButton::LeftTrigger2, GamepadButton::RightTrigger2] {
@@ -1305,7 +1313,7 @@ pub(super) fn pad_smoke(
             t.check("every expected check ran", n == EXPECTED_CHECKS - 1, format!("{n} checks before this one, expected {}", EXPECTED_CHECKS - 1));
             let passed = t.checks.iter().all(|c| c["passed"] == true);
             let report = serde_json::json!({ "passed": passed, "frames": t.frame, "checks": t.checks });
-            let _ = std::fs::write(&t.report, serde_json::to_string_pretty(&report).unwrap());
+            let _ = crate::smoke_report::write(&t.report, serde_json::to_string_pretty(&report).unwrap());
             w.6.write(if passed { AppExit::Success } else { AppExit::error() });
             t.enabled = false;
             if !passed {

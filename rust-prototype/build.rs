@@ -1,0 +1,45 @@
+//! Stamps the game with the commit it was built from (FR3D_COMMIT), so each smoke's result file can say which
+//! build wrote it (smoke_report.rs): the full commit, with "-dirty-" and a hash of the changes when the game's
+//! own files differ from it, or "unknown" without git.
+use std::path::Path;
+use std::process::Command;
+
+/// The game's own files: a change in any of them since the commit makes the build "-dirty".
+/// tools/run-smoke.ps1 checks the same list.
+const PATHS: [&str; 5] = ["src", "shaders", "build.rs", "Cargo.toml", "Cargo.lock"];
+
+fn git(args: &[&str]) -> Option<String> {
+    let out = Command::new("git").args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// The first 12 digits of git's hash of the changes since the commit, so two different sets of uncommitted
+/// changes give two different stamps (run-smoke.ps1 works it out the same way).
+fn changes() -> Option<String> {
+    let file = Path::new(&std::env::var("OUT_DIR").ok()?).join("changes.diff");
+    let output = format!("--output={}", file.display());
+    Command::new("git").args(["diff", "HEAD", &output, "--"]).args(PATHS).status().ok()?.success().then_some(())?;
+    let hash = git(&["hash-object", &file.to_string_lossy()])?;
+    Some(hash.get(..12)?.to_string())
+}
+
+fn main() {
+    let stamp = match git(&["rev-parse", "HEAD"]) {
+        Some(commit) => {
+            let clean = Command::new("git").args(["diff", "--quiet", "HEAD", "--"]).args(PATHS).status().is_ok_and(|s| s.success());
+            if clean { commit } else { format!("{commit}-dirty-{}", changes().unwrap_or_else(|| "unknown".into())) }
+        }
+        None => "unknown".into(),
+    };
+    println!("cargo:rustc-env=FR3D_COMMIT={stamp}");
+    // Again when the game's files change or the commit moves (a missing path would mean every build).
+    for p in PATHS.into_iter().filter(|p| Path::new(p).exists()) {
+        println!("cargo:rerun-if-changed={p}");
+    }
+    let branch = git(&["symbolic-ref", "-q", "HEAD"]);
+    for p in ["HEAD", "packed-refs"].into_iter().map(String::from).chain(branch) {
+        if let Some(file) = git(&["rev-parse", "--git-path", &p]).filter(|f| Path::new(f).exists()) {
+            println!("cargo:rerun-if-changed={file}");
+        }
+    }
+}

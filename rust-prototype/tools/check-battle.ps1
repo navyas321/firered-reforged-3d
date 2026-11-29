@@ -3,12 +3,10 @@ $root=Split-Path $PSScriptRoot -Parent
 $exe=Join-Path $root 'output/FireRed Native 3D Prototype.exe'
 $captures=Join-Path $root 'captures'
 New-Item -ItemType Directory -Force $captures | Out-Null
+# run-smoke.ps1 fails a smoke unless this run of this build wrote a passing result.
+$run=Join-Path $PSScriptRoot 'run-smoke.ps1'
 foreach ($mode in @('smoke','diagonal-smoke','free-smoke','battle-smoke')) {
-    $process=Start-Process -FilePath $exe -ArgumentList "--$mode" -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $captures "$mode-battle-build.log") -RedirectStandardError (Join-Path $captures "$mode-battle-build-errors.log")
-    if ($process.ExitCode) {throw "Native replay failed: $mode"}
-    $name=if ($mode -eq 'battle-smoke') {'battle-smoke-result.json'} else {'smoke-result.json'}
-    $report=Get-Content (Join-Path $root "output/$name") | ConvertFrom-Json
-    if (!$report.passed) {throw "Native replay report failed: $mode"}
+    & $run -Mode $mode -Exe $exe -Log (Join-Path $captures "$mode-battle-build") | Out-Null
 }
 foreach ($view in @('battle','battle-turns','battle-win','battle-loss','settings')) {
     $path=Join-Path $captures "battle-build-$view.png"

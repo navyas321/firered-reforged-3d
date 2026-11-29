@@ -123,6 +123,9 @@ jobs:
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI
 
+      - name: Smoke runner never takes an old result for a new run
+        run: ./tools/test-run-smoke.ps1
+
       - name: Build and test the setup program
         working-directory: installer
         run: |

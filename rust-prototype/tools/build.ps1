@@ -43,15 +43,13 @@ try {
         Copy-Item "C:/msys64/mingw64/bin/$dll" output
     }
     if (-not $CI) {
-        $process=Start-Process -FilePath $packageExe -ArgumentList '--check' -WindowStyle Hidden -Wait -PassThru
-        if ($process.ExitCode) { throw 'Output data validation failed' }
-        $process=Start-Process -FilePath $packageExe -ArgumentList '--field-smoke' -WindowStyle Hidden -Wait -PassThru
-        if ($process.ExitCode) { throw 'Native field integration failed' }
-        $process=Start-Process -FilePath $packageExe -ArgumentList '--scene-smoke' -WindowStyle Hidden -Wait -PassThru
-        if ($process.ExitCode) { throw 'Native actor/scene integration failed' }
+        # run-smoke.ps1 fails a smoke unless this run of this build wrote a passing result.
+        $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
+        & $run -Mode check -Exe $packageExe -NoResult | Out-Null
+        & $run -Mode field-smoke -Exe $packageExe | Out-Null
+        & $run -Mode scene-smoke -Exe $packageExe | Out-Null
         # Virtual-controller check of every gamepad mapping.
-        $process=Start-Process -FilePath $packageExe -ArgumentList '--pad-smoke' -WindowStyle Hidden -Wait -PassThru
-        if ($process.ExitCode) { throw 'Controller (gamepad) integration failed' }
+        & $run -Mode pad-smoke -Exe $packageExe | Out-Null
     }
 } finally { Pop-Location }
 
