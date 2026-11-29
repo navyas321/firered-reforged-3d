@@ -848,7 +848,10 @@ pub(super) fn update(
     // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
     if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
         if let Some(script) = field.after_whiteout.take() {
-            simulation.game.pending_script = Some((script, "Whiteout".into()));
+            // The healer speaks: her name on the text box, as when talking to her.
+            let map = simulation.world.map(&simulation.game.map);
+            let name = map.npcs.iter().find(|n| map.service(n) == Some(firered_native_prototype::Service::Heal)).map_or(String::new(), |n| n.name.clone());
+            simulation.game.pending_script = Some((script, name));
         }
     }
     // A shop clerk with story scripts off (BL-2861 T6, D-41): Poke Balls topped up to 10, free.
