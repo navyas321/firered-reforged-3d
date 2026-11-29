@@ -3,8 +3,8 @@
 #   1. The wording and licence checks (always).
 #   2. If game code or data changed: the core check, the library tests and the game's unit tests, and the
 #      development build of the game.
-#   3. Only the smokes that the changed files map to (tools/smoke-map.json; a file with no row runs every
-#      smoke), several at a time, through tools/smokes.ps1 -Quick. Smokes listed there as release_only are
+#   3. Only the smokes that the changed files map to (tools/smoke-map.json; a file with no row runs the map's
+#      default set), several at a time, through tools/smokes.ps1 -Quick. Smokes listed there as release_only are
 #      skipped and named. Results go to runs-quick/<build> and never count for the full gate.
 # The full gate (tools/smokes.ps1 on the release build of a commit) runs before a milestone pull request
 # and before a release. Exit 1 if anything failed. Examples:
@@ -45,7 +45,11 @@ foreach ($file in $changed) {
     foreach ($rule in $map.rules) {
         if (@($rule.paths | Where-Object { $file -like $_ })) { $hit = $true; $names += @($rule.smokes) }
     }
-    if (!$hit) { $all = $true; $unmapped += $file }
+    if (!$hit) {
+        # No row: the default set, if the map has one; every smoke otherwise.
+        $unmapped += $file
+        if ($map.default) { $names += @($map.default) } else { $all = $true }
+    }
 }
 $labels = @(& (Join-Path $PSScriptRoot 'smokes.ps1') -ListLabels)
 $wanted = if ($all) { $labels } else { @($labels | Where-Object { $l = $_; @($names | Where-Object { $l -eq $_ -or $l.StartsWith("$_ ") }).Count }) }
@@ -55,7 +59,7 @@ $code = @($changed | Where-Object { $_ -like 'rust-prototype/src/*' -or $_ -like
 $needBuild = $code -or $wanted.Count -gt 0
 
 Step "$($changed.Count) changed file(s) since $Base"
-if ($unmapped) { Step "no row in smoke-map.json, so every smoke: $($unmapped -join ', ')" }
+if ($unmapped) { Step "no row in smoke-map.json, so $(if ($all) { 'every smoke' } else { 'the default set' }): $($unmapped -join ', ')" }
 Step "smokes: $(if ($wanted) { $wanted -join ', ' } else { 'none' })"
 if ($skipped) { Step "skipped, release build only (tools/smokes.ps1 runs them): $($skipped -join ', ')" }
 if ($List) { exit 0 }
