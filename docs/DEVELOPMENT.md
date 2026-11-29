@@ -171,6 +171,12 @@ The tag build publishes a GitHub release with only the setup exe and the notes f
 pull request, once the wave's planned items are done and tested (that PR also updates NOTES.md).
 Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
 
+**What counts as a release pull request:** one from a `release/...` branch, or any pull request into
+`main` whose `VERSION` has no published tag yet. Either way CI builds it clean (no build cache: about 26
+minutes where a cached run takes about 9, so plan a release's times around that), gives it the release's
+own version, and runs the update test. The reviewer names the run whose update-test step passed: the same
+commit in two pull requests carries the first one's green check.
+
 **The update test runs in CI, not on the development PC.** On every release pull request and tag
 build, CI downloads the last published release, lets that version's own game write a save, updates
 over it with the file just built, and fails unless the save and settings come through byte-identical
