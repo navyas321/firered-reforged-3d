@@ -320,10 +320,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 19] = [
+const TEST_FLAGS: [&str; 20] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke", "--launcher-smoke",
+    gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -335,8 +336,19 @@ fn cell_position(p: Cell) -> Vec3 {
     Vec3::new(p.0 as f32, 0., p.1 as f32)
 }
 fn main() {
-    gpu_watch::mark_start();
     let args: Vec<String> = std::env::args().collect();
+    // BL-3081 (D-216): the start's moment, arguments and kind, for a device lost in the first seconds; and no
+    // panic text from other threads while that ends the game.
+    gpu_watch::mark_start(&args, test_run(&args));
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if gpu_watch::ending() {
+            loop {
+                std::thread::park();
+            }
+        }
+        default_hook(info);
+    }));
     let base = std::env::current_exe()
         .unwrap()
         .parent()
@@ -923,6 +935,10 @@ fn main() {
         .register_type::<bevy::gltf::GltfMaterialExtras>()
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
+        .insert_resource(gpu_watch::Forced(
+            args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
+        ))
+        .add_systems(Update, gpu_watch::force)
         .add_systems(Startup, presentation::setup)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
