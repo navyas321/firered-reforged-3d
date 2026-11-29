@@ -38,6 +38,8 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 | *Battles use FireRed's moves and numbers, with the Pokémon as 3D models.* | *FireRed's start menu with your team's pictures, in a modern look.* |
 | ![Learning a new move](docs/screenshots/reforged-learn.jpg) | ![The Rules setting](docs/screenshots/reforged-rules.jpg) |
 | *At a new level a Pokémon learns its FireRed move, and asks which to forget when it knows four.* | *OPTION's Rules: Modern, FireRed original, or each rule your own way.* |
+| ![In a tree's shade](docs/screenshots/reforged-shade.jpg) | ![A Pokémon evolving](docs/screenshots/reforged-evolve.jpg) |
+| *Step under a tree and Red is in its shade too: darker, with his colours kept.* | *A Pokémon evolves when it reaches its level.* |
 
 ## How far you can go today
 
