@@ -284,6 +284,25 @@ fn chooser_value(arg: &str) -> Option<usize> {
     }
 }
 
+/// sFlailHpScaleToPowerTable (battle_script_commands.c 731) at GetScaledHPFraction(hp, most, 48).
+pub fn flail_power(hp: u16, most: u16) -> u16 {
+    let mut fraction = (u32::from(hp) * 48 / u32::from(most.max(1))) as u8;
+    if fraction == 0 && hp > 0 {
+        fraction = 1;
+    }
+    const TABLE: [(u8, u16); 6] = [(1, 200), (4, 150), (9, 100), (16, 80), (32, 40), (48, 20)];
+    TABLE.iter().find(|(at, _)| fraction <= *at).map_or(20, |(_, power)| *power)
+}
+
+/// A battler's friendship: the party Pokémon's own, or its kind's base friendship (gBaseStats[].friendship) for
+/// one made for the battle.
+fn friendship(data: &BattleData, m: &battle::Mon) -> Option<u8> {
+    m.friendship.or_else(|| {
+        let key = format!("SPECIES_{}", m.species.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"));
+        data.species.get(&key)?.get("friendship")?.as_u64().map(|f| f as u8)
+    })
+}
+
 /// The status3 bits jumpifnostatus3 can test.
 fn status3_bits(arg: &str) -> Option<u32> {
     match arg {
@@ -1756,6 +1775,27 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     b.mons[actor].status3 &= !bit;
                 }
             }
+            // Cmd_dmgtolevel: the damage is the user's level (SEISMIC TOSS, NIGHT SHADE).
+            "dmgtolevel" => r.damage = i64::from(b.mons[actor].level),
+            // Cmd_friendshiptodamagecalculation: RETURN's power is friendship x 10 / 25, FRUSTRATION's (255 -
+            // friendship) x 10 / 25 (0 leaves the move's own power, as gDynamicBasePower 0 does).
+            "friendshiptodamagecalculation" => {
+                let f = u16::from(friendship(data, &b.mons[actor]).ok_or_else(|| format!("{}: no base friendship for {}", r.move_id, b.mons[actor].species))?);
+                r.dynamic_power = if r.mv.effect == "EFFECT_RETURN" { 10 * f / 25 } else { 10 * (255 - f) / 25 };
+            }
+            // Cmd_remaininghptopower: FLAIL and REVERSAL by the HP left in 48ths (GetScaledHPFraction, at least 1
+            // with any HP) against sFlailHpScaleToPowerTable.
+            "remaininghptopower" => {
+                let m = &b.mons[actor];
+                r.dynamic_power = flail_power(m.hp, m.stats[0]);
+            }
+            // Cmd_scaledamagebyhealthratio: ERUPTION and WATER SPOUT, power x HP / most HP, at least 1.
+            "scaledamagebyhealthratio" => {
+                if r.dynamic_power == 0 {
+                    let m = &b.mons[actor];
+                    r.dynamic_power = ((u32::from(m.hp) * u32::from(r.mv.power as u8) / u32::from(m.stats[0])) as u16).max(1);
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -1892,6 +1932,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: damage by level, friendship and HP.
+    "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -3924,6 +3966,75 @@ old {:?}", new.log, old.log);
         b.mons[0].status3 |= 1 << 7;
         cancel_multi(&mut b, 0);
         assert_eq!(b.mons[0].status3, 0);
+    }
+
+    /// M3: damage by level, friendship and HP. SEISMIC TOSS and NIGHT SHADE deal the user's level (NIGHT SHADE
+    /// does not affect a NORMAL foe). RETURN's power is friendship x 10 / 25, FRUSTRATION's the reverse; a
+    /// Pokémon made for the battle has its kind's base friendship. FLAIL and REVERSAL by sFlailHpScaleToPowerTable;
+    /// ERUPTION and WATER SPOUT by the HP left. Also (D-221): VITAL THROW never draws for accuracy, and the
+    /// engine's damage is at least 1 in the physical branch only.
+    #[test]
+    fn damage_by_level_friendship_and_hp() {
+        let (d, all) = data();
+        for m in ["MOVE_SEISMIC_TOSS", "MOVE_NIGHT_SHADE", "MOVE_RETURN", "MOVE_FRUSTRATION", "MOVE_FLAIL", "MOVE_REVERSAL", "MOVE_ERUPTION", "MOVE_WATER_SPOUT"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let hit = |m: &str, seed: u32, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 37, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (999 - b.mons[1].hp, b.log.clone())
+        };
+        assert_eq!(hit("MOVE_SEISMIC_TOSS", 1, &|_| {}).0, 37);
+        let (dealt, log) = hit("MOVE_NIGHT_SHADE", 1, &|_| {});
+        assert_eq!(dealt, 0);
+        assert!(log.iter().any(|l| l.replace('\n', " ") == "It doesn't affect Foe PIDGEY…"), "{log:?}");
+        assert_eq!(hit("MOVE_NIGHT_SHADE", 1, &|b| b.mons[1].types = [1, 1]).0, 37);
+        // RETURN and FRUSTRATION, same draws for each.
+        let ret = |m: &str, f: Option<u8>| hit(m, 9, &|b| b.mons[0].friendship = f).0;
+        assert!(ret("MOVE_RETURN", Some(255)) > ret("MOVE_RETURN", Some(127)) && ret("MOVE_RETURN", Some(127)) > ret("MOVE_RETURN", Some(10)));
+        assert!(ret("MOVE_FRUSTRATION", Some(0)) > ret("MOVE_FRUSTRATION", Some(200)));
+        assert_eq!(ret("MOVE_RETURN", None), ret("MOVE_RETURN", Some(70)), "BULBASAUR's base friendship is 70");
+        // FLAIL's table at 48ths.
+        assert_eq!(
+            // 48ths: 1 (at least 1 with any HP), 1, 4, 9, 16, 17, 32, 33, 48.
+            [(1, 100), (3, 100), (10, 100), (20, 100), (35, 100), (36, 100), (68, 100), (69, 100), (100, 100)].map(|(hp, most)| flail_power(hp, most)),
+            [200, 200, 150, 100, 80, 40, 40, 20, 20]
+        );
+        let low = hit("MOVE_REVERSAL", 4, &|b| b.mons[0].hp = 1).0;
+        let full = hit("MOVE_REVERSAL", 4, &|_| {}).0;
+        assert!(low > full * 5, "{low} {full}");
+        // ERUPTION.
+        let full = hit("MOVE_ERUPTION", 4, &|_| {}).0;
+        let half = hit("MOVE_ERUPTION", 4, &|b| b.mons[0].hp = b.mons[0].stats[0] / 2).0;
+        let one = hit("MOVE_ERUPTION", 4, &|b| b.mons[0].hp = 1).0;
+        assert!(full > half && half > one && one > 0, "{full} {half} {one}");
+        // VITAL THROW: no draw, a hit at -6 accuracy.
+        let vital = move_of(&all, "MOVE_VITAL_THROW").unwrap();
+        let mut a = mon(&d, "Bulbasaur", 30, &["MOVE_GROWL"], &all);
+        a.stages[5] = 0;
+        let t = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        let mut rng = battle::Rng { state: 3, calls: 0 };
+        let before = format!("{rng:?}");
+        assert!((0..30).all(|_| battle::accuracy_roll_in(&vital, 1, 3, &a, &t, &mut rng, 0)));
+        assert_eq!(format!("{rng:?}"), before);
+        // At least 1 in the physical branch only (the engine's); today's rules keep it for both (BL-3084).
+        let mut weak = mon(&d, "Bulbasaur", 2, &["MOVE_GROWL"], &all);
+        weak.stats[1] = 1;
+        weak.stats[3] = 1;
+        let mut wall = mon(&d, "Pidgey", 100, &["MOVE_GROWL"], &all);
+        wall.stats[2] = 999;
+        wall.stats[5] = 999;
+        assert_eq!(battle::base_damage_in(&weak, &wall, 10, 0, false, true, 0, false), 3);
+        assert_eq!(battle::base_damage_in(&weak, &wall, 10, 10, false, false, 0, false), 2);
+        assert_eq!(battle::base_damage_as(&weak, &wall, 10, 10, false, false), 3);
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

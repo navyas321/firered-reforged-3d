@@ -188,6 +188,10 @@ pub struct Mon {
     /// SetMoveEffect: Poison/Steel typing or Immunity blocks poison status.
     pub poison_immune: bool,
     pub last_move: Option<String>,
+    /// The party Pokémon's friendship (RETURN, FRUSTRATION); None for one made for the battle (wild, trainer),
+    /// which has its kind's base friendship, as CreateMon gives it (the engine reads it from FireRed's data).
+    #[serde(default)]
+    pub friendship: Option<u8>,
 }
 impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
@@ -267,6 +271,7 @@ impl Mon {
                 || species.types.contains(&3)
                 || species.types.contains(&8),
             last_move: None,
+            friendship: None,
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -396,6 +401,7 @@ impl Mon {
             double_prize,
             poison_immune,
             last_move: None,
+            friendship: Some(pokemon.friendship),
         })
     }
     pub fn sync_to_pokemon(&self, pokemon: &mut crate::core::Pokemon) {
@@ -473,12 +479,14 @@ pub fn base_damage_as(
     critical: bool,
     physical: bool,
 ) -> u32 {
-    base_damage_in(attacker, defender, power, move_type, critical, physical, 0, false)
+    base_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true)
 }
 /// `base_damage_as` in weather (the new engine's; today's rules know none): `weather` is gBattleWeather, or 0
 /// when CLOUD NINE or AIR LOCK is on the field (WEATHER_HAS_EFFECT2), and `solar_beam` says the move is SOLAR
 /// BEAM. CalculateBaseDamage (pokemon.c 2607-2640) applies weather in its special branch, which is chosen by
 /// the move's type (IS_TYPE_SPECIAL); with the split the stats follow `physical`, the weather still the type.
+/// Damage is at least 1 before its +2 in the physical branch only (pokemon.c 2557-2558; the special branch has
+/// no such line); with the split the branch is the one whose stats were used.
 #[allow(clippy::too_many_arguments)]
 pub fn base_damage_in(
     attacker: &Mon,
@@ -489,6 +497,21 @@ pub fn base_damage_in(
     physical: bool,
     weather: u16,
     solar_beam: bool,
+) -> u32 {
+    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false)
+}
+/// `min_one_always`: today's rules make every move's damage at least 1 (BL-3084 point 4, fixed at M4).
+#[allow(clippy::too_many_arguments)]
+fn base_damage_core(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+    min_one_always: bool,
 ) -> u32 {
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if move_type == 9 {
         return 2;
@@ -533,7 +556,10 @@ pub fn base_damage_in(
             }
         }
     }
-    (damage.max(1) + 2) * if critical { 2 } else { 1 }
+    if physical || min_one_always {
+        damage = damage.max(1);
+    }
+    (damage + 2) * if critical { 2 } else { 1 }
 }
 
 /// One entry from `gTypeEffectiveness` in battle_main.c. Multipliers use the
@@ -655,7 +681,7 @@ pub fn typed_damage_as(
     critical: bool,
     physical: bool,
 ) -> (u32, u32) {
-    typed_damage_in(attacker, defender, power, move_type, critical, physical, 0, false)
+    typed_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true)
 }
 /// `typed_damage_as` in weather (see `base_damage_in`).
 #[allow(clippy::too_many_arguments)]
@@ -669,7 +695,21 @@ pub fn typed_damage_in(
     weather: u16,
     solar_beam: bool,
 ) -> (u32, u32) {
-    let mut damage = base_damage_in(attacker, defender, power, move_type, critical, physical, weather, solar_beam);
+    typed_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false)
+}
+#[allow(clippy::too_many_arguments)]
+fn typed_damage_core(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+    min_one_always: bool,
+) -> (u32, u32) {
+    let mut damage = base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, min_one_always);
     if attacker.types.contains(&move_type) {
         damage = damage * 15 / 10;
     }
@@ -724,11 +764,15 @@ pub fn accuracy_roll(
     defender: &Mon,
     rng: &mut Rng,
 ) -> bool {
-    accuracy_roll_in(mv, actor, flags, attacker, defender, rng, 0)
+    // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
+    // list, in accuracy_roll_in).
+    let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip)
 }
 /// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
 /// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
 /// SAND VEIL target in a sandstorm takes the result to 80% (battle_script_commands.c 993, 1062-1072).
+/// EFFECT_ALWAYS_HIT and EFFECT_VITAL_THROW pass without a draw (993-996; VITAL THROW has accuracy 100).
 pub fn accuracy_roll_in(
     mv: &Move,
     actor: usize,
@@ -738,14 +782,24 @@ pub fn accuracy_roll_in(
     rng: &mut Rng,
     weather: u16,
 ) -> bool {
+    let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
+        || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip)
+}
+#[allow(clippy::too_many_arguments)]
+fn accuracy_roll_with(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+    weather: u16,
+    script_skips_accuracy: bool,
+) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
     let thunder = mv.effect == "EFFECT_THUNDER";
-    // Accuracy 0 moves use scripts without Cmd_accuracycheck.
-    let script_skips_accuracy = matches!(
-        mv.effect.as_str(),
-        "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT"
-    ) || (thunder && weather & 0b111 != 0);
     if !bypass && mv.accuracy != 0 && !script_skips_accuracy {
         const RATIOS: [(u32, u32); 13] = [
             (33, 100),
