@@ -94,7 +94,7 @@ if ($InPlace) {
 }
 
 $names = @{ 'smoke' = 'smoke-result.json'; 'diagonal-smoke' = 'smoke-result.json'; 'free-smoke' = 'smoke-result.json' }
-$pictures = @{ 'team-smoke' = 'team-*.png'; 'service-smoke' = 'service-*.png'; 'battle-flow-smoke' = 'battle-flow-*.png'; 'pad-smoke' = 'pad-smoke-*.png' }
+$pictures = @{ 'team-smoke' = 'team-*.png'; 'service-smoke' = 'service-*.png'; 'battle-flow-smoke' = 'battle-flow-*.png'; 'pad-smoke' = 'pad-smoke-*.png'; 'smoke' = 'smoke-grid-*.png'; 'diagonal-smoke' = 'smoke-diagonal-*.png'; 'free-smoke' = 'smoke-free-*.png' }
 $Result = $null
 if (!$NoResult) {
     $Result = Join-Path $dir $(if ($names.ContainsKey($Mode)) { $names[$Mode] } else { "$Mode-result.json" })
