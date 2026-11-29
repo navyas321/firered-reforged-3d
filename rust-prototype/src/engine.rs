@@ -354,7 +354,8 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
         "jumpifnostatus3" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status3_bits(a(1)).is_some(),
         // NO_ACC_CALC, NO_ACC_CALC_CHECK_LOCK_ON and FUTURE SIGHT's own moves take other paths (not built).
-        "accuracycheck" => a(1) == "ACC_CURR_MOVE",
+        // FUTURE SIGHT and DOOM DESIRE name their own move here (not built).
+        "accuracycheck" => matches!(a(1), "ACC_CURR_MOVE" | "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON"),
         "copyarraywithindex" => a(0) == "gBattlerAttacker" && a(1) == "gBattlerByTurnOrder" && a(2) == "gBattleCommunication",
         "jumpifabilitypresent" => a(0).starts_with("ABILITY_"),
         "copyword" => a(0) == "gBattleMoveDamage" && matches!(a(1), "gHpDealt" | "sBIDE_DMG"),
@@ -1383,6 +1384,21 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(4))?;
                 }
             }
+            // Cmd_accuracycheck's NO_ACC_CALC and NO_ACC_CALC_CHECK_LOCK_ON (battle_script_commands.c 1002-1010):
+            // no roll; a target out of reach makes it jump (no MISSED flag), else a protected one makes it miss.
+            // LOCK-ON and MIND READER's sure hit (STATUS3_ALWAYS_HITS) are not built: a stop if one is up.
+            "accuracycheck" if matches!(arg(1), "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON") => {
+                if b.mons[r.foe].status3 & (0b11 << 3) != 0 {
+                    return Err(format!("{}: LOCK-ON's sure hit is not built yet", r.move_id));
+                }
+                if b.mons[r.foe].status3 & battle::SEMI_INVULNERABLE != 0 {
+                    jump(&mut r, arg(0))?;
+                } else if protected_from(b, data, &r) {
+                    r.out.result |= MISSED;
+                    r.miss_type = 1; // B_MSG_PROTECTED
+                    jump(&mut r, arg(0))?;
+                }
+            }
             "accuracycheck" => {
                 // JumpIfMoveAffectedByProtect (battle_script_commands.c 942), after the first battle's pass.
                 if !(actor == 0 && b.flags & 2 == 0) && protected_from(b, data, &r) {
@@ -1805,6 +1821,42 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.dynamic_power = ((u32::from(m.hp) * u32::from(r.mv.power as u8) / u32::from(m.stats[0])) as u16).max(1);
                 }
             }
+            // Cmd_tryKO (battle_script_commands.c Cmd_tryKO): STURDY stops it; else it works when a draw
+            // Random() % 100 + 1 is below accuracy + the level difference and the user's level is at least the
+            // target's (the draw is made either way): all the target's HP (MOVE_RESULT_ONE_HIT_KO), or all but 1
+            // after ENDURE. Failing, it says "attack missed!" (user's level high enough) or "is unaffected!".
+            // FOCUS BAND waits for held items in battle; LOCK-ON's sure hit is not built.
+            "tryKO" => {
+                let (user, target) = (&b.mons[actor], &b.mons[r.foe]);
+                if target.ability == 5 {
+                    r.out.result |= MISSED;
+                    jump(&mut r, "BattleScript_SturdyPreventsOHKO")?;
+                    continue;
+                }
+                let (ul, tl) = (user.level, target.level);
+                let chance = (r.mv.accuracy as u16).wrapping_add(ul.wrapping_sub(tl));
+                let hits = b.rng.next() % 100 + 1 < chance && ul >= tl;
+                if hits {
+                    let hp = i64::from(b.mons[r.foe].hp);
+                    if b.endured[r.foe] {
+                        r.damage = hp - 1;
+                        r.out.result |= FOE_ENDURED;
+                    } else {
+                        r.damage = hp;
+                        r.out.result |= ONE_HIT_KO;
+                    }
+                } else {
+                    r.out.result |= MISSED;
+                    r.chooser = if ul >= tl { 0 } else { 1 }; // B_MSG_KO_MISS, B_MSG_KO_UNAFFECTED
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // Cmd_trysetdestinybondtohappen: DESTINY BOND is not built, so its bit cannot be up; a stop if it is.
+            "trysetdestinybondtohappen" => {
+                if b.mons[r.foe].status2 & (1 << 25) != 0 {
+                    return Err(format!("{}: DESTINY BOND is not built yet", r.move_id));
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -1849,8 +1901,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         FOE_ENDURED => "STRINGID_PKMNENDUREDHIT",
                         FAILED => "STRINGID_BUTITFAILED",
                         DOESNT_AFFECT_FOE => "STRINGID_ITDOESNTAFFECT",
-                        x if x & ONE_HIT_KO != 0 => return Err(format!("{}: the OHKO line is not built yet", r.move_id)),
+                        ONE_HIT_KO => "STRINGID_ONEHITKO",
                         x if x & DOESNT_AFFECT_FOE != 0 => "STRINGID_ITDOESNTAFFECT",
+                        x if x & ONE_HIT_KO != 0 => {
+                            // BattleScript_OneHitKOMsg: the same line; the OHKO and effectiveness flags cleared.
+                            r.out.result &= !(ONE_HIT_KO | SUPER_EFFECTIVE | NOT_VERY_EFFECTIVE);
+                            "STRINGID_ONEHITKO"
+                        }
                         x if x & FOE_ENDURED != 0 => {
                             // BattleScript_EnduredMsg (battle_scripts_1.s 3628): the line, the flag cleared, then back
                             // into resultmessage for the flags left ("It's super effective!" after it).
@@ -1947,6 +2004,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
+    "tryKO", "trysetdestinybondtohappen",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // M3: LEECH SEED and the trap's turns.
@@ -4086,6 +4145,57 @@ old {:?}", new.log, old.log);
         assert_eq!(b.mons[0].hp, 1, "{log:?}");
         assert_eq!(log[log.len() - 2..].to_vec(), vec!["BULBASAUR ENDURED the hit!", "It's super effective!"], "{log:?}");
         set_on(false);
+    }
+
+    /// M3: the one-hit KO moves. A draw Random() % 100 + 1 below accuracy + the level difference KOs with "It's a
+    /// one-hit KO!" (a draw every time); otherwise "attack missed!", or "is unaffected!" against a higher level.
+    /// STURDY stops it with its line. Their accuracycheck is NO_ACC_CALC_CHECK_LOCK_ON: no roll, "But it failed!"
+    /// against a target out of reach, "protected itself!" against PROTECT.
+    #[test]
+    fn one_hit_ko_moves_follow_firered() {
+        let (d, all) = data();
+        for m in ["MOVE_FISSURE", "MOVE_GUILLOTINE", "MOVE_HORN_DRILL", "MOVE_SHEER_COLD"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let flat = |log: &[String]| log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let go = |seed: u32, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_GUILLOTINE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            let calls = b.rng.calls;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (b.mons[1].hp, flat(&b.log), b.rng.calls - calls)
+        };
+        let (mut ko, mut missed) = (0, 0);
+        for seed in 1..300 {
+            let (hp, log, _) = go(seed, &|_| {});
+            if hp == 0 {
+                ko += 1;
+                assert!(log.contains(&"It's a one-hit KO!".to_string()), "{log:?}");
+            } else {
+                missed += 1;
+                assert_eq!(log.last().map(String::as_str), Some("BULBASAUR's attack missed!"), "{log:?}");
+            }
+        }
+        // 30 + 0: a draw of 1 to 29 out of 100.
+        assert!((55..120).contains(&ko) && ko + missed == 299, "{ko} {missed}");
+        // A higher-level target is never KO'd (the chance is 29 here, but the level test fails), on any draw.
+        for seed in 1..100 {
+            let (hp, log, draws) = go(seed, &|b| b.mons[1].level = 31);
+            assert_eq!((hp, log.last().map(String::as_str)), (999, Some("Foe PIDGEY is unaffected!")), "seed {seed}");
+            assert!(draws >= 1, "the draw is made even when the level is too low");
+        }
+        let (hp, log, _) = go(1, &|b| b.mons[1].ability = 5);
+        assert_eq!((hp, log.last().map(String::as_str)), (999, Some("Foe PIDGEY was protected by STURDY!")));
+        let (hp, log, _) = go(1, &|b| b.mons[1].status3 |= 1 << 7);
+        assert_eq!((hp, log.last().map(String::as_str)), (999, Some("But it failed!")));
+        let (hp, log, _) = go(1, &|b| b.protected[1] = true);
+        assert_eq!((hp, log.last().map(String::as_str)), (999, Some("Foe PIDGEY protected itself!")));
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
