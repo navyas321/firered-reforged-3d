@@ -3,7 +3,8 @@
 //! - Starting the game continues from your save; no setting, no restart.
 //! - You choose when to save (SAVE in the start menu, or F5). Nothing is written every frame.
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
-//!   change and on a normal exit, never during a battle or a dialogue. If it is newer than your save
+//!   change and on a normal exit, never during a battle, a script or a dialogue (an exit then keeps the
+//!   last one). If it is newer than your save
 //!   when the game starts, you are asked which one to continue from.
 //! - `save_format`: missing means 1 (v0.2.0); this version writes 2 (nicknames, saved_at). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
@@ -482,6 +483,12 @@ impl Session {
     }
 }
 
+/// A quiet moment for a recovery point: no battle, no script, no dialogue, no step under way (BL-2948).
+/// A recovery point written at any other time would bring the player back into the middle of it.
+pub(super) fn quiet(in_battle: bool, game: &Game) -> bool {
+    !in_battle && !game.busy() && game.dialogue.is_none()
+}
+
 pub(super) fn recovery_path(save: &Path) -> PathBuf {
     save.with_extension("recovery.json")
 }
@@ -513,7 +520,7 @@ pub(super) fn update(
         }
     }
     *last = Some(now);
-    if *due && !battle.active && !game.busy() && game.dialogue.is_none() {
+    if *due && quiet(battle.active, game) {
         *due = false;
         if let Err(e) = session.save_recovery(game) {
             session.error = format!("The recovery point could not be written: {e}");
@@ -521,9 +528,16 @@ pub(super) fn update(
     }
 }
 
-/// On a normal exit, a last recovery point.
-pub(super) fn on_exit(mut exits: MessageReader<AppExit>, mut session: ResMut<Session>, simulation: Res<Simulation>, prefs: Res<Preferences>) {
-    if exits.read().next().is_some() && !prefs.menu {
+/// On a normal exit, a last recovery point, only at a quiet moment (BL-2948): leaving mid-battle or while a
+/// script runs keeps the one written at the last quiet moment.
+pub(super) fn on_exit(
+    mut exits: MessageReader<AppExit>,
+    mut session: ResMut<Session>,
+    simulation: Res<Simulation>,
+    battle: Res<super::battle_screen::Screen>,
+    prefs: Res<Preferences>,
+) {
+    if exits.read().next().is_some() && !prefs.menu && quiet(battle.active, &simulation.game) {
         let _ = session.save_recovery(&simulation.game);
     }
 }
@@ -726,6 +740,20 @@ mod tests {
         assert_eq!(new_game_seed(&args), 77);
         let data = Data::source();
         assert_eq!(new_state(&data, 77).trainer_id, new_state(&data, 77).trainer_id);
+    }
+
+    /// BL-2948: a recovery point is written only at a quiet moment, never mid-battle or while a script runs.
+    #[test]
+    fn a_recovery_point_waits_for_a_quiet_moment() {
+        let world = world();
+        let mut game = Game::new(&world, "pallet");
+        assert!(quiet(false, &game));
+        assert!(!quiet(true, &game), "a battle");
+        game.script_locked = true;
+        assert!(!quiet(false, &game), "a script");
+        game.script_locked = false;
+        game.dialogue = Some(("MOM".into(), vec!["...".into()], 0));
+        assert!(!quiet(false, &game), "a dialogue");
     }
 
     /// BL-2950: the start question says the day as well as the time.
