@@ -108,23 +108,38 @@ table = re.findall(r'\[(STRINGID_\w+)\s*-\s*BATTLESTRINGS_TABLE_START\]\s*=\s*(\
 strings = {sid: texts[t] for sid, t in table if t in texts}
 # Each id table by index: an entry is either designated ("[B_MSG_LEECH_SEED_SET] = STRINGID_PKMNSEEDED", its index
 # the constant's value) or by position (gWrappedStringIds lists one per trapping move); comments are dropped first.
-msg_values = {n: int(v, 0) for h in sorted((REF / 'include/constants').glob('*.h')) for n, v in
-              re.findall(r'^#define (\w+)\s+(\d+|0x[0-9a-fA-F]+)\s*(?://.*)?$', h.read_text(encoding='utf-8', errors='replace'), re.M)}
-# And the values of the headers' enums (BALL_NO_SHAKES for gBallEscapeStringIds): counted from 0, or from "= n".
 def uncommented(text):
     return re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)
 
 
-for h in sorted((REF / 'include').rglob('*.h')):
-    for body in re.findall(r'\benum\s*\w*\s*\{(.*?)\}', h.read_text(encoding='utf-8', errors='replace'), re.S):
+def header_values(text):
+    """The numbers a header gives names: its `#define NAME number`s and its enums' entries (from 0, or "= n")."""
+    values = {n: int(v, 0) for n, v in re.findall(r'^#define (\w+)\s+(\d+|0x[0-9a-fA-F]+)\s*(?://.*)?$', text, re.M)}
+    for body in re.findall(r'\benum\s*\w*\s*\{(.*?)\}', text, re.S):
         n = 0
         for entry in (e.strip() for e in uncommented(body).split(',')):
             m = re.fullmatch(r'(\w+)(?:\s*=\s*(\d+|0x[0-9a-fA-F]+))?', entry)
             if not m:
                 break
             n = int(m[2], 0) if m[2] else n
-            msg_values.setdefault(m[1], n)
+            values.setdefault(m[1], n)
             n += 1
+    return values
+
+
+# The headers a designated index may come from: the constants first, then the rest (BALL_NO_SHAKES is an enum in
+# include/battle_controllers.h). Only the header that names it is read through read(), so the provenance lists
+# exactly the files the tables came from.
+HEADERS = sorted((REF / 'include/constants').glob('*.h')) + sorted(h for h in (REF / 'include').rglob('*.h') if h.parent.name != 'constants')
+
+
+def constant(name):
+    for h in HEADERS:
+        if re.search(r'\b' + name + r'\b', h.read_text(encoding='utf-8', errors='replace')):
+            values = header_values(read(h.relative_to(REF).as_posix()))
+            if name in values:
+                return values[name]
+    raise AssertionError(f'no value for {name}')
 
 
 def id_table(body):
@@ -135,7 +150,7 @@ def id_table(body):
             continue
         m = re.fullmatch(r'\[(\w+)\]\s*=\s*(STRINGID_\w+)', entry)
         if m:
-            at = msg_values[m[1]] if m[1] in msg_values else int(m[1], 0)
+            at = int(m[1], 0) if m[1].isdigit() else constant(m[1])
             entry = m[2]
         assert re.fullmatch(r'STRINGID_\w+', entry), entry
         slots[at] = entry
