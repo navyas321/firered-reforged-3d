@@ -1,0 +1,55 @@
+# Proves tools/run-smoke.ps1 never takes an old or foreign result for this run's. An old "all passed"
+# result file from this very build is planted in the run's folder before each case. A run that crashes,
+# a run that writes nothing, a result from another build, a result from before the run and a fresh passing
+# result written outside the run's folder must each fail; a fresh passing result from this build in the
+# run's folder must pass. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
+$ErrorActionPreference = 'Stop'
+$runner = Join-Path $PSScriptRoot 'run-smoke.ps1'
+$top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-run-smoke-test-" + $PID)
+$dir = Join-Path $top 'run'
+$elsewhere = Join-Path $top 'elsewhere'
+New-Item -ItemType Directory -Force $dir, $elsewhere | Out-Null
+$result = Join-Path $dir 'team-smoke-result.json'
+$stub = Join-Path $top 'stand-in.ps1'
+@'
+param([string]$Result, [string]$Elsewhere, [string]$Do, [string]$Commit)
+$now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+function Save([string]$path, [string]$commit, [int64]$started) {
+    ('{"passed":true,"commit":"' + $commit + '","started":' + $started + '}') | Set-Content -Encoding ascii $path
+}
+switch ($Do) {
+    'crash' { exit 101 }
+    'nothing' { exit 0 }
+    'other-build' { Save $Result '0000000000000000000000000000000000000000' $now; exit 0 }
+    'old-start' { Save $Result $Commit ($now - 3600000); exit 0 }
+    'elsewhere' { Save (Join-Path $Elsewhere 'team-smoke-result.json') $Commit $now; exit 0 }
+    'pass' { Save $Result $Commit $now; exit 0 }
+}
+exit 2
+'@ | Set-Content -Encoding ascii $stub
+$shell = (Get-Command powershell.exe).Source
+$commit = 'test-build-1'
+$wrong = @()
+try {
+    foreach ($case in 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass') {
+        ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
+        (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+        $passed = $true
+        $why = ''
+        try {
+            $stubArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', $case, '-Commit', $commit)
+            & $runner -Mode team-smoke -Exe $shell -Arguments $stubArgs -RunDir $dir -InPlace -Commit $commit -TimeoutSeconds 60 | Out-Null
+        } catch {
+            $passed = $false
+            $why = $_.Exception.Message
+        }
+        $want = $case -eq 'pass'
+        $said = if ($passed) { 'passed' } else { "failed ($why)" }
+        if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
+        Write-Output ('{0,-12} {1}' -f $case, $said)
+    }
+} finally {
+    Remove-Item -Recurse -Force $top
+}
+if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
+Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run'

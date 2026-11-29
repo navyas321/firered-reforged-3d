@@ -453,7 +453,7 @@ pub(super) fn check(
         "error": error,
         "notes": sm.notes,
     });
-    let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+    let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
     println!("roam smoke: {}", if passed { "PASS" } else { "FAIL" });
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
 }

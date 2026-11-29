@@ -255,7 +255,7 @@ pub(super) fn check(
             "walked_after": walked, "frames": smoke.frame,
             "error": (!session.error.is_empty()).then(|| session.error.clone()),
         });
-        let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+        let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
         println!("grass smoke: {}", if passed { "PASS" } else { "FAIL" });
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
         return;
@@ -278,7 +278,7 @@ pub(super) fn check(
             "team_healed": healed, "free_position_inside_tile": smoke.inside_tile, "walked_tiles": walked,
             "frames": smoke.frame, "error": (!session.error.is_empty()).then(|| session.error.clone()),
         });
-        let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+        let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
         println!("grass smoke: {}", if passed { "PASS" } else { "FAIL" });
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
         return;
@@ -310,7 +310,7 @@ pub(super) fn check(
         "strip": smoke.strip.map(|(a, b)| [[a.0, a.1], [b.0, b.1]]),
         "error": error,
     });
-    let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+    let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
     println!("grass smoke: {}", if passed { "PASS" } else { "FAIL" });
     exit.write(if passed { AppExit::Success } else { AppExit::error() });
 }

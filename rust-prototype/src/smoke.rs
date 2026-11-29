@@ -134,7 +134,7 @@ pub(super) fn replay(
     r.frames += 1;
     keys.reset_all();
     if r.frames > if r.free_mode { 8000 } else { 30_000 } {
-        std::fs::write(&r.report,serde_json::json!({"passed":false,"reason":"timeout","goal":r.goal,"map":s.game.map,"position":s.free.position,"next":r.path.front().map(|v|format!("{} {:?}",v.map,v.to))}).to_string()).unwrap();
+        crate::smoke_report::write(&r.report,serde_json::json!({"passed":false,"reason":"timeout","goal":r.goal,"map":s.game.map,"position":s.free.position,"next":r.path.front().map(|v|format!("{} {:?}",v.map,v.to))}).to_string()).unwrap();
         exit.write(AppExit::error());
         r.enabled = false;
         return;
@@ -150,7 +150,7 @@ pub(super) fn replay(
         return;
     }
     if r.goal == r.goals.len() {
-        std::fs::write(&r.report,serde_json::json!({"passed":true,"moves":r.moves,"dialogues":r.dialogues,"simulation_ticks":s.game.ticks,"maps":["pallet","home","bedroom","route1"],"potions":1,"free_movement":r.free_mode,"arbitrary_heading_verified":r.free_mode}).to_string()).unwrap();
+        crate::smoke_report::write(&r.report,serde_json::json!({"passed":true,"moves":r.moves,"dialogues":r.dialogues,"simulation_ticks":s.game.ticks,"maps":["pallet","home","bedroom","route1"],"potions":1,"free_movement":r.free_mode,"arbitrary_heading_verified":r.free_mode}).to_string()).unwrap();
         exit.write(AppExit::Success);
         r.enabled = false;
         return;

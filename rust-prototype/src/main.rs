@@ -30,6 +30,7 @@ mod ui_tokens;
 mod team_screen;
 mod team_smoke;
 mod service_smoke;
+mod smoke_report;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -266,6 +267,8 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
+    // A smoke's old result file goes before anything can fail, so it cannot pass for this run's.
+    smoke_report::clear(&base, &args);
     let path = if base.join("data/world.json").exists() {
         base.join("data/world.json")
     } else {

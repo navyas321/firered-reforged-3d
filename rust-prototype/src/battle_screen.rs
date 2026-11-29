@@ -912,7 +912,7 @@ pub(super) fn replay(
             && replay.snapshot.as_ref() == Some(&(s.game.map.clone(), s.game.position))
             && screen.battle.turn == 0
             && screen.battle.mons[0].hp == 20;
-        std::fs::write(&replay.path,serde_json::json!({"passed":passed,"native_input":true,"returned_to_same_world_position":passed,"restart_verified":passed}).to_string()).unwrap();
+        crate::smoke_report::write(&replay.path,serde_json::json!({"passed":passed,"native_input":true,"returned_to_same_world_position":passed,"restart_verified":passed}).to_string()).unwrap();
         exit.write(if passed {
             AppExit::Success
         } else {

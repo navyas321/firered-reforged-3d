@@ -1,0 +1,100 @@
+//! A smoke's result file says which build and which run wrote it, so an older file can never pass for this
+//! run's result (tools/run-smoke.ps1 checks both): when the game starts, the result file of each smoke asked
+//! for is deleted, and every result is written with "commit" (the build's, from build.rs) and "started"
+//! (when this run began, in milliseconds since 1970).
+
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The commit this build was made from, with "-dirty-" and a hash of the changes if the game's files
+/// differed from it (build.rs).
+pub const COMMIT: &str = env!("FR3D_COMMIT");
+
+/// Each smoke's flag and its result file, next to the exe.
+pub const RESULTS: [(&str, &str); 12] = [
+    ("--smoke", "smoke-result.json"),
+    ("--diagonal-smoke", "smoke-result.json"),
+    ("--free-smoke", "smoke-result.json"),
+    ("--field-smoke", "field-smoke-result.json"),
+    ("--scene-smoke", "scene-smoke-result.json"),
+    ("--battle-smoke", "battle-smoke-result.json"),
+    ("--pad-smoke", "pad-smoke-result.json"),
+    ("--grass-smoke", "grass-smoke-result.json"),
+    ("--roam-smoke", "roam-smoke-result.json"),
+    ("--battle-flow-smoke", "battle-flow-smoke-result.json"),
+    ("--team-smoke", "team-smoke-result.json"),
+    ("--service-smoke", "service-smoke-result.json"),
+];
+
+static STARTED: OnceLock<u64> = OnceLock::new();
+
+/// When this run began (milliseconds since 1970), fixed by the first call (`clear`, first thing in main).
+pub fn started() -> u64 {
+    *STARTED.get_or_init(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64))
+}
+
+/// Fixes this run's start time and deletes the result file of each smoke asked for, so a run that stops
+/// early (a panic, a hang that is killed) leaves no result at all.
+pub fn clear(base: &Path, args: &[String]) {
+    started();
+    for (flag, file) in RESULTS {
+        if args.iter().any(|a| a == flag) {
+            let _ = std::fs::remove_file(base.join(file));
+        }
+    }
+}
+
+/// Writes a result (a JSON object) with this run's commit and start time added; used like `std::fs::write`.
+pub fn write(path: impl AsRef<Path>, json: impl AsRef<[u8]>) -> std::io::Result<()> {
+    std::fs::write(path, stamp(json.as_ref()))
+}
+
+/// The result with "commit" and "started" added. Anything that is not a JSON object is kept as it is,
+/// and the runner then fails it for having neither.
+fn stamp(json: &[u8]) -> Vec<u8> {
+    match serde_json::from_slice::<serde_json::Value>(json) {
+        Ok(serde_json::Value::Object(mut m)) => {
+            m.insert("commit".into(), COMMIT.into());
+            m.insert("started".into(), started().into());
+            serde_json::to_vec_pretty(&m).unwrap_or_else(|_| json.to_vec())
+        }
+        _ => json.to_vec(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_result_carries_the_build_s_commit_and_the_run_s_start() {
+        let out: serde_json::Value = serde_json::from_slice(&stamp(br#"{"passed":true}"#)).unwrap();
+        assert_eq!(out["passed"], true);
+        assert_eq!(out["commit"], COMMIT);
+        assert!(!COMMIT.is_empty());
+        assert_eq!(out["started"], started());
+        assert!(started() > 1_700_000_000_000, "milliseconds since 1970");
+        assert_eq!(stamp(b"not json"), b"not json");
+    }
+
+    #[test]
+    fn starting_a_smoke_deletes_its_own_result_file_only() {
+        let dir = std::env::temp_dir().join(format!("fr3d-smoke-report-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["team-smoke-result.json", "pad-smoke-result.json"] {
+            std::fs::write(dir.join(f), r#"{"passed":true}"#).unwrap();
+        }
+        clear(&dir, &["game.exe".into(), "--team-smoke".into()]);
+        assert!(!dir.join("team-smoke-result.json").exists());
+        assert!(dir.join("pad-smoke-result.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_smoke_flag_has_its_result_file_listed() {
+        for flag in super::super::TEST_FLAGS.iter().filter(|f| f.ends_with("smoke")) {
+            assert!(RESULTS.iter().any(|(f, _)| f == flag), "{flag} is missing from RESULTS");
+        }
+    }
+}

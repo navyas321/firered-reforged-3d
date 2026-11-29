@@ -101,7 +101,7 @@ pub(super) fn drive(
             "frames": sm.frames,
             "error": (!session.error.is_empty()).then(|| session.error.clone()),
         });
-        let _ = std::fs::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
+        let _ = crate::smoke_report::write(&path, serde_json::to_string_pretty(&json).unwrap_or_default());
         println!("team smoke: {}", if passed { "PASS" } else { "FAIL" });
         sm.done = true;
         exit.write(if passed { AppExit::Success } else { AppExit::error() });

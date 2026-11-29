@@ -3,22 +3,18 @@ $root=Split-Path $PSScriptRoot -Parent
 $exe=Join-Path $root 'output/FireRed Native 3D Prototype.exe'
 $captures=Join-Path $root 'captures'
 New-Item -ItemType Directory -Force $captures | Out-Null
+# run-smoke.ps1 runs each smoke in this build's own folder (runs/<build>) and fails it unless this run of
+# this build wrote a passing result there; the checked results are copied here under their usual names.
+$run=Join-Path $PSScriptRoot 'run-smoke.ps1'
 Push-Location (Join-Path $root 'output')
 try {
-    $process=Start-Process -FilePath $exe -ArgumentList '--smoke' -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput (Join-Path $captures 'smoke.log') -RedirectStandardError (Join-Path $captures 'smoke-errors.log')
-    if ($process.ExitCode) {throw 'Native input replay failed; inspect smoke-result.json'}
-    $report=Get-Content smoke-result.json | ConvertFrom-Json
-    if (!$report.passed) {throw 'Native replay did not pass'}
-    $process=Start-Process -FilePath $exe -ArgumentList '--diagonal-smoke' -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput (Join-Path $captures 'diagonal-smoke.log') -RedirectStandardError (Join-Path $captures 'diagonal-smoke-errors.log')
-    if ($process.ExitCode) {throw 'Native diagonal input replay failed'}
-    $diagonalReport=Get-Content smoke-result.json | ConvertFrom-Json
-    if (!$diagonalReport.passed) {throw 'Native diagonal replay did not pass'}
-    Copy-Item smoke-result.json diagonal-smoke-result.json
-    $process=Start-Process -FilePath $exe -ArgumentList '--free-smoke' -WindowStyle Hidden -PassThru -Wait -RedirectStandardOutput (Join-Path $captures 'free-smoke.log') -RedirectStandardError (Join-Path $captures 'free-smoke-errors.log')
-    if ($process.ExitCode) {throw 'Native free movement replay failed'}
-    $freeReport=Get-Content smoke-result.json | ConvertFrom-Json
-    if (!$freeReport.passed -or !$freeReport.arbitrary_heading_verified -or !$freeReport.free_movement) {throw 'Free movement replay did not verify continuous controls'}
-    Copy-Item smoke-result.json free-smoke-result.json
+    $report=& $run -Mode smoke -Exe $exe -Log (Join-Path $captures 'smoke')
+    Copy-Item $report.result_file smoke-result.json
+    $diagonalReport=& $run -Mode diagonal-smoke -Exe $exe -Log (Join-Path $captures 'diagonal-smoke')
+    Copy-Item $diagonalReport.result_file diagonal-smoke-result.json
+    $freeReport=& $run -Mode free-smoke -Exe $exe -Log (Join-Path $captures 'free-smoke')
+    if (!$freeReport.arbitrary_heading_verified -or !$freeReport.free_movement) {throw 'Free movement replay did not verify continuous controls'}
+    Copy-Item $freeReport.result_file free-smoke-result.json
     foreach ($view in @('pallet','free','diagonal','route','home','orbit','dialogue','settings')) {
         $path=Join-Path $captures "$view.png"
         $argsList=@('--capture',('"'+$path+'"'))

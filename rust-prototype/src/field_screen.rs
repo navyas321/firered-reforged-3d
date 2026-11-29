@@ -2116,7 +2116,7 @@ pub(super) fn replay(
     replay.frame += 1;
     keys.reset_all();
     if replay.frame > 600 {
-        let _ = std::fs::write(&replay.path, "{\"passed\":false,\"reason\":\"timeout\"}");
+        let _ = crate::smoke_report::write(&replay.path, "{\"passed\":false,\"reason\":\"timeout\"}");
         replay.active = false;
         exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
         return;
@@ -2188,7 +2188,7 @@ pub(super) fn replay(
                 {
                     fail = Some("Coordinate failure rollback failed");
                 } else {
-                    let _=std::fs::write(&replay.path,serde_json::json!({"passed":true,"sign_lady_first_and_repeat":true,"actor_step_and_template":true,"map_transition":true,"coordinate_dispatch_and_rollback":true,"frames":replay.frame}).to_string());
+                    let _=crate::smoke_report::write(&replay.path,serde_json::json!({"passed":true,"sign_lady_first_and_repeat":true,"actor_step_and_template":true,"map_transition":true,"coordinate_dispatch_and_rollback":true,"frames":replay.frame}).to_string());
                     replay.active = false;
                     exit.write(AppExit::Success);
                 }
@@ -2196,7 +2196,7 @@ pub(super) fn replay(
             _ => {}
         }
         if let Some(reason) = fail {
-            let _ = std::fs::write(
+            let _ = crate::smoke_report::write(
                 &replay.path,
                 serde_json::json!({"passed":false,"reason":reason,"phase":replay.phase})
                     .to_string(),
@@ -2236,7 +2236,7 @@ pub(super) fn replay(
         && game.inventory.get("ITEM_POTION") == Some(&1)
         && !game.script_locked;
     if !passed || replay.frame > 600 {
-        let _ = std::fs::write(&replay.path, "{\"passed\":false}");
+        let _ = crate::smoke_report::write(&replay.path, "{\"passed\":false}");
         replay.active = false;
         exit.write(AppExit::Error(std::num::NonZeroU8::new(1).unwrap()));
         return;
@@ -2249,7 +2249,7 @@ pub(super) fn replay(
     }
     let report = serde_json::json!({"passed":true,"frames":replay.frame,"original_script":"Route1_EventScript_MartClerk",
         "branches":2,"potions":quantity,"behaviour":"unverified against original C"});
-    std::fs::write(&replay.path, serde_json::to_vec_pretty(&report).unwrap())
+    crate::smoke_report::write(&replay.path, serde_json::to_vec_pretty(&report).unwrap())
         .expect("Field integration report");
     replay.active = false;
     exit.write(AppExit::Success);
