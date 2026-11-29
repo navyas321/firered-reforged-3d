@@ -24,6 +24,8 @@ pub(super) enum Role {
     Warm,
     /// Drawn in the main view where it was put (the load probe's first real appearance, D-35).
     Shown,
+    /// A team member drawn once into a card portrait (portraits.rs), on its own render layer.
+    Portrait(usize),
 }
 /// Size factor for a battle model (D-31): one that was not ready when the stage appeared grows in over
 /// 0.3 s instead of popping in; one that was ready at once is full size. (The W2 battle director will
@@ -616,6 +618,7 @@ fn scene_ready(
     let layers = match root.role {
         Role::Battle(i) => RenderLayers::from_layers(&[0, i + 1]),
         Role::Sheet | Role::SheetField => RenderLayers::layer(super::model_sheet::LAYER),
+        Role::Portrait(i) => RenderLayers::layer(super::portraits::LAYER_BASE + i),
         _ => RenderLayers::layer(0),
     };
     for child in children.iter_descendants(event.entity) {
@@ -807,7 +810,7 @@ pub(super) fn update(
                 battle.active && p.pokemon_models
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
-            Role::Sheet | Role::SheetField | Role::Warm | Role::Shown => true,
+            Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => true,
             Role::Trainer => {
                 if !(battle.active && stage && p.red_model) {
                     c.entity(entity).despawn();
@@ -837,7 +840,7 @@ pub(super) fn update(
             Role::Wild(id) => roamers.state.get(id).is_some_and(|r| r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Walk(_)))
                 && !still
                 && !battle.active,
-            Role::Battle(_) | Role::Trainer | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown => false,
+            Role::Battle(_) | Role::Trainer | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => false,
         };
         let grid_run = matches!(root.role, Role::Player) && !s.free_active
             && s.game.motion.as_ref().is_some_and(|m| m.duration <= 11 && !m.jump);

@@ -1,0 +1,514 @@
+//! `--style-sheet <dir>` (BL-2976, step L1 of the menu look, design BL-2961-menu-ui.md), hidden and silent:
+//! builds every menu part in every state on one tall sheet, and the start menu over Route 1 with a team of
+//! six, and saves pictures of both at the 720p layout and at twice that (2560-wide):
+//! `style-sheet-720.png` (1280x2160), `style-sheet-1440.png` (2560x4320), `start-menu-720.png` (1280x720),
+//! `start-menu-1440.png` (2560x1440), and `style-sheet.json` (what was drawn, any error). The team is made
+//! by the game's own Pokémon creation and levelled by experience, as a save holds it.
+use super::ui_icons::{Icon, Icons};
+use super::ui_parts::{self as parts, CardInfo, CardState, Gender, Kit};
+use super::ui_tokens::{self as t, Accent, Fonts};
+use super::{Simulation, models, persistence, portraits};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::window::PrimaryWindow;
+use firered_native_prototype::Cell;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+enum Stage {
+    #[default]
+    Starter,
+    /// The team's portraits being drawn (portraits.rs).
+    Portraits,
+    Sheet,
+    Menu,
+    /// Wide and long kinds' portraits (whole, never cut by the picture's edge).
+    WidePortraits,
+    Wide,
+    Done,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct StyleSheet {
+    dir: Option<PathBuf>,
+    stage: Stage,
+    /// Which size within the stage (0: 720p layout, 1: twice that), and frames since it was set.
+    size: usize,
+    frames: u32,
+    root: Option<Entity>,
+    /// `--mock-colours`: the mock-up's own accent colours, for comparison with the corrected ones.
+    mock: bool,
+    pictures: Vec<String>,
+    notes: Vec<String>,
+}
+
+impl StyleSheet {
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        Self { dir, mock: std::env::args().any(|a| a == "--mock-colours"), ..default() }
+    }
+}
+
+/// The marker on everything this mode draws.
+#[derive(Component)]
+pub(super) struct SheetRoot;
+
+/// Window sizes per stage (720p layout, then twice it).
+const SHEET_SIZES: [(u32, u32); 2] = [(1280, 2700), (2560, 5400)];
+/// Seconds to wait for the portraits before drawing without them (noted in the result).
+const PORTRAIT_WAIT: u32 = 1800;
+const MENU_SIZES: [(u32, u32); 2] = [(1280, 720), (2560, 1440)];
+/// Frames to let a new window size and its layout settle before the picture, then to save it.
+const SETTLE: u32 = 30;
+const SAVE_WAIT: u32 = 20;
+
+/// The start menu's entries in FireRed's order, with icon and icon accent.
+const ENTRIES: [(&str, Icon, Accent); 7] = [
+    ("POKéDEX", Icon::Pokedex, Accent::Leaf),
+    ("POKéMON", Icon::Pokemon, Accent::Flame),
+    ("BAG", Icon::Bag, Accent::Sky),
+    ("RED", Icon::Trainer, Accent::Gold),
+    ("SAVE", Icon::Save, Accent::Teal),
+    ("OPTION", Icon::Options, Accent::Slate),
+    ("EXIT", Icon::Exit, Accent::Flame),
+];
+
+/// FireRed's help sentence for POKéMON (the highlighted entry in the picture).
+const HELP_POKEMON: &str = "Check and organize POKéMON that are traveling with you in your party.";
+
+/// Saves a still picture from its CPU copy.
+fn save_picture(images: &Assets<Image>, handle: &Handle<Image>, path: &std::path::Path) {
+    if let Some(img) = images.get(handle) {
+        if let Ok(picture) = img.clone().try_into_dynamic() {
+            let _ = picture.to_rgba8().save(path);
+        }
+    }
+}
+
+/// Wide and long kinds, to see once that a portrait holds the whole Pokémon.
+const WIDE: [&str; 4] = ["BUTTERFREE", "ONIX", "GYARADOS", "DRAGONITE"];
+
+/// The wide and long kinds as cards and on big discs, over the screen backdrop.
+fn spawn_wide(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entity {
+    c.spawn((SheetRoot, full_screen(), GlobalZIndex(t::MENU_Z)))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: px(t::MARGIN),
+                right: px(t::MARGIN),
+                top: px(t::MARGIN / 2.),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(t::SHEET_SECTION_GAP),
+                ..default()
+            })
+            .with_children(|col| {
+                section(col, kit, "Portraits of wide and long kinds: whole, smaller in the disc, never cut", |r| {
+                    for (i, name) in WIDE.iter().enumerate() {
+                        let info = CardInfo { name: (*name).into(), level: 30, hp: 90, max_hp: 90, gender: None, status: None, portrait: pictures.get(i).cloned() };
+                        parts::card(r, kit, &info, CardState::Normal, Accent::Flame);
+                    }
+                });
+                section(col, kit, "The same on the big disc", |r| {
+                    for i in 0..WIDE.len() {
+                        parts::big_disc(r, pictures.get(i).cloned(), true);
+                    }
+                });
+            });
+        })
+        .id()
+}
+
+/// The picture's money (mock-up 1).
+const SAMPLE_MONEY: u32 = 1240;
+
+/// The team of the picture: kind, level, HP share (of max), status, gender.
+const TEAM: [(&str, u8, f32, Option<&str>, Option<Gender>); 6] = [
+    ("CHARMANDER", 14, 1.0, None, Some(Gender::Male)),
+    ("PIDGEY", 9, 0.46, None, None),
+    ("PIKACHU", 8, 0.78, Some("PSN"), None),
+    ("BUTTERFREE", 10, 0.16, None, Some(Gender::Female)),
+    ("RATTATA", 7, 1.0, None, None),
+    ("MANKEY", 6, 0.0, None, None),
+];
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    mut c: Commands,
+    mut sheet: ResMut<StyleSheet>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut s: ResMut<Simulation>,
+    mut session: ResMut<persistence::Session>,
+    fonts: Option<Res<Fonts>>,
+    icons: Option<Res<Icons>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut exit: MessageWriter<AppExit>,
+    (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
+    mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>, Without<SheetRoot>)>,
+) {
+    let sheet = &mut *sheet;
+    let Some(dir) = sheet.dir.clone() else { return };
+    if sheet.stage == Stage::Done {
+        return;
+    }
+    keys.release(KeyCode::Digit1);
+    let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
+    let kit = Kit { fonts: &fonts, icons: &icons, mock: sheet.mock };
+    sheet.frames += 1;
+    // Only this mode's pictures and the 3D scene: the game's own text box and panels are hidden.
+    if matches!(sheet.stage, Stage::Sheet | Stage::Menu) {
+        for (mut v, scene) in &mut roots {
+            if !scene && *v != Visibility::Hidden {
+                *v = Visibility::Hidden;
+            }
+        }
+    }
+    let mut set_size = |size: (u32, u32)| {
+        if let Ok(mut w) = windows.single_mut() {
+            w.resolution.set(size.0 as f32, size.1 as f32);
+        }
+    };
+    match sheet.stage {
+        Stage::Starter => {
+            if session.state.party.is_empty() {
+                if sheet.frames > 10 {
+                    keys.press(KeyCode::Digit1);
+                }
+                return;
+            }
+            std::fs::create_dir_all(&dir).ok();
+            if let Err(e) = make_team(&mut session) {
+                sheet.notes.push(format!("team: {e}"));
+            }
+            s.place("route1", Cell(10, 6), Some(Cell(10, 5)));
+            let Some(catalog) = catalog else { return };
+            let keys: Vec<String> = TEAM.iter().map(|e| e.0.to_lowercase()).collect();
+            portraits.draw(&mut c, &mut images, &catalog, &keys, &parts_q);
+            sheet.stage = Stage::Portraits;
+            sheet.frames = 0;
+        }
+        Stage::Portraits => {
+            if !portraits.done && sheet.frames < PORTRAIT_WAIT {
+                return;
+            }
+            if !portraits.done {
+                sheet.notes.push("portraits: not every model was ready in time".into());
+            }
+            sheet.notes.extend(portraits.framing.iter().map(|f| format!("portrait framing: {f}")));
+            // The portrait pictures themselves, for checking.
+            for (i, img) in portraits.images.iter().enumerate() {
+                save_picture(&images, img, &dir.join(format!("portrait-{i}.png")));
+            }
+            set_size(SHEET_SIZES[0]);
+            sheet.root = Some(spawn_sheet(&mut c, &kit, &portraits.images));
+            sheet.stage = Stage::Sheet;
+            sheet.frames = 0;
+        }
+        Stage::WidePortraits => {
+            if !portraits.done && sheet.frames < PORTRAIT_WAIT {
+                return;
+            }
+            if !portraits.done {
+                sheet.notes.push("wide portraits: not every model was ready in time".into());
+            }
+            sheet.notes.extend(portraits.framing.iter().map(|f| format!("wide portrait framing: {f}")));
+            for (i, img) in portraits.images.iter().enumerate() {
+                save_picture(&images, img, &dir.join(format!("portrait-{}.png", WIDE[i].to_lowercase())));
+            }
+            set_size(MENU_SIZES[0]);
+            sheet.root = Some(spawn_wide(&mut c, &kit, &portraits.images));
+            sheet.stage = Stage::Wide;
+            sheet.frames = 0;
+        }
+        Stage::Sheet | Stage::Menu | Stage::Wide => {
+            let (sizes, name) = match sheet.stage {
+                Stage::Sheet => (SHEET_SIZES, "style-sheet"),
+                Stage::Menu => (MENU_SIZES, "start-menu"),
+                _ => (MENU_SIZES, "portraits-wide"),
+            };
+            if sheet.frames == SETTLE {
+                let file = format!("{name}-{}{}.png", if sheet.size == 0 { 720 } else { 1440 }, if sheet.mock { "-mock-colours" } else { "" });
+                c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(&file)));
+                sheet.pictures.push(file);
+            }
+            if sheet.frames < SETTLE + SAVE_WAIT {
+                return;
+            }
+            sheet.frames = 0;
+            if sheet.size == 0 {
+                sheet.size = 1;
+                set_size(sizes[1]);
+                return;
+            }
+            sheet.size = 0;
+            if let Some(root) = sheet.root.take() {
+                c.entity(root).despawn();
+            }
+            if sheet.stage == Stage::Sheet {
+                set_size(MENU_SIZES[0]);
+                sheet.root = Some(spawn_start_menu(&mut c, &kit, &session, &portraits.images));
+                sheet.stage = Stage::Menu;
+            } else if sheet.stage == Stage::Menu {
+                let Some(catalog) = catalog else { return };
+                let keys: Vec<String> = WIDE.iter().map(|k| k.to_lowercase()).collect();
+                portraits.draw(&mut c, &mut images, &catalog, &keys, &parts_q);
+                sheet.stage = Stage::WidePortraits;
+            } else {
+                let json = serde_json::json!({
+                    "pictures": sheet.pictures,
+                    "notes": sheet.notes,
+                    "team": session.state.party.len(),
+                    "error": (!session.error.is_empty()).then(|| session.error.clone()),
+                });
+                let _ = std::fs::write(dir.join("style-sheet.json"), serde_json::to_string_pretty(&json).unwrap_or_default());
+                println!("style sheet: {} pictures", sheet.pictures.len());
+                sheet.stage = Stage::Done;
+                exit.write(AppExit::Success);
+            }
+        }
+        Stage::Done => {}
+    }
+}
+
+/// The picture's team, made by the game's own Pokémon creation; levels come from experience.
+fn make_team(session: &mut persistence::Session) -> Result<(), String> {
+    let persistence::Session { data, state, .. } = session;
+    let mut rng = firered_native_prototype::core::Rng { state: 11, calls: 0 };
+    state.party.clear();
+    for (kind, level, share, status, _) in TEAM {
+        let id = data.id(&format!("SPECIES_{kind}"))?;
+        let mut m = firered_native_prototype::core::Pokemon::create(data, &mut rng, id, level, 0, None, firered_native_prototype::core::OtId::Player, 1)?;
+        m.hp = (f32::from(m.stats[0]) * share).round() as u16;
+        if status == Some("PSN") {
+            m.status = 1 << 3;
+        }
+        state.party.push(m);
+    }
+    state.money = SAMPLE_MONEY;
+    Ok(())
+}
+
+fn card_infos(session: &persistence::Session, pictures: &[Handle<Image>]) -> Vec<CardInfo> {
+    session
+        .state
+        .party
+        .iter()
+        .enumerate()
+        .map(|(i, m)| CardInfo {
+            name: super::battle_screen::party_name_of(&session.data, m),
+            level: m.level,
+            hp: m.hp,
+            max_hp: m.stats[0],
+            gender: TEAM.get(i).and_then(|e| e.4),
+            status: if m.hp == 0 { Some("FNT") } else if m.status & (1 << 3) != 0 { Some("PSN") } else { None },
+            portrait: pictures.get(i).cloned(),
+        })
+        .collect()
+}
+
+fn full_screen() -> Node {
+    Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() }
+}
+
+/// A labelled section of the sheet.
+fn section(p: &mut ChildSpawnerCommands, kit: &Kit, title: &str, build: impl FnOnce(&mut ChildSpawnerCommands)) {
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::SHEET_LABEL_GAP), ..default() }).with_children(|s| {
+        s.spawn(kit.text(t::SHEET_LABEL, title, t::INK_SOFT));
+        s.spawn(Node { flex_wrap: FlexWrap::Wrap, align_items: AlignItems::Center, column_gap: px(t::SHEET_GAP), row_gap: px(t::SHEET_GAP), ..default() })
+            .with_children(build);
+    });
+}
+
+/// Every part in every state, on one sheet 1280 x 2160 at the 720p layout.
+fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Handle<Image>]) -> Entity {
+    let pic = |i: usize| pictures.get(i).cloned();
+    let sample = CardInfo { name: "CHARMANDER".into(), level: 14, hp: 41, max_hp: 41, gender: Some(Gender::Male), status: None, portrait: pic(0) };
+    let poisoned = CardInfo { name: "PIKACHU".into(), level: 8, hp: 18, max_hp: 23, gender: None, status: Some("PSN"), portrait: pic(2) };
+    let fainted = CardInfo { name: "MANKEY".into(), level: 6, hp: 0, max_hp: 22, gender: Some(Gender::Female), status: Some("FNT"), portrait: pic(5) };
+    let low = CardInfo { name: "BUTTERFREE".into(), level: 10, hp: 5, max_hp: 31, gender: Some(Gender::Female), status: None, portrait: pic(3) };
+    c.spawn((SheetRoot, full_screen(), GlobalZIndex(t::MENU_Z)))
+        .with_children(|root| {
+            parts::screen_backdrop(root);
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: px(t::MARGIN),
+                right: px(t::MARGIN),
+                top: px(t::MARGIN / 2.),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(t::SHEET_SECTION_GAP),
+                ..default()
+            })
+            .with_children(|col| {
+                col.spawn(kit.text(t::TITLE, "Menu parts (BL-2961 step L1)", t::INK));
+                section(col, kit, "The dim behind the start menu, over white (measured in the picture: left, middle, right)", |r| {
+                    r.spawn((Node { width: px(t::SHEET_W), height: px(t::SHEET_DIM_H), ..default() }, BackgroundColor(t::UNTINTED))).with_children(parts::dim);
+                });
+                section(col, kit, "Party cards: normal, selected, picked up, fainted; HP above half, a fifth to half, below a fifth", |r| {
+                    parts::card(r, kit, &sample, CardState::Normal, Accent::Flame);
+                    parts::card(r, kit, &poisoned, CardState::Selected, Accent::Flame);
+                    parts::card(r, kit, &low, CardState::PickedUp, Accent::Flame);
+                    parts::card(r, kit, &fainted, CardState::Fainted, Accent::Flame);
+                });
+                section(col, kit, "Menu buttons: normal; selected (accent, grown 4%, moved 18 towards the centre, pointer)", |r| {
+                    r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::GAP_BUTTONS), padding: UiRect::left(px(t::SHEET_POINTER_ROOM)), ..default() })
+                        .with_children(|m| {
+                            for (i, (label, icon, a)) in ENTRIES.iter().enumerate().take(4) {
+                                parts::menu_button(m, kit, label, *icon, *a, i == 1, Accent::Flame);
+                            }
+                        });
+                    r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::GAP_BUTTONS), padding: UiRect::left(px(t::SHEET_POINTER_ROOM)), ..default() })
+                        .with_children(|m| {
+                            for (i, (label, icon, a)) in ENTRIES.iter().enumerate().skip(4) {
+                                parts::menu_button(m, kit, label, *icon, *a, i == 5, Accent::Slate);
+                            }
+                        });
+                });
+                section(col, kit, "Header bands, one accent per screen (U-7), with tabs, a count or money on the right", |r| {
+                    r.spawn(Node { width: px(t::SHEET_W), flex_direction: FlexDirection::Column, row_gap: px(t::GAP_CARDS), ..default() }).with_children(|h| {
+                        let on_fill = |a: Accent| if kit.mock { t::ON_ACCENT } else { a.text() };
+                        parts::header(h, kit, Accent::Flame, Icon::Pokemon, "POKéMON", |x| {
+                            x.spawn(kit.text(t::HEADER_INFO, "6 / 6", on_fill(Accent::Flame)));
+                        });
+                        parts::header(h, kit, Accent::Sky, Icon::Bag, "BAG", |x| parts::tabs(x, kit, Accent::Sky, &["ITEMS", "KEY ITEMS", "POKé BALLS"], 0, "LB", "RB"));
+                        parts::header(h, kit, Accent::Leaf, Icon::Pokedex, "POKéDEX", |x| {
+                            x.spawn(kit.text(t::HEADER_INFO, "SEEN 23   OWN 9", on_fill(Accent::Leaf)));
+                        });
+                        parts::header(h, kit, Accent::Gold, Icon::Trainer, "RED", |x| {
+                            parts::info_chip(x, kit, Icon::Coin, "$1,240", None);
+                        });
+                        parts::header(h, kit, Accent::Teal, Icon::Save, "SAVE", |_| {});
+                        parts::header(h, kit, Accent::Slate, Icon::Options, "OPTION", |x| parts::tabs(x, kit, Accent::Slate, &["GAME", "SOUND", "CONTROLS"], 1, "Q", "E"));
+                    });
+                });
+                section(col, kit, "Panel buttons and list rows: normal and selected in each accent", |r| {
+                    for a in Accent::ALL {
+                        r.spawn(Node { width: px(t::SHEET_BUTTON_PAIR_W), column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|b| {
+                            parts::panel_button(b, kit, "SUMMARY", true, a);
+                            parts::panel_button(b, kit, "CANCEL", false, a);
+                        });
+                    }
+                    parts::list_row(r, kit, Icon::Potion, "POTION", "× 3", true, Accent::Sky, t::SHEET_ROW_W);
+                    parts::list_row(r, kit, Icon::Ball, "POKé BALL", "× 10", false, Accent::Sky, t::SHEET_ROW_W);
+                    parts::list_row(r, kit, Icon::KeyItem, "OAK'S PARCEL", "", false, Accent::Sky, t::SHEET_ROW_W);
+                    parts::list_row(r, kit, Icon::Berry, "ORAN BERRY", "× 1", false, Accent::Sky, t::SHEET_ROW_W);
+                    parts::list_row(r, kit, Icon::Tm, "TM28", "× 1", false, Accent::Sky, t::SHEET_ROW_W);
+                    parts::list_row(r, kit, Icon::Item, "NUGGET", "× 2", false, Accent::Sky, t::SHEET_ROW_W);
+                });
+                section(col, kit, "Chips: place and time, money; status; gender; the eighteen types", |r| {
+                    parts::info_chip(r, kit, Icon::Place, "ROUTE 1", Some("3:42"));
+                    parts::info_chip(r, kit, Icon::Coin, "$1,240", None);
+                    for w in ["PSN", "PAR", "SLP", "BRN", "FRZ", "FNT"] {
+                        parts::small_chip(r, kit, w, parts::status_colour(w));
+                    }
+                    parts::gender_chip(r, kit, Gender::Male);
+                    parts::gender_chip(r, kit, Gender::Female);
+                    for ty in 0..t::TYPE_COLOURS.len() {
+                        parts::type_chip(r, kit, ty);
+                    }
+                });
+                section(col, kit, "Bars: HP above half, a fifth to half, below a fifth; experience", |r| {
+                    for (hp, max) in [(41, 41), (12, 26), (5, 31)] {
+                        parts::hp_bar(r, hp, max, Some(t::SHEET_BAR_W));
+                    }
+                    parts::exp_bar(r, 0.62, Some(t::SHEET_BAR_W));
+                });
+                section(col, kit, "Big disc; dialogs (Yes / No, and Toss's how many); text box; nickname keyboard", |r| {
+                    parts::big_disc(r, pic(2), true);
+                    parts::big_disc(r, Some(kit.icons.get(Icon::Potion)), false);
+                    r.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::GAP_CARDS), ..default() }).with_children(|d| {
+                        parts::dialog(d, kit, "Would you like to save the game?", true, None, Accent::Teal);
+                        parts::dialog(d, kit, "Toss how many POTIONS?", false, Some(2), Accent::Sky);
+                    });
+                    parts::text_box(r, kit, Some("MOM"), "...Right. All boys leave home someday. It said so on TV.", t::SHEET_TEXT_BOX_W);
+                    parts::text_entry(r, kit, "PIKA", 10, 2, Accent::Flame);
+                });
+                section(col, kit, "Help line and prompt bar (controller glyphs; keyboard keys)", |r| {
+                    for items in [&[("A", "OK"), ("B", "BACK"), ("X", "PARTY ORDER")][..], &[("Space", "OK"), ("Esc", "BACK"), ("T", "PARTY ORDER")][..]] {
+                        r.spawn(Node { width: px(t::SHEET_W), height: px(t::SHEET_BAR_BLOCK_H), ..default() }).with_children(|b| {
+                            parts::help_line(b, kit, HELP_POKEMON);
+                            parts::prompt_bar(b, kit, items);
+                        });
+                    }
+                });
+            });
+        })
+        .id()
+}
+
+/// The start menu over the game, as mock-up 1: chips, the party, the column with POKéMON highlighted, the
+/// help line and the prompt bar.
+fn spawn_start_menu(c: &mut Commands, kit: &Kit, session: &persistence::Session, pictures: &[Handle<Image>]) -> Entity {
+    let cards = card_infos(session, pictures);
+    let money = format!("${}", group_thousands(session.state.money));
+    c.spawn((SheetRoot, full_screen(), GlobalZIndex(t::MENU_Z)))
+        .with_children(|root| {
+            parts::dim(root);
+            root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::CHIP_TOP), ..default() })
+                .with_children(|x| parts::info_chip(x, kit, Icon::Place, "ROUTE 1", Some("3:42")));
+            root.spawn(Node { position_type: PositionType::Absolute, right: px(t::MARGIN), top: px(t::CHIP_TOP), ..default() })
+                .with_children(|x| parts::info_chip(x, kit, Icon::Coin, &money, None));
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: px(t::MARGIN),
+                top: px(t::COLUMN_TOP),
+                width: px(t::CARD_W),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(t::GAP_CARDS),
+                ..default()
+            })
+            .with_children(|p| {
+                for info in &cards {
+                    let state = if info.hp == 0 { CardState::Fainted } else { CardState::Normal };
+                    parts::card(p, kit, info, state, Accent::Flame);
+                }
+            });
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                right: px(t::MARGIN),
+                top: px(t::COLUMN_TOP),
+                width: px(t::MENU_W),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(t::GAP_BUTTONS),
+                ..default()
+            })
+            .with_children(|m| {
+                for (i, (label, icon, a)) in ENTRIES.iter().enumerate() {
+                    parts::menu_button(m, kit, label, *icon, *a, i == 1, Accent::Flame);
+                }
+            });
+            parts::help_line(root, kit, HELP_POKEMON);
+            parts::prompt_bar(root, kit, &[("A", "OK"), ("B", "BACK"), ("X", "PARTY ORDER")]);
+        })
+        .id()
+}
+
+/// 1240 -> "1,240".
+fn group_thousands(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Loads the menu font once (Startup) and makes Poppins Medium the game's default font, so every text
+/// in the game (text box, battle, HUD) writes é and the ellipsis (BL-2961 U-3).
+pub(super) fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>) {
+    if let Ok(medium) = Font::try_from_bytes(t::POPPINS_MEDIUM.to_vec()) {
+        let _ = fonts.insert(&Handle::<Font>::default(), medium);
+    }
+    c.insert_resource(Fonts::load(&mut fonts));
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn money_is_grouped_by_thousands() {
+        assert_eq!(super::group_thousands(1240), "1,240");
+        assert_eq!(super::group_thousands(999), "999");
+        assert_eq!(super::group_thousands(1_000_000), "1,000,000");
+    }
+}

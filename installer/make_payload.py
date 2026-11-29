@@ -327,6 +327,8 @@ def write_notices():
             if f.is_file():
                 shutil.copy2(f, lic / f"{info.name.split('-')[0]}-{f.name}")
     shutil.copy2(STAGE / 'importer' / 'hactool' / 'LICENSE', lic / 'hactool-LICENSE.txt')
+    # The menus' font, embedded in the game (BL-2961 U-3): SIL Open Font License 1.1.
+    shutil.copy2(ROOT / 'rust-prototype' / 'fonts' / 'OFL.txt', lic / 'Poppins-OFL.txt')
     audio = STAGE / 'importer' / 'repo' / 'rust-prototype' / 'reference' / 'gba-audio-tools'
     src = lic / 'gba-audio-tools-source'
     shutil.copytree(audio, src, ignore=shutil.ignore_patterns('_native*', '__pycache__'))
