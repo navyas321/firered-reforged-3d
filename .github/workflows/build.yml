@@ -240,6 +240,22 @@ jobs:
         working-directory: .
         run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
 
+      # The update test (P-28): what a player with the last published release gets from this file. The
+      # previous version's own game writes a save, this setup updates over it, and the save and settings
+      # must come through byte-identical and read the same in the new game. It runs here, on the runner,
+      # so a release never waits for anyone to fetch a file onto the development PC.
+      - name: Update test from the last published release (release pull requests and tag builds)
+        if: ${{ startsWith(github.head_ref, 'release/') || startsWith(github.ref, 'refs/tags/v') }}
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force prev | Out-Null
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern $env:SETUP_EXE --dir prev
+          if ($LASTEXITCODE) { throw 'the last published release could not be downloaded' }
+          ./installer/test-update.ps1 -Previous "prev/$env:SETUP_EXE" -Setup "dist/$env:SETUP_EXE"
+          if ($LASTEXITCODE) { throw 'the update test failed' }
+
       - name: The Setup file's size and SHA-256 (a release tag's message names this value)
         working-directory: .
         run: |
