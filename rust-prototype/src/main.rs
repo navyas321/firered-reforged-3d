@@ -282,14 +282,20 @@ impl Simulation {
     /// Moves the player to another place (BL-2926): map, tile, facing and height. A movement in
     /// progress is cancelled, the free-movement position is rebuilt from the tile (a whiteout that
     /// set only the tile left free movement on the old map, where every step was blocked), and the
-    /// screen cuts to the new place instead of sliding there.
+    /// screen cuts to the new place instead of sliding there. Every way to another place goes through
+    /// here (BL-2935): doors and stairs, scripted warps, whiteout, I'm stuck and loading a save.
     pub(crate) fn place(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
         self.game.map = map.into();
         self.game.position = cell;
         if let Some(f) = facing {
             self.game.facing = f;
         }
-        self.game.elevation = self.world.map(map).elevation(cell);
+        // FireRed's rule, as a step uses it: a tile of height 0 or 15 (any height, a bridge) keeps the
+        // height the player had.
+        let e = self.world.map(map).elevation(cell);
+        if e != 0 && e != 15 {
+            self.game.elevation = e;
+        }
         self.game.motion = None;
         self.free = firered_native_prototype::free::Controller::new(&self.game);
         self.free_prev = None;
@@ -1385,6 +1391,22 @@ fn advance(
         if s.game.map != before {
             s.dirty = true;
             s.free_prev = None; // a warp is drawn as a cut, not a slide
+            // A door or stair (not a walk across a map's edge) ends in the one move function (BL-2935).
+            let seam = s.world.map(&before).connections.iter().any(|c| c.map == s.game.map);
+            if !seam {
+                let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+                s.place(&map, cell, Some(facing));
+            }
+        }
+        // The move invariant (BL-2935), checked in every test run's build: free movement never leaves the
+        // player's tile behind (the whiteout fault left it on the old map, where every step was blocked).
+        if s.free_active {
+            let (f, g) = (s.free.position, s.game.position);
+            debug_assert!(
+                (f[0] - g.0 as f32).abs() <= 1.5 && (f[1] - g.1 as f32).abs() <= 1.5,
+                "BL-2935 move invariant: free movement at {f:?}, the player's tile {g:?} on {}",
+                s.game.map
+            );
         }
     }
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last

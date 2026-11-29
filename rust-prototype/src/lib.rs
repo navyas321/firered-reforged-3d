@@ -758,6 +758,51 @@ mod tests {
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
     }
+    /// The ways-through audit, data part (BL-2859 section 6, step W1): every one of FireRed's ways through
+    /// on all 180 maps leads to a map that exists, onto a tile in it where the player can stand (after the
+    /// door-threshold step `arrive` takes), and, where FireRed has a way back, it is there. A way through
+    /// indoors has its marker (the test below, BL-3015). 591 ways through today.
+    #[test]
+    fn every_way_through_leads_somewhere_you_can_stand() {
+        let w = world();
+        let ids: std::collections::HashSet<&str> = w.maps.iter().map(|m| m.id.as_str()).collect();
+        let (mut ways, mut one_way, mut problems) = (0, Vec::new(), Vec::new());
+        for m in &w.maps {
+            for warp in &m.warps {
+                ways += 1;
+                let here = format!("{} {:?} -> {} {:?}", m.id, warp.at, warp.map, warp.to);
+                if !ids.contains(warp.map.as_str()) {
+                    problems.push(format!("{here}: no such map"));
+                    continue;
+                }
+                // Where `arrive` puts the player: the arrival tile, or one step off a door threshold.
+                let mut g = Game::new(&w, &m.id);
+                g.position = warp.at;
+                g.arrive(&w);
+                let dest = w.map(&g.map);
+                if !dest.in_bounds(g.position) {
+                    problems.push(format!("{here}: arrives outside the map at {:?}", g.position));
+                } else if !dest.terrain_walkable(g.position) && !dest.warps.iter().any(|x| x.at == g.position) {
+                    problems.push(format!("{here}: arrives on a tile nobody can stand on, {:?}", g.position));
+                }
+                if !dest.warps.iter().any(|x| x.map == m.id) {
+                    one_way.push(here);
+                }
+            }
+        }
+        assert!(problems.is_empty(), "{} of {ways} ways through:
+{}", problems.len(), problems.join("
+"));
+        eprintln!("audit: {ways} ways through, {} one-way: {one_way:?}", one_way.len());
+        assert!(ways > 400, "{ways} ways through");
+        // The only ways through with no way back in the data are into the two elevators (Celadon's store,
+        // the Rocket Hideout): FireRed picks their way out by floor while the game runs. Any other is a
+        // way back gone missing.
+        let lost: Vec<&String> = one_way.iter().filter(|w| !w.contains("_elevator ")).collect();
+        assert!(lost.is_empty(), "no way back:
+{lost:?}");
+    }
+
     /// BL-3015: every way through inside a building has a marker of its kind; none outdoors.
     #[test]
     fn every_indoor_way_through_has_a_marker() {

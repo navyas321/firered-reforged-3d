@@ -1460,10 +1460,8 @@ pub(super) fn update(
                         y,
                     } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
-                        simulation.game.map = target_map.clone();
-                        simulation.game.position =
-                            firered_native_prototype::Cell(x as i32, y as i32);
-                        simulation.game.facing = firered_native_prototype::Cell(0, -1);
+                        // The one move function (BL-2935): tile, facing, height and free movement together.
+                        simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
                         {
                             let Field {
                                 actors, actor_data, ..
@@ -1476,9 +1474,6 @@ pub(super) fn update(
                             )?;
                         }
                         field.actors.sync(&mut simulation.world);
-                        simulation.free =
-                            firered_native_prototype::free::Controller::new(&simulation.game);
-                        simulation.dirty = true;
                         field.stop();
                         simulation.game.script_locked = false;
                         simulation.game.dialogue = None;
