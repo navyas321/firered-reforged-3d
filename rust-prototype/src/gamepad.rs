@@ -1095,7 +1095,7 @@ pub(super) fn pad_smoke(
             t.check("RB to CONTROLS, on its first row", super::option_screen::GROUPS[option.shown.group].0 == "CONTROLS" && row.key == KeyCode::Digit3, format!("group {}, row {} ({})", option.shown.group, pad.row, row.label));
             let sh = &option.shown;
             let named = sh.prompts.iter().any(|(g, a)| g == "A" && a == "CHANGE") && !sh.prompts.iter().any(|(g, _)| g.contains("Tab"));
-            let first = sh.rows.first().is_some_and(|r| r.0 == "Camera with the mouse or stick" && r.2);
+            let first = sh.rows.first().is_some_and(|r| r.0 == "CAMERA WITH THE MOUSE OR STICK" && r.2);
             t.check("OPTION shows the highlighted row, its help line and controller buttons", first && named && !sh.help.is_empty() && !hud.contains("SETTINGS"), format!("{sh:?}"));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-settings.png")));
             t.mark = p.third_person.to_string();
