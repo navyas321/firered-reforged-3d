@@ -126,24 +126,27 @@ const STATUS3_WATERSPORT: u32 = 1 << 17;
 const STATUS2_FORESIGHT: u32 = 1 << 29;
 /// TYPE_FORESIGHT in gTypeEffectiveness: the entries after it are skipped for a target under FORESIGHT.
 const FORESIGHT: u8 = 0xFE;
-/// gTypeEffectiveness (battle_main.c 312-424) in its order: attacking type, defending type, multiplier (TYPE_MUL_*:
-/// 0, 5, 20), with the TYPE_FORESIGHT marker before NORMAL and FIGHTING against GHOST.
-const TYPE_TABLE: &[(u8, u8, u8)] = &[
-    (0, 5, 5), (0, 8, 5), (10, 10, 5), (10, 11, 5), (10, 12, 20), (10, 15, 20), (10, 6, 20), (10, 5, 5),
-    (10, 16, 5), (10, 8, 20), (11, 10, 20), (11, 11, 5), (11, 12, 5), (11, 4, 20), (11, 5, 20), (11, 16, 5),
-    (13, 11, 20), (13, 13, 5), (13, 12, 5), (13, 4, 0), (13, 2, 20), (13, 16, 5), (12, 10, 5), (12, 11, 20),
-    (12, 12, 5), (12, 3, 5), (12, 4, 20), (12, 2, 5), (12, 6, 5), (12, 5, 20), (12, 16, 5), (12, 8, 5),
-    (15, 11, 5), (15, 12, 20), (15, 15, 5), (15, 4, 20), (15, 2, 20), (15, 16, 20), (15, 8, 5), (15, 10, 5),
-    (1, 0, 20), (1, 15, 20), (1, 3, 5), (1, 2, 5), (1, 14, 5), (1, 6, 5), (1, 5, 20), (1, 17, 20), (1, 8, 20),
-    (3, 12, 20), (3, 3, 5), (3, 4, 5), (3, 5, 5), (3, 7, 5), (3, 8, 0), (4, 10, 20), (4, 13, 20), (4, 12, 5),
-    (4, 3, 20), (4, 2, 0), (4, 6, 5), (4, 5, 20), (4, 8, 20), (2, 13, 5), (2, 12, 20), (2, 1, 20), (2, 6, 20),
-    (2, 5, 5), (2, 8, 5), (14, 1, 20), (14, 3, 20), (14, 14, 5), (14, 17, 0), (14, 8, 5), (6, 10, 5), (6, 12, 20),
-    (6, 1, 5), (6, 3, 5), (6, 2, 5), (6, 14, 20), (6, 7, 5), (6, 17, 20), (6, 8, 5), (5, 10, 20), (5, 15, 20),
-    (5, 1, 5), (5, 4, 5), (5, 2, 20), (5, 6, 20), (5, 8, 5), (7, 0, 0), (7, 14, 20), (7, 17, 5), (7, 8, 5),
-    (7, 7, 20), (16, 16, 20), (16, 8, 5), (17, 1, 5), (17, 14, 20), (17, 7, 20), (17, 17, 5), (17, 8, 5),
-    (8, 10, 5), (8, 11, 5), (8, 13, 5), (8, 15, 20), (8, 5, 20), (8, 8, 5), (FORESIGHT, FORESIGHT, 0), (0, 7, 0),
-    (1, 7, 0),
-];
+/// gTypeEffectiveness in its order from FireRed's data (tools/import_battle_all.py reads it from battle_main.c):
+/// attacking type, defending type, multiplier (0, 5, 10, 20), the TYPE_FORESIGHT marker as FORESIGHT.
+fn type_table(data: &BattleData) -> Result<Vec<(u8, u8, u8)>, String> {
+    if data.type_effectiveness.is_empty() {
+        return Err("no gTypeEffectiveness in the battle data".into());
+    }
+    data.type_effectiveness
+        .iter()
+        .map(|[a, d, m]| {
+            let ty = |t: &str| if t == "TYPE_FORESIGHT" { Ok(FORESIGHT) } else { battle::type_value(t) };
+            let mul = match m.as_str() {
+                "TYPE_MUL_NO_EFFECT" => 0,
+                "TYPE_MUL_NOT_EFFECTIVE" => 5,
+                "TYPE_MUL_NORMAL" => 10,
+                "TYPE_MUL_SUPER_EFFECTIVE" => 20,
+                other => return Err(format!("type multiplier {other}")),
+            };
+            Ok((ty(a)?, ty(d)?, mul))
+        })
+        .collect()
+}
 
 /// ModulateDmgByType (battle_script_commands.c 1240-1272): the damage times the multiplier / 10 (at least 1 unless
 /// x0), and the result flags (super and not very effective cancel each other; only for a move with power and
@@ -178,8 +181,8 @@ fn modulate(damage: &mut i64, result: &mut u8, mul: u8, power: u32) {
 
 /// Cmd_typecalc's walk over gTypeEffectiveness for a move of `move_type` against `types` (the second only when it
 /// differs), stopping at TYPE_FORESIGHT for a target under FORESIGHT.
-fn type_walk(mut damage: i64, mut result: u8, move_type: u8, types: [u8; 2], foresight: bool, power: u32) -> (i64, u8) {
-    for &(atk, def, mul) in TYPE_TABLE {
+fn type_walk(table: &[(u8, u8, u8)], mut damage: i64, mut result: u8, move_type: u8, types: [u8; 2], foresight: bool, power: u32) -> (i64, u8) {
+    for &(atk, def, mul) in table {
         if atk == FORESIGHT {
             if foresight {
                 break;
@@ -1566,7 +1569,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     } else {
                         let power = data.moves.get(&r.move_id).map_or(0, |m| m.power);
                         let foresight = t.status2 & STATUS2_FORESIGHT != 0;
-                        (r.damage, r.out.result) = type_walk(r.damage, r.out.result, move_type, t.types, foresight, power);
+                        (r.damage, r.out.result) = type_walk(&type_table(data)?, r.damage, r.out.result, move_type, t.types, foresight, power);
                     }
                     if t.ability == 25 && r.out.result & NO_EFFECT == 0 {
                         return Err(format!("{}: WONDER GUARD is not built yet", r.move_id));
@@ -1718,7 +1721,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                     r.miss_type = 4; // B_MSG_GROUND_MISS
                 } else {
-                    for &(atk, def, mul) in TYPE_TABLE {
+                    for (atk, def, mul) in type_table(data)? {
                         if atk == FORESIGHT {
                             if t.status2 & STATUS2_FORESIGHT != 0 {
                                 break;
@@ -4653,13 +4656,17 @@ old {:?}", new.log, old.log);
         for m in ["MOVE_FORESIGHT", "MOVE_ODOR_SLEUTH"] {
             assert!(runs_today(&all, m), "{m}");
         }
-        assert_eq!(type_walk(3, 0, 10, [12, 11], false, 40), (2, 0), "WATER's x0.5 first, then GRASS's x2");
-        assert_eq!(type_walk(3, 0, 10, [11, 12], false, 40), (2, 0), "the slots' order does not matter");
-        assert_eq!(type_walk(10, 0, 4, [5, 2], false, 40), (1, DOESNT_AFFECT_FOE), "FLYING's x0, then ROCK's x2 on 0");
-        assert_eq!(type_walk(10, 0, 0, [7, 7], false, 40), (0, DOESNT_AFFECT_FOE));
-        assert_eq!(type_walk(10, 0, 0, [7, 7], true, 40), (10, 0), "FORESIGHT");
-        assert_eq!(type_walk(10, 0, 1, [7, 0], true, 40), (20, SUPER_EFFECTIVE), "FIGHTING on GHOST/NORMAL under FORESIGHT");
-        assert_eq!(type_walk(10, 0, 12, [11, 11], false, 0), (20, 0), "no SE flag for a move without power");
+        // The imported gTypeEffectiveness: 108 entries, the marker, NORMAL and FIGHTING against GHOST.
+        let table = type_table(&all).unwrap();
+        assert_eq!(table.len(), 111);
+        assert_eq!((table[0], table[108], table[109], table[110]), ((0, 5, 5), (FORESIGHT, FORESIGHT, 0), (0, 7, 0), (1, 7, 0)));
+        assert_eq!(type_walk(&table, 3, 0, 10, [12, 11], false, 40), (2, 0), "WATER's x0.5 first, then GRASS's x2");
+        assert_eq!(type_walk(&table, 3, 0, 10, [11, 12], false, 40), (2, 0), "the slots' order does not matter");
+        assert_eq!(type_walk(&table, 10, 0, 4, [5, 2], false, 40), (1, DOESNT_AFFECT_FOE), "FLYING's x0, then ROCK's x2 on 0");
+        assert_eq!(type_walk(&table, 10, 0, 0, [7, 7], false, 40), (0, DOESNT_AFFECT_FOE));
+        assert_eq!(type_walk(&table, 10, 0, 0, [7, 7], true, 40), (10, 0), "FORESIGHT");
+        assert_eq!(type_walk(&table, 10, 0, 1, [7, 0], true, 40), (20, SUPER_EFFECTIVE), "FIGHTING on GHOST/NORMAL under FORESIGHT");
+        assert_eq!(type_walk(&table, 10, 0, 12, [11, 11], false, 0), (20, 0), "no SE flag for a move without power");
         // FORESIGHT in a battle: the line, then TACKLE reaches a GHOST.
         let mut b = Battle::new(&d, 3);
         b.flags = 3;
@@ -4742,6 +4749,29 @@ old {:?}", new.log, old.log);
         let fresh = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &all);
         b.send_in(0, fresh);
         assert_eq!((b.mons[0].status2, b.mons[0].status3), (0, 0));
+    }
+
+    /// SwitchInClearSetData (Fable's review of part 27): the one coming in has its stages at 0 and no last move;
+    /// on the other side what it set goes (escape prevention, infatuation with it, its wrap, its sure hit), and
+    /// what the other side set on it stays with the other side.
+    #[test]
+    fn a_send_in_clears_as_switch_in_clear_set_data() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 1);
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        let mut fresh = mon(&d, "Ivysaur", 30, &["MOVE_TACKLE"], &all);
+        fresh.stages = [8; 7];
+        fresh.last_move = Some("MOVE_TACKLE".into());
+        fresh.status2 = 7;
+        b.mons[1].status2 |= (1 << 26) | (1 << 16) | (2 << 13) | (1 << 17);
+        b.mons[1].status3 |= 2 << 3;
+        b.sure_hit_by[1] = Some(0);
+        b.protect_uses[0] = 2;
+        b.send_in(0, fresh);
+        assert_eq!((b.mons[0].stages, b.mons[0].last_move.clone(), b.mons[0].status2), ([6; 7], None, 0));
+        assert_eq!(b.mons[1].status2, 1 << 17, "infatuation with side 1 is not side 0's");
+        assert_eq!((b.mons[1].status3, b.sure_hit_by[1], b.protect_uses[0], b.first_turn[0]), (0, None, 0, 2));
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

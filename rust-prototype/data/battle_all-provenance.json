@@ -16,6 +16,7 @@
     "include/battle_controllers.h": "051ebf096d6538d1cc7ea321dacf5d3e9e54f0d4edc9ddeb29996242de618120",
     "include/constants/weather.h": "e4261eadbb80500ff03a83d819ac9593c06a6523892d1687aa5e228ab8b4754c",
     "include/battle_ai_switch_items.h": "a49c9d4074e185fd30ce8a8cf947004c1241f00f8b93d7368ca62485fae75129",
+    "src/battle_main.c": "c290d325761d68c059f02dc21cc6178d4bbefa0d06ffddc8879341c090d37928",
     "src/data/text/move_names.h": "d45a00ae94f33e294dd2fa742db1397fe1559fcf42ae553c8983f92d384b6bef"
   }
 }

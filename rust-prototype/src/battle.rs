@@ -1959,35 +1959,43 @@ impl Battle {
         let id = self.locked_move[side].as_ref()?;
         self.mons[side].moves.iter().position(|m| m == id)
     }
-    /// A Pokémon comes in on `side` (SwitchInClearSetData's part that the battle keeps so far): the other side is
-    /// freed from a trap this side set (in a single battle every trap on the other side is this side's), and the
-    /// side's locked move and recharge go with the one leaving. The field calls this for every send-in.
+    /// A Pokémon comes in on `side`: SwitchInClearSetData without BATON PASS (battle_main.c 2329-2431; BATON PASS,
+    /// which keeps some of this, is not built). The field calls this for every send-in. In order:
+    /// - the one coming in: every stat stage back to 0 (6 here), status2 and status3 to 0 (confusion, the lock and
+    ///   the rampage, FORESIGHT, the sports, LEECH SEED on it, out of reach, a sure hit on it);
+    /// - the other battlers: escape prevention, the sure hit and infatuation with this side, and a wrap this side
+    ///   set, cleared (in a single battle only this side can have set them);
+    /// - its DisableStruct to 0: PROTECT's count, the ROLLOUT timer and FURY CUTTER's counter, TRUANT's counter,
+    ///   the recharge timer, battlerWithSureHit; then isFirstTurn = 2;
+    /// - its last moves (gLastMoves, gLastResultingMoves; gLastLandedMoves, gLastHitByType, gLastPrintedMoves,
+    ///   gLastHitBy and the taken-move records are not kept here) and the locked and chosen move.
+    /// It does not touch gProtectStructs: FaintClearSetData clears those, and a send-in follows a faint or a
+    /// switch made before any move of the turn, so PROTECT and ENDURE are already off; they are cleared here too.
     pub fn send_in(&mut self, side: usize, mon: Mon) {
         self.mons[side] = mon;
-        self.first_turn[side] = 2;
-        self.truant[side] = false;
-        self.rollout_timer[side] = 0;
-        self.fury_cutter[side] = 0;
-        self.mons[side ^ 1].status2 &= !(0b111 << 13);
-        self.wrapped_move[side ^ 1] = None;
-        self.locked_move[side] = None;
-        self.recharge_timer[side] = 0;
-        self.protected[side] = false;
-        self.endured[side] = false;
-        self.protect_uses[side] = 0;
-        self.last_resulting_move[side] = None;
-        // SwitchInClearSetData (no BATON PASS): the one coming in starts with no status2 or status3 (confusion,
-        // FORESIGHT, the sports, LEECH SEED, out of reach, ...).
-        self.mons[side].status2 = 0;
-        self.mons[side].status3 = 0;
-        // SwitchInClearSetData: the one coming in has no sure hit on it, and a sure hit this side took aim with
-        // ends (STATUS3_ALWAYS_HITS; BATON PASS, which keeps them, is not built).
-        self.mons[side].status3 &= !(0b11 << 3);
-        self.sure_hit_by[side] = None;
+        let new = &mut self.mons[side];
+        new.stages = [6; 7];
+        new.status2 = 0;
+        new.status3 = 0;
+        new.last_move = None;
+        let other = &mut self.mons[side ^ 1];
+        other.status2 &= !((1 << 26) | (1 << (16 + side)) | (0b111 << 13)); // ESCAPE_PREVENTION, INFATUATED_WITH, WRAPPED
         if self.sure_hit_by[side ^ 1] == Some(side) {
-            self.mons[side ^ 1].status3 &= !(0b11 << 3);
+            other.status3 &= !(0b11 << 3);
             self.sure_hit_by[side ^ 1] = None;
         }
+        self.wrapped_move[side ^ 1] = None;
+        self.protect_uses[side] = 0;
+        self.rollout_timer[side] = 0;
+        self.fury_cutter[side] = 0;
+        self.truant[side] = false;
+        self.recharge_timer[side] = 0;
+        self.sure_hit_by[side] = None;
+        self.first_turn[side] = 2;
+        self.last_resulting_move[side] = None;
+        self.locked_move[side] = None;
+        self.protected[side] = false;
+        self.endured[side] = false;
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {

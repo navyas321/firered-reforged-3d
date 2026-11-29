@@ -164,6 +164,13 @@ string_tables = {name: id_table(body) for name, body in
 assert all(string_tables.values()), [k for k, v in string_tables.items() if not v]
 assert string_tables['gWrappedStringIds'][1] == 'STRINGID_PKMNWRAPPEDBY', string_tables['gWrappedStringIds']
 assert string_tables['gLeechSeedStringIds'][3] == 'STRINGID_PKMNSAPPEDBYLEECHSEED', string_tables['gLeechSeedStringIds']
+# gTypeEffectiveness (src/battle_main.c), in its order up to TYPE_ENDTABLE: attacking type, defending type,
+# multiplier, with the TYPE_FORESIGHT marker before NORMAL and FIGHTING against GHOST.
+type_body = re.search(r'gTypeEffectiveness\[\d+\]\s*=\s*\{(.*?)\};', read('src/battle_main.c'), re.S).group(1)
+type_effectiveness = [list(t) for t in re.findall(r'(TYPE_\w+),\s*(TYPE_\w+),\s*(TYPE_MUL_\w+)', type_body)]
+type_effectiveness = type_effectiveness[:[t[0] for t in type_effectiveness].index('TYPE_ENDTABLE')]
+assert len(type_effectiveness) == 111 and type_effectiveness[108] == ['TYPE_FORESIGHT', 'TYPE_FORESIGHT', 'TYPE_MUL_NO_EFFECT'], len(type_effectiveness)
+assert type_effectiveness[0] == ['TYPE_NORMAL', 'TYPE_ROCK', 'TYPE_MUL_NOT_EFFECTIVE'] and type_effectiveness[110] == ['TYPE_FIGHTING', 'TYPE_GHOST', 'TYPE_MUL_NO_EFFECT']
 # Each move's name as the battle shows it (gMoveNames: some differ from the id, THUNDERSHOCK for THUNDER_SHOCK).
 move_names = dict(re.findall(r'\[(MOVE_\w+)\]\s*=\s*_\("([^"]*)"\)', read('src/data/text/move_names.h')))
 item_holds = {i['itemId']: [i['holdEffect'], i['holdEffectParam']] for i in items if i['holdEffect'] != 'HOLD_EFFECT_NONE'}
@@ -202,6 +209,7 @@ data = dict(
     strings=strings,
     move_names=move_names,
     string_tables=string_tables,
+    type_effectiveness=type_effectiveness,
     counts=dict(moves=len(moves) - 1, effects=len(effect_names), kinds=kinds, abilities=len(abilities) - 1,
                 hold_effects=len(hold_effects), scripts=len(labels), instructions=len(instructions)),
 )

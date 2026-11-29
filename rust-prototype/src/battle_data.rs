@@ -65,6 +65,9 @@ pub struct BattleData {
     pub move_names: HashMap<String, String>,
     /// The id tables printfromtable picks from (gMissStringIds and the like).
     pub string_tables: HashMap<String, Vec<String>>,
+    /// gTypeEffectiveness in its order (attacking type, defending type, TYPE_MUL_*), with the TYPE_FORESIGHT marker.
+    #[serde(default)]
+    pub type_effectiveness: Vec<[String; 3]>,
 }
 
 impl BattleData {
