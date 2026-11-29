@@ -351,31 +351,37 @@ pub(super) fn draw(
                         }
                     }
                 });
+                // The grid on the left of its panel; the highlighted Pokemon's name and its actions beside it,
+                // so every action stays above the help line (the release review).
                 parts::panel(
                     body,
-                    Node { flex_grow: 1., padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::BOX_GAP), ..default() },
+                    Node { flex_grow: 1., padding: UiRect::all(px(t::PANEL_PAD)), column_gap: px(t::PANEL_PAD), ..default() },
                     |panel| {
-                        for row in 0..ROWS {
-                            panel.spawn(Node { column_gap: px(t::BOX_GAP), ..default() }).with_children(|r| {
-                                for col in 0..COLS {
-                                    let k = row * COLS + col;
-                                    let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &super::models::species_key(data, b.species)));
-                                    parts::box_slot(r, &kit, picture, screen.cursor == Place::Box(k), held_at(Place::Box(k)), accent);
-                                }
-                            });
-                        }
+                        panel.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::BOX_GAP), flex_shrink: 0., ..default() }).with_children(|grid| {
+                            for row in 0..ROWS {
+                                grid.spawn(Node { column_gap: px(t::BOX_GAP), ..default() }).with_children(|r| {
+                                    for col in 0..COLS {
+                                        let k = row * COLS + col;
+                                        let picture = shown_box[k].as_ref().map(|b| portraits.of_kind(&server, &super::models::species_key(data, b.species)));
+                                        parts::box_slot(r, &kit, picture, screen.cursor == Place::Box(k), held_at(Place::Box(k)), accent);
+                                    }
+                                });
+                            }
+                        });
                         let about = match screen.cursor {
                             Place::Box(k) => shown_box[k].as_ref().map(|b| boxed_name(b)),
                             Place::Party(i) => st.party.get(i).map(name_of),
                         };
-                        panel.spawn(kit.text(t::ROW_NAME, about.unwrap_or_default(), t::INK));
-                        if let Some((labels, sel)) = &shown.actions {
-                            panel.spawn(Node { width: px(t::BOX_ACTIONS_W), flex_direction: FlexDirection::Column, row_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|b| {
-                                for (i, l) in labels.iter().enumerate() {
-                                    parts::panel_button(b, &kit, l, i == *sel, accent);
-                                }
-                            });
-                        }
+                        panel.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::BOX_GAP), flex_grow: 1., min_width: px(0.), ..default() }).with_children(|side| {
+                            side.spawn(kit.text(t::ROW_NAME, about.unwrap_or_default(), t::INK));
+                            if let Some((labels, sel)) = &shown.actions {
+                                side.spawn(Node { width: percent(100.), max_width: px(t::BOX_ACTIONS_W), flex_direction: FlexDirection::Column, row_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|b| {
+                                    for (i, l) in labels.iter().enumerate() {
+                                        parts::panel_button(b, &kit, l, i == *sel, accent);
+                                    }
+                                });
+                            }
+                        });
                     },
                 );
             });

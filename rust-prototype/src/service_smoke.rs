@@ -100,6 +100,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     field_hud: Res<super::field_hud::FieldHud>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
+    (texts, window): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -211,8 +212,24 @@ pub(super) fn drive(
                 }
                 120 => {
                     sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == "BOX 1", format!("open {}", boxes.open));
-                    shot(sm, &mut c, "service-pc");
                     keys.press(KeyCode::Space);
+                }
+                // The actions are open: the picture, and every action above the help line (the release review).
+                130 => {
+                    shot(sm, &mut c, "service-pc");
+                    let labels: Vec<String> = boxes.shown.actions.as_ref().map(|a| a.0.clone()).unwrap_or_default();
+                    let height = window.single().map_or(720., |w| w.physical_height() as f32);
+                    let scale = window.single().map_or(1., |w| w.scale_factor());
+                    let help_top = height - (super::ui_tokens::HELP_BOTTOM + super::ui_tokens::HELP_H) * scale;
+                    let bottoms: Vec<(String, f32)> = labels
+                        .iter()
+                        .filter_map(|l| texts.iter().find(|(t, _, _)| t.0 == *l).map(|(_, n, g)| (l.clone(), g.translation.y + n.size().y / 2.)))
+                        .collect();
+                    sm.check(
+                        "every BOXES action is above the help line",
+                        labels.len() == 3 && bottoms.len() == labels.len() && bottoms.iter().all(|(_, b)| *b <= help_top),
+                        format!("help line top {help_top}; {bottoms:?}"),
+                    );
                 }
                 140 => keys.press(KeyCode::ArrowDown),
                 160 => keys.press(KeyCode::Space),
