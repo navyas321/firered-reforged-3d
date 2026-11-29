@@ -29,6 +29,8 @@ const BAR: Color32 = c(palette::BAR);
 const QUIET: Color32 = c(palette::PAPER_2);
 const TRACK: Color32 = c(palette::TRACK);
 const SHADOW: Color32 = c(palette::SHADOW_WARM);
+/// A step pill's height.
+const STEP_PILL_H: f32 = 30.0;
 /// A pill: half the 34 px button height.
 const PILL: u8 = 17;
 /// A card's corners (the game's panel radius, scaled to Setup's smaller window).
@@ -246,6 +248,8 @@ fn style(ctx: &egui::Context) {
         s.spacing.button_padding = Vec2::new(14.0, 7.0);
         s.spacing.item_spacing = Vec2::new(10.0, 9.0);
         s.text_styles.insert(TextStyle::Heading, FontId::new(26.0, FontFamily::Name("bold".into())));
+        // A thin bar beside a page that scrolls, always drawn while there is more (not only on hover).
+        s.spacing.scroll = egui::style::ScrollStyle { floating: false, bar_width: 6.0, foreground_color: true, ..egui::style::ScrollStyle::solid() };
         let v = &mut s.visuals;
         v.override_text_color = Some(INK);
         v.selection.bg_fill = ACCENT;
@@ -340,10 +344,12 @@ enum Mark {
 }
 
 fn mark(ui: &mut egui::Ui, m: Mark) {
-    use egui::{Stroke, vec2};
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
-    let c = rect.center();
-    let p = ui.painter();
+    paint_mark(ui.painter(), rect.center(), m);
+}
+
+fn paint_mark(p: &egui::Painter, c: egui::Pos2, m: Mark) {
+    use egui::{Stroke, vec2};
     let white = Stroke::new(2.0, Color32::WHITE);
     match m {
         Mark::Done => {
@@ -392,6 +398,19 @@ fn bar(ui: &mut egui::Ui, fraction: Option<f32>) {
             ui.label(RichText::new(format!("{:.0}%", f * 100.0)).strong());
         }
     });
+}
+
+/// A running step's mark: three quarters of a flame ring, turning (a still picture shows a ring, not a
+/// stray tick).
+fn ring(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
+    let start = (ui.input(|i| i.time) * 4.0) as f32;
+    let points: Vec<egui::Pos2> = (0..=24).map(|k| {
+        let a = start + k as f32 / 24.0 * std::f32::consts::TAU * 0.75;
+        rect.center() + 7.0 * egui::vec2(a.cos(), a.sin())
+    }).collect();
+    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(2.5, ACCENT)));
+    ui.ctx().request_repaint();
 }
 
 /// A pill switch in the game's colours (SL-7): flame when on.
@@ -598,12 +617,16 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(SCREEN).inner_margin(Margin::symmetric(28, 24)))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                let out = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     self.page(ui, &ctx);
                     if ui.min_rect().width() > ui.max_rect().width() + 1.0 {
                         self.wide.push("the page");
                     }
                 });
+                // A page with more below must show its bar (Fable's review): a floating bar hides until hovered.
+                if out.content_size.y > out.inner_rect.height() + 1.0 && ui.style().spacing.scroll.floating {
+                    self.wide.push("a page that scrolls without its bar");
+                }
             });
         if let Some(job) = &self.job {
             let s = job.status.lock().unwrap();
@@ -649,30 +672,83 @@ impl App {
             vec![(Page::Welcome, "Welcome"), (Page::GameFiles, "Your game files"), (Page::Working, "Installing"), (Page::Done, "Ready to play")]
         };
         let current = steps.iter().position(|(p, _)| *p == self.page).unwrap_or(0);
-        ui.horizontal_wrapped(|ui| {
+        // Every pill one height on one centre line, in every state (Fable's review): drawn, not laid out.
+        let mut rects = Vec::new();
+        ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             for (i, (_, name)) in steps.iter().enumerate() {
                 let (fill, ink) = if i == current { (ACCENT, Color32::WHITE) } else { (CARD, if i < current { INK } else { DIM }) };
-                Frame::new()
-                    .fill(fill)
-                    .corner_radius(CornerRadius::same(PILL))
-                    .stroke(if i == current { egui::Stroke::NONE } else { egui::Stroke::new(1.0, TRACK) })
-                    .inner_margin(Margin { left: if i < current { 8 } else { 14 }, right: 14, top: 5, bottom: 5 })
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            if i < current {
-                                mark(ui, Mark::Done);
-                            }
-                            let text = RichText::new(*name).color(ink);
-                            ui.label(if i == current { text.family(egui::FontFamily::Name("bold".into())) } else { text });
-                        });
-                    });
+                let family = if i == current { egui::FontFamily::Name("bold".into()) } else { egui::FontFamily::Proportional };
+                let galley = ui.painter().layout_no_wrap(name.to_string(), egui::FontId::new(15.0, family), ink);
+                let tick = if i < current { 22.0 } else { 0.0 };
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28.0 + tick, STEP_PILL_H), egui::Sense::hover());
+                let p = ui.painter();
+                let stroke = if i == current { egui::Stroke::NONE } else { egui::Stroke::new(1.0, TRACK) };
+                p.rect(rect, CornerRadius::same(PILL), fill, stroke, egui::StrokeKind::Inside);
+                if tick > 0.0 {
+                    paint_mark(p, egui::pos2(rect.left() + 19.0, rect.center().y), Mark::Done);
+                }
+                p.galley(egui::pos2(rect.left() + 14.0 + tick, rect.center().y - galley.size().y / 2.0), galley, ink);
+                rects.push(rect);
             }
         });
+        // The pictures' check: one height and one line for all of them.
+        if rects.windows(2).any(|w| (w[0].height() - w[1].height()).abs() > 0.5 || (w[0].center().y - w[1].center().y).abs() > 0.5) {
+            self.wide.push("the step pills");
+        }
     }
 
     fn nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // SL-5: going back (Back, Cancel) on the left, the page's actions on the right.
+        ui.horizontal(|ui| {
+            self.nav_back(ui, ctx);
+            self.nav_actions(ui, ctx);
+        });
+    }
+
+    /// The bar's left end: the way back from this page, if it has one.
+    fn nav_back(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        match self.page {
+            Page::Location => {
+                if ui.add(secondary("Back")).clicked() {
+                    self.page = Page::Welcome;
+                }
+            }
+            Page::GameFiles => {
+                if ui.add(secondary("Back")).clicked() {
+                    self.page = if self.installed.is_some() { Page::Welcome } else { Page::Location };
+                }
+            }
+            Page::Working => {
+                if let Some(job) = &self.job {
+                    let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
+                    if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() {
+                        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
+            Page::Done => {
+                if ui.add(secondary("Back to game files")).clicked() {
+                    self.installed = system::installed().or(self.installed.take());
+                    self.imports = None;
+                    self.page = Page::GameFiles;
+                }
+            }
+            Page::Uninstall => {
+                if ui.add(secondary("Cancel")).clicked() {
+                    if self.exit_after_uninstall {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.page = Page::Welcome;
+                    }
+                }
+            }
+            Page::Welcome | Page::Removed => {}
+        }
+    }
+
+    /// The bar's right end: the page's main action (the filled pill) and any others.
+    fn nav_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             match self.page {
                 Page::Welcome => {
@@ -704,9 +780,6 @@ impl App {
                     if ui.add_enabled(ok, primary("Next")).clicked() {
                         self.page = Page::GameFiles;
                     }
-                    if ui.add(secondary("Back")).clicked() {
-                        self.page = Page::Welcome;
-                    }
                 }
                 Page::GameFiles => {
                     let ready = self.plan().is_ok();
@@ -714,18 +787,8 @@ impl App {
                     if ui.add_enabled(ready, primary(label)).clicked() {
                         self.start(ctx);
                     }
-                    if ui.add(secondary("Back")).clicked() {
-                        self.page = if self.installed.is_some() { Page::Welcome } else { Page::Location };
-                    }
                 }
-                Page::Working => {
-                    if let Some(job) = &self.job {
-                        let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
-                        if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() {
-                            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                    }
-                }
+                Page::Working => {}
                 Page::Done => {
                     let game_ok = self.job.as_ref().is_some_and(|j| j.status.lock().unwrap().parts.first().is_some_and(|p| p.state == State::Done));
                     if game_ok && ui.add(primary("Play now")).clicked() {
@@ -734,11 +797,6 @@ impl App {
                     if ui.add(secondary("Close")).clicked() {
                         self.save_fullscreen();
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    if ui.add(secondary("Back to game files")).clicked() {
-                        self.installed = system::installed().or(self.installed.take());
-                        self.imports = None;
-                        self.page = Page::GameFiles;
                     }
                 }
                 Page::Uninstall => {
@@ -749,13 +807,6 @@ impl App {
                                 Ok(()) => self.page = Page::Removed,
                                 Err(e) => self.message = Some(e),
                             }
-                        }
-                    }
-                    if ui.add(secondary("Cancel")).clicked() {
-                        if self.exit_after_uninstall {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        } else {
-                            self.page = Page::Welcome;
                         }
                     }
                 }
@@ -906,8 +957,8 @@ impl App {
             ui.label(RichText::new(problem).color(BAD));
         }
         ui.add_space(14.0);
-        ui.checkbox(&mut self.start_menu, "Add it to the Start menu");
-        ui.checkbox(&mut self.desktop, "Add a shortcut on the desktop");
+        toggle(ui, &mut self.start_menu, "Add it to the Start menu");
+        toggle(ui, &mut self.desktop, "Add a shortcut on the desktop");
     }
 
     fn game_files(&mut self, ui: &mut egui::Ui) {
@@ -1035,7 +1086,7 @@ impl App {
                     match part.state {
                         State::Waiting => mark(ui, Mark::Waiting),
                         State::Running => {
-                            ui.add(egui::Spinner::new().size(18.0));
+                            ring(ui);
                         }
                         State::Done => mark(ui, Mark::Done),
                         State::Failed => mark(ui, Mark::Bad),
@@ -1133,7 +1184,7 @@ impl App {
         }
         ui.label(RichText::new("Your own game files (FireRed, Let's Go, keys) are not touched.").color(DIM));
         ui.add_space(12.0);
-        ui.checkbox(&mut self.keep_save, "Keep my save and settings");
+        toggle(ui, &mut self.keep_save, "Keep my save and settings");
     }
 }
 
