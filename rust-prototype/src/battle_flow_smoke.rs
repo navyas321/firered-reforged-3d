@@ -237,8 +237,9 @@ pub(super) fn drive(
                 // third is needed (fainted for the refusals, healthy for the chooser after a faint).
                 if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp) {
                     state.party.truncate(2);
-                    // A nickname, so every line that names it shows what the player named it, as FireRed
-                    // does (a shown name is never a kind: BL-2977).
+                    // A nickname: a shown name must never be used as a kind (the model or picture lookups
+                    // that panicked in BL-2977). Battle lines still use the kind's name; when nicknames show
+                    // in battle (0.6.0, BL-2999) these cases expect "Go! SKY!" and "SKY gained".
                     if matches!(case, Case::Switch | Case::Choose) {
                         if let Some(m) = state.party.get_mut(1) {
                             m.nickname = Some("SKY".into());
@@ -551,7 +552,7 @@ pub(super) fn drive(
                     Case::SendIn => has("BULBASAUR fainted!") && has("Go! PIDGEY!") && has("fainted. You won!") && !sm.chooser_seen,
                     Case::Switch => {
                         // The foe moved against the newcomer, and both shared the experience equally.
-                        let go = sm.lines.iter().position(|l| l == "Go! SKY!");
+                        let go = sm.lines.iter().position(|l| l == "Go! PIDGEY!");
                         let foe_moved = go.is_some_and(|i| sm.lines[i + 1..].iter().any(|l| l.contains(" used ")));
                         let gains: Vec<i64> = session
                             .state
@@ -566,7 +567,7 @@ pub(super) fn drive(
                             && foe_moved
                             && has("fainted. You won!")
                             && has("Bulbasaur gained")
-                            && has("SKY gained")
+                            && has("Pidgey gained")
                             && gains.len() == 2
                             && gains[0] > 0
                             && gains[0] == gains[1]
@@ -582,7 +583,7 @@ pub(super) fn drive(
                             && sm.escape_ignored
                             && has("BULBASAUR fainted!")
                             && !has("come back")
-                            && has("Go! SKY!")
+                            && has("Go! PIDGEY!")
                             && has("fainted. You won!")
                     }
                     Case::LevelUp => {
