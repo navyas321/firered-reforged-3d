@@ -785,6 +785,8 @@ pub(super) fn drive(
             sm.check("RED in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
             let wide = overflow(card.root);
             sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            // RED's picture (BL-3025 point 4): there whenever his model is (the built-in list has it).
+            sm.check("the Trainer Card shows RED's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
             shot(sm, &mut c, "trainer-card");
             sm.step = 77;
             sm.wait = 10;

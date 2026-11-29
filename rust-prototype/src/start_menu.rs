@@ -178,6 +178,7 @@ pub(super) struct StartMenu {
     drawn: Option<String>,
     /// The kinds the portraits were drawn for.
     portrait_keys: Vec<String>,
+    portraits_drawn: bool,
     /// Seconds of play not yet counted into the save.
     play_fraction: f32,
     /// SAVE's question is open, with YES (true) or NO highlighted.
@@ -612,12 +613,14 @@ pub(super) fn portraits_for_team(
     }
     // By kind, whatever the player named them (a nickname is not a model).
     let keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
-    if keys == menu.portrait_keys && !portraits.redraw {
+    // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.
+    if keys == menu.portrait_keys && menu.portraits_drawn && !portraits.redraw {
         return;
     }
     let Some(catalog) = catalog else { return };
     portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
     menu.portrait_keys = keys;
+    menu.portraits_drawn = true;
 }
 
 /// FireRed's battle-box word for a status (D-51).
