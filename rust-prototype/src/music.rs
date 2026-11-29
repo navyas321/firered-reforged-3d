@@ -1,13 +1,179 @@
 //! Windows PCM playback only. The offline renderer is not linked into gameplay.
 //!
-//! The game's only sound today is this music. Every sound starts through `start_file`, which needs a
-//! `SoundGate`, and only `SoundGate::check` makes one: no sound in a test run, while the window is hidden,
-//! or while it does not have focus, whatever the command line says. A later sound effect has to go through
-//! the same function, so it cannot bypass the rule (the owner streams this PC).
+//! The game's only sound today is this music. Every sound starts through `start_file` or `Stream::start`,
+//! which both need a `SoundGate`, and only `SoundGate::check` makes one: no sound in a test run, while the
+//! window is hidden, or while it does not have focus, whatever the command line says. A later sound effect
+//! has to go through one of the two, so it cannot bypass the rule (the owner streams this PC).
+//!
+//! A song Setup recorded with its repeat marked (`<name>.loop.json`, MU-15, BL-3051) plays as FireRed plays
+//! it: the opening once, then the repeating stretch for as long as the theme lasts, with no gap (`Stream`).
+//! A song from an older import has no mark and is played over from its start, as before (`start_file`).
 use super::*;
+use std::ops::Range;
 #[link(name = "winmm")]
 unsafe extern "system" {
     fn PlaySoundW(sound: *const u16, module: *mut std::ffi::c_void, flags: u32) -> i32;
+    fn waveOutOpen(handle: *mut isize, device: u32, format: *const WaveFormat, callback: usize, instance: usize, flags: u32) -> u32;
+    fn waveOutPrepareHeader(handle: isize, header: *mut WaveHeader, size: u32) -> u32;
+    fn waveOutWrite(handle: isize, header: *mut WaveHeader, size: u32) -> u32;
+    fn waveOutReset(handle: isize) -> u32;
+    fn waveOutUnprepareHeader(handle: isize, header: *mut WaveHeader, size: u32) -> u32;
+    fn waveOutClose(handle: isize) -> u32;
+}
+/// Windows' WAVEFORMATEX (18 bytes there; the two bytes of padding here are never read).
+#[repr(C)]
+struct WaveFormat {
+    tag: u16,
+    channels: u16,
+    rate: u32,
+    bytes_per_sec: u32,
+    block: u16,
+    bits: u16,
+    extra: u16,
+}
+/// Windows' WAVEHDR: one stretch of samples handed to the sound device.
+#[repr(C)]
+struct WaveHeader {
+    data: *mut u8,
+    len: u32,
+    recorded: u32,
+    user: usize,
+    flags: u32,
+    loops: u32,
+    next: *mut WaveHeader,
+    reserved: usize,
+}
+const HEADER_SIZE: u32 = std::mem::size_of::<WaveHeader>() as u32;
+/// WAVEHDR flags: the device has finished with the stretch; the stretch has been prepared.
+const DONE: u32 = 1;
+const PREPARED: u32 = 2;
+
+/// A recorded song with its repeat marked: the file's bytes, its format, and where in the bytes the
+/// opening and the repeating stretch are.
+#[derive(Debug, PartialEq)]
+pub(super) struct Song {
+    bytes: Vec<u8>,
+    channels: u16,
+    rate: u32,
+    bits: u16,
+    opening: Range<usize>,
+    repeat: Range<usize>,
+}
+
+/// Reads a .wav file's bytes and the mark Setup wrote beside it (`repeat_start`, `repeat_end` in frames).
+/// None for anything that is not plain PCM, or whose mark does not fit the file: the caller then plays the
+/// file over from its start, as before.
+pub(super) fn marked_song(bytes: Vec<u8>, mark: &str) -> Option<Song> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+    let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    if bytes.get(0..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
+        return None;
+    }
+    let (mut at, mut format, mut data) = (12, None, None);
+    while let (Some(id), Some(len)) = (bytes.get(at..at + 4), u32_at(at + 4)) {
+        let body = at + 8;
+        match id {
+            b"fmt " => format = Some((u16_at(body)?, u16_at(body + 2)?, u32_at(body + 4)?, u16_at(body + 14)?)),
+            b"data" => data = Some(body..(body + len as usize).min(bytes.len())),
+            _ => {}
+        }
+        at = body + len as usize + (len as usize & 1);
+    }
+    let ((tag, channels, rate, bits), data) = (format?, data?);
+    let mark: serde_json::Value = serde_json::from_str(mark).ok()?;
+    let (start, end) = (mark["repeat_start"].as_u64()? as usize, mark["repeat_end"].as_u64()? as usize);
+    let frame = channels as usize * bits as usize / 8;
+    let frames = data.len().checked_div(frame)?;
+    // Plain PCM at the rate the mark was measured at, and a repeat of at least a second inside the file.
+    let fits = tag == 1 && bits == 16 && (1..=2).contains(&channels) && mark["sample_rate"].as_u64() == Some(rate as u64);
+    if !fits || end > frames || start >= end || end - start < rate as usize {
+        return None;
+    }
+    let (opening, repeat) = (data.start..data.start + start * frame, data.start + start * frame..data.start + end * frame);
+    Some(Song { bytes, channels, rate, bits, opening, repeat })
+}
+
+/// A song playing on the sound device: the opening once, then the repeat, handed over twice and handed
+/// over again each time the device finishes one, so the next is always waiting behind the one playing and
+/// the repeat never has a gap.
+struct Stream {
+    handle: isize,
+    /// The file's bytes and the three stretches (the opening, the repeat twice) the device reads them by.
+    /// Both stay where they are until the device is closed.
+    bytes: *mut [u8],
+    parts: *mut [WaveHeader; 3],
+}
+// Only `Music` holds one, and only the music system touches it.
+unsafe impl Send for Stream {}
+unsafe impl Sync for Stream {}
+
+impl Stream {
+    /// The second place a sound starts (see the top of this file): needs the gate like `start_file`.
+    fn start(_gate: &SoundGate, song: Song) -> Option<Self> {
+        let block = song.channels * song.bits / 8;
+        let format = WaveFormat { tag: 1, channels: song.channels, rate: song.rate, bytes_per_sec: song.rate * block as u32, block, bits: song.bits, extra: 0 };
+        let mut handle = 0;
+        // The default device, no callback.
+        if unsafe { waveOutOpen(&mut handle, u32::MAX, &format, 0, 0, 0) } != 0 {
+            return None;
+        }
+        let bytes = Box::into_raw(song.bytes.into_boxed_slice());
+        let part = |r: &Range<usize>| WaveHeader {
+            data: unsafe { (bytes as *mut u8).add(r.start) },
+            len: (r.end - r.start) as u32,
+            recorded: 0,
+            user: 0,
+            flags: 0,
+            loops: 0,
+            next: std::ptr::null_mut(),
+            reserved: 0,
+        };
+        let parts = Box::into_raw(Box::new([part(&song.opening), part(&song.repeat), part(&song.repeat)]));
+        // From here `Drop` closes the device and frees both, also when a step below fails.
+        let stream = Stream { handle, bytes, parts };
+        for i in 0..3 {
+            let header = stream.part(i);
+            if unsafe { (*header).len } == 0 {
+                continue; // a song without an opening
+            }
+            if unsafe { waveOutPrepareHeader(handle, header, HEADER_SIZE) != 0 || waveOutWrite(handle, header, HEADER_SIZE) != 0 } {
+                return None;
+            }
+        }
+        Some(stream)
+    }
+    fn part(&self, i: usize) -> *mut WaveHeader {
+        unsafe { (self.parts as *mut WaveHeader).add(i) }
+    }
+    /// Hands a finished repeat back to the device, behind the one now playing; says how many it handed.
+    fn feed(&mut self) -> usize {
+        let mut handed = 0;
+        for i in 1..3 {
+            let header = self.part(i);
+            // The device sets the flag from its own thread.
+            if unsafe { std::ptr::read_volatile(&raw const (*header).flags) } & DONE != 0 && unsafe { waveOutWrite(self.handle, header, HEADER_SIZE) } == 0 {
+                handed += 1;
+            }
+        }
+        handed
+    }
+}
+impl Drop for Stream {
+    fn drop(&mut self) {
+        unsafe {
+            // Reset stops the sound at once and hands every stretch back.
+            waveOutReset(self.handle);
+            for i in 0..3 {
+                let header = self.part(i);
+                if std::ptr::read_volatile(&raw const (*header).flags) & PREPARED != 0 {
+                    waveOutUnprepareHeader(self.handle, header, HEADER_SIZE);
+                }
+            }
+            waveOutClose(self.handle);
+            drop(Box::from_raw(self.parts));
+            drop(Box::from_raw(self.bytes));
+        }
+    }
 }
 #[derive(Resource)]
 pub(super) struct Music {
@@ -16,6 +182,10 @@ pub(super) struct Music {
     pub wanted: Option<&'static str>,
     pub base: PathBuf,
     current: Option<String>,
+    /// The song playing with its repeat (none for a song played over from its start).
+    stream: Option<Stream>,
+    /// A song being read from disk off the game's thread: its theme and where the result arrives.
+    reading: Option<(String, std::sync::Mutex<std::sync::mpsc::Receiver<Option<Song>>>)>,
 }
 impl Music {
     pub fn new(base: PathBuf, silent: bool) -> Self {
@@ -24,9 +194,13 @@ impl Music {
             wanted: None,
             base,
             current: None,
+            stream: None,
+            reading: None,
         }
     }
     pub fn stop(&mut self) {
+        self.stream = None;
+        self.reading = None;
         unsafe {
             PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0);
         }
@@ -113,6 +287,9 @@ pub(super) fn update(
         return;
     };
     if music.current.as_deref() == Some(theme) {
+        if let Some(stream) = &mut music.stream {
+            stream.feed();
+        }
         return;
     }
     // Battle themes come from importing FireRed with setup 0.3.0 or later; an older import has only
@@ -123,17 +300,91 @@ pub(super) fn update(
         return;
     }
     let path = music.base.join("music").join(format!("{theme}.wav"));
-    if start_file(&gate, &path, true) {
-        music.current = Some(theme.into());
-    } else {
-        eprintln!("Cannot play music file {}", path.display());
-        music.current = Some(theme.into());
+    let mark = path.with_extension("loop.json");
+    // A song with its repeat marked is read off the game's thread (the largest is 27 MB), so changing
+    // theme never holds a frame up; the song before it stops now, as it always has.
+    let mut marked = None;
+    if mark.exists() {
+        if music.reading.as_ref().is_none_or(|(name, _)| name != theme) {
+            if music.current.is_some() {
+                music.stop();
+            }
+            let (send, receive) = std::sync::mpsc::channel();
+            let wav = path.clone();
+            std::thread::spawn(move || {
+                let read = std::fs::read(&wav).ok().zip(std::fs::read_to_string(&mark).ok());
+                let _ = send.send(read.and_then(|(bytes, mark)| marked_song(bytes, &mark)));
+            });
+            music.reading = Some((theme.into(), std::sync::Mutex::new(receive)));
+            return;
+        }
+        // Still reading: wait. A reader that died without an answer counts as "no mark" (played as before).
+        let arrived = music.reading.as_ref().and_then(|(_, r)| r.lock().ok().map(|r| r.try_recv()));
+        marked = match arrived {
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => return,
+            Some(Ok(read)) => read,
+            _ => None,
+        };
     }
+    music.stop();
+    music.stream = marked.and_then(|song| Stream::start(&gate, song));
+    // No mark, a mark that does not fit, or no device for the stream: the file over from its start.
+    if music.stream.is_none() && !start_file(&gate, &path, true) {
+        eprintln!("Cannot play music file {}", path.display());
+    }
+    music.current = Some(theme.into());
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SoundGate, theme};
+    use super::{SoundGate, Stream, marked_song as song, theme};
+
+    /// A two-channel, 16-bit file of `frames` frames at 32768 a second, as Setup records them.
+    fn wav(frames: usize) -> Vec<u8> {
+        let data = frames * 4;
+        let mut b = Vec::new();
+        b.extend(b"RIFF");
+        b.extend((36 + data as u32).to_le_bytes());
+        b.extend(b"WAVEfmt ");
+        b.extend(16u32.to_le_bytes());
+        b.extend(1u16.to_le_bytes());
+        b.extend(2u16.to_le_bytes());
+        b.extend(32768u32.to_le_bytes());
+        b.extend((32768u32 * 4).to_le_bytes());
+        b.extend(4u16.to_le_bytes());
+        b.extend(16u16.to_le_bytes());
+        b.extend(b"data");
+        b.extend((data as u32).to_le_bytes());
+        b.resize(44 + data, 0);
+        b
+    }
+
+    /// MU-15: the opening is everything before the mark's start, the repeat is start to end, and a mark
+    /// that does not fit the file is refused (the file is then played over from its start).
+    #[test]
+    fn a_song_s_opening_and_repeat_come_from_setup_s_mark() {
+        let mark = |start: usize, end: usize, rate: u32| format!(r#"{{"repeat_start": {start}, "repeat_end": {end}, "sample_rate": {rate}}}"#);
+        let s = song(wav(100_000), &mark(20_000, 100_000, 32768)).unwrap();
+        assert_eq!((s.channels, s.rate, s.bits), (2, 32768, 16));
+        assert_eq!(s.opening, 44..44 + 80_000);
+        assert_eq!(s.repeat, 44 + 80_000..44 + 400_000);
+        // No opening at all: the repeat is the whole file.
+        let s = song(wav(100_000), &mark(0, 100_000, 32768)).unwrap();
+        assert!(s.opening.is_empty());
+        assert_eq!(s.repeat, 44..44 + 400_000);
+        // Past the file's end, backwards, shorter than a second, another rate, not a mark, not a file.
+        assert_eq!(song(wav(100_000), &mark(20_000, 100_001, 32768)), None);
+        assert_eq!(song(wav(100_000), &mark(60_000, 50_000, 32768)), None);
+        assert_eq!(song(wav(100_000), &mark(90_000, 100_000, 32768)), None);
+        assert_eq!(song(wav(100_000), &mark(20_000, 100_000, 44100)), None);
+        assert_eq!(song(wav(100_000), "{}"), None);
+        assert_eq!(song(b"RIFF".to_vec(), &mark(0, 40_000, 32768)), None);
+        // Setup's recorder writes this mark, by these names.
+        let script = include_str!("../tools/import_music.py");
+        for key in ["'repeat_start'", "'repeat_end'", "'sample_rate'", ".loop.json"] {
+            assert!(script.contains(key), "import_music.py does not write {key}");
+        }
+    }
 
     #[test]
     fn no_sound_starts_in_a_test_run_a_hidden_window_or_one_without_focus() {
@@ -146,6 +397,32 @@ mod tests {
         assert!(SoundGate::check(false, true, false).is_none());
         // A player's window in front.
         assert!(SoundGate::check(false, true, true).is_some());
+    }
+    /// Run by hand (`cargo test -- --ignored device`), never in the usual run: it opens the PC's sound
+    /// device. What it plays is digital silence (every sample zero), so nothing is heard. A tenth of a
+    /// second of opening, then a one-second repeat: over three and a half seconds the device must finish
+    /// the repeat about three times and take it back each time, and close cleanly.
+    #[test]
+    #[ignore = "opens the sound device (it plays silence); run by hand"]
+    fn the_device_takes_a_song_and_takes_its_repeat_again() {
+        let silence = song(wav(36_045), r#"{"repeat_start": 3277, "repeat_end": 36045, "sample_rate": 32768}"#).unwrap();
+        assert!(silence.bytes[44..].iter().all(|b| *b == 0));
+        let Some(mut stream) = Stream::start(&SoundGate(()), silence) else {
+            eprintln!("no sound device here: nothing checked");
+            return;
+        };
+        let mut handed = 0;
+        for _ in 0..70 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            handed += stream.feed();
+        }
+        drop(stream);
+        assert!((2..=4).contains(&handed), "the repeat was handed back {handed} times in 3.5 s");
+        // A song without an opening starts with its repeat.
+        let silence = song(wav(32_768), r#"{"repeat_start": 0, "repeat_end": 32768, "sample_rate": 32768}"#).unwrap();
+        let mut stream = Stream::start(&SoundGate(()), silence).expect("the device was there a moment ago");
+        std::thread::sleep(std::time::Duration::from_millis(1300));
+        assert_eq!(stream.feed(), 1);
     }
     use firered_native_prototype::battle::{Battle, Data};
 
