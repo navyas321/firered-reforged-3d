@@ -314,7 +314,8 @@ pub(super) fn drive(
         }
         11 => {
             sm.check("B puts a picked-up slot back", team.open && team.picked.is_none(), format!("open {}, picked {:?}", team.open, team.picked));
-            // Hold Down for half a second: the cursor moves once, the player does not.
+            // Hold Down: the cursor moves (once, or more if the hold outlasts the repeat delay of
+            // menu_repeat.rs on a slow frame rate), the player does not.
             keys.press(KeyCode::ArrowDown);
             sm.step = 12;
             sm.wait = 30;
@@ -322,7 +323,7 @@ pub(super) fn drive(
         12 => {
             keys.release(KeyCode::ArrowDown);
             let still = sm.position.is_some_and(|(cell, free)| cell == s.game.position && free == s.free.position);
-            sm.check("the world stands still: Down moved the cursor, not the player", still && team.cursor == 3, format!("cursor {}, player {:?}", team.cursor, s.game.position));
+            sm.check("the world stands still: Down moved the cursor, not the player", still && team.cursor >= 3, format!("cursor {}, player {:?}", team.cursor, s.game.position));
             // Esc closes; reaching the field it would close the game.
             keys.press(KeyCode::Escape);
             sm.step = 13;
