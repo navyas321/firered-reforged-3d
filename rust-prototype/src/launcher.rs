@@ -248,6 +248,10 @@ impl Launcher {
         self.newest = files::newest(&self.base, world);
         self.any_file = Slot::ALL.iter().any(|s| files::path(&self.base, *s).exists() || !files::earlier_copies(&self.base, *s).is_empty());
     }
+    /// The launcher's drawn screen, for the smoke's fit check.
+    pub fn root(&self) -> Option<Entity> {
+        self.root
+    }
     pub fn blocks_field(&self) -> bool {
         self.open || self.just_changed || self.question.as_ref().is_some_and(|(a, _)| *a == Ask::Title)
     }
@@ -487,9 +491,44 @@ fn card_row(slot: Slot, card: &Card) -> (String, String) {
         Card::Empty => "No save".to_string(),
         Card::Unreadable => "Can't be read".into(),
         Card::Newer => "Newer version".into(),
-        Card::Game(s) => s.place.to_uppercase(),
+        Card::Game(s) => short_place(&s.place),
     };
     (slot.name(), what)
+}
+
+/// The most letters a place takes in a picker row, so every row stays one line (Fable's review).
+pub(super) const PLACE_MAX: usize = 17;
+
+/// A place in capitals, cut after its last whole word that fits and ended with "..." when it is longer than
+/// PLACE_MAX ("UNDERGROUND PATH NORTH ENTRANCE" is "UNDERGROUND..."); the help line has it in full.
+pub(super) fn short_place(place: &str) -> String {
+    let upper = place.to_uppercase();
+    if upper.chars().count() <= PLACE_MAX {
+        return upper;
+    }
+    let mut out = String::new();
+    for word in upper.split(' ') {
+        let next = if out.is_empty() { word.to_string() } else { format!("{out} {word}") };
+        if next.chars().count() > PLACE_MAX - 3 {
+            break;
+        }
+        out = next;
+    }
+    if out.is_empty() {
+        out = upper.chars().take(PLACE_MAX - 3).collect();
+    }
+    format!("{out}...")
+}
+
+/// A file size as players read it: KB under a megabyte, never "0.0 MB".
+pub(super) fn size_text(bytes: u64) -> String {
+    if bytes < 1_000_000 { format!("{} KB", bytes.div_ceil(1000).max(1)) } else { format!("{:.1} MB", bytes as f64 / 1e6) }
+}
+
+/// EARLIER COPIES' help line: how many, their size, and what PUT BACK does.
+pub(super) fn copies_line(count: usize, save: &str, bytes: u64) -> String {
+    let (n, which) = if count == 1 { ("1 earlier copy".to_string(), "it") } else { (format!("{count} earlier copies"), "one") };
+    format!("{n} of {save}, {}. PUT BACK swaps {which} with the save.", size_text(bytes))
 }
 
 /// Which save and when it was made ("SAVE 2, today at 03:40"); a save from before save times has none.
@@ -549,6 +588,10 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         (false, true) => vec![("Space / Enter", "OK"), ("Esc", "BACK")],
         (false, false) => vec![("Space / Enter", "OK")],
     };
+    // On EARLIER COPIES the OK key's name is what it does, so the rows need not say it (Fable's review).
+    if matches!(l.page, Page::Copies(..)) && l.question.is_none() {
+        prompts[0].1 = "PUT BACK";
+    }
     // The delete key, where it does something (H-18).
     let delete_here = l.question.is_none()
         && match &l.page {
@@ -565,7 +608,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         (None, Page::Entries) => list.get(cursor).map_or_else(String::new, |e| e.help().to_string()),
         (None, Page::Copies(copies, _)) => {
             let bytes: u64 = copies.iter().filter_map(|c| std::fs::metadata(&c.path).ok()).map(|m| m.len()).sum();
-            format!("{} earlier copies of {}, {:.1} MB. PUT BACK swaps one with the save.", copies.len(), slot.name(), bytes as f64 / 1e6)
+            copies_line(copies.len(), &slot.name(), bytes)
         }
         (None, _) => card_line(&l.cards[l.card_cursor]).map_or_else(|| summary(slot, &l.cards[l.card_cursor]), str::to_string),
     };
@@ -633,7 +676,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                         parts::panel(m, Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD / 2.)), row_gap: px(6.), ..default() }, |list| {
                             list.spawn(kit.text(t::TAB, format!("EARLIER COPIES OF {}", slot.name()), t::INK_SOFT));
                             for (i, copy) in copies.iter().enumerate().take(6) {
-                                parts::list_row_with(list, &kit, Icon::Save, &copy_row(copy), "PUT BACK", i == *c, Accent::Flame, column_w - t::PANEL_PAD, (Button, Hit::Copy(i)));
+                                parts::list_row_with(list, &kit, Icon::Save, &copy_row(copy), "", i == *c, Accent::Flame, column_w - t::PANEL_PAD, (Button, Hit::Copy(i)));
                             }
                         });
                     }
@@ -678,6 +721,25 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
 mod tests {
     use super::super::files::Summary;
     use super::*;
+
+    /// Every picker row is one line (Fable's review): a long place ends in "..." at a word, within PLACE_MAX.
+    #[test]
+    fn long_places_are_cut_at_a_word_and_copies_read_plainly() {
+        assert_eq!(short_place("Pallet Town"), "PALLET TOWN");
+        assert_eq!(short_place("Underground Path North Entrance"), "UNDERGROUND...");
+        assert_eq!(short_place("Safari Zone Center Rest House"), "SAFARI ZONE...");
+        assert_eq!(short_place("Diglett's Cave South Entrance"), "DIGLETT'S CAVE...");
+        assert_eq!(short_place("Abcdefghijklmnopqrstuvwxyz"), "ABCDEFGHIJKLMN...");
+        let world: serde_json::Value = serde_json::from_str(include_str!("../data/world.json")).unwrap();
+        let maps = world["maps"].as_array().cloned().unwrap_or_else(|| world["maps"].as_object().unwrap().values().cloned().collect());
+        for m in maps {
+            let place = short_place(m["name"].as_str().unwrap());
+            assert!(place.chars().count() <= PLACE_MAX, "{place}");
+        }
+        assert_eq!(copies_line(1, "SAVE 2", 2_345), "1 earlier copy of SAVE 2, 3 KB. PUT BACK swaps it with the save.");
+        assert_eq!(copies_line(2, "SAVE 2", 1_500_000), "2 earlier copies of SAVE 2, 1.5 MB. PUT BACK swaps one with the save.");
+        assert_eq!(size_text(0), "1 KB");
+    }
 
     fn game() -> Card {
         Card::Game(Summary { place: "Pallet Town".into(), saved_at: 0, play_seconds: 60, badges: 0, pokedex: 1, team: vec![1] })

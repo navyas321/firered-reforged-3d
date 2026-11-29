@@ -193,6 +193,10 @@ impl StartMenu {
         list.get(self.cursor.min(list.len().saturating_sub(1))).copied()
     }
     /// The field leaves the keys alone while the menu is open or changed this frame.
+    /// The menu's drawn screen, for the smoke's fit check.
+    pub fn root(&self) -> Option<Entity> {
+        self.root
+    }
     pub fn blocks_field(&self) -> bool {
         self.open || self.just_changed
     }
@@ -525,12 +529,14 @@ pub(super) fn draw(
             });
             parts::help_line(root, &kit, help);
             parts::prompt_bar(root, &kit, &prompts);
-            // SAVE's question, in the middle of the screen.
+            // SAVE's question, in the middle of the space left of the menu column, so it never covers the
+            // highlighted SAVE row (Fable's review).
             if let Some(yes) = menu.asking {
                 root.spawn(Node {
                     position_type: PositionType::Absolute,
                     width: percent(100.),
                     height: percent(100.),
+                    padding: UiRect::right(px(t::MARGIN + t::MENU_W + t::GAP_BUTTONS)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
                     ..default()

@@ -14,6 +14,32 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::path::PathBuf;
 
+type Texts<'w, 's> = Query<'w, 's, (&'static bevy::text::TextLayoutInfo, &'static TextFont, &'static ChildOf)>;
+
+/// Texts under `root` wider than their box or wrapped onto a second line (Fable's review: every row one line).
+fn misfits(root: Option<Entity>, texts: &Texts, nodes: &Query<&ComputedNode>, children: &Query<&Children>) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(root) = root else { return vec!["nothing drawn".into()] };
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        if let (Ok((info, font, parent)), Ok(own)) = (texts.get(e), nodes.get(e)) {
+            let height = info.size.y * own.inverse_scale_factor;
+            if height > font.font_size * 1.9 {
+                out.push(format!("two lines: {:.0} high at size {:.0}", height, font.font_size));
+            }
+            if let Ok(node) = nodes.get(parent.parent()) {
+                if info.size.x > node.size().x + 1. {
+                    out.push(format!("too wide: {:.0} > {:.0}", info.size.x, node.size().x));
+                }
+            }
+        }
+        if let Ok(c) = children.get(e) {
+            stack.extend(c.iter());
+        }
+    }
+    out
+}
+
 #[derive(Resource, Default)]
 pub(super) struct LauncherSmoke {
     result: Option<PathBuf>,
@@ -73,6 +99,7 @@ pub(super) fn drive(
         MessageWriter<bevy::window::CursorMoved>,
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
+    (texts, nodes, children): (Texts, Query<&ComputedNode>, Query<&Children>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -150,6 +177,8 @@ pub(super) fn drive(
                         let proposed = session.manual();
                         sm.check(&format!("SAVE proposes SAVE {want}, the first empty save"), proposed == Some(want), format!("{proposed:?}, file {}", session.folder().display()));
                         if sm.step == 1 {
+                            let bad = misfits(menu.root(), &texts, &nodes, &children);
+                            sm.check("SAVE's question: every text on one line, inside its box", bad.is_empty(), format!("{bad:?}"));
                             shot(sm, &mut c, "launcher-save-box");
                         }
                     }
@@ -238,7 +267,11 @@ pub(super) fn drive(
                 20 => keys.press(KeyCode::ArrowDown),
                 40 => keys.press(KeyCode::Space),
                 60 => keys.press(KeyCode::ArrowUp),
-                80 => shot(sm, &mut c, "launcher-picker"),
+                80 => {
+                    let bad = misfits(title.root(), &texts, &nodes, &children);
+                    sm.check("LOAD GAME: every row one line, inside its box", bad.is_empty(), format!("{bad:?}"));
+                    shot(sm, &mut c, "launcher-picker");
+                }
                 100 => keys.press(KeyCode::Space),
                 120 => shot(sm, &mut c, "launcher-card"),
                 140 => keys.press(KeyCode::Space),
@@ -294,7 +327,11 @@ pub(super) fn drive(
                     keys.press(KeyCode::Space);
                 }
                 14 => keys.press(KeyCode::Space),
-                15 => shot(sm, &mut c, "launcher-copies"),
+                15 => {
+                    let bad = misfits(title.root(), &texts, &nodes, &children);
+                    sm.check("EARLIER COPIES: every row one line, inside its box", bad.is_empty(), format!("{bad:?}"));
+                    shot(sm, &mut c, "launcher-copies");
+                }
                 16 => keys.press(KeyCode::Space),
                 17 => keys.press(KeyCode::ArrowUp),
                 18 => keys.press(KeyCode::Space),
