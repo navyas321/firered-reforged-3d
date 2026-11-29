@@ -9,7 +9,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 ### What's new in 0.7.3: a start that fails starts again
 
 - **If the game closes in its first seconds, it starts again by itself, once.** On a busy graphics card the graphics driver can drop a game just as its first picture is drawn (about one start in fifteen in our tests under load, never on an idle card). The game then closed with an error. Now it closes and starts again, with the same settings. If it happens a second time in a row it stays closed.
-- A report of a problem (F8) now also holds the graphics device's own first error and the moment it happened.
 
 **Updating from 0.7.2:** open the new setup and click **Update to version 0.7.3**. Your saves and settings are kept, and nothing has to be added again.
 
