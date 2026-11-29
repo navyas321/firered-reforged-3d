@@ -22,6 +22,8 @@ pub(super) struct Art {
     cube: Handle<Mesh>,
     kit_grass: Handle<StandardMaterial>,
     kit_path: Handle<StandardMaterial>,
+    /// Soil laid over the grass with its alpha from the mesh's colours: soft path edges (owner).
+    kit_path_soft: Handle<StandardMaterial>,
     kit_tree: Handle<Scene>,
     /// More of Pallet's tree kinds, mixed by cell with kit_tree (LS-14), when the import has them.
     kit_trees_more: Vec<Handle<Scene>>,
@@ -312,6 +314,14 @@ pub(super) fn setup(
         cube: meshes.add(Cuboid::new(1., 1., 1.)),
         kit_grass,
         kit_path,
+        kit_path_soft: materials.add(StandardMaterial {
+            base_color_texture: Some(server.load_with_settings("letsgo/kit/soil01_com.png".to_owned(), repeat)),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 1.,
+            reflectance: 0.,
+            depth_bias: 1.,
+            ..default()
+        }),
         kit_tree: scene("letsgo/kit/tree.glb"),
         kit_trees_more: {
             let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
@@ -945,8 +955,10 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     // the neighbouring maps draw their own.
     const BEYOND: f32 = 8.;
     let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
-    // grass, soil, cliff: positions, normals, uvs, indices
+    // grass, soil, cliff: positions, normals, uvs, indices; then the soil laid over the grass, fading at
+    // a path's edge (its own colours: alpha by the soil's weight at each corner)
     let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 3] = Default::default();
+    let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     for j in 0..nz {
         for i in 0..nx {
             let (x0, z0) = (i as f32 * step - 0.5 - BEYOND, j as f32 * step - 0.5);
@@ -954,8 +966,7 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, g.at(x, z), z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
-            let path = on_path(m, (x0 + x1) / 2., (z0 + z1) / 2.);
-            let k = if rise > STEEP { 2 } else if path { 1 } else { 0 };
+            let k = if rise > STEEP { 2 } else { 0 };
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -969,7 +980,28 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 part.2.push(if k == 2 { [p.x + p.z, -p.y * 2.] } else { [p.x, p.z] });
             }
             part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            // Soil over the grass where a path is near, fading out over its edge (owner: softer path edges).
+            let weights = corners.map(|p| path_weight(m, p.x, p.z));
+            if k == 0 && weights.iter().any(|w| *w > 0.) {
+                let first = soil.0.len() as u32;
+                for (p, w) in corners.iter().zip(weights) {
+                    soil.0.push([p.x, p.y + 0.004, p.z]);
+                    soil.1.push(normal.to_array());
+                    soil.2.push([p.x, p.z]);
+                    soil.4.push([1., 1., 1., w]);
+                }
+                soil.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
         }
+    }
+    if !soil.3.is_empty() {
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, soil.0)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, soil.1)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, soil.2)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, soil.4)
+            .with_inserted_indices(Indices::U32(soil.3));
+        c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_path_soft.clone()), Transform::from_translation(origin())));
     }
     for (k, (pos, nrm, uv, idx)) in parts.into_iter().enumerate() {
         if idx.is_empty() {
@@ -984,8 +1016,28 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
 }
+/// How much a point of the ground is soil (0 to 1): full on FireRed's path cells and a little beyond, then
+/// fading out over a third of a tile, so a path's edge is soft and its corners round.
+pub(super) fn path_weight(m: &firered_native_prototype::Map, x: f32, z: f32) -> f32 {
+    const HALF: f32 = 0.35;
+    const FULL: f32 = 0.1;
+    const FADE: f32 = 0.35;
+    let (cx, cz) = (x.round() as i32, z.round() as i32);
+    let mut d = f32::MAX;
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let c = Cell(cx + dx, cz + dz);
+            if m.in_bounds(c) && m.tiles[c.1 as usize].as_bytes().get(c.0 as usize) == Some(&b'p') {
+                let (ox, oz) = (((x - c.0 as f32).abs() - HALF).max(0.), ((z - c.1 as f32).abs() - HALF).max(0.));
+                d = d.min((ox * ox + oz * oz).sqrt());
+            }
+        }
+    }
+    if d == f32::MAX { 0. } else { 1. - ((d - FULL) / FADE).clamp(0., 1.).powi(2) * (3. - 2. * ((d - FULL) / FADE).clamp(0., 1.)) }
+}
 /// Whether a point of the ground is soil: within a little of FireRed's path cells, so a path has straight
 /// edges and rounded corners rather than square steps.
+#[allow(dead_code)]
 fn on_path(m: &firered_native_prototype::Map, x: f32, z: f32) -> bool {
     const HALF: f32 = 0.35;
     const ROUND: f32 = 0.17;
