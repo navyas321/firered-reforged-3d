@@ -23,6 +23,63 @@ pub struct Species {
     #[serde(default)]
     pub evolutions: Vec<(String, u16, u16)>,
 }
+/// A FireRed trainer (trainers.h, trainer_parties.h; BL-2951): class and name as the battle text shows
+/// them, single or double battle, the prize's base, and the party: kind, level, IV (0-255), held item,
+/// moves (empty: the kind's default level-up moves).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Trainer {
+    pub key: String,
+    pub cls: String,
+    pub name: String,
+    pub double: bool,
+    pub female: bool,
+    pub money: u16,
+    pub party: Vec<(u16, u8, u8, u16, Vec<u16>)>,
+}
+impl Trainer {
+    /// GetTrainerMoneyToGive: the class's base times the last Pokémon's level times 4, twice that in a
+    /// double battle.
+    pub fn prize(&self) -> u32 {
+        let last = self.party.last().map_or(0, |m| u32::from(m.1));
+        u32::from(self.money) * last * 4 * if self.double { 2 } else { 1 }
+    }
+    /// The battle text's name for the trainer ("BUG CATCHER RICK"); the rival is the player's rival, BLUE.
+    pub fn label(&self) -> String {
+        if self.cls == "RIVAL" { "BLUE".into() } else { format!("{} {}", self.cls, self.name) }
+    }
+    /// The party's personalities as CreateNPCTrainerParty makes them: 0x88 (0x78 for a female trainer)
+    /// plus, shifted left 8, a hash of the trainer's name and every kind's name so far, in FireRed's
+    /// character codes.
+    pub fn personalities(&self, kind_name: impl Fn(u16) -> String) -> Vec<u32> {
+        let mut hash: u32 = self.name.chars().map(gba_char).sum();
+        self.party
+            .iter()
+            .map(|m| {
+                hash += kind_name(m.0).chars().map(gba_char).sum::<u32>();
+                (if self.female { 0x78 } else { 0x88 }) + (hash << 8)
+            })
+            .collect()
+    }
+}
+/// FireRed's character code for a character of a name (charmap.txt): letters, digits, space and the
+/// marks names use.
+pub fn gba_char(c: char) -> u32 {
+    match c {
+        ' ' => 0x00,
+        'é' => 0x1B,
+        '0'..='9' => 0xA1 + (c as u32 - '0' as u32),
+        '!' => 0xAB,
+        '?' => 0xAC,
+        '.' => 0xAD,
+        '-' => 0xAE,
+        '\'' => 0xB4,
+        '♂' => 0xB5,
+        '♀' => 0xB6,
+        'A'..='Z' => 0xBB + (c as u32 - 'A' as u32),
+        'a'..='z' => 0xD5 + (c as u32 - 'a' as u32),
+        _ => 0,
+    }
+}
 #[derive(Deserialize)]
 pub struct Move {
     pub pp: u8,
@@ -46,6 +103,9 @@ pub struct Data {
     /// The words of the summary and learning screens (BL-2978), from the decompilation's text.
     #[serde(default)]
     pub text: Text,
+    /// FireRed's trainers by trainer number (BL-2951).
+    #[serde(default)]
+    pub trainers: HashMap<String, Trainer>,
 }
 /// FireRed's names and descriptions: moves by id (as a string key, as JSON keeps them), abilities and
 /// natures by index.
@@ -88,6 +148,9 @@ impl Data {
             .iter()
             .find(|(method, at, _)| method == "EVO_LEVEL" && u16::from(level) >= *at)
             .map(|(_, _, into)| *into)
+    }
+    pub fn trainer(&self, number: u16) -> Option<&Trainer> {
+        self.trainers.get(&number.to_string())
     }
     pub fn id(&self, name: &str) -> Result<u16, String> {
         self.ids
@@ -1435,5 +1498,26 @@ mod box_tests {
         let back: State = serde_json::from_str(&text).unwrap();
         assert_eq!(back.party.len(), 2);
         assert!(back.storage.boxes[4][0].as_ref().is_some_and(|b| b.kept.is_some()));
+    }
+}
+
+#[cfg(test)]
+mod trainer_tests {
+    use super::Data;
+
+    #[test]
+    fn trainers_have_firered_s_parties_prizes_and_names() {
+        let data = Data::source();
+        let rick = data.trainer(102).unwrap();
+        assert_eq!(rick.label(), "BUG CATCHER RICK");
+        assert_eq!(rick.party.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), [(data.ids["SPECIES_WEEDLE"], 6), (data.ids["SPECIES_CATERPIE"], 6)]);
+        // Bug Catcher: base 3, last level 6: 3 x 6 x 4.
+        assert_eq!(rick.prize(), 72);
+        // The old one-Pokémon fixtures' prizes come out the same (BL-2951).
+        assert_eq!(data.trainer(104).unwrap().prize(), 108);
+        assert_eq!(data.trainer(326).unwrap().prize(), 80);
+        assert_eq!(data.trainer(326).unwrap().label(), "BLUE");
+        assert_eq!(super::gba_char('A'), 0xBB);
+        assert_eq!(rick.personalities(|_| "A".into()).len(), 2);
     }
 }
