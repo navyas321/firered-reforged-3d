@@ -159,6 +159,9 @@ Your Let's Go files were added by an older version. Open **FireRed Reforged 3D S
 **How do I go fullscreen?**
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
 
+**The game closed and opened again right after I started it.**
+On a busy graphics card the graphics driver can drop a game in its first seconds. The game then starts again by itself, once. If it closes a second time, start it again when the PC is less busy, and press F8 in the game to save a report: it holds the graphics device's own error.
+
 **Something looks wrong. How do I report it?**
 Press F8 (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture of the screen, a text file of the details and the game's state at that moment, and asks what kind of problem it is. The game does not send the report: it is a folder on your PC, and your Windows user name and PC name are left out of the text.
 
