@@ -199,6 +199,10 @@ pub struct Map {
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
     pub source: String,
+    /// FireRed's border pattern, 2x2 metatiles in row order, drawn outside the map (S2, SW-5). Empty for an
+    /// import from before 0.7.1.
+    #[serde(default)]
+    pub border: Vec<u16>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct World {
@@ -380,6 +384,7 @@ impl Map {
             warps: vec![],
             connections: vec![],
             source: String::new(),
+            border: vec![],
         }
     }
 }

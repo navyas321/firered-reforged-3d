@@ -969,9 +969,8 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     const STEEP: f32 = 0.2;
     let step = 1. / g.res();
     let (w, h) = (m.width() as f32, m.height() as f32);
-    // East and west the ground runs on past the map (the backdrop's trees stand on it); north and south
-    // the neighbouring maps draw their own.
-    const BEYOND: f32 = 8.;
+    // Past the map's edge the border fill takes over (spawn_border_fill, S2).
+    const BEYOND: f32 = 0.;
     let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
     // grass, soil, cliff: positions, normals, uvs, indices; then the soil laid over the grass, fading at
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
@@ -1033,6 +1032,96 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         let material = [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone();
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
+}
+/// S2 (SW-5): the world never ends in view. Outside every map in view, out to `FILL` tiles from the nearest,
+/// FireRed's border pattern of that map is drawn: the ground at the height of the map's edge, and its tree
+/// blocks as trees (Let's Go's kinds with the kit). The pattern repeats from the map's own corner, as in
+/// FireRed.
+#[allow(clippy::too_many_arguments)]
+fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world: &firered_native_prototype::World, maps: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, kit: &models::Kit) {
+    const FILL: i32 = 8;
+    const TREES: [u16; 18] = [0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x2aa, 0x2ab, 0x2b2, 0x2ba];
+    let rects: Vec<(&firered_native_prototype::Map, &str, i32, i32, i32, i32)> = maps
+        .iter()
+        .map(|(id, o)| {
+            let m = world.map(id);
+            (m, id.as_str(), o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
+        })
+        .filter(|r| !r.0.indoor && r.0.border.len() == 4)
+        .collect();
+    if rects.is_empty() {
+        return;
+    }
+    let lo = (rects.iter().map(|r| r.2).min().unwrap() - FILL, rects.iter().map(|r| r.3).min().unwrap() - FILL);
+    let hi = (rects.iter().map(|r| r.2 + r.4).max().unwrap() + FILL, rects.iter().map(|r| r.3 + r.5).max().unwrap() + FILL);
+    let inside = |x: i32, z: i32| maps.iter().any(|(id, o)| {
+        let m = world.map(id);
+        let (lx, lz) = (x - o.x.round() as i32, z - o.z.round() as i32);
+        lx >= 0 && lz >= 0 && lx < m.width() as i32 && lz < m.height() as i32
+    });
+    let kit_on = kit.ready && preferences.letsgo_scenery;
+    let (mut pos, mut nrm, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
+    ORIGIN.with(|v| v.set(Vec3::ZERO));
+    for z in lo.1..hi.1 {
+        for x in lo.0..hi.0 {
+            if inside(x, z) {
+                continue;
+            }
+            // The nearest map in view, by distance to its edge.
+            let dist = |r: &(&firered_native_prototype::Map, &str, i32, i32, i32, i32)| {
+                let dx = (r.2 - x).max(x - (r.2 + r.4 - 1)).max(0);
+                let dz = (r.3 - z).max(z - (r.3 + r.5 - 1)).max(0);
+                dx.max(dz)
+            };
+            let Some(r) = rects.iter().min_by_key(|r| dist(r)) else { continue };
+            if dist(r) > FILL {
+                continue;
+            }
+            let (m, id, ox, oz, w, h) = *r;
+            let (lx, lz) = (x - ox, z - oz);
+            let y = scenery.ground(preferences.letsgo_scenery, id, lx.clamp(0, w - 1) as f32, lz.clamp(0, h - 1) as f32);
+            // Beside a map drawn by Let's Go's own area model (Pallet Town), the model has land of its own past the
+            // edge: the fill lies a little lower, without trees, and shows only where the model has none.
+            let modelled = preferences.letsgo_scenery && scenery.scenes.contains_key(id) && !scenery.own_ground.contains(id);
+            let y = if modelled { y - 0.08 } else { y };
+            let first = pos.len() as u32;
+            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+                // Each corner at the ground of the map's edge beside it, so steps along the edge (Route 1's
+                // ledge rows) slope across the fill rather than leaving slits.
+                let corner = scenery.ground(preferences.letsgo_scenery, id, (lx as f32 + cx).clamp(-0.5, w as f32 - 0.5), (lz as f32 + cz).clamp(-0.5, h as f32 - 0.5));
+                let cy = if modelled { corner - 0.08 } else { corner };
+                pos.push([x as f32 + cx, cy, z as f32 + cz]);
+                nrm.push([0., 1., 0.]);
+                uv.push([x as f32 + cx, z as f32 + cz]);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
+            if !modelled && TREES.contains(&block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0 {
+                let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
+                if kit_on {
+                    let seed = (x * 31 + z * 17).unsigned_abs() as usize;
+                    let kinds = 1 + a.kit_trees_more.len();
+                    let kind = (seed / 7 + (x / 2 * 3 + z / 2).unsigned_abs() as usize) % kinds;
+                    let tree = if kind == 0 { &a.kit_tree } else { &a.kit_trees_more[kind - 1] };
+                    piece(c, tree, Vec3::new(tx, y, tz), seed, 0.8, 0.012);
+                } else {
+                    ORIGIN.with(|v| v.set(Vec3::Y * y));
+                    super::presentation::tree(c, a, tx, tz);
+                    ORIGIN.with(|v| v.set(Vec3::ZERO));
+                }
+            }
+        }
+    }
+    if idx.is_empty() {
+        return;
+    }
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx));
+    let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
 }
 /// How much a point of the ground is soil (0 to 1): full on FireRed's path cells and a little beyond, then
 /// fading out over a third of a tile, so a path's edge is soft and its corners round.
@@ -1532,9 +1621,7 @@ pub(super) fn rebuild(
             _ => c.entity(e).despawn(),
         }
     }
-    if crossing {
-        eprintln!("[S1] crossed into {}: {} map(s) kept, {} to make", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
-    }
+    let started = std::time::Instant::now();
     for (id, o) in &maps {
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
@@ -1560,7 +1647,17 @@ pub(super) fn rebuild(
             TAG.with(|t| t.set(0));
         }
     }
+    if !inside {
+        spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &scenery, &preferences, &kit);
+    }
     spawn_markers(&mut c, &a, &mut meshes, m);
+    // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
+    let ms = started.elapsed().as_secs_f32() * 1000.;
+    if crossing {
+        eprintln!("[S1] crossed into {}: {} map(s) kept, {} made, {ms:.1} ms", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
+    } else if !inside {
+        eprintln!("[S1] full rebuild at {}: {} map(s) made, {ms:.1} ms", m.id, maps.len());
+    }
     for n in &m.npcs {
         if n.invisible {
             continue;
