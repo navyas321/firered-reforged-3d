@@ -1365,6 +1365,15 @@ pub(super) fn close_camera(boom: f32) -> (f32, bool) {
     ((CLOSE_FROM - boom).max(0.) * CLOSE_LIFT, boom < CLOSE_HIDE)
 }
 /// Connected outdoor maps around `start` with their offsets in start's tile frame.
+/// The map and cell under a point of the current map's frame (S3, SW-9): the current map's own, or, past its
+/// edge, the connected neighbour's that the point falls in. `near` is `neighbourhood(.., 1)`.
+pub(super) fn cell_anywhere<'a>(world: &'a firered_native_prototype::World, near: &[(String, Vec3)], x: f32, z: f32) -> Option<(&'a firered_native_prototype::Map, Cell, Vec3)> {
+    near.iter().find_map(|(id, o)| {
+        let m = world.map(id);
+        let cell = Cell((x - o.x).round() as i32, (z - o.z).round() as i32);
+        m.in_bounds(cell).then_some((m, cell, *o))
+    })
+}
 pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str, depth: usize) -> Vec<(String, Vec3)> {
     let mut out = vec![(start.to_string(), Vec3::ZERO)];
     let mut level = vec![0usize];
@@ -1555,20 +1564,23 @@ pub(super) fn animate(
             p.pitch.sin(),
             p.angle.cos() * p.pitch.cos(),
         );
-        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings.
+        // Shorten the boom against solid scenery, so the camera cannot sit inside buildings. Past the map's
+        // edge the neighbour's trees and walls count too (S3, SW-9).
+        let around = if m.indoor { vec![(s.game.map.clone(), Vec3::ZERO)] } else { neighbourhood(&s.world, &s.game.map, 1) };
         let mut distance = 4.6;
         for step in 3..47 {
             let t = step as f32 * 0.1;
             let point = target + direction * t;
-            let cell = Cell(point.x.round() as i32, point.z.round() as i32);
-            let ground = scenery.ground(p.letsgo_scenery, &s.game.map, point.x, point.z);
+            let (m, cell, o) = cell_anywhere(&s.world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
+            let ground = scenery.ground(p.letsgo_scenery, &m.id, point.x - o.x, point.z - o.z);
             let up = point.y - ground;
+            let (px, pz) = (point.x - o.x, point.z - o.z);
             let building = m.props.iter().any(|v| {
                 ["house", "lab"].contains(&v.kind.as_str())
-                    && point.x >= v.at.0 as f32 - 0.7
-                    && point.x <= (v.at.0 + v.size.0) as f32 - 0.3
-                    && point.z >= v.at.1 as f32 - 0.7
-                    && point.z <= (v.at.1 + v.size.1) as f32 - 0.3
+                    && px >= v.at.0 as f32 - 0.7
+                    && px <= (v.at.0 + v.size.0) as f32 - 0.3
+                    && pz >= v.at.1 as f32 - 0.7
+                    && pz <= (v.at.1 + v.size.1) as f32 - 0.3
                     && up < 3.9
             });
             // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
@@ -1642,6 +1654,20 @@ mod tests {
 
     /// Owner, 2026-11-29: the camera went inside RED when a tree stood right behind him. A full boom
     /// changes nothing; a short one lifts the eye a little; the shortest hides him.
+    /// S3 (SW-9): past a map's edge the camera's probe reads the neighbour's cell, so a tree of Viridian City
+    /// stops the boom when RED stands at the top of Route 1.
+    #[test]
+    fn the_camera_probe_reads_the_neighbour_past_the_edge() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let near = neighbourhood(&world, "route1", 1);
+        let (m, cell, _) = cell_anywhere(&world, &near, 10., 5.).unwrap();
+        assert_eq!((m.id.as_str(), cell), ("route1", Cell(10, 5)));
+        let (m, cell, o) = cell_anywhere(&world, &near, 10., -1.).unwrap();
+        assert_eq!(m.id, "viridian", "one row north of Route 1");
+        assert_eq!(cell, Cell((10. - o.x).round() as i32, m.height() as i32 - 1));
+        assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
+    }
+
     #[test]
     fn a_short_boom_hides_red_before_the_view_is_inside_him() {
         assert_eq!(close_camera(4.6), (0., false));
