@@ -6,7 +6,16 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.0: the start screen
+### What's new in 0.7.1: Route 1 as it should look
+
+- **Trees and tall grass are lit the way Let's Go lights them:** round, light canopies in its own colours, where they used to be dark and jagged.
+- **Route 1's paths fade into the grass**, without square edges.
+- **Past a route's edge the land goes on**, with FireRed's own border of trees, where the world used to end in sky.
+- **Walking from one area into the next no longer redraws the land around you.** Only the areas newly in view are made, about a fifth of the work it was.
+
+**Updating from 0.7.0:** open the new setup and click **Update to version 0.7.1**. Your saves and settings are kept, and nothing has to be added again.
+
+### In 0.7.0: the start screen
 
 - **A first screen.** CONTINUE plays on from your newest save, with LOAD GAME, NEW GAME, OPTION and QUIT below it. It works with the keyboard, the mouse or a controller. The question the game used to ask at start is gone, and a new game no longer needs the keyboard.
 - **Three saves and an autosave.** SAVE names the save it writes, and Q / E (LB / RB) change it. LOAD GAME shows the AUTOSAVE and SAVE 1 to SAVE 3, each with its place, play time, badges and POKéDEX count. Each save keeps EARLIER COPIES you can PUT BACK. Delete (X on a controller) removes a save, and a removed save can be put back too.
@@ -25,7 +34,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Setup has the game's look**, and Enter and Esc do what its bar says. It adds every Kanto Pokémon's battle picture from FireRed.
 - **An update adds again by itself what an older version made** from your game files, when they are still where they were. The game says once when something is still missing.
 
-**Updating from 0.6.1:** open the new setup and click **Update to version 0.7.0**. Your settings are kept. Your save becomes SAVE 1 and your autosave becomes the AUTOSAVE. If your FireRed and Let's Go files are still where they were, setup adds the new music and Route 1's new ground by itself; if not, open setup, click **Add or change game files** and choose them again.
+**Updating from 0.6.1:** open the new setup and click **Update to version 0.7.1**. Your settings are kept. Your save becomes SAVE 1 and your autosave becomes the AUTOSAVE. If your FireRed and Let's Go files are still where they were, setup adds the new music and Route 1's new ground by itself; if not, open setup, click **Add or change game files** and choose them again.
 
 ### In 0.6.1: the battle screen
 

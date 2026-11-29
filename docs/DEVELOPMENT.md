@@ -110,7 +110,8 @@ Taken hidden and silent from a release build's own folder (as `tools/run-smoke.p
 | Picture | Arguments after `--capture <png> --ignore-controllers` |
 |---|---|
 | `reforged-wild.jpg`: wild Pokémon around Red | `--map route1 --at 18 11.4 3.0 --roaming --roam-seed 23 --capture-after 39 --no-hud` |
-| `reforged-pallet.jpg` | `--no-hud` |
+| `reforged-pallet.jpg` | `--no-hud --capture-after 8` |
+| `reforged-route1.jpg` | `--route --no-hud --capture-after 8` |
 | `reforged-battle.jpg`: the rival battle, Charmander's flame lit | `--battle --capture-after 8` |
 | `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
 | `reforged-rules.jpg` | the Team smoke's `option-rules.png` |
@@ -120,7 +121,7 @@ Taken hidden and silent from a release build's own folder (as `tools/run-smoke.p
 
 `--roaming` keeps the wild Pokémon walking in a capture run (test runs otherwise switch them off) and gives
 Red his starter, since they only come out for a player with a team. `--capture-after <seconds>` takes the
-picture after that much real time instead of on frame 160.
+picture after that much real time instead of on frame 160. Take scenery pictures with `--capture-after 8`: right after a start the leaf materials are not all ready on frame 160.
 
 Rules that hold for every change:
 
@@ -170,6 +171,12 @@ The tag build publishes a GitHub release with only the setup exe and the notes f
 [`.github/release/NOTES.md`](../.github/release/NOTES.md). `VERSION` is bumped only in the release
 pull request, once the wave's planned items are done and tested (that PR also updates NOTES.md).
 Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
+
+**What counts as a release pull request:** one from a `release/...` branch, or any pull request into
+`main` whose `VERSION` has no published tag yet. Either way CI builds it clean (no build cache: about 26
+minutes where a cached run takes about 9, so plan a release's times around that), gives it the release's
+own version, and runs the update test. The reviewer names the run whose update-test step passed: the same
+commit in two pull requests carries the first one's green check.
 
 **The update test runs in CI, not on the development PC.** On every release pull request and tag
 build, CI downloads the last published release, lets that version's own game write a save, updates

@@ -142,15 +142,23 @@ jobs:
             $crate = (Select-String -Path $toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
             if ($crate -ne $version) { throw "$toml says version $crate but VERSION is $version; bump them together." }
           }
+          # A release build is a tag build or a release pull request. A release pull request is one from
+          # release/*, or ANY pull request into main whose VERSION has no published tag yet: 0.7.0's first
+          # release pull request came from next/0.7.0, and by the branch-name rule alone its update test was
+          # skipped under a green check (BL-3082). When the tag cannot be looked up, it counts as a release.
+          $release = $false
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version). Bump VERSION first." }
-          } elseif ("$env:GITHUB_HEAD_REF".StartsWith('release/')) {
+            $release = $true
+          } elseif ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and ("$env:GITHUB_HEAD_REF".StartsWith('release/') -or ("$env:GITHUB_BASE_REF" -eq 'main' -and -not (git ls-remote --tags origin "refs/tags/v$version")))) {
             # A release pull request builds the file that will be published: the release's own version,
             # built clean (no cache, below). Its SHA-256 goes into the run's summary and the tag's message.
-            "Release pull request ($env:GITHUB_HEAD_REF): building $version as it will be published"
+            "Release pull request ($env:GITHUB_HEAD_REF into $env:GITHUB_BASE_REF): building $version as it will be published"
+            $release = $true
           } else {
             $version = "$version-dev.$env:GITHUB_RUN_NUMBER"
           }
+          "release=$("$release".ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
           "Building $version"
 
@@ -179,10 +187,11 @@ jobs:
       # This keeps both build folders and the crate downloads between runs, keyed on the exact Rust
       # version and the lock files; an older entry is used as a starting point when they change, and
       # cargo rebuilds only what differs. (Swatinem/rust-cache cleaned the game's folder out of its
-      # cache, so the game still rebuilt in full; a plain cache keeps it.) Release (tag) builds skip
-      # it and build clean.
+      # cache, so the game still rebuilt in full; a plain cache keeps it.) Release builds (a tag, or a
+      # release pull request as the Version step defines one) skip it and build clean: about 26 minutes
+      # where a cached run takes about 9, so a release's timetable counts that.
       - name: Cache compiled Rust builds
-        if: ${{ !startsWith(github.ref, 'refs/tags/') && !startsWith(github.head_ref, 'release/') }}
+        if: ${{ steps.version.outputs.release != 'true' }}
         uses: actions/cache@v6
         with:
           path: |
@@ -245,7 +254,7 @@ jobs:
       # must come through byte-identical and read the same in the new game. It runs here, on the runner,
       # so a release never waits for anyone to fetch a file onto the development PC.
       - name: Update test from the last published release (release pull requests and tag builds)
-        if: ${{ startsWith(github.head_ref, 'release/') || startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ steps.version.outputs.release == 'true' }}
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
