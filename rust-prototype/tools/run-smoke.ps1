@@ -295,5 +295,16 @@ if ($r) {
     $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
     # 1 when the first try lost the graphics device at start and the run was started again (BL-3081).
     $r | Add-Member -NotePropertyName device_lost_retries -NotePropertyValue $deviceLostRetries
+    # The same number in the result file itself, so a later read of the file sees that a run was started
+    # again (the object above lives only as long as its caller). The game's own text is kept as it is.
+    try {
+        $text = [IO.File]::ReadAllText($Result)
+        $at = $text.LastIndexOf('}')
+        if ($at -gt 0 -and $text -notmatch '"device_lost_retries"') {
+            $head = $text.Substring(0, $at).TrimEnd()
+            $comma = if ($head.EndsWith('{')) { '' } else { ',' }
+            [IO.File]::WriteAllText($Result, $head + $comma + '"device_lost_retries":' + $deviceLostRetries + '}' + $text.Substring($at + 1))
+        }
+    } catch { }
 }
 $r

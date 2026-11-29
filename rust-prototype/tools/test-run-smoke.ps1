@@ -61,6 +61,12 @@ try {
             $again = [int]$out.device_lost_retries
             if ($case -in 'lost-once', 'lost-early' -and $again -ne 1) { throw "passed, but device_lost_retries is $again, not 1" }
             if ($case -eq 'pass' -and $again -ne 0) { throw "passed, but device_lost_retries is $again, not 0" }
+            # The result file carries the same number, and is still the game's own JSON around it.
+            if ($case -in 'pass', 'lost-once', 'lost-early') {
+                $inFile = Get-Content -Raw $out.result_file | ConvertFrom-Json
+                if ([string]$inFile.device_lost_retries -ne [string]$again) { throw "the result file says device_lost_retries '$($inFile.device_lost_retries)', the runner $again" }
+                if (-not $inFile.passed -or $inFile.commit -ne $stamp) { throw 'the result file lost the game''s own fields' }
+            }
         } catch {
             $passed = $false
             $why = $_.Exception.Message
