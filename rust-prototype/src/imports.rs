@@ -1,0 +1,69 @@
+//! The game's one line about the player's own game files (BL-2928 step A3, design
+//! SETUP-what-to-add-again.md 3.4, S-3 and D-58): once per version, and only when an import made by an
+//! older version is still waiting after the update (Setup adds again by itself what it can).
+use std::path::Path;
+
+/// The recipe table Setup writes its notes against (installer/recipes.json).
+const RECIPES: &str = include_str!("../../installer/recipes.json");
+
+/// The line, or None when every import Setup's notes describe is current (or nothing was ever added).
+pub(super) fn still_missing(assets: &Path) -> Option<String> {
+    let table: serde_json::Value = serde_json::from_str(RECIPES).ok()?;
+    let mut gains: Vec<String> = Vec::new();
+    for r in table["recipes"].as_array()? {
+        let (Some(group), Some(folder), Some(current)) = (r["group"].as_str(), r["folder"].as_str(), r["recipe"].as_u64()) else { continue };
+        let folder = folder.strip_prefix("assets/").unwrap_or(folder);
+        let Ok(text) = std::fs::read_to_string(assets.join(folder).join("import.json")) else { continue };
+        let notes: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let Some(have) = notes.as_array().into_iter().flatten().find(|n| n["group"] == group).and_then(|n| n["recipe"].as_u64()) else { continue };
+        if have >= current {
+            continue;
+        }
+        for (n, gain) in r["gains"].as_object().into_iter().flatten() {
+            if n.parse::<u64>().is_ok_and(|n| n > have) {
+                if let Some(g) = gain.as_str().filter(|g| !gains.iter().any(|x| x == g)) {
+                    gains.push(g.to_string());
+                }
+            }
+        }
+    }
+    let joined = match gains.as_slice() {
+        [] => return None,
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!("This version can add {joined} from your own game files: open FireRed Reforged 3D Setup from the Start menu."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_names_what_an_older_import_is_still_missing() {
+        let dir = std::env::temp_dir().join(format!("fr3d-imports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in ["music", "battle", "models"] {
+            std::fs::create_dir_all(dir.join(f)).unwrap();
+        }
+        // Nothing added at all: no line.
+        assert_eq!(still_missing(&dir), None);
+        // Current imports: no line.
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":2}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":2}]"#).unwrap();
+        assert_eq!(still_missing(&dir), None);
+        // Older music: one gain.
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":1}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add the missing music from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        // Older Pokemon too: joined with "and".
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
+        assert!(still_missing(&dir).unwrap().contains("the missing music and all 151 Pokémon"));
+        // A newer version's import: no line for it.
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
+        assert!(!still_missing(&dir).unwrap().contains("music"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

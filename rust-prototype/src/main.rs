@@ -15,6 +15,7 @@ mod gamepad;
 mod input_gate;
 mod music;
 mod models;
+mod imports;
 mod persistence;
 mod presentation;
 mod slice_start;
@@ -85,6 +86,8 @@ struct Preferences {
     /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
     /// (false, FireRed's default) does.
     battle_set: bool,
+    /// The version whose line about the player's game files was shown (BL-2928 A3: once per version).
+    import_line: String,
     /// AUTOSAVE (BL-2960): off by default for new and existing configs (D-79).
     autosave: bool,
     actor_scenes: bool,
@@ -142,6 +145,7 @@ impl Preferences {
             roaming: !ini.contains("roaming=0"),
             battle_set: ini.contains("battle_style=set"),
             autosave: ini.contains("autosave=1"),
+            import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
@@ -203,6 +207,8 @@ impl Preferences {
             if self.battle_set { "set" } else { "shift" },
             u8::from(self.autosave)
         );
+        let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
+", self.import_line) };
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -499,6 +505,14 @@ fn main() {
         }
         let _ = std::fs::write(out, serde_json::to_string_pretty(&report).unwrap_or_default());
         return;
+    }
+    // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
+    if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
+        if let Some(line) = imports::still_missing(&asset_root) {
+            persistence.notice = Some((line, 10.));
+            prefs.import_line = env!("CARGO_PKG_VERSION").into();
+            prefs.save();
+        }
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
