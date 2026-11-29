@@ -44,7 +44,9 @@ $root = Split-Path $PSScriptRoot -Parent
 # The commit the game is stamped with when built now: as build.rs works it out, from the same files.
 function Get-BuildCommit([string]$repo) {
     $paths = @('src', 'shaders', 'build.rs', 'Cargo.toml', 'Cargo.lock')
-    $head = git -C $repo rev-parse HEAD
+    # The last commit that changed the game's own files, not HEAD: a commit to tools, documents or CI
+    # leaves the stamp, the build and the results of this build's smokes valid (build.rs does the same).
+    $head = git -C $repo log -1 --format=%H -- @paths
     if ($LASTEXITCODE -or !$head) { return 'unknown' }
     git -C $repo -c core.safecrlf=false diff --quiet HEAD -- @paths
     if (!$LASTEXITCODE) { return $head }
@@ -68,6 +70,15 @@ if (!$Arguments) { $Arguments = @("--$Mode") }
 # A controller on this PC (a real one, or a streaming host's virtual one) must not change a test's
 # result: every smoke but the controller smoke runs with controllers ignored.
 if ($Mode -ne 'pad-smoke' -and !$InPlace) { $Arguments += '--ignore-controllers' }
+if (!$InPlace) {
+    # A test run must not depend on the screen: with the default present mode a hidden window's frames
+    # are held to the display, and with the screen off or a stream's display in use they dropped to four a
+    # second (2026-11-29: one battle case took 31.6 s, and 6.5 s with this switch). P-15.
+    if ($Arguments -notcontains '--no-vsync') { $Arguments += '--no-vsync' }
+    # Nor on chance: without a seed each run's new game draws from the clock, so a battle case could fail
+    # on a miss or a critical hit once in a while. A soak with other seeds passes its own --seed.
+    if ($Arguments -notcontains '--seed') { $Arguments += @('--seed', '20261129') }
+}
 if (!$Exe) { $Exe = Join-Path $root 'target/release/firered-native-prototype.exe' }
 if (!$Assets) { $Assets = Join-Path $root 'output' }
 $Exe = (Resolve-Path $Exe).Path
@@ -145,7 +156,11 @@ $quoted = $Arguments | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^"
 $start = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $startTime = Get-Date
 $how = @{ FilePath = $game; ArgumentList = $quoted; WorkingDirectory = $dir; WindowStyle = 'Hidden'; PassThru = $true }
-if ($Log) { $how.RedirectStandardOutput = "$Log.log"; $how.RedirectStandardError = "$Log-errors.log" }
+# What the game printed is kept for every run, in the run's own folder unless -Log names another place:
+# a run that fails once in thirty leaves its reason behind.
+if (!$Log) { $Log = Join-Path $dir $Mode }
+$how.RedirectStandardOutput = "$Log.log"
+$how.RedirectStandardError = "$Log-errors.log"
 $p = Start-Process @how
 $null = $p.Handle  # keeps the exit code readable after the process ends
 if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
