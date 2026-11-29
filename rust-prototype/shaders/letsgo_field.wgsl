@@ -79,6 +79,7 @@ const F_LETSGO_CHAR: u32 = 4096u;
 const F_LOOK_ALBEDO: u32 = 8192u;
 const F_LOOK_LIGHT: u32 = 16384u;
 const F_CLASSIC_COLOUR: u32 = 32768u;
+const F_FOLIAGE: u32 = 65536u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
 const PI: f32 = 3.141592653589793;
@@ -90,6 +91,9 @@ const SHADOW_SIDE: f32 = 0.45;
 // luminance and 1.33 times the saturation (a 1.55 mix away from grey gives that).
 const DERIVED_DARK: f32 = 0.64;
 const DERIVED_SAT: f32 = 1.55;
+// Foliage's shaded side: this bright against its lit side (Let's Go's trees keep their shade light).
+const FOLIAGE_SHADE: f32 = 0.8;
+const FOLIAGE_GAIN: f32 = 1.0;
 
 #ifndef PREPASS_PIPELINE
 // The light table stores its band weights as plain bytes; Bevy loads it as an sRGB colour image.
@@ -155,6 +159,25 @@ fn classic_colour(c: vec3<f32>, pbr_input: PbrInput) -> vec3<f32> {
         return c;
     }
     return tint * (dot(c, LUMA) / t);
+}
+
+// Foliage (BL-3047 LS-14a): Let's Go's trees and tall grass shade as one soft mass. The importer gave
+// canopies rounded normals; both sides of a leaf card use them as they are (no flip for the back face, which
+// is what made leaf cards read as dark shards), the light falls off over a wide soft step, and the shaded
+// side is the colour tinted by the material's own shadow colour at the same brightness as Let's Go's.
+fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
+    let col = pbr_input.material.base_color.rgb;
+    var p = pbr_input;
+    p.N = normalize(in.world_normal);
+    let l = char_light(p);
+    let lit = 1.0 - smoothstep(0.3, 0.7, l.turn);
+    let s = lg.shadow.rgb;
+    let tint = s / max(dot(s, LUMA), 1e-4);
+    let sdw = col * tint * FOLIAGE_SHADE;
+    // As bright as the scene's sun-lit white makes the texture (no extra gain: the material's tune is for
+    // people and Pokemon).
+    let level = l.full / lg.light_ref * FOLIAGE_GAIN;
+    return (col * lit + sdw * (1.0 - lit)) * level;
 }
 
 // Let's Go character shading (BL-2946): see the top of this file.
@@ -226,6 +249,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(pbr_input.material.base_color.rgb * lg.light_ref, 1.0);
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
+    } else if ((lg.flags & F_FOLIAGE) != 0u) {
+        out.color = vec4<f32>(foliage_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else {
         out.color = apply_pbr_lighting(pbr_input);
     }

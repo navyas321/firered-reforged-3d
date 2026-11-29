@@ -134,7 +134,8 @@ def one_tree(mdl, texdir, out, materials, near):
         return ((cols[0][a][0] + cols[0][b][0] + cols[0][c][0]) / 3, (cols[0][a][2] + cols[0][b][2] + cols[0][c][2]) / 3)
     # trees are ~2-3 m apart: take every triangle within 130 units (XZ) of the trunk nearest `near`
     canopy = [t for t in tris if 'miki' not in m['materials'][t[0]]['name']]
-    seed = min(canopy, key=lambda t: math.dist(xz(t), near))
+    # near=None: the first tree of its kind in the model
+    seed = canopy[0] if near is None else min(canopy, key=lambda t: math.dist(xz(t), near))
     near_c = [xz(t) for t in canopy if math.dist(xz(t), xz(seed)) < 150]
     bx = sum(p[0] for p in near_c) / len(near_c)
     bz = sum(p[1] for p in near_c) / len(near_c)
@@ -175,6 +176,11 @@ def main(romfs, out):
     mdl = max(tfiles, key=lambda f: len(f[1]))[1]
     manifest['tree'] = dict(path='letsgo/kit/tree.glb', source='area02/town001_00 tree cluster',
                             **one_tree(mdl, area, os.path.join(kit, 'tree.glb'), {'tree001_newsha1', 'area02_tree2_tree_miki'}, (0, 1500)))
+    # Two more of Pallet's tree kinds, so a row of trees is not one tree repeated (LS-14, D-190)
+    for name, leaf in (('tree2', 'tree002_newsha'), ('tree3', 'tree006_sha')):
+        mats = {leaf, 'area02_tree2_tree_miki'}
+        manifest[name] = dict(path='letsgo/kit/%s.glb' % name, source='area02/town001_00 ' + leaf,
+                              **one_tree(mdl, area, os.path.join(kit, name + '.glb'), mats, None))
     # Route 1's signpost (LS-6): the wooden post Let's Go stands at its route signs and tips
     rfiles = gfpak.read(os.path.join(field, 'area02', 'road001_00.gfpak'))
     rmdl = max(rfiles, key=lambda f: len(f[1]))[1]

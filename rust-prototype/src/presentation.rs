@@ -23,6 +23,8 @@ pub(super) struct Art {
     kit_grass: Handle<StandardMaterial>,
     kit_path: Handle<StandardMaterial>,
     kit_tree: Handle<Scene>,
+    /// More of Pallet's tree kinds, mixed by cell with kit_tree (LS-14), when the import has them.
+    kit_trees_more: Vec<Handle<Scene>>,
     /// Route 1's signpost (BL-3047 W1, LS-6), when the player's import has it (Setup's kit recipe 2).
     kit_signpost: Option<Handle<Scene>>,
     /// Pallet Town's white fence, one section along x, and its length in tiles (BL-3047, LS-5).
@@ -311,6 +313,11 @@ pub(super) fn setup(
         kit_grass,
         kit_path,
         kit_tree: scene("letsgo/kit/tree.glb"),
+        kit_trees_more: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit");
+            ["tree2", "tree3"].iter().filter(|n| kit.join(format!("{n}.glb")).exists()).map(|n| scene(&format!("letsgo/kit/{n}.glb"))).collect()
+        },
         kit_signpost: {
             let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
             let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/signpost.glb");
@@ -1106,7 +1113,12 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         if terrain && lg_tree_near(tx, tz) {
                             // a Let's Go tree already stands here
                         } else if kit {
-                            piece(c, &a.kit_tree, Vec3::new(tx, lift(tx, tz), tz), x * 31 + z * 17, 0.8, 0.012);
+                            // Kinds mixed by cell, so a row is not one tree repeated (LS-14).
+                            let seed = x * 31 + z * 17;
+                            let kinds = 1 + a.kit_trees_more.len();
+                            let kind = (seed / 7 + x / 2 * 3 + z / 2) % kinds;
+                            let tree = if kind == 0 { &a.kit_tree } else { &a.kit_trees_more[kind - 1] };
+                            piece(c, tree, Vec3::new(tx, lift(tx, tz), tz), seed, 0.8, 0.012);
                         } else {
                             tree(c, &a, x as f32 + 0.5, z as f32 + 0.5);
                         }
