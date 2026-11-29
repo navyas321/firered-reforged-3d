@@ -62,8 +62,15 @@ impl Entry {
     }
 }
 
-/// The entries shown: FireRed's order, each once it is earned (POKéMON with a team) and once its screen
-/// is built (POKéDEX, BAG and the Trainer Card come with steps L3 to L6).
+/// The entries shown: FireRed's order, each once it is earned (POKéDEX once the player has it, POKéMON
+/// with a team).
+pub(super) fn menu_entries(has_team: bool, has_dex: bool) -> Vec<Entry> {
+    let mut v = if has_dex { vec![Entry::Pokedex] } else { Vec::new() };
+    v.extend(entries(has_team));
+    v
+}
+
+/// The entries without the POKéDEX.
 pub(super) fn entries(has_team: bool) -> Vec<Entry> {
     let mut v = Vec::new();
     if has_team {
@@ -153,6 +160,7 @@ enum Back {
     Team,
     Bag,
     Card,
+    Dex,
     Settings,
 }
 
@@ -180,8 +188,8 @@ pub(super) struct StartMenu {
 
 impl StartMenu {
     /// The highlighted entry (the smokes walk the menu by entry, not by counting presses).
-    pub fn current(&self, has_team: bool) -> Option<Entry> {
-        let list = entries(has_team);
+    pub fn current(&self, has_team: bool, has_dex: bool) -> Option<Entry> {
+        let list = menu_entries(has_team, has_dex);
         list.get(self.cursor.min(list.len().saturating_sub(1))).copied()
     }
     /// The field leaves the keys alone while the menu is open or changed this frame.
@@ -219,6 +227,7 @@ pub(super) fn controls(
     time: Res<Time<Real>>,
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut card: ResMut<super::trainer_card::TrainerCard>,
+    mut dex: ResMut<super::pokedex_screen::PokedexScreen>,
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
@@ -234,6 +243,12 @@ pub(super) fn controls(
     // Back from a screen the menu opened.
     match menu.back_to {
         Some(Back::Team) if !team.open => {
+            menu.back_to = None;
+            menu.open = true;
+            menu.just_changed = true;
+            return;
+        }
+        Some(Back::Dex) if !dex.open => {
             menu.back_to = None;
             menu.open = true;
             menu.just_changed = true;
@@ -260,7 +275,7 @@ pub(super) fn controls(
         Some(_) => return,
         None => {}
     }
-    let list = entries(!session.state.party.is_empty());
+    let list = menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     if !menu.open {
         if keys.just_pressed(KeyCode::Enter) && can_open(&p, &s, &battle, director.returning(), &field, &session, &team) {
             menu.open = true;
@@ -334,6 +349,12 @@ pub(super) fn controls(
                 team.open_at(false);
                 menu.back_to = Some(Back::Team);
             }
+            Action::Open(Entry::Pokedex) => {
+                menu.open = false;
+                menu.just_changed = true;
+                dex.open = true;
+                menu.back_to = Some(Back::Dex);
+            }
             Action::Open(Entry::Player) => {
                 menu.open = false;
                 menu.just_changed = true;
@@ -386,7 +407,7 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let list = entries(!session.state.party.is_empty());
+    let list = menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     let cursor = menu.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
     let state = format!(
@@ -590,6 +611,9 @@ mod tests {
             assert_eq!(press(&e, c, Press::Back), (c, Action::Close));
             assert_eq!(press(&e, c, Press::PartyOrder), (c, Action::Open(Entry::Pokemon)));
         }
+        // POKéDEX first, once the player has it (FireRed's order).
+        assert_eq!(menu_entries(true, true)[..2], [Entry::Pokedex, Entry::Pokemon]);
+        assert_eq!(menu_entries(true, false)[0], Entry::Pokemon);
         // Without a team, party order does nothing.
         let none = entries(false);
         assert_eq!(press(&none, 0, Press::PartyOrder), (0, Action::Stay));

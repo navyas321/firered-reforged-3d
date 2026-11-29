@@ -268,6 +268,8 @@ pub const SCREEN_COLUMN_GAP: f32 = 24.;
 /// The Trainer Card's panel and its badge discs.
 pub const CARD_PANEL_W: f32 = 760.;
 pub const BADGE_DISC: f32 = 56.;
+/// The Pokédex list's rows.
+pub const GAP_DEX_ROWS: f32 = 6.;
 pub const KEY_H: f32 = 46.;
 pub const NAME_SLOT_W: f32 = 34.;
 pub const NAME_SLOT_H: f32 = 40.;

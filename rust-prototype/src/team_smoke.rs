@@ -15,7 +15,7 @@
 //! team-summary-skills, team-summary-moves and team-nickname (.png, with -no-models or -one-missing
 //! added in those runs) next to the exe; the result to team-smoke-result.json; exit 1 on failure.
 use super::ui_parts::Portrait;
-use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, persistence, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
+use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, persistence, pokedex_screen, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::text::TextLayoutInfo;
@@ -94,7 +94,7 @@ pub(super) fn drive(
     ),
     window: Query<&Window, With<PrimaryWindow>>,
     mut exit: MessageWriter<AppExit>,
-    (menu, pictures, bag, bag_shown, card): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>),
+    (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -361,7 +361,55 @@ pub(super) fn drive(
             sm.step = 18;
             sm.wait = 30;
         }
-        // POKeMON (the cursor starts on it) opens the Team screen.
+        // The menu opens on POKeDEX (the quick start gives the Pokédex, BL-2981): open it first.
+        18 if menu.current(true, true) == Some(start_menu::Entry::Pokedex) => {
+            keys.press(KeyCode::Space);
+            sm.step = 90;
+            sm.wait = 20;
+        }
+        90 => {
+            let d = &dex.shown;
+            let ok = dex.open && !menu.open && d.rows.len() == pokedex_screen::ROWS && d.rows[0].0 == 1 && d.owned >= 1 && d.seen >= d.owned
+                && d.rows.iter().any(|r| r.2) && d.rows.iter().any(|r| r.1 == "-----");
+            sm.check("POKeDEX opens: the Kanto list from No. 001, caught and unseen rows, SEEN and OWN", ok, format!("open {}, {d:?}", dex.open));
+            let caught_panel = d.panel.len() == 5 && d.panel[1].ends_with(" POKéMON") && d.panel[2].starts_with("HT ") && d.panel[3].starts_with("WT ") && !d.panel[4].is_empty();
+            sm.check("the first kind (the starter, caught): category, height, weight and FireRed's entry", caught_panel, format!("{:?}", d.panel));
+            let wide = overflow(dex.root);
+            sm.check("the Pokédex: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "pokedex");
+            sm.step = 91;
+            sm.wait = 10;
+        }
+        91 => {
+            keys.press(KeyCode::KeyE);
+            sm.step = 92;
+            sm.wait = 10;
+        }
+        92 => {
+            sm.check("RB jumps a page", dex.cursor == pokedex_screen::ROWS, format!("cursor {}", dex.cursor));
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 93;
+            sm.wait = 10;
+        }
+        93 => {
+            let unseen = dex.shown.panel == ["-----"];
+            sm.check("an unseen kind shows -----", dex.cursor == pokedex_screen::ROWS - 1 && unseen, format!("cursor {}, {:?}", dex.cursor, dex.shown.panel));
+            shot(sm, &mut c, "pokedex-unseen");
+            sm.step = 94;
+            sm.wait = 10;
+        }
+        94 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 95;
+            sm.wait = 20;
+        }
+        95 => {
+            sm.check("B closes the Pokédex and the menu comes back", !dex.open && menu.open, format!("dex {}, start menu {}", dex.open, menu.open));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 18;
+            sm.wait = 10;
+        }
+        // POKeMON opens the POKeMON screen.
         18 => {
             keys.press(KeyCode::Space);
             sm.step = 19;

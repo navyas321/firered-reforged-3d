@@ -141,7 +141,31 @@ nature_text = read('src/data/text/nature_names.h')
 nature_bodies = strings(nature_text, r'static const u8 (s\w+NatureName)\[\]\s*=\s*_\("([^"]*)"\)')
 nature_names = {nature_ids[k]: nature_bodies[v] for k, v in re.findall(r'\[(NATURE_\w+)\]\s*=\s*(s\w+NatureName)', nature_text) if k in nature_ids and v in nature_bodies}
 count = max(ability_names) + 1
+# The Pokédex's words (BL-2981): each kind's category and FireRed's own entry text (pokedex_text_fr.h;
+# LeafGreen's differ), by National Pokédex number. The entry's line breaks become spaces.
+dex_entries_text = read('src/data/pokemon/pokedex_entries.h')
+# Two entries differ between FireRed's first release and Rev 1 (#if REVISION): the preprocessor picks the
+# first release's, as the importers' other tables do (REVISION is not defined).
+dex_text = cpp(read('src/data/pokemon/pokedex_text_fr.h'))
+dex_bodies = {}
+for name, body in re.findall(r'const u8 (g\w+PokedexText)\[\]\s*=\s*_\(\s*((?:"(?:[^"\\]|\\.)*"\s*)+)\);', dex_text):
+    dex_bodies[name] = ' '.join(part.replace('\\n', ' ') for part in re.findall(r'"((?:[^"\\]|\\.)*)"', body)).replace('  ', ' ').strip()
+dex_categories = {}
+dex_descriptions = {}
+for dex_name, body in re.findall(r'\[(NATIONAL_DEX_\w+)\]\s*=\s*\{(.*?)\n\s*\},', dex_entries_text, re.S):
+    if dex_name not in ids or dex_name == 'NATIONAL_DEX_NONE':
+        continue
+    category = re.search(r'\.categoryName\s*=\s*_\("([^"]*)"\)', body)
+    description = re.search(r'\.description\s*=\s*(g\w+PokedexText)', body)
+    if category:
+        dex_categories[str(ids[dex_name])] = category[1]
+    if description and description[1] in dex_bodies:
+        dex_descriptions[str(ids[dex_name])] = dex_bodies[description[1]]
+assert dex_categories['1'] == 'SEED' and dex_descriptions['1'].startswith('There is a plant seed on its back')
+assert len(dex_categories) >= 386 and len(dex_descriptions) >= 386, (len(dex_categories), len(dex_descriptions))
 text = dict(
+    dex_categories=dex_categories,
+    dex_descriptions=dex_descriptions,
     move_names=move_names,
     move_descriptions=move_descriptions,
     ability_names=[ability_names.get(i, '') for i in range(count)],

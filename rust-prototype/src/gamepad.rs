@@ -1062,7 +1062,7 @@ pub(super) fn pad_smoke(
             t.wait = 20;
         }
         // Down until SAVE, past whatever entries come before it (BAG, RED).
-        18 if t.mark != "down-released" && menu.current(!session.state.party.is_empty()) != Some(super::start_menu::Entry::Save) => {
+        18 if t.mark != "down-released" && menu.current(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)) != Some(super::start_menu::Entry::Save) => {
             out.push(b(B::DPadDown, 0.0));
             t.mark = "down-released".into();
             t.step = step;

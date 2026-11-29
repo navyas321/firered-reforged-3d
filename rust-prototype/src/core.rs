@@ -14,6 +14,11 @@ pub struct Species {
     /// National Pokédex number (0 where the data has none).
     #[serde(default)]
     pub dex: u16,
+    /// Height in decimetres and weight in hectograms (pokedex_entries.h).
+    #[serde(default)]
+    pub height_dm: u16,
+    #[serde(default)]
+    pub weight_hg: u16,
 }
 #[derive(Deserialize)]
 pub struct Move {
@@ -53,6 +58,11 @@ pub struct Text {
     pub ability_descriptions: Vec<String>,
     #[serde(default)]
     pub nature_names: Vec<String>,
+    /// The Pokédex's category and FireRed's entry text, by National Pokédex number (BL-2981).
+    #[serde(default)]
+    pub dex_categories: HashMap<String, String>,
+    #[serde(default)]
+    pub dex_descriptions: HashMap<String, String>,
 }
 impl Text {
     pub fn move_name(&self, id: u16) -> Option<&str> {
