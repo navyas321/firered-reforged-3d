@@ -386,6 +386,18 @@ pub fn flail_power(hp: u16, most: u16) -> u16 {
     TABLE.iter().find(|(at, _)| fraction <= *at).map_or(20, |(_, power)| *power)
 }
 
+/// Cmd_hiddenpowercalc (battle_script_commands.c 8503-8529): the power and the type from the IVs, read in the
+/// source's order HP, ATTACK, DEFENSE, SPEED, SP. ATK, SP. DEF (Mon.ivs's order, the stats' order).
+pub fn hidden_power(iv: [u16; 6]) -> (u16, u8) {
+    let bits = |n: u16| iv.iter().enumerate().fold(0u32, |all, (i, v)| all | (u32::from((v >> n) & 1) << i));
+    let power = (40 * bits(1) / 63 + 30) as u16;
+    let mut ty = (15 * bits(0) / 63 + 1) as u8;
+    if ty >= 9 {
+        ty += 1; // past TYPE_MYSTERY
+    }
+    (power, ty)
+}
+
 /// A battler's friendship: the party Pokémon's own, or its kind's base friendship (gBaseStats[].friendship) for
 /// one made for the battle.
 fn friendship(data: &BattleData, m: &battle::Mon) -> Option<u8> {
@@ -2070,16 +2082,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_hiddenpowercalc: power 30 to 70 from the second bit of each IV, the type from the lowest bits
             // (FIGHTING to DARK, MYSTERY skipped); the type also picks physical or special (today's split aside).
-            "hiddenpowercalc" => {
-                let iv = b.mons[actor].ivs; // HP, ATTACK, DEFENSE, SPEED, SP. ATK, SP. DEF, as the source reads them
-                let bit = |n: u16| iv.iter().enumerate().fold(0u32, |all, (i, v)| all | (u32::from((v >> n) & 1) << i));
-                r.dynamic_power = (40 * bit(1) / 63 + 30) as u16;
-                let mut ty = (15 * bit(0) / 63 + 1) as u8;
-                if ty >= 9 {
-                    ty += 1; // past TYPE_MYSTERY
-                }
-                r.mv.move_type = ty;
-            }
+            "hiddenpowercalc" => (r.dynamic_power, r.mv.move_type) = hidden_power(b.mons[actor].ivs),
             // Cmd_maxattackhalvehp: BELLY DRUM, with ATTACK below +6 and more HP than half the most (at least 1):
             // ATTACK to +6 and half the most HP as damage to the user; otherwise it jumps (fails).
             "maxattackhalvehp" => {
@@ -5117,6 +5120,65 @@ old {:?}", new.log, old.log);
         let (_, hit, _) = turn("MOVE_REVENGE", "MOVE_TACKLE");
         let (_, not_hit, _) = turn("MOVE_REVENGE", "MOVE_SPLASH");
         assert!(hit > not_hit * 3 / 2, "{hit} {not_hit}");
+        set_on(false);
+    }
+
+    /// M3 (Fable's review of part 29): HIDDEN POWER with uneven IVs, so a wrong order of the six would show. Type:
+    /// 31, 30, 31, 30, 31, 30 give typeBits 21, 15 x 21 / 63 + 1 = 6, BUG (SPEED and SP. ATK swapped would give
+    /// GROUND). Power: only SP. DEF's second bit gives 50, only HP's gives 30; in a battle the damage follows.
+    #[test]
+    fn hidden_power_reads_the_ivs_in_order() {
+        let (d, all) = data();
+        assert_eq!(hidden_power([31, 30, 31, 30, 31, 30]), (70, 6));
+        assert_eq!(hidden_power([31, 30, 31, 31, 30, 30]).1, 4, "SPEED and SP. ATK swapped: GROUND");
+        assert_eq!(hidden_power([0, 0, 0, 0, 0, 2]), (50, 1));
+        assert_eq!(hidden_power([2, 0, 0, 0, 0, 0]), (30, 1));
+        let dealt = |ivs: [u16; 6]| {
+            let mut b = Battle::new(&d, 8);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 50, &["MOVE_HIDDEN_POWER"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 50, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [11, 11];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[0].ivs = ivs;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        // Both FIGHTING (neutral on WATER), same draws: the damage goes as the power, 50 against 30.
+        let (fifty, thirty) = (dealt([0, 0, 0, 0, 0, 2]), dealt([2, 0, 0, 0, 0, 0]));
+        assert!(fifty * 3 > thirty * 4 && fifty * 3 < thirty * 6, "{fifty} {thirty}");
+    }
+
+    /// M3 (Fable, part 31): under the split COUNTER and MIRROR COAT go by the move's category, without it by its
+    /// type (RULES-modern-mechanics.md section 3). VINE WHIP: physical by category, special by its GRASS type
+    /// (FIRE PUNCH has no row in today's category table, D-111's 52 moves).
+    #[test]
+    fn counter_and_mirror_coat_follow_the_split() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let returned = |mine: &str, split: bool| {
+            (1..50)
+                .map(|seed| {
+                    let (mut b, d2) = engine_battle(&d, &all, seed, &[mine], &["MOVE_VINE_WHIP"]);
+                    b.split = split;
+                    b.mons[0].stats[0] = 999;
+                    b.mons[0].hp = 999;
+                    b.mons[1].stats[0] = 999;
+                    b.mons[1].hp = 999;
+                    b.mons[1].types = [0, 0];
+                    b.play(&d2, 0).unwrap();
+                    (999 - b.mons[0].hp, 999 - b.mons[1].hp, b.log.iter().any(|l| l.ends_with("missed!")))
+                })
+                .find(|t| !t.2)
+                .map(|(taken, dealt, _)| (taken > 0, dealt == taken * 2 && taken > 0))
+                .unwrap()
+        };
+        assert_eq!(returned("MOVE_COUNTER", true), (true, true), "split: VINE WHIP is physical");
+        assert_eq!(returned("MOVE_MIRROR_COAT", true), (true, false));
+        assert_eq!(returned("MOVE_MIRROR_COAT", false), (true, true), "no split: GRASS is special");
+        assert_eq!(returned("MOVE_COUNTER", false), (true, false));
         set_on(false);
     }
 
