@@ -28,6 +28,8 @@ mod style_sheet;
 mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
+mod name_entry;
+mod pokemon_screen;
 mod team_screen;
 mod team_smoke;
 mod service_smoke;
@@ -817,7 +819,8 @@ fn main() {
         .init_resource::<gamepad::Pad>()
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw).chain())
+        .init_resource::<pokemon_screen::PokemonScreen>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -1314,8 +1317,8 @@ fn hud(
     (field, mut shown, team, menu): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>, Res<start_menu::StartMenu>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
 ) {
-    // The start menu covers the text box (BL-2977).
-    let show = (!p.hud_hidden || text_box_needed(&p, &s, &session, &field) || team.open) && !menu.open;
+    // The start menu and the POKéMON screen cover the text box (BL-2977, BL-2978).
+    let show = (!p.hud_hidden || text_box_needed(&p, &s, &session, &field)) && !menu.open && !team.open;
     if shown.0 != show {
         shown.0 = show;
     }
@@ -1323,8 +1326,6 @@ fn hud(
     let pad_ui = pad.shows_pad();
     let mut body = if p.menu {
         gamepad::settings_text(&pad, |k| setting_on(&p, k), p.reset_pending, !pad_ui)
-    } else if team.open {
-        team_screen::lines(&team, &session, pad_ui, &pad).0
     } else if slice_start::needs_starter(&p, &session) && s.game.dialogue.is_none() {
         format!(
             "{}\n{}\nThen explore Pallet Town and Route 1: tall grass has wild Pokemon. {}: Settings",
@@ -1386,7 +1387,7 @@ fn hud(
         text.0 = body;
     }
     // The Team screen's slots and PC line follow, each in its own colour.
-    let lines = if team.open && !p.menu { team_screen::lines(&team, &session, pad_ui, &pad).1 } else { Vec::new() };
+    let lines: Vec<(String, bool)> = Vec::new();
     for (line, mut span, mut color) in &mut spans {
         let (want, grey) = lines.get(line.0).map_or((String::new(), false), |(t, g)| (format!("\n{t}"), *g));
         if span.0 != want {

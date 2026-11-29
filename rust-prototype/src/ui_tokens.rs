@@ -259,6 +259,12 @@ pub const STEPPER_GAP: f32 = 16.;
 pub const STEPPER_W: f32 = 120.;
 pub const SPEAKER_H: f32 = 30.;
 pub const KEY_GAP: f32 = 8.;
+/// The name entry's PAGE, BACK and OK keys.
+pub const KEY_BUTTON_W: f32 = 120.;
+/// A full screen's body under the header: space above, below (help line and prompt bar) and between columns.
+pub const SCREEN_TOP_GAP: f32 = 18.;
+pub const SCREEN_BOTTOM_GAP: f32 = 112.;
+pub const SCREEN_COLUMN_GAP: f32 = 24.;
 pub const KEY_H: f32 = 46.;
 pub const NAME_SLOT_W: f32 = 34.;
 pub const NAME_SLOT_H: f32 = 40.;

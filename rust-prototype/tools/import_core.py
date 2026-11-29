@@ -118,6 +118,40 @@ pokemon = read('src/pokemon.c')
 natures = [[int(n) for n in row.split(',')] for row in re.findall(
     r'\[NATURE_\w+\]\s*=\s*\{([^}]+)\}', pokemon)]
 
+# The words the summary and learning screens show (BL-2978): move names and descriptions, ability names
+# and descriptions, nature names, from the decompilation's own text. A description's line breaks (the
+# GBA's narrow box) become spaces; the game wraps the line to its own box.
+def strings(text, pattern):
+    return {m[0]: m[1].replace('\\n', ' ') for m in re.findall(pattern, text)}
+def defines(path, prefix_name):
+    return {k: int(v, 0) for k, v in re.findall(r'^#define\s+(' + prefix_name + r'\w+)\s+(\d+|0x[0-9A-Fa-f]+)\s*$', read(path), re.M)}
+move_name_text = read('src/data/text/move_names.h')
+move_names = {str(ids[k]): v for k, v in strings(move_name_text, r'\[(MOVE_\w+)\]\s*=\s*_\("([^"]*)"\)').items() if k in ids and k != 'MOVE_NONE'}
+desc_text = read('src/move_descriptions.c')
+desc_bodies = strings(desc_text, r'const u8 (gMoveDescription_\w+)\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)')
+move_descriptions = {str(ids[k]): desc_bodies[v] for k, v in re.findall(r'\[(MOVE_\w+)\s*-\s*1\]\s*=\s*(gMoveDescription_\w+)', desc_text) if k in ids and v in desc_bodies}
+ability_ids = defines('include/constants/abilities.h', 'ABILITY_')
+ability_text = read('src/data/text/abilities.h')
+ability_bodies = strings(ability_text, r'static const u8 (s\w+Description)\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)')
+names_block = ability_text[ability_text.index('gAbilityNames'):]
+ability_names = {ability_ids[k]: v for k, v in strings(names_block, r'\[(ABILITY_\w+)\]\s*=\s*_\("([^"]*)"\)').items() if k in ability_ids}
+ability_descriptions = {ability_ids[k]: ability_bodies[v] for k, v in re.findall(r'\[(ABILITY_\w+)\]\s*=\s*(s\w+Description)', ability_text) if k in ability_ids and v in ability_bodies}
+nature_ids = defines('include/constants/pokemon.h', 'NATURE_')
+nature_text = read('src/data/text/nature_names.h')
+nature_bodies = strings(nature_text, r'static const u8 (s\w+NatureName)\[\]\s*=\s*_\("([^"]*)"\)')
+nature_names = {nature_ids[k]: nature_bodies[v] for k, v in re.findall(r'\[(NATURE_\w+)\]\s*=\s*(s\w+NatureName)', nature_text) if k in nature_ids and v in nature_bodies}
+count = max(ability_names) + 1
+text = dict(
+    move_names=move_names,
+    move_descriptions=move_descriptions,
+    ability_names=[ability_names.get(i, '') for i in range(count)],
+    ability_descriptions=[ability_descriptions.get(i, '') for i in range(count)],
+    nature_names=[nature_names[i] for i in range(25)],
+)
+assert len(move_names) == 354 and len(move_descriptions) == 354, (len(move_names), len(move_descriptions))
+assert move_names[str(ids['MOVE_TACKLE'])] == 'TACKLE' and nature_names[0] == 'HARDY' and len(nature_names) == 25
+assert ability_names[ability_ids['ABILITY_OVERGROW']] == 'OVERGROW' and all(text['ability_descriptions'][1:])
+
 for path in ['src/item.c', 'src/event_data.c', 'src/new_game.c', 'include/random.h', 'src/random.c',
              'include/constants/flags.h', 'include/constants/vars.h']:
     read(path)
@@ -125,7 +159,7 @@ assert len(species) == 411 and len(moves) == 356 and len(natures) == 25
 assert all('learnset' in s for s in species.values())
 assert sorted(s['dex'] for s in species.values() if 'dex' in s) == list(range(1, 387))
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids,
-    natures=natures, experience=experience)
+    natures=natures, experience=experience, text=text)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',

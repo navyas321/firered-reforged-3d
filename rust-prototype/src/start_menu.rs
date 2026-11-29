@@ -291,9 +291,8 @@ pub(super) fn controls(
             Action::Open(Entry::Pokemon) => {
                 menu.open = false;
                 menu.just_changed = true;
-                team.open = true;
-                team.cursor = 0;
-                team.picked = None;
+                // The POKéMON screen with its actions (X / T opens it straight into party order instead).
+                team.open_at(false);
                 menu.back_to = Some(Back::Team);
             }
             Action::Open(Entry::Option) => {
@@ -369,6 +368,7 @@ pub(super) fn draw(
             gender: gender(&session.data, m),
             status: if m.hp == 0 { Some("FNT") } else { status_word(m.status) },
             portrait: Some(portraits.picture(i)),
+            tag: None,
         })
         .collect();
     let time = play_clock(session.state.play_seconds);
@@ -483,7 +483,7 @@ pub(super) fn portraits_for_team(
 }
 
 /// FireRed's battle-box word for a status (D-51).
-fn status_word(status: u32) -> Option<&'static str> {
+pub(super) fn status_word(status: u32) -> Option<&'static str> {
     if status & 7 != 0 {
         Some("SLP")
     } else if status & (1 << 3) != 0 || status & (1 << 7) != 0 {

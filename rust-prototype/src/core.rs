@@ -11,6 +11,9 @@ pub struct Species {
     pub abilities: [u8; 2],
     pub learnset: Vec<[u16; 2]>,
     pub fields: HashMap<String, String>,
+    /// National Pokédex number (0 where the data has none).
+    #[serde(default)]
+    pub dex: u16,
 }
 #[derive(Deserialize)]
 pub struct Move {
@@ -32,6 +35,32 @@ pub struct Data {
     pub ids: HashMap<String, u16>,
     pub natures: Vec<[i16; 5]>,
     pub experience: Vec<Vec<u32>>,
+    /// The words of the summary and learning screens (BL-2978), from the decompilation's text.
+    #[serde(default)]
+    pub text: Text,
+}
+/// FireRed's names and descriptions: moves by id (as a string key, as JSON keeps them), abilities and
+/// natures by index.
+#[derive(Deserialize, Default)]
+pub struct Text {
+    #[serde(default)]
+    pub move_names: HashMap<String, String>,
+    #[serde(default)]
+    pub move_descriptions: HashMap<String, String>,
+    #[serde(default)]
+    pub ability_names: Vec<String>,
+    #[serde(default)]
+    pub ability_descriptions: Vec<String>,
+    #[serde(default)]
+    pub nature_names: Vec<String>,
+}
+impl Text {
+    pub fn move_name(&self, id: u16) -> Option<&str> {
+        self.move_names.get(&id.to_string()).map(String::as_str)
+    }
+    pub fn move_description(&self, id: u16) -> Option<&str> {
+        self.move_descriptions.get(&id.to_string()).map(String::as_str)
+    }
 }
 impl Data {
     pub fn source() -> Self {

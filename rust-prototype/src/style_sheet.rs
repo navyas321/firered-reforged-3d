@@ -108,7 +108,7 @@ fn spawn_wide(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
             .with_children(|col| {
                 section(col, kit, "Portraits of wide and long kinds: whole, smaller in the disc, never cut", |r| {
                     for (i, name) in WIDE.iter().enumerate() {
-                        let info = CardInfo { name: (*name).into(), level: 30, hp: 90, max_hp: 90, gender: None, status: None, portrait: pictures.get(i).cloned() };
+                        let info = CardInfo { name: (*name).into(), level: 30, hp: 90, max_hp: 90, gender: None, status: None, portrait: pictures.get(i).cloned(), tag: None };
                         parts::card(r, kit, &info, CardState::Normal, Accent::Flame);
                     }
                 });
@@ -306,6 +306,7 @@ fn card_infos(session: &persistence::Session, pictures: &[Portrait]) -> Vec<Card
             gender: TEAM.get(i).and_then(|e| e.4),
             status: if m.hp == 0 { Some("FNT") } else if m.status & (1 << 3) != 0 { Some("PSN") } else { None },
             portrait: pictures.get(i).cloned(),
+            tag: None,
         })
         .collect()
 }
@@ -326,10 +327,10 @@ fn section(p: &mut ChildSpawnerCommands, kit: &Kit, title: &str, build: impl FnO
 /// Every part in every state, on one sheet 1280 x 2160 at the 720p layout.
 fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
     let pic = |i: usize| pictures.get(i).cloned();
-    let sample = CardInfo { name: "CHARMANDER".into(), level: 14, hp: 41, max_hp: 41, gender: Some(Gender::Male), status: None, portrait: pic(0) };
-    let poisoned = CardInfo { name: "PIKACHU".into(), level: 8, hp: 18, max_hp: 23, gender: None, status: Some("PSN"), portrait: pic(2) };
-    let fainted = CardInfo { name: "MANKEY".into(), level: 6, hp: 0, max_hp: 22, gender: Some(Gender::Female), status: Some("FNT"), portrait: pic(5) };
-    let low = CardInfo { name: "BUTTERFREE".into(), level: 10, hp: 5, max_hp: 31, gender: Some(Gender::Female), status: None, portrait: pic(3) };
+    let sample = CardInfo { name: "CHARMANDER".into(), level: 14, hp: 41, max_hp: 41, gender: Some(Gender::Male), status: None, portrait: pic(0), tag: None };
+    let poisoned = CardInfo { name: "PIKACHU".into(), level: 8, hp: 18, max_hp: 23, gender: None, status: Some("PSN"), portrait: pic(2), tag: None };
+    let fainted = CardInfo { name: "MANKEY".into(), level: 6, hp: 0, max_hp: 22, gender: Some(Gender::Female), status: Some("FNT"), portrait: pic(5), tag: None };
+    let low = CardInfo { name: "BUTTERFREE".into(), level: 10, hp: 5, max_hp: 31, gender: Some(Gender::Female), status: None, portrait: pic(3), tag: None };
     c.spawn((SheetRoot, full_screen(), GlobalZIndex(t::MENU_Z)))
         .with_children(|root| {
             parts::screen_backdrop(root);
@@ -424,7 +425,7 @@ fn spawn_sheet(c: &mut Commands, kit: &Kit, pictures: &[Portrait]) -> Entity {
                         parts::dialog(d, kit, "Toss how many POTIONS?", false, Some(2), Accent::Sky);
                     });
                     parts::text_box(r, kit, Some("MOM"), "...Right. All boys leave home someday. It said so on TV.", t::SHEET_TEXT_BOX_W);
-                    parts::text_entry(r, kit, "PIKA", 10, 2, Accent::Flame);
+                    parts::text_entry(r, kit, &super::name_entry::Entry::new("PIKA", super::name_entry::POKEMON_NAME_MAX), Accent::Flame);
                 });
                 section(col, kit, "Help line and prompt bar (controller glyphs; keyboard keys)", |r| {
                     for items in [&[("A", "OK"), ("B", "BACK"), ("X", "PARTY ORDER")][..], &[("Space", "OK"), ("Esc", "BACK"), ("T", "PARTY ORDER")][..]] {
