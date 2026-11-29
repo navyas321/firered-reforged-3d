@@ -365,6 +365,15 @@ fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String>
     let cancel = cx.cancel;
     let st = cx.st.clone();
     let repaint = cx.repaint;
+    // BL-2891: what an older version put here that this one no longer ships goes first (its list says
+    // which files were its own; an install from before the list has none, and nothing is removed).
+    let new_files = payload::files(&mut archive, "game/");
+    if let Ok(text) = std::fs::read_to_string(dir.join(system::FILE_LIST)) {
+        let old: Vec<String> = text.lines().map(str::to_owned).filter(|l| !l.is_empty()).collect();
+        let gone = payload::dropped(&old, &new_files);
+        let removed = payload::remove_dropped(dir, &gone);
+        cx.log(&format!("removed {removed} of {} files the older version had and this one does not", gone.len()));
+    }
     // The player's settings and save stay as they are on an update.
     payload::extract(&mut archive, "game/", dir, |rel| rel == "config.ini", |done| {
         st.lock().unwrap().fraction = Some(done as f32 / total as f32);
@@ -374,6 +383,7 @@ fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String>
     .map_err(|e| if e == CANCELLED { e } else { cx_err("copying the game", &e) })?;
     let names = payload_top_names(&mut archive);
     std::fs::write(dir.join(system::MARKER), names.join("\n") + "\n").map_err(|e| cx_err("copying the game", &e.to_string()))?;
+    std::fs::write(dir.join(system::FILE_LIST), new_files.join("\n") + "\n").map_err(|e| cx_err("copying the game", &e.to_string()))?;
     cx.log("game files copied");
 
     // Keep a copy of this setup in the game folder so files can be added (or the game removed) later.

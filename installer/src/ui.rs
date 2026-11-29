@@ -115,7 +115,8 @@ impl App {
             Err(e) => (String::new(), Some(e)),
         };
         // Pictures show a first install in a made-up folder: never this PC's install or its user name.
-        let installed = if pictures.is_some() { None } else { system::installed() };
+        let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+        let installed = if pictures.is_some() { None } else { system::installed_for(here.as_deref(), system::installed(), &version) };
         let dir = match (&installed, pictures.is_some()) {
             (_, true) => PathBuf::from(r"C:\Games\FireRed Reforged 3D"),
             (Some((d, _)), _) => d.clone(),
@@ -217,6 +218,10 @@ impl App {
     }
 
     fn start(&mut self, ctx: &egui::Context) {
+        // N6: a folder kept with its save keeps its fullscreen choice (the Done page shows and saves it).
+        if let Some(on) = system::fullscreen_in(&self.dir()) {
+            self.fullscreen = on;
+        }
         match self.plan_with_remembered() {
             Ok(plan) => {
                 let ctx = ctx.clone();
