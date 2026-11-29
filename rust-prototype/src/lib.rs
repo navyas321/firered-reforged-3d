@@ -56,6 +56,8 @@ pub fn money(amount: u32) -> String {
 
 /// A counter tile (metatile_behaviors.h MB_COUNTER): the person behind it is talked to across it.
 pub const MB_COUNTER: u16 = 0x80;
+/// A PC (metatile_behaviors.h MB_PC): A in front of it boots it up (BL-3011).
+pub const MB_PC: u16 = 0x83;
 
 /// What a person does for the player without the story scripts (BL-2861 T6, decision D-41).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -456,6 +458,8 @@ pub struct Game {
     pub pending_script: Option<(String, String)>,
     /// A shop clerk was talked to with story scripts off: the field tops Poké Balls up (its name).
     pub pending_clerk: Option<String>,
+    /// A PC was booted up (A in front of an MB_PC tile): the boxes open after FireRed's line (BL-3011).
+    pub pending_pc: bool,
     pub allow_diagonal: bool,
     pub flags: HashSet<String>,
     pub inventory: HashMap<String, u16>,
@@ -480,6 +484,7 @@ impl Game {
             script_locked: false,
             pending_script: None,
             pending_clerk: None,
+            pending_pc: false,
             allow_diagonal: false,
             flags: HashSet::new(),
             inventory: HashMap::new(),
@@ -690,6 +695,8 @@ impl Game {
                 s.lines.clone()
             };
             self.dialogue = Some(("".into(), lines, 0));
+        } else if m.behavior(q) == MB_PC {
+            self.pending_pc = true;
         }
     }
     pub fn cancel_dialogue(&mut self) {
@@ -745,6 +752,17 @@ mod tests {
         g.interact(&w);
         assert_eq!(g.pending_clerk.as_deref(), Some("Clerk"));
         assert!(g.dialogue.is_none() && g.pending_script.is_none());
+        // Facing a Pokemon Center's PC boots it up (BL-3011); facing a wall does not.
+        let mut g = Game::new(&w, "viridian_center");
+        g.position = Cell(11, 2);
+        g.facing = Cell(0, -1);
+        g.interact(&w);
+        assert!(g.pending_pc && g.dialogue.is_none());
+        let mut g = Game::new(&w, "viridian_center");
+        g.position = Cell(9, 2);
+        g.facing = Cell(0, -1);
+        g.interact(&w);
+        assert!(!g.pending_pc);
     }
     // BL-2926: every whiteout wakes the player on a walkable tile of a map the game has; the list is
     // the decompilation's 20 heal locations, and anything unknown (or not imported yet) is home.

@@ -30,7 +30,11 @@ party = read('src/data/trainer_parties.h')
 assert re.search(r'sParty_RivalOaksLabSquirtle\[\].*?\.iv = 0,.*?\.lvl = 5,.*?SPECIES_SQUIRTLE', party, re.S)
 assert 'AI_SCRIPT_CHECK_BAD_MOVE | AI_SCRIPT_TRY_TO_FAINT | AI_SCRIPT_CHECK_VIABILITY' in trainer
 species = []
-all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata', 'Caterpie', 'Metapod', 'Butterfree', 'Weedle', 'Kakuna', 'Beedrill', 'Pikachu', 'Spearow', 'Mankey', 'Geodude', 'Onix', 'Sandshrew', 'Zubat', 'Paras', 'Clefairy', 'Ekans', 'Nidoran_F', 'Nidoran_M', 'Jigglypuff', 'Abra', 'Bellsprout', 'Oddish', 'Staryu', 'Starmie', 'Horsea', 'Goldeen', 'Shellder', 'Pidgeotto', 'Raticate', 'Kadabra']
+all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata', 'Caterpie', 'Metapod', 'Butterfree', 'Weedle', 'Kakuna', 'Beedrill', 'Pikachu', 'Spearow', 'Mankey', 'Geodude', 'Onix', 'Sandshrew', 'Zubat', 'Paras', 'Clefairy', 'Ekans', 'Nidoran_F', 'Nidoran_M', 'Jigglypuff', 'Abra', 'Bellsprout', 'Oddish', 'Staryu', 'Starmie', 'Horsea', 'Goldeen', 'Shellder', 'Pidgeotto', 'Raticate', 'Kadabra',
+                     # BL-2916 / BL-3010: every kind a battle-ready kind evolves into by level (N-11).
+                     'Ivysaur', 'Venusaur', 'Charmeleon', 'Charizard', 'Wartortle', 'Blastoise', 'Pidgeot', 'Fearow',
+                     'Arbok', 'Sandslash', 'Nidorina', 'Nidorino', 'Golbat', 'Gloom', 'Weepinbell', 'Parasect', 'Primeape',
+                     'Graveler', 'Seadra', 'Seaking']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
@@ -46,7 +50,9 @@ for name in all_species_names:
 needed_moves = {'MOVE_SCRATCH', 'MOVE_GROWL', 'MOVE_TACKLE', 'MOVE_TAIL_WHIP', 'MOVE_SAND_ATTACK', 'MOVE_QUICK_ATTACK', 'MOVE_STRING_SHOT', 'MOVE_POISON_STING', 'MOVE_HARDEN', 'MOVE_THUNDER_SHOCK', 'MOVE_PECK', 'MOVE_LEER', 'MOVE_KARATE_CHOP', 'MOVE_LOW_KICK', 'MOVE_DEFENSE_CURL', 'MOVE_ROCK_THROW', 'MOVE_BIND', 'MOVE_ROCK_TOMB', 'MOVE_EMBER', 'MOVE_WATER_GUN', 'MOVE_VINE_WHIP', 'MOVE_LEECH_SEED', 'MOVE_LEECH_LIFE', 'MOVE_POUND', 'MOVE_WRAP', 'MOVE_SING', 'MOVE_TELEPORT', 'MOVE_ABSORB', 'MOVE_RAPID_SPIN', 'MOVE_RECOVER', 'MOVE_SWIFT', 'MOVE_BUBBLE', 'MOVE_WATER_SPORT', 'MOVE_WITHDRAW', 'MOVE_GUST', 'MOVE_KINESIS', 'MOVE_CONFUSION',
                 # BL-2968 batch 1 (D-57): moves the early kinds learn whose effects the battles already run.
                 'MOVE_HORN_ATTACK', 'MOVE_SLAM', 'MOVE_WING_ATTACK', 'MOVE_BUBBLE_BEAM', 'MOVE_CONSTRICT', 'MOVE_RAZOR_LEAF',
-                'MOVE_SLASH', 'MOVE_SLEEP_POWDER', 'MOVE_SPORE', 'MOVE_AERIAL_ACE', 'MOVE_SMOKESCREEN'}
+                'MOVE_SLASH', 'MOVE_SLEEP_POWDER', 'MOVE_SPORE', 'MOVE_AERIAL_ACE', 'MOVE_SMOKESCREEN',
+                # BL-2968 batch 2: the status moves (paralysis, poison, confusion).
+                'MOVE_STUN_SPORE', 'MOVE_THUNDER_WAVE', 'MOVE_POISON_POWDER', 'MOVE_SUPERSONIC'}
 moves = {}
 for name in sorted(list(needed_moves)):
     b = block(moves_text, name)

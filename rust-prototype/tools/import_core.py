@@ -108,6 +108,51 @@ for sid, s in species.items():
     if dex_name in ids and dex_name in dex_entries:
         s['dex'] = ids[dex_name]
         s['height_dm'], s['weight_hg'] = dex_entries[dex_name]
+# Evolutions (BL-3010), as evolution.h writes them: method, its level or item, target. 0.6.0 acts on the
+# level method only; the rest are kept for later versions.
+for kind, body in re.findall(r'\[(SPECIES_\w+)\]\s*=\s*(.*?)(?=\[SPECIES_|\Z)', read('src/data/pokemon/evolution.h'), re.S):
+    if kind not in ids or str(ids[kind]) not in species:
+        continue
+    evos = []
+    for method, param, target in re.findall(r'\{\s*(EVO_\w+)\s*,\s*(\w+)\s*,\s*(SPECIES_\w+)\s*\}', body):
+        value = int(param) if param.isdigit() else ids.get(param, 0)
+        evos.append([method, value, ids[target]])
+    if evos:
+        species[str(ids[kind])]['evolutions'] = evos
+# Trainers (BL-2951): FireRed's trainers with their class, name, single or double battle, the prize's
+# base (gTrainerMoneyTable; a class not in it uses the table's last entry, as GetTrainerMoneyToGive does) and
+# their party: kind, level, IV (0-255), held item and moves (empty: the kind's default level-up moves).
+trainer_ids = dict((n, int(v)) for n, v in re.findall(r'^#define\s+(TRAINER_\w+)\s+(\d+)\s*$', read('include/constants/opponents.h'), re.M))
+class_ids = dict((n, int(v, 0)) for n, v in re.findall(r'^#define\s+(TRAINER_CLASS_\w+)\s+(0x[0-9A-Fa-f]+|\d+)\s*$', read('include/constants/trainers.h'), re.M))
+class_names = dict(re.findall(r'\[(TRAINER_CLASS_\w+)\]\s*=\s*_\("([^"]*)"\)', read('src/data/text/trainer_class_names.h')))
+money_rows = re.findall(r'\{\s*(TRAINER_CLASS_\w+|0xFF)\s*,\s*(\d+)\s*\}', read('src/battle_main.c').split('gTrainerMoneyTable[] =', 1)[1].split('};', 1)[0])
+money = {c: int(v) for c, v in money_rows}
+money_default = int(money_rows[-1][1])
+parties = {}
+for name, body in re.findall(r'(sParty_\w+)\[\]\s*=\s*\{(.*?)\n\};', read('src/data/trainer_parties.h'), re.S):
+    mons = []
+    for mon in re.findall(r'\{(.*?)\}\s*,?\s*(?=\{|$)', body, re.S):
+        f = dict(re.findall(r'\.(\w+)\s*=\s*([^,\n]+?)\s*,?\s*$', mon, re.M))
+        mv = re.search(r'\.moves\s*=\s*\{([^}]*)\}', mon)
+        move_ids = [ids[m.strip()] for m in mv[1].split(',') if m.strip() and m.strip() in ids] if mv else []
+        if 'species' not in f:
+            continue
+        mons.append([ids[f['species']], int(f['lvl']), int(f.get('iv', '0')), ids.get(f.get('heldItem', 'ITEM_NONE'), 0), move_ids])
+    parties[name] = mons
+trainers = {}
+for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read('src/data/trainers.h'), re.S):
+    if tname not in trainer_ids or tname == 'TRAINER_NONE':
+        continue
+    cls = re.search(r'\.trainerClass\s*=\s*(TRAINER_CLASS_\w+)', body)[1]
+    party = re.search(r'\.party\s*=\s*\w+\((sParty_\w+)\)', body)
+    if not party or party[1] not in parties:
+        continue
+    trainers[str(trainer_ids[tname])] = dict(
+        key=tname, cls=class_names.get(cls, ''), name=re.search(r'\.trainerName\s*=\s*_\("([^"]*)"\)', body)[1],
+        double='doubleBattle = TRUE' in body, female='F_TRAINER_FEMALE' in body,
+        money=money.get(cls, money_default), party=parties[party[1]])
+assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['party'] == [[ids['SPECIES_WEEDLE'], 6, 0, 0, []], [ids['SPECIES_CATERPIE'], 6, 0, 0, []]]
+assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['cls'] == 'BUG CATCHER'
 experience = [[0]*101 for _ in range(6)]
 for g, n, value in re.findall(r'^EXP (\d+) (\d+) (\d+)$', resolved, re.M):
     experience[int(g)][int(n)] = int(value)
@@ -182,8 +227,10 @@ for path in ['src/item.c', 'src/event_data.c', 'src/new_game.c', 'include/random
     read(path)
 assert len(species) == 411 and len(moves) == 356 and len(natures) == 25
 assert all('learnset' in s for s in species.values())
+assert species[str(ids['SPECIES_CATERPIE'])]['evolutions'] == [['EVO_LEVEL', 7, ids['SPECIES_METAPOD']]]
+assert species[str(ids['SPECIES_GLOOM'])]['evolutions'][0][0] == 'EVO_ITEM'
 assert sorted(s['dex'] for s in species.values() if 'dex' in s) == list(range(1, 387))
-data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids,
+data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers,
     natures=natures, experience=experience, text=text)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod bag_draw;
+mod boxes_screen;
 mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
@@ -7,6 +8,7 @@ mod battle_screen;
 mod battle_stage;
 mod display;
 mod letsgo_material;
+mod evolution_screen;
 mod field_hud;
 mod field_screen;
 mod gamepad;
@@ -80,6 +82,9 @@ struct Preferences {
     speed_hint: SpeedHint,
     /// Wild Pokémon walk in the grass (on, the default) or appear by classic random steps (off).
     roaming: bool,
+    /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
+    /// (false, FireRed's default) does.
+    battle_set: bool,
     actor_scenes: bool,
     red_model: bool,
     character_animation: bool,
@@ -133,6 +138,7 @@ impl Preferences {
             game_speed: 1,
             speed_hint: SpeedHint::default(),
             roaming: !ini.contains("roaming=0"),
+            battle_set: ini.contains("battle_style=set"),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
@@ -186,7 +192,13 @@ impl Preferences {
         let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
         let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
-        let text = format!("{text}fullscreen={}\nwild_encounters={}\nroaming={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters), u8::from(self.roaming));
+        let text = format!(
+            "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\n",
+            u8::from(self.saved_fullscreen),
+            u8::from(self.wild_encounters),
+            u8::from(self.roaming),
+            if self.battle_set { "set" } else { "shift" }
+        );
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -736,6 +748,11 @@ fn main() {
         })
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
         .add_systems(Update, gamepad::pad_smoke)
+        // `--max-fps <n>` (test runs, from tools/run-smoke.ps1): the smokes count frames, and were written
+        // at the display's 240 a second; without a cap and without vsync they ran at 300 to 400 and a wait
+        // of a few frames no longer outlasted a step (BL-3019).
+        .insert_resource(MaxFps(args.iter().position(|a| a == "--max-fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 1.)))
+        .add_systems(Last, max_fps)
         .insert_resource(smoke::Replay::new(
             smoke,
             base.join("smoke-result.json"),
@@ -838,7 +855,9 @@ fn main() {
         .init_resource::<pokedex_screen::PokedexScreen>()
         .init_resource::<option_screen::OptionScreen>()
         .init_resource::<field_hud::FieldHud>()
-        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw).chain())
+        .init_resource::<evolution_screen::Evolution>()
+        .init_resource::<boxes_screen::BoxesScreen>()
+        .add_systems(Update, (start_menu::portraits_for_team, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
         // F11 / Alt+Enter fullscreen, 1080p+ scene render target, HUD scale (display.rs).
@@ -893,7 +912,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, start_menu::controls, input).chain(),
+                (boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -935,11 +954,11 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, menu, bag, card, dex): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
+    (team, menu, bag, card, dex, evo, boxes): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>),
 ) {
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
     // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() {
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -1095,6 +1114,30 @@ fn input(
             if !p.battle_slice {
                 battle.active = false;
             }
+            p.save();
+        }
+        // The RULES group (BL-2989 G1): the preset row sets every rule; a rule row on its own.
+        if pick == Some(KeyCode::F13) {
+            let r = session.state.rules();
+            session.state.rules = Some(r.next_preset());
+        }
+        if pick == Some(KeyCode::F14) {
+            let mut r = session.state.rules();
+            r.boxes_from_menu = !r.boxes_from_menu;
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F15) {
+            let mut r = session.state.rules();
+            r.remember_moves = !r.remember_moves;
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F16) {
+            let mut r = session.state.rules();
+            r.split = !r.split;
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::KeyO) {
+            p.battle_set = !p.battle_set;
             p.save();
         }
         if pick == Some(KeyCode::KeyJ) {
@@ -1309,6 +1352,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::Digit0 => p.field_scripts,
         KeyCode::KeyN => p.wild_encounters,
         KeyCode::KeyJ => p.roaming,
+        KeyCode::KeyO => p.battle_set,
         KeyCode::KeyV => p.red_model,
         KeyCode::KeyM => p.actor_scenes,
         KeyCode::KeyA => p.character_animation,
@@ -1612,6 +1656,28 @@ fn screenshot_without_ui(mut roots: Query<(&mut Visibility, Has<ImageNode>), (Wi
         }
     }
 }
+/// The most frames a second a test run draws (`--max-fps`), or no limit.
+#[derive(Resource)]
+struct MaxFps(Option<f64>);
+
+/// Holds the frame back until its share of the second has passed.
+fn max_fps(cap: Res<MaxFps>, mut last: Local<Option<std::time::Instant>>) {
+    if let (Some(fps), Some(at)) = (cap.0, *last) {
+        let want = std::time::Duration::from_secs_f64(1. / fps);
+        // The time left is worked out once per turn: reading the clock twice let it pass the limit between
+        // the two readings.
+        while let Some(left) = want.checked_sub(at.elapsed()).filter(|d| !d.is_zero()) {
+            // Sleep for most of it, then turn in place: a sleep alone overshoots by up to a millisecond.
+            if left > std::time::Duration::from_micros(1500) {
+                std::thread::sleep(left - std::time::Duration::from_micros(1000));
+            } else {
+                std::hint::spin_loop();
+            }
+        }
+    }
+    *last = Some(std::time::Instant::now());
+}
+
 fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>) {
     if c.path.is_none() {
         return;

@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       build: ${{ steps.decide.outputs.build }}
+      publish: ${{ steps.decide.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,7 +60,24 @@ jobs:
           case "$EVENT" in
             workflow_dispatch) say true 'run by hand'; exit 0 ;;
           esac
-          if [[ "$REF" == refs/tags/* ]]; then say true 'a release tag'; exit 0; fi
+          if [[ "$REF" == refs/tags/* ]]; then
+            # A tag whose message carries "sha256: <hex>" publishes the Setup file that was tested on the
+            # release pull request (the "publish" job); nothing is built. A tag without it is built and
+            # published as before (the way back, until the new way has made a release).
+            tag="${REF#refs/tags/}"
+            kind=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.type 2>/dev/null || echo none)
+            message=""
+            if [[ "$kind" == tag ]]; then
+              message=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" --jq .message)
+            fi
+            if echo "$message" | grep -Eiq '^sha256:[[:space:]]*[0-9a-f]{64}[[:space:]]*$'; then
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              say false 'a release tag that names the tested file: publish it, build nothing'
+            else
+              say true 'a release tag without a tested file named: build and publish'
+            fi
+            exit 0
+          fi
           # What changed: against the pull request's base, or the branch before this push.
           from="${BASE:-$BEFORE}"
           if [[ -z "$from" || "$from" =~ ^0+$ ]] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then
@@ -86,7 +104,7 @@ jobs:
     needs: decide
     # Built when "decide" says so, and whenever "decide" did not succeed (a skipped required check counts
     # as passing, so a failed decision must not skip the build).
-    if: ${{ !cancelled() && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
+    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 90
     defaults:
@@ -126,6 +144,10 @@ jobs:
           }
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version). Bump VERSION first." }
+          } elseif ("$env:GITHUB_HEAD_REF".StartsWith('release/')) {
+            # A release pull request builds the file that will be published: the release's own version,
+            # built clean (no cache, below). Its SHA-256 goes into the run's summary and the tag's message.
+            "Release pull request ($env:GITHUB_HEAD_REF): building $version as it will be published"
           } else {
             $version = "$version-dev.$env:GITHUB_RUN_NUMBER"
           }
@@ -160,7 +182,7 @@ jobs:
       # cache, so the game still rebuilt in full; a plain cache keeps it.) Release (tag) builds skip
       # it and build clean.
       - name: Cache compiled Rust builds
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ !startsWith(github.ref, 'refs/tags/') && !startsWith(github.head_ref, 'release/') }}
         uses: actions/cache@v6
         with:
           path: |
@@ -218,6 +240,14 @@ jobs:
         working-directory: .
         run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
 
+      - name: The Setup file's size and SHA-256 (a release tag's message names this value)
+        working-directory: .
+        run: |
+          $f = Get-Item "dist/$env:SETUP_EXE"
+          $sha = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          "$($f.Name): $($f.Length) bytes, sha256 $sha"
+          "**$($f.Name)**: $($f.Length) bytes`n`n``sha256: $sha``" >> $env:GITHUB_STEP_SUMMARY
+
       - uses: actions/upload-artifact@v7
         with:
           name: FireRed-Reforged-3D-Setup
@@ -234,3 +264,25 @@ jobs:
           if (-not (Test-Path $exe)) { throw "missing $exe" }
           gh release create "$env:GITHUB_REF_NAME" $exe --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file .github/release/NOTES.md
           if ($LASTEXITCODE) { throw 'gh release create failed' }
+
+  # A release tag that names the tested file in its message ("sha256: <hex>"): the Setup file built and
+  # tested on the release pull request is published as it is. Nothing is built, so the published file is
+  # the reviewed one, and the release is out about a minute after the tag.
+  publish:
+    needs: decide
+    if: ${{ needs.decide.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: The tag matches VERSION, and VERSION is below 1.0
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag $GITHUB_REF_NAME does not match VERSION ($version)."; exit 1; }
+          [[ "${version%%.*}" -lt 1 ]] || { echo "VERSION $version: versions stay below 1.0 until the project is declared stable."; exit 1; }
+      - name: Publish the tested Setup file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish_tested.sh "$GITHUB_REF_NAME"

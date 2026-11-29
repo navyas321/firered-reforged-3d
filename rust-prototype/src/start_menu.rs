@@ -228,6 +228,7 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut card: ResMut<super::trainer_card::TrainerCard>,
     mut dex: ResMut<super::pokedex_screen::PokedexScreen>,
+    boxes: Res<super::boxes_screen::BoxesScreen>,
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
@@ -277,7 +278,7 @@ pub(super) fn controls(
     }
     let list = menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     if !menu.open {
-        if keys.just_pressed(KeyCode::Enter) && can_open(&p, &s, &battle, director.returning(), &field, &session, &team) {
+        if keys.just_pressed(KeyCode::Enter) && !boxes.blocks_field() && can_open(&p, &s, &battle, director.returning(), &field, &session, &team) {
             menu.open = true;
             menu.just_changed = true;
             menu.cursor = menu.last.and_then(|e| list.iter().position(|x| *x == e)).unwrap_or(0);

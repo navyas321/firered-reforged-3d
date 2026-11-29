@@ -169,3 +169,48 @@ fn the_readme_says_how_far_you_can_go_as_the_game_does() {
     assert_eq!(have_json, json, "docs/how-far-you-can-go.json differs from the game: run with FR3D_WRITE_FACTS=1 and read the diff");
     assert_eq!(&readme[start..end], want, "the README's table differs from the game: run with FR3D_WRITE_FACTS=1 and read the diff");
 }
+
+/// The README's box at the top names how far a player can walk and where wild battles work. Both come
+/// from the game, as the table does, so the box cannot go stale either (it said "Pallet Town, Route 1 and
+/// Viridian City" from 0.2.0 to 0.5.0).
+#[test]
+fn the_readme_box_names_the_reach_the_game_has() {
+    let world = World::load(&root().join("data/world.json")).expect("data/world.json (run the importers)");
+    let (core, battle, wild) = (core::Data::source(), battle::Data::source(), encounter::Data::source());
+    let reached = reached(&world);
+    // The towns in the order the road reaches them: the box names the last one a player can walk to.
+    let towns = [
+        ("pallet", "Pallet Town"),
+        ("viridian", "Viridian City"),
+        ("pewter", "Pewter City"),
+        ("cerulean", "Cerulean City"),
+        ("vermilion", "Vermilion City"),
+        ("lavender", "Lavender Town"),
+        ("celadon", "Celadon City"),
+        ("fuchsia", "Fuchsia City"),
+    ];
+    let town = towns.iter().rev().find(|(id, _)| reached.contains(*id)).map(|(_, name)| *name).expect("Pallet Town can be walked");
+    // The routes by number from Route 1: the box names the last of the unbroken run whose wild Pokemon can be battled.
+    let ready = |id: &str| {
+        wild.encounters.get(id).and_then(|e| e.land.as_ref()).is_some_and(|t| roam::roamable(id, Some(t), |k, lo, hi| roam::battle_ready(&core, &battle, k, lo, hi)))
+    };
+    let last = (1..=25).take_while(|n| ready(&format!("route{n}"))).last().expect("Route 1 has wild battles");
+    let want = format!("You can walk from Pallet Town to {town}, with wild battles from Route 1 to Route {last}");
+    let readme = std::fs::read_to_string(root().join("../README.md")).unwrap();
+    assert!(readme.contains(&want), "the README's box at the top should say: {want}");
+}
+
+/// The owner's wording (2026-11-29, D-110): the README, the release notes and Setup's welcome each say that
+/// the game is a remake made from scratch, so a later rewrite of any of them cannot drop it unnoticed.
+#[test]
+fn the_readme_the_release_notes_and_setup_say_it_is_made_from_scratch() {
+    let repo = root().join("..");
+    let readme = std::fs::read_to_string(repo.join("README.md")).unwrap();
+    let opening: String = readme.lines().take(3).collect::<Vec<_>>().join("\n");
+    assert!(opening.contains("remade from scratch"), "the README's first sentence should say \"remade from scratch\"");
+    assert!(readme.contains("**Made from scratch.**"), "\"What makes it special\" should say \"Made from scratch.\"");
+    for file in [".github/release/NOTES.md", "installer/src/ui.rs"] {
+        let text = std::fs::read_to_string(repo.join(file)).unwrap();
+        assert!(text.contains("remade from scratch"), "{file} should say \"remade from scratch\"");
+    }
+}

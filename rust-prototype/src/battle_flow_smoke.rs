@@ -46,8 +46,11 @@ enum Case {
     /// on the Pokémon, no question. (Each move batch, BL-2968, moves this case to a move still not run.)
     Owed,
     Lose,
+    /// BL-2951: Bug Catcher Rick (Weedle, Caterpie): "WEEDLE fainted!", "BUG CATCHER RICK sent out
+    /// CATERPIE!", the win, and FireRed's prize (3 x 6 x 4).
+    Trainer,
 }
-const CASES: [Case; 16] = [
+const CASES: [Case; 17] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
@@ -64,6 +67,7 @@ const CASES: [Case; 16] = [
     Case::Keep,
     Case::Owed,
     Case::Lose,
+    Case::Trainer,
 ];
 
 /// A case's name on the command line and in the result: its name in lower case ("twoturns", "sendin").
@@ -98,6 +102,8 @@ enum Stage {
 #[derive(Resource, Default)]
 pub(super) struct BattleFlowSmoke {
     result: Option<PathBuf>,
+    /// The trainer case: money before the battle.
+    money_before: u32,
     stage: Stage,
     case: usize,
     frames: u32,
@@ -166,6 +172,7 @@ pub(super) fn drive(
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
     log: Query<&Text, With<battle_screen::Log>>,
+    evo: Res<super::evolution_screen::Evolution>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -342,6 +349,21 @@ pub(super) fn drive(
             sm.then_run = false;
             sm.music_in_battle = None;
             let slot = 0;
+            if case == Case::Trainer {
+                {
+                    let persistence::Session { data, state, .. } = &mut *session;
+                    let _ = state.heal_party(data);
+                    state.party.truncate(1);
+                }
+                sm.money_before = session.state.money;
+                if let Err(e) = field_screen::begin_trainer_battle_for_smoke(102, true, &mut field, &mut s, &mut session, &mut battle) {
+                    sm.failures.push(format!("{tag}: the trainer battle did not start: {e}"));
+                    sm.case += 1;
+                    return;
+                }
+                sm.set(Stage::Fight);
+                return;
+            }
             if let Err(e) = field_screen::begin_wild_battle("PIDGEY", 3, slot, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("{tag}: the battle did not start: {e}"));
                 sm.case += 1;
@@ -353,6 +375,8 @@ pub(super) fn drive(
             let b = &mut battle.battle;
             match case {
                 Case::Win => b.mons[1].hp = 1,
+                // Set up above (it returns before this).
+                Case::Trainer => {}
                 // Survives the first turn; the second wins.
                 Case::TwoTurns => {
                     b.mons[1].hp = 500;
@@ -549,12 +573,25 @@ pub(super) fn drive(
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Keep | Case::Owed, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Keep | Case::Owed | Case::Trainer, _) => KeyCode::Digit1,
             });
         }
         Stage::Back => {
             if director.returning() {
                 shot(&mut c, sm, format!("{tag}-return"));
+                return;
+            }
+            // A level-up past the kind's evolution level evolves it after the battle (BL-3010; the owed case's
+            // Bulbasaur reaches 25): B stops it in the hold, A closes FireRed's "stopped evolving" line.
+            if let Some(run) = &evo.run {
+                if sm.stage_frames % 10 == 0 {
+                    let stopped = run.phase == super::evolution_screen::Phase::Stopped;
+                    keys.press(if stopped { KeyCode::Space } else { KeyCode::ShiftLeft });
+                }
+                return;
+            }
+            // Not started yet: the battle's level-ups are still queued for it (it starts the next frame).
+            if evo.blocks_field() || !evo.queue.is_empty() || !battle.evolve_after.is_empty() {
                 return;
             }
             // A whiteout's lines are read first (the lose case).
@@ -676,8 +713,11 @@ pub(super) fn drive(
                             && has("fainted. Wild Pokémon won!")
                     }
                     Case::Lose => has("fainted. Wild Pokémon won!"),
+                    Case::Trainer => {
+                        has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("fainted. You won!") && session.state.money == sm.money_before + 72
+                    }
                 };
-                let opening = sm.lines.first().is_some_and(|l| l == "A wild PIDGEY appeared!");
+                let opening = case == Case::Trainer || sm.lines.first().is_some_and(|l| l == "A wild PIDGEY appeared!");
                 let ok = moved && lines_ok && opening;
                 if !ok {
                     sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}: {:?}", sm.lines));

@@ -94,7 +94,7 @@ fn ability(data: &Data, m: &Pokemon) -> (String, String) {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String, String)> {
+fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -104,10 +104,14 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String,
     match &team.mode {
         Mode::Name(_) if pad_ui => vec![p(a, "TYPE"), p(b, "DELETE"), p(lb, "PAGE"), p(pad.name(Gb::Start), "OK")],
         Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
+        Mode::Summary(2) if rules.remember_moves => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(a, "REMEMBER MOVES"), p(b, "BACK")],
         Mode::Summary(_) => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(lb, "PREVIOUS"), p(rb, "NEXT"), p(b, "BACK")],
+        Mode::Remember(_) => vec![p(a, "REMEMBER"), p(b, "BACK")],
+        Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::List if team.picked.is_some() => vec![p(a, "SWAP"), p(b, "PUT BACK")],
         Mode::List if team.order => vec![p(a, "PICK UP"), p(b, "CLOSE")],
+        Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
         Mode::List => vec![p(a, "OK"), p(b, "BACK")],
     }
 }
@@ -121,6 +125,8 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
         Mode::Actions(_) => format!("Do what with {name}?"),
         Mode::Summary(_) => format!("{name}'s summary."),
         Mode::Name(_) => format!("{name}'s nickname?"),
+        Mode::Remember(_) => format!("Which move should {name} remember?"),
+        Mode::RememberForget(..) => "Which move should be forgotten?".into(),
     }
 }
 
@@ -153,6 +159,13 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon) -> Vec<String> {
                 out.push(data.text.move_description(id).unwrap_or_default().to_string());
             }
         }
+        // REMEMBER MOVES: each move it can remember, its numbers, and whether the battles run it yet.
+        Mode::Remember(_) => {
+            for id in firered_native_prototype::learn::rememberable(data, m) {
+                let (power, accuracy) = power_accuracy(data, id);
+                out.push(format!("{}  PP {}  POWER {power}  ACCURACY {accuracy}", move_name(data, id), data.moves.get(&id).map_or(0, |x| x.pp)));
+            }
+        }
         _ => {
             for slot in (0..4).filter(|s| m.moves[*s] != 0) {
                 out.push(format!("{}  PP {}/{}", move_name(data, m.moves[slot]), m.pp[slot], max_pp(data, m, slot)));
@@ -160,6 +173,20 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon) -> Vec<String> {
         }
     }
     out
+}
+
+/// A move's category chip under the split (BL-2989 G2): its word and colour, or none with the split off.
+fn category_chip(data: &Data, battle: &firered_native_prototype::battle::Data, id: u16, split: bool) -> Option<(&'static str, Color)> {
+    use firered_native_prototype::battle::Category;
+    if !split {
+        return None;
+    }
+    let key = data.ids.iter().find(|(k, v)| **v == id && k.starts_with("MOVE_")).map(|(k, _)| k.clone())?;
+    Some(match battle.moves.get(&key)?.category? {
+        Category::Physical => ("PHYSICAL", t::CATEGORY_PHYSICAL),
+        Category::Special => ("SPECIAL", t::CATEGORY_SPECIAL),
+        Category::Status => ("STATUS", t::CATEGORY_STATUS),
+    })
 }
 
 /// Text on the header's accent fill.
@@ -178,6 +205,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     portraits: Res<portraits::Portraits>,
+    battle: Res<super::battle_screen::Screen>,
 ) {
     let screen = &mut *screen;
     if !team.open {
@@ -201,8 +229,8 @@ pub(super) fn draw(
             .map(|(i, p)| (super::battle_screen::party_name_of(data, p), p.hp == 0, lead == Some(i), i == team.cursor, team.picked == Some(i)))
             .collect(),
         panel: panel_lines(&team, data, m),
-        help: help(&team, data, party),
-        prompts: prompts(&team, pad_ui, &pad),
+        help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
+        prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
     };
     let state = format!("{shown:?} {:?} {} {}", team.mode, portraits.done, party.iter().map(|p| p.species.to_string()).collect::<Vec<_>>().join(","));
@@ -213,6 +241,8 @@ pub(super) fn draw(
         c.entity(root).despawn();
     }
     screen.drawn = Some(state);
+    let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data);
+    let rules = session.state.rules();
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Flame;
     let cards: Vec<(CardInfo, CardState)> = party
@@ -319,6 +349,9 @@ pub(super) fn draw(
                                         let id = m.moves[*slot];
                                         low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
                                             parts::type_chip(r, &kit, move_type(data, id));
+                                            if let Some((word, colour)) = category_chip(data, &battle.data, id, rules.split) {
+                                                parts::small_chip(r, &kit, word, colour);
+                                            }
                                             r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
                                             r.spawn(Node { flex_grow: 1., ..default() });
                                             let numbers = if summary {
@@ -333,6 +366,30 @@ pub(super) fn draw(
                                             if let Some(line) = lines.get(2 * k + 1) {
                                                 low.spawn(kit.text(t::BODY_SMALL, line.clone(), t::INK_SOFT));
                                             }
+                                        }
+                                    }
+                                }
+                                // REMEMBER MOVES: the list as rows, the highlighted move's line under it.
+                                Mode::Remember(cursor) => {
+                                    let list = firered_native_prototype::learn::rememberable(data, m);
+                                    if list.is_empty() {
+                                        low.spawn(kit.text(t::BODY, "There are no moves to remember.", t::INK_SOFT));
+                                    }
+                                    for (k, id) in list.iter().enumerate() {
+                                        let can = runnable.contains(id);
+                                        let word = category_chip(data, &battle.data, *id, rules.split).map(|(w, _)| format!("{w}  ")).unwrap_or_default();
+                                        let count = if can { format!("{word}PP {}", data.moves.get(id).map_or(0, |x| x.pp)) } else { "NOT YET".into() };
+                                        parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &move_name(data, *id), &count, k == cursor, accent, t::REMEMBER_ROW_W);
+                                    }
+                                    if let Some(id) = list.get(cursor) {
+                                        low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(*id).unwrap_or_default().to_string(), t::INK_SOFT));
+                                    }
+                                }
+                                Mode::RememberForget(_, cursor) => {
+                                    for slot in 0..4 {
+                                        let id = m.moves[slot];
+                                        if id != 0 {
+                                            parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &move_name(data, id), &format!("PP {}/{}", m.pp[slot], max_pp(data, m, slot)), slot == cursor, accent, t::REMEMBER_ROW_W);
                                         }
                                     }
                                 }
@@ -354,7 +411,7 @@ pub(super) fn draw(
                                 }
                             }
                         });
-                        if !matches!(team.mode, Mode::Summary(_)) {
+                        if !matches!(team.mode, Mode::Summary(_) | Mode::Remember(_) | Mode::RememberForget(..)) {
                             p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
                                 for (i, a) in ACTIONS.iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);

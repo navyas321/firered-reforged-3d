@@ -339,7 +339,9 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::East => vec![KeyCode::ShiftLeft],
             // The Team screen (T7, D-40); on it, B (Shift) puts back or closes and X closes again.
             B::West => vec![KeyCode::KeyT],
-            B::North if battle_slice => vec![KeyCode::KeyB],
+            // Y: the practice battle (when on) in the field, BOXES on the POKéMON screen (BL-3011).
+            B::North if battle_slice => vec![KeyCode::KeyB, KeyCode::KeyX],
+            B::North => vec![KeyCode::KeyX],
             B::LeftTrigger => vec![KeyCode::KeyQ],
             B::RightTrigger => vec![KeyCode::KeyE],
             B::RightThumb => vec![KeyCode::KeyR],
@@ -1067,10 +1069,16 @@ pub(super) fn pad_smoke(
             out.push(b(B::RightTrigger, 1.0));
             t.wait = 3;
         }
+        // RB until CONTROLS (RULES and DISPLAY come before it).
+        24 if super::option_screen::GROUPS[option.shown.group].0 != "CONTROLS" && t.frame < 20_000 => {
+            out.push(b(B::RightTrigger, 0.0));
+            t.step = 23;
+            t.wait = 3;
+        }
         24 => {
             out.push(b(B::RightTrigger, 0.0));
             let row = super::option_screen::at(pad.row);
-            t.check("RB twice: CONTROLS, on its first row", option.shown.group == 2 && row.key == KeyCode::Digit3, format!("group {}, row {} ({})", option.shown.group, pad.row, row.label));
+            t.check("RB to CONTROLS, on its first row", super::option_screen::GROUPS[option.shown.group].0 == "CONTROLS" && row.key == KeyCode::Digit3, format!("group {}, row {} ({})", option.shown.group, pad.row, row.label));
             let sh = &option.shown;
             let named = sh.prompts.iter().any(|(g, a)| g == "A" && a == "CHANGE") && !sh.prompts.iter().any(|(g, _)| g.contains("Tab"));
             let first = sh.rows.first().is_some_and(|r| r.0 == "Camera with the mouse or stick" && r.2);
@@ -1419,8 +1427,9 @@ mod tests {
         use KeyCode as K;
         assert_eq!(map(Ctx::Field, B::South), [K::Space]);
         assert_eq!(map(Ctx::Field, B::East), [K::ShiftLeft]);
-        assert_eq!(map(Ctx::Field, B::North), [K::KeyB]);
-        assert!(keys_for(Ctx::Field, Source::Button(B::North), false, &mut 0).is_empty());
+        // Y: the practice battle (when on) and BOXES on the POKeMON screen (BL-3011).
+        assert_eq!(map(Ctx::Field, B::North), [K::KeyB, K::KeyX]);
+        assert_eq!(keys_for(Ctx::Field, Source::Button(B::North), false, &mut 0), [K::KeyX]);
         assert_eq!(map(Ctx::Field, B::LeftTrigger), [K::KeyQ]);
         assert_eq!(map(Ctx::Field, B::RightTrigger), [K::KeyE]);
         assert_eq!(map(Ctx::Field, B::RightThumb), [K::KeyR]);
@@ -1474,15 +1483,15 @@ mod tests {
         let mut row = 0;
         // Up from GAME's first row wraps to GAME's last.
         keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
-        assert_eq!(row, 1);
+        assert_eq!(row, 2);
         keys_for(Ctx::Menu, Source::Stick(Dir::Down), true, &mut row);
         assert_eq!(row, 0);
         // RB: the next group; A, left and right change the highlighted row.
         assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
         assert_eq!(row, change_group(0, 1));
-        assert_eq!(at(row).key, KeyCode::KeyF);
-        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [KeyCode::KeyF]);
-        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::DPadRight), true, &mut row), [KeyCode::KeyF]);
+        assert_eq!(at(row).key, KeyCode::F13);
+        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [KeyCode::F13]);
+        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::DPadRight), true, &mut row), [KeyCode::F13]);
         assert!(keys_for(Ctx::Menu, Source::Button(B::LeftTrigger), true, &mut row).is_empty());
         assert_eq!(row, 0);
     }

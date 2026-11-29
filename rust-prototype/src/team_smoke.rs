@@ -15,7 +15,7 @@
 //! team-summary-skills, team-summary-moves and team-nickname (.png, with -no-models or -one-missing
 //! added in those runs) next to the exe; the result to team-smoke-result.json; exit 1 on failure.
 use super::ui_parts::Portrait;
-use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, models, option_screen, persistence, pokedex_screen, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
+use super::{Hud, Simulation, bag_draw, bag_screen, battle_screen, evolution_screen, models, option_screen, persistence, pokedex_screen, pokemon_screen, portraits, start_menu, team_screen, trainer_card};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::text::TextLayoutInfo;
@@ -96,6 +96,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (menu, pictures, bag, bag_shown, card, dex): (Res<start_menu::StartMenu>, Res<portraits::Portraits>, Res<bag_screen::BagScreen>, Res<bag_draw::BagDraw>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>),
     (option, prefs, field_hud): (Res<option_screen::OptionScreen>, Res<super::Preferences>, Res<super::field_hud::FieldHud>),
+    (mut fight, evo, boxes): (ResMut<battle_screen::Screen>, Res<evolution_screen::Evolution>, Res<super::boxes_screen::BoxesScreen>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -103,7 +104,7 @@ pub(super) fn drive(
         return;
     }
     sm.frames += 1;
-    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1] {
+    for k in [KeyCode::Digit1, KeyCode::KeyT, KeyCode::Space, KeyCode::ShiftLeft, KeyCode::Escape, KeyCode::Enter, KeyCode::Backspace, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ArrowUp, KeyCode::KeyE, KeyCode::KeyQ, KeyCode::Tab, KeyCode::F1, KeyCode::KeyX] {
         keys.release(k);
     }
     // Down is held on purpose in two steps; a tap everywhere else.
@@ -357,6 +358,12 @@ pub(super) fn drive(
         }
         // The start menu (BL-2977): Enter opens it; the cards' pictures, once the models are drawn.
         16 => {
+            // The step just taken must be over: the menu does not open while the player is moving, and a
+            // wait of a few frames is not always long enough (seen 2026-11-29: Enter came mid-step).
+            sm.step_frames += 1;
+            if s.game.busy() && sm.step_frames < 600 {
+                return;
+            }
             keys.press(KeyCode::Enter);
             sm.step_frames = 0;
             sm.step = 17;
@@ -504,6 +511,51 @@ pub(super) fn drive(
             let wide = overflow(screen.root);
             sm.check("the summary: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-moves");
+            sm.step = 150;
+            sm.wait = 10;
+        }
+        // REMEMBER MOVES (BL-3012): a move the Pokemon forgot is listed; A learns it into a free slot.
+        150 => {
+            let runnable = battle_screen::runnable_moves(&session.data, &fight.data);
+            let slot = team.cursor;
+            let ids = &session.data.ids;
+            let pick = ["MOVE_VINE_WHIP", "MOVE_EMBER", "MOVE_WATER_GUN", "MOVE_GUST"].iter().map(|n| ids[*n]).find(|m| runnable.contains(m) && !session.state.party[slot].moves.contains(m)).unwrap_or(0);
+            let m = &mut session.state.party[slot];
+            if !m.moves.contains(&0) {
+                m.moves[3] = 0;
+            }
+            m.forgotten = vec![pick];
+            sm.step_frames = u32::from(pick);
+            keys.press(KeyCode::Space);
+            sm.step = 151;
+            sm.wait = 20;
+        }
+        151 => {
+            let name = firered_native_prototype::learn::move_label(&session.data, sm.step_frames as u16);
+            let listed = shown.panel.iter().any(|l| l.starts_with(&format!("{name}  PP ")));
+            sm.check("A on the MOVES page: REMEMBER MOVES lists the forgotten move", matches!(team.mode, team_screen::Mode::Remember(_)) && listed && shown.help.starts_with("Which move should"), format!("{:?} {:?} {}", team.mode, shown.panel, shown.help));
+            let wide = overflow(screen.root);
+            sm.check("REMEMBER MOVES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "team-remember");
+            keys.press(KeyCode::Space);
+            sm.step = 152;
+            sm.wait = 20;
+        }
+        152 => {
+            let pick = sm.step_frames as u16;
+            let learned = session.state.party[team.cursor].moves.contains(&pick);
+            sm.check("A remembers it into the free slot", learned && shown.help.contains(" learned "), format!("learned {learned}, {}", shown.help));
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 153;
+            sm.wait = 10;
+        }
+        153 => {
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 154;
+            sm.wait = 20;
+        }
+        154 => {
+            sm.check("B goes back to the MOVES page", team.mode == team_screen::Mode::Summary(2), format!("{:?}", team.mode));
             keys.press(KeyCode::ShiftLeft);
             sm.step = 44;
             sm.wait = 20;
@@ -856,6 +908,118 @@ pub(super) fn drive(
         }
         113 => {
             sm.check("Tab closes OPTION and the start menu comes back", !prefs.menu && menu.open, format!("option {}, start menu {}", prefs.menu, menu.open));
+            sm.step = 130;
+            sm.step_frames = 0;
+            sm.wait = 10;
+        }
+        // BOXES (BL-3011): from the POKeMON screen, deposit the first Pokemon into BOX 1.
+        130 => {
+            sm.step_frames += 1;
+            if menu.current(true, true) != Some(start_menu::Entry::Pokemon) && sm.step_frames < 12 {
+                keys.press(KeyCode::ArrowUp);
+                sm.wait = 6;
+                return;
+            }
+            keys.press(KeyCode::Space);
+            sm.step = 131;
+            sm.wait = 20;
+        }
+        131 => {
+            keys.press(KeyCode::KeyX);
+            sm.step = 132;
+            sm.wait = 20;
+        }
+        132 => {
+            let b = &boxes.shown;
+            let ok = boxes.open && team.open && b.box_name == "BOX 1" && b.party.len() == session.state.party.len() && b.slots.len() == 30;
+            sm.check("X on the POKeMON screen opens the BOXES: the party and BOX 1's 30 slots", ok, format!("open {}, {b:?}", boxes.open));
+            let wide = overflow(boxes.root);
+            sm.check("the BOXES: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
+            shot(sm, &mut c, "boxes");
+            sm.step = 133;
+            sm.wait = 10;
+        }
+        133 => {
+            sm.step_frames = (session.state.party.len() * 100 + boxes.shown.count) as u32;
+            keys.press(KeyCode::Space);
+            sm.step = 134;
+            sm.wait = 10;
+        }
+        134 => {
+            sm.check("A on a party Pokemon shows MOVE, DEPOSIT, CANCEL", boxes.shown.actions.as_ref().is_some_and(|(l, _)| l == &["MOVE", "DEPOSIT", "CANCEL"]), format!("{:?}", boxes.shown.actions));
+            keys.press(KeyCode::ArrowDown);
+            sm.step = 135;
+            sm.wait = 6;
+        }
+        135 => {
+            keys.press(KeyCode::Space);
+            sm.step = 136;
+            sm.wait = 20;
+        }
+        136 => {
+            let (party_before, box_before) = ((sm.step_frames / 100) as usize, (sm.step_frames % 100) as usize);
+            let ok = session.state.party.len() == party_before - 1 && boxes.shown.count == box_before + 1;
+            sm.check("DEPOSIT moves it from the party into BOX 1", ok, format!("party {party_before} -> {}, box {box_before} -> {}", session.state.party.len(), boxes.shown.count));
+            shot(sm, &mut c, "boxes-deposited");
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 137;
+            sm.wait = 20;
+        }
+        137 => {
+            sm.check("B closes the BOXES and the POKeMON screen is back", !boxes.open && team.open, format!("boxes {}, team {}", boxes.open, team.open));
+            keys.press(KeyCode::ShiftLeft);
+            sm.step = 138;
+            sm.wait = 20;
+        }
+        138 => {
+            keys.press(KeyCode::Backspace);
+            sm.step = 120;
+            sm.wait = 20;
+        }
+        // Evolution (BL-3010): the Caterpie reaches level 7 as a battle would leave it; after the battle it
+        // evolves into Metapod.
+        120 => {
+            let caterpie = session.data.ids["SPECIES_CATERPIE"];
+            let Some(slot) = session.state.party.iter().position(|m| m.species == caterpie) else {
+                sm.check("the quick start's team has a Caterpie to evolve", false, String::new());
+                sm.step = 99;
+                return;
+            };
+            let persistence::Session { data, state, .. } = &mut *session;
+            let m = &mut state.party[slot];
+            m.experience = data.experience[data.species[&caterpie].growth][7];
+            let _ = m.recalculate(data);
+            fight.evolve_after.push(slot);
+            sm.step_frames = slot as u32;
+            sm.step = 121;
+            sm.wait = 30;
+        }
+        121 => {
+            let ok = matches!(evo.run.as_ref().map(|r| r.phase), Some(evolution_screen::Phase::Hold(_))) && evo.shown.line.ends_with("is evolving!");
+            sm.check("a Caterpie at level 7 starts evolving: What? ... is evolving!", ok, format!("{:?}", evo.shown));
+            shot(sm, &mut c, "evolution");
+            sm.step = 122;
+            sm.wait = 10;
+        }
+        // The hold and the change take 2.1 s of real time: wait for the scene, not for frames.
+        122 if evo.run.as_ref().is_some_and(|r| r.phase != evolution_screen::Phase::Done) && sm.frames < 15_000 => {
+            sm.wait = 5;
+        }
+        122 => {
+            let metapod = session.data.ids["SPECIES_METAPOD"];
+            let ok = evo.run.as_ref().is_some_and(|r| r.phase == evolution_screen::Phase::Done) && session.state.party[sm.step_frames as usize].species == metapod && evo.shown.line.contains("evolved into METAPOD!");
+            sm.check("it evolves: Metapod is on the team", ok, format!("{:?}, kind {}", evo.shown, session.state.party[sm.step_frames as usize].species));
+            shot(sm, &mut c, "evolution-done");
+            sm.step = 123;
+            sm.wait = 10;
+        }
+        123 => {
+            keys.press(KeyCode::Space);
+            sm.step = 124;
+            sm.wait = 20;
+        }
+        124 => {
+            sm.check("A ends the scene", evo.run.is_none(), format!("{:?}", evo.run));
             sm.step = 99;
             sm.wait = 5;
         }
