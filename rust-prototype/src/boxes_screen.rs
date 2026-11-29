@@ -111,21 +111,25 @@ impl BoxesScreen {
         self.open || self.just_closed
     }
     pub fn open_from_menu(&mut self) {
-        *self = Self { open: true, keep: true, box_id: self.box_id, ..Self::default() };
+        self.open_keeping(true);
+    }
+    /// `keep`: the boxes keep a Pokémon's condition (N-4); false is FireRed's PC, which heals.
+    pub fn open_keeping(&mut self, keep: bool) {
+        *self = Self { open: true, keep, box_id: self.box_id, ..Self::default() };
     }
 }
 
 /// A Pokémon Center's PC (BL-3011): FireRed's "RED booted up the PC.", then straight into the boxes. The
 /// boxes keep a Pokémon's condition here too while the boxes keep it from the menu (N-4; the Rules row
 /// that turns this off, and FireRed's healing with it, comes with the Rules group).
-pub(super) fn pc(mut sim: ResMut<super::Simulation>, mut screen: ResMut<BoxesScreen>, mut waiting: Local<bool>) {
+pub(super) fn pc(mut sim: ResMut<super::Simulation>, mut screen: ResMut<BoxesScreen>, session: Res<Session>, mut waiting: Local<bool>) {
     if std::mem::take(&mut sim.game.pending_pc) {
         sim.game.dialogue = Some((String::new(), vec!["RED booted up the PC.".into()], 0));
         *waiting = true;
     }
     if *waiting && sim.game.dialogue.is_none() {
         *waiting = false;
-        screen.open_from_menu();
+        screen.open_keeping(session.state.rules().boxes_from_menu);
     }
 }
 

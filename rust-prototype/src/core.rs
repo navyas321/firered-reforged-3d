@@ -843,6 +843,52 @@ pub struct State {
     /// lists only these (BL-2910, M-9). Absent in older saves, so it starts empty there.
     #[serde(default)]
     pub met_here: std::collections::BTreeMap<String, Vec<u16>>,
+    /// The rules this game is played by (BL-2989 G1; RULES-modern-mechanics.md 2a). Absent in a save made
+    /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Rules>,
+}
+
+/// The rules of a game (BL-2989 G1): each a row in OPTION's RULES group, set together by a preset. 0.6.0
+/// has the two that act today; the others arrive with their features (N-12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rules {
+    /// Boxes open from the POKéMON screen, and a box keeps a Pokémon's HP, status and PP (N-4). Off: only
+    /// the Pokémon Center's PC, which heals FireRed's way.
+    pub boxes_from_menu: bool,
+    /// REMEMBER MOVES on the Summary (BL-3012).
+    pub remember_moves: bool,
+}
+
+/// Which preset the rules match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Modern,
+    FireRed,
+    Custom,
+}
+
+impl Rules {
+    pub fn modern() -> Self {
+        Self { boxes_from_menu: true, remember_moves: true }
+    }
+    pub fn firered() -> Self {
+        Self { boxes_from_menu: false, remember_moves: false }
+    }
+    /// The preset row's value: a preset's name when every row matches it, else Custom.
+    pub fn preset(self) -> Preset {
+        if self == Self::modern() {
+            Preset::Modern
+        } else if self == Self::firered() {
+            Preset::FireRed
+        } else {
+            Preset::Custom
+        }
+    }
+    /// Left or right on the preset row: Modern and FireRed original in turn (Custom is never chosen).
+    pub fn next_preset(self) -> Self {
+        if self.preset() == Preset::Modern { Self::firered() } else { Self::modern() }
+    }
 }
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FieldPoison {
@@ -965,7 +1011,12 @@ impl State {
             moves_caught_up: true,
             respawn: default_respawn(),
             met_here: Default::default(),
+            rules: Some(Rules::modern()),
         }
+    }
+    /// The rules this game is played by (Modern when the save has none yet).
+    pub fn rules(&self) -> Rules {
+        self.rules.unwrap_or_else(Rules::modern)
     }
     /// A wild kind met in battle on this map (once per kind).
     pub fn meet_here(&mut self, map: &str, species: u16) {
@@ -1529,5 +1580,30 @@ mod trainer_tests {
         assert_eq!(data.trainer(326).unwrap().label(), "BLUE");
         assert_eq!(super::gba_char('A'), 0xBB);
         assert_eq!(rick.personalities(|_| "A".into()).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod rules_tests {
+    use super::{Data, Preset, Rules, State};
+
+    #[test]
+    fn presets_set_every_row_and_one_change_is_custom() {
+        assert_eq!(Rules::modern().preset(), Preset::Modern);
+        assert_eq!(Rules::firered().preset(), Preset::FireRed);
+        let one = Rules { remember_moves: false, ..Rules::modern() };
+        assert_eq!(one.preset(), Preset::Custom);
+        // Set back by hand: the preset's name again.
+        assert_eq!(Rules { remember_moves: true, ..one }.preset(), Preset::Modern);
+        assert_eq!(Rules::modern().next_preset(), Rules::firered());
+        assert_eq!(one.next_preset(), Rules::modern());
+        // A new game is Modern; a save without rules reads as Modern.
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 1);
+        assert_eq!(state.rules, Some(Rules::modern()));
+        state.rules = None;
+        let text = serde_json::to_string(&state).unwrap();
+        let back: State = serde_json::from_str(&text).unwrap();
+        assert_eq!((back.rules, back.rules()), (None, Rules::modern()));
     }
 }

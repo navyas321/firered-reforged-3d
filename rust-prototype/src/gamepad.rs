@@ -1069,10 +1069,16 @@ pub(super) fn pad_smoke(
             out.push(b(B::RightTrigger, 1.0));
             t.wait = 3;
         }
+        // RB until CONTROLS (RULES and DISPLAY come before it).
+        24 if super::option_screen::GROUPS[option.shown.group].0 != "CONTROLS" && t.frame < 20_000 => {
+            out.push(b(B::RightTrigger, 0.0));
+            t.step = 23;
+            t.wait = 3;
+        }
         24 => {
             out.push(b(B::RightTrigger, 0.0));
             let row = super::option_screen::at(pad.row);
-            t.check("RB twice: CONTROLS, on its first row", option.shown.group == 2 && row.key == KeyCode::Digit3, format!("group {}, row {} ({})", option.shown.group, pad.row, row.label));
+            t.check("RB to CONTROLS, on its first row", super::option_screen::GROUPS[option.shown.group].0 == "CONTROLS" && row.key == KeyCode::Digit3, format!("group {}, row {} ({})", option.shown.group, pad.row, row.label));
             let sh = &option.shown;
             let named = sh.prompts.iter().any(|(g, a)| g == "A" && a == "CHANGE") && !sh.prompts.iter().any(|(g, _)| g.contains("Tab"));
             let first = sh.rows.first().is_some_and(|r| r.0 == "Camera with the mouse or stick" && r.2);
@@ -1483,9 +1489,9 @@ mod tests {
         // RB: the next group; A, left and right change the highlighted row.
         assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
         assert_eq!(row, change_group(0, 1));
-        assert_eq!(at(row).key, KeyCode::KeyF);
-        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [KeyCode::KeyF]);
-        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::DPadRight), true, &mut row), [KeyCode::KeyF]);
+        assert_eq!(at(row).key, KeyCode::F13);
+        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::South), true, &mut row), [KeyCode::F13]);
+        assert_eq!(keys_for(Ctx::Menu, Source::Button(B::DPadRight), true, &mut row), [KeyCode::F13]);
         assert!(keys_for(Ctx::Menu, Source::Button(B::LeftTrigger), true, &mut row).is_empty());
         assert_eq!(row, 0);
     }

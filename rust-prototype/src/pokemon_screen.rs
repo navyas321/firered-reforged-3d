@@ -94,7 +94,7 @@ fn ability(data: &Data, m: &Pokemon) -> (String, String) {
 }
 
 /// The prompt bar for the mode and the device in use (D-47, D-50: no keyboard key with controller prompts).
-fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String, String)> {
+fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_native_prototype::core::Rules) -> Vec<(String, String)> {
     let p = |g: &str, a: &str| (g.to_string(), a.to_string());
     let (a, b, _x, lb, rb) = if pad_ui {
         (pad.name(Gb::South), pad.name(Gb::East), pad.name(Gb::West), pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger))
@@ -104,14 +104,15 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad) -> Vec<(String,
     match &team.mode {
         Mode::Name(_) if pad_ui => vec![p(a, "TYPE"), p(b, "DELETE"), p(lb, "PAGE"), p(pad.name(Gb::Start), "OK")],
         Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
-        Mode::Summary(2) => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(a, "REMEMBER MOVES"), p(b, "BACK")],
+        Mode::Summary(2) if rules.remember_moves => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(a, "REMEMBER MOVES"), p(b, "BACK")],
         Mode::Summary(_) => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(lb, "PREVIOUS"), p(rb, "NEXT"), p(b, "BACK")],
         Mode::Remember(_) => vec![p(a, "REMEMBER"), p(b, "BACK")],
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::List if team.picked.is_some() => vec![p(a, "SWAP"), p(b, "PUT BACK")],
         Mode::List if team.order => vec![p(a, "PICK UP"), p(b, "CLOSE")],
-        Mode::List => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
+        Mode::List if rules.boxes_from_menu => vec![p(a, "OK"), p(if pad_ui { pad.name(Gb::North) } else { "X" }, "BOXES"), p(b, "BACK")],
+        Mode::List => vec![p(a, "OK"), p(b, "BACK")],
     }
 }
 
@@ -215,7 +216,7 @@ pub(super) fn draw(
             .collect(),
         panel: panel_lines(&team, data, m),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
-        prompts: prompts(&team, pad_ui, &pad),
+        prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),
     };
     let state = format!("{shown:?} {:?} {} {}", team.mode, portraits.done, party.iter().map(|p| p.species.to_string()).collect::<Vec<_>>().join(","));

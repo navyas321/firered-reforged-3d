@@ -24,11 +24,16 @@ const fn row(key: KeyCode, label: &'static str, help: &'static str) -> Row {
 }
 
 /// The groups in order, each with its rows. The first row of the whole list is where OPTION opens.
-pub(super) const GROUPS: [(&str, &[Row]); 6] = [
+pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ("GAME", &[
         row(KeyCode::KeyO, "BATTLE STYLE", "SHIFT: when a trainer's POKéMON faints, you may change POKéMON before the next. SET: you may not."),
         row(KeyCode::KeyJ, "Wild POKéMON walk around", "Wild POKéMON walk in the grass and touching one starts a battle. Off: FireRed's random encounters."),
         row(KeyCode::KeyN, "Wild POKéMON in tall grass", "Off: no wild battles at all."),
+    ]),
+    ("RULES", &[
+        row(KeyCode::F13, "RULES", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
+        row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
+        row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
     ]),
     ("DISPLAY", &[
         row(KeyCode::KeyF, "Fullscreen", "Fill the screen, or play in a window."),
@@ -116,7 +121,7 @@ pub(super) struct OptionScreen {
 }
 
 /// What the screen shows for the cursor `i`.
-pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, pad_ui: bool, pad: &Pad) -> Shown {
+pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad) -> Shown {
     let (g, first) = group_of(i);
     let rows = GROUPS[g].1;
     let cursor = i % count() - first;
@@ -129,8 +134,8 @@ pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, pad_ui: bool, pad: &
         .map(|(k, r)| {
             let value = if ACTIONS.contains(&r.key) {
                 String::new()
-            } else if r.label == "BATTLE STYLE" {
-                (if on(r.key) { "SET" } else { "SHIFT" }).into()
+            } else if let Some(v) = special(r.label) {
+                v
             } else if on(r.key) {
                 "ON".into()
             } else {
@@ -174,6 +179,24 @@ pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode
     }
 }
 
+/// The rows whose value is not ON or OFF, and the rules' rows (they live in the save, not config.ini).
+pub(super) fn special_value(label: &str, battle_set: bool, rules: firered_native_prototype::core::Rules) -> Option<String> {
+    use firered_native_prototype::core::Preset;
+    let on_off = |b: bool| if b { "ON" } else { "OFF" }.to_string();
+    match label {
+        "BATTLE STYLE" => Some(if battle_set { "SET" } else { "SHIFT" }.into()),
+        "RULES" => Some(match rules.preset() {
+            Preset::Modern => "MODERN",
+            Preset::FireRed => "FIRERED ORIGINAL",
+            Preset::Custom => "CUSTOM",
+        }
+        .into()),
+        "BOXES FROM THE MENU" => Some(on_off(rules.boxes_from_menu)),
+        "REMEMBER MOVES" => Some(on_off(rules.remember_moves)),
+        _ => None,
+    }
+}
+
 /// Draws the screen while the settings are open.
 pub(super) fn draw(
     mut c: Commands,
@@ -182,6 +205,7 @@ pub(super) fn draw(
     pad: Res<Pad>,
     fonts: Option<Res<Fonts>>,
     icons: Option<Res<Icons>>,
+    session: Res<super::persistence::Session>,
 ) {
     let screen = &mut *screen;
     if !p.menu {
@@ -192,7 +216,9 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let shown = shown(pad.row, |k| super::setting_on(&p, k), pad.shows_pad(), &pad);
+    let rules = session.state.rules();
+    let special = |label: &str| special_value(label, p.battle_set, rules);
+    let shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
     let state = format!("{shown:?}");
     if screen.drawn.as_ref() == Some(&state) {
         return;
@@ -251,16 +277,20 @@ mod tests {
         let (_, first) = group_of(3);
         assert_eq!(first, 3);
         // BATTLE STYLE shows SHIFT or SET, not ON or OFF.
-        let s = shown(0, |_| false, false, &Pad::default());
+        let s = shown(0, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
         assert_eq!(s.rows[0], ("BATTLE STYLE".to_string(), "SHIFT".to_string(), true));
-        assert_eq!(step(3, -1), 6);
-        assert_eq!(step(6, 1), 3);
-        // RB from GAME is DISPLAY's first row; LB from GAME wraps to ADVANCED.
+        // RULES (rows 3 to 5): up from its first row wraps to its last; it shows the preset's name.
+        assert_eq!(step(3, -1), 5);
+        assert_eq!(step(5, 1), 3);
+        let r = shown(3, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
+        assert_eq!(r.rows[1].1, "OFF");
+        // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
         assert_eq!(change_group(1, 1), 3);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
         // The ADVANCED group scrolls and keeps the cursor on screen.
         let last = count() - 1;
-        let s = shown(last, |_| true, false, &Pad::default());
+        let s = shown(last, |_| true, |_| None, false, &Pad::default());
         assert_eq!(s.rows.len(), ROWS_SHOWN);
         assert!(s.rows.last().unwrap().2);
     }

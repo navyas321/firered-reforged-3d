@@ -305,7 +305,7 @@ pub(super) fn controls(
         return;
     }
     // BOXES (BL-3011): X on the keyboard, Y on a controller, from the list with nothing picked up.
-    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(KeyCode::KeyX) {
+    if matches!(team.mode, Mode::List) && team.picked.is_none() && !team.order && keys.just_pressed(KeyCode::KeyX) && session.state.rules().boxes_from_menu {
         boxes.open_from_menu();
         return;
     }
@@ -331,6 +331,8 @@ pub(super) fn controls(
         if !keys.just_pressed(key) {
             continue;
         }
+        // REMEMBER MOVES only with its rule on (BL-2989 G1): A on the MOVES page is then B.
+        let press = if team.mode == Mode::Summary(2) && press == Press::Confirm && !session.state.rules().remember_moves { Press::Back } else { press };
         if matches!(team.mode, Mode::Remember(_) | Mode::RememberForget(..)) && press != Press::Close {
             remember_press(&mut team, press, &mut session, &battle);
             break;

@@ -1116,6 +1116,21 @@ fn input(
             }
             p.save();
         }
+        // The RULES group (BL-2989 G1): the preset row sets every rule; a rule row on its own.
+        if pick == Some(KeyCode::F13) {
+            let r = session.state.rules();
+            session.state.rules = Some(r.next_preset());
+        }
+        if pick == Some(KeyCode::F14) {
+            let mut r = session.state.rules();
+            r.boxes_from_menu = !r.boxes_from_menu;
+            session.state.rules = Some(r);
+        }
+        if pick == Some(KeyCode::F15) {
+            let mut r = session.state.rules();
+            r.remember_moves = !r.remember_moves;
+            session.state.rules = Some(r);
+        }
         if pick == Some(KeyCode::KeyO) {
             p.battle_set = !p.battle_set;
             p.save();

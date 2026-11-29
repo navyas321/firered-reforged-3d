@@ -121,6 +121,9 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// The one-time line when a save from before 0.6.0 moves to the Modern rules.
+pub(super) const RULES_LINE: &str = "This game now uses the Modern rules. OPTION, RULES changes them.";
+
 /// HH:MM of a time in seconds since 1970, in the PC's local time.
 pub(super) fn clock(secs: u64) -> String {
     let local = secs as i64 + local_offset_secs();
@@ -323,6 +326,11 @@ impl Session {
             game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
         }
         self.state = saved.state;
+        // A save from before 0.6.0 has no rules: it moves to Modern, and says so once (RULES 2a).
+        if self.state.rules.is_none() {
+            self.state.rules = Some(firered_native_prototype::core::Rules::modern());
+            self.notice = Some((RULES_LINE.into(), 8.));
+        }
         self.actors = saved.actors;
         self.actor_initialized = saved.actor_initialized;
     }
