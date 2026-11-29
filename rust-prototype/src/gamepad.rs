@@ -194,6 +194,9 @@ pub(super) struct Pad {
     /// L3 held for game speed (D-24): when the hold started, and whether it already fired.
     speed_since: Option<f32>,
     speed_fired: bool,
+    /// Both sticks pressed in: since when, and whether the report (F8) has fired for this hold (RP-1).
+    report_since: Option<f32>,
+    report_fired: bool,
     /// Which device is in use, and keyboard and mouse input held back or dropped (BL-2952, D-47).
     gate: Gate,
     /// The input trail file (D-47 rule 5), opened on the first line to write, and lines written to it
@@ -409,6 +412,23 @@ fn speed_hold(since: &mut Option<f32>, fired: &mut bool, held: bool, now: f32) -
     }
     let t0 = *since.get_or_insert(now);
     if !*fired && now - t0 >= SPEED_HOLD_SECS {
+        *fired = true;
+        return true;
+    }
+    false
+}
+
+/// How long both sticks are held in to report a problem (RP-1).
+pub(super) const REPORT_HOLD_SECS: f32 = 1.0;
+/// Both sticks held in for a second, anywhere: F8, report a problem (RP-1). Fires once per hold.
+fn report_hold(since: &mut Option<f32>, fired: &mut bool, held: bool, now: f32) -> bool {
+    if !held {
+        *since = None;
+        *fired = false;
+        return false;
+    }
+    let t0 = *since.get_or_insert(now);
+    if !*fired && now - t0 >= REPORT_HOLD_SECS {
         *fired = true;
         return true;
     }
@@ -693,9 +713,17 @@ pub(super) fn translate(
         keys.press(key);
         pad.pulse.push(key);
     }
-    // L3 held for half a second changes the game speed while walking (D-24).
+    // Both sticks held in for a second, on any screen: report a problem (RP-1, F8).
     let l3 = Source::Button(GamepadButton::LeftThumb);
-    let l3_held = ctx == Ctx::Field && down.iter().any(|(_, s)| *s == l3);
+    let r3 = Source::Button(GamepadButton::RightThumb);
+    let both = down.iter().any(|(_, s)| *s == l3) && down.iter().any(|(_, s)| *s == r3);
+    if report_hold(&mut pad.report_since, &mut pad.report_fired, both, time.elapsed_secs()) {
+        keys.press(KeyCode::F8);
+        pad.pulse.push(KeyCode::F8);
+    }
+    // L3 held for half a second changes the game speed while walking (D-24); not while R3 is held too, which
+    // is the report's gesture.
+    let l3_held = ctx == Ctx::Field && down.iter().any(|(_, s)| *s == l3) && !down.iter().any(|(_, s)| *s == r3);
     if speed_hold(&mut pad.speed_since, &mut pad.speed_fired, l3_held, time.elapsed_secs()) {
         keys.press(KeyCode::KeyZ);
         pad.pulse.push(KeyCode::KeyZ);
@@ -1516,6 +1544,19 @@ pub(super) fn pad_smoke(
 
 #[cfg(test)]
 mod tests {
+    /// RP-1: both sticks held in for a second report a problem, once per hold.
+    #[test]
+    fn both_sticks_for_a_second_report_a_problem_once() {
+        let (mut since, mut fired) = (None, false);
+        assert!(!report_hold(&mut since, &mut fired, true, 10.0), "not at once");
+        assert!(!report_hold(&mut since, &mut fired, true, 10.5));
+        assert!(report_hold(&mut since, &mut fired, true, 11.0), "after a second");
+        assert!(!report_hold(&mut since, &mut fired, true, 12.5), "once per hold");
+        assert!(!report_hold(&mut since, &mut fired, false, 12.6));
+        assert!(!report_hold(&mut since, &mut fired, true, 13.0));
+        assert!(report_hold(&mut since, &mut fired, true, 14.0), "a new hold reports again");
+    }
+
     use super::*;
     use GamepadButton as B;
 

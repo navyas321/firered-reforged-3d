@@ -135,7 +135,10 @@ pub(super) fn press(
     (menu, pad, log, mut screen): (Res<start_menu::StartMenu>, Res<gamepad::Pad>, Res<GameLog>, ResMut<ReportScreen>),
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
-    if !keys.just_pressed(KeyCode::F8) || !session.active || screen.open {
+    // OPTION's REPORT A PROBLEM asks a few frames ahead, once OPTION is off the screen (RP-2).
+    let asked = screen.pending == 1;
+    screen.pending = screen.pending.saturating_sub(1);
+    if !(keys.just_pressed(KeyCode::F8) || asked) || !session.active || screen.open {
         return;
     }
     let stamp = persistence::local_stamp();
@@ -260,6 +263,8 @@ pub(super) struct ReportScreen {
     drawn: Option<String>,
     /// The folders "opened" in a test run, where nothing is ever opened (RP test 7).
     pub opened: Vec<PathBuf>,
+    /// Frames until OPTION's REPORT A PROBLEM makes the report (0: none asked).
+    pub pending: u8,
 }
 
 impl ReportScreen {

@@ -1043,7 +1043,7 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, menu, bag, card, dex, evo, boxes, report_screen): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, Res<report::ReportScreen>),
+    (team, menu, bag, card, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
     mut title_screen: ResMut<launcher::Launcher>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
@@ -1333,6 +1333,12 @@ fn input(
         // a whiteout uses, so any future way of getting stuck has a way out. A script that is running
         // or waiting ends first (BL-2932): moved but still locked was no way out.
         // RETURN TO TITLE (H-13): FireRed's save question over the game, then the launcher.
+        // REPORT A PROBLEM (RP-2): OPTION closes, and the report is made a few frames later, so its picture
+        // shows the game as it was before OPTION opened, not the menu.
+        if pick == Some(KeyCode::F19) {
+            p.menu = false;
+            report_screen.pending = 3;
+        }
         if pick == Some(KeyCode::F18) && !battle.active && !title_screen.open {
             p.menu = false;
             title_screen.ask_return();

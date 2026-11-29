@@ -56,6 +56,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ("HELP", &[
         row(KeyCode::KeyU, "I'M STUCK", "Go back to the last place you healed. Nothing is lost."),
         row(KeyCode::F18, "RETURN TO TITLE", "Back to the first screen. You are asked whether to save first."),
+        row(KeyCode::F19, "REPORT A PROBLEM", "Saves a picture and the details of this moment. Nothing is sent by itself."),
     ]),
     ("ADVANCED", &[
         row(KeyCode::Digit0, "STORY SCRIPTS", "FireRed's scripts for people, signs and events."),

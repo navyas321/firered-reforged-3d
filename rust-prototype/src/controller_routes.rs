@@ -15,7 +15,7 @@ enum Route {
     Key(Ctx, Source),
     /// On OPTION, this input moves the cursor or changes the highlighted row itself (no key is sent).
     Option(Source),
-    /// A gesture with its own test in gamepad.rs (View tap and hold, L3 hold).
+    /// A gesture with its own test in gamepad.rs (View tap and hold, L3 hold, both sticks held).
     Gesture(&'static str),
     /// Done another way on the controller, named here.
     Via(&'static str),
@@ -71,6 +71,11 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("start_menu.rs", "choose", &[K::Space, K::Enter], Key(Ctx::StartMenu, b(B::South))),
     ("start_menu.rs", "back", &[K::Backspace, K::Escape, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),
     ("start_menu.rs", "party order", &[K::KeyT], Key(Ctx::StartMenu, b(B::West))),
+    // Reporting a problem (RP-1, RP-7): the gesture anywhere, and the report screen read as the start menu.
+    ("report.rs", "report a problem", &[K::F8], Gesture("hold both sticks in for a second")),
+    ("report.rs", "report screen: move", &MOVE, Key(Ctx::StartMenu, b(B::DPadUp))),
+    ("report.rs", "report screen: choose, go on", &[K::Space, K::Enter], Key(Ctx::StartMenu, b(B::South))),
+    ("report.rs", "report screen: keep it as it is", &[K::Escape, K::Backspace, K::ShiftLeft], Key(Ctx::StartMenu, b(B::East))),
     ("start_menu.rs", "choose the save SAVE writes", &[K::KeyQ, K::KeyE], Key(Ctx::SaveQuestion, b(B::RightTrigger))),
     ("launcher.rs", "move the cursor", &MOVE, Key(Ctx::Launcher, b(B::DPadUp))),
     ("launcher.rs", "choose", &[K::Space, K::Enter], Key(Ctx::Launcher, b(B::South))),
