@@ -46,7 +46,8 @@ pub const TRACK: Color = Color::srgb_u8(0xD9, 0xD2, 0xC3);
 // Transparency: Bevy blends in linear light, the design's CSS in sRGB, so a dark overlay at the design's
 // alpha `a` looks much lighter here. For a dark colour the same look needs alpha 1 - (1 - a)^2.2 (exact
 // for black under a 2.2 curve); the tokens below carry that value, with the design's alpha named beside
-// it, and a test keeps the two tied (`overlay_alpha`).
+// it, and a test keeps the two tied (`overlay_alpha`). The design's alphas are sRGB values and these are
+// their conversions: do not set them back to the design's percentages.
 
 /// The prompt bar (#101622; design 88%).
 pub const BAR: Color = Color::srgba_u8(0x10, 0x16, 0x22, 253);
