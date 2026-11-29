@@ -77,6 +77,9 @@ pub(super) struct Field {
     /// name as the battle text shows it.
     trainer_bench: std::collections::VecDeque<firered_native_prototype::battle::Mon>,
     trainer_label: String,
+    /// BATTLE STYLE SHIFT (N-7): the question is up after a trainer's Pokémon fainted; its next one waits
+    /// until the player has switched or kept theirs.
+    shift_pending: bool,
 }
 impl Field {
     pub fn new(seed: u16) -> Self {
@@ -112,6 +115,7 @@ impl Field {
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
             trainer_label: String::new(),
+            shift_pending: false,
         }
     }
     /// A host step (battle result, movement, ...) is still pending.
@@ -407,6 +411,7 @@ pub(super) fn send_in(
     mut field: ResMut<Field>,
     mut battle: ResMut<super::battle_screen::Screen>,
     mut session: ResMut<Session>,
+    prefs: Res<Preferences>,
 ) {
     if !battle.active || !battle.integrated {
         return;
@@ -422,7 +427,7 @@ pub(super) fn send_in(
     team_in_battle(&mut field, &mut battle, &mut session);
     if trainer {
         field.trainer_party_slot = field.wild_party_slot;
-        next_foe(&mut field, &mut battle, &mut session);
+        next_foe(&mut field, &mut battle, &mut session, !prefs.battle_set);
     }
 }
 
@@ -452,16 +457,42 @@ pub(super) fn begin_trainer_battle_for_smoke(
 
 /// A trainer's Pokémon fainted and the trainer has another (BL-2951): once its experience and moves are
 /// done, "X fainted!" and "BUG CATCHER RICK sent out CATERPIE!", and the battle goes on against it.
-fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
+/// With BATTLE STYLE SHIFT and another healthy Pokémon on the team, FireRed's question comes first
+/// ("BUG CATCHER RICK is about to use CATERPIE. Will RED change POKéMON?") with the team chooser: a pick
+/// switches without costing a turn, B keeps the one in battle; then the next one comes in.
+fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session, shift: bool) {
+    if field.shift_pending {
+        if battle.team.is_none() && battle.switch_to.is_none() {
+            field.shift_pending = false;
+            bring_next_foe(field, battle, session);
+        }
+        return;
+    }
     if battle.battle.winner != Some(0) || field.trainer_bench.is_empty() || !battle.learn.is_empty() {
         return;
     }
-    let Some(next) = field.trainer_bench.pop_front() else { return };
     let b = &mut battle.battle;
     let fainted = b.mons[1].name.clone();
     if let Some(last) = b.log.iter_mut().rev().find(|l| l.starts_with(&format!("{fainted} fainted."))) {
         *last = format!("{} fainted!", fainted.to_uppercase());
     }
+    let current = field.wild_party_slot;
+    let healthy = session.state.party.iter().enumerate().find(|(i, m)| *i != current && m.hp > 0).map(|(i, _)| i);
+    if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.front()) {
+        b.log.push(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
+        b.log.push("Will RED change POKéMON?".into());
+        b.winner = None;
+        field.shift_pending = true;
+        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None });
+        return;
+    }
+    bring_next_foe(field, battle, session);
+}
+
+/// The trainer's next Pokémon comes in.
+fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
+    let Some(next) = field.trainer_bench.pop_front() else { return };
+    let b = &mut battle.battle;
     let kind = session.data.ids.get(&format!("SPECIES_{}", next.species.to_ascii_uppercase())).copied();
     if let Some(kind) = kind {
         let _ = session.state.pokedex.set_seen(kind, next.personality);
@@ -500,8 +531,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             field.wild_party_slot = next;
             screen.party_slot = next;
             field.participants |= 1 << next;
-            // A switch by choice costs the turn: the foe moves, against the newcomer.
-            if !forced {
+            // A switch by choice costs the turn: the foe moves, against the newcomer. Not from BATTLE STYLE
+            // SHIFT's question: the foe's next Pokémon is not in yet.
+            if !forced && !field.shift_pending {
                 if let Err(e) = screen.battle.enemy_turn(&screen.data) {
                     screen.error = e;
                 }
@@ -2340,13 +2372,45 @@ mod trainer_battle_tests {
         screen.battle.mons[1].hp = 0;
         screen.battle.winner = Some(0);
         screen.battle.log.push(format!("{first} fainted. You won!"));
-        next_foe(&mut field, &mut screen, &mut session);
+        next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, None);
         assert!(screen.battle.log.iter().any(|l| l == "WEEDLE fainted!"), "{:?}", screen.battle.log);
         assert!(screen.battle.log.iter().any(|l| l == "BUG CATCHER RICK sent out CATERPIE!"), "{:?}", screen.battle.log);
         assert!(session.state.pokedex.seen(session.data.ids["SPECIES_CATERPIE"]));
         screen.battle.winner = Some(0);
-        next_foe(&mut field, &mut screen, &mut session);
+        next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, Some(0), "the last one fainting wins");
+    }
+
+    /// BATTLE STYLE SHIFT (N-7): with another healthy Pokémon, FireRed's question and the chooser come
+    /// first and the trainer's next one waits; B (no pick) brings it in. With one Pokémon, no question.
+    #[test]
+    fn shift_asks_before_the_trainer_s_next_pokemon() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        for _ in 0..2 {
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            session.state.party.push(mon);
+        }
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        screen.battle.winner = Some(0);
+        next_foe(&mut field, &mut screen, &mut session, true);
+        assert!(screen.battle.log.iter().any(|l| l == "BUG CATCHER RICK is about to use CATERPIE."), "{:?}", screen.battle.log);
+        assert!(screen.team.as_ref().is_some_and(|t| !t.forced) && field.trainer_bench.len() == 1);
+        // B: the chooser closes with no pick; the next one comes in.
+        screen.team = None;
+        next_foe(&mut field, &mut screen, &mut session, true);
+        assert!(field.trainer_bench.is_empty());
+        assert!(screen.battle.log.iter().any(|l| l == "BUG CATCHER RICK sent out CATERPIE!"));
+        // With only one Pokémon there is nothing to change to: no question.
+        session.state.party.truncate(1);
+        let mut field = Field::new(0);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        screen.battle.winner = Some(0);
+        next_foe(&mut field, &mut screen, &mut session, true);
+        assert!(screen.team.is_none() && field.trainer_bench.is_empty());
     }
 }

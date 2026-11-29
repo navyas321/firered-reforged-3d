@@ -82,6 +82,9 @@ struct Preferences {
     speed_hint: SpeedHint,
     /// Wild Pokémon walk in the grass (on, the default) or appear by classic random steps (off).
     roaming: bool,
+    /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
+    /// (false, FireRed's default) does.
+    battle_set: bool,
     actor_scenes: bool,
     red_model: bool,
     character_animation: bool,
@@ -135,6 +138,7 @@ impl Preferences {
             game_speed: 1,
             speed_hint: SpeedHint::default(),
             roaming: !ini.contains("roaming=0"),
+            battle_set: ini.contains("battle_style=set"),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
@@ -188,7 +192,13 @@ impl Preferences {
         let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
         let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
-        let text = format!("{text}fullscreen={}\nwild_encounters={}\nroaming={}\n", u8::from(self.saved_fullscreen), u8::from(self.wild_encounters), u8::from(self.roaming));
+        let text = format!(
+            "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\n",
+            u8::from(self.saved_fullscreen),
+            u8::from(self.wild_encounters),
+            u8::from(self.roaming),
+            if self.battle_set { "set" } else { "shift" }
+        );
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
         }
@@ -1106,6 +1116,10 @@ fn input(
             }
             p.save();
         }
+        if pick == Some(KeyCode::KeyO) {
+            p.battle_set = !p.battle_set;
+            p.save();
+        }
         if pick == Some(KeyCode::KeyJ) {
             p.roaming = !p.roaming;
             p.save();
@@ -1318,6 +1332,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::Digit0 => p.field_scripts,
         KeyCode::KeyN => p.wild_encounters,
         KeyCode::KeyJ => p.roaming,
+        KeyCode::KeyO => p.battle_set,
         KeyCode::KeyV => p.red_model,
         KeyCode::KeyM => p.actor_scenes,
         KeyCode::KeyA => p.character_animation,

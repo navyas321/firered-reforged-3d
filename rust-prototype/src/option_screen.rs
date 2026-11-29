@@ -26,6 +26,7 @@ const fn row(key: KeyCode, label: &'static str, help: &'static str) -> Row {
 /// The groups in order, each with its rows. The first row of the whole list is where OPTION opens.
 pub(super) const GROUPS: [(&str, &[Row]); 6] = [
     ("GAME", &[
+        row(KeyCode::KeyO, "BATTLE STYLE", "SHIFT: when a trainer's POKéMON faints, you may change POKéMON before the next. SET: you may not."),
         row(KeyCode::KeyJ, "Wild POKéMON walk around", "Wild POKéMON walk in the grass and touching one starts a battle. Off: FireRed's random encounters."),
         row(KeyCode::KeyN, "Wild POKéMON in tall grass", "Off: no wild battles at all."),
     ]),
@@ -126,7 +127,15 @@ pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, pad_ui: bool, pad: &
         .skip(top)
         .take(ROWS_SHOWN)
         .map(|(k, r)| {
-            let value = if ACTIONS.contains(&r.key) { String::new() } else if on(r.key) { "ON".into() } else { "OFF".into() };
+            let value = if ACTIONS.contains(&r.key) {
+                String::new()
+            } else if r.label == "BATTLE STYLE" {
+                (if on(r.key) { "SET" } else { "SHIFT" }).into()
+            } else if on(r.key) {
+                "ON".into()
+            } else {
+                "OFF".into()
+            };
             (r.label.to_string(), value, k == cursor)
         })
         .collect();
@@ -239,12 +248,15 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), keys.len(), "a key on two rows");
         // Up from a group's first row wraps to its last; down from its last to its first.
-        let (_, first) = group_of(2);
-        assert_eq!(first, 2);
-        assert_eq!(step(2, -1), 5);
-        assert_eq!(step(5, 1), 2);
+        let (_, first) = group_of(3);
+        assert_eq!(first, 3);
+        // BATTLE STYLE shows SHIFT or SET, not ON or OFF.
+        let s = shown(0, |_| false, false, &Pad::default());
+        assert_eq!(s.rows[0], ("BATTLE STYLE".to_string(), "SHIFT".to_string(), true));
+        assert_eq!(step(3, -1), 6);
+        assert_eq!(step(6, 1), 3);
         // RB from GAME is DISPLAY's first row; LB from GAME wraps to ADVANCED.
-        assert_eq!(change_group(1, 1), 2);
+        assert_eq!(change_group(1, 1), 3);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
         // The ADVANCED group scrolls and keeps the cursor on screen.
         let last = count() - 1;
