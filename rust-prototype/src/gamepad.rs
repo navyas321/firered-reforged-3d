@@ -393,7 +393,7 @@ fn context(
 ) -> Ctx {
     if p.menu {
         Ctx::Menu
-    } else if battle.active && battle.team.is_some() {
+    } else if battle.active && (battle.team.is_some() || !battle.learn.is_empty()) {
         Ctx::BattleTeam
     } else if battle.active {
         Ctx::Battle { over: battle.battle.winner.is_some() }

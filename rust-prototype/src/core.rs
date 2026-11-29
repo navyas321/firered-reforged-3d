@@ -121,6 +121,11 @@ pub struct Pokemon {
     /// The player's name for it (save format 2, BL-2917; nothing sets or shows it yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// Level-up moves the battles can't run yet, as `[move, level due]` in the order they were due
+    /// (BL-2967, D-57): offered once a version runs them (`learn.rs`). Optional in the save: absent when
+    /// empty, so the save format number is unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owed_moves: Vec<[u16; 2]>,
 }
 impl Pokemon {
     /// Core subset of CreateBoxMon/CreateMon; met/OT text metadata deferred.
@@ -181,6 +186,7 @@ impl Pokemon {
             status: 0,
             poke_ball: data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4),
             nickname: None,
+            owed_moves: Vec::new(),
         };
         // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order.
         for &[learn_level, move_id] in &info.learnset {
@@ -277,6 +283,9 @@ pub struct BoxPokemon {
     /// The player's name for it (save format 2, BL-2917; nothing sets or shows it yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nickname: Option<String>,
+    /// As on `Pokemon`: kept while it is in the PC.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owed_moves: Vec<[u16; 2]>,
 }
 impl From<Pokemon> for BoxPokemon {
     fn from(mon: Pokemon) -> Self {
@@ -295,6 +304,7 @@ impl From<Pokemon> for BoxPokemon {
             held_item: mon.held_item,
             poke_ball: mon.poke_ball,
             nickname: mon.nickname,
+            owed_moves: mon.owed_moves,
         }
     }
 }

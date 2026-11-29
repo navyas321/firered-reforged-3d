@@ -1,7 +1,8 @@
 //! `--battle-flow-smoke` (BL-2927 W4; design BATTLE-start-end-and-whiteout.md A5 tests 3, 5, 6), hidden
 //! and silent: plays a world battle to each ending in turn (win, catch, a failed catch, run, a failed run,
 //! a faint with another healthy Pokemon in the team that is sent in and wins (BL-2861 T4), lose with the
-//! whole team fainted) and checks after each that the battle returned to the field by itself, with the lines the
+//! whole team fainted, a new move learned by forgetting one, a new move not learned, moves the battles can't
+//! run yet owed for later) and checks after each that the battle returned to the field by itself, with the lines the
 //! director should have shown, and that the player can take a step within a second. The outcome is set
 //! up, not left to chance: the foe at 1 HP to win, catch rate 255 to catch, 1 to fail, speeds for the
 //! runs, the player at 1 HP to lose. Pictures of the beats go next to the exe
@@ -36,9 +37,17 @@ enum Case {
     /// D-44: the lead, carrying experience banked before levelling existed (a 0.3.0 save), is switched
     /// out; the newcomer wins; the lead's share takes it up two levels, stats with them.
     LevelUp,
+    /// BL-2967: the lead knows four moves and reaches level 10 (VINE WHIP): "Forget which move?", the
+    /// cursor down to TAIL WHIP, A: it forgets TAIL WHIP and learns VINE WHIP.
+    Forget,
+    /// BL-2967: the same question; B moves the cursor to "Do not learn", A: the moves stay as they were.
+    Keep,
+    /// BL-2967, D-57: level 15 teaches POISON POWDER and SLEEP POWDER, which the battles can't run yet:
+    /// one line each, both remembered on the Pokémon in the order due, no question.
+    Owed,
     Lose,
 }
-const CASES: [Case; 13] = [
+const CASES: [Case; 16] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
@@ -51,6 +60,9 @@ const CASES: [Case; 13] = [
     Case::Choose,
     Case::LoseAfterSwitch,
     Case::LevelUp,
+    Case::Forget,
+    Case::Keep,
+    Case::Owed,
     Case::Lose,
 ];
 
@@ -92,6 +104,8 @@ pub(super) struct BattleFlowSmoke {
     asked: bool,
     /// LevelUp: the lead's level and maximum HP before the battle.
     level_before: u8,
+    /// Forget / Keep: "Forget which move?" was on screen.
+    forget_asked: bool,
     max_hp_before: u16,
     start_pos: Option<(String, Cell, [f32; 2])>,
     /// Game seconds since the step was asked for.
@@ -251,6 +265,25 @@ pub(super) fn drive(
                     }
                 }
             }
+            // The move-learning cases (BL-2967): the starter alone, its experience one short of the level.
+            if matches!(case, Case::Forget | Case::Keep | Case::Owed) {
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.party.truncate(1);
+                let id = |n: &str| data.ids[n];
+                if let Some(m) = state.party.get_mut(0) {
+                    let target = if case == Case::Owed { 15 } else { 10 };
+                    if let Some(info) = data.species.get(&m.species) {
+                        m.experience = data.experience[info.growth][target] - 1;
+                    }
+                    let _ = m.recalculate(data);
+                    let fourth = if case == Case::Owed { "MOVE_VINE_WHIP" } else { "MOVE_TAIL_WHIP" };
+                    m.moves = [id("MOVE_TACKLE"), id("MOVE_GROWL"), id("MOVE_LEECH_SEED"), id(fourth)];
+                    m.owed_moves.clear();
+                    sm.level_before = m.level;
+                }
+                let _ = state.heal_party(data);
+            }
+            sm.forget_asked = false;
             sm.sub = 0;
             sm.chooser_seen = false;
             sm.forced_seen = false;
@@ -295,6 +328,7 @@ pub(super) fn drive(
                     b.mons[1].stats[1] = 200;
                 }
                 Case::Switch | Case::Refused | Case::LevelUp => {}
+                Case::Forget | Case::Keep | Case::Owed => b.mons[1].hp = 1,
                 // Strong enough to knock out both, one after the other.
                 Case::LoseAfterSwitch => {
                     b.mons[1].hp = 500;
@@ -349,6 +383,27 @@ pub(super) fn drive(
                 }
             }
             shot(&mut c, sm, format!("{tag}-buttons"));
+            // "Forget which move?" (BL-2967), one key every ten frames.
+            if !battle.learn.is_empty() {
+                if log.iter().any(|l| l.0.lines().last().is_some_and(|line| line.starts_with("Forget which move?"))) {
+                    sm.forget_asked = true;
+                }
+                shot(&mut c, sm, format!("{tag}-forget"));
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                let key = match (case, sm.sub) {
+                    (Case::Forget, 0..=2) => KeyCode::ArrowDown,
+                    (Case::Forget, _) => KeyCode::Space,
+                    (Case::Keep, 0) => KeyCode::ShiftLeft,
+                    (Case::Keep, _) => KeyCode::Space,
+                    // Any other case: "Do not learn".
+                    _ => KeyCode::Digit5,
+                };
+                sm.sub += 1;
+                keys.press(key);
+                return;
+            }
             // The switching cases (D-42), one key every ten frames.
             if matches!(case, Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp) {
                 if sm.stage_frames % 10 != 0 {
@@ -445,6 +500,7 @@ pub(super) fn drive(
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Keep | Case::Owed, _) => KeyCode::Digit1,
             });
         }
         Stage::Back => {
@@ -525,6 +581,46 @@ pub(super) fn drive(
                             && up(sm.level_before + 2)
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
                             && has("fainted. You won!")
+                            // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
+                            && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("Bulbasaur learned LEECH SEED!"))
+                    }
+                    Case::Forget | Case::Keep | Case::Owed => {
+                        let d = &session.data;
+                        let id = |n: &str| d.ids[n];
+                        let lead = session.state.party.first();
+                        let moves = |names: [&str; 4]| lead.is_some_and(|m| m.moves == names.map(id));
+                        let exact = |l: &str| sm.lines.iter().any(|x| x == l);
+                        let asked_lines = exact("Bulbasaur is trying to learn VINE WHIP.") && exact("But Bulbasaur can't learn more than four moves.");
+                        match case {
+                            Case::Forget => {
+                                asked_lines
+                                    && sm.forget_asked
+                                    && exact("1, 2, and... ... ... Poof!")
+                                    && exact("Bulbasaur forgot TAIL WHIP.")
+                                    && exact("And...")
+                                    && exact("Bulbasaur learned VINE WHIP!")
+                                    && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
+                                    && lead.is_some_and(|m| m.level == 10 && m.pp[3] == d.moves[&id("MOVE_VINE_WHIP")].pp)
+                                    && has("fainted. You won!")
+                            }
+                            Case::Keep => {
+                                asked_lines
+                                    && sm.forget_asked
+                                    && exact("Bulbasaur did not learn VINE WHIP.")
+                                    && !has("forgot")
+                                    && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_TAIL_WHIP"])
+                                    && lead.is_some_and(|m| m.level == 10)
+                            }
+                            _ => {
+                                !sm.forget_asked
+                                    && exact("Bulbasaur can't learn POISON POWDER in this version yet. It will be offered later.")
+                                    && exact("Bulbasaur can't learn SLEEP POWDER in this version yet. It will be offered later.")
+                                    && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
+                                    && lead.is_some_and(|m| {
+                                        m.level == 15 && m.owed_moves == vec![[id("MOVE_POISON_POWDER"), 15], [id("MOVE_SLEEP_POWDER"), 15]]
+                                    })
+                            }
+                        }
                     }
                     Case::LoseAfterSwitch => {
                         has("BULBASAUR, come back!")

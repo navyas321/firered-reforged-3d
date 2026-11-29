@@ -16,6 +16,57 @@ pub(super) struct Screen {
     pub switch_to: Option<(usize, bool)>,
     /// The team slot of the Pokémon in battle (kept by the field).
     pub party_slot: usize,
+    /// "Forget which move?" questions left at the end of a battle, asked one at a time (BL-2967).
+    pub learn: std::collections::VecDeque<LearnAsk>,
+}
+
+/// A move a team member can learn only by forgetting one (team design C5, decision D-57).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct LearnAsk {
+    /// The team slot of the Pokémon learning, and its name as the battle text shows it.
+    pub slot: usize,
+    pub name: String,
+    pub move_id: u16,
+    /// 0-3: the move to forget; 4: "Do not learn".
+    pub cursor: usize,
+}
+
+/// The core move ids the battles can run (a move outside this set is owed, D-57).
+pub(super) fn runnable_moves(core: &firered_native_prototype::core::Data, battle: &Data) -> std::collections::HashSet<u16> {
+    core.ids
+        .iter()
+        .filter(|(k, _)| k.starts_with("MOVE_") && battle.moves.contains_key(k.as_str()))
+        .map(|(_, &v)| v)
+        .collect()
+}
+
+/// FireRed's lines before the question.
+pub(super) fn learn_intro(name: &str, move_name: &str) -> [String; 2] {
+    [format!("{name} is trying to learn {move_name}."), format!("But {name} can't learn more than four moves.")]
+}
+
+/// The lines for one Pokémon's level-up moves; questions go to `asks`, in order (BL-2967).
+pub(super) fn learn_lines(
+    core: &firered_native_prototype::core::Data,
+    slot: usize,
+    name: &str,
+    steps: &[firered_native_prototype::learn::Step],
+    asks: &mut std::collections::VecDeque<LearnAsk>,
+) -> Vec<String> {
+    use firered_native_prototype::learn::{Step, move_label};
+    let mut lines = Vec::new();
+    for step in steps {
+        match *step {
+            Step::Learned { move_id, .. } => lines.push(format!("{name} learned {}!", move_label(core, move_id))),
+            Step::Owed { move_id, first: true } => lines.push(format!(
+                "{name} can't learn {} in this version yet. It will be offered later.",
+                move_label(core, move_id)
+            )),
+            Step::Owed { .. } => {}
+            Step::Ask { move_id } => asks.push_back(LearnAsk { slot, name: name.to_string(), move_id, cursor: 0 }),
+        }
+    }
+    lines
 }
 
 /// The open team chooser.
@@ -67,6 +118,41 @@ impl Screen {
             team: None,
             switch_to: None,
             party_slot: 0,
+            learn: Default::default(),
+        }
+    }
+    /// The answer to "Forget which move?": 0-3 forgets that move, 4 is "Do not learn". FireRed's lines
+    /// follow, then the next question's lines, if any (BL-2967).
+    fn answer_learn(&mut self, choice: usize, session: &mut super::persistence::Session) {
+        let Some(ask) = self.learn.pop_front() else { return };
+        let super::persistence::Session { data, state, .. } = &mut *session;
+        let Some(mon) = state.party.get_mut(ask.slot) else { return };
+        let new = firered_native_prototype::learn::move_label(data, ask.move_id);
+        let name = &ask.name;
+        let forget = (choice < 4 && mon.moves[choice] != 0).then_some(choice);
+        match firered_native_prototype::learn::answer(data, mon, ask.move_id, forget) {
+            Ok(Some(old)) => {
+                let old = firered_native_prototype::learn::move_label(data, old);
+                self.battle.log.extend([
+                    "1, 2, and... ... ... Poof!".to_string(),
+                    format!("{name} forgot {old}."),
+                    "And...".to_string(),
+                    format!("{name} learned {new}!"),
+                ]);
+            }
+            Ok(None) => self.battle.log.push(format!("{name} did not learn {new}.")),
+            Err(e) => self.error = e,
+        }
+        // The one in battle keeps its battle copy's moves in step (the field copies PP back at the end).
+        if ask.slot == self.party_slot {
+            if let Ok(fresh) = firered_native_prototype::battle::Mon::from_pokemon(&self.data, data, mon) {
+                self.battle.mons[0].moves = fresh.moves;
+                self.battle.mons[0].pp = fresh.pp;
+            }
+        }
+        if let Some(next) = self.learn.front() {
+            let next_move = firered_native_prototype::learn::move_label(data, next.move_id);
+            self.battle.log.extend(learn_intro(&next.name, &next_move));
         }
     }
     /// A pick in the open chooser: FireRed's refusals, else the switch is asked of the field.
@@ -104,6 +190,7 @@ impl Screen {
                 }
             }
             Action::Slot(slot) => self.pick(slot, session),
+            Action::Forget(choice) => self.answer_learn(choice, session),
             Action::Move(slot) => {
                 if let Err(e) = self.battle.play(&self.data, slot) {
                     self.error = e;
@@ -217,7 +304,12 @@ pub(super) enum Action {
     Team,
     /// A slot in the team chooser.
     Slot(usize),
+    /// "Forget which move?": 0-3 a move, 4 "Do not learn" (BL-2967).
+    Forget(usize),
 }
+/// The four moves and "Do not learn", shown instead of the actions while a move waits (BL-2967).
+#[derive(Component)]
+pub(super) struct LearnRow;
 /// The row of team slots shown instead of the actions while the chooser is open.
 #[derive(Component)]
 pub(super) struct SlotRow;
@@ -273,6 +365,14 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                     .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(Color::WHITE)));});
             }
         });
+        // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
+        panel.spawn((LearnRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
+            for choice in 0..5 {
+                let action = Action::Forget(choice);
+                row.spawn((Button,action,Node{width:percent(if choice < 4 { 24 } else { 49 }),padding:UiRect::all(px(10)),..default()},BackgroundColor(Color::srgb_u8(48,76,91))))
+                    .with_children(|button| {button.spawn((ButtonLabel(action),Text::new(""),TextFont{font_size:18.,..default()},TextColor(Color::WHITE)));});
+            }
+        });
     });
 }
 
@@ -295,9 +395,28 @@ pub(super) fn controls(
     if screen.integrated && !director.choosing() {
         return;
     }
-    // The team chooser has the keys while it is open (D-42): 1-6, or arrows and Space (D-pad and A);
-    // Shift (B) or Esc goes back, unless a faint forced the choice.
-    if let Some(team) = screen.team.clone() {
+    // "Forget which move?" has the keys while a move waits (BL-2967): 1-4 forget that move, 5 does not
+    // learn; or arrows and Space (D-pad and A). Shift or Esc (B) moves the cursor to "Do not learn".
+    if !screen.learn.is_empty() {
+        const DIGITS: [KeyCode; 5] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
+        let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
+        if let Some(ask) = screen.learn.front_mut() {
+            if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft) {
+                ask.cursor = (ask.cursor + 4) % 5;
+            } else if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::ArrowRight) {
+                ask.cursor = (ask.cursor + 1) % 5;
+            }
+            if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
+                ask.cursor = 4;
+            }
+            if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+                chosen = Some(ask.cursor);
+            }
+        }
+        if let Some(choice) = chosen {
+            screen.act(Action::Forget(choice), &mut session);
+        }
+    } else if let Some(team) = screen.team.clone() {
         let len = session.state.party.len().max(1);
         const DIGITS: [KeyCode; 6] =
             [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
@@ -412,7 +531,7 @@ pub(super) fn draw(
         Local<(usize, bool)>,
         Query<(&Action, &mut Visibility, &mut BackgroundColor), With<Button>>,
         Res<super::persistence::Session>,
-        Query<(&mut Node, Has<SlotRow>), (Or<(With<SlotRow>, With<ActionRow>)>, Without<Panel>, Without<HpBar>)>,
+        Query<(&mut Node, Has<SlotRow>, Has<LearnRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>)>, Without<Panel>, Without<HpBar>)>,
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor),
@@ -450,9 +569,12 @@ pub(super) fn draw(
     let (director, mut played, mut button_vis, session, mut rows) = directed;
     // The team chooser (D-42), shown while the buttons are up.
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
+    // "Forget which move?" (BL-2967), shown while the buttons are up.
+    let learning = if screen.integrated && director.choosing() { screen.learn.front().cloned() } else { None };
     let can_switch = screen.integrated && screen.battle.is_wild && !switch_targets(&screen, &session).is_empty();
-    for (mut node, slots) in &mut rows {
-        let want = if slots == picking.is_some() { Display::Flex } else { Display::None };
+    for (mut node, slots, learn_row) in &mut rows {
+        let row = if learning.is_some() { (false, true) } else { (picking.is_some(), false) };
+        let want = if (slots, learn_row) == row { Display::Flex } else { Display::None };
         if node.display != want {
             node.display = want;
         }
@@ -501,6 +623,7 @@ pub(super) fn draw(
             let shown = match action {
                 Action::Close | Action::Reset => false,
                 Action::Slot(slot) => up && *slot < party,
+                Action::Forget(_) => up && learning.is_some(),
                 _ => up,
             };
             let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
@@ -510,6 +633,12 @@ pub(super) fn draw(
             // The chooser's cursor.
             if let (Action::Slot(slot), Some(team)) = (action, &picking) {
                 let c = if *slot == team.cursor { Color::srgb_u8(67, 104, 119) } else { Color::srgb_u8(48, 76, 91) };
+                if bg.0 != c {
+                    bg.0 = c;
+                }
+            }
+            if let (Action::Forget(choice), Some(ask)) = (action, &learning) {
+                let c = if *choice == ask.cursor { Color::srgb_u8(67, 104, 119) } else { Color::srgb_u8(48, 76, 91) };
                 if bg.0 != c {
                     bg.0 = c;
                 }
@@ -575,7 +704,11 @@ pub(super) fn draw(
     }
     // The chooser's question, or FireRed's answer to a refused pick, and its keys: the last line of the
     // battle text, which both the panel and the 3D battle view show.
-    let prompt = picking.as_ref().map(|team| {
+    let forget = learning.as_ref().map(|_| {
+        let help = if ui { format!("D-pad + {}: Choose", n(Gb::South)) } else { "1-5, or arrows + Space: Choose".into() };
+        format!("Forget which move?   {help}")
+    });
+    let prompt = forget.or_else(|| picking.as_ref().map(|team| {
         let help = match (ui, team.forced) {
             (true, true) => format!("D-pad + {}: Send in", n(Gb::South)),
             (true, false) => format!("D-pad + {}: Send in   {}: Back", n(Gb::South), n(Gb::East)),
@@ -584,7 +717,7 @@ pub(super) fn draw(
         };
         let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
         format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
-    });
+    }));
     for mut text in &mut log {
         text.0 = if screen.integrated {
             // The lines played so far, the last six.
@@ -601,7 +734,7 @@ pub(super) fn draw(
         }
     }
     for mut text in &mut status {
-        text.0 = if picking.is_some() {
+        text.0 = if picking.is_some() || learning.is_some() {
             String::new()
         } else if screen.integrated && !director.choosing() {
             // The director plays the lines and returns by itself.
@@ -658,6 +791,17 @@ pub(super) fn draw(
                 if m.hp == 0 || slot == screen.party_slot {
                     c = grey;
                 }
+            }
+            Action::Forget(choice) => {
+                let key = if ui { String::new() } else { format!("{}  ", choice + 1) };
+                text.0 = match (&learning, choice) {
+                    (Some(_), 4) => format!("{key}Do not learn"),
+                    (Some(ask), _) => session.state.party.get(ask.slot).map_or_else(String::new, |m| {
+                        let id = m.moves[choice];
+                        if id == 0 { "-".into() } else { format!("{key}{}", firered_native_prototype::learn::move_label(&session.data, id)) }
+                    }),
+                    (None, _) => String::new(),
+                };
             }
             Action::Move(slot) => {
                 let m = &screen.battle.mons[0];
