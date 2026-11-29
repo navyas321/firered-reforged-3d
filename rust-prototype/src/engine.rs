@@ -390,6 +390,22 @@ pub fn move_of(data: &BattleData, id: &str) -> Result<battle::Move, String> {
     })
 }
 
+/// TryGetStatusString (battle_message.c 1784, used for {B_BUFF1} at 1854): a buffer holding one of
+/// gStatusConditionStringsTable's Japanese status strings (battle_main.c 601) shows its English word. The buffer
+/// holds the string's name here: the game's font has no Japanese, and the source never shows it either.
+fn status_word(buffer: &str) -> Option<&'static str> {
+    const TABLE: [(&str, &str); 7] = [
+        ("gStatusConditionString_PoisonJpn", "poison"),
+        ("gStatusConditionString_SleepJpn", "sleep"),
+        ("gStatusConditionString_ParalysisJpn", "paralysis"),
+        ("gStatusConditionString_BurnJpn", "burn"),
+        ("gStatusConditionString_IceJpn", "ice"),
+        ("gStatusConditionString_ConfusionJpn", "confusion"),
+        ("gStatusConditionString_LoveJpn", "love"),
+    ];
+    TABLE.iter().find(|(jp, _)| *jp == buffer).map(|(_, en)| *en)
+}
+
 /// A battle line with FireRed's placeholders filled and its control codes read as spaces.
 fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
     let (actor, foe, eff, move_id) = (r.actor, r.foe, r.eff, r.move_id.as_str());
@@ -411,7 +427,7 @@ fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
         .replace("{B_SCR_ACTIVE_NAME_WITH_PREFIX}", &name(r.scr))
         .replace("{B_SCR_ACTIVE_ABILITY}", &ability(r.scr))
         .replace("{B_CURRENT_MOVE}", &move_name)
-        .replace("{B_BUFF1}", &r.buff1)
+        .replace("{B_BUFF1}", status_word(&r.buff1).unwrap_or(&r.buff1))
         .replace("{B_BUFF2}", &r.buff2)
         .replace("\\n", " ")
         .replace("\\l", " ")
@@ -1286,18 +1302,18 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             match b.mons[side].ability {
                 61 if b.mons[side].status & 0xff != 0 && b.rng.next() % 3 == 0 => {
                     let status = b.mons[side].status;
-                    // The source names the status with gStatusConditionString_*Jpn, Japanese even in the English
-                    // game; the game's font has no Japanese, so the English words stand in until decided (M4 note 13).
+                    // As the source: the buffer gets gStatusConditionString_*Jpn (battle_main.c 593 to 597); the line
+                    // shows its English word, as TryGetStatusString gives it (status_word, D-215).
                     let word = if status & (1 << 5) != 0 {
-                        "ICE"
+                        "gStatusConditionString_IceJpn"
                     } else if status & (1 << 4) != 0 {
-                        "BURN"
+                        "gStatusConditionString_BurnJpn"
                     } else if status & (1 << 6) != 0 {
-                        "PARALYSIS"
+                        "gStatusConditionString_ParalysisJpn"
                     } else if status & 7 != 0 {
-                        "SLEEP"
+                        "gStatusConditionString_SleepJpn"
                     } else {
-                        "POISON"
+                        "gStatusConditionString_PoisonJpn"
                     };
                     b.mons[side].status = 0;
                     b.mons[side].status2 &= !(1 << 27);
@@ -2222,7 +2238,7 @@ old {:?}", new.log, old.log);
             }
         }
         let log = cured.expect("never cured in 60 turns");
-        assert_eq!(log.first().map(String::as_str), Some("Foe PIDGEY's SHED SKIN cured its POISON problem!"), "{log:?}");
+        assert_eq!(log.first().map(String::as_str), Some("Foe PIDGEY's SHED SKIN cured its poison problem!"), "{log:?}");
         // Cured before the poison step: no poison damage that turn.
         assert_eq!(b.mons[1].hp, b.mons[1].stats[0]);
     }
