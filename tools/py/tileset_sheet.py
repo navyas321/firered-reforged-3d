@@ -15,10 +15,10 @@ from collections import Counter
 
 root = pathlib.Path(__file__).resolve().parents[2]
 syms = {}
-for line in open(root / "FireRedLeafGreenRecomp/variants/firered/symbols/all_symbols.tsv", encoding="utf-8"):
+for line in open(root / "rust-prototype/data/symbols/firered.tsv", encoding="utf-8"):
     if line.startswith("#"): continue
     f = line.rstrip("\n").split("\t")
-    if len(f) >= 6: syms[f[5]] = int(f[0], 16)
+    if len(f) >= 3: syms[f[-1]] = int(f[0], 16)
 
 rom = open(sys.argv[1], "rb").read()
 def off(a): return a - 0x08000000

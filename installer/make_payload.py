@@ -169,10 +169,11 @@ def stage_import_tools():
     shutil.copy2(PROTO / 'data' / 'world.json', data / 'world.json')
     # The Let's Go Pokemon importer takes its kinds, Pokedex numbers and sizes from core.json.
     shutil.copy2(PROTO / 'data' / 'core.json', data / 'core.json')
-    symbols = repo / 'FireRedLeafGreenRecomp' / 'variants' / 'firered' / 'symbols'
+    # The project's own symbol tables (BL-2990), made from pret's public symbol map by tools/make_symbols.py.
+    symbols = data / 'symbols'
     symbols.mkdir(parents=True)
-    for name in ('all_symbols.tsv', 'all_symbols_rev1.tsv'):
-        shutil.copy2(ROOT / 'FireRedLeafGreenRecomp' / 'variants' / 'firered' / 'symbols' / name, symbols / name)
+    for name in ('firered.tsv', 'firered_rev1.tsv'):
+        shutil.copy2(PROTO / 'data' / 'symbols' / name, symbols / name)
 
     ref = gba_audio_checkout()
     audio = repo / 'rust-prototype' / 'reference' / 'gba-audio-tools'

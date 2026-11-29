@@ -530,11 +530,11 @@ if rom is None:
     print('No ROM at', rom_path, '- skipping the ROM cross-check')
 else:
     assert hashlib.sha1(rom).hexdigest() in ('41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc','dd5945db9b930750cb39d00c84da8571feebf417'), 'unsupported ROM (needs USA FireRed v1.0 or Rev 1)'
-    SYMBOLS='all_symbols_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'all_symbols.tsv'  # Rev 1 addresses differ
+    SYMBOLS='firered_rev1.tsv' if rom is not None and hashlib.sha1(rom).hexdigest()=='dd5945db9b930750cb39d00c84da8571feebf417' else 'firered.tsv'  # Rev 1 addresses differ
     symbols={}
-    for line in (project/('FireRedLeafGreenRecomp/variants/firered/symbols/'+SYMBOLS)).read_text().splitlines():
+    for line in (ROOT/'data/symbols'/SYMBOLS).read_text().splitlines():
         f=line.split('\t')
-        if len(f)>=6 and not line.startswith('#'):symbols[f[5]]=int(f[0],16)-0x08000000
+        if len(f)>=3 and not line.startswith('#'):symbols[f[-1]]=int(f[0],16)-0x08000000
     def u32(offset):return struct.unpack_from('<I',rom,offset)[0]
     for m in maps:
         layout_name = layouts[originals[m['id']]['layout']]['name']
