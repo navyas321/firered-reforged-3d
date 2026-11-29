@@ -173,6 +173,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
     let a = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     match op {
         "setmoveeffect" => effect_byte(a(0)).is_some(),
+        "orword" | "orbyte" | "bicword" | "bicbyte" => flag_target(op, a(0), a(1)).is_some(),
         "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "cMULTISTRING_CHOOSER") || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
         "jumpifbyte" => {
             compare(a(0), 0, 0).is_some()
@@ -241,6 +242,44 @@ struct Run {
     /// gBattleScripting.moveendState, and whether a moveend command is being run again after a case's script.
     moveend_state: u8,
     moveend_again: bool,
+    /// gHitMarker, as far as the built scripts set it (HIT_MARKERS).
+    hit_marker: u32,
+}
+
+/// The gHitMarker flags scripts set or clear, by name; each is a bit of `Run::hit_marker`. Read so far:
+/// ATTACKSTRING_PRINTED (attackstring) and NO_PPDEDUCT (ppreduce). The rest are kept and read by nothing built yet,
+/// for a plain reason each: nobody can be in the air, underground or underwater, behind a substitute or charging
+/// until those moves are built, and passive damage, damage tracking, a grudge and the wake-up clear belong to
+/// end-of-turn and status scripts still to come.
+const HIT_MARKERS: [&str; 13] = [
+    "HITMARKER_ATTACKSTRING_PRINTED",
+    "HITMARKER_NO_PPDEDUCT",
+    "HITMARKER_ALLOW_NO_PP",
+    "HITMARKER_IGNORE_SUBSTITUTE",
+    "HITMARKER_PASSIVE_DAMAGE",
+    "HITMARKER_SKIP_DMG_TRACK",
+    "HITMARKER_GRUDGE",
+    "HITMARKER_IGNORE_ON_AIR",
+    "HITMARKER_IGNORE_UNDERGROUND",
+    "HITMARKER_IGNORE_UNDERWATER",
+    "HITMARKER_CHARGING",
+    "HITMARKER_WAKE_UP_CLEAR",
+    "HITMARKER_NO_ATTACKSTRING",
+];
+fn hit_marker_bit(name: &str) -> Option<u32> {
+    HIT_MARKERS.iter().position(|n| *n == name).map(|i| 1 << i)
+}
+/// A "A | B" list of names as one set of bits, each name known to `one`.
+fn bits_of(arg: &str, one: impl Fn(&str) -> Option<u32>) -> Option<u32> {
+    arg.split('|').map(str::trim).try_fold(0, |all, name| Some(all | one(name)?))
+}
+/// The targets orbyte, orword, bicbyte and bicword may change, with their flags as bits.
+fn flag_target(op: &str, target: &str, value: &str) -> Option<u32> {
+    match (op, target) {
+        ("orbyte" | "bicbyte", "gMoveResultFlags") => bits_of(value, |n| result_flag(n).map(u32::from)),
+        ("orword" | "bicword", "gHitMarker") => bits_of(value, hit_marker_bit),
+        _ => None,
+    }
 }
 
 /// Cmd_moveend's cases (include/constants/battle_script_commands.h).
@@ -334,6 +373,20 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
         b.log.push(l);
     }
     Ok(())
+}
+
+/// Cmd_critcalc: FOCUS ENERGY counts two, a high-critical move effect one, into sCriticalHitChance (16, 8, 4, 3,
+/// 2); BATTLE ARMOR and SHELL ARMOR are tested before the draw, the first battle's gate after it. No Pokémon holds
+/// an item in a battle yet, so SCOPE LENS, LUCKY PUNCH and STICK add nothing.
+fn critcalc(b: &mut Battle, r: &Run) -> bool {
+    const CHANCE: [u16; 5] = [16, 8, 4, 3, 2];
+    let focus = b.mons[r.actor].status2 & (1 << 20) != 0;
+    let high = matches!(r.mv.effect.as_str(), "EFFECT_HIGH_CRITICAL" | "EFFECT_SKY_ATTACK" | "EFFECT_BLAZE_KICK" | "EFFECT_POISON_TAIL");
+    let chance = (2 * usize::from(focus) + usize::from(high)).min(CHANCE.len() - 1);
+    if matches!(b.mons[r.foe].ability, 4 | 75) {
+        return false;
+    }
+    b.rng.next() % CHANCE[chance] == 0 && b.flags & 1 != 0
 }
 
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
@@ -531,6 +584,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
         multihit_effect: 0,
         moveend_state: 0,
         moveend_again: false,
+        hit_marker: 0,
     };
 
     eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
@@ -617,14 +671,13 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
             }
             // No Pokémon is underground or underwater before M3 (Dig, Dive).
             "jumpifnostatus3" => jump(&mut r, arg(2))?,
-            "orword" | "orbyte" => {
-                if arg(0) == "gMoveResultFlags" {
-                    r.out.result |= match arg(1) {
-                        "MOVE_RESULT_MISSED" => MISSED,
-                        "MOVE_RESULT_FAILED" => FAILED,
-                        "MOVE_RESULT_DOESNT_AFFECT_FOE" => DOESNT_AFFECT_FOE,
-                        other => return Err(format!("{}: the result flag {other} is not built yet", r.move_id)),
-                    };
+            "orword" | "orbyte" | "bicword" | "bicbyte" => {
+                let bits = flag_target(&op, arg(0), arg(1)).ok_or_else(|| format!("{}: {op} {} {} is not built yet", r.move_id, arg(0), arg(1)))?;
+                match (op.as_str(), arg(0)) {
+                    ("orbyte", _) => r.out.result |= bits as u8,
+                    ("bicbyte", _) => r.out.result &= !(bits as u8),
+                    ("orword", _) => r.hit_marker |= bits,
+                    _ => r.hit_marker &= !bits,
                 }
             }
             "setbyte" => match arg(0) {
@@ -734,6 +787,11 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                 }
             }
             "attackstring" => {
+                let said = hit_marker_bit("HITMARKER_ATTACKSTRING_PRINTED").unwrap_or(0) | hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
+                if r.hit_marker & said != 0 {
+                    continue;
+                }
+                r.hit_marker |= hit_marker_bit("HITMARKER_ATTACKSTRING_PRINTED").unwrap_or(0);
                 // STRINGID_USEDMOVE is built in code (sText_AttackerUsedX with the move's name and "!").
                 b.used.push((b.log.len(), actor));
                 let l = line(b, data, "{B_ATK_NAME_WITH_PREFIX} used\\n{B_CURRENT_MOVE}!", &r);
@@ -741,11 +799,14 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
                 b.mons[actor].last_move = Some(r.move_id.clone());
             }
             "ppreduce" => {
+                if r.hit_marker & hit_marker_bit("HITMARKER_NO_PPDEDUCT").unwrap_or(0) != 0 {
+                    continue;
+                }
                 if let Some(pp) = b.mons[actor].pp.get_mut(slot) {
                     *pp = pp.saturating_sub(1);
                 }
             }
-            "critcalc" => r.out.critical = battle::critical_roll(&r.mv, b.flags, &b.mons[r.foe], &mut b.rng),
+            "critcalc" => r.out.critical = critcalc(b, &r),
             "damagecalc" | "typecalc" | "adjustnormaldamage" => {
                 if op == "damagecalc" {
                     let physical = battle::is_physical(b.split, &r.mv);
@@ -845,6 +906,7 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
         // M3: multi-hit moves and the move's end.
         "setmultihitcounter", "initmultihitstring", "jumpifhasnohp", "jumpifhalfword", "jumpifstatus", "movevaluescleanup", "copybyte",
         "jumpifmovehadnoeffect", "addbyte", "copyarray", "decrementmultihit", "moveendto", "moveendcase", "moveendfrom", "moveendfromto",
+        "bicbyte", "bicword",
     ];
     let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return false };
     // Follow the script and every label it can reach.
@@ -1238,6 +1300,63 @@ mod tests {
         assert_eq!(hits_line(&b), None, "{:?}", b.log);
         assert!(b.log.iter().any(|l| l.starts_with("It doesn't affect")), "{:?}", b.log);
         assert_eq!(b.mons[1].hp, b.mons[1].stats[0]);
+    }
+
+    /// Review finding 1: FURY ATTACK's draws written out by hand: accuracy, the count, then a critical and a
+    /// damage roll each hit, then the added-effect chance; the HP and the line follow from them. One seed each for
+    /// two and five hits.
+    #[test]
+    fn fury_attack_draws_in_firered_s_order() {
+        let (d, all) = data();
+        let mv = move_of(&all, "MOVE_FURY_ATTACK").unwrap();
+        let setup = |seed: u32| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_FURY_ATTACK"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 60, &["MOVE_TACKLE"], &all);
+            b
+        };
+        // By hand, on a copy of the random numbers.
+        let by_hand = |b: &Battle| {
+            let mut rng = b.rng.clone();
+            if u32::from(rng.next() % 100 + 1) > u32::from(mv.accuracy) {
+                return None;
+            }
+            let first = rng.next() & 3;
+            let n = if first > 1 { (rng.next() & 3) + 2 } else { first + 2 };
+            let mut hp = b.mons[1].hp;
+            for _ in 0..n {
+                let critical = rng.next() % 16 == 0;
+                let (base, _) = battle::typed_damage_as(&b.mons[0], &b.mons[1], mv.power, mv.move_type, critical, true);
+                let random = 100 - u32::from(rng.next() % 16);
+                hp = hp.saturating_sub((base * random / 100).max(1) as u16);
+            }
+            rng.next(); // seteffectwithchance
+            Some((n, hp, rng.calls))
+        };
+        let mut found = [false; 6];
+        for seed in 1..2000 {
+            let mut b = setup(seed);
+            let Some((n, hp, calls)) = by_hand(&b) else { continue };
+            if found[n as usize] || !(n == 2 || n == 5) {
+                continue;
+            }
+            found[n as usize] = true;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!((b.mons[1].hp, b.rng.calls), (hp, calls), "seed {seed}, {n} hits: {:?}", b.log);
+            assert!(b.log.contains(&format!("Hit {n} time(s)!")), "{:?}", b.log);
+        }
+        assert!(found[2] && found[5]);
+    }
+
+    /// Review finding 3: a flag the engine does not know stops the move, named; the ones it keeps are listed.
+    #[test]
+    fn unknown_flags_are_named_not_ignored() {
+        assert_eq!(flag_target("orbyte", "gMoveResultFlags", "MOVE_RESULT_FAILED"), Some(u32::from(FAILED)));
+        assert!(flag_target("orword", "gHitMarker", "HITMARKER_IGNORE_SUBSTITUTE | HITMARKER_PASSIVE_DAMAGE").is_some());
+        assert_eq!(flag_target("orword", "gHitMarker", "HITMARKER_SOMETHING_NEW"), None);
+        assert_eq!(flag_target("orbyte", "gBattleOutcome", "B_OUTCOME_WON"), None);
+        assert!(!args_built("orword", &["gStatuses3".into(), "STATUS3_ROOTED".into()]));
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
