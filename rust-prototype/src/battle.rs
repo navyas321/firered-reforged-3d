@@ -1001,6 +1001,10 @@ pub struct Battle {
     pub turn: u32,
     pub flags: u8,
     pub log: Vec<String>,
+    /// Each "NAME used MOVE!" line: its place in `log` and the side that moved (0 the player's). The
+    /// names alone cannot say which side when both are the same kind (BL-3059: the stage animates by it).
+    #[serde(default)]
+    pub used: Vec<(usize, usize)>,
     pub winner: Option<usize>,
     pub last_ai: Option<AiDecision>,
     #[serde(default)]
@@ -1155,6 +1159,7 @@ impl Battle {
             },
             turn: 0,
             flags: 0,
+            used: Vec::new(),
             winner: None,
             last_ai: None,
             log: vec![
@@ -1187,6 +1192,7 @@ impl Battle {
             turn: 0,
             // Ordinary matchups begin after both Oak tutorial prompts.
             flags: 3,
+            used: Vec::new(),
             winner: None,
             last_ai: None,
             log: vec![
@@ -1218,6 +1224,7 @@ impl Battle {
             },
             turn: 0,
             flags: 3,
+            used: Vec::new(),
             winner: None,
             last_ai: None,
             log: vec![format!("Wild {w_name} appeared! Go, {p_name}!")],
@@ -1824,6 +1831,7 @@ impl Battle {
         self.thaw_for_move(1, &mv.effect);
         self.mons[1].pp[slot] = self.mons[1].pp[slot].saturating_sub(1);
         self.mons[1].last_move = Some(id.clone());
+        self.used.push((self.log.len(), 1));
         self.log.push(format!(
             "{} used {}!",
             self.mons[1].name,
@@ -2003,6 +2011,7 @@ impl Battle {
             self.thaw_for_move(actor, &mv.effect);
             self.mons[actor].pp[slots[actor]] -= 1;
             self.mons[actor].last_move = Some(id.clone());
+            self.used.push((self.log.len(), actor));
             self.log.push(format!(
                 "{} used {}!",
                 self.mons[actor].name,

@@ -102,6 +102,8 @@ pub(super) fn line_secs(line: &str) -> f32 {
 const RETURN_FADE_SECS: f32 = 0.3;
 /// Holding confirm runs through the lines, each shown at least this long.
 const HELD_LINE_SECS: f32 = 0.12;
+/// The longest a line waits for the stage's animation (the longest attack clips are about 2.4 s).
+const HOLD_MAX_SECS: f32 = 3.2;
 
 /// The opening (design A2): two flashes and a fade to black, the stage fades in, the opening lines,
 /// then the buttons.
@@ -169,6 +171,11 @@ pub(super) struct Player {
     pub fading_in: bool,
     /// The player has chosen at least once: the opening is over and lines take `line_secs`.
     turns_begun: bool,
+    /// Counts the lines shown; a change means a new line has just come up (the stage animates by it).
+    pub serial: u32,
+    /// The stage is still playing the animation this line stands for: the line stays (BL-3059). Confirm
+    /// still moves on, and a line never waits longer than `HOLD_MAX_SECS`.
+    pub hold: bool,
     /// The ball, while a catch plays (W3), and how far the Pokemon is inside it (0 out, 1 in).
     pub ball: Option<Ball>,
     pub foe_hidden: f32,
@@ -198,6 +205,13 @@ impl Player {
         let ball = |b: &Beat| matches!(b, Beat::Throw | Beat::Rock | Beat::BreakOut | Beat::Click);
         self.current.as_ref().is_some_and(ball) || self.queue.iter().any(ball)
     }
+    /// The line on screen now.
+    pub fn line(&self) -> Option<&str> {
+        match &self.current {
+            Some(Beat::Line(l)) => Some(l),
+            _ => None,
+        }
+    }
     /// A line is on screen (for model warming: a calm moment, D-35).
     pub fn showing_line(&self) -> bool {
         matches!(self.current, Some(Beat::Line(_)))
@@ -209,8 +223,10 @@ impl Player {
         if self.current.is_none() {
             self.current = self.queue.pop_front();
             self.t = 0.;
+            self.hold = false;
             if let Some(Beat::Line(l)) = &self.current {
                 self.shown.push(l.clone());
+                self.serial = self.serial.wrapping_add(1);
             }
         }
         let Some(beat) = self.current.clone() else {
@@ -234,7 +250,8 @@ impl Player {
             }
             Beat::Line(line) => {
                 let stay = if self.turns_begun { line_secs(line) } else { OPENING_LINE_SECS };
-                confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
+                let waiting = self.hold && self.t < HOLD_MAX_SECS;
+                confirm || (held && self.t >= HELD_LINE_SECS) || (self.t >= stay && !waiting)
             }
             Beat::Choose => false,
             Beat::Throw => {
@@ -540,6 +557,41 @@ mod tests {
         p.step(0.01, true, false);
         p.step(0.01, false, false);
         assert!(p.choosing(), "confirm moves on at once");
+    }
+
+    /// A line waits while the stage holds it, moves on at confirm, and never waits past the limit.
+    #[test]
+    fn a_held_line_waits_for_the_stage_but_not_for_ever() {
+        let turn = || {
+            let mut p = Player::default();
+            p.begin(vec![Beat::Choose]);
+            p.step(0.01, false, false);
+            p.chosen(vec![Beat::Line("Go!".into()), Beat::Choose]);
+            p.step(0.01, false, false);
+            p
+        };
+        let mut p = turn();
+        let first = p.serial;
+        assert_eq!(p.line(), Some("Go!"));
+        p.hold = true;
+        p.step(2.0, false, false);
+        assert!(p.showing_line(), "past its own time, still held");
+        p.hold = false;
+        p.step(0.01, false, false);
+        p.step(0.01, false, false);
+        assert!(p.choosing(), "released: it goes");
+        let mut p = turn();
+        assert_eq!(p.serial, first, "one line, one count");
+        p.hold = true;
+        p.step(0.01, true, false);
+        p.step(0.01, false, false);
+        assert!(p.choosing(), "confirm moves on although held");
+        let mut p = turn();
+        p.hold = true;
+        p.step(HOLD_MAX_SECS + 0.1, false, false);
+        p.hold = true;
+        p.step(0.01, false, false);
+        assert!(p.choosing(), "never past the limit");
     }
 
     /// The ball counts as in play from the throw to the click or the break-out, and not after.

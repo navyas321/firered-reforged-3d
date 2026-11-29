@@ -50,6 +50,10 @@ pub(super) struct Character {
     /// Battle reactions: HP seen last frame for (self, opponent) and the one-shot clip playing.
     last_hp: Option<(u16, u16)>,
     action: Option<(usize, f32)>,
+    /// A hit (1) or a faint (2) the battle has already worked out but the stage has not shown yet, and
+    /// when to show it (BL-3059: the stage follows the battle's lines, not the instant the numbers change).
+    pending: u8,
+    react_at: Option<f32>,
     /// When the update loop first saw it, and when it started growing in (D-31).
     first_seen: Option<f32>,
     grown_from: Option<f32>,
@@ -541,7 +545,7 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, first_seen: None, grown_from: None, animated: false, hold: None },
+        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, pending: 0, react_at: None, first_seen: None, grown_from: None, animated: false, hold: None },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at),
         Visibility::Hidden,
@@ -748,9 +752,28 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, director, team, close): (Res<roaming::Roamers>, Res<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>),
+    (roamers, mut director, team, close): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>),
+    mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
+    // Which side's move the line that has just come up names, and whether it is a fainting line.
+    let now = time.elapsed_secs();
+    let directed = battle.active && director.directing();
+    let (mut attack_now, mut faint_line) = (None, false);
+    if !battle.active || battle.battle.used.len() < cue.next_used {
+        *cue = BattleCue::default();
+    }
+    if directed && director.player.serial != cue.serial {
+        cue.serial = director.player.serial;
+        let line = director.player.line().unwrap_or_default();
+        if battle.battle.used.get(cue.next_used).is_some_and(|(at, _)| battle.battle.log.get(*at).is_some_and(|l| l == line)) {
+            attack_now = Some(battle.battle.used[cue.next_used].1);
+            cue.next_used += 1;
+        }
+        faint_line = line.contains("fainted");
+    }
+    let turn_shown = !directed || director.player.choosing();
+    let mut attacking = false;
     // The settings panel or the Team screen is open: the world stands still (D-40).
     let still = p.menu || team.open;
     for mut camera in &mut cameras {
@@ -814,18 +837,37 @@ pub(super) fn update(
                 }
                 previews[i] = true;
                 let hp = (battle.battle.mons[i].hp, battle.battle.mons[1 - i].hp);
-                if let Some((own, other)) = root.last_hp {
-                    let now = time.elapsed_secs();
+                // The battle works a whole turn out at once; the stage shows it as the lines come up.
+                if let Some((own, _)) = root.last_hp {
                     if hp.0 == 0 && own > 0 {
-                        root.action = Some((5, f32::MAX));           // faint and stay down
+                        root.pending = 2;
                     } else if hp.0 < own {
-                        root.action = Some((4, now + 0.6));          // took a hit
-                    } else if hp.1 < other {
-                        root.action = Some((3, now + 1.0));          // our move landed
+                        root.pending = root.pending.max(1);
                     }
                 }
+                let (attack, react) = battle_cue(attack_now, i, root.pending, faint_line, turn_shown);
+                if attack {
+                    // Its whole clip: it ends by itself (`finished` below), or at this limit.
+                    root.action = Some((3, now + ATTACK_LIMIT_SECS));
+                }
+                match react {
+                    React::Now => root.react_at = Some(now),
+                    React::AtTheHit => root.react_at = Some(now + HIT_AFTER_SECS),
+                    React::Wait => {}
+                }
+                if root.react_at.is_some_and(|t| now >= t) {
+                    root.react_at = None;
+                    root.action = match std::mem::take(&mut root.pending) {
+                        2 => Some((5, f32::MAX)),                    // faint and stay down
+                        1 => Some((4, now + 0.67)),                  // took a hit
+                        _ => root.action,
+                    };
+                }
+                attacking |= root.action.is_some_and(|(clip, _)| clip == 3);
                 if hp.0 > 0 && root.action.is_some_and(|(m, _)| m == 5) {
                     root.action = None;                              // revived / new battle
+                    root.pending = 0;
+                    root.react_at = None;
                 }
                 root.last_hp = Some(hp);
                 if stage {
@@ -903,8 +945,17 @@ pub(super) fn update(
             }
         }
     }
+    // The line that names a move stays while that move's clip plays.
+    if directed {
+        director.player.hold = attacking;
+    }
+    let mut finished = Vec::new();
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _)) = roots.get(playback.owner) else { continue };
+        // An attack clip that has played to its end hands back to the idle.
+        if playback.current == 3 && root.motion == 3 && player.animation(playback.clips[3]).is_some_and(|a| a.is_finished()) {
+            finished.push(playback.owner);
+        }
         if root.motion != playback.current {
             let duration = if p.character_animation { Duration::from_millis(140) } else { Duration::ZERO };
             let active = transitions.play(&mut player, playback.clips[root.motion], duration);
@@ -926,6 +977,48 @@ pub(super) fn update(
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(0.); }
         }
     }
+    for owner in finished {
+        if let Ok((_, mut root, _, _)) = roots.get_mut(owner) {
+            if root.action.is_some_and(|(clip, _)| clip == 3) {
+                root.action = None;
+            }
+        }
+    }
+}
+/// What the battle's lines have told the stage so far (BL-3059).
+#[derive(Default)]
+pub(super) struct BattleCue {
+    /// The director's line count when last looked at.
+    serial: u32,
+    /// How many of the battle's "used" lines have been shown.
+    next_used: usize,
+}
+/// The longest an attack clip is given (they run 1.7 to 2.4 s), and how long after its start the other
+/// Pokemon reacts: about where the clips make contact.
+const ATTACK_LIMIT_SECS: f32 = 4.0;
+const HIT_AFTER_SECS: f32 = 0.8;
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(super) enum React {
+    Wait,
+    Now,
+    AtTheHit,
+}
+/// For the Pokemon on `side`: does it start its attack clip now, and when does it show a hit or a faint
+/// the battle has already worked out (`pending`: 1 a hit, 2 a faint)? `attack_now`: the side whose "used"
+/// line has just come up. `faint_line`: a fainting line has just come up. `turn_shown`: the turn's lines
+/// are over (or nobody is directing), so nothing may be left waiting.
+pub(super) fn battle_cue(attack_now: Option<usize>, side: usize, pending: u8, faint_line: bool, turn_shown: bool) -> (bool, React) {
+    let attack = attack_now == Some(side);
+    let react = if pending == 0 {
+        React::Wait
+    } else if attack_now == Some(1 - side) {
+        React::AtTheHit
+    } else if (pending == 2 && faint_line) || turn_shown {
+        React::Now
+    } else {
+        React::Wait
+    };
+    (attack, react)
 }
 pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
@@ -954,6 +1047,28 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// BL-3059: the stage follows the battle's lines. The side whose "used" line comes up attacks; the
+    /// other shows its hit at the clip's contact; a faint waits for its own line; nothing is left
+    /// waiting once the turn's lines are over.
+    #[test]
+    fn the_stage_follows_the_battle_s_lines() {
+        use super::{battle_cue, React};
+        // Squirtle's line comes up: Squirtle (0) attacks, Pidgey (1), already hit by the numbers, reacts at the hit.
+        assert_eq!(battle_cue(Some(0), 0, 0, false, false), (true, React::Wait));
+        assert_eq!(battle_cue(Some(0), 1, 1, false, false), (false, React::AtTheHit));
+        // Pidgey's own line while it still has a hit pending from earlier: it attacks; the hit is not shown by its own move.
+        assert_eq!(battle_cue(Some(1), 1, 1, false, false), (true, React::Wait));
+        // A line that is nobody's move: nothing starts.
+        assert_eq!(battle_cue(None, 0, 1, false, false), (false, React::Wait));
+        // A faint waits for the fainting line, and a hit does not go off on it.
+        assert_eq!(battle_cue(None, 1, 2, true, false), (false, React::Now));
+        assert_eq!(battle_cue(None, 1, 1, true, false), (false, React::Wait));
+        // The turn's lines are over (or nobody directs the battle): whatever is pending shows now.
+        assert_eq!(battle_cue(None, 0, 1, false, true), (false, React::Now));
+        assert_eq!(battle_cue(None, 0, 2, false, true), (false, React::Now));
+        assert_eq!(battle_cue(None, 0, 0, false, true), (false, React::Wait));
+    }
+
     use super::Lru;
 
     #[test]
