@@ -29,6 +29,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::KeyO, "BATTLE STYLE", "SHIFT: when a trainer's POKéMON faints, you may change POKéMON before the next. SET: you may not."),
         row(KeyCode::KeyJ, "Wild POKéMON walk around", "Wild POKéMON walk in the grass and touching one starts a battle. Off: FireRed's random encounters."),
         row(KeyCode::KeyN, "Wild POKéMON in tall grass", "Off: no wild battles at all."),
+        row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
     ]),
     ("RULES", &[
         row(KeyCode::F13, "RULES", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
@@ -112,6 +113,8 @@ pub(super) struct Shown {
     pub rows: Vec<(String, String, bool)>,
     pub help: String,
     pub prompts: Vec<(String, String)>,
+    /// The group has rows below the ones shown (BL-3025: the "More below" mark).
+    pub more_below: bool,
 }
 
 #[derive(Resource, Default)]
@@ -156,7 +159,8 @@ pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&st
     } else {
         vec![p("Left / Right", change), p("Q / E", "GROUP"), p("Tab", "BACK")]
     };
-    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts }
+    let more_below = top + ROWS_SHOWN < rows.len();
+    Shown { group: g, rows: shown_rows, help: rows[cursor].help.to_string(), prompts, more_below }
 }
 
 /// The keyboard on OPTION: up and down move the cursor the controller's D-pad moves, Q / E change the
@@ -254,6 +258,9 @@ pub(super) fn draw(
                 for (name, value, selected) in &shown.rows {
                     parts::list_row(col, &kit, Icon::Options, name, value, *selected, accent, t::OPTION_ROW_W);
                 }
+                if shown.more_below {
+                    col.spawn(kit.text(t::BODY_SMALL, "More below", t::INK_SOFT));
+                }
             });
             parts::help_line(root, &kit, &shown.help);
             let pr: Vec<(&str, &str)> = shown.prompts.iter().map(|(g, a)| (g.as_str(), a.as_str())).collect();
@@ -276,24 +283,28 @@ mod tests {
         unique.dedup();
         assert_eq!(unique.len(), keys.len(), "a key on two rows");
         // Up from a group's first row wraps to its last; down from its last to its first.
-        let (_, first) = group_of(3);
-        assert_eq!(first, 3);
+        let (_, first) = group_of(4);
+        assert_eq!(first, 4);
         // BATTLE STYLE shows SHIFT or SET, not ON or OFF.
         let s = shown(0, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
         assert_eq!(s.rows[0], ("BATTLE STYLE".to_string(), "SHIFT".to_string(), true));
-        // RULES (rows 3 to 5): up from its first row wraps to its last; it shows the preset's name.
-        assert_eq!(step(3, -1), 6);
-        assert_eq!(step(6, 1), 3);
-        let r = shown(3, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        // RULES (rows 4 to 7): up from its first row wraps to its last; it shows the preset's name.
+        assert_eq!(step(4, -1), 7);
+        assert_eq!(step(7, 1), 4);
+        let r = shown(4, |_| false, |l| special_value(l, false, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
-        assert_eq!(change_group(1, 1), 3);
+        assert_eq!(change_group(1, 1), 4);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
         // The ADVANCED group scrolls and keeps the cursor on screen.
         let last = count() - 1;
         let s = shown(last, |_| true, |_| None, false, &Pad::default());
         assert_eq!(s.rows.len(), ROWS_SHOWN);
         assert!(s.rows.last().unwrap().2);
+        // "More below" while rows are hidden below, not at the group's end or in a group that fits.
+        assert!(!s.more_below);
+        assert!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below);
+        assert!(!shown(0, |_| true, |_| None, false, &Pad::default()).more_below);
     }
 }

@@ -3,7 +3,9 @@
 //! - Starting the game continues from your save; no setting, no restart.
 //! - You choose when to save (SAVE in the start menu, or F5). Nothing is written every frame.
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
-//!   change and on a normal exit, never during a battle or a dialogue. If it is newer than your save
+//!   change and on a normal exit, never during a battle, a script or a dialogue (an exit then keeps the
+//!   last one). It is OPTION's AUTOSAVE (BL-2960), off by default: off, nothing is written, and an
+//!   autosave already there is offered once and then kept aside as `native-state.autosave-<time>.bak`. If it is newer than your save
 //!   when the game starts, you are asked which one to continue from.
 //! - `save_format`: missing means 1 (v0.2.0); this version writes 2 (nicknames, saved_at). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
@@ -115,6 +117,8 @@ pub(super) struct Session {
     pub question: Option<Question>,
     /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
     pub notice: Option<(String, f32)>,
+    /// OPTION's AUTOSAVE (BL-2960, D-79): off by default; off, no autosave is written at all.
+    pub autosave: bool,
 }
 
 fn now_secs() -> u64 {
@@ -124,11 +128,40 @@ fn now_secs() -> u64 {
 /// The one-time line when a save from before 0.6.0 moves to the Modern rules.
 pub(super) const RULES_LINE: &str = "This game now uses the Modern rules. OPTION, RULES changes them.";
 
-/// HH:MM of a time in seconds since 1970, in the PC's local time.
-pub(super) fn clock(secs: u64) -> String {
-    let local = secs as i64 + local_offset_secs();
-    let day = local.rem_euclid(86_400);
-    format!("{:02}:{:02}", day / 3600, day % 3600 / 60)
+/// When something happened, as the start question says it (BL-2950): "today at 03:40", "yesterday at
+/// 21:10", "on 27 Nov at 09:00", or with the year when it is not this year ("on 27 Nov 2025 at 09:00"), in
+/// the PC's local time.
+pub(super) fn when(secs: u64) -> String {
+    when_at(secs, now_secs(), local_offset_secs())
+}
+fn when_at(secs: u64, now: u64, offset: i64) -> String {
+    let (local, today) = (secs as i64 + offset, now as i64 + offset);
+    let (day, now_day) = (local.div_euclid(86_400), today.div_euclid(86_400));
+    let minutes = local.rem_euclid(86_400) / 60;
+    let time = format!("{:02}:{:02}", minutes / 60, minutes % 60);
+    match now_day - day {
+        0 => format!("today at {time}"),
+        1 => format!("yesterday at {time}"),
+        _ => {
+            let (y, m, d) = civil(day);
+            let (this_year, _, _) = civil(now_day);
+            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            let year = if y == this_year { String::new() } else { format!(" {y}") };
+            format!("on {d} {}{year} at {time}", MONTHS[(m - 1) as usize])
+        }
+    }
+}
+/// The calendar date of a day counted from 1970-01-01 (H. Hinnant's days-to-civil).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
 #[cfg(windows)]
@@ -281,6 +314,7 @@ impl Session {
             error: String::new(),
             question: None,
             notice: None,
+            autosave: false,
         };
         if !enabled {
             return session;
@@ -307,8 +341,8 @@ impl Session {
             if newer {
                 session.question = Some(Question {
                     place: world.map(&recovery.exploration_fixture.map).name.clone(),
-                    stopped: clock(recovery.saved_at),
-                    saved: save.as_ref().map(|s| clock(s.saved_at)),
+                    stopped: when(recovery.saved_at),
+                    saved: save.as_ref().map(|s| when(s.saved_at)),
                     recovery: Box::new(recovery),
                 });
             }
@@ -337,6 +371,12 @@ impl Session {
     /// The answer to the start question: true continues from the recovery point.
     pub fn answer(&mut self, from_recovery: bool, game: &mut Game, world: &World) {
         if let Some(q) = self.question.take() {
+            // With AUTOSAVE off, an autosave left by an earlier version is offered this once, then kept
+            // aside under its own name (never deleted) so it is not offered again (D-79).
+            if !self.autosave {
+                let aside = self.path.with_extension(format!("autosave-{}.bak", now_secs()));
+                let _ = std::fs::rename(self.recovery_path(), aside);
+            }
             if from_recovery {
                 self.apply(*q.recovery, game, world);
             } else if q.saved.is_none() {
@@ -440,11 +480,17 @@ impl Session {
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
-        if !self.active || self.question.is_some() {
+        if !self.active || !self.autosave || self.question.is_some() {
             return Ok(());
         }
         self.store(&self.recovery_path(), game)
     }
+}
+
+/// A quiet moment for a recovery point: no battle, no script, no dialogue, no step under way (BL-2948).
+/// A recovery point written at any other time would bring the player back into the middle of it.
+pub(super) fn quiet(in_battle: bool, game: &Game) -> bool {
+    !in_battle && !game.busy() && game.dialogue.is_none()
 }
 
 pub(super) fn recovery_path(save: &Path) -> PathBuf {
@@ -478,17 +524,24 @@ pub(super) fn update(
         }
     }
     *last = Some(now);
-    if *due && !battle.active && !game.busy() && game.dialogue.is_none() {
+    if *due && quiet(battle.active, game) {
         *due = false;
         if let Err(e) = session.save_recovery(game) {
-            session.error = format!("The recovery point could not be written: {e}");
+            session.error = format!("The autosave could not be written: {e}");
         }
     }
 }
 
-/// On a normal exit, a last recovery point.
-pub(super) fn on_exit(mut exits: MessageReader<AppExit>, mut session: ResMut<Session>, simulation: Res<Simulation>, prefs: Res<Preferences>) {
-    if exits.read().next().is_some() && !prefs.menu {
+/// On a normal exit, a last recovery point, only at a quiet moment (BL-2948): leaving mid-battle or while a
+/// script runs keeps the one written at the last quiet moment.
+pub(super) fn on_exit(
+    mut exits: MessageReader<AppExit>,
+    mut session: ResMut<Session>,
+    simulation: Res<Simulation>,
+    battle: Res<super::battle_screen::Screen>,
+    prefs: Res<Preferences>,
+) {
+    if exits.read().next().is_some() && !prefs.menu && quiet(battle.active, &simulation.game) {
         let _ = session.save_recovery(&simulation.game);
     }
 }
@@ -515,6 +568,7 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
         session.save_now(&game)?;
         let mut restored = Game::new(world, "pallet");
         let mut loaded = Session::open(path.clone(), true, &mut restored, world);
+        loaded.autosave = true;
         if !loaded.error.is_empty()
             || Position::capture(&game) != Position::capture(&restored)
             || !restored.flags.contains("FLAG_GOT_POTION_ON_ROUTE_1")
@@ -565,9 +619,12 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
         let _ = std::fs::remove_file(f);
     }
     if let Ok(entries) = std::fs::read_dir(directory) {
-        let prefix = format!("native-integration-{}.reset-", std::process::id());
+        // Every copy this check's save left (a reset's, an autosave kept aside): nothing of it may stay in the
+        // game folder, or uninstall cannot remove the folder.
+        let prefix = format!("native-integration-{}.", std::process::id());
         for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&prefix) && name.ends_with(".bak") {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -645,6 +702,7 @@ mod tests {
         // A recovery point from an earlier session, then a save file that cannot be read.
         let mut game = Game::new(&world, "pallet");
         let mut earlier = Session::open_with_seed(path.clone(), true, &mut game, &world, 3);
+        earlier.autosave = true;
         game.facing = Cell(1, 0);
         earlier.save_recovery(&game).unwrap();
         let bad = b"not a save".to_vec();
@@ -693,10 +751,66 @@ mod tests {
         assert_eq!(new_state(&data, 77).trainer_id, new_state(&data, 77).trainer_id);
     }
 
+    /// BL-2960: AUTOSAVE off writes nothing; on writes as before; an autosave already there is offered
+    /// once with it off, then kept aside and not offered again.
     #[test]
-    fn clock_reads_hours_and_minutes() {
-        let t = clock(0);
-        assert_eq!(t.len(), 5);
-        assert_eq!(&t[2..3], ":");
+    fn autosave_is_off_by_default_and_an_old_one_is_offered_once() {
+        let world = world();
+        let dir = std::env::temp_dir().join(format!("fr3d-autosave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("native-state.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+        assert!(!session.autosave, "off by default");
+        session.save_now(&game).unwrap();
+        session.save_recovery(&game).unwrap();
+        assert!(!recovery_path(&path).exists(), "off writes nothing");
+        // On: written as before (an earlier version's autosave, made a second after the save).
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        session.autosave = true;
+        game.facing = Cell(1, 0);
+        session.save_recovery(&game).unwrap();
+        assert!(recovery_path(&path).exists(), "on writes it");
+        // With it off at the next start: offered once, then kept aside.
+        let mut game = Game::new(&world, "pallet");
+        let mut next = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+        assert!(next.question.is_some(), "offered once");
+        next.answer(true, &mut game, &world);
+        assert_eq!(game.facing, Cell(1, 0));
+        assert!(!recovery_path(&path).exists());
+        let kept = std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("native-state.autosave-"));
+        assert!(kept, "kept aside, not deleted");
+        let mut game = Game::new(&world, "pallet");
+        assert!(Session::open_with_seed(path.clone(), true, &mut game, &world, 5).question.is_none(), "not offered again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// BL-2948: a recovery point is written only at a quiet moment, never mid-battle or while a script runs.
+    #[test]
+    fn a_recovery_point_waits_for_a_quiet_moment() {
+        let world = world();
+        let mut game = Game::new(&world, "pallet");
+        assert!(quiet(false, &game));
+        assert!(!quiet(true, &game), "a battle");
+        game.script_locked = true;
+        assert!(!quiet(false, &game), "a script");
+        game.script_locked = false;
+        game.dialogue = Some(("MOM".into(), vec!["...".into()], 0));
+        assert!(!quiet(false, &game), "a dialogue");
+    }
+
+    /// BL-2950: the start question says the day as well as the time.
+    #[test]
+    fn when_says_the_day() {
+        // 2026-11-29 12:00 UTC.
+        let now = 1_795_953_600;
+        assert_eq!(when_at(now - 3600, now, 0), "today at 11:00");
+        assert_eq!(when_at(now - 86_400, now, 0), "yesterday at 12:00");
+        assert_eq!(when_at(now - 2 * 86_400, now, 0), "on 27 Nov at 12:00");
+        assert_eq!(when_at(now - 365 * 86_400, now, 0), "on 29 Nov 2025 at 12:00");
+        // Local time: one hour ahead moves 23:30 UTC on the 28th into the 29th.
+        assert_eq!(when_at(now - 12 * 3600 - 1800, now, 3600), "today at 00:30");
+        assert_eq!(civil(0), (1970, 1, 1));
     }
 }

@@ -29,6 +29,9 @@ pub(super) fn white_out(
     // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
     simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
     field.last_step_cell = Some((map, cell));
+    // BL-2959: after the two lines, the nurse (or Mom at home) plays FireRed's own scene
+    // (white_out.inc), run by the same script engine as talking to her.
+    field.after_whiteout = Some(if home { "EventScript_AfterWhiteOutMomHeal" } else { "EventScript_AfterWhiteOutHeal" }.into());
     let pages = vec![
         format!("RED paid {} as prize money… RED whited out!", firered_native_prototype::money(loss)),
         if home { "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…" } else { "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…" }.into(),
@@ -54,6 +57,8 @@ pub(super) struct Field {
     actor_data: ActorData,
     fixture: Option<firered_native_prototype::World>,
     entry: std::collections::VecDeque<u8>,
+    /// FireRed's after-whiteout script, started once the whiteout's lines are read (BL-2959).
+    pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
     selected: u16,
@@ -97,6 +102,7 @@ impl Field {
             actor_data: ActorData::source(),
             fixture: None,
             entry: Default::default(),
+            after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
             selected: 0,
@@ -839,6 +845,15 @@ pub(super) fn update(
         session.error = format!("Original map scene unavailable: {e}");
         return;
     }
+    // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
+    if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
+        if let Some(script) = field.after_whiteout.take() {
+            // The healer speaks: her name on the text box, as when talking to her.
+            let map = simulation.world.map(&simulation.game.map);
+            let name = map.npcs.iter().find(|n| map.service(n) == Some(firered_native_prototype::Service::Heal)).map_or(String::new(), |n| n.name.clone());
+            simulation.game.pending_script = Some((script, name));
+        }
+    }
     // A shop clerk with story scripts off (BL-2861 T6, D-41): Poke Balls topped up to 10, free.
     if let Some(name) = simulation.game.pending_clerk.take() {
         let lines = top_up_balls(&mut session);
@@ -854,6 +869,13 @@ pub(super) fn update(
             .iter()
             .find(|a| a.object.script == script && a.present)
             .map_or(0, |a| a.object.local_id);
+        if script.starts_with("EventScript_AfterWhiteOut") {
+            // field_specials.c SetWhiteoutRespawnHealerNpc: the nurse or Mom is the one talked to.
+            let map = simulation.world.map(&simulation.game.map);
+            if let Some(n) = map.npcs.iter().find(|n| map.service(n) == Some(firered_native_prototype::Service::Heal)) {
+                field.selected = n.local_id;
+            }
+        }
         let face = match simulation.game.facing {
             firered_native_prototype::Cell(0, 1) => 1,
             firered_native_prototype::Cell(0, -1) => 2,
@@ -1482,12 +1504,11 @@ pub(super) fn update(
                             state.heal_party(data)?;
                             // A Pokémon Center sets the wake-up place on entry in FireRed (its
                             // OnTransition script, which the story-scripts-off game does not run);
-                            // here healing at its nurse sets it (D-41). Not at home: Mom's heal keeps it.
+                            // here healing at its nurse sets it (D-41), and healing at home with Mom
+                            // makes home the wake-up place (BL-2959, owner review).
                             let here = simulation.game.map.clone();
-                            if here != "home" {
-                                if let Some(i) = simulation.world.respawns.iter().position(|r| r.map.as_deref() == Some(here.as_str())) {
-                                    state.respawn = i as u16 + 1;
-                                }
+                            if let Some(i) = simulation.world.respawns.iter().position(|r| r.map.as_deref() == Some(here.as_str())) {
+                                state.respawn = i as u16 + 1;
                             }
                         }
                         "GetQuestLogState" => {

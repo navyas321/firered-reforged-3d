@@ -59,6 +59,49 @@ pub const MB_COUNTER: u16 = 0x80;
 /// A PC (metatile_behaviors.h MB_PC): A in front of it boots it up (BL-3011).
 pub const MB_PC: u16 = 0x83;
 
+/// How a way through inside a building is marked (BL-3015, design BL-2859 V-2): FireRed's own warp tiles
+/// (metatile_behaviors.h), drawn by the game because today's rooms only paint them on the floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marker {
+    /// An exit mat: the arrow points the way out (MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP).
+    Exit(Cell),
+    /// A stair (MB_UP_RIGHT .. MB_DOWN_LEFT_STAIR_WARP): up or down.
+    Stairs { up: bool },
+    /// Every other kind (doors, ladders, holes, plain warp tiles): a soft pad.
+    Pad,
+}
+
+/// The marker of every way through on an indoor map, one per warp; none outdoors (doors there are drawn
+/// on the buildings). A plain tile beside an exit mat (the second half of a wide mat) takes its arrow.
+pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
+    if !map.indoor {
+        return Vec::new();
+    }
+    let behavior = |c: Cell| if map.in_bounds(c) { map.behaviors[c.1 as usize * map.width() + c.0 as usize] } else { 0 };
+    let own = |b: u16| match b {
+        0x62 => Some(Marker::Exit(Cell(1, 0))),
+        0x63 => Some(Marker::Exit(Cell(-1, 0))),
+        0x64 => Some(Marker::Exit(Cell(0, -1))),
+        0x65 => Some(Marker::Exit(Cell(0, 1))),
+        0x6C | 0x6D => Some(Marker::Stairs { up: true }),
+        0x6E | 0x6F => Some(Marker::Stairs { up: false }),
+        _ => None,
+    };
+    map.warps
+        .iter()
+        .map(|w| {
+            let mark = own(behavior(w.at)).unwrap_or_else(|| {
+                [Cell(-1, 0), Cell(1, 0), Cell(0, -1), Cell(0, 1)]
+                    .into_iter()
+                    .filter_map(|d| own(behavior(Cell(w.at.0 + d.0, w.at.1 + d.1))))
+                    .find(|m| matches!(m, Marker::Exit(_)))
+                    .unwrap_or(Marker::Pad)
+            });
+            (w.at, mark)
+        })
+        .collect()
+}
+
 /// What a person does for the player without the story scripts (BL-2861 T6, decision D-41).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {
@@ -710,6 +753,31 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+    /// BL-3015: every way through inside a building has a marker of its kind; none outdoors.
+    #[test]
+    fn every_indoor_way_through_has_a_marker() {
+        let w = world();
+        let mut ways = 0;
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let marks = markers(m);
+            assert_eq!(marks.len(), m.warps.len(), "{}", m.id);
+            for (warp, (at, _)) in m.warps.iter().zip(&marks) {
+                assert_eq!(warp.at, *at, "{}", m.id);
+            }
+            ways += marks.len();
+        }
+        assert!(ways > 300, "{ways} indoor ways through");
+        let at = |map: &str, c: Cell| markers(w.map(map)).into_iter().find(|(a, _)| *a == c).map(|(_, m)| m);
+        // Red's house: both halves of the front mat point out (south); the stairs go up, and down again.
+        assert_eq!(at("home", Cell(4, 8)), Some(Marker::Exit(Cell(0, 1))));
+        assert_eq!(at("home", Cell(5, 8)), Some(Marker::Exit(Cell(0, 1))));
+        assert_eq!(at("home", Cell(10, 2)), Some(Marker::Stairs { up: true }));
+        assert_eq!(at("bedroom", Cell(10, 2)), Some(Marker::Stairs { up: false }));
+        // A gate's side exits point east and west.
+        assert_eq!(at("route11_gate_1f", Cell(11, 6)), Some(Marker::Exit(Cell(1, 0))));
+        assert_eq!(at("route11_gate_1f", Cell(1, 6)), Some(Marker::Exit(Cell(-1, 0))));
+        assert!(markers(w.map("pallet")).is_empty(), "outdoors: doors are on the buildings");
     }
     // BL-2861 T6 (D-41): services go by what the person is, and the person behind a counter is talked
     // to across it, with the story scripts off.

@@ -85,6 +85,8 @@ struct Preferences {
     /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
     /// (false, FireRed's default) does.
     battle_set: bool,
+    /// AUTOSAVE (BL-2960): off by default for new and existing configs (D-79).
+    autosave: bool,
     actor_scenes: bool,
     red_model: bool,
     character_animation: bool,
@@ -139,6 +141,7 @@ impl Preferences {
             speed_hint: SpeedHint::default(),
             roaming: !ini.contains("roaming=0"),
             battle_set: ini.contains("battle_style=set"),
+            autosave: ini.contains("autosave=1"),
             actor_scenes: ini.contains("actor_scenes=1"),
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
@@ -193,11 +196,12 @@ impl Preferences {
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
         let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
         let text = format!(
-            "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\n",
+            "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\nautosave={}\n",
             u8::from(self.saved_fullscreen),
             u8::from(self.wild_encounters),
             u8::from(self.roaming),
-            if self.battle_set { "set" } else { "shift" }
+            if self.battle_set { "set" } else { "shift" },
+            u8::from(self.autosave)
         );
         if let Err(e) = std::fs::write(&self.path, text) {
             eprintln!("Cannot save prototype settings: {e}");
@@ -484,6 +488,7 @@ fn main() {
         &world,
         persistence::new_game_seed(&args),
     );
+    persistence.autosave = prefs.autosave;
     if let Some(out) = save_report {
         let mut report = persistence.report(&game);
         if args.iter().any(|a| a == "--save-now") {
@@ -1140,6 +1145,11 @@ fn input(
             p.battle_set = !p.battle_set;
             p.save();
         }
+        if pick == Some(KeyCode::F17) {
+            p.autosave = !p.autosave;
+            session.autosave = p.autosave;
+            p.save();
+        }
         if pick == Some(KeyCode::KeyJ) {
             p.roaming = !p.roaming;
             p.save();
@@ -1353,6 +1363,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyN => p.wild_encounters,
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
+        KeyCode::F17 => p.autosave,
         KeyCode::KeyV => p.red_model,
         KeyCode::KeyM => p.actor_scenes,
         KeyCode::KeyA => p.character_animation,
@@ -1423,8 +1434,13 @@ fn hud(
             ("1", "2")
         };
         body = match &q.saved {
-            Some(saved) => format!("You stopped at {} at {} without saving.\n\n{one}: Continue from there    {two}: Go back to your save from {saved}", q.place, q.stopped),
-            None => format!("You stopped at {} at {} without saving.\n\n{one}: Continue from there    {two}: Start a new game", q.place, q.stopped),
+            Some(saved) => format!(
+                "Continue from your autosave? You stopped at {} {} without saving.\n\n{one}: Continue from your autosave    {two}: Go back to your save from {}",
+                q.place,
+                q.stopped,
+                saved.trim_start_matches("on ")
+            ),
+            None => format!("Continue from your autosave? You stopped at {} {} without saving.\n\n{one}: Continue from your autosave    {two}: Start a new game", q.place, q.stopped),
         };
     }
     if let Some((line, _)) = &session.notice {

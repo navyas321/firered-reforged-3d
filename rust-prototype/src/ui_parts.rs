@@ -682,7 +682,8 @@ pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, 
 /// The name entry (FireRed's naming screen, name_entry.rs): the name so far in slots up to its limit, then
 /// the page's keys as rows of panel keys, with FireRed's PAGE, BACK and OK down the right; the highlighted
 /// key in the accent. The page's name is on the PAGE key.
-pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, entry: &super::name_entry::Entry, accent: Accent) {
+/// `picture`: the Pokémon being named, at the start of the name row as in FireRed (BL-3025).
+pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, entry: &super::name_entry::Entry, accent: Accent, picture: Option<Portrait>) {
     use super::name_entry::{Button, PAGES, PAGE_NAMES};
     let highlighted = entry.highlighted();
     let key = |r: &mut ChildSpawnerCommands, label: &str, width: f32, on: bool| {
@@ -696,7 +697,10 @@ pub fn text_entry(p: &mut ChildSpawnerCommands, kit: &Kit, entry: &super::name_e
     };
     p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(t::KEY_GAP), ..default() }).with_children(|b| {
         // The name so far, one slot per character up to the limit; the next slot underlined in the accent.
-        b.spawn(Node { column_gap: px(t::KEY_GAP), justify_content: JustifyContent::Center, ..default() }).with_children(|n| {
+        b.spawn(Node { column_gap: px(t::KEY_GAP), justify_content: JustifyContent::Center, align_items: AlignItems::End, ..default() }).with_children(|n| {
+            if let Some(picture) = picture {
+                box_slot(n, kit, Some(picture), false, false, accent);
+            }
             for i in 0..entry.max {
                 let c = entry.text.get(i).map_or(String::new(), |c| c.to_string());
                 n.spawn((

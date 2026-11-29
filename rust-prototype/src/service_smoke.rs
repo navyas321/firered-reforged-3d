@@ -1,10 +1,11 @@
 //! `--service-smoke` (BL-2861 T6, decision D-41), hidden and silent, with the story scripts off:
 //! - a hurt team healed by the Viridian Pokemon Center nurse across her counter (her original script:
 //!   the yes/no, the heal), which also makes that Center the wake-up place;
-//! - healed again by Mom at home, who leaves the wake-up place as it is;
+//! - healed again by Mom at home, which makes home the wake-up place (BL-2959);
 //! - Poke Balls topped up to 10 by the Viridian Mart clerk across the counter, then "plenty" at 10,
 //!   and the clerk reached across the counter in free movement too;
-//! - a loss (the whiteout itself) waking the player at the last Center used.
+//! - a loss (the whiteout itself) waking the player at the last Center used, where the nurse plays FireRed's
+//!   after-whiteout scene (BL-2959).
 //!
 //! Pictures service-nurse.png, service-mom.png, service-clerk.png, service-wake.png next to the exe;
 //! the result to service-smoke-result.json; exit 1 on failure.
@@ -99,6 +100,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     field_hud: Res<super::field_hud::FieldHud>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
+    (texts, window): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -210,8 +212,24 @@ pub(super) fn drive(
                 }
                 120 => {
                     sm.check("then the BOXES open", boxes.open && boxes.shown.box_name == "BOX 1", format!("open {}", boxes.open));
-                    shot(sm, &mut c, "service-pc");
                     keys.press(KeyCode::Space);
+                }
+                // The actions are open: the picture, and every action above the help line (the release review).
+                130 => {
+                    shot(sm, &mut c, "service-pc");
+                    let labels: Vec<String> = boxes.shown.actions.as_ref().map(|a| a.0.clone()).unwrap_or_default();
+                    let height = window.single().map_or(720., |w| w.physical_height() as f32);
+                    let scale = window.single().map_or(1., |w| w.scale_factor());
+                    let help_top = height - (super::ui_tokens::HELP_BOTTOM + super::ui_tokens::HELP_H) * scale;
+                    let bottoms: Vec<(String, f32)> = labels
+                        .iter()
+                        .filter_map(|l| texts.iter().find(|(t, _, _)| t.0 == *l).map(|(_, n, g)| (l.clone(), g.translation.y + n.size().y / 2.)))
+                        .collect();
+                    sm.check(
+                        "every BOXES action is above the help line",
+                        labels.len() == 3 && bottoms.len() == labels.len() && bottoms.iter().all(|(_, b)| *b <= help_top),
+                        format!("help line top {help_top}; {bottoms:?}"),
+                    );
                 }
                 140 => keys.press(KeyCode::ArrowDown),
                 160 => keys.press(KeyCode::Space),
@@ -261,7 +279,7 @@ pub(super) fn drive(
             let lines = sm.lines.clone();
             sm.check("Mom heals the team, scripts off", healed(&session) && !lines.is_empty(), format!("{lines:?}"));
             let (map, _) = s.world.respawn(session.state.respawn);
-            sm.check("Mom leaves the wake-up place at the Center", map == "viridian_center", format!("respawn {} -> {map}", session.state.respawn));
+            sm.check("Mom makes home the wake-up place", map == "home", format!("respawn {} -> {map}", session.state.respawn));
             // Three balls left: the clerk tops them up to 10.
             let ball = session.data.ids["ITEM_POKE_BALL"];
             let have = balls(&session);
@@ -326,9 +344,14 @@ pub(super) fn drive(
                 }
             }
         }
-        // A loss: the whiteout wakes the player at the last Center used.
+        // A loss: the whiteout wakes the player at the last Center used, and the nurse plays her scene.
         Stage::Wake => {
             if sm.t == 30 {
+                // The last heal was at the Center again (Mom made home the wake-up place above).
+                if let Some(i) = s.world.respawns.iter().position(|r| r.map.as_deref() == Some("viridian_center")) {
+                    session.state.respawn = i as u16 + 1;
+                }
+                sm.lines.clear();
                 let (pages, problem) = {
                     let persistence::Session { data, state, .. } = &mut *session;
                     field_screen::white_out(&mut *s, state, data, &mut *field)
@@ -336,16 +359,29 @@ pub(super) fn drive(
                 s.game.dialogue = Some(("Whiteout".into(), pages, 0));
                 sm.check("the whiteout heals without a problem", problem.is_none(), format!("{problem:?}"));
             }
-            if sm.t == 120 {
-                shot(sm, &mut c, "service-wake");
-            }
-            if sm.t < 160 {
+            if sm.t < 40 {
                 return;
             }
+            // Through the whiteout's lines and the nurse's scene; the picture on her first line, on a frame
+            // with no key press.
+            let ended = sm.lines.iter().any(|l| l.contains("hope to see you again")) && !talking;
+            if !ended && sm.t < 2400 {
+                if sm.t % 20 == 10 && sm.lines.last().is_some_and(|l| l.contains("restore your")) {
+                    shot(sm, &mut c, "service-wake");
+                }
+                converse(&mut *keys, &*field, sm.t);
+                return;
+            }
+            let lines = sm.lines.join(" | ");
             sm.check(
                 "a loss wakes the player at the last Center used",
-                s.game.map == "viridian_center" && s.game.position == Cell(7, 4) && !text.is_empty(),
-                format!("at {} {:?}; {}", s.game.map, s.game.position, sm.lines.join(" | ")),
+                s.game.map == "viridian_center" && s.game.position == Cell(7, 4) && lines.contains("whited out"),
+                format!("at {} {:?}; {lines}", s.game.map, s.game.position),
+            );
+            sm.check(
+                "then the nurse plays FireRed's after-whiteout scene",
+                lines.contains("restore your") && ended && healed(&session),
+                lines.clone(),
             );
             let passed = sm.checks.iter().all(|c| c["passed"] == true);
             let json = serde_json::json!({
