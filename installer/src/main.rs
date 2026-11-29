@@ -15,6 +15,7 @@ mod notes;
 mod files;
 mod install;
 mod payload;
+mod pictures;
 mod system;
 mod ui;
 
@@ -62,6 +63,14 @@ fn main() {
         Ok(s) => s,
         Err(_) => return,
     };
+    // Pictures of every page, in a window that is never shown; installs nothing (SETUP-new-look.md L3).
+    if let Some(dir) = arg_value(&args, "--pictures") {
+        let viewport = eframe::egui::ViewportBuilder::default().with_inner_size([900.0, 640.0]).with_visible(false);
+        let options = eframe::NativeOptions { viewport, ..Default::default() };
+        let pictures = Some(PathBuf::from(dir));
+        let _ = eframe::run_native("FireRed Reforged 3D Setup", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, false, pictures)))));
+        return;
+    }
     // One setup at a time: two would share (and wipe) the same work folder.
     if !system::single_instance() {
         if flag("--unattended") {
@@ -93,7 +102,7 @@ fn main() {
     let opened = eframe::run_native(
         "FireRed Reforged 3D Setup",
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, uninstall)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, source, uninstall, None)))),
     );
     // No usable graphics (a basic display driver, some remote sessions): say so instead of
     // closing without a word.

@@ -904,6 +904,7 @@ dependencies = [
  "eframe",
  "embed-resource",
  "mslnk",
+ "png",
  "rfd",
  "serde_json",
  "sha1_smol",

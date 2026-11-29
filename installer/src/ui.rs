@@ -79,17 +79,26 @@ pub struct App {
     imports: Option<Vec<(crate::notes::Recipe, crate::notes::State, u32)>>,
     /// What this update could not add again by itself (D-58), one plain line per source.
     not_added_again: Vec<String>,
+    /// `--pictures`: each page drawn and saved, nothing else done.
+    pictures: Option<crate::pictures::Pictures>,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, source: Source, uninstall: bool) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, source: Source, uninstall: bool, pictures: Option<PathBuf>) -> Self {
         style(&cc.egui_ctx);
         let (version, payload_error) = match source.open() {
             Ok(mut a) => (crate::payload::version(&mut a), None),
+            // Pictures need no payload: the version is this build's own.
+            Err(_) if pictures.is_some() => (env!("CARGO_PKG_VERSION").to_string(), None),
             Err(e) => (String::new(), Some(e)),
         };
-        let installed = system::installed();
-        let dir = installed.as_ref().map(|(d, _)| d.clone()).unwrap_or_else(system::default_install_dir);
+        // Pictures show a first install in a made-up folder: never this PC's install or its user name.
+        let installed = if pictures.is_some() { None } else { system::installed() };
+        let dir = match (&installed, pictures.is_some()) {
+            (_, true) => PathBuf::from(r"C:\Games\FireRed Reforged 3D"),
+            (Some((d, _)), _) => d.clone(),
+            (None, _) => system::default_install_dir(),
+        };
         // An existing install keeps the shortcuts the player chose (an unticked one stays away).
         let (start_menu, desktop) = match &installed {
             Some((d, _)) => {
@@ -133,6 +142,7 @@ impl App {
             icon,
             imports: None,
             not_added_again: Vec::new(),
+            pictures: pictures.map(crate::pictures::Pictures::new),
         }
     }
 
@@ -383,6 +393,12 @@ fn file_row(ui: &mut egui::Ui, label: &str, current: Option<&Path>, filter: (&st
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(p) = self.pictures.as_mut() {
+            if let Some(page) = p.page() {
+                self.page = page;
+            }
+            p.frame(&ctx);
+        }
         // A message belongs to the page it was shown on.
         if self.message_page != Some(self.page) {
             self.message = None;
