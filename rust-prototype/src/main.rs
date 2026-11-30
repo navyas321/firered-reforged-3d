@@ -168,6 +168,27 @@ fn gpu_preprocessing_on(setting: bool, hidden_off: bool) -> bool {
 fn gpu_preprocessing_for_run(p: &Preferences, args: &[String]) -> bool {
     gpu_preprocessing_on(p.gpu_preprocessing, args.iter().any(|a| a == "--no-gpu-preprocessing"))
 }
+/// BL-3117: GPU PREPROCESSING off is the CPU path everywhere. `PbrPlugin::use_gpu_instance_buffer_builder: false`
+/// only moves the mesh instances to the CPU: on a card with compute shaders Bevy 0.17 still gives every 3D view's
+/// opaque and alpha-mask phases GPU batch sets (core_3d extract_core_3d_camera_phases: the card's
+/// GpuPreprocessingSupport), and the CPU batcher (no_gpu_preprocessing::batch_and_prepare_binned_render_phase)
+/// puts nothing in those ("Dynamic uniform batch sets should be used when GPU preprocessing is off"). So no solid
+/// part was drawn and only the blended ones (sorted, batched apart) were: 142 of 151 portraits empty, the 9 drawn
+/// exactly the kinds with fire or wings. With the setting off this says the card has no GPU preprocessing, after
+/// the render plugins have read it, so each view's phases are the CPU path's own. Holds whether the setting is off.
+struct CpuPreprocessingEverywhere(bool);
+impl Plugin for CpuPreprocessingEverywhere {
+    fn build(&self, _: &mut App) {}
+    fn finish(&self, app: &mut App) {
+        if !self.0 {
+            return;
+        }
+        use bevy::render::batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport};
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render.insert_resource(GpuPreprocessingSupport { max_supported_mode: GpuPreprocessingMode::None });
+        }
+    }
+}
 /// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
     match speed {
@@ -985,6 +1006,8 @@ fn main() {
         .add_systems(Startup, battle_director::setup)
         .init_resource::<battle_director::Director>()
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
+        // After DefaultPlugins, so its finish comes after theirs (BL-3117).
+        .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
