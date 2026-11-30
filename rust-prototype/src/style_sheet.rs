@@ -224,8 +224,9 @@ pub(super) fn drive(
                 sheet.notes.push("wide portraits: not every model was ready in time".into());
             }
             sheet.notes.extend(portraits.framing.iter().map(|f| format!("wide portrait framing: {f}")));
-            for (i, img) in portraits.images.iter().enumerate() {
-                save_picture(&images, img, &dir.join(format!("portrait-{}.png", WIDE[i].to_lowercase())));
+            // draw() adds RED after the kinds asked for (the Trainer Card's): only the four wide kinds are saved.
+            for (img, name) in portraits.images.iter().zip(WIDE) {
+                save_picture(&images, img, &dir.join(format!("portrait-{}.png", name.to_lowercase())));
             }
             set_size(MENU_SIZES[0]);
             sheet.root = Some(spawn_wide(&mut c, &kit, &portraits.pictures()));
