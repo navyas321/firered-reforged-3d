@@ -24,8 +24,11 @@ def model_key(row, player):
     """The catalog key of a row's model: the rule of src/people_models.rs (parse)."""
     if row.get('pack'):
         if row.get('clip'):
-            return '%s-%s' % (row['pack'], row['clip'])
-        return player['key'] if row['pack'] == player['pack'] else row['pack']
+            key = '%s-%s' % (row['pack'], row['clip'])
+        else:
+            key = player['key'] if row['pack'] == player['pack'] else row['pack']
+        # A size (PM-9) is a model of its own, as the kit's (Rust writes the f32 as Python's repr of it).
+        return '%s@%s' % (key, repr(float(row['size']))) if row.get('size') is not None else key
     if row.get('kit'):
         size = row.get('size')
         # Rust writes an f32 with its shortest form (0.7, 1.25): Python's repr of the same value matches.
@@ -122,6 +125,11 @@ def main(romfs):
                      clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
         entry.pop('height', None)
+        # The row's size (PM-9): the game draws the model at that factor (models.rs spawn); its floor lift, made at
+        # the file's own size, scales with it, so it still stands on the floor.
+        entry.pop('scale', None)
+        if row.get('size') is not None:
+            entry['scale'] = row['size']
         if folder == 'ob':
             entry['moves'] = 'static'
         entries[key] = entry
