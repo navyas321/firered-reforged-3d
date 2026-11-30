@@ -80,10 +80,10 @@ def effect_of(m, raw_keys=()):
     if m.get('code'):
         return None, 'code of its own in the simulator'
     flags = m.get('flags') or {}
-    # Through a SUBSTITUTE (the simulator's bypasssub: sound moves, PLAY NICE...): FireRed has no command for it; its
-    # damaging scripts hit the substitute and its status scripts fail on one (battle_scripts_1.s 536-538).
+    # D-374 (design 2b, the parameter leftovers): through a SUBSTITUTE by the simulator's bypasssub flag (the sound
+    # moves, PLAY NICE): a row field the engine reads at each place FireRed asks about the target's SUBSTITUTE.
     if flags.get('bypasssub'):
-        return None, 'goes through a SUBSTITUTE: FireRed has no command for it'
+        m['_bypass_substitute'] = True
     if set(raw_keys) & SWITCHING:
         return None, "a switch with the hit: waits for the engine's switching (no half moves)"
     other = sorted(set(raw_keys) - SAFE)
@@ -258,6 +258,8 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
         extra['drain'] = m['_drain']
     if m.get('_recoil'):
         extra['recoil'] = m['_recoil']
+    if m.get('_bypass_substitute'):
+        extra['bypass_substitute'] = True
     return {**extra,
         'effect': effect, 'power': m.get('basePower') or 0, 'type': 'TYPE_' + m['type'].upper(),
         # FireRed's table writes 0 for a move that never misses.
