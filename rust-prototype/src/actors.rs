@@ -454,6 +454,18 @@ impl Actors {
             }
         }
     }
+    /// Leaving the map: its people in the world data go back to their own cells, where a neighbouring map draws
+    /// them standing (RC-10) and where FireRed brings them back on the way in.
+    pub fn send_home(&self, world: &mut World) {
+        let Some(map) = world.maps.iter_mut().find(|m| m.id == self.map) else {
+            return;
+        };
+        for n in &mut map.npcs {
+            if let Some(a) = self.actors.iter().find(|a| n.local_id != 0 && a.object.local_id == n.local_id) {
+                n.at = a.object.at;
+            }
+        }
+    }
     /// Scripts may move, add and remove these people (MAP SCENES on).
     pub fn scripted(&self) -> bool {
         !self.map.is_empty() && !self.fixture

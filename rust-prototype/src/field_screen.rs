@@ -187,6 +187,7 @@ impl Field {
             // move by their own movement types (PA-5, 0.9.0 C-3).
             let map = simulation.game.map.clone();
             if self.actors.map != map || !self.actors.fixture {
+                self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
             }
@@ -204,6 +205,8 @@ impl Field {
         }
         let map = simulation.game.map.clone();
         if self.actors.map != map || self.actors.fixture {
+            // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
+            self.actors.send_home(&mut simulation.world);
             self.actors.load(
                 &self.actor_data,
                 &map,
@@ -1604,6 +1607,7 @@ pub(super) fn update(
                             let Field {
                                 actors, actor_data, ..
                             } = &mut *field;
+                            actors.send_home(&mut simulation.world);
                             actors.load(
                                 actor_data,
                                 &target_map,

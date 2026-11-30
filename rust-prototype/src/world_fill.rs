@@ -435,6 +435,34 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
     out
 }
 
+/// A person drawn in view (RC-10, BL-3140): the map it belongs to, the cell it stands on in the current map's frame,
+/// its local id and its picture.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Shown {
+    pub map: String,
+    pub at: (i32, i32),
+    pub local_id: u16,
+    pub graphics: String,
+}
+
+/// RC-10 (BL-3140; the trees' rule, D-347): the people drawn from the current map, `maps` being the maps drawn with
+/// their places (presentation.rs in_view). The current map's people, and the people of every drawn neighbouring
+/// outdoor map standing at their places, so a place shows the same people from either side of a border. Only the
+/// current map's people move, look and can be talked to; the others stand until the player is in their map.
+pub fn people_in_view(world: &firered_native_prototype::World, current: &str, maps: &[(String, bevy::math::Vec3)]) -> Vec<Shown> {
+    let mut out = Vec::new();
+    for (id, o) in maps {
+        let m = world.map(id);
+        if id != current && (m.indoor || world.map(current).indoor) {
+            continue;
+        }
+        for n in m.npcs.iter().filter(|n| !n.invisible) {
+            out.push(Shown { map: id.clone(), at: (o.x.round() as i32 + n.at.0, o.z.round() as i32 + n.at.1), local_id: n.local_id, graphics: n.graphics.clone() });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -743,6 +771,49 @@ mod tests {
     /// them, the border fill) are the same computed with either one as the current map: each map's ground and kit
     /// trees, and each fill cell's owner, tree, kind, place, height and jitter. Prints the count of differing pieces
     /// per pair; all must be zero. No window: the same rules presentation.rs draws from.
+    /// RC-10 (BL-3140), the trees' test for people: for every pair of joined outdoor maps, the people of the two maps
+    /// drawn from either one as the current map are the same people at the same cells (in one frame), each on its
+    /// own map, none missing from the neighbour's side.
+    #[test]
+    fn every_border_shows_the_same_people_from_either_side() {
+        use crate::presentation::{in_view, neighbourhood};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            for c in &m.connections {
+                let pair = if m.id < c.map { (m.id.clone(), c.map.clone()) } else { (c.map.clone(), m.id.clone()) };
+                if !world.map(&c.map).indoor && !pairs.contains(&pair) {
+                    pairs.push(pair);
+                }
+            }
+        }
+        assert!(pairs.len() > 20, "the world data has its outdoor connections ({})", pairs.len());
+        let (mut differing, mut people) = (Vec::new(), 0);
+        for (a, b) in &pairs {
+            let (_, bo) = neighbourhood(&world, a, 1).into_iter().find(|(id, _)| id == b).unwrap();
+            let (bx, bz) = (bo.x.round() as i32, bo.z.round() as i32);
+            let of = |current: &str, shift: (i32, i32)| {
+                let (maps, _) = in_view(&world, current);
+                let mut v: Vec<Shown> = people_in_view(&world, current, &maps)
+                    .into_iter()
+                    .filter(|p| p.map == *a || p.map == *b)
+                    .map(|p| Shown { at: (p.at.0 + shift.0, p.at.1 + shift.1), ..p })
+                    .collect();
+                v.sort();
+                v
+            };
+            let (from_a, from_b) = (of(a, (0, 0)), of(b, (bx, bz)));
+            let own = world.map(a).npcs.iter().chain(&world.map(b).npcs).filter(|n| !n.invisible).count();
+            assert_eq!(from_a.len(), own, "{a} | {b}: from {a} not every person of the two maps is drawn");
+            people += own;
+            if from_a != from_b {
+                differing.push(format!("{a} | {b}: {:?} against {:?}", from_a, from_b));
+            }
+        }
+        eprintln!("{} joined pairs, {people} people listed, {} pairs differ", pairs.len(), differing.len());
+        assert!(differing.is_empty(), "{}", differing.join("\n"));
+    }
+
     #[test]
     fn every_border_shows_the_same_from_either_side() {
         use crate::presentation::{in_view, neighbourhood};
