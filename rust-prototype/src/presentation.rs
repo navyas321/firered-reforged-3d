@@ -1327,76 +1327,43 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
 /// blocks as trees (Let's Go's kinds with the kit). The pattern repeats from the map's own corner, as in
 /// FireRed.
 #[allow(clippy::too_many_arguments)]
-fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world: &firered_native_prototype::World, maps: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, kit: &models::Kit) {
-    const FILL: i32 = 8;
-    let rects: Vec<(&firered_native_prototype::Map, &str, i32, i32, i32, i32)> = maps
-        .iter()
-        .map(|(id, o)| {
-            let m = world.map(id);
-            (m, id.as_str(), o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
-        })
-        .filter(|r| !r.0.indoor && r.0.border.len() == 4)
-        .collect();
-    if rects.is_empty() {
-        return;
-    }
-    let lo = (rects.iter().map(|r| r.2).min().unwrap() - FILL, rects.iter().map(|r| r.3).min().unwrap() - FILL);
-    let hi = (rects.iter().map(|r| r.2 + r.4).max().unwrap() + FILL, rects.iter().map(|r| r.3 + r.5).max().unwrap() + FILL);
-    let inside = |x: i32, z: i32| maps.iter().any(|(id, o)| {
-        let m = world.map(id);
-        let (lx, lz) = (x - o.x.round() as i32, z - o.z.round() as i32);
-        lx >= 0 && lz >= 0 && lx < m.width() as i32 && lz < m.height() as i32
-    });
+fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world: &firered_native_prototype::World, maps: &[(String, Vec3)], around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, kit: &models::Kit) {
+    // Beside a map drawn by Let's Go's own area model (Pallet Town), the model has land of its own past the
+    // edge: the fill lies a little lower, without trees, and shows only where the model has none.
+    let modelled = |id: &str| preferences.letsgo_scenery && scenery.scenes.contains_key(id) && !scenery.own_ground.contains(id);
     let kit_on = kit.ready && preferences.letsgo_scenery;
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::<u32>::new());
     ORIGIN.with(|v| v.set(Vec3::ZERO));
-    for z in lo.1..hi.1 {
-        for x in lo.0..hi.0 {
-            if inside(x, z) {
-                continue;
-            }
-            // The nearest map in view, by distance to its edge.
-            let dist = |r: &(&firered_native_prototype::Map, &str, i32, i32, i32, i32)| {
-                let dx = (r.2 - x).max(x - (r.2 + r.4 - 1)).max(0);
-                let dz = (r.3 - z).max(z - (r.3 + r.5 - 1)).max(0);
-                dx.max(dz)
-            };
-            let Some(r) = rects.iter().min_by_key(|r| dist(r)) else { continue };
-            if dist(r) > FILL {
-                continue;
-            }
-            let (m, id, ox, oz, w, h) = *r;
-            let (lx, lz) = (x - ox, z - oz);
-            let y = scenery.ground(preferences.letsgo_scenery, id, lx.clamp(0, w - 1) as f32, lz.clamp(0, h - 1) as f32);
-            // Beside a map drawn by Let's Go's own area model (Pallet Town), the model has land of its own past the
-            // edge: the fill lies a little lower, without trees, and shows only where the model has none.
-            let modelled = preferences.letsgo_scenery && scenery.scenes.contains_key(id) && !scenery.own_ground.contains(id);
-            let y = if modelled { y - 0.08 } else { y };
-            let first = pos.len() as u32;
-            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                // Each corner at the ground of the map's edge beside it, so steps along the edge (Route 1's
-                // ledge rows) slope across the fill rather than leaving slits.
-                let corner = scenery.ground(preferences.letsgo_scenery, id, (lx as f32 + cx).clamp(-0.5, w as f32 - 0.5), (lz as f32 + cz).clamp(-0.5, h as f32 - 0.5));
-                let cy = if modelled { corner - 0.08 } else { corner };
-                pos.push([x as f32 + cx, cy, z as f32 + cz]);
-                nrm.push([0., 1., 0.]);
-                uv.push([x as f32 + cx, z as f32 + cz]);
-            }
-            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-            let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
-            if !modelled && super::world_fill::is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0 {
-                let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
-                if kit_on {
-                    let seed = (x * 31 + z * 17).unsigned_abs() as usize;
-                    let kinds = 1 + a.kit_trees_more.len();
-                    let kind = (seed / 7 + (x / 2 * 3 + z / 2).unsigned_abs() as usize) % kinds;
-                    let tree = if kind == 0 { &a.kit_tree } else { &a.kit_trees_more[kind - 1] };
-                    piece(c, tree, Vec3::new(tx, y, tz), seed, 0.8, 0.012);
-                } else {
-                    ORIGIN.with(|v| v.set(Vec3::Y * y));
-                    super::presentation::tree(c, a, tx, tz);
-                    ORIGIN.with(|v| v.set(Vec3::ZERO));
-                }
+    let drawn: Vec<String> = maps.iter().map(|(id, _)| id.clone()).collect();
+    for cell in super::world_fill::border_cells(world, &drawn, around, &modelled, 1 + a.kit_trees_more.len()) {
+        let (x, z) = cell.at;
+        let id = around[cell.owner].0.as_str();
+        let m = world.map(id);
+        let (w, h) = (m.width() as i32, m.height() as i32);
+        let (lx, lz) = cell.local;
+        let y = scenery.ground(preferences.letsgo_scenery, id, lx.clamp(0, w - 1) as f32, lz.clamp(0, h - 1) as f32);
+        let modelled = modelled(id);
+        let y = if modelled { y - 0.08 } else { y };
+        let first = pos.len() as u32;
+        for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+            // Each corner at the ground of the map's edge beside it, so steps along the edge (Route 1's
+            // ledge rows) slope across the fill rather than leaving slits.
+            let corner = scenery.ground(preferences.letsgo_scenery, id, (lx as f32 + cx).clamp(-0.5, w as f32 - 0.5), (lz as f32 + cz).clamp(-0.5, h as f32 - 0.5));
+            let cy = if modelled { corner - 0.08 } else { corner };
+            pos.push([x as f32 + cx, cy, z as f32 + cz]);
+            nrm.push([0., 1., 0.]);
+            uv.push([x as f32 + cx, z as f32 + cz]);
+        }
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        if let Some((seed, kind)) = cell.tree {
+            let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
+            if kit_on {
+                let tree = if kind == 0 { &a.kit_tree } else { &a.kit_trees_more[kind - 1] };
+                piece(c, tree, Vec3::new(tx, y, tz), seed, 0.8, 0.012);
+            } else {
+                ORIGIN.with(|v| v.set(Vec3::Y * y));
+                super::presentation::tree(c, a, tx, tz);
+                ORIGIN.with(|v| v.set(Vec3::ZERO));
             }
         }
     }
@@ -1559,9 +1526,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                             // a Let's Go tree already stands here
                         } else if kit {
                             // Kinds mixed by cell, so a row is not one tree repeated (LS-14).
-                            let seed = x * 31 + z * 17;
-                            let kinds = 1 + a.kit_trees_more.len();
-                            let kind = (seed / 7 + x / 2 * 3 + z / 2) % kinds;
+                            let (seed, kind) = super::world_fill::kit_tree(x as i32, z as i32, 1 + a.kit_trees_more.len());
                             let tree = if kind == 0 { &a.kit_tree } else { &a.kit_trees_more[kind - 1] };
                             piece(c, tree, Vec3::new(tx, lift(tx, tz), tz), seed, 0.8, 0.012);
                         } else {
@@ -1851,6 +1816,27 @@ pub(super) fn neighbourhood(world: &firered_native_prototype::World, start: &str
     }
     out
 }
+/// The maps drawn around `start`, and the maps whose border pattern the fill may show (S1, SW-2; D-347), each with
+/// its offset in start's frame. Drawn: every map up to two connections away, and any connected map that comes within
+/// the border fill's reach (`FILL`) of `start` or of a map beside it, however many connections away, so the cells near
+/// either side of a border are drawn from the same maps whichever side the player stands on. `around`: the drawn maps
+/// and every connected map within twice that reach of one (the only maps that can be nearest to a fill cell).
+pub(super) fn in_view(world: &firered_native_prototype::World, start: &str) -> (Vec<(String, Vec3)>, Vec<(String, Vec3)>) {
+    use super::world_fill::FILL;
+    let all = neighbourhood(world, start, usize::MAX);
+    let two: Vec<String> = neighbourhood(world, start, 2).into_iter().map(|(id, _)| id).collect();
+    let rect = |(id, o): &(String, Vec3)| {
+        let m = world.map(id);
+        (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
+    };
+    let near: Vec<(i32, i32, i32, i32)> = neighbourhood(world, start, 1).iter().map(rect).collect();
+    // Tiles between two maps' rectangles (0 when they touch or overlap).
+    let gap = |a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)| (a.0 - (b.0 + b.2)).max(b.0 - (a.0 + a.2)).max(a.1 - (b.1 + b.3)).max(b.1 - (a.1 + a.3)).max(0);
+    let drawn: Vec<(String, Vec3)> = all.iter().filter(|m| two.contains(&m.0) || near.iter().any(|n| gap(*n, rect(m)) <= FILL)).cloned().collect();
+    let shown: Vec<(i32, i32, i32, i32)> = drawn.iter().map(rect).collect();
+    let around = all.into_iter().filter(|m| shown.iter().any(|d| gap(*d, rect(m)) <= 2 * FILL)).collect();
+    (drawn, around)
+}
 pub(super) fn rebuild(
     mut c: Commands,
     mut s: ResMut<Simulation>,
@@ -1874,7 +1860,7 @@ pub(super) fn rebuild(
     // Outdoor maps stream in with their connected neighbours so walking between them has no
     // loading zone; only the current map carries NPCs and gameplay. Let's Go scenery replaces
     // the cosmetic blocks; tiles, props and NPCs stay authoritative.
-    let maps = if inside { vec![(m.id.clone(), Vec3::ZERO)] } else { neighbourhood(&s.world, &m.id, 2) };
+    let (maps, around) = if inside { (vec![(m.id.clone(), Vec3::ZERO)], vec![]) } else { in_view(&s.world, &m.id) };
     // S1 (SW-1, SW-3): walking over a border outdoors, with nothing else changed, keeps every map that is
     // still in view and moves it by the step the origin takes; only maps newly in view are made. Any other
     // rebuild (a door, a setting, a new game) makes everything again, as before.
@@ -1973,7 +1959,7 @@ pub(super) fn rebuild(
         }
     }
     if !inside {
-        spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &scenery, &preferences, &kit);
+        spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit);
     }
     spawn_markers(&mut c, &a, &mut meshes, m);
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
