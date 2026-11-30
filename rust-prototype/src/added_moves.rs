@@ -184,9 +184,6 @@ mod tests {
 
     /// The engine's data on for this thread, under the rules given (MODERN BATTLES or not).
     fn engine(modern: bool) {
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        crate::engine::load_for_tests(all);
-        crate::engine::set_on(true);
         crate::engine::set_modern(modern);
     }
 
@@ -227,7 +224,6 @@ mod tests {
         q.level = 27;
         let steps = learn::level_up(&fire, &mut q, 26, claimed(&fire, false)).unwrap();
         assert!(steps.iter().all(|s| !matches!(s, Step::Learned { move_id, .. } | Step::Ask { move_id } | Step::Owed { move_id, .. } if *move_id > FIRERED_LAST)), "{steps:?}");
-        crate::engine::set_on(false);
     }
 
     /// MA-W point 7 (E-1c's gate): an added move the engine does not claim yet is owed at its level, never learned,
@@ -254,7 +250,6 @@ mod tests {
         } else {
             assert!(!p.moves.contains(&roost) && p.owed_moves.iter().any(|&[m, _]| m == roost), "still owed");
         }
-        crate::engine::set_on(false);
     }
 
     /// MA-W section 4: REMEMBER MOVES offers a Modern move due at a level already passed (PIDGEY 30: AIR SLASH at 27),
@@ -296,7 +291,6 @@ mod tests {
                 assert!(fire.initial_moves(kind, level).iter().all(|&m| m <= FIRERED_LAST), "kind {kind} at {level}");
             }
         }
-        crate::engine::set_on(false);
     }
 
     /// MA-W point 2: under FireRed's rules every list is FireRed's, bit for bit: each kind's level-up list is its
@@ -397,6 +391,5 @@ mod tests {
         let mut b = Battle::wild(&modern, me, foe, 255, 9);
         b.set_modern_rules(true);
         assert!(!b.is_rules_out(0, 1));
-        crate::engine::set_on(false);
     }
 }

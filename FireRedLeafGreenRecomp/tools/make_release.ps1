@@ -82,7 +82,7 @@ foreach ($g in $games) {
 
   # recomp-ui launcher assets (fonts + img TGAs incl. this variant's box art),
   # staged next to the exe by recomp_target_launcher_ui's POST_BUILD. The
-  # launcher loads them from <exe>ssets\ at runtime.
+  # launcher loads them from <exe>\assets\ at runtime.
   $assets = Join-Path $build 'assets'
   if (-not (Test-Path (Join-Path $assets 'img'))) {
     throw "recomp-ui launcher assets missing: $assets (build with GBAGAME_RECOMP_UI=ON)"

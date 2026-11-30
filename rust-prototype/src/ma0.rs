@@ -1,5 +1,5 @@
 //! MA-0's engine side (D-301; design BATTLE-modern-added-moves.md section 3; showdown-src\harness\CASES.md): one
-//! comparison case run on the engine (the new engine on, as `--new-engine` has it) with every roll fixed by name
+//! comparison case run on the engine (the battle engine every battle plays) with every roll fixed by name
 //! (battle::tell), and the state after every turn in the simulator's names, for harness\compare.js. Development only:
 //! it changes nothing in a battle that is not told, and nothing calls it but its own runner test.
 //!
@@ -303,7 +303,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
     battle::tell(first);
-    b.begin();
+    b.begin()?;
     let t = battle::untell();
     if let Some(e) = t.unnamed {
         return Err(format!("battle start: {e}"));
@@ -376,8 +376,6 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
     #[test]
     fn a_trainer_case_is_a_trainer_battle() {
         let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        crate::engine::load_for_tests(all.clone());
-        crate::engine::set_on(true);
         let run = |trainer: bool| {
             let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
             let mut case = serde_json::json!({ "name": "teleport", "rules": "firered", "p1": { "species": "Abra", "level": 50, "moves": ["teleport", "splash"] },
@@ -388,7 +386,6 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
             super::run_case(&case, &crate::battle::Data::source(), &all).map(|v| v["turns"][0]["events"].clone())
         };
         let (wild, trainer) = (run(false), run(true));
-        crate::engine::set_on(false);
         assert_eq!(trainer, Ok(serde_json::json!(["-fail"])), "wild {wild:?}");
         // In a wild battle TELEPORT goes on to leave (its escape draws a roll no case names yet): no "-fail".
         assert_ne!(wild, trainer);
@@ -400,15 +397,6 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
     #[test]
     fn a_modern_case_plays_the_newest_damage_order() {
         let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        crate::engine::load_for_tests(all.clone());
-        struct Off;
-        impl Drop for Off {
-            fn drop(&mut self) {
-                crate::engine::set_on(false);
-            }
-        }
-        let _off = Off;
-        crate::engine::set_on(true);
         let hp = |rules: &str| {
             let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "low", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
             let case = serde_json::json!({ "name": "ember", "rules": rules, "p1": { "species": "Charmander", "level": 50, "moves": ["ember", "splash"] },
@@ -548,16 +536,6 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
     #[test]
     fn a_later_turn_s_lines_are_its_own() {
         let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        crate::engine::load_for_tests(all.clone());
-        // Off again when the test ends, a failed assert included (Workhorse's review of 85250c1).
-        struct Off;
-        impl Drop for Off {
-            fn drop(&mut self) {
-                crate::engine::set_on(false);
-            }
-        }
-        let _off = Off;
-        crate::engine::set_on(true);
         let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
         let case = serde_json::json!({ "name": "log", "p1": { "species": "Geodude", "level": 50, "moves": ["teleport", "splash"] },
             "p2": { "species": "Pidgey", "level": 50, "moves": ["meanlook"] },
@@ -581,7 +559,6 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
             all = all.with_modern_numbers().unwrap();
         }
         crate::engine::enable(all.clone());
-        crate::engine::set_on(true);
         let out = match super::run_case(&case, &data, &all) {
             Ok(v) => v,
             Err(e) => serde_json::json!({ "case": case["name"], "error": e }),

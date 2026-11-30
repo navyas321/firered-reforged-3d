@@ -95,16 +95,18 @@ pub fn roamable(map_id: &str, table: Option<&WildGroup>, battle_ready: impl Fn(&
 /// data has the kind, and at each level it knows at least one open move (its last four open level-up moves,
 /// as encounter::create_land_mon gives it; E-1c).
 pub fn battle_ready(core: &crate::core::Data, battle: &crate::battle::Data, kind: &str, min_level: u8, max_level: u8) -> bool {
-    if !battle.species.iter().any(|s| s.name.eq_ignore_ascii_case(kind)) {
+    let Some(kind_data) = battle.species.iter().find(|s| s.name.eq_ignore_ascii_case(kind)) else { return false };
+    // E-1d (D-370): every battle is the engine's, so a kind battles only with both its abilities built whole.
+    if !kind_data.abilities.iter().all(|&a| crate::engine::ability_whole(a)) {
         return false;
     }
-    // E-1c (D-362, D-364 point 6): a move is open when today's battle data has it or the engine claims it under the
-    // battle's rules; a wild Pokemon knows the last four OPEN moves of its level-up list (encounter::owe_unclaimed_moves),
-    // so it is ready at a level where at least one is open (never STRUGGLE alone).
+    // E-1c (D-362, D-364 point 6): a move is open when the engine claims it under the battle's rules; a wild Pokemon
+    // knows the last four OPEN moves of its level-up list (encounter::owe_unclaimed_moves), so it is ready at a level
+    // where at least one is open (never STRUGGLE alone).
     let open = |m: u16| {
         core.ids.iter().any(|(name, &v)| {
             v == m && name.starts_with("MOVE_")
-                && (battle.moves.contains_key(name) || crate::engine::active().is_some_and(|all| crate::engine::claims(all, name, battle.modern_numbers)))
+                && crate::engine::active().is_some_and(|all| crate::engine::claims(all, name, battle.modern_numbers))
         })
     };
     let Ok(species) = core.id(&format!("SPECIES_{}", kind.to_ascii_uppercase())) else { return false };
@@ -956,15 +958,17 @@ mod tests {
         assert!(!roamable("pokemon_tower_3f", table("pokemon_tower_3f"), has));
         assert!(!roamable("safari_zone_center", table("safari_zone_center"), has));
         assert!(!roamable("route1", table("route1"), |k, _, _| k != "Rattata"), "a kind the battle data lacks");
-        // A kind whose moves at its levels are not all in the battle data: the battle could not start.
-        // E-1c point 6: a move not open is left out and the kind knows its other open moves; only with none open is it
-        // not ready (RATTATA knows TACKLE and TAIL WHIP from level 1).
+        // E-1d (D-370): a move is open when the engine claims it; today's battle data (battle.json's moves) no longer
+        // decides, so RATTATA is ready with TACKLE and TAIL WHIP gone from it.
         let mut fewer = crate::battle::Data::source();
         fewer.moves.remove("MOVE_TACKLE");
-        assert!(battle_ready(&core, &fewer, "Rattata", 2, 4), "TAIL WHIP is still open");
         fewer.moves.remove("MOVE_TAIL_WHIP");
-        assert!(!battle_ready(&core, &fewer, "Rattata", 2, 4), "no open move at levels 2 to 4");
-        assert!(!roamable("route1", table("route1"), |k, lo, hi| battle_ready(&core, &fewer, k, lo, hi)));
+        assert!(battle_ready(&core, &fewer, "Rattata", 2, 4), "the engine's claim decides");
+        // A kind with an ability the engine has not built whole is not ready (WONDER GUARD, 25, is not on the list).
+        assert!(!crate::engine::ability_whole(25));
+        let mut odd = crate::battle::Data::source();
+        odd.species.iter_mut().find(|s| s.name == "Rattata").unwrap().abilities = [25, 0];
+        assert!(!battle_ready(&core, &odd, "Rattata", 2, 4), "an ability not built whole");
         assert!(!roamable("pallet_town", table("pallet_town"), has), "no land table");
     }
 
