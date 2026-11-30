@@ -22,6 +22,7 @@ pub mod ma0;
 pub mod roam;
 pub mod shops;
 pub mod route;
+pub mod show;
 pub mod sound;
 pub mod sound_hooks;
 pub mod sound_names;

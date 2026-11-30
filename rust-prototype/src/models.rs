@@ -1,5 +1,7 @@
 //! Imported scene hierarchies keep skin joints, materials and authored clips intact.
 use super::*;
+use super::battle_director;
+use firered_native_prototype::show::AttackClass;
 use bevy::camera::{RenderTarget, visibility::RenderLayers};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::render::render_resource::TextureFormat;
@@ -47,13 +49,10 @@ pub(super) struct Character {
     previous: Option<Vec3>,
     speed: f32,
     motion: usize,
-    /// Battle reactions: HP seen last frame for (self, opponent) and the one-shot clip playing.
-    last_hp: Option<(u16, u16)>,
+    /// The one-shot clip playing (an attack, a hurt, a faint) and when it is given up on.
     action: Option<(usize, f32)>,
-    /// A hit (1) or a faint (2) the battle has already worked out but the stage has not shown yet, and
-    /// when to show it (BL-3059: the stage follows the battle's lines, not the instant the numbers change).
-    pending: u8,
-    react_at: Option<f32>,
+    /// The director asked for a clip and it has not ended yet (the director's beat waits for it).
+    acting: bool,
     /// When the update loop first saw it, and when it started growing in (D-31).
     first_seen: Option<f32>,
     grown_from: Option<f32>,
@@ -786,11 +785,12 @@ pub(super) struct Previews {
 #[derive(Component)]
 pub(super) struct Playback {
     owner: Entity,
-    /// Idle, Walk, Run, then optional Attack, Hurt, Faint (missing ones fall back to Idle).
-    clips: [AnimationNodeIndex; 6],
+    /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip). A pack that lacks
+    /// one uses the other attack clip, then its Idle (W-1, WS-3).
+    clips: [AnimationNodeIndex; 7],
     current: usize,
 }
-const MOTIONS: [&str; 6] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint"];
+const MOTIONS: [&str; 7] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special"];
 #[derive(Resource)]
 pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
@@ -807,7 +807,7 @@ pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
 static HELD_KEYS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, pending: 0, react_at: None, first_seen: None, grown_from: None, animated: false, hold: None },
+        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -951,7 +951,7 @@ fn scene_ready(
 
 /// One animation graph per kind and idle (battle or field), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, bool), (Handle<AnimationGraph>, [AnimationNodeIndex; 6])>);
+pub(super) struct KindGraphs(HashMap<(String, bool), (Handle<AnimationGraph>, [AnimationNodeIndex; 7])>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -983,8 +983,16 @@ fn attach_clips(
             let walk = gltf.named_animations.get("Walk").cloned().unwrap_or_else(|| idle.clone());
             let run = gltf.named_animations.get("Run").cloned().unwrap_or_else(|| walk.clone());
             let base = vec![idle, walk, run];
-            let extra: Vec<_> = ["Attack", "Hurt", "Faint"].into_iter()
-                .map(|name| gltf.named_animations.get(name).cloned().unwrap_or_else(|| base[0].clone())).collect();
+            // WS-3: a pack without its physical clip plays its special one, and the other way round, then its idle.
+            let named = |name: &str| gltf.named_animations.get(name).cloned();
+            let physical = named("Attack").or_else(|| named("Special")).unwrap_or_else(|| base[0].clone());
+            let special = named("Special").or_else(|| named("Attack")).unwrap_or_else(|| base[0].clone());
+            let extra: Vec<_> = vec![
+                physical,
+                named("Hurt").unwrap_or_else(|| base[0].clone()),
+                named("Faint").unwrap_or_else(|| base[0].clone()),
+                special,
+            ];
             let (graph, indices) = AnimationGraph::from_clips(base.into_iter().chain(extra));
             let made = (graphs.add(graph), std::array::from_fn(|i| indices[i]));
             kinds.0.insert(wanted.clone(), made.clone());
@@ -1035,27 +1043,19 @@ pub(super) fn update(
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
-    // Which side's move the line that has just come up names, and whether it is a fainting line.
-    let now = time.elapsed_secs();
+    // What the director has asked the stage for since the last frame (W-1): its events are the only thing the stage
+    // reacts to; no HP number and no line's text is read here.
     let directed = battle.active && director.directing();
-    let (mut attack_now, mut faint_line) = (None, false);
-    if !battle.active || battle.battle.used.len() < cue.next_used {
-        *cue = BattleCue::default();
+    let mut ask: Option<battle_director::Act> = None;
+    if !battle.active {
+        cue.serial = 0;
+    } else if directed && director.player.act_serial != cue.serial {
+        cue.serial = director.player.act_serial;
+        director.player.taken = cue.serial;
+        ask = director.player.act.clone();
     }
-    if directed && director.player.serial != cue.serial {
-        cue.serial = director.player.serial;
-        let line = director.player.line().unwrap_or_default();
-        // The first "used" line not shown yet that reads as this one. One that was never shown is passed
-        // over, so a line the stage missed cannot stop every later attack of the battle from animating.
-        let used = &battle.battle.used;
-        if let Some(i) = (cue.next_used..used.len()).find(|i| battle.battle.log.get(used[*i].0).is_some_and(|l| l == line)) {
-            attack_now = Some(used[i].1);
-            cue.next_used = i + 1;
-        }
-        faint_line = line.contains("fainted");
-    }
-    let turn_shown = !directed || director.player.choosing();
-    let mut attacking = false;
+    let now = time.elapsed_secs();
+    let mut acting = false;
     // The settings panel or the Team screen is open: the world stands still (D-40).
     let still = p.menu || team.open;
     for mut camera in &mut cameras {
@@ -1117,54 +1117,53 @@ pub(super) fn update(
                 p.pokemon_models && !battle.active
             }
             Role::Battle(i) => {
-                // By the kind, never the name shown: a nicknamed Pokémon (SKY) has its kind's model.
-                let key = battle.battle.mons[i].kind_key();
+                // The Pokemon the director shows on this side (a switch changes it where the ball opens, not before), by
+                // its kind, never the name shown: a nicknamed Pokémon (SKY) has its kind's model.
+                let key = director.player.kind_on(i, directed, &battle.battle);
                 if root.key != key {
                     c.entity(entity).despawn();
                     continue;
                 }
                 previews[i] = true;
-                let hp = (battle.battle.mons[i].hp, battle.battle.mons[1 - i].hp);
-                // The battle works a whole turn out at once; the stage shows it as the lines come up.
-                if let Some((own, _)) = root.last_hp {
-                    if hp.0 == 0 && own > 0 {
-                        root.pending = 2;
-                    } else if hp.0 < own {
-                        root.pending = root.pending.max(1);
+                match &ask {
+                    Some(battle_director::Act::Attack { side, class, at_self }) if *side == i => {
+                        // The clip by the move's class (WS-3): physical, special, a status move on itself or at the other
+                        // side special; a pack without one falls back (attach_clips).
+                        let clip = match class {
+                            AttackClass::Physical => 3,
+                            AttackClass::Special | AttackClass::Status => 6,
+                        };
+                        let _ = at_self;
+                        // Its whole clip: it ends by itself (`finished` below), or at this limit.
+                        root.action = Some((clip, now + ATTACK_LIMIT_SECS));
+                        root.acting = true;
                     }
+                    Some(battle_director::Act::Hit { side }) if *side == i => {
+                        root.action = Some((4, now + HURT_SECS));
+                        root.acting = true;
+                    }
+                    Some(battle_director::Act::Faint { side }) if *side == i => {
+                        root.action = Some((5, f32::MAX));
+                        root.acting = true;
+                    }
+                    _ => {}
                 }
-                let (attack, react) = battle_cue(attack_now, i, root.pending, faint_line, turn_shown);
-                if attack {
-                    // Its whole clip: it ends by itself (`finished` below), or at this limit.
-                    root.action = Some((3, now + ATTACK_LIMIT_SECS));
+                if directed && director.player.gone[i] && !root.acting {
+                    root.action = None;
                 }
-                match react {
-                    React::Now => root.react_at = Some(now),
-                    React::AtTheHit => root.react_at = Some(now + HIT_AFTER_SECS),
-                    React::Wait => {}
+                // A new Pokemon on this side stands up again.
+                if !director.player.gone[i] && root.action.is_some_and(|(m, _)| m == 5) && !root.acting {
+                    root.action = None;
                 }
-                if root.react_at.is_some_and(|t| now >= t) {
-                    root.react_at = None;
-                    root.action = match std::mem::take(&mut root.pending) {
-                        2 => Some((5, f32::MAX)),                    // faint and stay down
-                        1 => Some((4, now + 0.67)),                  // took a hit
-                        _ => root.action,
-                    };
-                }
-                attacking |= root.action.is_some_and(|(clip, _)| clip == 3);
-                if hp.0 > 0 && root.action.is_some_and(|(m, _)| m == 5) {
-                    root.action = None;                              // revived / new battle
-                    root.pending = 0;
-                    root.react_at = None;
-                }
-                root.last_hp = Some(hp);
+                acting |= root.acting && i < 2;
                 if stage {
                     // On the stage: real clips only, facing the other side.
                     transform.translation = battle_stage::spot(i);
                     transform.rotation = battle_stage::facing(i);
                     // Inside the ball during a catch (W3), it shrinks away.
-                    let inside = if i == 1 { director.player.foe_hidden } else { 0. };
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001));
+                    let inside = if directed { director.player.inside[i] } else { 0. };
+                    let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001));
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
@@ -1172,7 +1171,7 @@ pub(super) fn update(
                     transform.rotation = Quat::from_rotation_y(-0.25 + (phase * 1.8).sin() * 0.025);
                     transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.);
                 }
-                battle.active && p.pokemon_models
+                battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting)
             }
             // The look report places and turns it itself; warming and probe draws stay where they were put.
             Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => true,
@@ -1215,7 +1214,7 @@ pub(super) fn update(
         root.motion = if !enabled || !p.character_animation || !moving { 0 }
             else if root.speed > run_from || grid_run { 2 } else { 1 };
         if let Some((clip, until)) = root.action {
-            if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; }
+            if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
         }
         if matches!(root.role, Role::Player) && p.character_animation && !p.menu {
             if let Some(motion) = preview.0 { root.motion = motion; }
@@ -1227,21 +1226,21 @@ pub(super) fn update(
     }
     if battle.active && p.pokemon_models {
         for (i, present) in previews.into_iter().enumerate() {
-            let key = battle.battle.mons[i].kind_key();
+            let key = director.player.kind_on(i, directed, &battle.battle);
             if !present && catalog.0.contains_key(&key) {
                 spawn(&mut c, &catalog, &key, Role::Battle(i), preview_origin(i));
             }
         }
     }
-    // The line that names a move stays while that move's clip plays.
+    // The director's beat waits while a clip it asked for is still playing.
     if directed {
-        director.player.hold = attacking;
+        director.player.acting = acting;
     }
     let mut finished = Vec::new();
     for (mut player, mut transitions, mut playback) in &mut playback {
         let Ok((_, root, _, _)) = roots.get(playback.owner) else { continue };
         // An attack clip that has played to its end hands back to the idle.
-        if playback.current == 3 && root.motion == 3 && player.animation(playback.clips[3]).is_some_and(|a| a.is_finished()) {
+        if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished()) {
             finished.push(playback.owner);
         }
         if root.motion != playback.current {
@@ -1267,47 +1266,23 @@ pub(super) fn update(
     }
     for owner in finished {
         if let Ok((_, mut root, _, _)) = roots.get_mut(owner) {
-            if root.action.is_some_and(|(clip, _)| clip == 3) {
+            // The clip it was asked for has played out: the director may go on. An attack or a hurt clip hands
+            // back to the idle; a faint stays down.
+            root.acting = false;
+            if root.action.is_some_and(|(clip, _)| matches!(clip, 3 | 4 | 6)) {
                 root.action = None;
             }
         }
     }
 }
-/// What the battle's lines have told the stage so far (BL-3059).
+/// What the director has asked of the stage so far (W-1): the count of the last ask this module saw.
 #[derive(Default)]
 pub(super) struct BattleCue {
-    /// The director's line count when last looked at.
     serial: u32,
-    /// How many of the battle's "used" lines have been shown.
-    next_used: usize,
 }
-/// The longest an attack clip is given (they run 1.7 to 2.4 s), and how long after its start the other
-/// Pokemon reacts: about where the clips make contact.
+/// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
-const HIT_AFTER_SECS: f32 = 0.8;
-#[derive(Debug, PartialEq, Clone, Copy)]
-pub(super) enum React {
-    Wait,
-    Now,
-    AtTheHit,
-}
-/// For the Pokemon on `side`: does it start its attack clip now, and when does it show a hit or a faint
-/// the battle has already worked out (`pending`: 1 a hit, 2 a faint)? `attack_now`: the side whose "used"
-/// line has just come up. `faint_line`: a fainting line has just come up. `turn_shown`: the turn's lines
-/// are over (or nobody is directing), so nothing may be left waiting.
-pub(super) fn battle_cue(attack_now: Option<usize>, side: usize, pending: u8, faint_line: bool, turn_shown: bool) -> (bool, React) {
-    let attack = attack_now == Some(side);
-    let react = if pending == 0 {
-        React::Wait
-    } else if attack_now == Some(1 - side) {
-        React::AtTheHit
-    } else if (pending == 2 && faint_line) || turn_shown {
-        React::Now
-    } else {
-        React::Wait
-    };
-    (attack, react)
-}
+const HURT_SECS: f32 = 1.0;
 pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
 }
@@ -1381,28 +1356,6 @@ mod tests {
         let beyond = world.map("viridian").connections.iter().map(|c| c.map.clone()).find(|m| m != "route1").unwrap();
         assert_eq!(bases[&beyond], viridian, "{beyond} carries Viridian City's base on");
         assert!(!bases.contains_key("route1"));
-    }
-
-    /// BL-3059: the stage follows the battle's lines. The side whose "used" line comes up attacks; the
-    /// other shows its hit at the clip's contact; a faint waits for its own line; nothing is left
-    /// waiting once the turn's lines are over.
-    #[test]
-    fn the_stage_follows_the_battle_s_lines() {
-        use super::{battle_cue, React};
-        // Squirtle's line comes up: Squirtle (0) attacks, Pidgey (1), already hit by the numbers, reacts at the hit.
-        assert_eq!(battle_cue(Some(0), 0, 0, false, false), (true, React::Wait));
-        assert_eq!(battle_cue(Some(0), 1, 1, false, false), (false, React::AtTheHit));
-        // Pidgey's own line while it still has a hit pending from earlier: it attacks; the hit is not shown by its own move.
-        assert_eq!(battle_cue(Some(1), 1, 1, false, false), (true, React::Wait));
-        // A line that is nobody's move: nothing starts.
-        assert_eq!(battle_cue(None, 0, 1, false, false), (false, React::Wait));
-        // A faint waits for the fainting line, and a hit does not go off on it.
-        assert_eq!(battle_cue(None, 1, 2, true, false), (false, React::Now));
-        assert_eq!(battle_cue(None, 1, 1, true, false), (false, React::Wait));
-        // The turn's lines are over (or nobody directs the battle): whatever is pending shows now.
-        assert_eq!(battle_cue(None, 0, 1, false, true), (false, React::Now));
-        assert_eq!(battle_cue(None, 0, 2, false, true), (false, React::Now));
-        assert_eq!(battle_cue(None, 0, 0, false, true), (false, React::Wait));
     }
 
     use super::Lru;
