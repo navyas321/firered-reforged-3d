@@ -74,6 +74,8 @@ pub(super) struct Field {
     script_label: String,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
+    /// A trainer that has seen the player, its scene under way (S-5): the "!", then its walk up, then its script.
+    pub(super) sighting: Option<Sighting>,
     /// The Pokémon a script shows (FireRed's showmonpic, S-4's choosing scene, mon_pic.rs), until hidemonpic or the
     /// script's end.
     pub(super) mon_pic: Option<u16>,
@@ -133,6 +135,7 @@ impl Field {
             actor_time: 0.,
             script_label: String::new(),
             money_box: false,
+            sighting: None,
             mon_pic: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
@@ -161,6 +164,10 @@ impl Field {
     pub fn active(&self) -> bool {
         self.vm.is_some()
     }
+    /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
+    pub fn sighting(&self) -> bool {
+        self.sighting.is_some()
+    }
     /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
     /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
     pub fn multichoice_b_cancels(&self) -> Option<bool> {
@@ -181,6 +188,7 @@ impl Field {
     fn stop(&mut self) {
         self.vm = None;
         self.money_box = false;
+        self.sighting = None;
         self.mon_pic = None;
         self.waiting = None;
         self.before = None;
@@ -254,6 +262,17 @@ impl Field {
         if simulation.game.motion.is_some() || simulation.game.dialogue.is_some() {
             return Ok(());
         }
+        // S-5: a trainer that has seen the player: its "!", its walk up, then its own script (its line, the battle).
+        if let Some(sighting) = self.sighting.as_mut() {
+            simulation.game.script_locked = true;
+            if let Some(label) = sighting.advance(&mut self.actors) {
+                self.sighting = None;
+                if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
+                    simulation.game.pending_script = Some((label, "Original map scene".into()));
+                }
+            }
+            return Ok(());
+        }
         let mut address = None;
         while let Some(tag) = self.entry.pop_front() {
             if let Some(p) = self
@@ -281,49 +300,18 @@ impl Field {
                 }
             }
             if address.is_none() {
-                for actor in &self.actors.actors {
-                    if !actor.present || actor.object.trainer_type == 0 {
-                        continue;
+                if let Some((i, distance)) = first_seeing(&self.actors, &self.data, &simulation.world, &map, simulation.game.position, &session.state) {
+                    let trainer = &self.actors.actors[i];
+                    let (id, facing, script) = (trainer.object.local_id, trainer.facing, trainer.object.script.clone());
+                    self.actors.exclaim(id);
+                    self.sighting = Some(Sighting::new(id, (distance - 1) as u8, script));
+                    simulation.game.script_locked = true;
+                    // TS-5: the player turns to face the trainer, except under FireRed original's rules, where the
+                    // player is never turned (trainer_see.c).
+                    if session.state.rules().preset() != firered_native_prototype::core::Preset::FireRed {
+                        simulation.game.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
                     }
-                    if let Ok(vm) = Vm::start(&self.data, &actor.object.script) {
-                        if let Some(trainer_id) = vm.peek_trainer(&self.data) {
-                            if session.state.events.flag_get(0x500 + trainer_id) {
-                                continue;
-                            }
-                        }
-                    }
-                    let mut sight = false;
-                    for d in 1..=actor.object.trainer_sight as i32 {
-                        let check_pos = firered_native_prototype::Cell(
-                            actor.at.0 + actor.facing.0 * d,
-                            actor.at.1 + actor.facing.1 * d,
-                        );
-                        if check_pos == simulation.game.position {
-                            sight = true;
-                            break;
-                        }
-                        let step = firered_native_prototype::Cell(
-                            actor.at.0 + actor.facing.0 * (d - 1),
-                            actor.at.1 + actor.facing.1 * (d - 1),
-                        );
-                        if firered_native_prototype::collision(
-                            &simulation.world,
-                            &map,
-                            step,
-                            actor.object.elevation,
-                            actor.facing,
-                        ) != firered_native_prototype::Collision::None
-                        {
-                            break;
-                        }
-                    }
-                    if sight {
-                        address = Some(self.data.label(&actor.object.script)?);
-                        // Make player face the trainer
-                        simulation.game.facing =
-                            firered_native_prototype::Cell(-actor.facing.0, -actor.facing.1);
-                        break;
-                    }
+                    return Ok(());
                 }
             }
         }
@@ -1211,6 +1199,63 @@ pub(super) fn begin_wild_battle(
     battle.switch_to = None;
     field.waiting = Some(Host::WildBattle);
     Ok(())
+}
+
+/// A trainer that has seen the player (TRAINERS-who-see-you.md T-b, trainer_see.c): the "!" over it for a second,
+/// then its walk to the tile beside the player at walking pace, then its own script (its first line, the battle).
+#[derive(Clone, Debug)]
+pub(super) struct Sighting {
+    id: u16,
+    steps: u8,
+    script: String,
+    walking: bool,
+}
+
+impl Sighting {
+    fn new(id: u16, steps: u8, script: String) -> Self {
+        Self { id, steps, script, walking: false }
+    }
+    /// One frame of the scene (the actors tick after it): the walk starts when the "!" is gone; the trainer's script,
+    /// once it has walked up.
+    fn advance(&mut self, actors: &mut Actors) -> Option<String> {
+        if !self.walking {
+            if actors.emote_of(self.id) == 0 {
+                actors.approach(self.id, self.steps);
+                self.walking = true;
+            }
+            return None;
+        }
+        (!actors.moving(self.id)).then(|| self.script.clone())
+    }
+}
+
+/// The first trainer in the map's order that sees the player at `player` (the design's facts, TS-1): the player on
+/// the line it faces, 1 to its sight tiles away, every tile from the trainer to the one before the player free; a
+/// beaten trainer (its mark, 0x500 + its number) and sight 0 never see. Its index and the distance.
+fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::World, map: &str, player: firered_native_prototype::Cell, state: &firered_native_prototype::core::State) -> Option<(usize, i32)> {
+    for (i, actor) in actors.actors.iter().enumerate() {
+        if !actor.present || actor.object.trainer_type == 0 {
+            continue;
+        }
+        if let Ok(vm) = Vm::start(data, &actor.object.script) {
+            if let Some(trainer_id) = vm.peek_trainer(data) {
+                if state.events.flag_get(0x500 + trainer_id) {
+                    continue;
+                }
+            }
+        }
+        for d in 1..=actor.object.trainer_sight as i32 {
+            let check = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * d, actor.at.1 + actor.facing.1 * d);
+            if check == player {
+                return Some((i, d));
+            }
+            let step = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * (d - 1), actor.at.1 + actor.facing.1 * (d - 1));
+            if firered_native_prototype::collision(world, map, step, actor.object.elevation, actor.facing) != firered_native_prototype::Collision::None {
+                break;
+            }
+        }
+    }
+    None
 }
 
 /// The line a player reads when a script ends early (Y-11).
@@ -3039,6 +3084,54 @@ mod text_tests {
 #[cfg(test)]
 mod trainer_battle_tests {
     use super::*;
+
+    /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
+    /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
+    /// player, facing it, and only then its own script starts. A player out of its line, or past its sight, is not seen.
+    #[test]
+    fn a_trainer_who_sees_the_player_shows_the_mark_and_walks_up() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (i, sight) = field
+            .actors
+            .actors
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|(i, a)| (i, a.object.trainer_sight as i32))
+            .next()
+            .expect("a trainer with sight 2 or more in the forest");
+        let (at, facing, id, script) = {
+            let a = &field.actors.actors[i];
+            (a.at, a.facing, a.object.local_id, a.object.script.clone())
+        };
+        let player = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        assert_eq!(first_seeing(&field.actors, &field.data, &world, "viridian_forest", player, &session.state), Some((i, sight)));
+        let beyond = firered_native_prototype::Cell(at.0 + facing.0 * (sight + 1), at.1 + facing.1 * (sight + 1));
+        assert_ne!(first_seeing(&field.actors, &field.data, &world, "viridian_forest", beyond, &session.state).map(|x| x.0), Some(i));
+        // The scene, frame by frame as the field runs it (its step, then the actors' tick).
+        game.position = player;
+        field.actors.exclaim(id);
+        let mut sighting = Sighting::new(id, (sight - 1) as u8, script.clone());
+        let around = firered_native_prototype::actors::Around { world: &world, frozen: true, selected: 0 };
+        let mut frames = 0;
+        let started = loop {
+            if let Some(label) = sighting.advance(&mut field.actors) {
+                break label;
+            }
+            field.actors.tick(&field.data, &mut game, &around).unwrap();
+            frames += 1;
+            assert!(frames < 1000, "the scene never ended");
+        };
+        assert_eq!(started, script);
+        let a = &field.actors.actors[i];
+        assert_eq!((a.at, a.facing), (firered_native_prototype::Cell(player.0 - facing.0, player.1 - facing.1), facing), "beside the player, facing it");
+        let walk = 16 * (sight - 1);
+        assert!((60 + walk..=63 + walk).contains(&frames), "{frames} frames: 60 for the mark, {walk} for the walk (16 a tile), and the hand-overs");
+    }
     use firered_native_prototype::core::{OtId, Pokemon};
 
     /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
