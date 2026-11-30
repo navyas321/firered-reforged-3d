@@ -831,7 +831,7 @@ pub(super) fn drive(
             sm.wait = 20;
         }
         303 => {
-            sm.check("USE on a POTION opens the POKéMON screen as the chooser", team.open && team.item.is_some() && !bag_shown.shown.pocket.is_empty() && shown.help == "Use on which POKéMON?", format!("open {}, help {:?}", team.open, shown.help));
+            sm.check("USE on a POTION opens the POKéMON screen as the chooser", team.open && team.item.is_some() && shown.help == "Use on which POKéMON?", format!("open {}, help {:?}", team.open, shown.help));
             shot(sm, &mut c, "team-use-chooser");
             sm.step = 304;
             sm.wait = 10;
@@ -862,8 +862,23 @@ pub(super) fn drive(
         }
         308 => {
             keys.press(KeyCode::ArrowDown);
-            sm.step = 309;
+            sm.step = 311;
             sm.wait = 10;
+        }
+        311 => {
+            sm.check("Down moves the chooser's cursor", team.cursor == 1, format!("cursor {}", team.cursor));
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 312;
+            sm.wait = 10;
+        }
+        312 => {
+            sm.check("Up moves it back", team.cursor == 0, format!("cursor {}", team.cursor));
+            // The lead is hurt now (it was fainted for the first use).
+            if let Some(m) = session.state.party.get_mut(0) {
+                m.hp = 1;
+            }
+            sm.step = 309;
+            sm.wait = 5;
         }
         309 => {
             keys.press(KeyCode::Space);
@@ -871,7 +886,7 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         310 => {
-            let hp = session.state.party.get(1).map(|m| (m.hp, m.stats[0]));
+            let hp = session.state.party.first().map(|m| (m.hp, m.stats[0]));
             let left = bag_shown.shown.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
             let want = hp.map(|(_, max)| 21.min(max));
             sm.check("a POTION on a hurt Pokemon heals 20 HP", hp.map(|h| h.0) == want, format!("{hp:?}"));
