@@ -254,8 +254,8 @@ pub struct Piece {
     pub class: Class,
     /// The cells it stands on (for a thing hung on the wall: the wall cells it is drawn on).
     pub cells: Vec<Cell>,
-    /// Where it stands (FA-6): its cells, a little inside their edge; against the back wall the south half of
-    /// the wall's foot row. A thing on the wall: a line on the wall's face (no depth).
+    /// Where it stands (FA-6, RC-11e): its cells, a little inside their edge. A thing on the wall: a line on the
+    /// wall's face (no depth).
     pub rect: Rect,
     pub front: Side,
     /// FA-8: one stands on it.
@@ -274,6 +274,8 @@ pub struct Plan {
     pub pieces: Vec<Piece>,
     /// The cells of the ways out in the near wall (FireRed's black gap below an exit mat): no wall there.
     pub openings: Vec<Cell>,
+    /// RC-16: one mat per doorway: the cells of the room's row next to each run of opening cells.
+    pub door_mats: Vec<Vec<Cell>>,
     /// Fixture cells whose metatile has no row in the kind table (FA-5).
     pub missing: Vec<(Cell, u16)>,
     /// Cells of a kind not named yet (FA-11).
@@ -330,10 +332,14 @@ pub fn plan(map: &Map) -> Plan {
             && !base_foot(Cell(c.0, c.1 - 1))
     };
     let band = |c: Cell| base_band(c) || top(c);
-    // The back wall's face lies in the middle of its foot row: a wall cell with wall above it and the room below
-    // is half deep, and a piece standing in that row has the wall's other half behind it.
-    let foot = |c: Cell| band(c) && map.in_bounds(Cell(c.0, c.1 - 1)) && band(Cell(c.0, c.1 - 1)) && map.in_bounds(Cell(c.0, c.1 + 1)) && !band(Cell(c.0, c.1 + 1));
-    let height = |c: Cell| if c.1 < 2 { WALL_HIGH } else { WALL_LOW };
+    // RC-11e: a wall cell is wall to its edge, so a piece in the first row against it has its whole cell.
+    let foot = |_: Cell| false;
+    // RC-14, RC-7: the back and side walls stand full height; only the near wall (a wall with the room on its
+    // north side) is cut low.
+    let height = |c: Cell| {
+        let n = Cell(c.0, c.1 - 1);
+        if map.in_bounds(n) && !band(n) { WALL_LOW } else { WALL_HIGH }
+    };
     for &c in &cells {
         if !band(c) {
             continue;
@@ -347,6 +353,30 @@ pub fn plan(map: &Map) -> Plan {
             r.hi[1] = c.1 as f32;
         }
         out.walls.push(WallBox { rect: r, height: height(c) });
+    }
+    // RC-16: one mat per doorway, across the row inside its opening.
+    let mut runs: Vec<Vec<Cell>> = Vec::new();
+    for &o in &out.openings {
+        match runs.iter_mut().find(|r| r.iter().any(|c| (c.0 - o.0).abs() + (c.1 - o.1).abs() == 1)) {
+            Some(r) => r.push(o),
+            None => runs.push(vec![o]),
+        }
+    }
+    for run in runs {
+        let inside: Vec<Cell> = run
+            .iter()
+            .flat_map(|o| [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].map(|d| o.offset(d)))
+            .filter(|c| map.in_bounds(*c) && !band(*c))
+            .collect();
+        let mut cells: Vec<Cell> = Vec::new();
+        for c in inside {
+            if !cells.contains(&c) {
+                cells.push(c);
+            }
+        }
+        if !cells.is_empty() {
+            out.door_mats.push(cells);
+        }
     }
     // The room's edge where the map ends without a wall cell: a wall just outside it.
     let mut ring: Vec<Cell> = Vec::new();
@@ -362,11 +392,6 @@ pub fn plan(map: &Map) -> Plan {
             }
         }
     }
-    // A piece cell in the back wall's foot row: the wall's back half behind it.
-    let back_row = |c: Cell| {
-        let n = Cell(c.0, c.1 - 1);
-        map.in_bounds(n) && band(n) && !foot(n)
-    };
     // Pieces: touching cells of one kind (4-connected), the wall's included for things hung on it.
     let mut seen: HashSet<Cell> = HashSet::new();
     for &c in &cells {
@@ -406,14 +431,10 @@ pub fn plan(map: &Map) -> Plan {
         let (x0, x1) = (feet.iter().map(|c| c.0).min().unwrap(), feet.iter().map(|c| c.0).max().unwrap());
         let (z0, z1) = (feet.iter().map(|c| c.1).min().unwrap(), feet.iter().map(|c| c.1).max().unwrap());
         let inset = if stairs { 0. } else { INSET };
-        let back = feet.iter().any(|&c| c.1 == z0 && back_row(c));
         let rect = Rect {
-            lo: [x0 as f32 - 0.5 + inset, if back { z0 as f32 } else { z0 as f32 - 0.5 + inset }],
+            lo: [x0 as f32 - 0.5 + inset, z0 as f32 - 0.5 + inset],
             hi: [x1 as f32 + 0.5 - inset, z1 as f32 + 0.5 - inset],
         };
-        for &c in feet.iter().filter(|&&c| back_row(c)) {
-            out.walls.push(WallBox { rect: Rect { lo: [c.0 as f32 - 0.5, c.1 as f32 - 0.5], hi: [c.0 as f32 + 0.5, c.1 as f32] }, height: height(c) });
-        }
         let edge = |d: Side| feet.iter().any(|&c| !feet.contains(&c.offset(d.step())) && band(c.offset(d.step())));
         let front = if SOUTH_ONLY.contains(&n) || edge(Side::North) {
             Side::South
@@ -467,6 +488,21 @@ fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot:
         (Side::North, Rect { lo: [x0 as f32 - 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z0 as f32 - 0.5] })
     };
     Piece { kind: kind.to_string(), class: Class::Wall, cells, rect, front, stand: false, against_wall: true, stairs: None }
+}
+
+/// RC-11a: the open cells a drawn outline (x0, z0, x1, z1) stands over by more than a sliver, with how much.
+pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
+    let mut out = Vec::new();
+    for z in (outline.lo[1] + 0.5).floor() as i32..=(outline.hi[1] + 0.5).floor() as i32 {
+        for x in (outline.lo[0] + 0.5).floor() as i32..=(outline.hi[0] + 0.5).floor() as i32 {
+            let c = Cell(x, z);
+            let share = outline.covers(c);
+            if map.in_bounds(c) && map.terrain_walkable(c) && share > 0.02 {
+                out.push((c, share));
+            }
+        }
+    }
+    out
 }
 
 /// The released stretch (FA-15): the indoor maps of these places.
@@ -644,13 +680,20 @@ mod tests {
         assert!(!p.floor.contains(&Cell(8, 2)), "the stairwell is a hole in the floor");
         assert!(p.floor.contains(&Cell(10, 2)), "the landing is floor");
         assert_eq!(find("notice").front, Side::South);
-        // The back wall's face is in the middle of the foot row, behind the furniture as behind the bare wall.
-        let face = |x: i32| p.walls.iter().filter(|b| b.rect.covers(Cell(x, 1)) > 0.).map(|b| b.rect.hi[1]).fold(f32::MIN, f32::max);
-        assert_eq!(face(1), 1.0);
-        assert_eq!(face(7), 1.0);
+        // RC-11e: the wall stands at the far edge of the first row that holds floor or furniture.
+        let face = |x: i32| p.walls.iter().filter(|b| b.rect.lo[0] < x as f32 && b.rect.hi[0] > x as f32 && b.rect.lo[1] < 1.6).map(|b| b.rect.hi[1]).fold(f32::MIN, f32::max);
+        assert_eq!(face(1), 0.5, "behind the PC");
+        assert_eq!(face(7), 1.5, "the bare wall's foot is wall");
+        assert_eq!(find("PC").rect.lo[1], 0.5 + INSET, "the PC has its whole cell");
+        // RC-14: side walls full height, the near wall low.
+        let wall_at = |c: Cell| p.walls.iter().find(|b| b.rect.covers(c) > 0.99).map(|b| b.height);
+        assert_eq!(wall_at(Cell(0, 6)), Some(WALL_HIGH));
+        assert_eq!(wall_at(Cell(12, 6)), Some(WALL_HIGH), "past the map's east edge");
+        assert_eq!(wall_at(Cell(5, 9)), Some(WALL_LOW), "below the last row");
         let h = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").unwrap();
         let p = plan(h);
         assert_eq!(p.openings, vec![Cell(3, 9), Cell(4, 9), Cell(5, 9)], "the front door's opening in the near wall");
+        assert_eq!(p.door_mats, vec![vec![Cell(3, 8), Cell(4, 8), Cell(5, 8)]], "one mat across the doorway (RC-16)");
         let up = p.pieces.iter().find(|q| q.kind == "stairs up").unwrap();
         assert_eq!(up.cells, vec![Cell(11, 2), Cell(12, 2)]);
         assert_eq!(up.stairs, Some((true, Side::West)));

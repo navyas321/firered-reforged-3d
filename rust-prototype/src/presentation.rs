@@ -10,6 +10,9 @@ use std::collections::HashMap;
 
 #[derive(Component)]
 pub(super) struct Geometry;
+/// The scene's sun (RC-14: white, not the outdoor sun's colour, in a built room).
+#[derive(Component)]
+pub(super) struct SceneSun;
 /// The map a piece of geometry belongs to (a hash of its id; 0 for pieces of no one map: door markers,
 /// people). S1 (SW-1, SW-3): crossing a border keeps a map's pieces and moves them, rather than making them
 /// again.
@@ -157,9 +160,12 @@ fn rounded_plate(lo: Vec2, hi: Vec2, radius: f32, y: f32) -> Mesh {
 /// in Let's Go's look (rounded, a red weave inside a lighter border, flat on the floor); an exit's mat
 /// reaches the wall. No arrows.
 fn spawn_markers(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map) {
+    spawn_mats(c, a, meshes, &firered_native_prototype::mats(m));
+}
+fn spawn_mats(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, mats: &[firered_native_prototype::Mat]) {
     const INSET: f32 = 0.06;
     const BORDER: f32 = 0.1;
-    for mat in firered_native_prototype::mats(m) {
+    for mat in mats {
         let xs = mat.cells.iter().map(|c| c.0 as f32);
         let zs = mat.cells.iter().map(|c| c.1 as f32);
         let mut lo = Vec2::new(xs.clone().fold(f32::MAX, f32::min), zs.clone().fold(f32::MAX, f32::min)) - Vec2::splat(0.5 - INSET);
@@ -398,6 +404,7 @@ pub(super) fn setup(
         ..default()
     });
     c.spawn((
+        SceneSun,
         DirectionalLight {
             illuminance: 3400.,
             color: Color::srgb(1., 0.97, 0.9),
@@ -1746,17 +1753,17 @@ impl Quads {
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
 }
-/// How much a piece is stretched along one side to fill its cells: by at most a quarter either way; past that it
-/// keeps its own size (the planning session's ruling on point 2). Height is always Let's Go's own.
-pub(super) fn fit_scale(want: f32, own: f32) -> f32 {
-    let k = want / own.max(0.01);
-    if (0.75..=1.25).contains(&k) { k } else { 1. }
+/// RC-11b: one scale on all three axes, the one that fits the piece in its cells, never more than a quarter up or
+/// down (a piece the importer could find no fitting one for stays too large and is listed).
+pub(super) fn fit_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> f32 {
+    (want_w / own_w.max(0.01)).min(want_d / own_d.max(0.01)).clamp(0.75, 1.25)
 }
 /// A room built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1; firered_native_prototype::rooms):
-/// Let's Go's floor and wall laid on FireRed's floor and walls, a dark threshold in each way-out opening, and each
-/// piece standing on its cells, facing its side, at Let's Go's height.
+/// Let's Go's floor and wall laid on FireRed's floor and walls (RC-14: back and side walls full height, closed at the
+/// corners, the near wall low), one mat across each doorway (RC-16), and each piece standing on its cells, facing its
+/// side (RC-12), at one scale (RC-11). What stands over a cell FireRed leaves open is printed (RC-11a).
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
-    use firered_native_prototype::rooms::{Class, Rect, Side};
+    use firered_native_prototype::rooms::{Class, Rect, Side, WALL_HIGH};
     let mut floor = Quads::default();
     for cell in &plan.floor {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
@@ -1767,33 +1774,66 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         walls.block(b.rect, b.height, look.wall.1);
     }
     walls.spawn(c, meshes, look.wall.0.clone());
-    for o in &plan.openings {
-        block(c, a, Vec3::new(o.0 as f32, -0.01, o.1 as f32), Vec3::new(1., 0.02, 1.), DARK);
-    }
+    // RC-16: one mat per doorway, reaching its opening; nothing else beyond the room's last row.
+    let doors: Vec<firered_native_prototype::Mat> = plan
+        .door_mats
+        .iter()
+        .map(|cells| {
+            let out = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| cells.iter().any(|c| plan.openings.contains(&c.offset(*d))));
+            firered_native_prototype::Mat { cells: cells.clone(), out }
+        })
+        .collect();
+    spawn_mats(c, a, meshes, &doors);
     for p in &plan.pieces {
         let Some(art) = look.pieces.get(&p.kind) else { continue };
-        let [w, d] = p.rect.size();
+        let Some(scene) = art.scene.clone() else { continue }; // drawn with the piece it joins (RC-13)
+        // RC-13: one piece over the cells of both kinds.
+        let partner = art.joins.as_ref().and_then(|k| {
+            plan.pieces.iter().find(|q| &q.kind == k && q.cells.iter().any(|a| p.cells.iter().any(|b| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1)))
+        });
+        let rect = partner.map_or(p.rect, |q| Rect {
+            lo: [p.rect.lo[0].min(q.rect.lo[0]), p.rect.lo[1].min(q.rect.lo[1])],
+            hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
+        });
+        let [w, d] = rect.size();
         let mut side = p.stairs.map_or(p.front, |(_, entry)| entry);
-        // A free-standing piece whose long side lies across its cells' is turned a quarter (a bed along its cells).
+        // RC-12: a free-standing piece whose long side lies across its cells' is turned a quarter.
         if !p.against_wall && p.stairs.is_none() && p.class == Class::Piece && (w > d) != (art.size.x > art.size.z) && (w - d).abs() > 0.01 {
             side = Side::East;
         }
-        // Along the piece's own width and depth.
         let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-        let sx = fit_scale(want_w, art.size.x);
-        let sz = if p.class == Class::Wall { 1. } else { fit_scale(want_d, art.size.z) };
-        let [cx, cz] = p.rect.centre();
+        let mut s = if p.class == Class::Wall { (want_w / art.size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art.size.x, art.size.z) };
+        if p.stairs.is_some_and(|(up, _)| up) {
+            // RC-16: stairs rise no higher than the room's wall.
+            s = s.min(WALL_HIGH / art.size.y);
+        }
+        let [cx, cz] = rect.centre();
         let mut at = Vec3::new(cx, 0., cz);
-        let back = -Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
+        let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
-            at -= back * art.size.z / 2.;
-        } else if sz == 1. && p.stairs.is_none() {
-            // Its own depth, its back against the side of its cells that is toward the wall.
-            at += back * (want_d - art.size.z) / 2.;
+            at += front * art.size.z * s / 2.;
+        } else if p.against_wall && p.stairs.is_none() {
+            // Its back against the wall it stands at.
+            at -= front * (want_d - art.size.z * s) / 2.;
         }
-        if (p.class != Class::Wall && (sx == 1. && (want_w / art.size.x - 1.).abs() > 0.01)) || (sz == 1. && p.class != Class::Wall && (want_d / art.size.z - 1.).abs() > 0.01) {
-            eprintln!("[rooms] {} {} at {:?}: keeps its own size ({:.2} x {:.2} on {:.2} x {:.2} cells)", m.source, p.kind, p.cells[0], art.size.x, art.size.z, want_w, want_d);
+        let rotation = Quat::from_rotation_y(side.yaw());
+        let mirror = partner.is_some() && {
+            let across = (Vec3::new(p.rect.centre()[0], 0., p.rect.centre()[1]) - Vec3::new(cx, 0., cz)).dot(rotation * Vec3::X);
+            across.abs() > 0.01 && across.signum() != art.react.signum()
+        };
+        let scene = if mirror { art.mirror.clone().unwrap_or(scene) } else { scene };
+        // RC-11a: the drawn outline after placing, and the open cells it stands over.
+        if p.class == Class::Piece && !p.stand {
+            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
+            let outline = Rect { lo: [at.x - hx * s / 2., at.z - hz * s / 2.], hi: [at.x + hx * s / 2., at.z + hz * s / 2.] };
+            let over = firered_native_prototype::rooms::open_cover(m, outline);
+            if !over.is_empty() {
+                eprintln!("[rooms] over open: {} {} at {:?}: {:?}", m.source, p.kind, p.cells[0], over.iter().map(|(c, f)| format!("({},{}) {:.2}", c.0, c.1, f)).collect::<Vec<_>>());
+            }
+        }
+        if (want_w / art.size.x).min(want_d / art.size.z) < 0.75 && p.class == Class::Piece {
+            eprintln!("[rooms] scaled beyond a quarter: {} {} at {:?} ({:.2} x {:.2} on {:.2} x {:.2} cells)", m.source, p.kind, p.cells[0], art.size.x, art.size.z, want_w, want_d);
         }
         if p.stairs.is_some_and(|(up, _)| !up) {
             // A stairwell: its shaft's sides and bottom dark, the floor below.
@@ -1808,11 +1848,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 block(c, a, at, size, DARK);
             }
         }
-        c.spawn((
-            geo(),
-            SceneRoot(art.scene.clone()),
-            Transform::from_translation(at + origin()).with_rotation(Quat::from_rotation_y(side.yaw())).with_scale(Vec3::new(sx, 1., sz)),
-        ));
+        c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(Vec3::splat(s))));
     }
 }
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
@@ -1971,6 +2007,7 @@ pub(super) fn rebuild(
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
+    (mut clear, mut sun): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>),
 ) {
     if !s.dirty {
         return;
@@ -2086,7 +2123,21 @@ pub(super) fn rebuild(
     if !inside {
         spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit);
     }
-    spawn_markers(&mut c, &a, &mut meshes, m);
+    match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
+        // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
+        Some((_, plan)) => {
+            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).copied().collect();
+            let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c))).collect();
+            spawn_mats(&mut c, &a, &mut meshes, &rest);
+        }
+        None => spawn_markers(&mut c, &a, &mut meshes, m),
+    }
+    // RC-14: no sky in a built room: black outside it and no outdoor sun colour.
+    let built = m.indoor && preferences.letsgo_scenery && rooms.look(m).is_some();
+    clear.0 = if built { Color::BLACK } else { Color::srgb_u8(137, 201, 225) };
+    for mut sun in &mut sun {
+        sun.color = if built { Color::WHITE } else { Color::srgb(1., 0.97, 0.9) };
+    }
     // SW-14: how long making the world took (the commands it queued, not the frame they are applied in).
     let ms = started.elapsed().as_secs_f32() * 1000.;
     if crossing {
@@ -2298,14 +2349,13 @@ mod tests {
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
     }
 
-    /// The planning session's ruling on point 2: a piece is stretched by at most a quarter either way to fill its
-    /// cells; past that it keeps its own size.
+    /// RC-11b: one scale on all three axes, never more than a quarter up or down.
     #[test]
-    fn a_piece_stretches_by_at_most_a_quarter() {
-        assert_eq!(fit_scale(1.2, 1.), 1.2);
-        assert_eq!(fit_scale(0.8, 1.), 0.8);
-        assert_eq!(fit_scale(2., 1.), 1.);
-        assert_eq!(fit_scale(0.5, 1.), 1.);
+    fn a_piece_takes_one_scale_of_at_most_a_quarter() {
+        assert_eq!(fit_scale(1.2, 2., 1., 1.), 1.2);
+        assert_eq!(fit_scale(0.8, 1., 1., 1.), 0.8);
+        assert_eq!(fit_scale(2., 2., 1., 1.), 1.25, "never blown up beyond a quarter");
+        assert_eq!(fit_scale(0.5, 1., 1., 1.), 0.75, "scaled down by a quarter at most; the rest is listed");
     }
 
     #[test]

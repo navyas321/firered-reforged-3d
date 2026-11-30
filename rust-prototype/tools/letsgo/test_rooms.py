@@ -68,7 +68,7 @@ class Rules(unittest.TestCase):
         self.assertTrue(math.isclose(p[0], 0.0, abs_tol=1e-9) and math.isclose(p[2], 1.0), p)
         self.assertEqual(out[0][3][0], (0.0, 0.0, 1.0))
 
-    def test_a_base_is_drawn_once(self):
+    def test_a_part_on_another_kinds_piece_is_drawn_with_it(self):
         class M:
             key = "t001r01/t001r0102_00"
         m = M()
@@ -78,9 +78,19 @@ class Rules(unittest.TestCase):
             "TV": dict(mdl=m, bone=2, under=7, area=1, height=119),
             "game console": dict(mdl=m, bone=3, under=7, area=1, height=59),
         }
-        self.assertEqual(self.R.bases_once(chosen), {"PC": None, "game console": None})
+        # RC-13: the PC's desk is the desk's own piece: one piece; the TV and the console keep their own base.
+        self.assertEqual(self.R.joined_bases(chosen), {"PC": "desk"})
         manifest = {"rooms": {"r": {"pieces": {"a": {"source": "x/y:p+base"}, "b": {"source": "x/y:q+base"}}}}}
         self.assertEqual(len(self.R.doubled_bases(manifest)), 1)
+        manifest["rooms"]["r"]["pieces"]["b"] = {"joined_into": "a", "source": "x/y:base"}
+        self.assertEqual(self.R.doubled_bases(manifest), [])
+
+    def test_mirrored_keeps_faces_out(self):
+        cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
+        out = self.R.mirrored([(0, (0, 1, 2), cols, [(1.0, 0.0, 0.0)] * 3)], 0.0)
+        self.assertEqual(out[0][1], (0, 2, 1))
+        self.assertEqual(out[0][2][0][1][0], -2.0)
+        self.assertEqual(out[0][3][0], (-1.0, 0.0, 0.0))
 
     def test_size_cost_prefers_the_nearer_size_and_a_tall_piece_for_a_tall_one(self):
         small = ([0, 100], [0, 60], [0, 50])

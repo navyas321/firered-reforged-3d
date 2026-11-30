@@ -544,7 +544,13 @@ pub(super) struct RoomLook {
     pub pieces: HashMap<String, RoomPiece>,
 }
 pub(super) struct RoomPiece {
-    pub scene: Handle<Scene>,
+    /// None for a kind drawn as one piece with another (RC-13: the desk under the PC).
+    pub scene: Option<Handle<Scene>>,
+    /// RC-13: the kind whose cells this piece also covers, its mirror image, and where the part that reacts lies
+    /// across the piece (-1 left, +1 right, facing it).
+    pub joins: Option<String>,
+    pub mirror: Option<Handle<Scene>>,
+    pub react: f32,
     /// Width, height, depth in cells, made facing south.
     pub size: Vec3,
     /// FA-8: the height one stands at on it.
@@ -595,10 +601,17 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .into_iter()
             .flatten()
             .filter_map(|(kind, p)| {
+                let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
+                if p["joined_into"].is_string() {
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., size: Vec3::ONE, stand: None }));
+                }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
                 Some((kind.clone(), RoomPiece {
-                    scene: server.load(GltfAssetLabel::Scene(0).from_asset(p["path"].as_str()?.to_owned())),
+                    scene: Some(scene("path")?),
+                    joins: p["joins"].as_str().map(String::from),
+                    mirror: scene("mirror"),
+                    react: p["react"].as_f64().unwrap_or(0.) as f32,
                     size: Vec3::new(f(0), f(1), f(2)),
                     stand: p["stand"].as_f64().map(|s| s as f32),
                 }))

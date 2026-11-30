@@ -155,11 +155,14 @@ class Model:
             self.decoded[mi] = (n, cols, norms(cols, n))
         return self.decoded[mi]
 
-    def triangles(self, bones):
-        """[(material, (a, b, c), cols, normals)] of every mesh under these bones."""
+    def triangles(self, bones, drop=()):
+        """[(material, (a, b, c), cols, normals)] of every mesh under these bones, but those under `drop`."""
         out = []
+        gone = {j for d in drop for j in self.under(d)}
         for b in bones:
             for j in self.under(b):
+                if j in gone:
+                    continue
                 for mi in self.meshes.get(j, []):
                     mesh = self.m["meshes"][mi]
                     n, cols, nr = self.mesh(mi)
@@ -352,22 +355,38 @@ def support(model, bone, e):
     return best[0] if best else None
 
 
-def bases_once(chosen):
-    """Each base drawn once in a room (the planning session's ruling on point 7): a part that stands on another is
-    cut with it only when no other piece of the room has it. A base that is itself a kind's own piece stays that
-    kind's; a base two raised parts share goes with the one whose FireRed piece covers more cells (then the taller
-    part). Returns {kind: base bone or None} for every kind whose base changed."""
-    own = {(ch["mdl"].key, ch["bone"]) for ch in chosen.values()}
-    sharing = {}
-    for kind, ch in chosen.items():
-        if ch["under"] is not None:
-            sharing.setdefault((ch["mdl"].key, ch["under"]), []).append(kind)
-    out = {}
-    for key, kinds in sharing.items():
-        keep = None if key in own else max(kinds, key=lambda k: (chosen[k]["area"], chosen[k]["height"], k))
-        for k in kinds:
-            if k != keep:
-                out[k] = None
+def joined_bases(chosen):
+    """RC-13: {raised kind: base kind} where the base a part stands on is itself the chosen piece of another kind of
+    the room (the PC on the desk beside it): the two are drawn as one piece over both kinds' cells."""
+    own = {(ch["mdl"].key, ch["bone"]): k for k, ch in chosen.items()}
+    return {k: own[(ch["mdl"].key, ch["under"])] for k, ch in chosen.items()
+            if ch["under"] is not None and (ch["mdl"].key, ch["under"]) in own and own[(ch["mdl"].key, ch["under"])] != k}
+
+
+def wall_parts(model, bone):
+    """RC-16: the parts of a piece that are a wall of its home room (the panel behind the stairs): sub-parts reaching
+    nine tenths of the room's wall height or more (as tall as the wall: it is the wall). Returns the bones to leave out."""
+    w = model.surface("wall")
+    top = model.extent([w])[1][1] if w is not None else 260.0
+    out = []
+    for c in model.children.get(bone, []):
+        e = model.extent([c])
+        if e and e[1][1] >= 0.9 * top:
+            out.append(c)
+    return out
+
+
+def mirrored(tris, cx):
+    """Triangles mirrored across x = cx (faces turned so they still face out)."""
+    memo, out = {}, []
+    for mi, (a, b, c), cols, nr in tris:
+        key = id(cols)
+        if key not in memo:
+            c2 = dict(cols)
+            c2[0] = [(2 * cx - p[0],) + tuple(p[1:]) for p in cols[0]]
+            memo[key] = (c2, [(-n[0], n[1], n[2]) for n in nr])
+        c2, nn = memo[key]
+        out.append((mi, (a, c, b), c2, nn))
     return out
 
 
@@ -377,6 +396,8 @@ def doubled_bases(manifest):
     for name, room in manifest["rooms"].items():
         seen = {}
         for kind, item in room["pieces"].items():
+            if "joined_into" in item:
+                continue
             model, bones = item["source"].split(":")
             for b in bones.split("+"):
                 if (model, b) in seen:
@@ -477,13 +498,22 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             under = support(mdl, bone, e) if info["class"] == "piece" else None
             chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info,
                                 area=want[0] * want[1], height=e[1][1])
-        for kind, base in bases_once(chosen).items():
-            chosen[kind]["under"] = base
+        joins = joined_bases(chosen)
         for kind, ch in sorted(chosen.items()):
             mdl, bone, e, place, stairs, info = ch["mdl"], ch["bone"], ch["e"], ch["place"], ch["stairs"], ch["info"]
+            if kind in joins.values():
+                into = next(k for k, b in joins.items() if b == kind)
+                entry["pieces"][kind] = {"joined_into": into, "source": mdl.key + ":" + mdl.name(bone), "found": place}
+                log(f"rooms: {name}: {kind} is drawn with {into} as one piece (RC-13)")
+                continue
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
+            drop = wall_parts(mdl, bone) if stairs else []
             e = mdl.extent(bones)
-            tris = mdl.triangles(bones)
+            tris = mdl.triangles(bones, drop)
+            if drop:
+                pts = [t[2][0][v] for t in tris for v in t[1]]
+                e = ([min(p[0] for p in pts), max(p[0] for p in pts)], [min(p[1] for p in pts), max(p[1] for p in pts)], [min(p[2] for p in pts), max(p[2] for p in pts)])
+                log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
             q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
             tris = turned(tris, q, centre)
@@ -493,10 +523,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for f in os.listdir(texdir):
                 if not os.path.exists(os.path.join(ptex, f)):
                     shutil.copy2(os.path.join(texdir, f), ptex)
-            # A raised part taken without its base stands on the floor (it would float otherwise).
-            floor = e[1][0] if info["class"] == "piece" and ch["under"] is None and e[1][0] >= 20 else 0.0
-            piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
-            pts = [(p[0], p[1] - floor, p[2]) for t in tris for v in t[1] for p in (t[2][0][v],)]
+            piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], 0.0, centre[1]))
+            pts = [t[2][0][v] for t in tris for v in t[1]]
             xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
             item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
                     "size": [round((max(xs) - min(xs)) / UNIT, 3), round((max(ys) - min(ys)) / UNIT, 3), round((max(zs) - min(zs)) / UNIT, 3)],
@@ -507,15 +535,23 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 hw, hd = (max(xs) - min(xs)) * 0.2, (max(zs) - min(zs)) * 0.2
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
+            if kind in joins:
+                # RC-13: one piece over both kinds' cells; the game mirrors it when the part that reacts must lie on
+                # the other side. "react": where that part lies across the piece, -1 left, +1 right (facing it).
+                own_tris = turned(mdl.triangles([bone]), q, centre)
+                ox = [t[2][0][v][0] for t in own_tris for v in t[1]]
+                item["joins"] = joins[kind]
+                item["react"] = 1 if (min(ox) + max(ox)) / 2 > centre[0] else -1
+                mfile = file[:-4] + "_mirror.glb"
+                piece_from_tris(mdl.m, ptex, mirrored(tris, centre[0]), os.path.join(dest, mfile), (centre[0], 0.0, centre[1]))
+                item["mirror"] = "letsgo/rooms/" + mfile
             entry["pieces"][kind] = item
             log(f"rooms: {name}: {kind} <- {item['source']} ({place}), {item['size']}")
         manifest["rooms"][name] = entry
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
-    log(f"rooms: parts drawn twice in one room: {len(doubled)} {doubled}")
-    if doubled:
-        raise SystemExit("rooms: a part is drawn twice in one room")
+    log(f"rooms: bases drawn twice in one room (each raised part keeps its own base, RC-13): {len(doubled)} {doubled}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
     return manifest
