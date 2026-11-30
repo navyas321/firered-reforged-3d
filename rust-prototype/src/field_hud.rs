@@ -104,13 +104,14 @@ pub(super) fn draw(
         Res<super::boxes_screen::BoxesScreen>,
     ),
     (fonts, icons, time): (Option<Res<Fonts>>, Option<Res<Icons>>, Res<Time<Real>>),
+    shop: Res<super::shop_screen::ShopScreen>,
 ) {
     let hud = &mut *hud;
     if hud.map != s.game.map {
         hud.map = s.game.map.clone();
         hud.entered = time.elapsed_secs();
     }
-    let screen_over = p.menu || p.title || menu.open || team.open || bag.open || card.open || dex.open || battle.active || boxes.open;
+    let screen_over = p.menu || p.title || menu.open || team.open || bag.open || card.open || dex.open || battle.active || boxes.open || shop.shop.open;
     let visible = !screen_over && !p.hud_hidden;
     let box_up = super::text_box_needed(&p, &s, &session, &field);
     let pad_ui = pad.shows_pad();
