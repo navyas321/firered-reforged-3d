@@ -994,6 +994,8 @@ pub(super) fn pad_smoke(
     let up = KeyCode::ArrowUp;
     let step = t.step;
     t.step += 1;
+    // The start menu's highlighted entry (steps 17-18 walk it one entry at a time).
+    let entry = menu.current(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     match step {
         0 if time.elapsed_secs() < input_gate::LAUNCH_SECS + 0.5 => {
             // Connect after the launch window: a pad connected at launch starts on controller prompts.
@@ -1161,26 +1163,31 @@ pub(super) fn pad_smoke(
             // BL-2977: Menu opens the start menu; the settings are its OPTION entry (POKéMON, BAG, SAVE, OPTION).
             t.check("Menu button opens the start menu", menu.open, format!("start menu open = {}", menu.open));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-start-menu.png")));
-            out.push(b(B::DPadDown, 1.0));
-            t.wait = 20;
+            t.mark = "down-released".into();
+            t.wait = 3;
         }
-        // Down until SAVE, past whatever entries come before it (BAG, RED).
-        18 if t.mark != "down-released" && menu.current(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)) != Some(super::start_menu::Entry::Save) => {
+        // Down until SAVE, past whatever entries come before it (BAG, RED), one entry at a time. BL-3132: Down is held only
+        // until the cursor moves (capped), then released: the menu repeats a held key by real seconds (menu_repeat.rs),
+        // so a hold of a fixed 20 frames ran past SAVE at a slow frame rate.
+        18 if t.mark == "down-released" && entry != Some(super::start_menu::Entry::Save) => {
+            out.push(b(B::DPadDown, 1.0));
+            t.mark = format!("down-pressed {entry:?}");
+            t.since = t.frame;
+            t.step = step;
+            t.wait = 1;
+        }
+        18 if t.mark.starts_with("down-pressed") && t.mark == format!("down-pressed {entry:?}") && t.frame - t.since < 600 => {
+            t.step = step;
+        }
+        18 if t.mark.starts_with("down-pressed") => {
             out.push(b(B::DPadDown, 0.0));
             t.mark = "down-released".into();
             t.step = step;
             t.wait = 3;
         }
-        18 if t.mark == "down-released" => {
-            out.push(b(B::DPadDown, 1.0));
-            t.mark = "down-pressed".into();
-            t.step = step;
-            t.wait = 20;
-        }
         // On SAVE (BL-2977): A asks the question; Menu there goes back to the menu and saves nothing.
         18 => {
             t.mark.clear();
-            out.push(b(B::DPadDown, 0.0));
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
