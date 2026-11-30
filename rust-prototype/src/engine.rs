@@ -35,8 +35,8 @@ pub fn load_for_tests(data: BattleData) {
     let _ = DATA.set(data);
 }
 /// The same data with Modern's numbers (BattleData::with_modern_numbers), made the first time a battle under the
-/// Modern rules asks for it; None when Modern's table lacks something (said once, and the battle keeps FireRed's).
-static MODERN: std::sync::OnceLock<Option<BattleData>> = std::sync::OnceLock::new();
+/// Modern rules asks for it; Err when Modern's table lacks something (the battle screen shows it: modern_error).
+static MODERN: std::sync::OnceLock<Result<BattleData, String>> = std::sync::OnceLock::new();
 /// E-2 (D-308 point 2): the battle being played is under the Modern rules (its save's MODERN BATTLES row); set where
 /// each battle starts (`set_modern`). One battle is played at a time, so one switch is the battle's.
 static MODERN_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -49,10 +49,14 @@ pub fn active() -> Option<&'static BattleData> {
     if !modern {
         return Some(data);
     }
-    let numbers = MODERN.get_or_init(|| {
-        data.with_modern_numbers().map_err(|e| eprintln!("[engine] Modern's numbers could not be made ({e}): FireRed's are used")).ok()
-    });
-    Some(numbers.as_ref().unwrap_or(data))
+    Some(MODERN.get_or_init(|| data.with_modern_numbers()).as_ref().unwrap_or(data))
+}
+/// E-2b (D-360): why the engine cannot play Modern's numbers, when it cannot (its data loaded and Modern's table
+/// lacking something); the battle screen shows it and plays the battle as FireRed's whole. None when it can, or when
+/// the engine has no data.
+pub fn modern_error() -> Option<String> {
+    let data = DATA.get()?;
+    MODERN.get_or_init(|| data.with_modern_numbers()).as_ref().err().cloned()
 }
 /// Where a battle starts: whether it is played under the Modern rules (its numbers among them). In tests, for the
 /// test's own thread only, so tests running side by side never see each other's.

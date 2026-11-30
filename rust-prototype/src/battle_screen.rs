@@ -143,8 +143,9 @@ impl Screen {
     }
     /// Where a battle starts, before its Pokémon are made (E-2, D-308 point 2): the battle's data and the engine's
     /// follow the save's rules, Modern's (`modern`: its MODERN BATTLES row) or FireRed's; the battle made from them
-    /// then takes `self.modern` (Battle::set_modern_rules). Modern's numbers come from FireRed's data the first time; a
-    /// table that lacks something says so and the battle is FireRed's, rules and numbers alike.
+    /// then takes `self.modern` (Battle::set_modern_rules). Modern's numbers come from FireRed's data the first time; if
+    /// they cannot be made (the screen's or the engine's), the battle screen says so and the battle is FireRed's, rules
+    /// and numbers alike (E-2b: never a silent fallback).
     pub fn follow_rules(&mut self, modern: bool) {
         if self.modern != modern {
             let other = match self.other.take() {
@@ -157,7 +158,17 @@ impl Screen {
                     self.other = Some(std::mem::replace(&mut self.data, d));
                     self.modern = modern;
                 }
-                Err(e) => eprintln!("[battle] Modern's numbers could not be made ({e}): this battle is FireRed's"),
+                Err(e) => self.error = format!("Modern's numbers could not be made ({e}): this battle is FireRed's."),
+            }
+        }
+        // E-2b (D-360): never a silent fallback. The engine's Modern numbers too, or the battle is FireRed's whole, said.
+        if self.modern {
+            if let Some(e) = firered_native_prototype::engine::modern_error() {
+                self.error = format!("Modern's numbers could not be made ({e}): this battle is FireRed's.");
+                if let Some(d) = self.other.take() {
+                    self.other = Some(std::mem::replace(&mut self.data, d));
+                    self.modern = false;
+                }
             }
         }
         // The rules go with the numbers the battle has: never Modern's rules on FireRed's numbers (D-308 point 2).
@@ -1149,12 +1160,28 @@ mod tests {
         assert!(p.stats[2] > firered_stats[2] && p.stats[0] - p.hp == 10, "{firered_stats:?} -> {:?} hp {}", p.stats, p.hp);
         let mut screen = super::Screen::practice(&s).unwrap();
         assert!(screen.modern && screen.data.modern_numbers);
+        assert_eq!(screen.error, "", "Modern's numbers are made from the shipped data: no fallback, nothing to say");
         assert_eq!(screen.data.moves["MOVE_THUNDER_WAVE"].accuracy, 90);
         let b = &screen.battle;
         assert!(b.split && b.modern_formula && b.modern_crit && b.modern_fractions && b.modern_status && b.modern_types && b.modern_details);
         s.state.rules = Some(Rules::firered());
         s.follow_rules();
         assert_eq!(s.state.party[1].stats, firered_stats);
+        // MP-1 (D-360): PP follows the rules. FUTURE SIGHT has 15 under FireRed's numbers and 10 under Modern's: turned on,
+        // the team's and a box's are capped at 10; turned off, never raised; a heal fills to the rules' most.
+        let future = s.data.ids["MOVE_FUTURE_SIGHT"];
+        (s.state.party[1].moves[0], s.state.party[1].pp[0]) = (future, 15);
+        let mut boxed: firered_native_prototype::core::BoxPokemon = s.state.party[1].clone().into();
+        boxed.pp[0] = 15;
+        s.state.boxes[0][0] = Some(boxed);
+        s.state.rules = Some(Rules::modern());
+        s.follow_rules();
+        assert_eq!((s.state.party[1].pp[0], s.state.boxes[0][0].as_ref().unwrap().pp[0]), (10, 10));
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        assert_eq!((s.state.party[1].pp[0], s.state.boxes[0][0].as_ref().unwrap().pp[0]), (10, 10), "never raised");
+        s.state.heal_party(&s.data).unwrap();
+        assert_eq!(s.state.party[1].pp[0], 15, "a heal fills to the rules' most");
         screen.follow_rules(false);
         assert!(!screen.modern && !screen.data.modern_numbers);
         assert_eq!(screen.data.moves["MOVE_THUNDER_WAVE"].accuracy, 100);
