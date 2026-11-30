@@ -180,6 +180,11 @@ pub(super) fn drive(
                             let bad = misfits(menu.root(), &texts, &nodes, &children);
                             sm.check("SAVE's menu: every text on one line, inside its box", bad.is_empty(), format!("{bad:?}"));
                             shot(sm, &mut c, "launcher-save-menu");
+                        } else {
+                            // Game B: SAVE 1 holds game A, with its facts (V3-7).
+                            let bad = misfits(menu.root(), &texts, &nodes, &children);
+                            sm.check("SAVE's menu with a filled save: every text on one line, inside its box", bad.is_empty(), format!("{bad:?}"));
+                            shot(sm, &mut c, "launcher-save-menu-filled");
                         }
                     }
                     50 if sm.step == 6 => keys.press(KeyCode::ArrowDown),
