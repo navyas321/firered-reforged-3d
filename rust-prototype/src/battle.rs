@@ -387,6 +387,9 @@ pub struct Mon {
     pub smoke_ball: bool,
     /// Cmd_getmoneyreward: a participating holder doubles trainer prize money.
     pub double_prize: bool,
+    /// gDisableStructs[].mimickedMoves: the slots MIMIC filled this battle. Their move and PP are the battle's
+    /// only: the party Pokemon keeps its own (FireRed never writes a mimicked slot back, ppreduce 7972).
+    pub mimicked: u8,
     /// SetMoveEffect: Poison/Steel typing or Immunity blocks poison status.
     pub poison_immune: bool,
     pub last_move: Option<String>,
@@ -480,6 +483,7 @@ impl Mon {
             always_run: false,
             smoke_ball: false,
             double_prize: false,
+            mimicked: 0,
             poison_immune: ability == 17
                 || species.types.contains(&3)
                 || species.types.contains(&8),
@@ -616,6 +620,7 @@ impl Mon {
             always_run: ability == 50 || smoke_ball,
             smoke_ball,
             double_prize,
+            mimicked: 0,
             poison_immune,
             last_move: None,
             friendship: Some(pokemon.friendship),
@@ -638,7 +643,7 @@ impl Mon {
             pokemon.evs[i] = self.evs[i] as u8;
         }
         for (i, &p) in self.pp.iter().enumerate() {
-            if i < 4 {
+            if i < 4 && self.mimicked & (1 << i) == 0 {
                 pokemon.pp[i] = p;
             }
         }
@@ -4329,6 +4334,27 @@ mod tests {
         foe.mons[1] = participant;
         foe.begin();
         assert!(foe.prize_doubled, "the foe's lead holds one");
+    }
+    /// MIMIC's slot is the battle's only: after the battle the party Pokemon keeps its own move and its PP there.
+    #[test]
+    fn a_mimicked_slot_is_not_written_back() {
+        let battle_data = Data::source();
+        let core_data = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 0x2468ace0, calls: 0 };
+        let mut mon = crate::core::Pokemon::create(&core_data, &mut rng, core_data.id("SPECIES_PIDGEY").unwrap(), 5, 31, None, crate::core::OtId::Player, 12345).unwrap();
+        let (moves, pp) = (mon.moves, mon.pp);
+        let mut fighter = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
+        fighter.moves[0] = "MOVE_TACKLE".into();
+        fighter.pp[0] = 3;
+        fighter.mimicked = 1;
+        if fighter.pp.len() > 1 {
+            fighter.pp[1] = 0;
+        }
+        fighter.sync_to_pokemon(&mut mon);
+        assert_eq!((mon.moves, mon.pp[0]), (moves, pp[0]), "slot 1 is the party's own");
+        if fighter.pp.len() > 1 {
+            assert_eq!(mon.pp[1], 0, "an unmimicked slot's PP goes back");
+        }
     }
     /// Cmd_removeitem sends REQUEST_HELDITEM_BATTLE 0 at once: an item used up in battle is gone from the party
     /// Pokemon after it; one kept stays.

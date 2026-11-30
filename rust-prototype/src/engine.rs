@@ -3604,6 +3604,25 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     None => jump(&mut r, arg(0))?,
                 }
             }
+            // Cmd_mimicattackcopy (7478-7516): the target's last move (gLastMoves), unless MIMIC cannot copy it
+            // (sMovesForbiddenToCopy up to MIMIC_FORBIDDEN_END: METRONOME, STRUGGLE, SKETCH, MIMIC), the user is
+            // TRANSFORMed, there is none, or the user knows it already: then it jumps (fails). Else it takes MIMIC's
+            // slot with at most 5 PP (the move's own if fewer), its name in gBattleTextBuff1, the slot marked mimicked.
+            "mimicattackcopy" => {
+                const FORBIDDEN: [&str; 4] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC"];
+                let last = b.mons[r.foe].last_move.clone().filter(|m| !FORBIDDEN.contains(&m.as_str()));
+                let copied = last.filter(|m| b.mons[actor].status2 & (1 << 21) == 0 && !b.mons[actor].moves.contains(m));
+                match copied {
+                    Some(m) if slot < b.mons[actor].moves.len() => {
+                        let pp = data.moves.get(&m).map_or(5, |mv| mv.pp.min(5)) as u8;
+                        b.mons[actor].moves[slot] = m.clone();
+                        b.mons[actor].pp[slot] = pp;
+                        b.mons[actor].mimicked |= 1 << slot;
+                        r.buff1 = data.move_names.get(&m).cloned().unwrap_or_else(|| m.trim_start_matches("MOVE_").replace('_', " "));
+                    }
+                    _ => jump(&mut r, arg(0))?,
+                }
+            }
             // Cmd_trysetsnatch (9160-9172): moving last it jumps (fails), else its steal is up for the rest of the turn.
             "trysetsnatch" => {
                 if !r.foe_moves_later {
@@ -3758,7 +3777,7 @@ const BUILT: &[&str] = &[
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
     // M3: DESTINY BOND, TAUNT, TORMENT, ENCORE.
-    "setdestinybond", "trysetgrudge", "tryimprison", "trysetmagiccoat", "setmagiccoattarget", "trysetsnatch", "snatchsetbattlers", "swapattackerwithtarget", "settypetorandomresistance", "settaunt", "settorment", "trysetencore",
+    "setdestinybond", "trysetgrudge", "tryimprison", "trysetmagiccoat", "setmagiccoattarget", "trysetsnatch", "snatchsetbattlers", "swapattackerwithtarget", "settypetorandomresistance", "mimicattackcopy", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
@@ -6035,6 +6054,38 @@ old {:?}", new.log, old.log);
         run_move(&mut b2, &all, 0, 0).unwrap();
         run_move(&mut b2, &all, 1, 0).unwrap();
         assert!(b2.mons[1].hp > 0);
+    }
+
+    /// Engine tail: MIMIC (Cmd_mimicattackcopy): with no last move it fails; after the foe's TACKLE its slot holds
+    /// TACKLE with 5 PP and is marked mimicked, with FireRed's line; a move it knows already, or METRONOME, fails.
+    #[test]
+    fn mimic_copies_the_last_move_into_its_slot() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_MIMIC"), "{:?}", missing(&all, "MOVE_MIMIC", BUILT));
+        let fresh = || {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_MIMIC", "MOVE_GROWL"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE", "MOVE_GROWL"], &all);
+            b
+        };
+        let mut none = fresh();
+        run_move(&mut none, &all, 0, 0).unwrap();
+        assert!(none.log.iter().any(|l| l == "But it failed!"), "{:?}", none.log);
+        let mut b = fresh();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].moves[0].as_str(), b.mons[0].pp[0], b.mons[0].mimicked), ("MOVE_TACKLE", 5, 1), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "RATTATA learned TACKLE!"), "{:?}", b.log);
+        // GROWL, which it knows, fails.
+        let mut knows = fresh();
+        run_move(&mut knows, &all, 1, 1).unwrap();
+        knows.log.clear();
+        run_move(&mut knows, &all, 0, 0).unwrap();
+        assert!(knows.log.iter().any(|l| l == "But it failed!"), "{:?}", knows.log);
+        assert_eq!(knows.mons[0].mimicked, 0);
     }
 
     /// Engine tail: CONVERSION 2 (Cmd_settypetorandomresistance, gLastLandedMoves): with nothing landed it fails;
