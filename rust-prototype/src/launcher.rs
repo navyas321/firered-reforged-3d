@@ -1,7 +1,7 @@
 //! The launcher (BL-3014 step T2, design LAUNCHER-title-and-files.md version 2, D-128): the first screen.
 //! The game's name, the world behind it, and a column of entries, each shown only when it applies:
 //! CONTINUE (the newest of the four saves, whichever kind, and which one it is), LOAD GAME (the picker: the
-//! AUTOSAVE card, then SAVE 1 to SAVE 3, each with LOAD, EARLIER COPIES and REMOVE), NEW GAME (at once; one
+//! AUTOSAVE card, then SAVE 1 to SAVE 3, each with LOAD, SAVE RECYCLE BIN and REMOVE), NEW GAME (at once; one
 //! question when any save exists), OPTION and QUIT. In the game, OPTION's RETURN TO TITLE comes back here
 //! after FireRed's save question (H-13). Test runs never see it (H-15). The work that changes the game in
 //! play is done by the field's input, which owns the world: this screen only asks for it (`pending`).
@@ -54,7 +54,7 @@ impl Entry {
 }
 
 /// The entries that apply (H-2): CONTINUE only when a save holds a game; LOAD GAME when any save file or
-/// earlier copy is there (the picker also reaches the copies of an empty or unreadable save).
+/// copy is in the SAVE RECYCLE BIN (the picker also reaches the copies of an empty or unreadable save).
 pub(super) fn entries(newest: Option<Slot>, any_file: bool) -> Vec<Entry> {
     let mut out = Vec::new();
     if newest.is_some() {
@@ -93,7 +93,7 @@ impl CardButton {
     fn label(self) -> &'static str {
         match self {
             CardButton::Load => "LOAD",
-            CardButton::Copies => "EARLIER COPIES",
+            CardButton::Copies => "SAVE RECYCLE BIN",
             CardButton::Remove => "DELETE",
             CardButton::Cancel => "CANCEL",
         }
@@ -111,7 +111,7 @@ pub(super) fn card_buttons(card: &Card) -> Vec<CardButton> {
     }
 }
 
-/// A save the delete key (and DELETE) can move to its earlier copies: one with a game, or one that can't be
+/// A save the delete key (and DELETE) can move to the SAVE RECYCLE BIN: one with a game, or one that can't be
 /// read; never an empty card or a newer version's save (H-18, section 3).
 pub(super) fn deletable(card: &Card) -> bool {
     card_buttons(card).contains(&CardButton::Remove)
@@ -131,10 +131,10 @@ pub(super) fn card_line(card: &Card) -> Option<&'static str> {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Ask {
     NewGame,
-    /// DELETE on a save (H-18): with its summary; the save goes to its earlier copies.
+    /// DELETE on a save (H-18): with its summary; the save goes to the SAVE RECYCLE BIN.
     Remove(Slot, String),
     PutBack(Slot, PathBuf),
-    /// Delete on an earlier copy: for good.
+    /// Delete on a copy in the SAVE RECYCLE BIN: for good.
     DeleteCopy(PathBuf),
     /// In the game: FireRed's save question before the title (H-13).
     Title,
@@ -146,7 +146,7 @@ impl Ask {
     fn question(&self) -> String {
         match self {
             Ask::NewGame => NEW_GAME_QUESTION.into(),
-            Ask::Remove(slot, about) => format!("Delete {}? {about}. It is kept under EARLIER COPIES and can be put back.", slot.name()),
+            Ask::Remove(slot, about) => format!("Delete {}? {about}. It goes to the SAVE RECYCLE BIN and can be put back.", slot.name()),
             Ask::DeleteCopy(_) => "Delete this copy for good? It cannot be brought back.".into(),
             Ask::PutBack(slot, _) => format!("Put this copy back as {}? What it holds now is kept as a copy.", slot.name()),
             Ask::Title | Ask::Quit => super::start_menu::SAVE_QUESTION.into(),
@@ -184,7 +184,7 @@ const PICKER_EXTRA: f32 = 110.;
 /// NEW GAME's one question when any save exists (section 3).
 pub(super) const NEW_GAME_QUESTION: &str = "Start a new game? Your saves are kept.";
 
-/// What a mouse is over on the launcher (H-14): an entry, a card, a card's button or an earlier copy.
+/// What a mouse is over on the launcher (H-14): an entry, a card, a card's button or a copy in the SAVE RECYCLE BIN.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Hit {
     Entry(usize),
@@ -201,7 +201,7 @@ enum Page {
     Cards,
     /// A card's panel buttons, with the highlighted one.
     Buttons(usize),
-    /// A save's earlier copies, with the highlighted one.
+    /// A save's copies in the SAVE RECYCLE BIN, with the highlighted one.
     Copies(Vec<files::Copy>, usize),
 }
 
@@ -448,7 +448,7 @@ pub(super) fn controls(
                     Some(CardButton::Copies) => {
                         let copies = files::earlier_copies(&l.base, slot);
                         if copies.is_empty() {
-                            l.line = Some(format!("{} has no earlier copies.", slot.name()));
+                            l.line = Some(format!("The SAVE RECYCLE BIN of {} is empty.", slot.name()));
                         } else {
                             l.page = Page::Copies(copies, 0);
                         }
@@ -543,10 +543,10 @@ pub(super) fn size_text(bytes: u64) -> String {
     if bytes < 1_000_000 { format!("{} KB", bytes.div_ceil(1000).max(1)) } else { format!("{:.1} MB", bytes as f64 / 1e6) }
 }
 
-/// EARLIER COPIES' help line: how many, their size, and what PUT BACK does.
+/// The SAVE RECYCLE BIN's help line: how many, their size, and what PUT BACK does.
 pub(super) fn copies_line(count: usize, save: &str, bytes: u64) -> String {
-    let (n, which) = if count == 1 { ("1 earlier copy".to_string(), "it") } else { (format!("{count} earlier copies"), "one") };
-    format!("{n} of {save}, {}. PUT BACK swaps {which} with the save.", size_text(bytes))
+    let (n, which) = if count == 1 { ("1 copy".to_string(), "it") } else { (format!("{count} copies"), "one") };
+    format!("{n} of {save} in the SAVE RECYCLE BIN, {}. PUT BACK swaps {which} with the save.", size_text(bytes))
 }
 
 /// Which save and when it was made ("SAVE 2, today at 03:40"); a save from before save times has none.
@@ -570,7 +570,7 @@ pub(super) fn summary(slot: Slot, card: &Card) -> String {
     }
 }
 
-/// An earlier copy's row: why it was kept and when.
+/// A row of the SAVE RECYCLE BIN: why it was kept and when.
 fn copy_row(c: &files::Copy) -> String {
     format!("{}  ·  {}", c.why, super::persistence::when(c.at))
 }
@@ -606,7 +606,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
         (false, true) => vec![(super::prompt_keys::OK, "OK"), (super::prompt_keys::BACK, "BACK")],
         (false, false) => vec![(super::prompt_keys::OK, "OK")],
     };
-    // On EARLIER COPIES the OK key's name is what it does, so the rows need not say it (Fable's review).
+    // In the SAVE RECYCLE BIN the OK key's name is what it does, so the rows need not say it (Fable's review).
     if matches!(l.page, Page::Copies(..)) && l.question.is_none() {
         prompts[0].1 = "PUT BACK";
     }
@@ -692,7 +692,7 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
                     }
                     Page::Copies(copies, c) => {
                         parts::panel(m, Node { flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD / 2.)), row_gap: px(6.), ..default() }, |list| {
-                            list.spawn(kit.text(t::TAB, format!("EARLIER COPIES OF {}", slot.name()), t::INK_SOFT));
+                            list.spawn(kit.text(t::TAB, format!("SAVE RECYCLE BIN: {}", slot.name()), t::INK_SOFT));
                             for (i, copy) in copies.iter().enumerate().take(6) {
                                 parts::list_row_with(list, &kit, Icon::Save, &copy_row(copy), "", i == *c, Accent::Flame, column_w - t::PANEL_PAD, (Button, Hit::Copy(i)));
                             }
@@ -767,8 +767,8 @@ mod tests {
             let place = short_place(m["name"].as_str().unwrap());
             assert!(place.chars().count() <= PLACE_MAX, "{place}");
         }
-        assert_eq!(copies_line(1, "SAVE 2", 2_345), "1 earlier copy of SAVE 2, 3 KB. PUT BACK swaps it with the save.");
-        assert_eq!(copies_line(2, "SAVE 2", 1_500_000), "2 earlier copies of SAVE 2, 1.5 MB. PUT BACK swaps one with the save.");
+        assert_eq!(copies_line(1, "SAVE 2", 2_345), "1 copy of SAVE 2 in the SAVE RECYCLE BIN, 3 KB. PUT BACK swaps it with the save.");
+        assert_eq!(copies_line(2, "SAVE 2", 1_500_000), "2 copies of SAVE 2 in the SAVE RECYCLE BIN, 1.5 MB. PUT BACK swaps one with the save.");
         assert_eq!(size_text(0), "1 KB");
     }
 
@@ -824,7 +824,7 @@ mod tests {
         assert_eq!(summary(Slot::Autosave, &Card::Empty), "AUTOSAVE  NO SAVE");
         assert_eq!(
             Ask::Remove(Slot::Manual(3), "SAVE 3  ·  PALLET TOWN".into()).question(),
-            "Delete SAVE 3? SAVE 3  ·  PALLET TOWN. It is kept under EARLIER COPIES and can be put back."
+            "Delete SAVE 3? SAVE 3  ·  PALLET TOWN. It goes to the SAVE RECYCLE BIN and can be put back."
         );
         assert_eq!(Ask::DeleteCopy(PathBuf::new()).question(), "Delete this copy for good? It cannot be brought back.");
         // The delete key: a game or an unreadable save, never an empty card or a newer version's save.

@@ -5,7 +5,7 @@
 //!   their number. The AUTOSAVE is today's autosave file (`native-state.recovery.json`), one for all three:
 //!   a 0.6.0 folder is SAVE 1 and the AUTOSAVE with no step that could fail.
 //! - CONTINUE loads the newest of the four, whichever kind (H-4).
-//! - The game never deletes a save. REMOVE and PUT BACK move files to "earlier copies" (`<save>.<kind>-<time>.bak`;
+//! - The game never deletes a save. REMOVE and PUT BACK move files to the SAVE RECYCLE BIN (`<save>.<kind>-<time>.bak`;
 //!   the autosave's are `native-state.autosave-<time>.bak`), as a new game and an unreadable save already did.
 // The picker's parts are used by the launcher (T2); until then only by their tests.
 #![allow(dead_code)]
@@ -103,7 +103,7 @@ pub(super) fn newest(base: &Path, world: &World) -> Option<Slot> {
         .map(|(slot, _)| slot)
 }
 
-/// One of a save's earlier copies.
+/// One of a save's copies in the SAVE RECYCLE BIN.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Copy {
     pub path: PathBuf,
@@ -113,7 +113,7 @@ pub(super) struct Copy {
     pub at: u64,
 }
 
-/// A save's earlier copies, newest first. The copy kept on every save (`<save>.bak`) is not one: it is
+/// A save's copies in the SAVE RECYCLE BIN, newest first. The copy kept on every save (`<save>.bak`) is not one: it is
 /// replaced each time. The autosave's copies are its own; SAVE 1's are the rest of `native-state.*.bak`.
 pub(super) fn earlier_copies(base: &Path, slot: Slot) -> Vec<Copy> {
     let prefix = match slot {
@@ -136,7 +136,7 @@ pub(super) fn earlier_copies(base: &Path, slot: Slot) -> Vec<Copy> {
                 "unreadable" => "Could not be read",
                 "reset" => "Replaced by a new game",
                 "removed" => "Removed",
-                "replaced" => "Replaced by an earlier copy",
+                "replaced" => "Replaced by PUT BACK",
                 "overwritten" => "Replaced by another game",
                 "autosave" => "An earlier autosave",
                 _ => return None,
@@ -149,7 +149,7 @@ pub(super) fn earlier_copies(base: &Path, slot: Slot) -> Vec<Copy> {
     copies
 }
 
-/// A name for a new earlier copy of a save that no file has yet.
+/// A name for a new copy of a save in the SAVE RECYCLE BIN that no file has yet.
 fn copy_name(base: &Path, slot: Slot, kind: &str) -> PathBuf {
     let mut t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (owner, kind) = match slot {
@@ -165,7 +165,7 @@ fn copy_name(base: &Path, slot: Slot, kind: &str) -> PathBuf {
     }
 }
 
-/// REMOVE: the save becomes empty; what it held becomes an earlier copy.
+/// REMOVE: the save becomes empty; what it held goes to the SAVE RECYCLE BIN.
 pub(super) fn remove(base: &Path, slot: Slot) -> Result<(), String> {
     let file = path(base, slot);
     if file.exists() {
@@ -174,13 +174,13 @@ pub(super) fn remove(base: &Path, slot: Slot) -> Result<(), String> {
     Ok(())
 }
 
-/// Deletes one earlier copy for good (H-18): the only place the game deletes a save file. Refuses anything
-/// that is not an earlier copy (`native-state*.<kind>-<time>.bak`).
+/// Deletes one copy in the SAVE RECYCLE BIN for good (H-18): the only place the game deletes a save file. Refuses anything
+/// that is not a copy in the SAVE RECYCLE BIN (`native-state*.<kind>-<time>.bak`).
 pub(super) fn delete_copy(copy: &Path) -> Result<(), String> {
     let name = copy.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let is_copy = name.starts_with("native-state") && name.ends_with(".bak") && name.matches('.').count() >= 2;
     if !is_copy {
-        return Err("Only an earlier copy can be deleted for good.".into());
+        return Err("Only a save in the SAVE RECYCLE BIN can be deleted for good.".into());
     }
     std::fs::remove_file(copy).map_err(|e| e.to_string())
 }
@@ -296,7 +296,7 @@ mod tests {
         assert_eq!(std::fs::read(path(&base, Slot::Manual(2))).unwrap(), old);
         let copies = earlier_copies(&base, Slot::Manual(2));
         assert_eq!(copies.len(), 1);
-        assert_eq!(copies[0].why, "Replaced by an earlier copy");
+        assert_eq!(copies[0].why, "Replaced by PUT BACK");
         assert_eq!(std::fs::read(&copies[0].path).unwrap(), new);
         // The autosave: removed, it is a copy of the AUTOSAVE card, not of SAVE 1.
         std::fs::write(path(&base, Slot::Autosave), b"an autosave").unwrap();
