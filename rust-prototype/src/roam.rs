@@ -969,6 +969,22 @@ mod tests {
         }
     }
 
+    /// D-371, part 3: Routes 5 and 6 (their land tables' MEOWTH, with PERSIAN): ready, and every land table of the two
+    /// routes is now one a wild battle can start from.
+    #[test]
+    fn routes_5_and_6_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Meowth", "Persian"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+        let enc = Data::source();
+        let has = |k: &str, lo: u8, hi: u8| battle_ready(&core, &battle, k, lo, hi);
+        for m in ["route5", "route6"] {
+            assert!(roamable(m, enc.encounters.get(m).and_then(|e| e.land.as_ref()), has), "{m}");
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {
