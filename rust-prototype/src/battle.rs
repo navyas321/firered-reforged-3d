@@ -479,7 +479,7 @@ pub struct Mon {
 /// The one key rule for a battler's kind (Mon::kind_key, the show's battle boxes): the kind's name as the battle
 /// holds it ("Mr. Mime", "Farfetch'd") to the key the models and pictures use ("mr_mime", "farfetchd").
 pub fn kind_key_of(species: &str) -> String {
-    species.to_lowercase().replace(['\'', '.'], "").replace([' ', '-'], "_")
+    species.to_lowercase().replace(['\'', '.'], "").replace([' ', '-'], "_") // kind-key-source: the one rule
 }
 impl Mon {
     /// The battler's kind as the game keys kinds everywhere (the models, the Summary, the POKéDEX:
@@ -4154,7 +4154,7 @@ mod tests {
                 continue;
             };
             let Ok(plain) = Mon::from_pokemon(&battle_data, &core_data, &mon) else { continue };
-            let want = constant.trim_start_matches("SPECIES_").to_lowercase();
+            let want = constant.trim_start_matches("SPECIES_").to_lowercase(); // kind-key-source: the test's own expected key
             assert_eq!(plain.kind_key(), want);
             mon.nickname = Some("SKY".into());
             let named = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
