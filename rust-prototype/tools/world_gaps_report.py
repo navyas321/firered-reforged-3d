@@ -15,6 +15,16 @@ their footprints. A cell (x, z) spans x-0.5..x+0.5 in the world.
     two grounds' edges, the height step, and the ground kind and source on each side.
 (c) Doors: for each warp from an outdoor map into an indoor map, the nearest door known from the files (connected parts
     of a node named `inndoor` in the map's area model) and the distance; otherwise "door not known from the file".
+
+Since the world fixes (BL-3101 to BL-3104, design WORLD-reads-as-it-plays) the report follows the game's own rules
+for what it now draws, from the same code where it can (tools/letsgo/world_fit.py):
+- (a) counts a fence fitted onto its run and a sign standing on its cell as showing their cell (line pieces), and
+  the game's fillers (src/world_fill.rs, repeated here as `fillers`): undergrowth (the kit's small tree, measured from
+  its own triangles where the game places it), the place's fence or its signpost;
+- (b) measures each seam's gap with the ground the game draws for a model's holes, and its step on the cells open in
+  both maps (the ones one walks across), with the base heights the game gives maps without a height map (S2a);
+- (c) measures each drawn door's opening against its entry tile's face (WR-10: within a tenth of a tile);
+- (d) ledges: for every ledge cell of a map whose ground is FireRed's own, the drop across its south edge and the lip.
 """
 import argparse
 import json
@@ -22,6 +32,9 @@ import math
 import os
 import struct
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
+import world_fit  # noqa: E402
 
 SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
@@ -90,6 +103,12 @@ class Heights:
         self.trees = [tuple(t[:2]) if isinstance(t, list) else (t['x'], t['z']) for t in d.get('trees', [])]
         self.rows = len(self.grid)
         self.cols = len(self.grid[0]) if self.grid and isinstance(self.grid[0], list) else 0
+        self.holes = [[ch == '1' for ch in row] for row in d.get('holes', [])]
+        self.edge_tints = d.get('edge_tints', {})
+
+    def sample(self, x, z):
+        """Bilinear, as the game reads it (models.rs Heights::at)."""
+        return world_fit_sample(self.res, self.grid, x, z) if self.cols else 0.0
 
     def at(self, x, z):
         if not self.cols:
@@ -97,6 +116,138 @@ class Heights:
         r = min(max(int(round((z + 0.5) * self.res)), 0), self.rows - 1)
         c = min(max(int(round((x + 0.5) * self.res)), 0), self.cols - 1)
         return float(self.grid[r][c])
+
+
+def world_fit_sample(res, grid, x, z):
+    H, W = len(grid), len(grid[0])
+    gx = min(max((x + 0.5) * res - 0.5, 0), W - 1)
+    gz = min(max((z + 0.5) * res - 0.5, 0), H - 1)
+    x0, z0 = int(gx), int(gz)
+    x1, z1 = min(x0 + 1, W - 1), min(z0 + 1, H - 1)
+    fx, fz = gx - x0, gz - z0
+    return (grid[z0][x0] * (1 - fx) + grid[z0][x1] * fx) * (1 - fz) + (grid[z1][x0] * (1 - fx) + grid[z1][x1] * fx) * fz
+
+
+class Flat:
+    """A map without a height map stands at its base height (S2a, models.rs spread_bases)."""
+    def __init__(self, base):
+        self.base, self.trees, self.holes, self.edge_tints, self.cols = base, [], [], {}, 0
+
+    def at(self, x, z):
+        return self.base
+
+    def sample(self, x, z):
+        return self.base
+
+
+def spread_bases(maps, heights_of):
+    """models.rs spread_bases: each map with a height map gives the maps beside it the mean height of the edge they
+    meet over the cells open in both (the whole edge when none is); a map without one passes its base on."""
+    out, queue = {}, []
+    for i, h in heights_of.items():
+        if h is None:
+            continue
+        m = maps[i]
+        for c in m['connections']:
+            j = c['map']
+            if j in heights_of or j in out or j not in maps or maps[j]['indoor']:
+                continue
+            edge = world_fit.shared_edge(m, maps[j], c)
+            cells = [a for a, _, both in edge if both] or [a for a, _, _ in edge]
+            pts = [world_fit.edge_point(m, a, c['direction']) for a in cells]
+            # Just inside the edge, as the game reads it (0.49 from the cell's centre).
+            pts = [(x + (0.01 if c['direction'] == 'left' else -0.01 if c['direction'] == 'right' else 0),
+                    z + (0.01 if c['direction'] == 'up' else -0.01 if c['direction'] == 'down' else 0)) for x, z in pts]
+            out[j] = sum(h.sample(x, z) for x, z in pts) / max(len(pts), 1)
+            queue.append(j)
+    while queue:
+        i = queue.pop(0)
+        for c in maps[i]['connections']:
+            j = c['map']
+            if j in heights_of or j in out or j not in maps or maps[j]['indoor']:
+                continue
+            out[j] = out[i]
+            queue.append(j)
+    return out
+
+
+# ---------------------------------------------------------------- fillers (src/world_fill.rs, the same rule)
+def tree_spot(m, x, z, centred):
+    """world_fill.rs tree_spot: where the kit tree of the block anchored at (x, z) stands, and the block's cells it
+    stands over (all four; with `centred`, only the block's blocked tree cells), or None."""
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab', 'sign')]
+    def meta(x, z):
+        return m['cells'][z * w + x] & 0x3ff if 0 <= x < w and 0 <= z < h else -1
+    if x % 2 or z % 2 or meta(x, z) not in TREE_TILES or any(
+            p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props):
+        return None
+    if not centred:
+        return (x + 0.5, z + 0.5), [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
+    cells = [(cx, cz) for cx, cz in ((x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1))
+             if cx < w and cz < h and m['tiles'][cz][cx] == 'X' and meta(cx, cz) in TREE_TILES]
+    if not cells:
+        return None
+    return (sum(c[0] for c in cells) / len(cells), sum(c[1] for c in cells) / len(cells)), cells
+
+
+def kit_covers(m, x, z, lg_trees, centred=False):
+    """world_fill.rs kit_covers: the kit pieces placed from FireRed's cells cover a blocked cell."""
+    w = len(m['tiles'][0])
+    props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab', 'sign')]
+    def prop(x, z):
+        return any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
+    def meta(x, z):
+        return m['cells'][z * w + x] & 0x3ff if 0 <= x < w and 0 <= z < len(m['tiles']) else -1
+    if prop(x, z):
+        return True
+    if meta(x, z) in TREE_TILES:
+        spot = tree_spot(m, x - x % 2, z - z % 2, centred)
+        return spot is not None and not any(math.hypot(a - spot[0][0], b - spot[0][1]) < 1.6 for a, b in lg_trees)
+    return True
+
+
+def fillers(m, cover, kit_pass, lg_trees, centred=False):
+    """world_fill.rs fillers: [(x, z, kind)] for blocked cells nothing drawn shows."""
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    signs = {tuple(sg['at']) for sg in m.get('signs', [])} | {tuple(p['at']) for p in m.get('props', []) if p.get('kind') == 'sign'}
+    def fence(x, z):
+        return 0 <= x < w and 0 <= z < h and m['tiles'][z][x] == 'X' and (m['cells'][z * w + x] & 0x3ff) in world_fit.FENCES
+    out = []
+    for z in range(h):
+        for x in range(w):
+            if m['tiles'][z][x] != 'X':
+                continue
+            if kit_pass and kit_covers(m, x, z, lg_trees, centred):
+                continue
+            if cover(x, z) >= 0.5:
+                continue
+            kind = 'sign' if (x, z) in signs else ('fence' if fence(x, z) else 'bush')
+            out.append((x, z, kind))
+    return out
+
+
+_bush = {}
+
+
+def bush_samples(assets, x, z, ground):
+    """The samples the undergrowth filler covers where the game places it (presentation.rs spawn_fillers and piece():
+    the kit's small tree at 0.6 with the same yaw and size jitter), more than HIGH above its ground."""
+    path = os.path.join(assets, 'letsgo', 'kit', 'tree3.glb')
+    if path not in _bush:
+        _bush[path] = [t for _, t in glb_triangles(path)] if os.path.exists(path) else []
+    seed = abs(x * 29 + z * 13)
+    yaw = (seed % 12) * 0.52
+    scale = 0.6 * (0.92 + (seed % 5) * 0.04)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    out = set()
+    for tri in _bush[path]:
+        if max(v[1] for v in tri) * scale <= HIGH:
+            continue
+        # Bevy's rotation about +y: x' = x cos + z sin, z' = -x sin + z cos.
+        moved = [(x + (vx * cy + vz * sy) * scale, 0.0, z + (-vx * sy + vz * cy) * scale) for vx, _, vz in tri]
+        out |= tri_samples(moved)
+    return out
 
 
 # ---------------------------------------------------------------- cover
@@ -136,7 +287,7 @@ def share_by_tile(samples):
     return {t: n / (SUB * SUB) for t, n in out.items()}
 
 
-def kit_cover(m, lg_trees=()):
+def kit_cover(m, lg_trees=(), centred=False):
     """Samples covered by what the game draws on a kit (or overlay) map from FireRed's cells (see the module text)."""
     w = len(m['tiles'][0]); samples = set()
     props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab', 'sign')]
@@ -148,27 +299,34 @@ def kit_cover(m, lg_trees=()):
         for x, ch in enumerate(row):
             mid = m['cells'][z * w + x] & 0x3ff
             if mid in TREE_TILES and not covered_by_prop(x, z):
-                tx, tz = x + 0.5, z + 0.5
-                if x % 2 == 0 and z % 2 == 0 and not any(math.hypot(a - tx, b - tz) < 1.6 for a, b in lg_trees):
-                    samples |= rect_samples(x - 0.5, z - 0.5, x + 1.5, z + 1.5)
+                spot = tree_spot(m, x, z, centred)
+                if spot is not None and not any(math.hypot(a - spot[0][0], b - spot[0][1]) < 1.6 for a, b in lg_trees):
+                    for cx, cz in spot[1]:
+                        samples |= rect_samples(cx - 0.5, cz - 0.5, cx + 0.5, cz + 0.5)
             elif ch == 'X' and not covered_by_prop(x, z):
                 samples |= rect_samples(x - 0.49, z - 0.49, x + 0.49, z + 0.49)
     return samples
 
 
-def area_cover(tris, heights):
+def area_cover(tris, heights, overhead=False):
+    """Samples covered by the area's triangles standing more than HIGH above the ground; never tall grass or flowers
+    (world_fit.WALK_THROUGH); with `overhead`, not the parts wholly above world_fit.OVERHEAD either (for open cells)."""
     samples = set()
-    for _, tri in tris:
+    for path, tri in tris:
+        if world_fit.walk_through(path):
+            continue
         top = max(v[1] for v in tri)
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
         ground = heights.at(cx, cz) if heights else 0.0
-        if top - ground > HIGH:
+        if top - ground > HIGH and not (overhead and min(v[1] for v in tri) - ground > world_fit.OVERHEAD):
             samples |= tri_samples(tri)
     return samples
 
 
-def blocked_lists(m, samples):
+def blocked_lists(m, samples, open_samples=None):
+    """(a) and (a'): `open_samples` (default `samples`) is what counts against an open cell."""
     w = len(m['tiles'][0]); share = share_by_tile(samples)
+    open_share = share if open_samples is None else share_by_tile(open_samples)
     blocked, looks = [], []
     for z, row in enumerate(m['tiles']):
         for x, ch in enumerate(row):
@@ -176,8 +334,8 @@ def blocked_lists(m, samples):
             if ch == 'X' and s < 0.5:
                 blocked.append(dict(tile=[x, z], covered=s, metatile=m['cells'][z * w + x] & 0x3ff,
                                     behaviour=m['behaviors'][z * w + x], collision=(m['cells'][z * w + x] >> 10) & 3))
-            elif ch in '.pg' and s > 0.5:
-                looks.append(dict(tile=[x, z], covered=s, behaviour=m['behaviors'][z * w + x]))
+            elif ch in '.pg' and round(open_share.get((x, z), 0.0), 2) > 0.5:
+                looks.append(dict(tile=[x, z], covered=round(open_share.get((x, z), 0.0), 2), behaviour=m['behaviors'][z * w + x]))
     return blocked, looks
 
 
@@ -222,27 +380,51 @@ def main(argv=None):
     for i in lg:
         heights_of[i] = Heights(json.load(open(os.path.join(a.assets, scenery[i]['heights']), encoding='utf-8'))) if scenery[i].get('heights') else None
         tris_of[i] = [t for s in scenery[i]['scenes'] for t in glb_triangles(os.path.join(a.assets, s['path']))]
+    bases = spread_bases(maps, {i: h for i, h in heights_of.items() if h is not None})
+    for i in order:
+        if heights_of.get(i) is None:
+            heights_of[i] = Flat(bases.get(i, 0.0))
     for i in order:
         m = maps[i]
-        trees = heights_of[i].trees if heights_of.get(i) else ()
-        samples = kit_cover(m, trees) if (i not in lg or scenery[i].get('overlay')) else set()
+        trees = heights_of[i].trees if i in lg else ()
+        kit_pass = i not in lg or bool(scenery[i].get('overlay'))
+        centred = i in lg and kit_pass  # a map dressed with kit pieces on Let's Go's ground
+        samples = kit_cover(m, trees, centred) if kit_pass else set()
+        open_samples = set(samples)
+        filled = []
         if i in lg:
-            samples |= area_cover(tris_of[i], heights_of[i])
-        blocked, looks = blocked_lists(m, samples)
+            area = area_cover(tris_of[i], heights_of[i])
+            open_samples |= area_cover(tris_of[i], heights_of[i], overhead=True)
+            lines = world_fit.line_pieces(m, tris_of[i])
+            for x, z in lines:
+                area |= rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
+            share = share_by_tile(area)
+            samples |= area
+            # The game's fillers (world_fill.rs), on the maps drawn from a Let's Go area.
+            for x, z, kind in fillers(m, lambda x, z: share.get((x, z), 0.0), kit_pass, trees, centred):
+                filled.append(dict(tile=[x, z], kind=kind))
+                piece = bush_samples(a.assets, x, z, heights_of[i].at(x, z)) if kind == 'bush' else rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
+                samples |= piece
+                open_samples |= piece
+        blocked, looks = blocked_lists(m, samples, open_samples)
         for b in blocked:
             b['nearest_drawn'] = nearest_drawn(b['tile'], samples)
-        doors = door_parts(tris_of[i]) if i in lg else []
+        found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if '/inndoor' in p]) if i in lg else []
         entries = []
         for wp in m['warps']:
             if maps.get(wp['map'], {}).get('indoor'):
                 e = dict(tile=wp['at'], to=wp['map'])
-                if doors:
-                    d = min(doors, key=lambda p: math.hypot(p[0] - wp['at'][0], p[1] - wp['at'][1]))
-                    e.update(door=[round(d[0], 2), round(d[1], 2)], tiles_off=round(math.hypot(d[0] - wp['at'][0], d[1] - wp['at'][1]), 2))
+                if found:
+                    d = min(found, key=lambda p: math.hypot(p['centre'][0] - wp['at'][0], p['centre'][1] - wp['at'][1]))
+                    fx, fz = world_fit.door_face(d)
+                    tx, tz = world_fit.tile_face(tuple(wp['at']), d['opening'])
+                    e.update(door=[round(fx, 2), round(fz, 2)], opening=d['opening'], face=[tx, tz],
+                             tiles_off=round(math.hypot(fx - tx, fz - tz), 2))
                 else:
                     e['door'] = 'door not known from the file'
                 entries.append(e)
-        report['maps'][i] = dict(blocked_not_drawn=blocked, open_looks_blocked=looks, doors=entries)
+        report['maps'][i] = dict(blocked_not_drawn=blocked, open_looks_blocked=looks, doors=entries, filled=filled,
+                                 ledges=ledges(m, heights_of[i], i in lg and scenery[i].get('ground') == 'firered'))
     # (b) seams: each connection between two outdoor maps, along the shared edge.
     seams = []
     for i in order:
@@ -257,6 +439,18 @@ def main(argv=None):
     write_markdown(report, a.out)
     print('wrote', a.out)
     return 0
+
+
+def ledges(m, heights, lips):
+    """(d) Every ledge cell: the drop across its south edge in the heights the game stands on, and whether the game
+    draws its lip (world_fill.rs ledge_runs, on maps whose ground is FireRed's own)."""
+    out = []
+    for z, row in enumerate(m['tiles']):
+        for x, ch in enumerate(row):
+            if ch == 'L':
+                drop = heights.sample(x, z + 0.3) - heights.sample(x, z + 0.7)
+                out.append(dict(tile=[x, z], drop=round(drop, 2), lip=bool(lips)))
+    return out
 
 
 def edge_cells(m, direction):
@@ -283,24 +477,45 @@ def seam(a, b, c, heights_of, tris_of, scenery):
             bx, bz = (len(b['tiles'][0]) - 1 if d == 'left' else 0), z - c['offset']
         if not (0 <= bx < len(b['tiles'][0]) and 0 <= bz < len(b['tiles'])):
             continue
-        ha = heights_of[a['id']].at(x, z) if a['id'] in heights_of and heights_of[a['id']] else 0.0
-        hb = heights_of[b['id']].at(bx, bz) if b['id'] in heights_of and heights_of[b['id']] else 0.0
-        ga = own_ground_gap(a, (x, z), d, tris_of, scenery)
-        gb = own_ground_gap(b, (bx, bz), opposite, tris_of, scenery)
+        # The heights at the shared edge itself, as the game stands on them (just inside each map).
+        ea, eb = world_fit.edge_point(a, (x, z), d), world_fit.edge_point(b, (bx, bz), opposite)
+        ins = {'up': (0, 0.01), 'down': (0, -0.01), 'left': (0.01, 0), 'right': (-0.01, 0)}
+        ha = heights_of[a['id']].sample(ea[0] + ins[d][0], ea[1] + ins[d][1]) if heights_of.get(a['id']) else 0.0
+        hb = heights_of[b['id']].sample(eb[0] + ins[opposite][0], eb[1] + ins[opposite][1]) if heights_of.get(b['id']) else 0.0
+        ga = own_ground_gap(a, (x, z), d, tris_of, scenery, heights_of.get(a['id']))
+        gb = own_ground_gap(b, (bx, bz), opposite, tris_of, scenery, heights_of.get(b['id']))
         wa, wb = len(a['tiles'][0]), len(b['tiles'][0])
-        rows.append(dict(a_tile=[x, z], b_tile=[bx, bz], gap=round(ga + gb, 2), step=round(hb - ha, 2),
+        both = a['tiles'][z][x] not in 'XW' and b['tiles'][bz][bx] not in 'XW'
+        rows.append(dict(a_tile=[x, z], b_tile=[bx, bz], open=both, gap=round(ga + gb, 2), step=round(hb - ha, 2),
                          a_ground=ground_kind(a, x, z, scenery), b_ground=ground_kind(b, bx, bz, scenery),
                          a_metatile=a['cells'][z * wa + x] & 0x3ff, b_metatile=b['cells'][bz * wb + bx] & 0x3ff))
     return dict(a=a['id'], b=b['id'], direction=d, offset=c['offset'], rows=rows)
 
 
-def own_ground_gap(m, cell, direction, tris_of, scenery):
+def own_ground_gap(m, cell, direction, tris_of, scenery, heights=None):
     """How far the map's own ground stops short of its edge at this cell: 0 for FireRed's ground (it fills every cell);
-    for a Let's Go area with its own ground, the distance from the map edge to the outermost low triangle near the cell."""
+    for a Let's Go area with its own ground, the distance from the map edge to the outermost low triangle near the cell,
+    or 0 where the game draws ground for the model's holes there (they reach past the edge, presentation.rs)."""
     i = m['id']
     if i not in scenery or scenery[i].get('overlay'):
         return 0.0
     x, z = cell
+    holes = getattr(heights, 'holes', None)
+    if holes:
+        res = heights.res
+        rows, cols = len(holes), len(holes[0])
+        def filled(j, k):
+            return any(holes[jj][kk] for jj in range(max(0, j - 1), min(rows, j + 2)) for kk in range(max(0, k - 1), min(cols, k + 2)))
+        if direction in ('up', 'down'):
+            j = 0 if direction == 'up' else rows - 1
+            ks = [k for k in range(int(round(x * res)), int(round((x + 1) * res))) if 0 <= k < cols]
+            if ks and all(filled(j, k) for k in ks):
+                return 0.0
+        else:
+            k = 0 if direction == 'left' else cols - 1
+            js = [j for j in range(int(round(z * res)), int(round((z + 1) * res))) if 0 <= j < rows]
+            if js and all(filled(j, k) for j in js):
+                return 0.0
     edge = {'up': z - 0.5, 'down': z + 0.5, 'left': x - 0.5, 'right': x + 0.5}[direction]
     best = None
     for _, tri in tris_of[i]:
@@ -344,7 +559,10 @@ def write_markdown(r, out):
     L += ["", "## (b) Seams", ""]
     for s in r['seams']:
         bad = [x for x in s['rows'] if x['gap'] != 0 or x['step'] != 0 or x['a_ground'].split(' (')[1] != x['b_ground'].split(' (')[1]]
-        L.append(f"### {s['a']} -> {s['b']} ({s['direction']}, offset {s['offset']}): {len(s['rows'])} tiles, {len(bad)} with a gap, a step or two sources")
+        walk = [x for x in s['rows'] if x.get('open')]
+        off = [x for x in walk if abs(x['gap']) > 0.01 or abs(x['step']) > 0.01]
+        L.append(f"### {s['a']} -> {s['b']} ({s['direction']}, offset {s['offset']}): {len(s['rows'])} tiles, {len(bad)} with a gap, a step or two sources; "
+                 f"open in both: {len(walk)}, of them {len(off)} with a gap or a step over 0.01")
         if bad:
             L.append("| A tile | B tile | Gap | Step | A ground | B ground |")
             L.append("|---|---|---|---|---|---|")
@@ -355,8 +573,21 @@ def write_markdown(r, out):
         known = [d for d in m['doors'] if isinstance(d['door'], list)]
         unknown = [d for d in m['doors'] if not isinstance(d['door'], list)]
         if m['doors']:
-            L.append(f"- **{i}**: " + "; ".join(f"{d['tile']} -> {d['to']}: door {d['door']}, {d['tiles_off']} tiles off" for d in known)
+            L.append(f"- **{i}**: " + "; ".join(f"{d['tile']} -> {d['to']}: door opening {d['door']} against the tile's face {d['face']}, {d['tiles_off']} tiles off" for d in known)
                      + (("; " if known else "") + f"{len(unknown)} door not known from the file" if unknown else ""))
+    L += ["", "## (d) Ledges (drop across the south edge; lip drawn)", ""]
+    for i, m in r['maps'].items():
+        if m.get('ledges'):
+            low = [x for x in m['ledges'] if x['drop'] < 0.45]
+            nolip = [x for x in m['ledges'] if not x['lip']]
+            L.append(f"- **{i}**: {len(m['ledges'])} ledge cells, {len(low)} with a drop under 0.45 in the height the game stands on, {len(nolip)} without a lip")
+    L += ["", "## Filled by the game (world_fill.rs)", ""]
+    for i, m in r['maps'].items():
+        if m.get('filled'):
+            kinds = {}
+            for f in m['filled']:
+                kinds[f['kind']] = kinds.get(f['kind'], 0) + 1
+            L.append(f"- **{i}**: {len(m['filled'])} cells: " + ", ".join(f"{n} {k}" for k, n in sorted(kinds.items())))
     open(out, 'w', encoding='utf-8').write("\n".join(L) + "\n")
 
 
