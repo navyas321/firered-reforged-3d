@@ -2,6 +2,7 @@
 //! executed directly; unsupported state/opcodes are errors, never fallback AI.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use crate::show::ShowEvent;
 
 #[derive(Clone, Deserialize)]
 pub struct Species {
@@ -382,6 +383,23 @@ pub enum RunResult {
     Forbidden,
 }
 
+/// The status condition a status1 value shows in FireRed's battle box (see `Mon::status_label`).
+pub fn status_label_of(s: u32) -> Option<&'static str> {
+    if s & 0x7 != 0 {
+        Some("SLP")
+    } else if s & ((1 << 3) | (1 << 7)) != 0 {
+        Some("PSN")
+    } else if s & (1 << 4) != 0 {
+        Some("BRN")
+    } else if s & (1 << 5) != 0 {
+        Some("FRZ")
+    } else if s & (1 << 6) != 0 {
+        Some("PAR")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Mon {
     /// The name the battle shows: the player's nickname, else the kind's name (BL-2999).
@@ -462,20 +480,7 @@ impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
     /// poison), BRN, FRZ or PAR; None when healthy.
     pub fn status_label(&self) -> Option<&'static str> {
-        let s = self.status;
-        if s & 0x7 != 0 {
-            Some("SLP")
-        } else if s & ((1 << 3) | (1 << 7)) != 0 {
-            Some("PSN")
-        } else if s & (1 << 4) != 0 {
-            Some("BRN")
-        } else if s & (1 << 5) != 0 {
-            Some("FRZ")
-        } else if s & (1 << 6) != 0 {
-            Some("PAR")
-        } else {
-            None
-        }
+        status_label_of(self.status)
     }
     /// CalculateMonStats/CALC_STAT/ModifyStatByNature (pokemon.c).
     pub fn create(
@@ -964,8 +969,9 @@ pub fn modern_modify(value: u32, num: u32, den: u32) -> u32 {
 /// denominator: FireRed's 2/1, the newest games' 3/2 with MB-4, rounded down). Still FireRed's until its step: the
 /// burn's halving inside the formula (MB-6). The screens
 /// come at the end (`modern_final`), not here; the same-type bonus and the type after the random factor.
+/// `defense_x2`: FUR COAT's doubling of the defending stat, after its stage (the simulator's ModifyDef).
 #[allow(clippy::too_many_arguments)]
-pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool) -> u32 {
+pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool) -> u32 {
     if move_type == 9 {
         return 2;
     }
@@ -984,6 +990,7 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
     } else {
         stage(defender.stats[defense_stat], defender.stages[defense_stage])
     };
+    let def = if defense_x2 { def * 2 } else { def };
     let rain = weather & 1 != 0;
     let sun = weather & (0b11 << 5) != 0;
     let power = if solar_beam && weather & (0b111 | 0b11 << 3 | 1 << 7) != 0 && !sun { modern_modify(u32::from(power), 1, 2) } else { u32::from(power) };
@@ -1317,6 +1324,11 @@ fn accuracy_roll_with(
         }
         if defender.ability == 8 && weather & (0b11 << 3) != 0 {
             accuracy = accuracy * 80 / 100;
+        }
+        // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
+        // move at it in hail has its accuracy 3277/4096.
+        if defender.ability == 81 && weather & (1 << 7) != 0 {
+            accuracy = modern_modify(accuracy, 3277, 4096);
         }
         accuracy = crate::engine_items::evasion_up(target_item, accuracy);
         if u32::from(rng.told("hit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 + 1) > accuracy {
@@ -2014,6 +2026,16 @@ pub struct Battle {
     /// tell a new turn's log from lines added to the last one (BL-2944).
     #[serde(skip)]
     pub log_starts: u32,
+    /// What the turn showed, in the order FireRed's scripts showed it (0.11.0 W-1, `show`): one event per show command
+    /// the engine ran, and each line of `log` in its place. Cleared with the log at the start of a move turn.
+    #[serde(skip)]
+    pub events: Vec<crate::show::ShowEvent>,
+    /// How many of the log's lines `events` already holds as `Line` events.
+    #[serde(skip)]
+    pub events_synced: usize,
+    /// A test's record of every show command the scripts ran, by name (the events must name the same ones).
+    #[serde(skip)]
+    pub show_trace: Option<Vec<&'static str>>,
     /// Team members besides the one in battle that fought this foe and are still standing: experience
     /// is shared with them (Cmd_getexp). Set by the field, which keeps the team (BL-2861, D-42).
     #[serde(skip)]
@@ -2133,6 +2155,15 @@ pub struct Battle {
     /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
     #[serde(skip)]
     pub baton_target: [Option<usize>; 2],
+    /// gCurrentMove as the last move's run left it (BL-3150): GetMostSuitableMonToSwitchInto's AI_CalcDmg reads it.
+    #[serde(skip)]
+    pub current_move: String,
+    /// BL-3150: the player chooses at Cmd_openpartyscreen, in the middle of the move (BATON PASS, U-TURN): with this set
+    /// and no choice yet, the run stops there (`awaiting_pick`) and the screen asks, then plays the turn again with it.
+    #[serde(skip)]
+    pub ask_mid_move: bool,
+    #[serde(skip)]
+    pub awaiting_pick: bool,
     /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
@@ -2384,6 +2415,9 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2430,6 +2464,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             came_in: [None, None],
             bounce_move: [false; 2],
@@ -2511,6 +2548,9 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2557,6 +2597,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2625,6 +2668,9 @@ impl Battle {
             is_wild: true,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2671,6 +2717,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2901,6 +2950,14 @@ impl Battle {
         a = a * low * status / 100;
         Ok(a)
     }
+    /// The player's use of a BAG item takes the turn (B_ACTION_USE_ITEM): HandleAction_UseItem (battle_main.c 4150-4172),
+    /// which ends the FURY CUTTER count and DESTINY BOND, then the item's script on the engine, BattleScript_PlayerUseItem.
+    /// The item's own effect was worked out by the bag (item_use), as FireRed's menus do; the foe's turn follows
+    /// (`enemy_turn`).
+    pub fn use_item(&mut self, _data: &Data) -> Result<(), String> {
+        self.end_action_by_player();
+        crate::engine::player_uses_item(self, engine_data()?)
+    }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
@@ -2915,11 +2972,18 @@ impl Battle {
         } else {
             (self.firered_shakes(ball)?, false)
         };
+        // WS-5: the catch's five beats are events of the same list: the throw, one rock per shake (three before a
+        // click), then the break-out or the click, with FireRed's lines after.
+        self.show(ShowEvent::BallThrow { ball });
         if critical {
             // CT-6d: a critical capture has its own line (K-8's added lines: FireRed has none).
             self.log.push("A critical capture!".into());
         }
+        for _ in 0..shakes.min(3) {
+            self.show(ShowEvent::BallRock);
+        }
         if shakes == 4 {
+            self.show(ShowEvent::BallClick);
             self.mons[1].poke_ball = ball;
             self.caught = true;
             self.winner = Some(0);
@@ -2927,6 +2991,7 @@ impl Battle {
                 .push(format!("Gotcha! {} was caught!", self.mons[1].name));
             Ok(true)
         } else {
+            self.show(ShowEvent::BallBreakOut);
             self.log.push(
                 match shakes {
                     0 => "Oh no! The Pokémon broke free!",
@@ -3034,6 +3099,13 @@ impl Battle {
     /// screen to show (E-1d: never printed and passed over).
     pub fn send_in(&mut self, data: &Data, side: usize, mon: Mon) -> Result<(), String> {
         self.enter(side, mon);
+        // Cmd_switchinanim: the newcomer comes out of its ball, before its switch-in effects.
+        let event = self.switch_in_event(side);
+        self.show(event);
+        // The proof's record of the show commands counts this send-out as the command it stands for.
+        if let Some(trace) = self.show_trace.as_mut() {
+            trace.push("switchinanim");
+        }
         crate::engine::switch_in_effects(self, engine_data()?, side)?;
         // E-1b (#98's read): one that fainted on SPIKES as it came in takes the faint path at once
         // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon), with the battle's own data (its
@@ -3431,8 +3503,55 @@ impl Battle {
     /// Both down in one move: the first's faint, then the other's (FireRed's tryfaintmon order); DREW is a loss.
     fn resolve_both_down(&mut self, _data: &Data, first: usize) {
         let lines = [self.fainted_line(first), self.fainted_line(first ^ 1)];
-        self.log.extend(lines);
+        for (i, line) in lines.into_iter().enumerate() {
+            self.show_faint(first ^ i);
+            self.log.push(line);
+        }
         self.winner = Some(1);
+    }
+
+    /// Adds a line of the log to the events, in its place: the lines said since the last event first (no string id),
+    /// then the last one with FireRed's string id when it has one.
+    pub fn note_line(&mut self, id: Option<&str>) {
+        let from = self.events_synced.min(self.log.len());
+        let last = self.log.len();
+        for (i, text) in self.log.iter().enumerate().skip(from) {
+            let id = if i + 1 == last { id.map(str::to_owned) } else { None };
+            self.events.push(crate::show::ShowEvent::Line { text: text.clone(), id });
+        }
+        self.events_synced = self.log.len();
+    }
+    /// A show command ran: the lines said before it first, then its event.
+    pub fn show(&mut self, event: crate::show::ShowEvent) {
+        self.note_line(None);
+        self.events.push(event);
+    }
+    /// How many entries `show_events` has.
+    pub fn show_len(&self) -> usize {
+        self.events.len() + self.log.len().saturating_sub(self.events_synced.min(self.log.len()))
+    }
+    /// The turn's events with every line of the log in its place (lines said after the last event come last).
+    pub fn show_events(&self) -> Vec<crate::show::ShowEvent> {
+        let mut out = self.events.clone();
+        for text in self.log.iter().skip(self.events_synced.min(self.log.len())) {
+            out.push(crate::show::ShowEvent::Line { text: text.clone(), id: None });
+        }
+        out
+    }
+    /// switchinanim's event for the Pokemon on `side` now.
+    pub fn switch_in_event(&self, side: usize) -> ShowEvent {
+        let m = &self.mons[side];
+        ShowEvent::SwitchInAnim { side: side as u8, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status, ball: m.poke_ball }
+    }
+    /// tryfaintmon's faint (BattleScript_FaintTarget): the cry, then the faint animation, then the line.
+    fn show_faint(&mut self, side: usize) {
+        self.show(ShowEvent::PlayFaintCry { side: side as u8 });
+        self.show(ShowEvent::FaintAnimation { side: side as u8 });
+    }
+    /// The log starts afresh: its events go with it.
+    pub fn clear_show(&mut self) {
+        self.events.clear();
+        self.events_synced = 0;
     }
     /// FireRed's B_ATK_NAME_WITH_PREFIX / B_DEF_NAME_WITH_PREFIX: the player's Pokémon by its name, the other side's
     /// with "Wild " or "Foe " before it (battle_message.c's prefixes), in capitals as the game's buffers hold them.
@@ -3447,6 +3566,7 @@ impl Battle {
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = winner ^ 1;
         self.winner = Some(winner);
+        self.show_faint(fainted);
         let line = self.fainted_line(fainted);
         self.log.push(line);
         if winner != 0 {
@@ -3625,6 +3745,7 @@ impl Battle {
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         self.log.clear();
+        self.clear_show();
         self.log_starts = self.log_starts.wrapping_add(1);
         // BattleScript_NoMovesLeft's selection line (STRINGID_PKMNHASNOMOVESLEFT) for the player's STRUGGLE.
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
@@ -4381,7 +4502,7 @@ mod tests {
         for (a, d, id, random, stab, steps, want) in cases {
             let mv = &data.moves[id];
             let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
-            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false);
+            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false, false);
             assert_eq!(modern_final(base * random / 100, stab, steps, false, false), want, "{a} -> {d} {id}");
             // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
             let mut fr = if stab { base * 15 / 10 } else { base };
@@ -4412,7 +4533,7 @@ mod tests {
             ("Squirtle", "Charmander", "MOVE_WATER_GUN", true, 1, 84),
         ] {
             let mv = &data.moves[id];
-            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false), stab, steps, false, false);
+            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, false);
             assert_eq!(hit((3, 2)), want, "{id}");
             assert!(hit((2, 1)) > want, "{id}: FireRed's two times");
         }
@@ -4433,8 +4554,8 @@ mod tests {
         assert_eq!(modern_final(41, false, 0, false, false), 41);
         let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0);
         m.status = 1 << 4;
-        let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false);
-        let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true);
+        let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false, false);
+        let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true, false);
         assert!(modern > fire, "the newest games leave the burn's cut to the end: {modern} {fire}");
     }
 

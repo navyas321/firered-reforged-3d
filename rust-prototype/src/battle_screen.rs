@@ -28,6 +28,41 @@ pub(super) struct Screen {
     /// made the first time it is needed, waits here for the next battle under the other rules.
     pub modern: bool,
     other: Option<Data>,
+    /// The BAG's list is open (0.10.0 S-7): the items a battle can use.
+    pub bag: Option<BagPick>,
+    /// A PP item waits for the move it restores (FireRed's "Restore which move?").
+    pub item_move: Option<ItemMove>,
+    /// BL-3150: the battle as the turn began, while the player chooses who BATON PASS (or U-TURN) brings in: the turn was
+    /// played on a copy up to Cmd_openpartyscreen, whose lines are on screen; the pick plays it again from here.
+    baton_turn: Option<Battle>,
+}
+
+/// The open BAG in a battle: the highlighted item, and FireRed's answer to the last refused use.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub(super) struct BagPick {
+    pub cursor: usize,
+    pub note: Option<String>,
+}
+
+/// A PP item and who it goes to, waiting for the move.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ItemMove {
+    pub item: u16,
+    pub slot: usize,
+    pub cursor: usize,
+}
+
+/// How many items the BAG's buttons show at a time.
+pub(super) const BAG_PAGE: usize = 6;
+
+/// The items a battle's BAG offers, as (item, how many): what FireRed lets you use in a battle (the item's own
+/// battleUseFunc: medicine, PP items and the stat boosters), from the ITEMS pocket, in the bag's order.
+pub(super) fn battle_items(session: &super::persistence::Session) -> Vec<(u16, u16)> {
+    let data = &session.data;
+    super::bag_screen::items(session, 0)
+        .into_iter()
+        .filter(|(id, _)| matches!(firered_native_prototype::item_use::battle_use(data, *id), "BattleUseFunc_Medicine" | "BattleUseFunc_Ether" | "BattleUseFunc_StatBooster"))
+        .collect()
 }
 
 /// A move a team member can learn only by forgetting one (team design C5, decision D-57).
@@ -104,6 +139,8 @@ pub(super) struct TeamPick {
     /// E-1b: the chooser opened by choosing BATON PASS (its move slot): the pick is who it passes to, then the move is
     /// played. FireRed opens its party screen during the move (Cmd_openpartyscreen); the choice is the same.
     pub baton: Option<usize>,
+    /// The chooser opened by an item of the BAG ("Use on which POKéMON?"): the pick is who it goes to.
+    pub item: Option<u16>,
 }
 
 /// A team member's name as the battle shows it: the nickname, or the kind ("PIDGEY").
@@ -152,6 +189,7 @@ impl Screen {
             battle,
             data,
             error: String::new(),
+            baton_turn: None,
             team: None,
             switch_to: None,
             party_slot: 0,
@@ -160,6 +198,8 @@ impl Screen {
             opening: Vec::new(),
             modern: false,
             other: None,
+            bag: None,
+            item_move: None,
         }
     }
     /// Where a battle starts, before its Pokémon are made (E-2, D-308 point 2): the battle's data and the engine's
@@ -231,6 +271,97 @@ impl Screen {
             self.battle.log.extend(learn_intro(&next.name, &next_move));
         }
     }
+    /// A BAG item chosen in a battle (HandleAction_UseItem's menu side, item_use.c): the ones for a Pokemon open the team
+    /// chooser, the stat boosters act on the one in battle at once.
+    fn choose_item(&mut self, item: u16, session: &mut super::persistence::Session) {
+        use firered_native_prototype::item_use as iu;
+        match iu::battle_use(&session.data, item) {
+            "BattleUseFunc_Medicine" | "BattleUseFunc_Ether" => {
+                self.team = Some(TeamPick { forced: false, cursor: self.party_slot, note: None, baton: None, item: Some(item) });
+            }
+            "BattleUseFunc_StatBooster" => self.use_item_now(item, self.party_slot, 0, session),
+            _ => {
+                if let Some(b) = self.bag.as_mut() {
+                    b.note = Some(super::bag_screen::NOT_YET.into());
+                }
+            }
+        }
+    }
+    /// A Pokemon picked for the item: a PP item asks which move first (party_menu.c ItemUseCB_TryRestorePP).
+    fn pick_for_item(&mut self, slot: usize, session: &mut super::persistence::Session) {
+        use firered_native_prototype::item_use as iu;
+        let Some(item) = self.team.as_ref().and_then(|t| t.item) else { return };
+        if session.state.party.get(slot).is_none_or(|m| m.species == 0) {
+            return;
+        }
+        self.team = None;
+        if iu::row(&session.data, item).is_some_and(iu::asks_move) {
+            self.item_move = Some(ItemMove { item, slot, cursor: 0 });
+        } else {
+            self.use_item_now(item, slot, 0, session);
+        }
+    }
+    /// The item is used (ItemUseCB_MedicineStep, BattleUseFunc_StatBooster): it does nothing, and says so, with the turn
+    /// kept; or its effect is worked out on the party's Pokemon and on the one in battle, it is used up, and the use takes the
+    /// turn through the engine (Battle::use_item: HandleAction_UseItem, BattleScript_PlayerUseItem), then the foe's.
+    fn use_item_now(&mut self, item: u16, slot: usize, mv: usize, session: &mut super::persistence::Session) {
+        use firered_native_prototype::item_use as iu;
+        let super::persistence::Session { data, state, .. } = session;
+        let Some(row) = iu::row(data, item) else { return };
+        let kind = iu::kind(row);
+        if state.party.get(slot).is_none() {
+            return;
+        }
+        let active = slot == self.party_slot;
+        // The party's data and the battle's: the one in battle is written to its party slot first (FireRed keeps them
+        // in step all the time), and what the item changes is changed in both.
+        if active {
+            self.battle.mons[0].sync_to_pokemon(&mut state.party[slot]);
+        }
+        let name = party_name_of(data, &state.party[slot]);
+        let mut battler = active.then(|| iu::Battler::of(&self.battle.mons[0], self.battle.mist_turns[0], self.battle.split));
+        let shedinja = data.ids.get("SPECIES_SHEDINJA") == Some(&state.party[slot].species);
+        let wont = (kind == iu::Kind::HpEv && shedinja) || iu::would_do_nothing(data, item, &state.party[slot], mv, battler.as_ref());
+        // X items and GUARD SPEC act on the battler: with none (a Pokemon on the bench) they do nothing.
+        if wont {
+            if let Some(b) = self.bag.as_mut() {
+                b.note = Some(iu::wont_have_effect(data));
+            }
+            self.team = None;
+            return;
+        }
+        let hp_before = state.party[slot].hp;
+        let hp_full = hp_before == state.party[slot].stats[0];
+        let out = iu::apply(data, item, &mut state.party[slot], mv, battler.as_mut());
+        if let Some(b) = battler {
+            b.write_to(&mut self.battle.mons[0]);
+            self.battle.mist_turns[0] = b.mist_turns;
+        }
+        if !iu::is_flute(data, item) {
+            state.bag.remove(data, item, 1);
+        }
+        let mon = &state.party[slot];
+        let lines: Vec<String> = if kind == iu::Kind::XItem {
+            iu::stat_booster_lines(data, item, &name, if self.battle.split { 2 } else { 1 })
+        } else if iu::heals_hp(row) && !hp_full && mon.hp != out.hp_before {
+            vec![iu::hp_line(data, &name, mon.hp - hp_before)]
+        } else {
+            let who = if matches!(kind, iu::Kind::HealPp | iu::Kind::PpUp | iu::Kind::PpMax) { super::pokemon_screen::move_name(data, mon.moves[mv]) } else { name.clone() };
+            vec![iu::medicine_line(data, kind, &who)]
+        };
+        self.bag = None;
+        self.team = None;
+        self.item_move = None;
+        self.error.clear();
+        self.battle.log.extend(lines);
+        if let Err(e) = self.battle.use_item(&self.data) {
+            self.error = e;
+            return;
+        }
+        if let Err(e) = self.battle.enemy_turn(&self.data) {
+            self.error = e;
+        }
+    }
     /// A pick in the open chooser: FireRed's refusals, else the switch is asked of the field.
     fn pick(&mut self, slot: usize, session: &super::persistence::Session) {
         let Some(team) = self.team.as_mut() else { return };
@@ -252,6 +383,11 @@ impl Screen {
         if team.note.is_none() {
             if let Some(move_slot) = team.baton {
                 self.team = None;
+                // BL-3150: the turn again from its start (its rolls are the battle's own, so up to the chooser it is the
+                // same), the pick now known.
+                if let Some(start) = self.baton_turn.take() {
+                    self.battle = start;
+                }
                 self.battle.baton_target[0] = Some(slot);
                 if let Err(e) = self.battle.play(&self.data, move_slot) {
                     self.error = e;
@@ -270,16 +406,41 @@ impl Screen {
             Action::Team => {
                 if self.integrated && self.battle.is_wild && self.battle.winner.is_none() && self.team.is_none() {
                     if let Some(&first) = switch_targets(self, session).first() {
-                        self.team = Some(TeamPick { forced: false, cursor: first, note: None, baton: None });
+                        self.team = Some(TeamPick { forced: false, cursor: first, note: None, baton: None, item: None });
                     }
                 }
             }
+            Action::Bag => {
+                if self.integrated && self.battle.winner.is_none() && self.team.is_none() {
+                    self.bag = Some(BagPick::default());
+                }
+            }
+            Action::BagBack => self.bag = None,
+            Action::BagItem(i) => {
+                let Some(pick) = self.bag.clone() else { return };
+                let list = battle_items(session);
+                let at = pick.cursor.min(list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE + i;
+                if let Some(&(item, _)) = list.get(at) {
+                    self.choose_item(item, session);
+                }
+            }
+            Action::Slot(slot) if self.team.as_ref().is_some_and(|t| t.item.is_some()) => self.pick_for_item(slot, session),
             Action::Slot(slot) => self.pick(slot, session),
+            Action::Forget(choice) if self.item_move.is_some() => {
+                let Some(m) = self.item_move.take() else { return };
+                // The fifth button is CANCEL: back to the BAG, nothing used.
+                if choice < 4 {
+                    self.use_item_now(m.item, m.slot, choice, session);
+                }
+            }
             Action::Forget(choice) => self.answer_learn(choice, session),
             Action::Move(slot) => {
-                // E-1b BATON PASS: who it passes to is chosen first (the chooser in a world battle; the practice battle,
-                // with no chooser, passes to the first one able), and the move then takes that one (Battle::baton_target).
-                // D-374 (MM-5): a move after which the user leaves (U-TURN) asks the same way.
+                // BL-3150 BATON PASS: who it passes to is chosen in the middle of the move, as FireRed's openpartyscreen asks
+                // (after "used BATON PASS!", only when the move gets there): in a world battle the turn is played on a copy
+                // that stops there (Battle::ask_mid_move), its lines are shown and the chooser opens; the pick plays the
+                // turn again from its start (pick). A turn that never gets there is the turn. The practice battle, with no
+                // chooser, passes to the first one able. D-374 (MM-5): a move after which the user leaves (U-TURN) asks
+                // the same way.
                 let leaves = self.battle.mons[0].moves.get(slot).is_some_and(|m| {
                     m == "MOVE_BATON_PASS" || firered_native_prototype::engine::active().and_then(|d| d.moves.get(m)).is_some_and(|mv| mv.self_switch)
                 });
@@ -287,7 +448,18 @@ impl Screen {
                     let first = switch_targets(self, session).first().copied();
                     if self.integrated {
                         if let Some(first) = first.filter(|_| self.team.is_none()) {
-                            self.team = Some(TeamPick { forced: false, cursor: first, note: None, baton: Some(slot) });
+                            let start = self.battle.clone();
+                            self.battle.ask_mid_move = true;
+                            let played = self.battle.play(&self.data, slot);
+                            self.battle.ask_mid_move = false;
+                            if self.battle.awaiting_pick {
+                                self.battle.awaiting_pick = false;
+                                self.baton_turn = Some(start);
+                                // FireRed's PARTY_ACTION_SEND_OUT: no backing out.
+                                self.team = Some(TeamPick { forced: true, cursor: first, note: None, baton: Some(slot), item: None });
+                            } else if let Err(e) = played {
+                                self.error = e;
+                            }
                             return;
                         }
                     } else {
@@ -431,6 +603,10 @@ pub(super) enum Action {
     Slot(usize),
     /// "Forget which move?": 0-3 a move, 4 "Do not learn" (BL-2967).
     Forget(usize),
+    /// The BAG (0.10.0 S-7): its button, a row of its list (one page of BAG_PAGE), and BACK.
+    Bag,
+    BagItem(usize),
+    BagBack,
 }
 /// What the battle's buttons say besides a move's or a Pokémon's name: in capitals, as FireRed writes its
 /// own choices (owner: "Do what pkmn actual uses", D-185; FireRed's own lower-case e with an accent kept).
@@ -441,6 +617,9 @@ pub(super) struct LearnRow;
 /// The row of team slots shown instead of the actions while the chooser is open.
 #[derive(Component)]
 pub(super) struct SlotRow;
+/// The BAG's list, shown instead of the actions while it is open.
+#[derive(Component)]
+pub(super) struct BagRow;
 /// The row of battle actions.
 #[derive(Component)]
 pub(super) struct ActionRow;
@@ -502,6 +681,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 (Action::Catch,"C POKé BALL"),
                 (Action::Run,"5 RUN"),
                 (Action::Team,"6 POKéMON"),
+                (Action::Bag,"7 BAG"),
                 (Action::Reset,"R RESTART"),
                 (Action::Close,"Esc RETURN"),
             ] {
@@ -514,6 +694,13 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 let action = Action::Slot(slot);
                 battle_button(row, action, "");
             }
+        });
+        // The BAG (0.10.0 S-7): one page of its list, then BACK.
+        panel.spawn((BagRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
+            for i in 0..BAG_PAGE {
+                battle_button(row, Action::BagItem(i), "");
+            }
+            battle_button(row, Action::BagBack, "");
         });
         // "Forget which move?" (BL-2967): the four moves, then "Do not learn".
         panel.spawn((LearnRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
@@ -574,6 +761,27 @@ pub(super) fn controls(
         if let Some(choice) = chosen {
             screen.act(Action::Forget(choice), &mut session);
         }
+    } else if let Some(pick) = screen.item_move.clone() {
+        // A PP item's move (0.10.0 S-7): 1-4 choose it, 5 or Shift cancels; or arrows and Space.
+        const DIGITS: [KeyCode; 5] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5];
+        let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
+        if let Some(m) = screen.item_move.as_mut() {
+            if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft) {
+                m.cursor = (m.cursor + 4) % 5;
+            } else if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::ArrowRight) {
+                m.cursor = (m.cursor + 1) % 5;
+            }
+            if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
+                chosen = Some(4);
+            }
+            if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+                chosen = Some(m.cursor);
+            }
+        }
+        let _ = pick;
+        if let Some(choice) = chosen {
+            screen.act(Action::Forget(choice), &mut session);
+        }
     } else if let Some(team) = screen.team.clone() {
         let len = session.state.party.len().max(1);
         const DIGITS: [KeyCode; 6] =
@@ -602,9 +810,37 @@ pub(super) fn controls(
         if let Some(slot) = chosen {
             screen.act(Action::Slot(slot), &mut session);
         }
+    } else if screen.bag.is_some() {
+        // The BAG's list (0.10.0 S-7): 1-6 use the item on that row of the page, arrows move through the whole list,
+        // Space uses the highlighted one, Shift or Esc goes back.
+        const DIGITS: [KeyCode; BAG_PAGE] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+        let len = battle_items(&session).len();
+        let mut chosen = DIGITS.iter().position(|k| keys.just_pressed(*k));
+        if let Some(b) = screen.bag.as_mut() {
+            b.cursor = b.cursor.min(len.saturating_sub(1));
+            let before = b.cursor;
+            if len > 0 && (keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowLeft)) {
+                b.cursor = (b.cursor + len - 1) % len;
+            } else if len > 0 && (keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::ArrowRight)) {
+                b.cursor = (b.cursor + 1) % len;
+            }
+            if b.cursor != before {
+                b.note = None;
+            }
+            if (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && len > 0 {
+                chosen = Some(b.cursor % BAG_PAGE);
+            }
+        }
+        if keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::ShiftLeft) {
+            screen.act(Action::BagBack, &mut session);
+        } else if let Some(i) = chosen {
+            screen.act(Action::BagItem(i), &mut session);
+        }
     } else {
         let action = if keys.just_pressed(KeyCode::Digit6) {
             Some(Action::Team)
+        } else if keys.just_pressed(KeyCode::Digit7) {
+            Some(Action::Bag)
         } else {
             battle_key(&keys, &screen)
         };
@@ -673,6 +909,7 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
         // The chooser has a button for each Pokémon in the team, and no empty ones.
         Action::Slot(slot) => slot < party,
         Action::Forget(_) => true,
+        Action::Bag | Action::BagItem(_) | Action::BagBack => integrated,
     }
 }
 pub(super) fn draw(
@@ -710,9 +947,9 @@ pub(super) fn draw(
         Local<(usize, bool)>,
         Query<(&Action, &mut Visibility, &mut BackgroundColor, &mut Node), With<Button>>,
         Res<super::persistence::Session>,
-        Query<(&mut Node, Has<SlotRow>, Has<LearnRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>)>, Without<Panel>, Without<HpBar>, Without<Button>)>,
+        Query<(&mut Node, Has<SlotRow>, Has<LearnRow>, Has<BagRow>), (Or<(With<SlotRow>, With<ActionRow>, With<LearnRow>, With<BagRow>)>, Without<Panel>, Without<HpBar>, Without<Button>)>,
         Query<(&KeyText, &mut Text), (Without<ButtonLabel>, Without<MonLabel>, Without<Log>, Without<Status>, Without<Header>, Without<Subtitle>)>,
-        Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>)>,
+        Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>, Without<BagRow>)>,
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor, &mut ButtonSpoken),
@@ -753,9 +990,22 @@ pub(super) fn draw(
     // "Forget which move?" (BL-2967), shown while the buttons are up.
     let learning = if screen.integrated && director.choosing() { screen.learn.front().cloned() } else { None };
     let can_switch = screen.integrated && screen.battle.is_wild && !switch_targets(&screen, &session).is_empty();
-    for (mut node, slots, learn_row) in &mut rows {
-        let row = if learning.is_some() { (false, true) } else { (picking.is_some(), false) };
-        let want = if (slots, learn_row) == row { Display::Flex } else { Display::None };
+    // The BAG's list, and a PP item's move (0.10.0 S-7), shown while the buttons are up.
+    let bagging = if screen.integrated && director.choosing() { screen.bag.clone() } else { None };
+    let moving = if screen.integrated && director.choosing() { screen.item_move.clone() } else { None };
+    let bag_list = if bagging.is_some() { battle_items(&session) } else { Vec::new() };
+    let bag_start = bagging.as_ref().map_or(0, |b| b.cursor.min(bag_list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE);
+    for (mut node, slots, learn_row, bag_row) in &mut rows {
+        let row = if learning.is_some() || moving.is_some() {
+            (false, true, false)
+        } else if picking.is_some() {
+            (true, false, false)
+        } else if bagging.is_some() {
+            (false, false, true)
+        } else {
+            (false, false, false)
+        };
+        let want = if (slots, learn_row, bag_row) == row { Display::Flex } else { Display::None };
         if node.display != want {
             node.display = want;
         }
@@ -815,7 +1065,9 @@ pub(super) fn draw(
             let shown = match action {
                 Action::Close | Action::Reset => false,
                 Action::Slot(slot) => up && *slot < party,
-                Action::Forget(_) => up && learning.is_some(),
+                Action::Forget(_) => up && (learning.is_some() || moving.is_some()),
+                Action::BagItem(i) => up && bagging.is_some() && bag_start + *i < bag_list.len(),
+                Action::BagBack => up && bagging.is_some(),
                 _ => up,
             };
             let want = if shown { Visibility::Inherited } else { Visibility::Hidden };
@@ -825,6 +1077,18 @@ pub(super) fn draw(
             // The chooser's cursor.
             if let (Action::Slot(slot), Some(team)) = (action, &picking) {
                 let c = if *slot == team.cursor { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
+                if bg.0 != c {
+                    bg.0 = c;
+                }
+            }
+            if let (Action::BagItem(i), Some(b)) = (action, &bagging) {
+                let c = if bag_start + *i == b.cursor { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
+                if bg.0 != c {
+                    bg.0 = c;
+                }
+            }
+            if let (Action::Forget(choice), Some(m)) = (action, &moving) {
+                let c = if *choice == m.cursor { super::ui_tokens::BATTLE_BUTTON_PICKED } else { super::ui_tokens::BATTLE_BUTTON };
                 if bg.0 != c {
                     bg.0 = c;
                 }
@@ -881,20 +1145,30 @@ pub(super) fn draw(
     }
     // FireRed's battle boxes (D-51): name, level and status; your own Pokémon also shows its HP numbers,
     // the foe only its bar. Stats and stat stages are not shown: the battle text says when they change.
+    // The box shows what the director has played so far (the bar and the number run down at FireRed's pace, the status
+    // icon changes at its script's update, a switch shows its newcomer as it comes out); a battle it does not direct
+    // shows the battle's own.
+    let shown = |side: usize| {
+        let m = &screen.battle.mons[side];
+        match director.player.box_of(side).filter(|_| director.directing()) {
+            Some(b) => (b.name.clone(), b.level, b.hp, b.max, firered_native_prototype::battle::status_label_of(b.status)),
+            None => (m.name.clone(), m.level, m.hp, m.stats[0], m.status_label()),
+        }
+    };
     for (label, mut text) in &mut labels {
-        let m = &screen.battle.mons[label.0];
-        let status = m.status_label().map(|s| format!("  {s}")).unwrap_or_default();
+        let (name, level, hp, max, label_status) = shown(label.0);
+        let status = label_status.map(|s| format!("  {s}")).unwrap_or_default();
         text.0 = if label.0 == 0 {
-            format!("{}  Lv. {}{status}\nHP  {} / {}", m.name, m.level, m.hp, m.stats[0])
+            format!("{name}  Lv. {level}{status}\nHP  {hp} / {max}")
         } else {
-            format!("{}  Lv. {}{status}", m.name, m.level)
+            format!("{name}  Lv. {level}{status}")
         };
     }
     for (bar, mut node, mut colour) in &mut bars {
-        let m = &screen.battle.mons[bar.0];
-        node.width = percent(100. * m.hp as f32 / m.stats[0] as f32);
+        let (_, _, hp, max, _) = shown(bar.0);
+        node.width = percent(100. * hp as f32 / max.max(1) as f32);
         // Green, yellow, red as on the menu cards (ui_parts::hp_colours).
-        let want = super::ui_parts::hp_colours(m.hp, m.stats[0]).1;
+        let want = super::ui_parts::hp_colours(hp, max).1;
         if colour.0 != want {
             colour.0 = want;
         }
@@ -905,7 +1179,22 @@ pub(super) fn draw(
         let help = if ui { format!("D-pad + {}: Choose   or a move's own button twice", n(Gb::South)) } else { "1-5, or arrows + Space: Choose".into() };
         format!("Forget which move?   {help}")
     });
-    let prompt = forget.or_else(|| picking.as_ref().map(|team| {
+    let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(&session.data, w), "", "");
+    let restoring = moving.as_ref().map(|m| {
+        let boost = firered_native_prototype::item_use::row(&session.data, m.item).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
+        let help = if ui { format!("D-pad + {}: Choose   {}: Back", n(Gb::South), n(Gb::East)) } else { "1-4, or arrows + Space: Choose   5 or Shift: Back".into() };
+        format!("{}   {help}", words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" }))
+    });
+    let bag_prompt = bagging.as_ref().filter(|_| picking.is_none()).map(|b| {
+        let help = if ui { format!("D-pad + {}: Use   {}: Back", n(Gb::South), n(Gb::East)) } else { "1-6, or arrows + Space: Use   Shift: Back".into() };
+        let ask = if bag_list.is_empty() { "There is nothing to use.".to_string() } else { "Use which item?".to_string() };
+        format!("{}   {help}", b.note.clone().unwrap_or(ask))
+    });
+    let prompt = forget.or(restoring).or_else(|| picking.as_ref().map(|team| {
+        if team.item.is_some() {
+            let help = if ui { format!("D-pad + {}: Use   {}: Back", n(Gb::South), n(Gb::East)) } else { "1-6, or arrows + Space: Use   Shift: Back".into() };
+            return format!("{}   {help}", team.note.as_deref().map_or_else(|| words("gText_UseOnWhichPokemon"), str::to_string));
+        }
         let help = match (ui, team.forced) {
             (true, true) => format!("D-pad + {}: Send in", n(Gb::South)),
             (true, false) => format!("D-pad + {}: Send in   {}: Back", n(Gb::South), n(Gb::East)),
@@ -914,7 +1203,7 @@ pub(super) fn draw(
         };
         let ask = if team.forced { "Who will you send in?" } else { "Choose a POKéMON." };
         format!("{}   {help}", team.note.as_deref().unwrap_or(ask))
-    }));
+    })).or(bag_prompt);
     for mut text in &mut log {
         text.0 = if screen.integrated {
             // The lines played so far, the last six.
@@ -931,7 +1220,7 @@ pub(super) fn draw(
         }
     }
     for mut text in &mut status {
-        text.0 = if picking.is_some() || learning.is_some() {
+        text.0 = if picking.is_some() || learning.is_some() || bagging.is_some() || moving.is_some() {
             String::new()
         } else if screen.integrated && !director.choosing() {
             // The director plays the lines and returns by itself.
@@ -983,6 +1272,23 @@ pub(super) fn draw(
                 }
                 if screen.integrated { ((if ui { n(Gb::RightTrigger2) } else { "6" }).to_string(), CHOICES[0].into()) } else { none() }
             }
+            Action::Bag => {
+                if screen.integrated { ((if ui { n(Gb::LeftTrigger2) } else { "7" }).to_string(), "BAG".into()) } else { none() }
+            }
+            Action::BagBack => (if ui { n(Gb::East).to_string() } else { "Shift".to_string() }, "BACK".into()),
+            Action::BagItem(i) => {
+                let Some(&(item, count)) = bagging.as_ref().and_then(|_| bag_list.get(bag_start + i)) else {
+                    text.0.clear();
+                    spoken.0.clear();
+                    keys.push((label.0, String::new()));
+                    continue;
+                };
+                if bagging.as_ref().is_some_and(|b| b.cursor == bag_start + i) {
+                    c = super::ui_tokens::ON_ACCENT;
+                }
+                let key = if ui { super::gamepad::CHOICE_BUTTONS.get(i).map(|b| n(*b).to_string()).unwrap_or_default() } else { (i + 1).to_string() };
+                (key, format!("{}  x{count}", super::bag_screen::item_name(&session.data, item)))
+            }
             Action::Slot(slot) => {
                 let Some(m) = session.state.party.get(slot) else {
                     text.0.clear();
@@ -991,8 +1297,12 @@ pub(super) fn draw(
                     continue;
                 };
                 let health = if m.hp == 0 { "fainted".to_string() } else { format!("HP {}/{}", m.hp, m.stats[0]) };
-                // The one in battle and fainted ones cannot be picked.
-                if m.hp == 0 || slot == screen.party_slot {
+                // The one in battle and fainted ones cannot be picked (an item can go to any of them).
+                if picking.as_ref().is_some_and(|t| t.item.is_some()) {
+                    if picking.as_ref().is_some_and(|t| t.cursor == slot) {
+                        c = super::ui_tokens::ON_ACCENT;
+                    }
+                } else if m.hp == 0 || slot == screen.party_slot {
                     c = grey;
                 } else if picking.as_ref().is_some_and(|t| t.cursor == slot) {
                     c = super::ui_tokens::ON_ACCENT;
@@ -1000,6 +1310,22 @@ pub(super) fn draw(
                 // On a controller each Pokémon has its own direct button (CB-3).
                 let key = if ui { super::gamepad::CHOICE_BUTTONS.get(slot).map(|b| n(*b).to_string()).unwrap_or_default() } else { (slot + 1).to_string() };
                 (key, format!("{}  Lv {}  {health}", party_name(&session, slot), m.level))
+            }
+            Action::Forget(choice) if moving.is_some() => {
+                let m = moving.as_ref().expect("checked");
+                if m.cursor == choice {
+                    c = super::ui_tokens::ON_ACCENT;
+                }
+                let words = if choice == 4 {
+                    "CANCEL".to_string()
+                } else {
+                    session.state.party.get(m.slot).map_or_else(String::new, |p| {
+                        let id = p.moves[choice];
+                        if id == 0 { "-".into() } else { format!("{}  PP {}", firered_native_prototype::learn::move_label(&session.data, id), p.pp[choice]) }
+                    })
+                };
+                let key = if words.is_empty() || words == "-" { String::new() } else if !ui { (choice + 1).to_string() } else if choice == 4 { n(Gb::East).to_string() } else { n(super::gamepad::CHOICE_BUTTONS[choice]).to_string() };
+                (key, words)
             }
             Action::Forget(choice) => {
                 if learning.as_ref().is_some_and(|a| a.cursor == choice) {
@@ -1213,9 +1539,10 @@ mod tests {
         assert_eq!(b.forced_switch, [None, None]);
     }
 
-    /// E-1b BATON PASS on the screen: in a world battle, choosing it opens the team chooser and the move passes to the
-    /// one picked (its stat stages kept); a trapped user may still pick (SWITCH_IGNORE_ESCAPE_PREVENTION). The
-    /// practice battle has no chooser: it passes to the first one able.
+    /// E-1b BATON PASS on the screen: in a world battle the team chooser opens in the middle of the move (BL-3150:
+    /// FireRed's openpartyscreen, after "used BATON PASS!", no backing out) and the move passes to the one picked (its
+    /// stat stages kept); a trapped user may still pick (SWITCH_IGNORE_ESCAPE_PREVENTION). The practice battle has no
+    /// chooser: it passes to the first one able.
     #[test]
     fn baton_pass_asks_who_it_passes_to() {
         use firered_native_prototype::core::{OtId, Pokemon, Rng};
@@ -1234,8 +1561,9 @@ mod tests {
             screen.battle.mons[0].status2 |= 1 << 26;
             screen.act(Action::Move(0), &mut s);
             if integrated {
-                assert_eq!(screen.team.as_ref().map(|t| (t.baton, t.cursor)), Some((Some(0), 1)), "the chooser, not the move: {}", screen.error);
-                assert_eq!(screen.battle.turn, 0, "nothing played yet");
+                assert_eq!(screen.team.as_ref().map(|t| (t.baton, t.cursor, t.forced)), Some((Some(0), 1, true)), "the chooser in the move: {}", screen.error);
+                assert!(screen.battle.log.iter().any(|l| l.contains("BATON PASS")), "after the move is said: {:?}", screen.battle.log);
+                assert_eq!(screen.battle.forced_switch[0], None, "no one chosen yet");
                 screen.act(Action::Slot(1), &mut s);
                 assert!(screen.team.is_none(), "{:?}", screen.team.as_ref().and_then(|t| t.note.clone()));
             }
@@ -1243,6 +1571,73 @@ mod tests {
             let b = &screen.battle;
             assert_eq!((b.mons[0].species.to_ascii_uppercase().as_str(), b.mons[0].stages[0], b.forced_switch[0]), ("PIKACHU", 8, Some(1)), "integrated {integrated}: {:?}", b.log);
         }
+    }
+
+    /// BL-3150: a BATON PASS that never reaches openpartyscreen (its user asleep) opens no chooser: the turn is played
+    /// as it is, nobody passed to.
+    #[test]
+    fn a_baton_pass_that_does_not_get_there_asks_nothing() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng};
+        let mut s = session(Some(0));
+        let pikachu = s.data.ids["SPECIES_PIKACHU"];
+        let mut rng = Rng { state: 1, calls: 0 };
+        s.state.party.push(Pokemon::create(&s.data, &mut rng, pikachu, 10, 31, Some(0), OtId::Player, 1).unwrap());
+        let mut screen = super::Screen::practice(&s).unwrap();
+        screen.integrated = true;
+        screen.battle.flags = 3;
+        screen.battle.mons[0].moves[0] = "MOVE_BATON_PASS".into();
+        screen.battle.mons[0].pp[0] = 40;
+        screen.battle.mons[0].status = 3;
+        screen.act(Action::Move(0), &mut s);
+        assert!(screen.team.is_none() && screen.error.is_empty(), "{}", screen.error);
+        assert!(screen.battle.turn > 0 && !screen.battle.log.iter().any(|l| l.contains("used BATON PASS")), "{:?}", screen.battle.log);
+        assert_eq!(screen.battle.forced_switch[0], None);
+    }
+
+    /// MP-1: under MODERN BATTLES a move's PP is the table's; switching keeps the PP each Pokemon (team and boxes) has
+    /// spent, never above the maximum in force, and switching back gives back at least what it had: exactly, unless
+    /// more was spent than the other maximum holds. A save made before MP-1 under Modern counts FireRed's PP, and its
+    /// Pokemon are brought to Modern's the same way when it is loaded.
+    #[test]
+    fn modern_battles_set_the_pp_keeping_what_was_spent() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng, Rules};
+        let mut s = session(Some(0));
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        let ids = s.data.ids.clone();
+        let id = |k: &str| ids[k];
+        let (future, absorb, drain) = (id("MOVE_FUTURE_SIGHT"), id("MOVE_ABSORB"), id("MOVE_MEGA_DRAIN"));
+        let mut rng = Rng { state: 1, calls: 0 };
+        let mut mon = Pokemon::create(&s.data, &mut rng, id("SPECIES_ODDISH"), 30, 31, Some(0), OtId::Player, 1).unwrap();
+        mon.moves = [future, absorb, drain, 0];
+        mon.pp_bonuses = 0b00_00_01_00; // one PP UP on ABSORB: FireRed 24, Modern 30.
+        mon.pp = [12, 8, 10, 0]; // spent: 3 of 15, 16 of 24, none of 10.
+        let mut tired = mon.clone();
+        tired.pp = [2, 24, 10, 0]; // 13 of FUTURE SIGHT's 15 spent: more than Modern's 10.
+        s.state.party.push(mon);
+        s.state.party.push(tired.clone());
+        s.state.storage.boxes[0][0] = Some(firered_native_prototype::core::BoxPokemon::from(tired.clone()));
+        s.state.rules = Some(Rules::modern());
+        s.follow_rules();
+        assert!(s.state.pp_modern && s.data.modern_numbers);
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0], "Modern's 10, 30, 15 less what was spent");
+        assert_eq!(s.state.party[2].pp, [0, 30, 15, 0], "never below 0");
+        assert_eq!(s.state.storage.boxes[0][0].as_ref().unwrap().pp, [0, 30, 15, 0], "the boxes too");
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [12, 8, 10, 0], "back exactly");
+        assert_eq!(s.state.party[2].pp, [5, 24, 10, 0], "back with nothing lost (5 >= 2)");
+        // A save made before MP-1 under Modern: its PP are FireRed's (pp_modern absent), brought to Modern's on loading.
+        let mut old: firered_native_prototype::core::State = serde_json::from_str(&serde_json::to_string(&s.state).unwrap().replace(",\"pp_modern\":false", "")).unwrap();
+        old.rules = Some(Rules::modern());
+        assert!(!old.pp_modern);
+        s.state = old;
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0]);
+        // Its next load (saved after MP-1): nothing changes.
+        s.state = serde_json::from_str(&serde_json::to_string(&s.state).unwrap()).unwrap();
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0]);
     }
 
     /// E-2 (D-308 point 2): with MODERN BATTLES on, a battle is Modern's whole: its data's numbers and types, every

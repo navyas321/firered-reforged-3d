@@ -72,9 +72,12 @@ with tempfile.TemporaryDirectory(dir=ROOT/'tools',prefix='field-import-') as tem
     processed = subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-E','-P','-H','-x','assembler-with-cpp',
         '-I',str(temp),'-I',str(REF/'include'),'-'],input=flat,text=True,env=env,capture_output=True,check=True)
     pre = processed.stdout
+    # Every header the preprocessor read (gcc -H) is hashed. Both paths are resolved first, so a reference reached
+    # through a link (a junction on a developer's PC) records the same headers as a plain checkout (BL-3157).
+    real_ref = REF.resolve()
     for header in re.findall(r'^\.+ (.*)$',processed.stderr,re.M):
-        path = Path(header)
-        if path.is_relative_to(REF): read(path.relative_to(REF).as_posix())
+        path = Path(header).resolve()
+        if path.is_relative_to(real_ref): read(path.relative_to(real_ref).as_posix())
     pre = re.sub(r'\benum\s*\{.*?\};', '', pre, flags=re.S)
     pre = re.sub(r'[ \t]*([+*/|&<>-])[ \t]*',r'\1',pre)
     # GAS accepts .2byte/.4byte with identical little-endian data widths.
@@ -114,7 +117,21 @@ for header in re.findall(r'#include "([^"]+)"',read('data/event_scripts.s')):
     if (REF/'include'/header).exists(): read('include/'+header)
 for path in ['src/script.c','src/scrcmd.c','include/script.h','src/script_pokemon_util.c','src/money.c']:
     read(path)
-data = dict(revision=REV, bytes=list(code),labels=labels,constants=constants,
+# GetProfOaksRatingMessageByCount (prof_pc.c 38-104): Oak's rating of the POKeDEX by the count caught, FireRed's own
+# thresholds and texts (each a label of the archive): below each count its text; at KANTO_DEX_COUNT - 1 with MEW caught
+# the text before complete (MEW does not count); at KANTO_DEX_COUNT - 1 or KANTO_DEX_COUNT complete (VAR_RESULT TRUE);
+# any other count the last return.
+prof = read('src/prof_pc.c')
+body = prof[prof.index('GetProfOaksRatingMessageByCount(u16 count)'):]
+body = body[:body.index('void GetProfOaksRatingMessage(void)')]
+below = [[int(n), t] for n, t in re.findall(r'if \(count < (\d+)\)\s*return (PokedexRating_Text_\w+);', body)]
+without_mew = re.search(r'SPECIES_MEW\), 1\)\)\s*return (PokedexRating_Text_\w+);', body)[1]
+complete = sorted(set(re.findall(r'gSpecialVar_Result = TRUE;\s*return (PokedexRating_Text_\w+);', body)))
+beyond = re.findall(r'return (PokedexRating_Text_\w+);', body)[-1]
+assert len(below) == 15 and len(complete) == 1, (below, complete)
+assert all(t in labels for t in [t for _, t in below] + [without_mew, complete[0], beyond])
+rating = dict(below=below, without_mew=without_mew, complete=complete[0], beyond=beyond)
+data = dict(revision=REV, bytes=list(code),labels=labels,constants=constants,rating=rating,
     imports={str(address):name for name,address in external.items()},handlers=handlers,std=std,
     texts={str(labels[name]):value for name,value in texts.items()})
 (ROOT/'data/field.json').write_text(json.dumps(data,separators=(',',':'))+'\n',encoding='utf-8')

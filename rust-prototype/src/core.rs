@@ -106,6 +106,10 @@ pub struct Data {
     /// The words of the summary and learning screens (BL-2978), from the decompilation's text.
     #[serde(default)]
     pub text: Text,
+    /// FireRed's item effect table (gItemEffectTable, item_effects.h) by item: the bytes of each row, as
+    /// PokemonUseItemEffects reads them. An item with no row has no effect (`item_use`).
+    #[serde(default)]
+    pub item_effects: HashMap<u16, Vec<u8>>,
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
@@ -120,6 +124,9 @@ pub struct Data {
     firered_species: HashMap<u16, ([u16; 6], Option<String>)>,
     #[serde(skip)]
     firered_moves: HashMap<u16, Vec<(String, Option<String>)>>,
+    /// MP-1: FireRed's base PP of each move whose PP Modern's numbers changed, to go back to.
+    #[serde(skip)]
+    firered_pp: HashMap<u16, u8>,
     /// MA-W (MM-13): Let's Go's level-up lists for the kinds numbered 1 to 151 (added_moves::add_to), read under MODERN
     /// BATTLES only (`level_up_moves`).
     #[serde(skip)]
@@ -144,6 +151,9 @@ pub struct Text {
     pub dex_categories: HashMap<String, String>,
     #[serde(default)]
     pub dex_descriptions: HashMap<String, String>,
+    /// FireRed's words for using an item (party_menu.c, battle_message.c), raw as written (`item_use::words`).
+    #[serde(default)]
+    pub item_words: HashMap<String, String>,
     /// bufferstdstring's words (gStdStringPtrs, script_menu.c 574), by STDSTRING_ number, FireRed's own.
     #[serde(default)]
     pub std_strings: Vec<String>,
@@ -161,6 +171,13 @@ impl Data {
     pub fn tm_hm_move(&self, item: u16) -> Option<u16> {
         let first = *self.ids.get("ITEM_TM01")?;
         item.checked_sub(first).and_then(|i| self.tm_moves.get(usize::from(i)).copied())
+    }
+    /// CalculatePPWithBonus (pokemon.c): the maximum PP of `move_id` in move slot `slot` with its PP UPs, by the base PP
+    /// of these numbers (the rules'); 0 for no move.
+    pub fn max_pp(&self, move_id: u16, pp_bonuses: u8, slot: usize) -> u8 {
+        let base = self.moves.get(&move_id).map_or(0, |m| u16::from(m.pp));
+        let ups = u16::from((pp_bonuses >> (2 * slot)) & 3);
+        (base + base * 20 * ups / 100) as u8
     }
     pub fn source() -> Self {
         let mut data: Self = serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables");
@@ -200,13 +217,17 @@ impl Data {
             }
             let moves: HashMap<u16, &str> = self.ids.iter().filter(|(k, _)| k.starts_with("MOVE_")).map(|(k, v)| (*v, k.as_str())).collect();
             for (id, mv) in &mut self.moves {
-                let Some((power, accuracy, _, move_type, _)) = moves.get(id).filter(|k| **k != "MOVE_NONE").and_then(|k| crate::battle::modern_numbers(k)) else { continue };
-                let keys = ["type", "power", "accuracy"];
+                let Some((power, accuracy, pp, move_type, _)) = moves.get(id).filter(|k| **k != "MOVE_NONE").and_then(|k| crate::battle::modern_numbers(k)) else { continue };
+                let keys = ["type", "power", "accuracy", "pp"];
                 self.firered_moves.insert(*id, keys.iter().map(|k| (k.to_string(), mv.fields.get(*k).cloned())).collect());
                 let firered_power = mv.fields.get("power").and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0);
                 let power = if power == 0 && firered_power != 0 { firered_power } else { power };
                 mv.fields.insert("power".into(), power.to_string());
                 mv.fields.insert("accuracy".into(), accuracy.to_string());
+                // MP-1: the move's PP is the rules' (the table's, as Data::with_modern_numbers gives the battle).
+                self.firered_pp.insert(*id, mv.pp);
+                mv.pp = pp;
+                mv.fields.insert("pp".into(), pp.to_string());
                 if let Some(t) = move_type {
                     mv.fields.insert("type".into(), t.to_string());
                 }
@@ -219,6 +240,11 @@ impl Data {
                         Some(t) => species.fields.insert("types".into(), t),
                         None => species.fields.remove("types"),
                     };
+                }
+            }
+            for (id, pp) in self.firered_pp.drain() {
+                if let Some(mv) = self.moves.get_mut(&id) {
+                    mv.pp = pp;
                 }
             }
             for (id, fields) in self.firered_moves.drain() {
@@ -634,6 +660,22 @@ pub struct PokemonStorage {
     pub names: Vec<String>,
     pub wallpapers: Vec<u8>,
 }
+impl PokemonStorage {
+    /// The box's own name, the one every line that names a box reads (bufferboxname, the catch line, the BOXES
+    /// screen): FireRed's default (firered_box_name) or the name the player gave.
+    pub fn name(&self, box_id: usize) -> &str {
+        self.names.get(box_id).map_or("", String::as_str)
+    }
+    /// A box never renamed holds FireRed's name (firered_box_name). A save from before this rule holds this game's old
+    /// default, "Box n", for such a box: it becomes FireRed's. A name the player gave is kept.
+    pub fn firered_box_names(&mut self) {
+        for (i, name) in self.names.iter_mut().enumerate() {
+            if *name == format!("Box {}", i + 1) { // box-name-source: this game's old default, to be replaced
+                *name = firered_box_name(i + 1);
+            }
+        }
+    }
+}
 impl Default for PokemonStorage {
     /// pokemon_storage_system_menu.c:ResetPokemonStorageSystem.
     fn default() -> Self {
@@ -643,7 +685,7 @@ impl Default for PokemonStorage {
                 .map(|_| vec![None; IN_BOX_COUNT])
                 .collect(),
             names: (1..=TOTAL_BOXES_COUNT)
-                .map(|box_id| format!("Box {box_id}"))
+                .map(firered_box_name)
                 .collect(),
             wallpapers: (0..TOTAL_BOXES_COUNT)
                 .map(|box_id| (box_id % 4) as u8)
@@ -651,6 +693,17 @@ impl Default for PokemonStorage {
         }
     }
 }
+/// VAR_PC_BOX_TO_SEND_MON and FLAG_SHOWN_BOX_WAS_FULL_MESSAGE (constants/vars.h, flags.h): the box a Pokemon was last
+/// sent to, and whether "the box was full" has been said for it.
+pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
+pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
+
+/// ResetPokemonStorageSystem (pokemon_storage_system_menu.c 415-416): a box is named gText_Box ("BOX", strings.c 684)
+/// and its number, BOX1 to BOX14.
+pub fn firered_box_name(number: usize) -> String {
+    format!("BOX{number}") // box-name-source: FireRed's default name
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GiveMonResult {
     Party,
@@ -713,6 +766,10 @@ impl Pokedex {
     }
     pub fn seen(&self, species: u16) -> bool {
         species_to_national_dex(species).is_some_and(|n| Self::flag(&self.seen, n))
+    }
+    /// GetSetPokedexFlag(national, FLAG_GET_CAUGHT) (pokedex.c): caught, by National POKeDEX number.
+    pub fn caught_national(&self, national: u16) -> bool {
+        Self::flag(&self.owned, national)
     }
     pub fn caught(&self, species: u16) -> bool {
         species_to_national_dex(species)
@@ -990,6 +1047,14 @@ pub struct State {
     pub player_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rival_name: Option<String>,
+    /// sPCBoxToSendMon (field_specials.c 50): the box a Pokemon was last sent to, kept as SendMonToPC starts (not saved,
+    /// as FireRed keeps it in EWRAM).
+    #[serde(skip)]
+    pub pc_box_to_send_mon: u8,
+    /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
+    /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
+    #[serde(default)]
+    pub pp_modern: bool,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1221,6 +1286,36 @@ impl State {
         }
         Ok(())
     }
+    /// MP-1: each move set of the team and the boxes, with its PP UPs and its PP now.
+    fn each_move_set(&mut self, mut f: impl FnMut(&[u16; 4], u8, &mut [u8; 4])) {
+        for p in &mut self.party {
+            f(&p.moves, p.pp_bonuses, &mut p.pp);
+        }
+        for b in self.storage.boxes.iter_mut().flatten().flatten() {
+            f(&b.moves, b.pp_bonuses, &mut b.pp);
+        }
+    }
+    /// MP-1: the PP each Pokemon has spent on each move, by `data`'s maxima (team first, then the boxes in order).
+    pub fn pp_spent(&mut self, data: &Data) -> Vec<[u8; 4]> {
+        let mut spent = Vec::new();
+        self.each_move_set(|moves, bonuses, pp| spent.push(std::array::from_fn(|i| data.max_pp(moves[i], bonuses, i).saturating_sub(pp[i]))));
+        spent
+    }
+    /// MP-1: the rules' base PP changed (MODERN BATTLES on or off, or a save whose PP were counted under the other rule
+    /// set): each Pokemon keeps the PP it had spent, as FireRed's PP UP keeps them when a move's maximum changes
+    /// (pokemon.c 4204-4214, PP now raised by the maximum's rise). Its PP now is `data`'s maximum less `spent`, never
+    /// below 0, and so never above the maximum in force; switching back gives back at least what it had.
+    pub fn keep_pp_spent(&mut self, data: &Data, spent: &[[u8; 4]]) {
+        let mut each = spent.iter();
+        self.each_move_set(|moves, bonuses, pp| {
+            let Some(spent) = each.next() else { return };
+            for i in 0..4 {
+                if moves[i] != 0 {
+                    pp[i] = data.max_pp(moves[i], bonuses, i).saturating_sub(spent[i]);
+                }
+            }
+        });
+    }
     /// Partial NewGameInitData foundation: story initialization deferred to VM.
     pub fn new(data: &Data, seed: u32, generated_trainer_id_low: u16) -> Self {
         let mut rng = Rng {
@@ -1249,6 +1344,8 @@ impl State {
             play: None,
             player_name: None,
             rival_name: None,
+            pp_modern: data.modern_numbers,
+            pc_box_to_send_mon: 0,
         }
     }
     /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
@@ -1346,14 +1443,16 @@ impl State {
         self.party.push(mon);
         Ok(())
     }
-    /// pokemon.c:GiveMonToPlayer/SendMonToPC regular path.
+    /// pokemon.c:GiveMonToPlayer/SendMonToPC regular path. SendMonToPC first keeps the box last sent to
+    /// (SetPCBoxToSendMon, field_specials.c 1975: GetPCBoxToSendMon answers it).
     pub fn give_mon(&mut self, data: &Data, mut mon: Pokemon) -> Result<GiveMonResult, String> {
         mon.ot_id = self.trainer_id;
         if self.party.len() < 6 {
             self.party.push(mon);
             return Ok(GiveMonResult::Party);
         }
-        let previous_box = self.events.var_get(0x4037)? as usize;
+        let previous_box = self.events.var_get(VAR_PC_BOX_TO_SEND_MON)? as usize;
+        self.pc_box_to_send_mon = previous_box as u8;
         let start = usize::from(self.storage.current_box);
         for offset in 0..TOTAL_BOXES_COUNT {
             let box_id = (start + offset) % TOTAL_BOXES_COUNT;
@@ -1364,9 +1463,9 @@ impl State {
                 self.events.var_set(0x8010, box_id as u16)?;
                 self.events.var_set(0x8011, box_position as u16)?;
                 if previous_box != box_id {
-                    self.events.flag_clear(0x843);
+                    self.events.flag_clear(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
                 }
-                self.events.var_set(0x4037, box_id as u16)?;
+                self.events.var_set(VAR_PC_BOX_TO_SEND_MON, box_id as u16)?;
                 return Ok(GiveMonResult::Pc {
                     box_id: box_id as u8,
                     box_position: box_position as u8,
@@ -1391,7 +1490,8 @@ impl State {
     }
     pub fn load(data: &Data, path: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let state: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut state: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        state.storage.firered_box_names();
         state.validate(data)?;
         Ok(state)
     }
@@ -1878,13 +1978,19 @@ mod rules_tests {
         data.use_modern_numbers(true);
         assert_eq!(data.species[&pikachu].base, [35, 55, 40, 90, 50, 50]);
         // E-2b: the kinds' types and the moves' numbers are Modern's too (CLEFAIRY FAIRY; TACKLE 40 / 100; FUTURE SIGHT
-        // 120 / 100; CHARM FAIRY); PP stays FireRed's (MP-1 is 0.8.1's: FUTURE SIGHT keeps 15).
+        // 120 / 100; CHARM FAIRY); MP-1: the PP too (FUTURE SIGHT 15 to 10).
         let (clefairy, tackle, future, charm) = (data.ids["SPECIES_CLEFAIRY"], data.ids["MOVE_TACKLE"], data.ids["MOVE_FUTURE_SIGHT"], data.ids["MOVE_CHARM"]);
         assert_eq!(data.species[&clefairy].fields["types"], "{18, 18}");
         let f = |m: u16, k: &str| data.moves[&m].fields[k].clone();
         assert_eq!((f(tackle, "power"), f(tackle, "accuracy")), ("40".to_string(), "100".to_string()));
-        assert_eq!((f(future, "power"), f(future, "accuracy"), data.moves[&future].pp), ("120".to_string(), "100".to_string(), 15));
-        assert_eq!(f(future, "pp"), firered.moves[&future].fields["pp"]);
+        assert_eq!((f(future, "power"), f(future, "accuracy"), data.moves[&future].pp), ("120".to_string(), "100".to_string(), 10));
+        assert_eq!(f(future, "pp"), "10");
+        // MP-1, every move the table holds: its base PP is the table's; one the table does not hold keeps its own.
+        for (id, mv) in &data.moves {
+            let name = data.ids.iter().find(|(k, v)| **v == *id && k.starts_with("MOVE_")).map(|(k, _)| k.as_str()).unwrap_or("MOVE_NONE");
+            let table = crate::battle::modern_numbers(name).filter(|_| name != "MOVE_NONE");
+            assert_eq!(mv.pp, table.map_or(firered.moves[id].pp, |t| t.2), "{name}");
+        }
         assert_eq!(f(charm, "type"), "18");
         let changed = data.species.iter().filter(|(id, s)| s.base != firered.species[*id].base).count();
         assert!(changed > 20, "kinds whose base stats Modern changes: {changed}");
@@ -1961,5 +2067,34 @@ mod pickup_tests {
                 assert_eq!(state.party[0].held_item, item);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod box_name_tests {
+    /// #167: a box's name is made in one place. No source line builds one (a BOX or Box and a number) but the two
+    /// marked box-name-source in this file (FireRed's default and the old default replaced on load); every line that
+    /// names a box reads PokemonStorage::name.
+    #[test]
+    fn a_box_s_name_is_made_in_one_place() {
+        let quote = char::from(34);
+        let patterns = [format!("{quote}bo{}", "x {"), format!("{quote}bo{}", "x{"), format!("to bo{}", "x {")];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let lower = line.to_ascii_lowercase();
+                if patterns.iter().any(|p| lower.contains(p.as_str())) && !line.contains("box-name-source") {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a box's name built outside PokemonStorage::name: {found:?}");
+        assert_eq!(super::PokemonStorage::default().name(0), "BOX1");
     }
 }

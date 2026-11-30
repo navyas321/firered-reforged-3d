@@ -328,6 +328,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             b if b == BATTLE_BALL_BUTTON => vec![KeyCode::KeyC],
             b if b == BATTLE_RUN_BUTTON => vec![KeyCode::Digit5],
             B::RightTrigger2 => vec![KeyCode::Digit6],
+            B::LeftTrigger2 => vec![KeyCode::Digit7],
             B::RightThumb => vec![KeyCode::KeyR],
             B::Select => vec![KeyCode::Escape],
             _ => vec![],
@@ -518,7 +519,7 @@ fn context(
         Ctx::StartMenu
     } else if battle.active && !battle.learn.is_empty() {
         Ctx::BattleLearn
-    } else if battle.active && battle.team.is_some() {
+    } else if battle.active && (battle.team.is_some() || battle.bag.is_some() || battle.item_move.is_some()) {
         Ctx::BattleTeam
     } else if battle.active {
         Ctx::Battle { over: battle.battle.winner.is_some() }

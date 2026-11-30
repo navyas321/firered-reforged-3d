@@ -396,10 +396,16 @@ impl Shop {
                     self.mode = match buy(data, state, item, n) {
                         Ok(_) => {
                             self.bought += u32::from(n);
+                            // shop.c 999: the clerk's thanks, when the money has changed hands.
+                            crate::sound::ask("shop");
                             Mode::Message(shops.say("gText_HereYouGoThankYou", &[]), Then::Buy)
                         }
-                        Err(BuyError::NoRoom) => Mode::Message(shops.say("gText_NoMoreRoomForThis", &[]), Then::Buy),
-                        Err(BuyError::NoMoney) => Mode::Message(shops.say("gText_YouDontHaveMoney", &[]), Then::Buy),
+                        Err(BuyError::NoRoom) => {
+                            Mode::Message(shops.say("gText_NoMoreRoomForThis", &[]), Then::Buy)
+                        }
+                        Err(BuyError::NoMoney) => {
+                            Mode::Message(shops.say("gText_YouDontHaveMoney", &[]), Then::Buy)
+                        }
                     };
                 }
                 Press::Confirm | Press::Back => self.mode = Mode::Buy,
@@ -438,9 +444,13 @@ impl Shop {
                     self.mode = match sell(data, shops, state, item, n) {
                         Ok(pay) => {
                             self.sold += u32::from(n);
+                            // item_menu.c 1931: the same sound for a sale.
+                            crate::sound::ask("shop");
                             Mode::Message(shops.say("gText_TurnedOverItemsWorthYen", &[&item_name(data, item), "", &pay.to_string()]), Then::Sell)
                         }
-                        Err(SellError::CantBuy) => Mode::Message(shops.say("gText_OhNoICantBuyThat", &[&item_name(data, item)]), Then::Sell),
+                        Err(SellError::CantBuy) => {
+                            Mode::Message(shops.say("gText_OhNoICantBuyThat", &[&item_name(data, item)]), Then::Sell)
+                        }
                         Err(SellError::NotEnough) => Mode::Sell,
                     };
                     // The list may have shrunk: keep the cursor on an item.
@@ -610,6 +620,8 @@ mod tests {
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Up, Confirm, Confirm]);
         assert_eq!(say(&shop, &shops, &data), "Here you are!\nThank you!");
         assert_eq!((st.money, bag_count(&data, &st, "ITEM_POTION")), (2100, 3));
+        // shop.c 999: SE_SHOP once, when the purchase completed; the NO before it, and everything else here, were silent.
+        assert_eq!(crate::sound::asked_here(), ["shop"]);
         // A reads the line and the list is back, the cursor where it was.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
         assert_eq!((shop.mode.clone(), shop.buy_cursor), (Mode::Buy, 1));
@@ -631,6 +643,8 @@ mod tests {
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Down, Confirm]);
         // POTION costs 300: not enough.
         assert_eq!(say(&shop, &shops, &data), "You don't have enough money.");
+        // FireRed's shop.c plays nothing for a refusal: no refusal sound (and no purchase sound: nothing was paid).
+        assert!(crate::sound::asked_here().is_empty());
         keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
         assert_eq!((shop.mode.clone(), st.money), (Mode::Buy, 250));
         // ANTIDOTE (100) at 250: two at most; ten steps stop at two.
@@ -711,6 +725,8 @@ mod tests {
         // YES.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Confirm, Confirm]);
         assert_eq!(say(&shop, &shops, &data), "Turned over the POTION(S)\nworth ¥300.");
+        // item_menu.c 1931: SE_SHOP once, for the completed sale only.
+        assert_eq!(crate::sound::asked_here(), ["shop"]);
         assert_eq!((st.money, in_bag(&data, &st, potion)), (400, 3));
         keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
         assert_eq!(shop.mode, Mode::Sell);

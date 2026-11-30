@@ -986,6 +986,16 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
 }
 /// The "!" over a head: its bar and its dot (offset from the feet, size).
 const EMOTE_MARKS: [(Vec3, Vec3); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1))];
+/// Whether a point is inside the third-person camera's picture (its 60-degree view at the window's 16:9).
+pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
+    let local = camera.compute_affine().inverse().transform_point3(point);
+    if local.z >= -0.1 {
+        return false;
+    }
+    let (d, tan_v) = (-local.z, 30_f32.to_radians().tan());
+    (local.y / d).abs() < tan_v && (local.x / d).abs() < tan_v * 16. / 9.
+}
+
 /// FireRed block scenery for one map, offset by the current ORIGIN.
 /// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
@@ -1284,39 +1294,55 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         block(c, a, at(0., HIGH + POST / 2., DEEP / 2.), size(wide + 2. * POST, POST, DEEP), BARK);
     }
 }
-/// WR-5, WR-6: a light rounded lip along every ledge's upper edge, from the first ledge cell's west edge to the last
-/// one's east edge, on the high ground just above the drop, so a ledge reads from above and from every side. `front`:
-/// how far south of the row's centre the drop is (half a tile where the ground itself steps down; the front of the
-/// ledge block on a map dressed with the kit alone).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32) {
+/// WR-5, WR-6, the cut's section 3 (BL-3121): a light rounded lip along every ledge's upper edge on its drop side,
+/// whichever way it drops (read from the cell's behaviour code), from the run's first cell to its last, on the high
+/// side just above the drop, so a ledge reads from above and from every side. `front`: how far toward the drop from
+/// the run's centre line the drop is (half a tile where the ground itself steps down; the ridge's jump edge on a map
+/// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down).
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     for run in super::world_fill::ledge_runs(m) {
-        // The drop is at the run's south edge; the lip sits on the high side, its outer face over the drop.
-        let edge = run.row as f32 + front;
-        let zc = edge - R * 0.7;
-        let (x0, x1) = (run.from as f32 - 0.5, run.to as f32 + 0.5);
-        let n = ((x1 - x0) / STEP).round().max(1.) as usize;
+        // In the run's own frame: u along it, v toward the drop. The lip sits on the high side, its outer face over
+        // the drop; a mirrored frame (a north or an east drop) turns its triangles round.
+        let (al, d) = (run.along(), run.drop);
+        let (al, d) = (Vec3::new(al.0 as f32, 0., al.1 as f32), Vec3::new(d.0 as f32, 0., d.1 as f32));
+        let line = run.row as f32 * if run.drop.1 != 0 { Vec3::Z } else { Vec3::X };
+        let edge = front;
+        let vc = edge - R * 0.7;
+        let (u0, u1) = (run.from as f32 - 0.5 + inset, run.to as f32 + 0.5 - inset);
+        if u1 <= u0 {
+            continue;
+        }
+        let at = |u: f32, v: f32| line + al * u + d * v;
+        let mirrored = run.along().0 * run.drop.1 - run.along().1 * run.drop.0 < 0;
+        let n = ((u1 - u0) / STEP).round().max(1.) as usize;
         let first = pos.len() as u32;
         for k in 0..=n {
-            let x = x0 + (x1 - x0) * k as f32 / n as f32;
-            let y = top(x, edge - 0.2);
-            // Half a ring from south (over the drop) round the top to north (over the high ground).
+            let u = u0 + (u1 - u0) * k as f32 / n as f32;
+            let back = at(u, edge - 0.2);
+            let y = top(back.x, back.z);
+            // Half a ring from over the drop round the top to over the high ground.
             for r in 0..RING {
                 let t = std::f32::consts::PI * r as f32 / (RING - 1) as f32;
-                let (sz, sy) = (t.cos(), t.sin());
-                pos.push([x, y + sy * R * 0.8, zc + sz * R]);
-                nrm.push(Vec3::new(0., sy, sz).normalize().to_array());
-                uv.push([x, r as f32 / (RING - 1) as f32]);
+                let (sv, sy) = (t.cos(), t.sin());
+                let q = at(u, vc + sv * R);
+                pos.push([q.x, y + sy * R * 0.8, q.z]);
+                nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
+                uv.push([u, r as f32 / (RING - 1) as f32]);
             }
         }
         for k in 0..n as u32 {
             for r in 0..(RING - 1) as u32 {
                 let a0 = first + k * RING as u32 + r;
                 let b0 = a0 + RING as u32;
-                idx.extend([a0, b0, a0 + 1, a0 + 1, b0, b0 + 1]);
+                if mirrored {
+                    idx.extend([a0, a0 + 1, b0, a0 + 1, b0 + 1, b0]);
+                } else {
+                    idx.extend([a0, b0, a0 + 1, a0 + 1, b0, b0 + 1]);
+                }
             }
         }
     }
@@ -1563,10 +1589,18 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 if tile == b'L' && own_ground {
                     // The ledge is the ground's own terrace face (spawn_own_ground).
                 } else if tile == b'L' && kit {
-                    use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP};
-                    c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_cliff.clone()),
-                        Transform::from_translation(p + Vec3::Y * (KIT_LEDGE_TOP / 2. + lift(p.x, p.z)) + origin())
-                            .with_scale(Vec3::new(1., KIT_LEDGE_TOP, KIT_LEDGE_FRONT * 2.))));
+                    // D-360: no ground is raised; the ledge cell is a ridge rising to the ledge's height at its jump
+                    // edge, with the drop face there and sloped ends where its run ends (world_fill::kit_ridge).
+                    if let Some((pos, nrm, idx)) = super::world_fill::kit_ridge(m, x as i32, z as i32) {
+                        let uv: Vec<[f32; 2]> = pos.iter().map(|q| [q[0] + q[2], q[1]]).collect();
+                        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                            .with_inserted_indices(Indices::U32(idx));
+                        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()),
+                            Transform::from_translation(p + Vec3::Y * lift(p.x, p.z) + origin())));
+                    }
                 } else if tile == b'L' {
                     block(
                         c,
@@ -1935,9 +1969,9 @@ pub(super) fn rebuild(
             // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
             // a lip along the top of each south ledge's block (BL-3101, BL-3102).
             if kit_on && !lg {
-                use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP};
+                use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
                 spawn_fillers(&mut c, &a, map, None, true);
-                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT);
+                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END);
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
@@ -1960,7 +1994,7 @@ pub(super) fn rebuild(
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay);
                 if let (true, Some(g)) = (own, ground) {
-                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5);
+                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
                 }
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
@@ -2027,6 +2061,8 @@ pub(super) fn animate(
     >,
     time: Res<Time>,
     mut rig: Local<(Option<Vec3>, f32, String)>,
+    // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
+    mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
     scenery: Res<models::Scenery>,
     mut close: ResMut<CameraClose>,
@@ -2085,9 +2121,27 @@ pub(super) fn animate(
         // Third-person rig: the look-at point trails the player slightly, the boom
         // snaps in against scenery and eases back out, like a normal 3D action game.
         let dt = time.delta_secs().min(0.1);
-        let goal = s.displayed + Vec3::Y * 1.15;
-        let reset = rig.0.is_none_or(|t| t.distance(goal) > 3.);
-        let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-14. * dt).exp()) };
+        // TS-4 (TRAINERS-who-see-you.md T-c): a trainer that sees the player from outside the picture is shown first:
+        // the camera turns to it while its "!" shows, and comes back to the player as it walks in. The look is decided
+        // once, as the sighting starts; a trainer already in the picture changes nothing.
+        let focus = field.sighting_focus();
+        match focus {
+            Some((id, _)) if look.0 != Some(id) => {
+                let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, Vec3::new(at[0], 1.15, at[1])));
+                *look = (Some(id), out);
+            }
+            None => *look = (None, false),
+            _ => {}
+        }
+        let trainer = match (focus, *look) {
+            (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| Vec3::new(at[0], 1.15, at[1])),
+            _ => None,
+        };
+        let goal = trainer.unwrap_or(s.displayed + Vec3::Y * 1.15);
+        // While it shows a trainer, the camera turns (eased) and never cuts.
+        let reset = !look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.);
+        let rate = if look.1 { 4. } else { 14. };
+        let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
         rig.0 = Some(target);
         rig.2 = s.game.map.clone();
         let direction = Vec3::new(
@@ -2184,6 +2238,16 @@ pub(super) fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TS-4: a trainer ahead of the camera is in the picture; one behind it, or far to a side, is not.
+    #[test]
+    fn a_point_behind_or_beside_the_camera_is_out_of_the_picture() {
+        let camera = Transform::from_translation(Vec3::new(0., 2., 5.)).looking_at(Vec3::new(0., 1., 0.), Vec3::Y);
+        assert!(in_picture(&camera, Vec3::new(0., 1., 0.)), "straight ahead");
+        assert!(in_picture(&camera, Vec3::new(2., 1., 0.)), "a little to the side");
+        assert!(!in_picture(&camera, Vec3::new(0., 1., 9.)), "behind the camera");
+        assert!(!in_picture(&camera, Vec3::new(30., 1., 0.)), "far to the side");
+    }
 
     /// Owner, 2026-11-29: the camera went inside RED when a tree stood right behind him. A full boom
     /// changes nothing; a short one lifts the eye a little; the shortest hides him.

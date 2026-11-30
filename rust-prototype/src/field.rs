@@ -13,7 +13,56 @@ pub struct Data {
     pub handlers: Vec<String>,
     pub std: Vec<u32>,
     pub texts: HashMap<u32, String>,
+    /// Oak's rating of the POKeDEX (prof_pc.c GetProfOaksRatingMessageByCount), imported: tools/import_field.py.
+    #[serde(default)]
+    pub rating: Rating,
 }
+
+/// GetProfOaksRatingMessageByCount's table (prof_pc.c 38-104): the text below each count, the text for all of Kanto but
+/// MEW with MEW caught, the complete text, and the text for any other count.
+#[derive(Deserialize, Default)]
+pub struct Rating {
+    pub below: Vec<(u16, String)>,
+    pub without_mew: String,
+    pub complete: String,
+    pub beyond: String,
+}
+
+/// KANTO_DEX_COUNT, JOHTO_DEX_COUNT and NATIONAL_DEX_COUNT (include/constants/pokedex.h 424-426: MEW, CELEBI, DEOXYS).
+const KANTO_DEX_COUNT: u16 = 151;
+const JOHTO_DEX_COUNT: u16 = 251;
+const NATIONAL_DEX_COUNT: u16 = 386;
+
+/// GetProfOaksRatingMessageByCount (prof_pc.c 38-104) for `count` caught: the rating text's label and whether the
+/// POKeDEX is complete (gSpecialVar_Result). All of Kanto but one with MEW caught is not complete: MEW does not count.
+pub fn rating_text(rating: &Rating, count: u16, mew_caught: bool) -> (&str, bool) {
+    if let Some((_, text)) = rating.below.iter().find(|(n, _)| count < *n) {
+        return (text, false);
+    }
+    match count {
+        c if c == KANTO_DEX_COUNT - 1 && mew_caught => (&rating.without_mew, false),
+        c if c == KANTO_DEX_COUNT - 1 || c == KANTO_DEX_COUNT => (&rating.complete, true),
+        _ => (&rating.beyond, false),
+    }
+}
+
+/// HasAllMons (pokedex.c 123-150): every Pokemon caught but MEW, LUGIA, HO-OH, CELEBI, JIRACHI and DEOXYS.
+pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
+    (1..KANTO_DEX_COUNT).chain(KANTO_DEX_COUNT + 1..=JOHTO_DEX_COUNT - 3).chain(JOHTO_DEX_COUNT + 1..=NATIONAL_DEX_COUNT - 2).all(caught)
+}
+
+/// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
+/// rematch question with no VS SEEKER in the game, the party's count, the Mystery Gift card's check. tools/
+/// test_script_coverage.py reads this list.
+pub const VM_SPECIALS: [&str; 7] = [
+    "GetProfOaksRatingMessage",
+    "HasAllMons",
+    "ShouldTryRematchBattle",
+    "CalculatePlayerPartyCount",
+    "ValidateSavedWonderCard",
+    "GetPCBoxToSendMon",
+    "ShouldShowBoxWasFullMessage",
+];
 impl Data {
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/field.json"))
@@ -716,6 +765,58 @@ impl Vm {
                     .get(&address)
                     .ok_or("Unresolved special")?
                     .clone();
+                let result = destination.unwrap_or(0x800d);
+                match name.as_str() {
+                    // GetProfOaksRatingMessage (prof_pc.c 106-109): ShowFieldMessage of the rating for VAR_0x8004's count,
+                    // VAR_RESULT TRUE when complete; the script waits on it (waitmessage) as on any message.
+                    "GetProfOaksRatingMessage" => {
+                        let count = state.events.var_get(0x8004)?;
+                        let (text, complete) = rating_text(&data.rating, count, state.pokedex.caught_national(KANTO_DEX_COUNT));
+                        state.events.var_set(0x800d, u16::from(complete))?;
+                        return Ok(Some(Host::Message(data.label(text)?)));
+                    }
+                    // HasAllMons (pokedex.c 123-150).
+                    "HasAllMons" => {
+                        state.events.var_set(result, u16::from(has_all_mons(|n| state.pokedex.caught_national(n))))?;
+                        return Ok(None);
+                    }
+                    // ShouldTryRematchBattle (vs_seeker.c 1013-1020): TRUE only for a trainer the VS SEEKER made ready, or
+                    // whose rematch was already fought. The VS SEEKER is not in the game yet, so neither can be: FALSE, as
+                    // FireRed answers for a player who never used it.
+                    "ShouldTryRematchBattle" => {
+                        state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // ValidateSavedWonderCard (mystery_gift.c 180-189): TRUE only for a saved Wonder Card. The game has no
+                    // Mystery Gift, so no card can be saved: FALSE, and a Center's 2F hides its deliveryman as FireRed does.
+                    "ValidateSavedWonderCard" => {
+                        state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // GetPCBoxToSendMon (field_specials.c 1980-1983): the box last sent to before this send.
+                    "GetPCBoxToSendMon" => {
+                        state.events.var_set(result, u16::from(state.pc_box_to_send_mon))?;
+                        return Ok(None);
+                    }
+                    // ShouldShowBoxWasFullMessage (field_specials.c 1985-1993): once per destination box, and only when it
+                    // is not the box the player has open.
+                    "ShouldShowBoxWasFullMessage" => {
+                        use crate::core::{FLAG_SHOWN_BOX_WAS_FULL_MESSAGE, VAR_PC_BOX_TO_SEND_MON};
+                        let show = !state.events.flag_get(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE)
+                            && u16::from(state.storage.current_box) != state.events.var_get(VAR_PC_BOX_TO_SEND_MON)?;
+                        if show {
+                            state.events.flag_set(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
+                        }
+                        state.events.var_set(result, u16::from(show))?;
+                        return Ok(None);
+                    }
+                    // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
+                    "CalculatePlayerPartyCount" => {
+                        state.events.var_set(result, state.party.len() as u16)?;
+                        return Ok(None);
+                    }
+                    _ => {}
+                }
                 return Ok(Some(Host::Special { name, destination }));
             }
             "givemon" => {
@@ -896,6 +997,20 @@ impl Vm {
                     trainer: self.battle_trainer,
                     flags: self.battle_flags,
                 }));
+            }
+            // ScrCmd_bufferboxname (scrcmd.c 1725-1732): the box's name (a variable's box) into a string.
+            "bufferboxname" => {
+                let i = self.byte(data)? as usize;
+                let box_id = usize::from(self.value(data, state)?);
+                let name = state.storage.name(box_id).to_string();
+                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
+            }
+            // ScrCmd_erasebox (scrcmd.c 1494-1503): its four bytes read, nothing else; FireRed's own body is commented
+            // out.
+            "erasebox" => {
+                for _ in 0..4 {
+                    self.byte(data)?;
+                }
             }
             "gotopostbattlescript" => {
                 self.pc = self.post_battle_pc.take();
@@ -1522,5 +1637,179 @@ mod tests {
         actors.load(&actor_data, "viridian_gym", &state, &[]).unwrap();
         actors.sync(&mut world, &state);
         assert!(gym.hidden.iter().any(|h| h.underfoot) && world.map("viridian_gym").hidden.iter().all(|h| !h.underfoot));
+    }
+
+
+    /// GetProfOaksRatingMessageByCount (prof_pc.c 38-104), imported: below 10 the first text, each ten its own, all of
+    /// Kanto but MEW complete unless MEW itself is caught, all of Kanto complete, any other count the first text again.
+    #[test]
+    fn oak_rates_the_pokedex_by_firered_s_thresholds() {
+        let field = Data::source();
+        let r = &field.rating;
+        assert_eq!(r.below.len(), 15);
+        assert_eq!(rating_text(r, 0, false), ("PokedexRating_Text_LessThan10", false));
+        assert_eq!(rating_text(r, 9, false).0, "PokedexRating_Text_LessThan10");
+        assert_eq!(rating_text(r, 10, false).0, "PokedexRating_Text_LessThan20");
+        assert_eq!(rating_text(r, 149, false).0, "PokedexRating_Text_LessThan150");
+        assert_eq!(rating_text(r, 150, false), ("PokedexRating_Text_Complete", true), "all but MEW");
+        assert_eq!(rating_text(r, 150, true), ("PokedexRating_Text_LessThan150", false), "MEW does not count");
+        assert_eq!(rating_text(r, 151, true), ("PokedexRating_Text_Complete", true));
+        assert_eq!(rating_text(r, 152, false).0, "PokedexRating_Text_LessThan10");
+        for (_, text) in &r.below {
+            assert!(field.labels.contains_key(text), "{text} is a text of the archive");
+        }
+        // HasAllMons: all but MEW, LUGIA, HO-OH, CELEBI, JIRACHI, DEOXYS.
+        let skipped = [151u16, 249, 250, 251, 385, 386];
+        assert!(has_all_mons(|n| !skipped.contains(&n)));
+        assert!(!has_all_mons(|n| n != 1 && !skipped.contains(&n)));
+    }
+
+    /// Talks to Oak from RatePokedexOrTryGiveBalls (the lab's scene 6, from the POKeDEX on) to the script's end as the
+    /// field runs it: the texts shown (by address). The field's own specials as the field answers them: GetPokedexCount's
+    /// two counts, the quest log never recording.
+    fn talk_to_oak(field: &Data, core: &crate::core::Data, state: &mut State) -> Vec<u32> {
+        let mut vm = Vm::start(field, "PalletTown_ProfessorOaksLab_EventScript_RatePokedexOrTryGiveBalls").unwrap();
+        let mut shown = Vec::new();
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return shown,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Special { name, destination }) => {
+                    if name == "GetPokedexCount" {
+                        let (seen, caught) = (state.pokedex.count(false, false), state.pokedex.count(true, false));
+                        state.events.var_set(0x8005, seen).unwrap();
+                        state.events.var_set(0x8006, caught).unwrap();
+                    }
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("Oak's script did not end");
+    }
+
+    /// The four specials of Oak's rating (the first part's script coverage): with only the starter caught he asks after the team
+    /// (no rating); with two kinds caught he rates the POKeDEX in FireRed's words; with only the starter, no POKe BALL
+    /// and Route 22's rival met, he gives five POKe BALLS.
+    #[test]
+    fn oak_rates_the_pokedex_or_gives_balls() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let ball = core.ids["ITEM_POKE_BALL"];
+        let rating = field.labels["PokedexRating_Text_LessThan10"];
+        let fresh = |kinds: &[&str], balls: u16| {
+            let mut state = State::new(&core, 42, 1234);
+            for k in kinds {
+                state.pokedex.set_caught(core.ids[*k], 1).unwrap();
+            }
+            for slot in state.bag.pockets.iter_mut().flatten() {
+                if slot.item == ball {
+                    *slot = crate::core::Slot::default();
+                }
+            }
+            if balls > 0 {
+                let State { bag, events, .. } = &mut state;
+                assert!(bag.add(&core, events, ball, balls));
+            }
+            state
+        };
+        let held = |state: &State| state.bag.pockets.iter().flatten().filter(|s| s.item == ball).map(|s| s.quantity).sum::<u16>();
+        // Only the starter, with POKe BALLS: no rating.
+        let mut state = fresh(&["SPECIES_BULBASAUR"], 5);
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(!shown.is_empty() && !shown.contains(&rating), "{shown:?}");
+        // Two kinds: FireRed's rating for fewer than ten, not complete.
+        let mut state = fresh(&["SPECIES_BULBASAUR", "SPECIES_PIDGEY"], 5);
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(shown.contains(&rating), "{shown:?}");
+        assert_eq!(state.events.var_get(0x800d).unwrap(), 0, "not complete");
+        // Only the starter, no POKe BALL, Route 22's rival met (VAR_MAP_SCENE_ROUTE22 >= 2, read from the script's own
+        // compare): five POKe BALLS.
+        let at = field.labels["PalletTown_ProfessorOaksLab_EventScript_PlayerOutOfBalls"] as usize;
+        assert_eq!(field.handlers[field.bytes[at] as usize], "ScrCmd_compare_var_to_value");
+        let route22 = u16::from_le_bytes([field.bytes[at + 1], field.bytes[at + 2]]);
+        let mut state = fresh(&["SPECIES_BULBASAUR"], 0);
+        state.events.var_set(route22, 2).unwrap();
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(shown.contains(&field.labels["PalletTown_ProfessorOaksLab_Text_ReceivedFivePokeBalls"]), "{shown:?}");
+        assert_eq!(held(&state), 5);
+    }
+
+
+    /// Buys MAGIKARP from Route 4 Center's seller as the field runs the script: YES to buying, NO to a nickname, the
+    /// player a boy. The texts shown (by address) and the strings at the end.
+    fn buy_magikarp(field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3]) {
+        let mut vm = Vm::start(field, "Route4_PokemonCenter_1F_EventScript_MagikarpSalesman").unwrap();
+        let (mut shown, mut answers) = (Vec::new(), 0);
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, vm.strings.clone()),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::PlayerGender) => {
+                    state.events.var_set(0x800d, 0).unwrap();
+                }
+                Step::Host(Host::YesNo(..)) => {
+                    state.events.var_set(0x800d, u16::from(answers == 0)).unwrap();
+                    answers += 1;
+                }
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("the seller's script did not end");
+    }
+
+    /// MAGIKARP's seller with the team full: the MAGIKARP goes to the PC as SendMonToPC sends it, and FireRed's line says
+    /// where (bufferboxname). With the open box's room: "sent to BOX1". With the open box full: it goes to the next box
+    /// and FireRed says the box was full, naming the box it was last sent to (GetPCBoxToSendMon) and the one it went to,
+    /// once (ShouldShowBoxWasFullMessage). Money goes down by 500 each time.
+    #[test]
+    fn magikarp_s_seller_sends_to_the_pc_when_the_team_is_full() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (magikarp, rattata) = (core.ids["SPECIES_MAGIKARP"], core.ids["SPECIES_RATTATA"]);
+        let fresh = || {
+            let mut state = State::new(&core, 42, 1234);
+            state.money = 1000;
+            while state.party.len() < 6 {
+                let mon = crate::core::Pokemon::create(&core, &mut state.rng, rattata, 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+                state.party.push(mon);
+            }
+            state
+        };
+        let in_box = |state: &State, b: usize| state.storage.boxes[b].iter().flatten().filter(|m| m.species == magikarp).count();
+        // The open box has room.
+        let mut state = fresh();
+        assert_eq!(state.storage.names[0], "BOX1", "FireRed's box name");
+        let (shown, strings) = buy_magikarp(&field, &core, &mut state);
+        assert_eq!((in_box(&state, 0), state.money), (1, 500));
+        assert_eq!(strings[0], "BOX1");
+        assert!(shown.contains(&field.labels["Text_MonSentToBoxInSomeonesPC"]), "{shown:?}");
+        // The open box is full: the next one, and the line that the box was full.
+        let mut state = fresh();
+        let filler = state.party[0].clone();
+        for slot in state.storage.boxes[0].iter_mut() {
+            *slot = Some(filler.clone().into());
+        }
+        let (shown, strings) = buy_magikarp(&field, &core, &mut state);
+        assert_eq!((in_box(&state, 1), state.money), (1, 500));
+        assert_eq!((strings[0].as_str(), strings[2].as_str()), ("BOX2", "BOX1"), "sent to BOX2, BOX1 was full");
+        assert!(shown.contains(&field.labels["Text_MonSentToBoxSomeonesBoxFull"]), "{shown:?}");
+        assert!(state.events.flag_get(crate::core::FLAG_SHOWN_BOX_WAS_FULL_MESSAGE), "said once");
+    }
+
+    /// A box never renamed is FireRed's BOX1 to BOX14; a save from before held "Box n" for it and gets FireRed's, a name
+    /// the player gave is kept.
+    #[test]
+    fn a_box_never_renamed_has_firered_s_name() {
+        let mut storage = crate::core::PokemonStorage::default();
+        assert_eq!((storage.names[0].as_str(), storage.names[13].as_str()), ("BOX1", "BOX14"));
+        storage.names[2] = "Box 3".into();
+        storage.names[3] = "FISH".into();
+        storage.names[4] = "Box 9".into();
+        storage.firered_box_names();
+        assert_eq!((storage.names[2].as_str(), storage.names[3].as_str(), storage.names[4].as_str()), ("BOX3", "FISH", "Box 9"));
     }
 }

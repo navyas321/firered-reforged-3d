@@ -65,6 +65,10 @@ impl Entry {
 /// The entries shown: FireRed's order, each once it is earned (POKéDEX once the player has it, POKéMON
 /// with a team).
 impl StartMenu {
+    /// What the menu has selected (the cursor, the save picked, the question's answer), for the cursor sound.
+    pub fn selection(&self) -> String {
+        format!("{}/{:?}/{:?}", self.cursor, self.picking, self.asking)
+    }
     /// The highlighted row (for the smokes).
     pub(super) fn highlighted(&self) -> usize {
         self.cursor
@@ -376,6 +380,7 @@ pub(super) fn controls(
     mut card: ResMut<super::trainer_card::TrainerCard>,
     mut dex: ResMut<super::pokedex_screen::PokedexScreen>,
     (boxes, mut title): (Res<super::boxes_screen::BoxesScreen>, ResMut<super::launcher::Launcher>),
+    hand: Res<super::hand_back::HandBack>,
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
@@ -422,6 +427,10 @@ pub(super) fn controls(
         }
         Some(_) => return,
         None => {}
+    }
+    // A screen that handed back to the menu this frame spent the key (hand_back.rs).
+    if hand.keys_used() {
+        return;
     }
     let list = menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     if !menu.open {
