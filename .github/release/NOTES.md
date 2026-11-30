@@ -16,7 +16,10 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 **Not yet:**
 - The other rooms from Pallet Town to Route 4 are still drawn the old way; they are turned into real rooms one by one.
 - Let's Go's scenery from Viridian City to Route 4.
-- The story, items from your BAG in battle, move animations and sounds: as in 0.9.0's list.
+- The story from PROF. OAK's welcome onward.
+- Moves that only Pokémon from later regions learn.
+- Items from your BAG in battle, other than the POKé BALL.
+- Move animations and sounds; two-against-two battles.
 
 ### In 0.9.0: every Kanto Pokémon battles
 
