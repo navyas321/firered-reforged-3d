@@ -7524,7 +7524,7 @@ mod tests {
     #[test]
     fn the_e1b_third_part_runs_on_the_engine() {
         let (d, all) = data();
-        let _ = DATA.set(all.clone());
+        let _ = DATA.set(Some(all.clone()));
         for m in ["MOVE_METRONOME", "MOVE_SLEEP_TALK", "MOVE_MIRROR_MOVE"] {
             assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
         }

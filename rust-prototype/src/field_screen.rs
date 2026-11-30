@@ -2763,9 +2763,6 @@ mod trainer_battle_tests {
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
         session.state.party.push(mon);
-        let all = firered_native_prototype::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        firered_native_prototype::engine::load_for_tests(all);
-        firered_native_prototype::engine::set_on(true);
         let mut field = Field::new(0);
         let mut screen = super::super::battle_screen::Screen::new(false);
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
@@ -2777,7 +2774,6 @@ mod trainer_battle_tests {
         screen.battle.log.push(format!("{first} fainted. You won!"));
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.mons[1].species.to_uppercase(), "CATERPIE");
-        firered_native_prototype::engine::set_on(false);
         assert_eq!((screen.battle.mons[1].hp, screen.battle.winner), (0, Some(0)), "{:?}", screen.battle.log);
         assert!(screen.battle.log.iter().any(|l| l.contains("hurt by SPIKES")), "{:?}", screen.battle.log);
     }
