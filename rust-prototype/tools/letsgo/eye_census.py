@@ -11,7 +11,13 @@ picture; a left and a right eye usually share one: the unit of the design's coun
 
 An eye row is a material whose name holds "eye" (any case), or any material with a real layer picture (a
 LyCol0Tex that is named, is not a `dummy` picture, and is in the pack): body markings use the same layer switches.
-A texel is clear when its alpha is below 128; white when red, green and blue are all 200 or more.
+A texel is clear when its alpha is below 128; white when red, green and blue are all 200 or more. The clear
+counts (col_clear and the rest) are over the WHOLE picture, not only the texels the eye's triangles read (EY-9a
+and test_alpha.py read the used texels).
+
+This is not the clearness count of MR-0: it finds eye and marking materials by name and layer, so see-through
+parts inside body materials (MF-13, PARAS) are not in it. The over-every-material check is
+tools/letsgo/test_alpha.py (branch work/eyes).
 """
 import argparse
 import collections
