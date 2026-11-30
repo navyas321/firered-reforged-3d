@@ -48,6 +48,11 @@ pub(super) struct Art {
     /// Pallet Town's white fence, one section along x, and its length in tiles (BL-3047, LS-5).
     kit_fence: Option<(Handle<Scene>, f32)>,
     kit_grass_piece: Handle<Scene>,
+    /// Undergrowth for a blocked cell nothing else shows (world_fill, WR-3): Let's Go's small tree, when the
+    /// import has it.
+    kit_bush: Option<Handle<Scene>>,
+    /// A ledge's lip (WR-5): the light rounded rim along its upper edge.
+    kit_lip: Handle<StandardMaterial>,
     kit_flower: Handle<Scene>,
     kit_cliff: Handle<StandardMaterial>,
     kit_stone: Handle<StandardMaterial>,
@@ -361,6 +366,19 @@ pub(super) fn setup(
                 .map(|len| (scene("letsgo/kit/fence.glb"), len as f32))
         },
         kit_grass_piece: scene("letsgo/kit/grass.glb"),
+        kit_bush: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/tree3.glb");
+            file.exists().then(|| scene("letsgo/kit/tree3.glb"))
+        },
+        kit_lip: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.96, 0.9, 0.7),
+            double_sided: true,
+            cull_mode: None,
+            perceptual_roughness: 1.,
+            reflectance: 0.,
+            ..default()
+        }),
         kit_flower: scene("letsgo/kit/flower.glb"),
         kit_cliff,
         kit_stone,
@@ -964,7 +982,49 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
 /// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
 /// rest, and its cliff on every steep face (the terrace faces at the ledges, and their sides by a ramp).
-fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights) {
+fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3]) {
+    spawn_ground(c, a, meshes, m, g, None, 0., tint, &|_, _| None);
+}
+/// WR-8: how the kit grass is tinted at a point of map `id` so the same ground looks the same across a seam. A map
+/// drawn by its own model tints the ground drawn for its holes with its own ground's look along the nearest edge
+/// that has one (`Heights::edge_tints`); a map whose ground FireRed's cells make takes the look of each such
+/// neighbour at their shared edge and blends it out over the three rows nearest it (WR-7's three rows).
+pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &models::Scenery, id: &str) -> impl Fn(f32, f32) -> [f32; 3] + use<> {
+    const ROWS: f32 = 3.;
+    let m = world.map(id);
+    let (w, h) = (m.width() as f32, m.height() as f32);
+    // (direction of this map's edge, tint, fade over ROWS or not)
+    let mut edges: Vec<(String, [f32; 3], bool)> = Vec::new();
+    if let Some(own) = scenery.heights.get(id) {
+        for (dir, t) in &own.edge_tints {
+            edges.push((dir.clone(), *t, false));
+        }
+    }
+    if edges.is_empty() {
+        for c in &m.connections {
+            let opposite = match c.direction.as_str() { "up" => "down", "down" => "up", "left" => "right", _ => "left" };
+            if let Some(t) = scenery.heights.get(&c.map).and_then(|n| n.edge_tints.get(opposite)) {
+                edges.push((c.direction.clone(), *t, true));
+            }
+        }
+    }
+    move |x: f32, z: f32| {
+        let depth = |dir: &str| match dir { "up" => z + 0.5, "down" => h - 0.5 - z, "left" => x + 0.5, _ => w - 0.5 - x };
+        let nearest = edges.iter().min_by(|a, b| depth(&a.0).total_cmp(&depth(&b.0)));
+        match nearest {
+            None => [1., 1., 1.],
+            Some((_, t, false)) => *t,
+            Some((dir, t, true)) => {
+                let k = (1. - depth(dir) / ROWS).clamp(0., 1.);
+                [1. + (t[0] - 1.) * k, 1. + (t[1] - 1.) * k, 1. + (t[2] - 1.) * k]
+            }
+        }
+    }
+}
+/// The ground of FireRed's cells as `spawn_own_ground` draws it, only on the samples `only` names (all when None),
+/// `down` tiles lower (BL-3103: under a model's own ground edge, a hair lower so the two never fight).
+#[allow(clippy::too_many_arguments)]
+fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     /// A quad rising more than this (tiles) across its corners is a face.
     const STEEP: f32 = 0.2;
     let step = 1. / g.res();
@@ -974,13 +1034,34 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
     // grass, soil, cliff: positions, normals, uvs, indices; then the soil laid over the grass, fading at
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
-    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 3] = Default::default();
+    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     for j in 0..nz {
         for i in 0..nx {
-            let (x0, z0) = (i as f32 * step - 0.5 - BEYOND, j as f32 * step - 0.5);
-            let (x1, z1) = (x0 + step, z0 + step);
-            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, g.at(x, z), z));
+            if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
+                continue;
+            }
+            // Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit
+            // (x0 + step drifted from the next quad's x0 and left hairline cracks at a grazing look, M2).
+            let (mut x0, mut z0) = (i as f32 * step - 0.5 - BEYOND, j as f32 * step - 0.5);
+            let (mut x1, mut z1) = ((i + 1) as f32 * step - 0.5 - BEYOND, (j + 1) as f32 * step - 0.5);
+            if only.is_some() {
+                // Ground drawn for a model's holes reaches a little past the map's edge, under the neighbour's
+                // ground (a hair lower), so no crack of sky shows along the seam.
+                const SKIRT: f32 = 0.25;
+                if i == 0 { x0 -= SKIRT }
+                if j == 0 { z0 -= SKIRT }
+                if i + 1 == nx { x1 += SKIRT }
+                if j + 1 == nz { z1 += SKIRT }
+            }
+            // Past the map's edge a corner takes the neighbour's ground there (WR-9): the ground drawn for a model's
+            // holes comes down to meet it, leaving no slit under a raised edge.
+            let (wf, hf) = (m.width() as f32 - 0.5, m.height() as f32 - 0.5);
+            let height = |x: f32, z: f32| {
+                let outside = x < -0.5 || z < -0.5 || x > wf || z > hf;
+                (if outside { beyond(x, z) } else { None }).unwrap_or_else(|| g.at(x, z))
+            };
+            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, height(x, z) - down, z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             let k = if rise > STEEP { 2 } else { 0 };
@@ -995,6 +1076,8 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
                 part.2.push(if k == 2 { [p.x + p.z, -p.y * 2.] } else { [p.x, p.z] });
+                let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
+                part.4.push([t[0], t[1], t[2], 1.]);
             }
             part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             // Soil over the grass where a path is near, fading out over its edge (owner: softer path edges).
@@ -1020,7 +1103,7 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             .with_inserted_indices(Indices::U32(soil.3));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_path_soft.clone()), Transform::from_translation(origin())));
     }
-    for (k, (pos, nrm, uv, idx)) in parts.into_iter().enumerate() {
+    for (k, (pos, nrm, uv, idx, colour)) in parts.into_iter().enumerate() {
         if idx.is_empty() {
             continue;
         }
@@ -1028,10 +1111,169 @@ fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
             .with_inserted_indices(Indices::U32(idx));
         let material = [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone();
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
+}
+/// BL-3103: where the area's own model has no ground (past its edge, short of the map's), the ground is drawn
+/// from the height map, one sample round each hole so it tucks under the model's edge.
+fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
+    if g.holes.is_empty() {
+        return;
+    }
+    let cols = g.columns();
+    let fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
+    spawn_ground(c, a, meshes, m, g, Some(&fill), 0.012, tint, beyond);
+}
+/// WR-9 (build session's review, M2): no view goes through the world. An area model is a shell: where its
+/// pieces meet the ground the game draws (a planter's open end over the ground drawn for its holes) a slit can open
+/// into its inside, and through it the clear colour showed as sky. Under every map drawn from a Let's Go area lies an
+/// earth floor below its lowest ground (and below any pond's bed), reaching as far past the map as the border fill
+/// (S2) and a few tiles more, so a slit, or a crack where two grounds of different resolution meet, shows earth.
+///
+/// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
+/// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
+/// this ground's finer steps at a ledge: there the line of sight went out under the fill at a shallow angle.
+fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool) {
+    /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
+    const DEPTH: f32 = 2.5;
+    /// Under ground the game draws itself: how far under its lowest corner in each tile.
+    const UNDER: f32 = 0.35;
+    const WIDER_OWN: i32 = 12;
+    if own {
+        let (w, h) = (m.width() as i32, m.height() as i32);
+        let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        let at = |x: f32, z: f32| g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
+        // One height per tile corner (the lowest ground within a tile of it), shared by the four quads round it, so
+        // the floor has no steps to see through.
+        let corner = |x: i32, z: i32| {
+            let (cx, cz) = (x as f32 - 0.5, z as f32 - 0.5);
+            let mut low = f32::MAX;
+            for k in 0..=4 {
+                for l in 0..=4 {
+                    low = low.min(at(cx - 1. + k as f32 * 0.5, cz - 1. + l as f32 * 0.5));
+                }
+            }
+            low - UNDER
+        };
+        for z in -WIDER_OWN..h + WIDER_OWN {
+            for x in -WIDER_OWN..w + WIDER_OWN {
+                let first = pos.len() as u32;
+                for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
+                    pos.push([(x + dx) as f32 - 0.5, corner(x + dx, z + dz), (z + dz) as f32 - 0.5]);
+                    uv.push([(x + dx) as f32, (z + dz) as f32]);
+                }
+                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+        }
+        let n = pos.len();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+        return;
+    }
+    let y = g.lowest() - DEPTH;
+    /// Tiles past the map's edge: the border fill's 8, and 4 more for a slit's line of sight under it.
+    const WIDER: f32 = 12.;
+    let (x0, z0, x1, z1) = (-0.5 - WIDER, -0.5 - WIDER, m.width() as f32 - 0.5 + WIDER, m.height() as f32 - 0.5 + WIDER);
+    let points = [[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]];
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.to_vec())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+}
+/// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
+/// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
+fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g: Option<&models::Heights>, kit_pass: bool) {
+    use super::world_fill::Filler;
+    let trees: Vec<Vec2> = g.map(|g| g.trees.clone()).unwrap_or_default();
+    let cover = |x: i32, z: i32| g.map_or(0., |g| g.covered(x, z));
+    let ground = |x: f32, z: f32| g.map_or(0., |g| g.at(x, z));
+    // The buildings' drawn boxes: the area's own (the import measures them), or the kit's house and lab props.
+    let boxes: Vec<[f32; 4]> = match g {
+        Some(g) if !g.buildings.is_empty() => g.buildings.clone(),
+        _ => m.props.iter().filter(|p| ["house", "lab"].contains(&p.kind.as_str()))
+            .map(|p| [p.at.0 as f32 - 0.5, (p.at.0 + p.size.0) as f32 - 0.5, p.at.1 as f32 - 0.5, (p.at.1 + p.size.1) as f32 - 0.5]).collect(),
+    };
+    for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass && g.is_some()) {
+        let (x, z) = (cell.0 as f32, cell.1 as f32);
+        let at = Vec3::new(x, ground(x, z), z);
+        match kind {
+            Filler::Bush => {
+                let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
+                // M1: clear of every building (world_fill::bush_spot).
+                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes);
+                let at = Vec3::new(bx, ground(bx, bz), bz);
+                match &a.kit_bush {
+                    // Let's Go's small tree at 0.6: about 1.3 tiles across and 1.2 high, so neighbours join.
+                    Some(bush) => piece(c, bush, at, seed, 0.6 * size, 0.01),
+                    None => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
+                }
+            }
+            Filler::Fence { along_x } => {
+                if let Some((fence, len)) = &a.kit_fence {
+                    let turn = if along_x { Quat::IDENTITY } else { Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) };
+                    c.spawn((geo(), SceneRoot(fence.clone()), Transform::from_translation(at + origin()).with_rotation(turn).with_scale(Vec3::new(1. / len.max(0.1), 1., 1.))));
+                }
+            }
+            Filler::Sign => {
+                if let Some(sign) = &a.kit_signpost {
+                    c.spawn((geo(), SceneRoot(sign.clone()), Transform::from_translation(at + origin())));
+                }
+            }
+        }
+    }
+}
+/// WR-5, WR-6: a light rounded lip along every ledge's upper edge, from the first ledge cell's west edge to the last
+/// one's east edge, on the high ground just above the drop, so a ledge reads from above and from every side.
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32) {
+    const R: f32 = 0.09;
+    const RING: usize = 7;
+    const STEP: f32 = 0.125;
+    let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    for run in super::world_fill::ledge_runs(m) {
+        // The drop is at the run's south edge; the lip sits on the high side, its outer face over the drop.
+        let edge = run.row as f32 + 0.5;
+        let zc = edge - R * 0.7;
+        let (x0, x1) = (run.from as f32 - 0.5, run.to as f32 + 0.5);
+        let n = ((x1 - x0) / STEP).round().max(1.) as usize;
+        let first = pos.len() as u32;
+        for k in 0..=n {
+            let x = x0 + (x1 - x0) * k as f32 / n as f32;
+            let y = top(x, edge - 0.2);
+            // Half a ring from south (over the drop) round the top to north (over the high ground).
+            for r in 0..RING {
+                let t = std::f32::consts::PI * r as f32 / (RING - 1) as f32;
+                let (sz, sy) = (t.cos(), t.sin());
+                pos.push([x, y + sy * R * 0.8, zc + sz * R]);
+                nrm.push(Vec3::new(0., sy, sz).normalize().to_array());
+                uv.push([x, r as f32 / (RING - 1) as f32]);
+            }
+        }
+        for k in 0..n as u32 {
+            for r in 0..(RING - 1) as u32 {
+                let a0 = first + k * RING as u32 + r;
+                let b0 = a0 + RING as u32;
+                idx.extend([a0, b0, a0 + 1, a0 + 1, b0, b0 + 1]);
+            }
+        }
+    }
+    if idx.is_empty() {
+        return;
+    }
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_lip.clone()), Transform::from_translation(origin())));
 }
 /// S2 (SW-5): the world never ends in view. Outside every map in view, out to `FILL` tiles from the nearest,
 /// FireRed's border pattern of that map is drawn: the ground at the height of the map's edge, and its tree
@@ -1267,8 +1509,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 ]
                 .contains(&mid);
                 if tree_tile && !covered {
-                    if x % 2 == 0 && z % 2 == 0 {
-                        let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
+                    // On Let's Go ground a tree stands over the blocked cells of its block, not over FireRed's
+                    // walkable tree tops (WR-4); elsewhere in the middle of the block, as before.
+                    if let Some((tx, tz)) = super::world_fill::tree_spot(m, x as i32, z as i32, terrain) {
                         if terrain && lg_tree_near(tx, tz) {
                             // a Let's Go tree already stands here
                         } else if kit {
@@ -1632,17 +1875,41 @@ pub(super) fn rebuild(
                 }
             }
         }
-        if (!lg || scenery.overlay.contains(id.as_str())) && !drawn.contains(&map_tag(id)) {
+        let overlay = scenery.overlay.contains(id.as_str());
+        if !drawn.contains(&map_tag(id)) {
             // A map without a Let's Go height map stands at its base height (S2a), level with its neighbour.
             let base = if scenery.heights.contains_key(id.as_str()) { 0. } else { scenery.ground(preferences.letsgo_scenery, id, 0., 0.) };
             ORIGIN.with(|v| v.set(*o + Vec3::Y * base));
             TAG.with(|t| t.set(map_tag(id)));
             let ground = if lg { scenery.heights.get(id.as_str()) } else { None };
             let own = lg && scenery.own_ground.contains(id.as_str());
-            if let (true, Some(g)) = (own, ground) {
-                spawn_own_ground(&mut c, &a, &mut meshes, map, g);
+            let tint = ground_tint(&s.world, &scenery, id);
+            if !lg || overlay {
+                if let (true, Some(g)) = (own, ground) {
+                    spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint);
+                }
+                spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own);
             }
-            spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own);
+            // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
+            // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
+            if lg && kit.ready {
+                if let Some(g) = ground {
+                    spawn_floor(&mut c, &a, &mut meshes, map, g, own);
+                }
+                if let (false, Some(g)) = (overlay, ground) {
+                    // The ground of the map beside this one at a point of this map's frame.
+                    let beyond = |x: f32, z: f32| {
+                        cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
+                            .filter(|(n, _, _)| n.id != *id)
+                            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z))
+                    };
+                    spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
+                }
+                spawn_fillers(&mut c, &a, map, ground, overlay);
+                if let (true, Some(g)) = (own, ground) {
+                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z));
+                }
+            }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
             TAG.with(|t| t.set(0));
         }
@@ -1693,6 +1960,7 @@ pub(super) fn animate(
     shift: Res<WorldShift>,
     scenery: Res<models::Scenery>,
     mut close: ResMut<CameraClose>,
+    view: Res<super::world_shots::ViewOverride>,
 ) {
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -1790,6 +2058,8 @@ pub(super) fn animate(
                 break;
             }
         }
+        // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
+        let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
         rig.1 = boom;
         // Ride over Let's Go terrain instead of collapsing into the player on slopes.

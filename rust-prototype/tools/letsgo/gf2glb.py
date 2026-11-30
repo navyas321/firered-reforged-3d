@@ -234,9 +234,56 @@ def choose(shader, mat, m, tri_n, tri_c):
 
 BUILDING_MATS = ('house', 'rooftile', 'window', 'doorway', 'tile01', 'lab')
 
-def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None):
+def components(n, polys):
+    """The connected parts of a mesh (vertices joined by faces): lists of vertex indices, in a fixed order (by
+    their lowest vertex), so world_fit and convert name the same part (group, lowest vertex) alike."""
+    parent = list(range(n))
+    def find(v):
+        while parent[v] != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+    for f in polys:
+        for t in range(0, len(f) - 2, 3):
+            ra = find(f[t])
+            for v in (f[t + 1], f[t + 2]):
+                rv = find(v)
+                if rv != ra:
+                    parent[rv] = ra
+    out = {}
+    for v in range(n):
+        out.setdefault(find(v), []).append(v)
+    return sorted(out.values(), key=min)
+
+def light_mask(m, mesh, cols, texdir):
+    """WR-11: a material whose light comes through a mask on its second UV set (Let's Go's doorways: `LightMask_uv1`,
+    bright at the opening and dark inside) has that mask baked into its vertices' colours, so the doorway reads as a
+    dark opening rather than a recess in the wall's colour. Returns {vertex: factor} for the mesh, or {}."""
+    if 4 not in cols:
+        return {}
+    out = {}
+    for poly in mesh['polys']:
+        mat = m['materials'][poly['material']]
+        name = next((tex_name(m, mat, s) for s, _ in mat['maps'] if s.startswith('LightMask')), None)
+        path = os.path.join(texdir, name + '.png') if name else None
+        if not path or not os.path.exists(path):
+            continue
+        from PIL import Image
+        img = Image.open(path).convert('L')
+        w, h = img.size
+        for v in set(poly['faces']):
+            u, vv = cols[4][v][:2]
+            x = min(max(int((u % 1.0) * w), 0), w - 1)
+            y = min(max(int((vv % 1.0) * h), 0), h - 1)
+            # The mask is the light that does NOT reach: 1 at the opening, 0 deep inside.
+            out[v] = 1.0 - img.getpixel((x, y)) / 255.0
+    return out
+
+def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
+    shift: {(group index, lowest vertex of a connected part): (dx, dz) in model units} (world_fit.fit_moves): each
+    part named moves as one (buildings onto their doors' entry tiles, signs onto FireRed's sign cells).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
     m = gfbmdl.load(open(mdl_path, 'rb').read())
     g = GLB()
@@ -253,7 +300,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         else:
             g.j['nodes'][b['parent']].setdefault('children', []).append(i)
     skipped = set()
-    for grp in m['groups']:
+    for gi, grp in enumerate(m['groups']):
         bone = bones[grp['bone']] if grp['bone'] < len(bones) else None
         if bone and not sky and bone['name'].startswith('sky'):
             continue
@@ -273,6 +320,15 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         x, z = x + dx, z + dz
                         break
                 moved.append((x, y, z))
+            pos = moved
+        if shift:
+            moved = list(pos)
+            for comp in components(len(pos), [p['faces'] for p in mesh['polys']]):
+                d = shift.get((gi, min(comp)))
+                if d and (d[0] or d[1]):
+                    for v in comp:
+                        x, y, z = moved[v]
+                        moved[v] = (x + d[0], y, z + d[1])
             pos = moved
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
@@ -308,7 +364,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             nrm = canopy_normals(pos, nrm, tree_v)
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
-        ca = g.acc([tuple(x / 255.0 for x in c) for c in cols[7]], 'VEC4') if 7 in cols else None
+        mask = light_mask(m, mesh, cols, texdir)
+        colours = [tuple(x / 255.0 for x in c) for c in cols[7]] if 7 in cols else ([(1.0, 1.0, 1.0, 1.0)] * n if mask else None)
+        if mask:
+            colours = [(c[0] * mask.get(v, 1.0), c[1] * mask.get(v, 1.0), c[2] * mask.get(v, 1.0), c[3]) for v, c in enumerate(colours)]
+        ca = g.acc(colours, 'VEC4') if colours is not None else None
         u1 = g.acc([tuple(u[:2]) if not flipv else (u[0], 1 - u[1]) for u in cols[4]], 'VEC2') if 4 in cols else None
         uv_acc = {}
         def uva(t):

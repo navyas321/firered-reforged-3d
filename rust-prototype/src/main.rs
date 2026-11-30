@@ -41,6 +41,7 @@ mod scenery_fit;
 mod persistence;
 mod presentation;
 mod slice_start;
+mod setup_marker;
 mod story_bot;
 mod smoke;
 mod motion_probe;
@@ -50,6 +51,8 @@ mod roam_smoke;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
+mod world_shots;
+mod world_fill;
 mod portraits;
 mod start_menu;
 mod style_sheet;
@@ -372,6 +375,10 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
+    // BL-3107: Setup at work in this folder: say so and close, before any window (never in a test run).
+    if setup_marker::stop_if_updating(&base, test_run(&args)) {
+        return;
+    }
     // A smoke's old result file goes before anything can fail, so it cannot pass for this run's.
     smoke_report::clear(&base, &args);
     let path = if base.join("data/world.json").exists() {
@@ -813,6 +820,10 @@ fn main() {
     }
     if battle_smoke {
         prefs.battle_slice = true;
+        // The rival battle is built from the save (BL-3113): the smoke's new game gets the quick start's CHARMANDER.
+        if persistence.state.party.is_empty() {
+            slice_start::give(&mut persistence, 1).expect("battle smoke's starter");
+        }
     }
     // ResetMenuAndMonGlobals seeds transient wild RNG on session initialization.
     let field = field_screen::Field::new(persistence.state.rng.next16());
@@ -1014,6 +1025,10 @@ fn main() {
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
+        // Pictures of the world from given places and camera directions (--capture <dir> --shots <file>).
+        .insert_resource(world_shots::WorldShots::from_args(&args))
+        .init_resource::<world_shots::ViewOverride>()
+        .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
@@ -1059,7 +1074,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, start_menu::controls, input).chain(),
+                (menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -1101,7 +1116,7 @@ fn input(
     mut session: ResMut<persistence::Session>,
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
-    (team, menu, bag, card, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, Res<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
+    (team, mut menu, bag, card, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
     mut title_screen: ResMut<launcher::Launcher>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
@@ -1140,11 +1155,8 @@ fn input(
                 *session = persistence::Session::open(files::path(&base, slot), true, &mut s.game, &world);
             }
             launcher::Act::New => {
-                // H-7: overwrites nothing. An autosave newer than every manual save is kept in the SAVE RECYCLE
-                // BIN before the new game's first autosave replaces it; SAVE proposes the first empty manual save.
-                if title_screen.newest == Some(files::Slot::Autosave) {
-                    let _ = files::remove(&base, files::Slot::Autosave);
-                }
+                // H-7: overwrites nothing now. The new game's first autosave replaces the AUTOSAVE; where that
+                // held a game no SAVE has, the launcher asked first (V3-4). SAVE proposes the first empty save.
                 let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
                 s.game = firered_native_prototype::Game::new(&world, "pallet");
                 *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);
@@ -1229,7 +1241,11 @@ fn input(
         p.speed_hint.left -= time.delta_secs();
     }
     if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
-        *battle = battle_screen::Screen::new(true);
+        // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
+        match battle_screen::Screen::practice(&session) {
+            Ok(practice) => *battle = practice,
+            Err(line) => session.notice = Some((line, 4.)),
+        }
     }
     let grab = p.third_person && p.captured && !p.menu && !battle.active && window.0.focused;
     window.1.visible = !grab;
@@ -1247,10 +1263,17 @@ fn input(
         interact: s.controls.interact,
         ..Default::default()
     };
-    // F5 saves while exploring.
+    // F5 saves while exploring (V3-8): this game's own current save, with no menu and no question; with no save
+    // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
     if keys.just_pressed(KeyCode::F5) && !p.menu && !battle.active && s.game.dialogue.is_none() {
-        let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-        session.notice = Some((line, 4.));
+        if start_menu::quick_save_direct(&session) {
+            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+            session.notice = Some((line, 4.));
+        } else if !menu.open {
+            menu.open = true;
+            menu.just_changed = true;
+            menu.open_save(&session);
+        }
     }
     if p.menu {
         s.controls = Input::default();
@@ -1952,8 +1975,9 @@ fn max_fps(cap: Res<MaxFps>, mut last: Local<Option<std::time::Instant>>) {
     *last = Some(std::time::Instant::now());
 }
 
-fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>) {
-    if c.path.is_none() {
+fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>, shots: Res<world_shots::WorldShots>) {
+    // With --shots the capture folder takes a sheet of pictures (world_shots), not the one picture.
+    if c.path.is_none() || shots.active() {
         return;
     }
     c.frame += 1;

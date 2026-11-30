@@ -77,11 +77,20 @@ try {
     $state = Join-Path $dir 'native-state.json'
     $ini = Join-Path $dir 'config.ini'
 
-    # 1. The version players have now.
+    # 1. The version players have now. It registers over the entry kept above, so the date the PC's own install
+    #    wrote is cleared first: a previous setup that writes no date must not show that one as its own (the
+    #    entry is put back whole at the end).
+    if ($hadEntry) { Remove-ItemProperty -Path $regPath -Name 'FireRedMade' -ErrorAction SilentlyContinue }
     $r = Invoke-Setup $Previous @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
     Test-Check 'previous version installs' ($r.Code -eq 0 -and [bool]$r.Json.ok) "(exit $($r.Code))"
     $old = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).DisplayVersion
     Test-Check 'previous version registered' ([bool]$old) "($old)"
+    # Its recorded date is the one that setup itself reports (--status, changing nothing; from 0.7.2), or absent;
+    # a setup that reports none records none.
+    $recorded = "$((Get-ItemProperty $regPath -ErrorAction SilentlyContinue).FireRedMade)"
+    $ps = Invoke-Setup $Previous @('--unattended', '--status', '--dir', $dir, '--result', $result)
+    $itsOwn = "$($ps.Json.update.setup.made)"
+    Test-Check "the previous version's recorded date is its own" (($recorded -eq '') -or ($itsOwn -ne '' -and $recorded -eq $itsOwn)) "(recorded '$recorded', its own '$itsOwn')"
 
     # 1a. The window's own question (D-234): this setup must offer itself as an update to that install, also
     #     when both carry one version number (a release published again) or the installed number is higher (a
@@ -104,6 +113,8 @@ try {
     $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
     Test-Check 'update exits 0' ($r.Code -eq 0) "(exit $($r.Code))"
     Test-Check 'update result ok' ([bool]$r.Json.ok) (($r.Json.parts | ForEach-Object { "$($_.part)=$($_.state)" }) -join ', ')
+    # BL-3107: Setup's marker (the game will not start while it is there) is gone once the update has ended.
+    Test-Check 'the update left no updating marker' (-not (Test-Path (Join-Path $dir '.fr3d-updating')))
     $new = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).DisplayVersion
     $newMade = "$((Get-ItemProperty $regPath -ErrorAction SilentlyContinue).FireRedMade)"
     Test-Check 'Add/Remove Programs shows the new version' ([bool]$new -and ($new -ne $old -or $newMade -ne $oldMade)) "($old -> $new, made '$oldMade' -> '$newMade')"

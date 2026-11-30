@@ -373,17 +373,22 @@ pub const MARKER: &str = ".fr3d-install";
 /// Every file the payload put in the game folder, one relative path a line (BL-2891): the next update
 /// removes the ones its own payload no longer has.
 pub const FILE_LIST: &str = ".fr3d-files";
+/// BL-3107: in the game folder while setup installs or updates it, holding the time it began (seconds since 1970).
+/// The game reads it at start and does not run (the game's setup_marker.rs has the same name); setup removes it
+/// when it ends, done or failed, and the game ignores one older than an hour (a setup that was killed).
+pub const UPDATING: &str = ".fr3d-updating";
 
-/// The player's own settings and save (kept on request when uninstalling): the save, its recovery point
-/// (written when the game closes without saving, BL-2862) and its backups.
+/// The player's own settings and saves (kept on request when uninstalling): the saves, the autosave, each save's
+/// previous file, and the folder `old saves` the game moved older versions' copies into (D-281, V3-6).
 pub fn is_save_file(name: &str) -> bool {
     name == "config.ini"
+        || name == "old saves"
         || (name.starts_with("native-state") && (name.ends_with(".json") || name.ends_with(".bak")))
 }
 
 /// Files setup itself adds besides the game files.
 pub fn is_setup_file(name: &str) -> bool {
-    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == FILE_LIST || name == ".setup-work" || name == crate::choices::FILE
+    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == FILE_LIST || name == UPDATING || name == ".setup-work" || name == crate::choices::FILE
 }
 
 /// True when `dir` can take an install: missing, empty, an existing install, or only the save and
@@ -578,6 +583,8 @@ mod tests {
         for f in ["config.ini", "native-state.json", "native-state.recovery.json", "native-state.bak", "native-state.reset-1.bak", "native-state-2.json", "native-state-3.json", "Setup.exe", "setup-log.txt"] {
             std::fs::write(dir.join(f), b"x").unwrap();
         }
+        // The folder the game moved older versions' copies into (V3-6) is the player's too.
+        std::fs::create_dir_all(dir.join("old saves")).unwrap();
         assert!(folder_is_ours_or_empty(&dir), "save + setup files only");
         std::fs::write(dir.join("holiday.jpg"), b"x").unwrap();
         assert!(!folder_is_ours_or_empty(&dir), "someone else's files");

@@ -9,7 +9,7 @@ use super::models::{self, Catalog, Character, Role};
 use super::ui_parts::Portrait;
 use std::collections::HashSet;
 use bevy::camera::primitives::Aabb;
-use bevy::camera::{RenderTarget, ScalingMode, visibility::RenderLayers};
+use bevy::camera::{RenderTarget, ScalingMode, visibility::{NoFrustumCulling, RenderLayers}};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use bevy::render::render_resource::{TextureDimension, TextureFormat};
@@ -273,7 +273,7 @@ fn reframe(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4]) -> (Vec3, f32) 
 pub(super) fn update(
     mut c: Commands,
     mut portraits: ResMut<Portraits>,
-    roots: Query<(&Character, &InheritedVisibility)>,
+    mut roots: Query<(&mut Character, &InheritedVisibility)>,
     children: Query<&Children>,
     meshes: Query<(&Aabb, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
@@ -302,6 +302,19 @@ pub(super) fn update(
                 return;
             }
             if portraits.frames == 0 {
+                // One pose for both passes and the copy (BL-3106): an idle that moves between the measure and the
+                // final picture (CATERPIE, measured crouched, drawn upright) put a head over the edge.
+                for e in &portraits.models {
+                    if let Ok((mut r, _)) = roots.get_mut(*e) {
+                        r.hold_at(0.);
+                    }
+                    // A skinned mesh is culled by its rest pose's box, not its posed one. MAGNEMITE rests on the
+                    // ground but floats in its idle, so the close second view left the rest box outside and drew
+                    // nothing. A portrait's one model is never culled.
+                    for part in children.iter_descendants(*e) {
+                        c.entity(part).insert(NoFrustumCulling);
+                    }
+                }
                 // Generously framed from the resting bounds, so the posed model is not cut in pass one.
                 for i in 0..portraits.models.len() {
                     let (Some((lo, hi)), Ok((mut t, mut p))) = (bounds(portraits.models[i], &children, &meshes), cameras.get_mut(portraits.cameras[i])) else { continue };
@@ -366,6 +379,25 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
     if portraits.phase == Phase::Measuring {
         portraits.drawn[slot] = drawn_box(&data, SIZE);
     } else {
+        // The final picture's own drawn box (BL-3106): a drawn pixel on the picture's edge means the model is cut.
+        let team = portraits.slots[slot];
+        let key = portraits.keys.get(team).cloned().unwrap_or_default();
+        match drawn_box(&data, SIZE) {
+            Some(b) if b[0] == 0 || b[1] == 0 || b[2] + 1 >= SIZE || b[3] + 1 >= SIZE => {
+                portraits.framing.push(format!("{key}: final drawn box {b:?} of {SIZE} TOUCHES THE EDGE"));
+            }
+            Some(b) => {
+                // The model fills its share of the picture (FILL), so no kind is framed tiny either.
+                let share = (b[2] - b[0] + 1).max(b[3] - b[1] + 1) as f32 / SIZE as f32;
+                let small = if share < FILL * 0.8 { " TOO SMALL" } else { "" };
+                portraits.framing.push(format!("{key}: final drawn box {b:?} of {SIZE}, clear of the edge, fills {share:.2}{small}"));
+            }
+            // Nothing in the final picture: said, and the card shows its other picture rather than an empty disc.
+            None => {
+                portraits.framing.push(format!("{key}: final picture EMPTY, nothing drawn; the card shows its other picture"));
+                portraits.blank[slot] = true;
+            }
+        }
         // A fresh picture from the copied pixels (the copy's own texture settings are for reading back,
         // not for drawing), kept on the CPU side too so the style sheet can save it.
         let still = Image::new(

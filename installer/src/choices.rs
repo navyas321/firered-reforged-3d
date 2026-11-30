@@ -284,6 +284,37 @@ mod tests {
         std::fs::write(&update, vec![9u8; 2048]).unwrap();
         let r = ready(&dir);
         assert_eq!(r.letsgo, None);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon and Bulbasaur's eyes."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes and the other Pokémon's eyes."]);
+    }
+
+    /// 0.7.4 changed the scenery's recipe and not only the Pokémon's: an update adds Let's Go again when the
+    /// scenery alone is older, and names the scenery's gains, not the Pokémon's, when a file has moved.
+    #[test]
+    fn scenery_made_by_an_older_version_is_added_again_by_an_update() {
+        let (_g, dir) = install("choices-scenery");
+        let mut scenery = notes::note("letsgo_scenery", vec![], "");
+        scenery.recipe = 2;
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), scenery]).unwrap();
+        let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
+        for (p, b) in [(&game, 1u8), (&keys, 3)] {
+            std::fs::write(p, vec![b; 2048]).unwrap();
+        }
+        let c = Choices { letsgo_game: remembered(&game, true), keys: remembered(&keys, false), ..Default::default() };
+        write(&dir, &c).unwrap();
+        // The Pokémon are current, the scenery is older, the files are where they were: added again, no line.
+        let r = ready(&dir);
+        assert_eq!(r.letsgo, Some((game.clone(), None, keys.clone())));
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        // The game file has moved: nothing is added, and the one line names what the scenery would gain.
+        std::fs::remove_file(&game).unwrap();
+        let r = ready(&dir);
+        assert_eq!(r.letsgo, None);
+        assert_eq!(r.missing.len(), 1, "{:?}", r.missing);
+        assert!(r.missing[0].contains("doors where you walk in"), "{}", r.missing[0]);
+        assert!(!r.missing[0].contains("eyes"), "the Pokémon are current: {}", r.missing[0]);
+        // Both current: an update has nothing to add.
+        std::fs::write(&game, vec![1u8; 2048]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], "")]).unwrap();
+        assert_eq!(ready(&dir), Ready::default());
     }
 }

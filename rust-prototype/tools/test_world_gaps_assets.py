@@ -1,0 +1,110 @@
+"""The world gaps report on the real imported world (design WORLD-reads-as-it-plays, section 4, tests 1, 2, 3 and 5's
+neighbours): needs data/world.json and the imported assets (the owner's files: run locally, never in CI; it says so
+and passes when they are missing).
+
+usage: python tools/test_world_gaps_assets.py [<assets folder that holds letsgo/scenery.json>]   (default: output/assets)
+
+Over every imported outdoor map:
+- no seam has a gap or a step over a hundredth of a tile on the cells open in both maps;
+- every drawn door stands within a tenth of a tile of its entry tile's face;
+- every map drawn by its own model lists its holes (the game draws ground there);
+- no filler's centre lies within a house's or lab's ground footprint (the area model's drawn box, or the kit's prop);
+- the lists (a) blocked tiles nothing shows, (a') open tiles that look blocked, doors not known from the files, and
+  ledges without a lip or a drop are no longer than tools/world_gaps_known.json says (the kit maps, W2), and empty
+  for any map it does not name: a map added later fails until it passes;
+- the owner's tiles by name: Pallet Town (11,0) and (11,1), Route 1 (22,31) and (23,31) show what blocks them, and
+  the exit seam at x 12 and 13 is one level.
+"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import world_gaps_report as r  # noqa: E402
+
+
+def report(assets):
+    out = os.path.join(assets, '..', 'world-gaps-test.json')
+    md = os.path.join(assets, '..', 'world-gaps-test.md')
+    r.main(['--world', os.path.join(ROOT, 'data', 'world.json'), '--assets', assets, '--out', md, '--json', out])
+    return json.load(open(out, encoding='utf-8'))
+
+
+def counts(m):
+    return dict(blocked_not_drawn=len(m['blocked_not_drawn']), open_looks_blocked=len(m['open_looks_blocked']),
+                doors_not_known=sum(1 for d in m['doors'] if not isinstance(d['door'], list)),
+                ledges_without_lip=sum(1 for x in m['ledges'] if not x['lip']),
+                ledges_without_drop=sum(1 for x in m['ledges'] if x['drop'] < 0.45))
+
+
+def check(rep, known, scenery, assets):
+    bad = []
+    for s in rep['seams']:
+        for x in s['rows']:
+            if x.get('open') and (abs(x['gap']) > 0.01 or abs(x['step']) > 0.01):
+                bad.append(f"seam {s['a']} {x['a_tile']} -> {s['b']} {x['b_tile']}: gap {x['gap']}, step {x['step']}")
+    for i, m in rep['maps'].items():
+        for d in m['doors']:
+            if isinstance(d['door'], list) and d['tiles_off'] > 0.1:
+                bad.append(f"{i}: door of {d['tile']} {d['tiles_off']} tiles off its face")
+        have = counts(m)
+        allowed = known.get(i, {})
+        for k, n in have.items():
+            if n > allowed.get(k, 0):
+                bad.append(f"{i}: {k} {n} (known: {allowed.get(k, 0)})")
+    for i, e in scenery.items():
+        if not e.get('overlay'):
+            h = json.load(open(os.path.join(assets, e['heights']), encoding='utf-8'))
+            if 'holes' not in h:
+                bad.append(f"{i}: drawn by its own model and its holes are not listed")
+    # M1: no filler stands inside a building: its centre is never within a house's or lab's ground footprint, and a
+    # bush's reach (world_fill.rs BUSH_REACH at its size) stays clear of it.
+    for i, m in rep['maps'].items():
+        for f in m['filled']:
+            x, z = f.get('at', f['tile'])
+            reach = r.BUSH_REACH * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0
+            for b in m['buildings']:
+                if r.box_gap(x, z, b) < reach - 1e-3 or (b[0] <= x <= b[1] and b[2] <= z <= b[3]):
+                    bad.append(f"{i}: a {f['kind']} filler of {f['tile']} at {[x, z]} reaches into a building ({b})")
+    # ... and the game's own input says so: under a building's footprint the height file's cover keeps a blocked cell
+    # from a filler (world_fill.rs fills a blocked cell under half covered).
+    for i, e in scenery.items():
+        h = json.load(open(os.path.join(assets, e['heights']), encoding='utf-8'))
+        m = rep['maps'][i]
+        world = json.load(open(os.path.join(ROOT, 'data', 'world.json'), encoding='utf-8'))
+        fm = next(x for x in world['maps'] if x['id'] == i)
+        sys.path.insert(0, os.path.join(HERE, 'letsgo'))
+        import world_fit
+        for x, z in sorted(world_fit.building_cells(fm, m['buildings'])):
+            if fm['tiles'][z][x] == 'X' and h.get('cover') and h['cover'][z][x] < 0.5:
+                bad.append(f"{i}: the game would stand a filler at {[x, z]}, a cell its building shows (cover {h['cover'][z][x]})")
+    own = {(i, tuple(b['tile'])) for i, m in rep['maps'].items() for b in m['blocked_not_drawn']}
+    for spot in [('pallet', (11, 0)), ('pallet', (11, 1)), ('route1', (22, 31)), ('route1', (23, 31))]:
+        if spot in own:
+            bad.append(f"the owner's tile {spot} shows nothing")
+    for s in rep['seams']:
+        if (s['a'], s['b']) == ('pallet', 'route1'):
+            for x in s['rows']:
+                if x['a_tile'][0] in (12, 13) and (x['gap'] or x['step']):
+                    bad.append(f"Pallet Town's exit at x {x['a_tile'][0]}: gap {x['gap']}, step {x['step']}")
+    return bad
+
+
+def main(argv):
+    assets = os.path.abspath(argv[1] if len(argv) > 1 else os.path.join(ROOT, 'output', 'assets'))
+    if not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')) or not os.path.exists(os.path.join(ROOT, 'data', 'world.json')):
+        print('skipped: no imported world here (needs your own game files)')
+        return 0
+    known = json.load(open(os.path.join(HERE, 'world_gaps_known.json'), encoding='utf-8'))['maps']
+    scenery = json.load(open(os.path.join(assets, 'letsgo', 'scenery.json'), encoding='utf-8'))
+    bad = check(report(assets), known, scenery, assets)
+    for b in bad:
+        print('FAIL', b)
+    print('ok' if not bad else f'{len(bad)} failure(s)')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

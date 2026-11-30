@@ -858,7 +858,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 48;
+const EXPECTED_CHECKS: usize = 49;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -1283,6 +1283,12 @@ pub(super) fn pad_smoke(
         32 => {
             let turn = battle.battle.turn as usize;
             t.check("Y opens the rival battle", battle.active, format!("battle.active = {}", battle.active));
+            // BL-3113 (D-296): the practice battle is the save's own first Pokemon against the rival FireRed pairs with it.
+            let own = session.state.party.iter().find(|m| m.hp != 0).map(|m| super::team_screen::species_name(&session.data, m.species).to_uppercase());
+            let rival = firered_native_prototype::starter::rival_trainer(&session.data, &session.state)
+                .and_then(|n| session.data.trainer(n)).map(|t| super::team_screen::species_name(&session.data, t.party[0].0).to_uppercase());
+            let shown = [battle.battle.mons[0].species.to_uppercase(), battle.battle.mons[1].species.to_uppercase()];
+            t.check("Y's rival battle is the team's own Pokemon against its rival", own.as_deref() == Some(shown[0].as_str()) && rival.as_deref() == Some(shown[1].as_str()), format!("{shown:?} (team {own:?}, rival {rival:?})"));
             t.check("held button does not leak into the battle", turn == t.mark_n, format!("turn {} -> {turn} while Y stayed held", t.mark_n));
             let ok = labels.iter().any(|l| l.starts_with("A  ")) && labels.iter().any(|l| l == "View  RETURN") && !labels.iter().any(|l| l == "Esc  RETURN");
             t.check("battle buttons name controller buttons", ok, format!("labels: {labels:?}"));

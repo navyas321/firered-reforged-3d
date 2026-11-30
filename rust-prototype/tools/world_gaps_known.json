@@ -1,0 +1,163 @@
+{
+ "_comment": "Known and counted (design WORLD-reads-as-it-plays W2, the kit maps): what the world gaps report still finds on each imported outdoor map. tools/test_world_gaps_assets.py fails when a count grows or a map not named here has any; lower a number when a fix brings it down. Pallet Town and Route 1 are at zero and are not named.",
+ "maps": {
+  "viridian": {
+   "blocked_not_drawn": 2,
+   "open_looks_blocked": 18,
+   "doors_not_known": 5,
+   "ledges_without_lip": 39,
+   "ledges_without_drop": 39
+  },
+  "route2": {
+   "blocked_not_drawn": 3,
+   "open_looks_blocked": 32,
+   "doors_not_known": 9,
+   "ledges_without_lip": 44,
+   "ledges_without_drop": 44
+  },
+  "route22": {
+   "ledges_without_lip": 67,
+   "ledges_without_drop": 67
+  },
+  "viridian_forest": {
+   "doors_not_known": 6
+  },
+  "pewter": {
+   "blocked_not_drawn": 11,
+   "open_looks_blocked": 29,
+   "doors_not_known": 7,
+   "ledges_without_lip": 35,
+   "ledges_without_drop": 35
+  },
+  "route3": {
+   "ledges_without_lip": 42,
+   "ledges_without_drop": 42
+  },
+  "route4": {
+   "blocked_not_drawn": 10,
+   "open_looks_blocked": 22,
+   "doors_not_known": 1,
+   "ledges_without_lip": 160,
+   "ledges_without_drop": 160
+  },
+  "mt_moon_b2f": {
+   "ledges_without_lip": 66,
+   "ledges_without_drop": 66
+  },
+  "cerulean": {
+   "blocked_not_drawn": 23,
+   "open_looks_blocked": 5,
+   "doors_not_known": 13,
+   "ledges_without_lip": 19,
+   "ledges_without_drop": 19
+  },
+  "route24": {
+   "ledges_without_lip": 14,
+   "ledges_without_drop": 14
+  },
+  "route25": {
+   "blocked_not_drawn": 2,
+   "doors_not_known": 1,
+   "ledges_without_lip": 10,
+   "ledges_without_drop": 10
+  },
+  "route5": {
+   "doors_not_known": 4,
+   "ledges_without_lip": 42,
+   "ledges_without_drop": 42
+  },
+  "route6": {
+   "doors_not_known": 3,
+   "ledges_without_lip": 27,
+   "ledges_without_drop": 27
+  },
+  "vermilion": {
+   "blocked_not_drawn": 3,
+   "open_looks_blocked": 4,
+   "doors_not_known": 10
+  },
+  "route11": {
+   "blocked_not_drawn": 16,
+   "doors_not_known": 2
+  },
+  "route9": {
+   "ledges_without_lip": 92,
+   "ledges_without_drop": 92
+  },
+  "route10": {
+   "doors_not_known": 3,
+   "ledges_without_lip": 28,
+   "ledges_without_drop": 28
+  },
+  "lavender": {
+   "doors_not_known": 6
+  },
+  "celadon": {
+   "blocked_not_drawn": 7,
+   "open_looks_blocked": 10,
+   "doors_not_known": 13,
+   "ledges_without_lip": 14,
+   "ledges_without_drop": 14
+  },
+  "route7": {
+   "blocked_not_drawn": 1,
+   "doors_not_known": 2,
+   "ledges_without_lip": 12,
+   "ledges_without_drop": 12
+  },
+  "route8": {
+   "doors_not_known": 2,
+   "ledges_without_lip": 10,
+   "ledges_without_drop": 10
+  },
+  "route16": {
+   "open_looks_blocked": 5,
+   "doors_not_known": 5
+  },
+  "route17": {
+   "ledges_without_lip": 8,
+   "ledges_without_drop": 8
+  },
+  "route18": {
+   "doors_not_known": 2
+  },
+  "route12": {
+   "blocked_not_drawn": 14,
+   "doors_not_known": 4
+  },
+  "route13": {
+   "blocked_not_drawn": 10,
+   "open_looks_blocked": 83
+  },
+  "route14": {
+   "blocked_not_drawn": 10,
+   "open_looks_blocked": 58,
+   "ledges_without_lip": 5,
+   "ledges_without_drop": 5
+  },
+  "route15": {
+   "open_looks_blocked": 131,
+   "doors_not_known": 2,
+   "ledges_without_lip": 55,
+   "ledges_without_drop": 55
+  },
+  "fuchsia": {
+   "blocked_not_drawn": 10,
+   "doors_not_known": 11,
+   "ledges_without_lip": 10,
+   "ledges_without_drop": 10
+  },
+  "safari_zone_center": {
+   "doors_not_known": 4
+  },
+  "safari_zone_east": {
+   "doors_not_known": 1
+  },
+  "safari_zone_north": {
+   "doors_not_known": 1
+  },
+  "safari_zone_west": {
+   "doors_not_known": 2
+  }
+ }
+}

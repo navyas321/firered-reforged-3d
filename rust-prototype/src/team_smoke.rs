@@ -879,7 +879,7 @@ pub(super) fn drive(
             sm.wait = 20;
         }
         33 => {
-            sm.check("with a saved file, YES asks FireRed's overwrite question", menu.open && menu.asking == Some(true) && menu.overwriting, format!("open {}, asking {:?}, overwriting {}", menu.open, menu.asking, menu.overwriting));
+            sm.check("with a saved file, YES asks FireRed's overwrite question", menu.open && menu.asking == Some(true) && matches!(menu.save_ask, Some(start_menu::SaveAsk::Overwrite(_))), format!("open {}, asking {:?}, question {:?}", menu.open, menu.asking, menu.save_ask));
             shot(sm, &mut c, "team-menu-overwrite");
             sm.step = 35;
             sm.wait = 10;

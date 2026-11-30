@@ -135,6 +135,14 @@ const TEAM: [(&str, u8, f32, Option<&str>, Option<Gender>); 6] = [
     ("MANKEY", 6, 0.0, None, None),
 ];
 
+/// The team's kinds: TEAM's, or up to six named with the hidden `--style-team a,b,c,d,e,f` (lower-case keys, as
+/// the models are named), so the portraits of every kind can be drawn six at a time (BL-3106).
+fn team_kinds() -> Vec<String> {
+    let args: Vec<String> = std::env::args().collect();
+    let named = args.iter().position(|a| a == "--style-team").and_then(|i| args.get(i + 1)).map(|v| v.split(',').map(|k| k.trim().to_uppercase()).filter(|k| !k.is_empty()).take(6).collect::<Vec<_>>());
+    named.filter(|k| !k.is_empty()).unwrap_or_else(|| TEAM.iter().map(|e| e.0.to_string()).collect())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
     mut c: Commands,
@@ -186,7 +194,7 @@ pub(super) fn drive(
             }
             s.place("route1", Cell(10, 6), Some(Cell(10, 5)));
             let Some(catalog) = catalog else { return };
-            let keys: Vec<String> = TEAM.iter().map(|e| e.0.to_lowercase()).collect();
+            let keys: Vec<String> = team_kinds().iter().map(|k| k.to_lowercase()).collect();
             portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
             sheet.stage = Stage::Portraits;
             sheet.frames = 0;
@@ -216,8 +224,9 @@ pub(super) fn drive(
                 sheet.notes.push("wide portraits: not every model was ready in time".into());
             }
             sheet.notes.extend(portraits.framing.iter().map(|f| format!("wide portrait framing: {f}")));
-            for (i, img) in portraits.images.iter().enumerate() {
-                save_picture(&images, img, &dir.join(format!("portrait-{}.png", WIDE[i].to_lowercase())));
+            // draw() adds RED after the kinds asked for (the Trainer Card's): only the four wide kinds are saved.
+            for (img, name) in portraits.images.iter().zip(WIDE) {
+                save_picture(&images, img, &dir.join(format!("portrait-{}.png", name.to_lowercase())));
             }
             set_size(MENU_SIZES[0]);
             sheet.root = Some(spawn_wide(&mut c, &kit, &portraits.pictures()));
@@ -279,7 +288,9 @@ fn make_team(session: &mut persistence::Session) -> Result<(), String> {
     let persistence::Session { data, state, .. } = session;
     let mut rng = firered_native_prototype::core::Rng { state: 11, calls: 0 };
     state.party.clear();
-    for (kind, level, share, status, _) in TEAM {
+    let kinds = team_kinds();
+    for (i, kind) in kinds.iter().enumerate() {
+        let (_, level, share, status, _) = TEAM[i.min(TEAM.len() - 1)];
         let id = data.id(&format!("SPECIES_{kind}"))?;
         let mut m = firered_native_prototype::core::Pokemon::create(data, &mut rng, id, level, 0, None, firered_native_prototype::core::OtId::Player, 1)?;
         m.hp = (f32::from(m.stats[0]) * share).round() as u16;

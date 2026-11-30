@@ -34,7 +34,7 @@ pub(super) fn update(
 /// Source equivalents: EventScript_ChoseStarter (givemon level 5), the dex scene in
 /// PalletTown_ProfessorOaksLab_EventScript_ProfOak (5 Poke Balls, FLAG_SYS_POKEDEX_GET)
 /// and the scene vars those scripts leave behind.
-fn give(session: &mut persistence::Session, choice: usize) -> Result<(), String> {
+pub(super) fn give(session: &mut persistence::Session, choice: usize) -> Result<(), String> {
     let persistence::Session { data, state, .. } = session;
     let id = |name: &str| data.ids.get(name).copied().ok_or(format!("Missing {name}"));
     let species = id(&format!("SPECIES_{}", STARTERS[choice].to_uppercase()))?;
@@ -55,9 +55,12 @@ fn give(session: &mut persistence::Session, choice: usize) -> Result<(), String>
     ] {
         state.events.var_set(var, value)?;
     }
-    // Lab objects: the player's and the rival's balls, the rival and both Pokedexes are gone.
-    let rival_ball = [42, 40, 41][choice]; // rival takes the starter with the type advantage
-    for flag in [[40, 42, 41][choice], rival_ball, 45, 58] {
+    // The choice as FireRed records it (VAR_STARTER_MON), with the lab's two balls gone: the player's and the one the
+    // rival takes, found by name (BL-3113, D-296 RB-4, RB-5).
+    let var = firered_native_prototype::starter::var_of(STARTERS[choice]).ok_or("Not a starter")?;
+    firered_native_prototype::starter::record(&firered_native_prototype::actors::Data::source(), state, var)?;
+    // The rival and both Pokedexes are gone too.
+    for flag in [45, 58] {
         state.events.flag_set(flag);
     }
     let ball = id("ITEM_POKE_BALL")?;

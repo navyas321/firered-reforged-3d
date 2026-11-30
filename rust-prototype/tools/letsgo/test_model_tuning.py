@@ -1,0 +1,70 @@
+"""FT-5 (D-278): the fine-tune table's rows are checked by machine. A row whose pack or part does not exist fails; a
+row that gives what the general rule already gives fails (the rule has caught up: the row should go); a row of an
+unknown kind of correction is refused. The checks against the packs need your own Let's Go files
+(FIRERED_LETSGO_ROMFS) and are skipped without them; the table's own shape is checked always.
+Run: python -m pytest tools/letsgo/test_model_tuning.py (or run the file)."""
+import json, os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import model_tuning
+
+ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS', '')
+
+
+def test_an_unknown_kind_of_correction_is_refused():
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, 't.json')
+        json.dump({'rows': [{'pack': 'pm0001_00', 'part': 'EyeL', 'fix': 'paint_it_red', 'value': 1, 'why': 'x'}]}, open(p, 'w'))
+        try:
+            model_tuning.load(p)
+        except ValueError:
+            return
+        raise AssertionError('an unknown kind of correction was taken')
+
+
+def test_the_table_loads():
+    model_tuning.load()
+
+
+def test_every_row_names_a_real_part_and_changes_something():
+    rows = model_tuning.load()
+    if not rows:
+        return
+    if not ROMFS or not os.path.isdir(ROMFS):
+        try:
+            import pytest
+            pytest.skip("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        except ImportError:
+            print('skipped: FIRERED_LETSGO_ROMFS is not set')
+            return
+    from test_eyes import normal_model
+    from gf2glb import decode_vertices
+    import char2glb
+    failures = []
+    for r in rows:
+        path = os.path.join(ROMFS, 'bin', 'archive', 'pokemon', r['pack'] + '.gfpak')
+        if not os.path.exists(path):
+            failures.append('%s: no such pack' % r['pack'])
+            continue
+        m = normal_model(path)
+        mats = [(i, x) for i, x in enumerate(m['materials']) if x['name'] == r['part']]
+        if not mats:
+            failures.append('%s %s: no such part' % (r['pack'], r['part']))
+            continue
+        if r['fix'] == 'eye_rest_translate':
+            mi, mat = mats[0]
+            raw = []
+            for mesh in m['meshes']:
+                _, cols = decode_vertices(mesh)
+                for p in mesh['polys']:
+                    if p['material'] == mi and 3 in cols:
+                        raw += [cols[3][v] for v in set(p['faces'])]
+            if raw and tuple(char2glb.eye_rest_translate_by_rule(mat, raw)) == tuple(r['value']):
+                failures.append('%s %s: the row gives what the rule gives; remove it' % (r['pack'], r['part']))
+    assert not failures, '\n'.join(failures)
+
+
+if __name__ == '__main__':
+    test_an_unknown_kind_of_correction_is_refused()
+    test_the_table_loads()
+    test_every_row_names_a_real_part_and_changes_something()
+    print('ok')

@@ -43,14 +43,14 @@ mod tests {
     fn the_line_names_what_an_older_import_is_still_missing() {
         let dir = std::env::temp_dir().join(format!("fr3d-imports-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for f in ["music", "battle", "models"] {
+        for f in ["music", "battle", "models", "letsgo"] {
             std::fs::create_dir_all(dir.join(f)).unwrap();
         }
         // Nothing added at all: no line.
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":3}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":4}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // Older music: one gain (recipe 4, the repeat without a gap, BL-3051).
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
@@ -60,7 +60,19 @@ mod tests {
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
-        assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon and Bulbasaur's eyes"), "{:?}", still_missing(&dir));
+        assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon, Bulbasaur's eyes and the other Pokémon's eyes"), "{:?}", still_missing(&dir));
+        // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
+        // Route 1 (BL-3101 to BL-3104); from recipe 3, nothing.
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":4}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":3}]"#).unwrap();
+        assert_eq!(still_missing(&dir), None);
+        std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         // A newer version's import: no line for it.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
         assert!(!still_missing(&dir).unwrap().contains("music"));

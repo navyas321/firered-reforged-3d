@@ -14,8 +14,10 @@ NOT_GROUND = ('tree', 'miki', 'shadow', 'grass_s', 'flower', 'signboard', 'sky',
 def is_ground(name):
     return not any(k in name for k in NOT_GROUND)
 
-def heightmap(m, root, width, height, res=4):
-    """Return (res, grid[h*res][w*res]) of ground heights in tiles (None = no ground)."""
+def heightmap(m, root, width, height, res=4, holes=False):
+    """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
+    no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
+    there for a map drawn by its own model)."""
     tx, tz, s = root
     W, H = width * res, height * res
     grid = np.full((H, W), -1e9, dtype=np.float32)
@@ -53,6 +55,7 @@ def heightmap(m, root, width, height, res=4):
     # Holes (no Let's Go ground, e.g. beyond the model edge): copy the nearest sample in the column,
     # then the row, so the map edge continues level instead of dropping to zero.
     hole = grid < -1e8
+    missing = hole.copy()
     for i in range(W):
         col = grid[:, i]
         valid = np.where(~hole[:, i])[0]
@@ -64,10 +67,48 @@ def heightmap(m, root, width, height, res=4):
         valid = np.where(~hole[j])[0]
         for i in np.where(hole[j])[0]:
             grid[j, i] = grid[j, valid[np.argmin(np.abs(valid - i))]] if len(valid) else 0.0
-    return res, [[round(float(v), 3) for v in row] for row in grid]
+    out = [[round(float(v), 3) for v in row] for row in grid]
+    if holes:
+        return res, out, [[bool(v) for v in row] for row in missing]
+    return res, out
 
-def tree_filter(m, root, tiles):
-    """Return drop(material_name, (x, z) model centroid) culling Let's Go trees on FireRed walkable tiles."""
+WATER = ('sea', 'wave', 'water')
+
+def water_mask(models, root, width, height, res=4):
+    """Samples under a water surface of the area's models (materials named sea, wave or water): a hole in the ground
+    there is the water's bed, not a missing ground."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    mask = [[False] * W for _ in range(H)]
+    for m in models:
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode_vertices(mesh)
+            pts = [(p[0] * s + tx, p[2] * s + tz) for p in cols[0]]
+            for poly in mesh['polys']:
+                name = (m['materials'][poly['material']]['name'] or '').lower()
+                if not any(k in name for k in WATER):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                    xs = [(v[0] + 0.5) * res - 0.5 for v in (a, b, c)]
+                    zs = [(v[1] + 0.5) * res - 0.5 for v in (a, b, c)]
+                    d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
+                    if abs(d) < 1e-9:
+                        continue
+                    for j in range(max(0, math.floor(min(zs))), min(H - 1, math.ceil(max(zs))) + 1):
+                        for i in range(max(0, math.floor(min(xs))), min(W - 1, math.ceil(max(xs))) + 1):
+                            l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
+                            l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
+                            if l1 >= -1e-4 and l2 >= -1e-4 and 1 - l1 - l2 >= -1e-4:
+                                mask[j][i] = True
+    return mask
+
+def tree_filter(m, root, tiles, cull_walkable=True, ground=None):
+    """Return drop(material_name, (x, z) model centroid) culling Let's Go trees on FireRed walkable tiles (with
+    cull_walkable), and (WR-4, any map) the trees whose canopy covers more than half of a cell one can walk on, the
+    worst first, until none does; `ground(x, z)` in tiles is the ground under them."""
     tx, tz, s = root
     trunks = []
     for grp in m['groups']:
@@ -90,7 +131,57 @@ def tree_filter(m, root, tiles):
         if j < 0 or j >= len(tiles) or i < 0 or i >= len(tiles[0]):
             return True   # outside the FireRed map: keep the Let's Go backdrop
         return tiles[j][i] == 'X'
-    keep = [blocking(x, z) for x, z in trunks]
+    keep = [blocking(x, z) if cull_walkable else True for x, z in trunks]
+    if ground is not None and trunks:
+        import world_fit
+        tx, tz, s = root
+        nearest = lambda cx, cz: min(range(len(trunks)), key=lambda i: math.hypot(trunks[i][0] - cx, trunks[i][1] - cz))
+        samples = [set() for _ in trunks]
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode_vertices(mesh)
+            for poly in mesh['polys']:
+                if not any(k in (m['materials'][poly['material']]['name'] or '') for k in ('tree', 'miki')):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    vs = [cols[0][v] for v in f[t:t + 3]]
+                    cx, cz = sum(v[0] for v in vs) / 3, sum(v[2] for v in vs) / 3
+                    k = nearest(cx, cz)
+                    if math.hypot(trunks[k][0] - cx, trunks[k][1] - cz) > 200:
+                        continue
+                    tri = [(v[0] * s + tx, v[1] * s, v[2] * s + tz) for v in vs]
+                    g = ground(cx * s + tx, cz * s + tz)
+                    lo, hi = min(v[1] for v in tri) - g, max(v[1] for v in tri) - g
+                    if hi > world_fit.HIGH and lo < world_fit.OVERHEAD:
+                        samples[k] |= world_fit.tri_samples(tri)
+        W, H = len(tiles[0]), len(tiles)
+        walkable = lambda x, z: 0 <= x < W and 0 <= z < H and tiles[z][x] not in 'XW'
+        dropped = []
+        while True:
+            share = {}
+            for k, ss in enumerate(samples):
+                if keep[k]:
+                    for sx, sz in ss:
+                        share.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz, k))
+            worst = None
+            for (x, z), hits in share.items():
+                # Half or more (WR-4 allows up to half; the trees alone are kept under it, so with the ground's
+                # own low parts a cell does not tip over).
+                if walkable(x, z) and len({(a, b) for a, b, _ in hits}) >= world_fit.SUB * world_fit.SUB / 2:
+                    by = {}
+                    for _, _, k in hits:
+                        by[k] = by.get(k, 0) + 1
+                    k = max(by, key=by.get)
+                    if worst is None or by[k] > worst[1]:
+                        worst = (k, by[k])
+            if worst is None:
+                break
+            keep[worst[0]] = False
+            dropped.append(worst[0])
+        if dropped:
+            print('trees whose canopy covers a cell one can walk on, not drawn (WR-4):',
+                  [(round(trunks[k][0] * s + tx, 1), round(trunks[k][1] * s + tz, 1)) for k in dropped])
     def drop(name, c):
         if not any(k in name for k in ('tree', 'miki', 'shadow')):
             return False
