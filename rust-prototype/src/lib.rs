@@ -19,6 +19,7 @@ pub mod learn;
 pub mod people_models;
 pub mod ma0;
 pub mod roam;
+pub mod shops;
 pub mod route;
 pub mod sound;
 pub mod sound_names;
