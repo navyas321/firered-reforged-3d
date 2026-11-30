@@ -231,6 +231,10 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
+          # purpose (python tools/test_walkable_unchanged.py --record), never by accident.
+          python -I tools/test_walkable_unchanged.py
+          if ($LASTEXITCODE) { throw 'the walkable tiles differ from tools/walkable-sets.json (test_walkable_unchanged.py)' }
           # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
           python -I tools/test_import_sound.py
           if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }
