@@ -239,6 +239,9 @@ pub struct Mon {
     /// The held item's name as FireRed writes it (gItems[].name, "KING'S ROCK"), for B_LAST_ITEM; empty when unknown.
     #[serde(default)]
     pub held_item_name: String,
+    /// The party Pokemon's PP Ups, two bits a slot (MON_DATA_PP_BONUSES), for CalculatePPWithBonus (LEPPA BERRY).
+    #[serde(default)]
+    pub pp_bonuses: u8,
 }
 impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
@@ -322,6 +325,7 @@ impl Mon {
             friendship: None,
             held_item: None,
             held_item_name: String::new(),
+            pp_bonuses: 0,
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -457,6 +461,7 @@ impl Mon {
                 .then(|| core_data.ids.iter().find(|(k, v)| **v == pokemon.held_item && k.starts_with("ITEM_")))
                 .flatten()
                 .map(|(k, _)| k.clone()),
+            pp_bonuses: pokemon.pp_bonuses,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }

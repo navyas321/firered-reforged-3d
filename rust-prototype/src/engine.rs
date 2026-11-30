@@ -1550,6 +1550,39 @@ fn who(r: &Run, arg: &str) -> usize {
     }
 }
 
+/// The hold effect of a battler's item from the battle data's item_holds (ItemId_GetHoldEffect and its param).
+fn held_of(b: &Battle, data: &BattleData, side: usize) -> Option<crate::engine_items::Held> {
+    let (effect, param) = data.item_holds.get(b.mons[side].held_item.as_deref()?)?;
+    (effect != "HOLD_EFFECT_NONE").then(|| crate::engine_items::Held { effect: effect.clone(), param: *param as u8 })
+}
+
+/// ItemBattleEffects(ITEMEFFECT_NORMAL, side, moveTurn) for the built held items (D-275; battle_util.c 2552-2843): STARF
+/// through random_stat_up (it draws), the rest through engine_items::normal, then the item's own script. A hold
+/// effect not built yet does nothing (the battle gate, BATTLE-every-move-in-one-go.md 5c, keeps such a battle off the
+/// engine). MOVE_IS_PERMANENT is always true: TRANSFORM and MIMIC are not built.
+fn items_normal(b: &mut Battle, data: &BattleData, side: usize, move_turn: bool) -> Result<(), String> {
+    let Some(held) = held_of(b, data, side) else { return Ok(()) };
+    if !crate::engine_items::built(Some(&held)) || b.mons[side].hp == 0 {
+        return Ok(());
+    }
+    let used = if held.effect == "HOLD_EFFECT_RANDOM_STAT_UP" {
+        crate::engine_items::random_stat_up(&b.mons[side], &held, move_turn, || b.rng.next())
+    } else {
+        // CalculatePPWithBonus: the move's PP plus a fifth for each PP Up.
+        let (moves, ups) = (b.mons[side].moves.clone(), b.mons[side].pp_bonuses);
+        let max_pp = |i: usize| {
+            let base = moves.get(i).and_then(|m| move_of(data, m).ok()).map_or(0, |m| u16::from(m.pp));
+            let n = u16::from((ups >> (2 * i)) & 3);
+            (base + base * 20 * n / 100) as u8
+        };
+        crate::engine_items::normal(&mut b.mons[side], &held, move_turn, max_pp, |_| true)
+    };
+    match used {
+        Some(used) => apply_item(b, data, side, &used),
+        None => Ok(()),
+    }
+}
+
 /// D-275: what a held item did (engine_items: `normal`, `move_end`, `white_herb`, ...) said and done by its own script for
 /// its holder, as BattleScriptExecute runs it from ItemBattleEffects: the holder is the attacker and gBattleScripting.battler,
 /// gLastUsedItem its item. engine_items has already given a heal; FireRed gives it at the script's datahpupdate
@@ -3236,6 +3269,8 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                 _ => {}
             }
         }
+        // ENDTURN_ITEMS1 (after the abilities): ItemBattleEffects(ITEMEFFECT_NORMAL, battler, FALSE).
+        items_normal(b, data, side, false)?;
         // ENDTURN_LEECH_SEED (after INGRAIN, the end-of-turn abilities and the first item step): the seeded one
         // loses an eighth, the one that seeded it gains what it lost (LIQUID OOZE: loses it instead).
         let seed = b.mons[side].status3;
@@ -3360,6 +3395,9 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         }
         // ENDTURN_TAUNT (1027-1031): a turn less, silently.
         b.taunt_timer[side] = b.taunt_timer[side].saturating_sub(1);
+        // ENDTURN_ITEMS2 (battle_util.c 784-788; YAWN is not built): ITEMEFFECT_NORMAL again with moveTurn TRUE, so
+        // only what acts on a move's turn too acts here (a status berry for a status taken this turn; not LEFTOVERS).
+        items_normal(b, data, side, true)?;
     }
     // gRandomTurnNumber.
     b.rng.next();
@@ -3570,6 +3608,31 @@ mod tests {
         assert_eq!(b.mons[1].stages[0], 7, "{:?}", b.log);
         assert_eq!(b.used_held_item[1].as_deref(), Some("ITEM_LIECHI_BERRY"));
         assert!(!b.log.iter().any(|l| l.contains('{')), "every buffer filled: {:?}", b.log);
+    }
+
+    /// D-275 hooks at the end of the turn: LEFTOVERS gives a sixteenth with its line at ENDTURN_ITEMS1 only (ITEMS2
+    /// passes moveTurn TRUE) and stays; an ORAN BERRY below half is eaten once, at ITEMS1.
+    #[test]
+    fn held_items_act_at_the_end_of_the_turn() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 5);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = mon(&d, "Pidgey", 30, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        b.mons[0].hp = 10;
+        b.mons[0].held_item = Some("ITEM_LEFTOVERS".into());
+        b.mons[0].held_item_name = "LEFTOVERS".into();
+        b.mons[1].hp = b.mons[1].stats[0] / 2;
+        b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
+        b.mons[1].held_item_name = "ORAN BERRY".into();
+        let (max0, hp1) = (b.mons[0].stats[0], b.mons[1].hp);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].hp, 10 + (max0 / 16).max(1), "a sixteenth once: ITEMS2 passes moveTurn TRUE: {:?}", b.log);
+        assert_eq!(b.mons[0].held_item.as_deref(), Some("ITEM_LEFTOVERS"), "LEFTOVERS stays");
+        assert_eq!(b.mons[1].hp, hp1 + 10, "the ORAN BERRY once: {:?}", b.log);
+        assert_eq!((b.mons[1].held_item.clone(), b.used_held_item[1].as_deref()), (None, Some("ITEM_ORAN_BERRY")));
+        assert!(b.log.iter().any(|l| l.contains("LEFTOVERS")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
     }
 
     /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the
