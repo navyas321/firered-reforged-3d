@@ -203,6 +203,12 @@ pub fn kind(movement: u8) -> Kind {
     }
 }
 
+/// Whether the game has a rule for a movement type: it moves by `kind`, or it stands by FireRed's own rule
+/// (MOVEMENT_TYPE_NONE and FACE_UP / DOWN / LEFT / RIGHT face one way; INVISIBLE is not drawn).
+pub fn has_rule(movement: u8) -> bool {
+    kind(movement) != Kind::Stand || matches!(movement, 0x00 | 0x07..=0x0a | 0x4c)
+}
+
 /// What a person's next step would meet (GetCollisionInDirection, reduced to what the types read).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Meets {
@@ -1030,6 +1036,23 @@ mod tests {
         let m = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
         m.npcs[0].leaving = None;
         assert_eq!(crate::collision(&world, "pallet", p, game.elevation, d), Collision::None);
+    }
+
+    /// Guard (0.9.0 C-4 brief, point 3): every movement type the importer meets in the ten areas from Pallet Town to
+    /// Route 4 (every map of the world data before Cerulean City, rooms included) has its rule in the game, so a new
+    /// area cannot bring a person who stands still by accident: the count of types with no rule is zero.
+    #[test]
+    fn every_movement_type_from_pallet_town_to_route_4_has_its_rule() {
+        let data = Data::source();
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let end = world.maps.iter().position(|m| m.id == "cerulean").expect("Cerulean City in the world data");
+        let mut met: Vec<u8> = world.maps[..end].iter().flat_map(|m| data.maps[&m.id].objects.iter().map(|o| o.movement)).collect();
+        met.sort();
+        met.dedup();
+        let without: Vec<u8> = met.iter().copied().filter(|t| !has_rule(*t)).collect();
+        eprintln!("{} maps, movement types met: {:x?}; without a rule: {}", end, met, without.len());
+        assert!(met.len() > 5, "{met:x?}");
+        assert!(without.is_empty(), "movement types with no rule: {without:x?}");
     }
 
     /// The initial facings follow gInitialMovementTypeFacingDirections, and the types' kinds are FireRed's.
