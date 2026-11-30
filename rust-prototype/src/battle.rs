@@ -2166,12 +2166,20 @@ impl Battle {
         let recoil = (dealt / 4).max(1).min(self.mons[actor].hp);
         self.mons[actor].hp -= recoil;
         self.log.push(format!("{} is hit with recoil! {recoil} damage", self.mons[actor].name));
-        if self.mons[foe].hp == 0 {
-            self.resolve_faint(data, actor);
+        let _ = foe;
+        // The recoil script's tryfaintmon for the user runs before the target's; with both last Pokemon down
+        // checkteamslost gives LOST and WON, B_OUTCOME_DREW, which ends as a loss (battle_script_commands.c
+        // 3385-3413, battle_main.c 585).
+        if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
+            self.resolve_both_down(data, actor);
             return true;
         }
-        if self.mons[actor].hp == 0 {
-            self.resolve_faint(data, foe);
+        if self.mons[0].hp == 0 {
+            self.resolve_faint(data, 1);
+            return true;
+        }
+        if self.mons[1].hp == 0 {
+            self.resolve_faint(data, 0);
             return true;
         }
         false
@@ -2272,6 +2280,18 @@ impl Battle {
                     "The foe's Safeguard faded!".into()
                 });
             }
+        }
+    }
+    /// Both last Pokemon down after STRUGGLE: its user's recoil faint is said first, then the other's, then the
+    /// loss (checkteamslost's DREW).
+    fn resolve_both_down(&mut self, data: &Data, first: usize) {
+        self.log.push(format!("{} fainted.", self.mons[first].name));
+        if first == 1 {
+            self.resolve_faint(data, 1);
+        } else {
+            self.winner = Some(1);
+            let won = if self.is_wild { "Wild Pokémon won!" } else { "RIVAL won!" };
+            self.log.push(format!("{} fainted. {won}", self.mons[1].name));
         }
     }
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
@@ -4465,6 +4485,24 @@ mod tests {
     /// BL-3091: with every move out of PP, the player is told it has no moves left and STRUGGLES, a trainer's
     /// Pokemon STRUGGLES without being asked, each hit typeless with a quarter of the damage back; the battle goes
     /// on to its end and STRUGGLE's slot never stays.
+    #[test]
+    fn struggle_that_downs_both_is_a_loss_with_both_faints_mover_first() {
+        let data = Data::source();
+        let mut b = Battle::new(&data, 21);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = kind(&data, "Rattata", 30, &["MOVE_TACKLE"]);
+        b.mons[1] = kind(&data, "Pidgey", 5, &["MOVE_GROWL"]);
+        b.mons[0].pp = vec![0];
+        b.mons[0].hp = 1;
+        b.mons[1].hp = 1;
+        b.play(&data, 0).unwrap();
+        let mine = b.log.iter().position(|l| *l == format!("{} fainted.", b.mons[0].name));
+        let foe = b.log.iter().position(|l| l.starts_with(&format!("{} fainted. ", b.mons[1].name)));
+        assert!(mine.is_some() && mine < foe, "{:?}", b.log);
+        assert_eq!(b.winner, Some(1));
+    }
+
     #[test]
     fn out_of_pp_either_side_struggles_to_the_end() {
         let data = Data::source();
