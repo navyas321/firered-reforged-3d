@@ -33,11 +33,12 @@ pub(super) fn selection(
     team: &super::team_screen::Team,
     dex: &super::pokedex_screen::PokedexScreen,
     boxes: &super::boxes_screen::BoxesScreen,
+    shop: &super::shops::Shop,
     row: usize,
     launcher: &super::launcher::Launcher,
 ) -> String {
     format!(
-        "{}|{}/{:?}/{:?}|{}/{:?}/{:?}|{}/{}|{}/{:?}/{:?}|{}|{}",
+        "{}|{}/{:?}/{:?}|{}/{:?}/{:?}|{}/{}|{}/{:?}/{:?}|{}/{:?}/{}/{}/{:?}|{}|{}",
         menu.selection(),
         bag.pocket,
         bag.cursors,
@@ -50,6 +51,11 @@ pub(super) fn selection(
         boxes.box_id,
         boxes.cursor,
         boxes.actions,
+        shop.menu_cursor,
+        shop.mode,
+        shop.buy_cursor,
+        shop.pocket,
+        shop.sell_cursors,
         row,
         launcher.selection()
     )
@@ -59,7 +65,7 @@ pub(super) fn selection(
 #[derive(Default)]
 pub(super) struct Seen {
     windows: bool,
-    shape: [bool; 8],
+    shape: [bool; 9],
     selection: String,
     /// A confirm or back was pressed last frame.
     covered: bool,
@@ -71,7 +77,7 @@ pub(super) fn update(
     keys: Res<ButtonInput<KeyCode>>,
     p: Res<Preferences>,
     pad: Res<super::gamepad::Pad>,
-    (menu, bag, team, card, dex, boxes, launcher): (
+    (menu, bag, team, card, dex, boxes, launcher, shop): (
         Res<super::start_menu::StartMenu>,
         Res<super::bag_screen::BagScreen>,
         Res<super::team_screen::Team>,
@@ -79,14 +85,15 @@ pub(super) fn update(
         Res<super::pokedex_screen::PokedexScreen>,
         Res<super::boxes_screen::BoxesScreen>,
         Res<super::launcher::Launcher>,
+        Res<super::shop_screen::ShopScreen>,
     ),
     mut seen: Local<Seen>,
     mut sound: ResMut<SoundPlayer>,
 ) {
     // The windows that open on the field (the launcher is the title: FireRed's makes no opening sound).
-    let windows = menu.open || bag.open || team.open || card.open || dex.open || boxes.open || p.menu;
-    let shape = [menu.open, bag.open, team.open, card.open, dex.open, boxes.open, p.menu, launcher.open];
-    let now = selection(&menu, &bag, &team, &dex, &boxes, pad.row, &launcher);
+    let windows = menu.open || bag.open || team.open || card.open || dex.open || boxes.open || shop.shop.open || p.menu;
+    let shape = [menu.open, bag.open, team.open, card.open, dex.open, boxes.open, p.menu, launcher.open, shop.shop.open];
+    let now = selection(&menu, &bag, &team, &dex, &boxes, &shop.shop, pad.row, &launcher);
     if windows && !seen.windows {
         sound.sounds.hook("menu.open");
     } else if moved(&seen.selection, &now, shape == seen.shape && (windows || launcher.open), seen.covered) {
@@ -142,7 +149,8 @@ mod tests {
         let mut bag = BagScreen::default();
         bag.open_bag();
         let item = Some(("POTION", 5));
-        let sel = |b: &BagScreen| selection(&menu, b, &team, &dex, &boxes, 0, &launcher);
+        let shop = super::super::shops::Shop::default();
+        let sel = |b: &BagScreen| selection(&menu, b, &team, &dex, &boxes, &shop, 0, &launcher);
         let before = sel(&bag);
         bag.press(Press::Down, 1, item, "");
         assert!(!moved(&before, &sel(&bag), true, false), "one item: the cursor cannot move, nothing sounds");

@@ -556,39 +556,9 @@ impl Vm {
             "bufferstdstring" => {
                 let i = self.byte(data)? as usize;
                 let index = self.value(data, state)?;
-                let text = match index {
-                    0 => "COOL",
-                    1 => "BEAUTY",
-                    2 => "CUTE",
-                    3 => "SMART",
-                    4 => "TOUGH",
-                    5 => "COOL",
-                    6 => "BEAUTY",
-                    7 => "CUTE",
-                    8 => "SMART",
-                    9 => "TOUGH",
-                    10 => "ITEMS",
-                    11 => "KEY ITEMS",
-                    12 => "POKEMON BALLS",
-                    13 => "TMs & HMs",
-                    14 => "BERRIES",
-                    15 => "BOULDERBADGE",
-                    16 => "CASCADEBADGE",
-                    17 => "THUNDERBADGE",
-                    18 => "RAINBOWBADGE",
-                    19 => "SOULBADGE",
-                    20 => "MARSHBADGE",
-                    21 => "VOLCANOBADGE",
-                    22 => "EARTHBADGE",
-                    23 => "COINS",
-                    24 => "ITEMS POCKET",
-                    25 => "KEY ITEMS POCKET",
-                    26 => "POKE BALLS POCKET",
-                    27 => "TM CASE",
-                    28 => "BERRY POUCH",
-                    _ => return Err(format!("Unknown std string {index}")),
-                };
-                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = text.into();
+                // gStdStringPtrs (script_menu.c 574): FireRed's own words, imported (tools/import_core.py).
+                let text = core.text.std_strings.get(usize::from(index)).ok_or_else(|| format!("Unknown std string {index}"))?;
+                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = text.clone();
             }
             "applymovement" | "applymovementat" => {
                 let id = self.value(data, state)?;
@@ -934,6 +904,36 @@ impl Vm {
         }
         Ok(None)
     }
+}
+
+/// S-7 pick-ups: the specials of FireRed's item scripts (data/scripts/obtain_item.inc), one place for the field and the
+/// tests. BufferTMHMMoveName (field_specials.c 2056-2066): for a TM or HM in VAR_0x8004 its move's name in the first
+/// string, TRUE; else FALSE. SetHiddenItemFlag (field_specials.c 158-161): the flag in VAR_0x8004 set. None: another.
+pub fn item_special(name: &str, destination: Option<u16>, strings: &mut [String; 3], core: &CoreData, state: &mut State) -> Option<Result<(), String>> {
+    match name {
+        "BufferTMHMMoveName" => Some((|| {
+            let item = state.events.var_get(0x8004)?;
+            let move_name = core.tm_hm_move(item).and_then(|m| core.text.move_name(m));
+            if let Some(n) = move_name {
+                strings[0] = n.to_string();
+            }
+            state.events.var_set(destination.unwrap_or(0x800d), u16::from(move_name.is_some())).map(|_| ())
+        })()),
+        "SetHiddenItemFlag" => Some(state.events.var_get(0x8004).map(|flag| {
+            state.events.flag_set(flag);
+        })),
+        _ => None,
+    }
+}
+
+/// A hidden item pressed (field_control_avatar.c 500-502): VAR_0x8005 its item, VAR_0x8004 its flag, VAR_0x8006 how
+/// many, as EventScript_HiddenItemScript reads them. Its item ITEM_NONE is coins (the script's own branch).
+pub fn hidden_item_vars(h: &crate::HiddenItem, core: &CoreData, state: &mut State) -> Result<(), String> {
+    let item = *core.ids.get(&h.item).ok_or_else(|| format!("Unknown hidden item {}", h.item))?;
+    state.events.var_set(0x8005, item)?;
+    state.events.var_set(0x8004, h.flag)?;
+    state.events.var_set(0x8006, h.quantity)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1304,5 +1304,223 @@ mod tests {
         }
         assert_eq!(state.party[0].hp, max_hp);
         assert!(state.party[0].pp[0] > 0);
+    }
+
+
+    /// S-7 pick-ups: one pick-up script run to its end as the field runs it: the item specials by `item_special`,
+    /// removeobject by `Actors::remove` (its flag set), no question asked. The texts shown (by address) and the strings.
+    fn pick_up(field: &Data, core: &CoreData, state: &mut State, actors: &mut crate::actors::Actors, label: &str) -> Result<(Vec<u32>, [String; 3]), String> {
+        let mut vm = Vm::start(field, label)?;
+        let mut shown = Vec::new();
+        for _ in 0..256 {
+            match vm.run(field, core, state, 64)? {
+                Step::End => return Ok((shown, vm.strings.clone())),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Special { name, destination }) => {
+                    let mut strings = vm.strings.clone();
+                    item_special(&name, destination, &mut strings, core, state).ok_or(format!("special {name}"))??;
+                    vm.strings = strings;
+                }
+                Step::Host(Host::Object { command, id, .. }) if command == "removeobject" => actors.remove(id, state),
+                _ => {}
+            }
+        }
+        Err(format!("{label} did not end"))
+    }
+    /// Every item in the BAG, counted (any pocket).
+    fn items_held(state: &State) -> u32 {
+        state.bag.pockets.iter().flatten().filter(|s| s.item != 0).map(|s| u32::from(s.quantity)).sum()
+    }
+    /// One item's count in the BAG.
+    fn held(core: &CoreData, state: &State, item: &str) -> u16 {
+        let id = core.ids[item];
+        core.pocket(id).map_or(0, |p| state.bag.pockets[p].iter().filter(|s| s.item == id).map(|s| s.quantity).sum())
+    }
+    /// Takes one item ball of `map` (its object) in `state` as the field does: VAR_LAST_TALKED is its local id.
+    fn take_ball(field: &Data, core: &CoreData, actor_data: &crate::actors::Data, state: &mut State, map: &str, o: &crate::actors::Object) -> Result<(Vec<u32>, [String; 3], crate::actors::Actors), String> {
+        let mut actors = crate::actors::Actors::default();
+        actors.load(actor_data, map, state, &[])?;
+        state.events.var_set(0x800f, o.local_id)?;
+        let (shown, strings) = pick_up(field, core, state, &mut actors, &o.script)?;
+        Ok((shown, strings, actors))
+    }
+    /// Finds one hidden item in `state` as the field does (field::hidden_item_vars, then FireRed's script).
+    fn find_hidden(field: &Data, core: &CoreData, state: &mut State, h: &crate::HiddenItem) -> Result<(Vec<u32>, [String; 3]), String> {
+        hidden_item_vars(h, core, state)?;
+        pick_up(field, core, state, &mut crate::actors::Actors::default(), "EventScript_HiddenItemScript")
+    }
+
+    /// S-7 (E6, SO-8): every item ball and every hidden item of every imported map is picked up by FireRed's own script:
+    /// the item is in the BAG, its flag is set, FireRed's lines are said ("found one", or the TM's with its move, then
+    /// "put ... in the ... POCKET") and a ball is gone. Zero that cannot. Apart, counted: the story's own balls (a
+    /// starter, an ELECTRODE, the SILPH SCOPE: their scenes' scripts), the hidden items underfoot (the ITEMFINDER's) and
+    /// the GAME CORNER's coins (the COIN CASE's). All 87 balls and 93 hidden items are one of these.
+    #[test]
+    fn every_item_ball_and_hidden_item_can_be_picked_up() {
+        let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
+        let (found, found_n, tm, put) = (
+            field.labels["Text_FoundOneItem"],
+            field.labels["Text_FoundXItems"],
+            field.labels["Text_FoundTMHMContainsMove"],
+            field.labels["Text_PutItemAway"],
+        );
+        let (mut balls, mut story_balls, mut tms, mut hidden, mut underfoot, mut coins) = (0, 0, 0, 0, 0, 0);
+        let mut cannot = Vec::new();
+        let mut maps: Vec<_> = actor_data.maps.keys().cloned().collect();
+        maps.sort();
+        for map in &maps {
+            let m = &actor_data.maps[map];
+            for o in m.objects.iter().filter(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL") {
+                if !o.script.contains("_EventScript_Item") {
+                    story_balls += 1;
+                    continue;
+                }
+                balls += 1;
+                let mut state = State::new(&core, 42, 1234);
+                let before = items_held(&state);
+                match take_ball(&field, &core, &actor_data, &mut state, map, o) {
+                    Ok((shown, strings, actors)) => {
+                        let gone = !actors.actors.iter().any(|a| a.object.local_id == o.local_id && a.present);
+                        let said = shown.last() == Some(&put) && (shown.contains(&found) || shown.contains(&tm));
+                        if shown.contains(&tm) {
+                            tms += 1;
+                            if strings[0].is_empty() {
+                                cannot.push(format!("{map} {}: no move named", o.script));
+                            }
+                        }
+                        if !(gone && said && o.flag != 0 && state.events.flag_get(o.flag) && items_held(&state) > before) {
+                            cannot.push(format!("{map} {}: gone {gone} said {said} shown {shown:?}", o.script));
+                        }
+                    }
+                    Err(e) => cannot.push(format!("{map} {}: {e}", o.script)),
+                }
+            }
+            for h in &m.hidden {
+                if h.underfoot {
+                    underfoot += 1;
+                    continue;
+                }
+                if h.item == "ITEM_NONE" {
+                    coins += 1;
+                    continue;
+                }
+                hidden += 1;
+                let mut state = State::new(&core, 42, 1234);
+                let before = held(&core, &state, &h.item);
+                match find_hidden(&field, &core, &mut state, h) {
+                    Ok((shown, _)) => {
+                        let line = if h.quantity == 1 { found } else { found_n };
+                        let ok = shown == [line, put] && state.events.flag_get(h.flag) && held(&core, &state, &h.item) == before + h.quantity;
+                        if !ok {
+                            cannot.push(format!("{map} {} at {:?}: shown {shown:?}", h.item, h.at));
+                        }
+                    }
+                    Err(e) => cannot.push(format!("{map} {} at {:?}: {e}", h.item, h.at)),
+                }
+            }
+        }
+        assert_eq!(cannot, Vec::<String>::new(), "every one can be picked up");
+        assert!(tms > 0, "a TM ball says its move");
+        assert_eq!((balls, story_balls), (79, 8), "the 87 balls");
+        assert_eq!((hidden, underfoot, coins), (77, 4, 12), "the 93 hidden items");
+    }
+
+    /// S-7: with no room in the BAG the ball stays and its flag stays clear, FireRed's two lines said ("Obtained the
+    /// POTION!", "Too bad! The BAG is full..."); a hidden item likewise ("found one POTION!", the same refusal).
+    #[test]
+    fn a_full_bag_refuses_a_ball_and_a_hidden_item_in_firered_s_words() {
+        let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
+        let mut state = State::new(&core, 42, 1234);
+        let (potion, antidote) = (core.ids["ITEM_POTION"], core.ids["ITEM_ANTIDOTE"]);
+        let mut fillers: Vec<u16> = core.items.keys().copied().filter(|&i| i != 0 && i != potion && i != antidote && core.pocket(i) == Some(0)).collect();
+        fillers.sort();
+        assert!(fillers.len() >= state.bag.pockets[0].len());
+        for (slot, item) in state.bag.pockets[0].iter_mut().zip(fillers) {
+            (slot.item, slot.quantity) = (item, 1);
+        }
+        assert!(!state.bag.has_space(&core, potion, 1));
+        let bag = items_held(&state);
+        let forest = &actor_data.maps["viridian_forest"];
+        let ball = forest.objects.iter().find(|o| o.script == "ViridianForest_EventScript_ItemPotion").unwrap();
+        let (shown, strings, actors) = take_ball(&field, &core, &actor_data, &mut state, "viridian_forest", ball).unwrap();
+        assert_eq!(shown, [field.labels["Text_ObtainedTheX"], field.labels["Text_TooBadBagFull"]]);
+        assert_eq!(strings[1], "POTION");
+        assert!(!state.events.flag_get(ball.flag) && actors.actors.iter().any(|a| a.object.local_id == ball.local_id && a.present), "it stays");
+        let h = forest.hidden.iter().find(|h| h.item == "ITEM_POTION").unwrap();
+        let (shown, _) = find_hidden(&field, &core, &mut state, h).unwrap();
+        assert_eq!(shown, [field.labels["Text_FoundOneItem"], field.labels["Text_TooBadBagFull"]]);
+        assert!(!state.events.flag_get(h.flag));
+        assert_eq!(items_held(&state), bag, "nothing added");
+    }
+
+    /// S-7 on the first part's own maps: Viridian Forest's four balls (POKe BALL, ANTIDOTE, two POTIONs) and two hidden
+    /// items (POTION, ANTIDOTE) go into the BAG, said with FireRed's pocket names, and after a save and a load none of
+    /// them is there again. Route 1 has none (its clerk's POTION is his own giveitem). FireRed's std strings are the
+    /// runner's (gStdStringPtrs).
+    #[test]
+    fn viridian_forest_s_items_are_picked_up_and_stay_gone_and_route_1_has_none() {
+        let (field, core, actor_data) = (Data::source(), CoreData::source(), crate::actors::Data::source());
+        let route1 = &actor_data.maps["route1"];
+        assert!(route1.hidden.is_empty() && !route1.objects.iter().any(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL"));
+        assert_eq!(core.text.std_strings.len(), 29);
+        assert_eq!((core.text.std_strings[12].as_str(), core.text.std_strings[26].as_str()), ("POK\u{e9} BALLS", "POK\u{e9} BALLS POCKET"));
+        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let forest = &actor_data.maps["viridian_forest"];
+        let mut state = State::new(&core, 42, 1234);
+        let start = ["ITEM_POKE_BALL", "ITEM_ANTIDOTE", "ITEM_POTION"].map(|i| held(&core, &state, i));
+        // Before: the four balls are there and the two hidden items can be found.
+        let mut actors = crate::actors::Actors::default();
+        actors.load(&actor_data, "viridian_forest", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let balls: Vec<_> = forest.objects.iter().filter(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL").collect();
+        assert_eq!(balls.len(), 4);
+        assert!(balls.iter().all(|o| world.map("viridian_forest").npcs.iter().any(|n| n.local_id == o.local_id)));
+        assert_eq!(world.map("viridian_forest").hidden.len(), 2);
+        for o in &balls {
+            let (_, strings, _) = take_ball(&field, &core, &actor_data, &mut state, "viridian_forest", o).unwrap();
+            let pocket = if o.script.ends_with("PokeBall") { "POK\u{e9} BALLS POCKET" } else { "ITEMS POCKET" };
+            assert_eq!(strings[2], pocket, "{}", o.script);
+        }
+        for h in &forest.hidden {
+            find_hidden(&field, &core, &mut state, h).unwrap();
+        }
+        let now = ["ITEM_POKE_BALL", "ITEM_ANTIDOTE", "ITEM_POTION"].map(|i| held(&core, &state, i));
+        assert_eq!([now[0] - start[0], now[1] - start[1], now[2] - start[2]], [1, 2, 3]);
+        // A save and a load: the flags keep them gone.
+        let state: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        actors.load(&actor_data, "viridian_forest", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        assert!(balls.iter().all(|o| !world.map("viridian_forest").npcs.iter().any(|n| n.local_id == o.local_id)), "the balls stay gone");
+        assert!(world.map("viridian_forest").hidden.is_empty(), "the hidden items too");
+    }
+
+    /// S-7 (SO-8): A on a hidden item's cell starts FireRed's hidden-item script, facing any way, at the player's
+    /// height or for an item at height 0 (GetBackgroundEventAtPosition); not at another height, not with the story's
+    /// scripts off, and not once its flag is set. Underfoot ones are not found so (the ITEMFINDER's).
+    #[test]
+    fn a_hidden_item_is_found_by_pressing_a_on_its_cell() {
+        let (core, actor_data) = (CoreData::source(), crate::actors::Data::source());
+        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut state = State::new(&core, 42, 1234);
+        let mut actors = crate::actors::Actors::default();
+        actors.load(&actor_data, "viridian_forest", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let h = world.map("viridian_forest").hidden.iter().find(|h| h.elevation != 0).cloned().unwrap();
+        let press = |world: &crate::World, scripts: bool, elevation: u8| {
+            let mut game = crate::Game::new(world, "viridian_forest");
+            (game.field_scripts, game.elevation) = (scripts, elevation);
+            game.interact_at(world, h.at);
+            (game.pending_script.map(|s| s.0), game.pending_hidden)
+        };
+        assert_eq!(press(&world, true, h.elevation), (Some("EventScript_HiddenItemScript".into()), Some(h.clone())));
+        assert_eq!(press(&world, true, h.elevation + 1), (None, None), "another height");
+        assert_eq!(press(&world, false, h.elevation), (None, None), "story scripts off");
+        state.events.flag_set(h.flag);
+        actors.sync(&mut world, &state);
+        assert_eq!(press(&world, true, h.elevation), (None, None), "found already");
+        let gym = &actor_data.maps["viridian_gym"];
+        actors.load(&actor_data, "viridian_gym", &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        assert!(gym.hidden.iter().any(|h| h.underfoot) && world.map("viridian_gym").hidden.iter().all(|h| !h.underfoot));
     }
 }

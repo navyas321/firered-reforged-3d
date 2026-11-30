@@ -1094,30 +1094,6 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
-/// The Story game's net before the shop (D-378, #115's ruling): POKe BALLS given to a player with none.
-pub(super) const STORY_NET_BALLS: u16 = 5;
-
-/// A Story game's clerk before S-6's shop (D-378, #115's ruling): nothing, except five POKe BALLS to a player who has
-/// none at all, whatever their money (BL-2964 E-4's net; with the shop it becomes "none and cannot afford one").
-/// None when nothing is given: the clerk's script goes on to its own closing line.
-pub(super) fn story_ball_net(session: &mut Session) -> Option<Vec<String>> {
-    let Session { data, state, .. } = session;
-    let ball = *data.ids.get("ITEM_POKE_BALL")?;
-    let have = data
-        .pocket(ball)
-        .and_then(|p| state.bag.pockets[p].iter().find(|s| s.item == ball))
-        .map_or(0, |s| s.quantity);
-    if have > 0 {
-        return None;
-    }
-    let firered_native_prototype::core::State { bag, events, .. } = state;
-    Some(if bag.add(data, events, ball, STORY_NET_BALLS) {
-        vec![format!("You have no POKé BALLS?\nHere, take {STORY_NET_BALLS} to catch POKéMON with.")]
-    } else {
-        vec!["Your BAG has no room for POKé BALLS.".into()]
-    })
-}
-
 /// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
 pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
 
@@ -1258,6 +1234,22 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
     None
 }
 
+/// S-9 (Y-12): the story of this release ends at the BOULDERBADGE; the first step onto Route 3 after it (the road
+/// on from Pewter City) says so, once, in a Story game.
+const STORY_END_PLACE: &str = "route3";
+const STORY_END_SAID: &str = "FLAG_GAME_STORY_END_SAID_BOULDER";
+pub(super) const STORY_END_LINE: &str =
+    "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
+
+/// Whether arriving on `map` is the moment for the story's end-for-now line: a Story game, the BOULDERBADGE won, the
+/// line not said before.
+fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> bool {
+    map == STORY_END_PLACE
+        && state.play() == firered_native_prototype::core::Play::Story
+        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG)
+        && !state.events.flag_get(firered_native_prototype::game_flags::id(STORY_END_SAID))
+}
+
 /// The line a player reads when a script ends early (Y-11).
 pub(super) const ENDS_EARLY: &str = "This part of the story is not in the game yet, so it ends here.";
 
@@ -1340,6 +1332,7 @@ pub(super) fn update(
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
     team: Res<super::team_screen::Team>,
+    mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
@@ -1402,6 +1395,13 @@ pub(super) fn update(
         };
         let _ = session.state.events.var_set(0x800c, face);
         let _ = session.state.events.var_set(0x800f, field.selected);
+        // A hidden item pressed: its flag, item and quantity where EventScript_HiddenItemScript reads them.
+        if let Some(h) = simulation.game.pending_hidden.take() {
+            let Session { data, state, .. } = &mut *session;
+            if let Err(e) = firered_native_prototype::field::hidden_item_vars(&h, data, state) {
+                eprintln!("{e}");
+            }
+        }
         field.script_label = script.clone();
         field.name = name;
         match Vm::start(&field.data, &script) {
@@ -1540,6 +1540,11 @@ pub(super) fn update(
         let map_changed = previous.as_ref().is_none_or(|(map, _)| map != &cur_cell.0);
         if map_changed {
             field.encounters.reset_modifiers();
+            // S-9 (Y-12): where this release's story ends, the game says so, once.
+            if simulation.game.dialogue.is_none() && story_ends_here(&cur_cell.0, &session.state) {
+                session.state.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
+                simulation.game.dialogue = Some((String::new(), vec![STORY_END_LINE.into()], 0));
+            }
         }
         let walked = previous.is_some_and(|(map, cell)| {
             map == cur_cell.0
@@ -1833,6 +1838,12 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
+                Host::Pokemart(_) => {
+                    if shop.shop.open {
+                        return Ok(());
+                    }
+                }
                 Host::Lock(_) => {
                     if field.actors.stepping(field.selected) {
                         return Ok(());
@@ -1913,13 +1924,15 @@ pub(super) fn update(
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
                                 firered_native_prototype::actors::direction(values[0] as u8)?;
+                        } else if command == "removeobject" || command == "removeobjectat" {
+                            // Gone, its own flag set (Actors::remove, RemoveObjectEventByLocalIdAndMap).
+                            field.actors.remove(id as u8 as u16, &mut session.state);
                         } else if let Some(a) = field.actors.object(id as u8 as u16) {
                             match command.as_str() {
                                 "addobject" | "addobjectat" => {
                                     a.present = true;
                                     a.reset();
                                 }
-                                "removeobject" | "removeobjectat" => a.present = false,
                                 "hideobjectat" => a.visible = false,
                                 "showobjectat" => a.visible = true,
                                 "setobjectxy" => {
@@ -2069,22 +2082,25 @@ pub(super) fn update(
                             simulation.dirty = true;
                         }
                     }
-                    // The shop's screen is S-6's. Until it is in (D-378, #115's ruling): in a Story game the clerk's
-                    // script goes on to its own closing line, and only a player with no POKe BALLS is given five
-                    // (story_ball_net); Free play keeps the clerk's free top-up (Service::Balls). Either is said and
-                    // waited for as the shop would be.
-                    Host::Pokemart(_) => {
-                        let lines = if session.state.play() == firered_native_prototype::core::Play::Story {
-                            story_ball_net(&mut session)
-                        } else {
-                            Some(top_up_balls(&mut session))
-                        };
-                        if let Some(lines) = lines {
-                            simulation.game.dialogue = Some((field.name.clone(), lines, 0));
-                            field.message_ack = false;
-                            field.waiting = Some(Host::WaitButton);
+                    // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): a Story game opens FireRed's shop on the list the command
+                    // names, whichever mart it is, and the script goes on when the shop closes. Free play keeps the clerk's
+                    // free top-up (Service::Balls) as it was, said and waited for as the shop would be.
+                    Host::Pokemart(address) => {
+                        if session.state.play() == firered_native_prototype::core::Play::Story {
+                            let label = shop
+                                .shops
+                                .mart_at(&field.data, address)
+                                .map(str::to_string)
+                                .ok_or_else(|| format!("No mart's list at script address {address}"))?;
+                            shop.open(&session, &label)?;
+                            field.waiting = Some(Host::Pokemart(address));
                             return Ok(());
                         }
+                        let lines = top_up_balls(&mut session);
+                        simulation.game.dialogue = Some((field.name.clone(), lines, 0));
+                        field.message_ack = false;
+                        field.waiting = Some(Host::WaitButton);
+                        return Ok(());
                     }
                     Host::WaitState => {}
                     Host::Warp {
@@ -2257,6 +2273,15 @@ pub(super) fn update(
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
                             let species = session.state.party.get(slot).map_or(0, |m| m.species);
                             session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                        }
+                        // S-7 pick-ups: FireRed's item specials, in the one place the tests run too.
+                        "BufferTMHMMoveName" | "SetHiddenItemFlag" => {
+                            let mut strings = field.vm.as_ref().map(|vm| vm.strings.clone()).unwrap_or_default();
+                            let Session { data, state, .. } = &mut *session;
+                            firered_native_prototype::field::item_special(&name, destination, &mut strings, data, state).unwrap_or(Ok(()))?;
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings = strings;
+                            }
                         }
                         // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
                         "BufferMonNickname" => {
@@ -2516,6 +2541,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     // The sound player the update asks for (a test run's: it plays nothing and opens nothing).
     .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
+    .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
@@ -3103,6 +3129,25 @@ mod text_tests {
 mod trainer_battle_tests {
     use super::*;
 
+    /// S-9 (Y-12): the end-for-now line is due on Route 3 in a Story game with the BOULDERBADGE, once; not before the
+    /// badge, not elsewhere, not in Free play.
+    #[test]
+    fn the_story_says_where_it_ends_for_now_once() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pewter");
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let st = &mut session.state;
+        assert!(!story_ends_here("route3", st), "not before the badge");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
+        assert!(story_ends_here("route3", st));
+        assert!(!story_ends_here("pewter", st), "only on Route 3");
+        st.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
+        assert!(!story_ends_here("route3", st), "once");
+        st.play = Some(firered_native_prototype::core::Play::Free);
+        st.events.flag_clear(firered_native_prototype::game_flags::id(STORY_END_SAID));
+        assert!(!story_ends_here("route3", st), "not in Free play");
+    }
+
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
     /// player, facing it, and only then its own script starts. A player out of its line, or past its sight, is not seen.
@@ -3303,27 +3348,6 @@ mod trainer_battle_tests {
     /// to its party slot exactly as a switch made in the battle's own flow does (one write-back, Mon::sync_to_pokemon):
     /// the same party record either way, and the one dragged in is the one in battle. On the trainer's side the one
     /// that left goes back on the bench in its party place and the dragged-in one leaves the bench.
-    /// #115's ruling (D-378): a Story game's clerk gives five POKe BALLS only to a player with none, whatever the
-    /// money; with any, nothing (the script goes on to the clerk's closing line).
-    #[test]
-    fn a_story_clerk_gives_five_balls_only_to_a_player_with_none() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let mut game = firered_native_prototype::Game::new(&world, "viridian_mart");
-        let mut session = Session::open(Default::default(), false, &mut game, &world);
-        let ball = session.data.ids["ITEM_POKE_BALL"];
-        let count = |session: &Session| {
-            let p = session.data.pocket(ball).unwrap();
-            session.state.bag.pockets[p].iter().find(|s| s.item == ball).map_or(0, |s| s.quantity)
-        };
-        for p in 0..session.state.bag.pockets.len() {
-            session.state.bag.pockets[p].retain(|s| s.item != ball);
-        }
-        session.state.money = 100_000;
-        assert!(story_ball_net(&mut session).is_some());
-        assert_eq!(count(&session), STORY_NET_BALLS);
-        assert!(story_ball_net(&mut session).is_none(), "with balls: nothing");
-        assert_eq!(count(&session), STORY_NET_BALLS);
-    }
     /// S-2: GetLeadMonFriendship's seven bands and Daisy's massage (FireRed's numbers).
     #[test]
     fn the_lead_s_friendship_bands_and_daisy_s_massage() {

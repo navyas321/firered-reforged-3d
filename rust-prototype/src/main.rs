@@ -75,6 +75,9 @@ mod trainer_card;
 mod report;
 mod team_smoke;
 mod service_smoke;
+mod shop_draw;
+mod shop_screen;
+mod shop_smoke;
 mod smoke_report;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -411,10 +414,10 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 21] = [
+const TEST_FLAGS: [&str; 22] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
-    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke", "--launcher-smoke",
+    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
     "--story-smoke", gpu_watch::FORCE,
 ];
 
@@ -477,6 +480,14 @@ fn main() {
         Ok(i) => i,
         Err(e) => {
             eprintln!("Intro data error: {e}");
+            std::process::exit(1)
+        }
+    };
+    // S-6: the marts and the shop's words (shops.json beside world.json); a clerk's `pokemart` cannot open without it.
+    let shops = match firered_native_prototype::shops::Shops::load(&path.with_file_name("shops.json")) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Shop data error: {e}");
             std::process::exit(1)
         }
     };
@@ -549,6 +560,8 @@ fn main() {
     let team_smoke = args.iter().any(|a| a == "--team-smoke");
     // The nurse, Mom and shop clerks with story scripts off, see service_smoke (T6).
     let service_smoke = args.iter().any(|a| a == "--service-smoke");
+    // S-6: a Story game's clerk across her counter, the shop's BUY and SELL, a full bag and the five-ball net.
+    let shop_smoke = args.iter().any(|a| a == "--shop-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
     let launcher_smoke = args.iter().any(|a| a == "--launcher-smoke");
     let launcher_run = launcher_smoke::LauncherSmoke::new(launcher_smoke, base.join("launcher-smoke-result.json"), base.join("launcher-smoke-saves"));
@@ -693,7 +706,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !team_smoke && !service_smoke && !shop_smoke && !launcher_smoke && look_sheet.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -749,6 +762,17 @@ fn main() {
         // Grid movement (the smoke switches to free movement for one talk), nothing to start a battle.
         prefs.path = base.join("service-smoke-config.ini");
         prefs.quick_start = true;
+        prefs.third_person = false;
+        prefs.free_move = false;
+        prefs.menu = false;
+        prefs.wild_encounters = false;
+        prefs.roaming = false;
+        prefs.hud_hidden = false;
+    }
+    if shop_smoke {
+        // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
+        prefs.path = base.join("shop-smoke-config.ini");
+        prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
         prefs.menu = false;
@@ -927,6 +951,8 @@ fn main() {
         .insert_resource(persistence)
         .insert_resource(title_screen)
         .insert_resource(welcome_screen::WelcomeScreen::new(intro))
+        .insert_resource(shop_screen::ShopScreen::new(shops))
+        .init_resource::<shop_draw::ShopDraw>()
         .init_resource::<mon_pic::MonPic>()
         .insert_resource(launcher_run)
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
@@ -1029,6 +1055,7 @@ fn main() {
                                 && !battle_flow
                                 && !team_smoke
                                 && !service_smoke
+                                && !shop_smoke
                                 && !launcher_smoke),
                         ..default()
                     }),
@@ -1096,7 +1123,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
@@ -1139,6 +1166,8 @@ fn main() {
         .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
+        .insert_resource(shop_smoke::ShopSmoke::new(shop_smoke, base.join("shop-smoke-result.json")))
+        .add_systems(PreUpdate, shop_smoke::drive.after(gamepad::translate))
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
@@ -1169,7 +1198,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_sounds::update, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 (advance, sound_device::advance).chain(),
