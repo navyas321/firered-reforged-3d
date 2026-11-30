@@ -617,10 +617,10 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
         .take_while(|p| p.species != 0)
         .map(|p| firered_native_prototype::battle::Mon::from_pokemon(battle_data, data, p).unwrap_or_else(|_| fainted_copy(battle, 0)))
         .collect();
-    battle.party_active[0] = current;
+    battle.set_active(0, current);
     if battle.is_wild || field.trainer_party_len == 0 {
         battle.party_order[1].clear();
-        battle.party_active[1] = 0;
+        battle.set_active(1, 0);
     } else {
         battle.party_order[1] = (0..field.trainer_party_len)
             .map(|i| match field.trainer_bench_index.iter().position(|&x| x == i) {
@@ -629,7 +629,7 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
                 None => field.trainer_fainted.iter().find(|(x, _)| *x == i).map_or_else(|| fainted_copy(battle, 1), |(_, m)| m.clone()),
             })
             .collect();
-        battle.party_active[1] = field.trainer_active_index;
+        battle.set_active(1, field.trainer_active_index);
     }
     // Who shares the next foe's experience (Cmd_getexp): participants on the bench still standing, and standing team
     // members holding an EXP SHARE (D-275), as the team stands now.

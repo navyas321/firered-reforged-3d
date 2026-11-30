@@ -663,6 +663,30 @@ impl Mon {
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }
+    /// What a Pokemon keeps when it leaves the field, by any way (a chosen switch, a forced one, back to a trainer's
+    /// bench): FireRed keeps only its party data, so when it comes in again Cmd_switchindataupdate (battle_script_
+    /// commands.c 4483-4485) reloads its types and ability from its kind and its moves from its party record. Here:
+    /// `came` as it was in the party, with this one's HP, status, held item (KNOCK OFF's mark with it), experience,
+    /// EVs and PP. Not kept: a ROLE PLAY or SKILL SWAP ability, CAMOUFLAGE or CONVERSION 2 types, a MIMIC slot (its move
+    /// and PP) and a TRANSFORM (its moves, PP, stats and types); stages and the other battle states end at the switch.
+    pub fn left_field(&self, came: &Mon) -> Mon {
+        let mut m = came.clone();
+        let transformed = self.status2 & (1 << 21) != 0;
+        (m.hp, m.status) = (self.hp, self.status);
+        (m.held_item, m.held_item_name, m.held_item_id, m.knocked_off) = (self.held_item.clone(), self.held_item_name.clone(), self.held_item_id, self.knocked_off);
+        (m.experience, m.evs) = (self.experience, self.evs);
+        if !transformed {
+            (m.level, m.stats) = (self.level, self.stats);
+            for (i, pp) in m.pp.iter_mut().enumerate() {
+                if self.mimicked & (1 << i) == 0 {
+                    *pp = self.pp.get(i).copied().unwrap_or(*pp);
+                }
+            }
+        }
+        m.mimicked = 0;
+        m.last_move = None;
+        m
+    }
     pub fn sync_to_pokemon(&self, pokemon: &mut crate::core::Pokemon) {
         pokemon.experience = self.experience;
         pokemon.level = self.level as u8;
@@ -1966,6 +1990,10 @@ pub struct Battle {
     /// to take back (Showdown's stockpile layers).
     #[serde(default)]
     pub stockpile_gain: [[u8; 2]; 2],
+    /// KNOCK OFF's record for the whole battle (gWishFutureKnock.knockedOffMons): by side, a bit per party slot whose
+    /// item was knocked off (Battle::knock_off_active, set_active).
+    #[serde(default)]
+    pub knocked_off_slots: [u8; 2],
     /// gProtectStructs[i].bounceMove: MAGIC COAT is up for side i this turn (the next move it is the target of with
     /// FLAG_MAGIC_COAT_AFFECTED comes back at its user).
     #[serde(default)]
@@ -2321,6 +2349,7 @@ impl Battle {
             wish_counter: [0; 2],
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
+            knocked_off_slots: [0; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -2429,6 +2458,7 @@ impl Battle {
             wish_counter: [0; 2],
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
+            knocked_off_slots: [0; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -2525,6 +2555,7 @@ impl Battle {
             wish_counter: [0; 2],
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
+            knocked_off_slots: [0; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -2632,9 +2663,9 @@ impl Battle {
             RunResult::Escaped
         } else {
             // ClearFuryCutterDestinyBondGrudge (battle_main.c 4311, battle_util.c 3041-3046): the FURY CUTTER
-            // count and DESTINY BOND (only the engine's) end.
-            self.fury_cutter[0] = 0;
-            self.mons[0].status2 &= !(1 << 25);
+            // count, DESTINY BOND and GRUDGE (only the engine's) end; and the action's end (battle_main.c 4467-4468)
+            // clears what last landed on the player.
+            self.end_action_by_player();
             self.log.push("Can't escape!".into());
             RunResult::Failed
         }
@@ -2756,10 +2787,8 @@ impl Battle {
     }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
-        // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155): the FURY CUTTER count and
-        // DESTINY BOND (the engine's) end.
-        self.fury_cutter[0] = 0;
-        self.mons[0].status2 &= !(1 << 25);
+        // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
+        self.end_action_by_player();
         if !self.is_wild {
             self.log.push("The trainer blocked the BALL!".into());
             return Ok(false);
@@ -3177,6 +3206,33 @@ impl Battle {
             if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
                 eprintln!("[engine] {e}; no switch-in abilities");
             }
+        }
+    }
+    /// The player's action that is not a move (a run that failed, a ball thrown): ClearFuryCutterDestinyBondGrudge
+    /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing
+    /// of what last landed on the user and its type (battle_main.c 4467-4468).
+    pub fn end_action_by_player(&mut self) {
+        self.fury_cutter[0] = 0;
+        self.mons[0].status2 &= !(1 << 25);
+        self.mons[0].status3 &= !(1 << 14); // STATUS3_GRUDGE
+        self.last_landed[0] = None;
+        self.last_hit_type[0] = 0;
+    }
+    /// KNOCK OFF's record (gWishFutureKnock.knockedOffMons): the party slot in battle on `side` lost its item for the
+    /// battle. Kept on the Battle by side and party slot, as FireRed keeps it, so a switch out and back in never undoes it.
+    pub fn knock_off_active(&mut self, side: usize) {
+        self.knocked_off_slots[side] |= 1 << self.party_active[side].min(7);
+        self.mons[side].held_item = None;
+        self.mons[side].knocked_off = true;
+    }
+    /// The party slot in battle on `side` (Battle::party_active), and Cmd_switchindataupdate's KNOCK OFF check
+    /// (battle_script_commands.c 4487-4491): a Pokemon of a slot whose item was knocked off comes in with none. Every
+    /// way a Pokemon comes in sets its slot here (the field's switches, the engine's forced switch).
+    pub fn set_active(&mut self, side: usize, slot: usize) {
+        self.party_active[side] = slot;
+        if self.knocked_off_slots[side] & (1 << slot.min(7)) != 0 {
+            self.mons[side].held_item = None;
+            self.mons[side].knocked_off = true;
         }
     }
     /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
