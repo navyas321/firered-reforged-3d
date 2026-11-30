@@ -4336,7 +4336,7 @@ old {:?}", new.log, old.log);
         b.log.clear();
         run_move(&mut b, &all, 1, 0).unwrap();
         assert_eq!(b.mons[0].stages[0], 6);
-        assert!(b.log.iter().any(|l| l.contains("MIST")), "{:?}", b.log);
+        assert_eq!(b.log.last().map(String::as_str), Some("BULBASAUR is protected by MIST!"), "{:?}", b.log);
         // The halving, by the branch: same draws with and without the screen; a critical hit ignores it.
         let hit = |m: &str, reflect: bool, light: bool| {
             let mut b = Battle::new(&d, 3);
@@ -4618,6 +4618,14 @@ old {:?}", new.log, old.log);
         assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 0).unwrap(), "MOVE_MOST_POWERFUL");
         assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 1 << 1).unwrap(), "MOVE_NOT_MOST_POWERFUL");
         assert_eq!(ai_how_powerful(&all, &user, &plain, 0, &rolls, false, 0, 1 << 1).unwrap(), "MOVE_MOST_POWERFUL");
+        // CHARGE doubles an ELECTRIC move in AI_CalcDmg too (1234-1235): THUNDERSHOCK passes TACKLE only charged.
+        let mut zapper = mon(&d, "Pikachu", 20, &["MOVE_TACKLE", "MOVE_THUNDER_SHOCK"], &all);
+        zapper.types = [0, 0];
+        let plain_foe = { let mut f = foe.clone(); f.types = [0, 0]; f };
+        let shock_first = |z: &battle::Mon| ai_how_powerful(&all, z, &plain_foe, 1, &rolls, false, 0, 0).unwrap();
+        assert_eq!(shock_first(&zapper), "MOVE_NOT_MOST_POWERFUL");
+        zapper.status3 |= STATUS3_CHARGED_UP;
+        assert_eq!(shock_first(&zapper), "MOVE_MOST_POWERFUL");
         let growl = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
         assert_eq!(ai_how_powerful(&all, &growl, &foe, 0, &rolls, false, 0, 0).unwrap(), "MOVE_POWER_DISCOURAGED");
         // The decision against a GHOST.
