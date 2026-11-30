@@ -1147,6 +1147,23 @@ mod tests {
         }
     }
 
+    /// D-371, part 15: Routes 22 and 23's and VICTORY ROAD's trainers' kinds (EXEGGUTOR, GOLDUCK, LAPRAS, NIDOKING)
+    /// are battle-ready, and every slot of VICTORY ROAD's and Route 23's land tables is.
+    #[test]
+    fn victory_road_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Exeggutor", "Golduck", "Lapras", "Nidoking"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+        let enc = Data::source();
+        for (m, e) in enc.encounters.iter().filter(|(m, _)| m.starts_with("victory_road") || m.as_str() == "route23") {
+            if let Some(t) = e.land.as_ref() {
+                assert!(t.slots.iter().all(|s| battle_ready(&core, &battle, &s.species, s.min_level, s.max_level)), "{m}");
+            }
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {

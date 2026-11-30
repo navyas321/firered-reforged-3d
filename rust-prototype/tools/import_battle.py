@@ -67,7 +67,9 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # trainers' CLOYSTER.
                      'Seel', 'Dewgong', 'Krabby', 'Kingler', 'Cloyster',
                      # CINNABAR ISLAND and the POKeMON MANSION, Route 21 and the POWER PLANT: the trainers' ARCANINE.
-                     'Arcanine']
+                     'Arcanine',
+                     # Routes 22 and 23 and VICTORY ROAD: the trainers' EXEGGUTOR, GOLDUCK, LAPRAS and NIDOKING.
+                     'Exeggutor', 'Golduck', 'Lapras', 'Nidoking']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
