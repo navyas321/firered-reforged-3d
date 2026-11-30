@@ -3599,17 +3599,36 @@ pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
     let (s0, s1) = (battle::weather_speed(&b.mons[0], weather), battle::weather_speed(&b.mons[1], weather));
     let second_first = if s0 == s1 { b.rng.next() & 1 != 0 } else { s0 < s1 };
-    for side in if second_first { [1, 0] } else { [0, 1] } {
+    let order = if second_first { [1, 0] } else { [0, 1] };
+    for side in order {
         on_switch_in(b, side);
     }
-    intimidate(b, data)
+    intimidate(b, data)?;
+    // Then ITEMEFFECT_ON_SWITCH_IN for each battler in the same order (battle_main.c 2893-2898, D-275).
+    for side in order {
+        items_switch_in(b, data, side)?;
+    }
+    Ok(())
 }
 
 /// Cmd_switchineffects's abilities for a Pokémon just sent in (battle_script_commands.c 4961-5010:
 /// ABILITYEFFECT_ON_SWITCHIN), then the INTIMIDATE1 that follows the action (battle_util.c 1209), on the new engine.
 pub fn switch_in_effects(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
     on_switch_in(b, side);
-    intimidate(b, data)
+    intimidate(b, data)?;
+    // Cmd_switchineffects: then ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN) for the one switched in (D-275).
+    items_switch_in(b, data, side)
+}
+
+/// ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN, side) (battle_util.c 2511-2550): of the built effects, WHITE HERB puts
+/// every lowered stage back with BattleScript_WhiteHerbEnd2 (a stage lowered before the switch reaches here only through
+/// BATON PASS, not built yet). SMOKE BALL's and AMULET COIN's parts are read where they act (DOUBLE_PRIZE at the money).
+fn items_switch_in(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
+    let Some(held) = built_held(b, data, side).filter(|h| h.effect == "HOLD_EFFECT_RESTORE_STATS") else { return Ok(()) };
+    match crate::engine_items::white_herb(&mut b.mons[side], &held, true) {
+        Some(used) => apply_item(b, data, side, &used),
+        None => Ok(()),
+    }
 }
 
 /// ABILITYEFFECT_ON_SWITCHIN (battle_util.c 1775-1781): INTIMIDATE marks its holder.
@@ -3894,6 +3913,24 @@ mod tests {
         assert!(dealt > 0 && b.mons[0].hp == half + (dealt / 8).max(1), "{dealt} {} {:?}", b.mons[0].hp, b.log);
         assert!(b.log.iter().any(|l| l.contains("SHELL BELL")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
         assert_eq!(b.mons[0].held_item.as_deref(), Some("ITEM_SHELL_BELL"), "kept");
+    }
+
+    /// D-275 hooks on switching in: a WHITE HERB holder that comes in with a lowered stage (as BATON PASS will pass
+    /// one) has it put back by BattleScript_WhiteHerbEnd2, with its line; the herb is gone.
+    #[test]
+    fn white_herb_on_switching_in() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 2);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        b.mons[0].stages[1] = 4;
+        b.mons[0].held_item = Some("ITEM_WHITE_HERB".into());
+        b.mons[0].held_item_name = "WHITE HERB".into();
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert_eq!(b.mons[0].stages[1], 6, "{:?}", b.log);
+        assert_eq!(b.used_held_item[0].as_deref(), Some("ITEM_WHITE_HERB"));
+        assert!(b.log.iter().any(|l| l.contains("WHITE HERB")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
     }
 
     /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the
