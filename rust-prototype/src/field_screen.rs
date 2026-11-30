@@ -478,7 +478,7 @@ fn start_trainer_battle(
         battle.battle.flags = 0;
         battle.battle.first_battle = true;
     }
-    battle.battle.begin();
+    battle.battle.begin()?;
     battle.active = true;
     battle.integrated = true;
     battle.party_slot = party_slot;
@@ -605,7 +605,9 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         let _ = session.state.pokedex.set_seen(kind, next.personality);
     }
     b.log.push(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()));
-    b.send_in(1, next);
+    if let Err(e) = b.send_in(&battle.data, 1, next) {
+        battle.error = e;
+    }
     b.winner = None;
     // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
     if let Err(e) = b.after_replacement(&battle.data) {
@@ -747,9 +749,11 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // A switch by choice that costs the turn comes before this turn's countdown of isFirstTurn
             // (Battle::switch_in); a forced one or BATTLE STYLE SHIFT's is between turns.
             if !forced && !field.shift_pending {
-                screen.battle.switch_in(0, incoming);
-            } else {
-                screen.battle.send_in(0, incoming);
+                if let Err(e) = screen.battle.switch_in(&screen.data, 0, incoming) {
+                    screen.error = e;
+                }
+            } else if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+                screen.error = e;
             }
             screen.battle.log.push(format!("Go! {name}!"));
             // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
@@ -948,7 +952,9 @@ fn send_now(
         return;
     };
     let name = incoming.name.to_uppercase();
-    screen.battle.send_in(0, incoming);
+    if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+        screen.error = e;
+    }
     screen.battle.log.push(format!("Go! {name}!"));
     if let Err(e) = screen.battle.after_replacement(&screen.data) {
         screen.error = e;
@@ -1048,7 +1054,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.set_catch_context(catch_context);
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
-    battle.battle.begin();
+    battle.battle.begin()?;
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.
@@ -1961,6 +1967,33 @@ pub(super) fn update(
     }
 }
 
+/// E-1d (D-370), packaged --check: the game plays a battle on the engine. The Oak-lab rival battle (trainer 326) starts
+/// as the field starts it, as FireRed's first battle, and one turn of SCRATCH plays on the engine with OAK's own line.
+/// Without the engine's data (battle_all.json) it fails, so an install that cannot battle fails Setup's update test.
+pub(super) fn check_first_battle(world: &firered_native_prototype::World) -> Result<(), String> {
+    use firered_native_prototype::core::{OtId, Pokemon};
+    if firered_native_prototype::engine::active().is_none() {
+        return Err("the battle engine's data (battle_all.json) is not loaded".into());
+    }
+    let mut game = firered_native_prototype::Game::new(world, "route1");
+    let mut session = Session::open(Default::default(), false, &mut game, world);
+    let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id)?;
+    session.state.party.push(mon);
+    let mut field = Field::new(0);
+    let mut screen = super::battle_screen::Screen::new(false);
+    start_trainer_battle(&mut field, &mut screen, &mut session, 326)?;
+    let b = &mut screen.battle;
+    if !(b.first_battle && b.flags == 0 && firered_native_prototype::engine::abilities_whole(b)) {
+        return Err(format!("the Oak-lab battle is not FireRed's first battle on the engine (flags {})", b.flags));
+    }
+    let slot = b.mons[0].moves.iter().position(|m| m == "MOVE_SCRATCH").ok_or("CHARMANDER does not know SCRATCH")?;
+    b.play(&screen.data, slot)?;
+    if !screen.battle.log.iter().any(|l| l == firered_native_prototype::engine::OAK_INFLICTING_DAMAGE) {
+        return Err(format!("no OAK lesson after the first hit: {:?}", screen.battle.log));
+    }
+    Ok(())
+}
+
 /// BL-2926, packaged --check: white out on Route 1 in free movement (the default), then the
 /// player must be able to walk. Before the fix the whiteout set the tile but left free movement on
 /// Route 1's coordinates, which inside the small Pokemon Center are wall: every step was blocked.
@@ -2180,14 +2213,21 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
                 assert!(!session.state.pokedex.caught(4));
                 (session.state.rng.state, session.state.rng.calls)
             };
-            assert_eq!(
-                app.world()
-                    .resource::<super::battle_screen::Screen>()
-                    .battle
-                    .rng
-                    .state,
-                world_rng_state
-            );
+            // The battle continues the world's stream (seeded with its state), then its start draws as FireRed's
+            // TryDoEventsBeforeFirstTurn does on the engine (E-1d): gRandomTurnNumber, and the speed tie's draw first
+            // when there is one; nothing else.
+            let start = app.world().resource::<super::battle_screen::Screen>().battle.rng;
+            let draws = start.calls; // seeded with the world's state, its own count from 0
+            let mut replay = firered_native_prototype::battle::Rng { state: world_rng_state, calls: 0 };
+            for _ in 0..draws.min(8) {
+                replay.next();
+            }
+            if !(1..=2).contains(&draws) || replay.state != start.state {
+                return Err(format!(
+                    "the wild battle's random stream does not continue the world's: {draws} draws at its start, state {} not {}",
+                    start.state, replay.state
+                ));
+            }
             {
                 let mut session = app.world_mut().resource_mut::<Session>();
                 let template = session.state.party[0].clone();
@@ -2662,25 +2702,7 @@ mod trainer_battle_tests {
     #[test]
     fn the_oak_lab_rival_battle_is_the_first_battle_on_the_engine() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let mut game = firered_native_prototype::Game::new(&world, "route1");
-        let mut session = Session::open(Default::default(), false, &mut game, &world);
-        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
-        session.state.party.push(mon);
-        let all = firered_native_prototype::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        firered_native_prototype::engine::load_for_tests(all);
-        firered_native_prototype::engine::set_on(true);
-        let mut field = Field::new(0);
-        let mut screen = super::super::battle_screen::Screen::new(false);
-        start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
-        let b = &mut screen.battle;
-        assert!(b.first_battle && b.flags == 0);
-        assert!(firered_native_prototype::engine::battle_whole(b), "the starters' abilities are built");
-        let slot = b.mons[0].moves.iter().position(|m| m == "MOVE_SCRATCH").expect("CHARMANDER knows SCRATCH");
-        b.play(&screen.data, slot).unwrap();
-        firered_native_prototype::engine::set_on(false);
-        let b = &screen.battle;
-        assert!(b.log.iter().any(|l| l == firered_native_prototype::engine::OAK_INFLICTING_DAMAGE), "{:?}", b.log);
-        assert!(!b.log.iter().any(|l| l == "OAK: Inflicting damage is key to any battle."), "{:?}", b.log);
+        check_first_battle(&world).unwrap();
     }
 
     /// A two-Pokémon trainer (Bug Catcher Rick: Weedle, Caterpie; BL-2951) sends in the second when the

@@ -1219,9 +1219,6 @@ mod tests {
             let mut screen = super::Screen::practice(&s).unwrap();
             screen.integrated = integrated;
             // The game plays BATON PASS on the engine (main.rs turns it on); here for this test's thread only.
-            let all = firered_native_prototype::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-            firered_native_prototype::engine::load_for_tests(all);
-            firered_native_prototype::engine::set_on(true);
             screen.battle.flags = 3;
             screen.battle.mons[0].moves[0] = "MOVE_BATON_PASS".into();
             screen.battle.mons[0].pp[0] = 40;
@@ -1238,7 +1235,6 @@ mod tests {
             let b = &screen.battle;
             assert_eq!((b.mons[0].species.to_ascii_uppercase().as_str(), b.mons[0].stages[0], b.forced_switch[0]), ("PIKACHU", 8, Some(1)), "integrated {integrated}: {:?}", b.log);
         }
-        firered_native_prototype::engine::set_on(false);
     }
 
     /// E-2 (D-308 point 2): with MODERN BATTLES on, a battle is Modern's whole: its data's numbers and types, every
