@@ -1131,6 +1131,22 @@ mod tests {
         }
     }
 
+    /// D-371, part 14: CINNABAR ISLAND's, the POKeMON MANSION's, Route 21's and the POWER PLANT's kinds (the trainers'
+    /// ARCANINE; the rest were opened before) are battle-ready, and every slot of the MANSION's and the POWER
+    /// PLANT's land tables is.
+    #[test]
+    fn cinnabar_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        assert!(battle_ready(&core, &battle, "Arcanine", 5, 60));
+        let enc = Data::source();
+        for (m, e) in enc.encounters.iter().filter(|(m, _)| m.starts_with("pokemon_mansion") || m.as_str() == "power_plant") {
+            if let Some(t) = e.land.as_ref() {
+                assert!(t.slots.iter().all(|s| battle_ready(&core, &battle, &s.species, s.min_level, s.max_level)), "{m}");
+            }
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {
