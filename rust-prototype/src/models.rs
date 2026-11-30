@@ -1117,7 +1117,8 @@ pub(super) fn update(
                 p.pokemon_models && !battle.active
             }
             Role::Battle(i) => {
-                let key = battle.battle.mons[i].name.to_lowercase();
+                // By the kind, never the name shown: a nicknamed Pokémon (SKY) has its kind's model.
+                let key = battle.battle.mons[i].kind_key();
                 if root.key != key {
                     c.entity(entity).despawn();
                     continue;
@@ -1226,7 +1227,7 @@ pub(super) fn update(
     }
     if battle.active && p.pokemon_models {
         for (i, present) in previews.into_iter().enumerate() {
-            let key = battle.battle.mons[i].name.to_lowercase();
+            let key = battle.battle.mons[i].kind_key();
             if !present && catalog.0.contains_key(&key) {
                 spawn(&mut c, &catalog, &key, Role::Battle(i), preview_origin(i));
             }
