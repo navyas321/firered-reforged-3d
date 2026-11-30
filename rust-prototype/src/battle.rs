@@ -44,7 +44,7 @@ pub enum Category {
 /// D-111: the category each move in the battle data has had since the games that introduced the
 /// physical / special split (listed by the planning session, 2026-11-29). In 0.7.0 Let's Go's own table
 /// replaces it. A move added to the battle data without a row fails a unit test.
-const CATEGORIES: [(&str, Category); 52] = {
+const CATEGORIES: [(&str, Category); 53] = {
     use Category::*;
     [
         ("MOVE_AERIAL_ACE", Physical), ("MOVE_BIND", Physical), ("MOVE_CONSTRICT", Physical), ("MOVE_HORN_ATTACK", Physical),
@@ -53,6 +53,8 @@ const CATEGORIES: [(&str, Category); 52] = {
         ("MOVE_RAZOR_LEAF", Physical), ("MOVE_ROCK_THROW", Physical), ("MOVE_ROCK_TOMB", Physical), ("MOVE_SCRATCH", Physical),
         ("MOVE_SLAM", Physical), ("MOVE_SLASH", Physical), ("MOVE_TACKLE", Physical), ("MOVE_VINE_WHIP", Physical),
         ("MOVE_WING_ATTACK", Physical), ("MOVE_WRAP", Physical),
+        // STRUGGLE, which either side uses when no move can be (BL-3091); PHYSICAL in the newest games' data.
+        ("MOVE_STRUGGLE", Physical),
         ("MOVE_ABSORB", Special), ("MOVE_BUBBLE", Special), ("MOVE_BUBBLE_BEAM", Special), ("MOVE_CONFUSION", Special),
         ("MOVE_EMBER", Special), ("MOVE_GUST", Special), ("MOVE_SWIFT", Special), ("MOVE_THUNDER_SHOCK", Special),
         ("MOVE_WATER_GUN", Special),
@@ -64,6 +66,9 @@ const CATEGORIES: [(&str, Category); 52] = {
         ("MOVE_WITHDRAW", Status),
     ]
 };
+
+/// MOVE_STRUGGLE (BL-3091).
+pub const STRUGGLE: &str = "MOVE_STRUGGLE";
 
 /// A move's category (BL-2989 G2): None for a move with no row.
 pub fn category(id: &str) -> Option<Category> {
@@ -89,6 +94,9 @@ pub struct Data {
     /// FireRed's six growth curves (experience needed per level), from the core data.
     #[serde(default)]
     pub growth_tables: Vec<Vec<u32>>,
+    /// MOVE_STRUGGLE from the core data (gBattleMoves): not a move any Pokemon learns, so not among `moves`.
+    #[serde(skip)]
+    pub struggle: Option<Move>,
 }
 impl Data {
     pub fn source() -> Self {
@@ -136,7 +144,23 @@ impl Data {
                 mv.secondary_chance = value;
             }
         }
+        data.struggle = core.ids.get(STRUGGLE).and_then(|id| core.moves.get(id)).map(|info| {
+            let number = |k: &str| info.fields.get(k).and_then(|v| v.parse::<u16>().ok()).unwrap_or(0);
+            Move {
+                power: number("power"),
+                accuracy: number("accuracy"),
+                pp: number("pp") as u8,
+                effect: info.fields.get("effect").cloned().unwrap_or_default(),
+                move_type: number("type") as u8,
+                secondary_chance: number("secondaryEffectChance") as u8,
+                category: category(STRUGGLE),
+            }
+        });
         data
+    }
+    /// A move of today's battles by its id, STRUGGLE among them.
+    pub fn move_data(&self, id: &str) -> Option<Move> {
+        if id == STRUGGLE { self.struggle.clone() } else { self.moves.get(id).cloned() }
     }
 }
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -1040,8 +1064,10 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                         result = if result == "MOVE_NONE" {
                             "0".into()
                         } else {
-                            data.moves
-                                .get(&result)
+                            // Through move_data: the target's last move may be STRUGGLE (power 50, NORMAL,
+                            // battle_moves.h 2148-2152), which AI_CV_DefenseUp4, AI_CV_SpDefUp4, AI_CV_Disable and
+                            // AI_CV_MirrorCoat3 read (battle_ai_scripts.s 943-946, 1023-1026, 1711-1714, 2257-2260).
+                            data.move_data(&result)
                                 .ok_or("AI result references an unsupported move")?
                                 .power
                                 .to_string()
@@ -1051,8 +1077,7 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                         result = if result == "MOVE_NONE" {
                             "0".into()
                         } else {
-                            data.moves
-                                .get(&result)
+                            data.move_data(&result)
                                 .ok_or("AI result references an unsupported move")?
                                 .move_type
                                 .to_string()
@@ -2113,6 +2138,54 @@ impl Battle {
             }
         }
     }
+    /// CheckMoveLimitations' answer for today's battles (battle_util.c 361-404): every move out of PP (DISABLE,
+    /// TORMENT, TAUNT, IMPRISON and CHOICE BAND, its other limits, are not built).
+    fn no_usable_move(&self, side: usize) -> bool {
+        self.mons[side].pp.iter().all(|pp| *pp == 0)
+    }
+    /// STRUGGLE for `side` this turn (BL-3091): a slot of its own, gone at the turn's end (drop_struggle). The
+    /// player's "has no moves left!" is said once the turn's lines start (play).
+    fn take_struggle(&mut self, side: usize) -> usize {
+        self.mons[side].moves.push(STRUGGLE.into());
+        self.mons[side].pp.push(1);
+        self.mons[side].moves.len() - 1
+    }
+    /// STRUGGLE's slot taken away again at the end of a turn (no PP is spent on it, HITMARKER_NO_PPDEDUCT).
+    fn drop_struggle(&mut self) {
+        for m in &mut self.mons {
+            if m.moves.last().map(String::as_str) == Some(STRUGGLE) {
+                m.moves.pop();
+                m.pp.pop();
+            }
+        }
+    }
+    /// STRUGGLE's recoil on today's rules (BattleScript_EffectRecoil, MOVE_EFFECT_RECOIL_25: a quarter of what it
+    /// dealt, at least 1; ROCK HEAD does not stop it for STRUGGLE): "is hit with recoil!"; the battle ends if a
+    /// side faints: the user's own faint is checked first (the recoil script's tryfaintmon for the user runs before
+    /// the target's), and both down is a loss. True when it ended.
+    fn struggle_recoil(&mut self, data: &Data, actor: usize, dealt: u16) -> bool {
+        let foe = actor ^ 1;
+        let recoil = (dealt / 4).max(1).min(self.mons[actor].hp);
+        self.mons[actor].hp -= recoil;
+        self.log.push(format!("{} is hit with recoil! {recoil} damage", self.mons[actor].name));
+        let _ = foe;
+        // The recoil script's tryfaintmon for the user runs before the target's; with both last Pokemon down
+        // checkteamslost gives LOST and WON, B_OUTCOME_DREW, which ends as a loss (battle_script_commands.c
+        // 3385-3413, battle_main.c 585).
+        if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
+            self.resolve_both_down(data, actor);
+            return true;
+        }
+        if self.mons[0].hp == 0 {
+            self.resolve_faint(data, 1);
+            return true;
+        }
+        if self.mons[1].hp == 0 {
+            self.resolve_faint(data, 0);
+            return true;
+        }
+        false
+    }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
         self.rollout_timer[side] = 0;
@@ -2209,6 +2282,18 @@ impl Battle {
                     "The foe's Safeguard faded!".into()
                 });
             }
+        }
+    }
+    /// Both last Pokemon down after STRUGGLE: its user's recoil faint is said first, then the other's, then the
+    /// loss (checkteamslost's DREW).
+    fn resolve_both_down(&mut self, data: &Data, first: usize) {
+        self.log.push(format!("{} fainted.", self.mons[first].name));
+        if first == 1 {
+            self.resolve_faint(data, 1);
+        } else {
+            self.winner = Some(1);
+            let won = if self.is_wild { "Wild Pokémon won!" } else { "RIVAL won!" };
+            self.log.push(format!("{} fainted. {won}", self.mons[1].name));
         }
     }
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
@@ -2330,18 +2415,24 @@ impl Battle {
         }
     }
     pub fn enemy_turn(&mut self, data: &Data) -> Result<(), String> {
+        let out = self.enemy_turn_with(data);
+        self.drop_struggle();
+        out
+    }
+    fn enemy_turn_with(&mut self, data: &Data) -> Result<(), String> {
         if self.winner.is_some() || self.mons[0].hp == 0 || self.mons[1].hp == 0 {
             return Ok(());
         }
         let slot = match self.locked_slot(1) {
             Some(slot) => slot,
+            None if self.no_usable_move(1) => self.take_struggle(1),
             None => self.foe_choice(data)?,
         };
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
         self.chosen_move = [None, Some(id.clone())];
-        let mv = &data.moves[&id];
+        let mv = &data.move_data(&id).ok_or_else(|| format!("no data for {id}"))?;
         // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
         // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
         let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::abilities_whole(self));
@@ -2402,14 +2493,18 @@ impl Battle {
             return Ok(());
         }
         if mv.power != 0 {
-            let (base, effectiveness) = typed_damage_as(
-                &self.mons[1],
-                &self.mons[0],
-                self.move_power(mv),
-                mv.move_type,
-                critical,
-                is_physical(self.split, mv),
-            );
+            let (base, effectiveness) = if id == STRUGGLE {
+                (base_damage_as(&self.mons[1], &self.mons[0], self.move_power(mv), mv.move_type, critical, is_physical(self.split, mv)), 10)
+            } else {
+                typed_damage_as(
+                    &self.mons[1],
+                    &self.mons[0],
+                    self.move_power(mv),
+                    mv.move_type,
+                    critical,
+                    is_physical(self.split, mv),
+                )
+            };
             let random = (100 - self.rng.next() % 16) as u32;
             let damage = if base == 0 {
                 0
@@ -2432,6 +2527,9 @@ impl Battle {
             self.thaw_from_fire_hit(mv, 1, 0, damage, effectiveness == 0);
             if self.apply_absorb(mv, 1, 0, dealt) {
                 self.resolve_faint(data, 0);
+                return Ok(());
+            }
+            if id == STRUGGLE && self.struggle_recoil(data, 1, dealt) {
                 return Ok(());
             }
         } else {
@@ -2513,16 +2611,27 @@ impl Battle {
         Ok(())
     }
     pub fn play(&mut self, data: &Data, player_slot: usize) -> Result<(), String> {
+        let out = self.play_with(data, player_slot);
+        self.drop_struggle();
+        out
+    }
+    fn play_with(&mut self, data: &Data, player_slot: usize) -> Result<(), String> {
         if self.winner.is_some() {
             return Err("Battle has ended; reset to play again".into());
         }
         let player_locked = self.locked_slot(0);
-        let player_slot = player_locked.unwrap_or(player_slot);
+        // AreAllMovesUnusable (battle_util.c 405-424): with no move it can use, the player is told so and STRUGGLES
+        // (HandleAction_UseMove, battle_main.c 3983-3988), whatever was chosen.
+        let player_slot = match player_locked {
+            None if self.no_usable_move(0) => self.take_struggle(0),
+            _ => player_locked.unwrap_or(player_slot),
+        };
         if player_slot >= self.mons[0].moves.len() || (player_locked.is_none() && self.mons[0].pp[player_slot] == 0) {
             return Err("That move has no PP".into());
         }
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
+            None if self.no_usable_move(1) => self.take_struggle(1),
             None => self.foe_choice(data)?,
         };
         let slots = [player_slot, enemy_slot];
@@ -2531,6 +2640,10 @@ impl Battle {
         self.clear_flinches();
         self.log.clear();
         self.log_starts = self.log_starts.wrapping_add(1);
+        // BattleScript_NoMovesLeft's selection line (STRINGID_PKMNHASNOMOVESLEFT) for the player's STRUGGLE.
+        if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
+            self.log.push(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()));
+        }
         let p_mv = &self.mons[0].moves[slots[0]];
         let e_mv = &self.mons[1].moves[slots[1]];
         // Today's rules know one priority move, QUICK ATTACK; with the new engine on, every move has FireRed's
@@ -2565,7 +2678,7 @@ impl Battle {
                 break;
             }
             let id = self.mons[actor].moves[slots[actor]].clone();
-            let mv = &data.moves[&id];
+            let mv = &data.move_data(&id).ok_or_else(|| format!("no data for {id}"))?;
             // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
             // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
             // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
@@ -2632,14 +2745,18 @@ impl Battle {
             }
             if mv.power != 0 {
                 // Cmd_critcalc consumes Random even while tutorial flag gates crits.
-                let (base, effectiveness) = typed_damage_as(
-                    &self.mons[actor],
-                    &self.mons[foe],
-                    self.move_power(mv),
-                    mv.move_type,
-                    critical,
-                    is_physical(self.split, mv),
-                );
+                let (base, effectiveness) = if id == STRUGGLE {
+                    (base_damage_as(&self.mons[actor], &self.mons[foe], self.move_power(mv), mv.move_type, critical, is_physical(self.split, mv)), 10)
+                } else {
+                    typed_damage_as(
+                        &self.mons[actor],
+                        &self.mons[foe],
+                        self.move_power(mv),
+                        mv.move_type,
+                        critical,
+                        is_physical(self.split, mv),
+                    )
+                };
                 let random = (100 - self.rng.next() % 16) as u32;
                 let damage = if base == 0 {
                     0
@@ -2662,6 +2779,9 @@ impl Battle {
                 self.thaw_from_fire_hit(mv, actor, foe, damage, effectiveness == 0);
                 if self.apply_absorb(mv, actor, foe, dealt) {
                     self.resolve_faint(data, foe);
+                    break;
+                }
+                if id == STRUGGLE && self.struggle_recoil(data, actor, dealt) {
                     break;
                 }
                 if actor == 0 && self.flags & 1 == 0 {
@@ -4362,6 +4482,135 @@ mod tests {
         m.moves = moves.iter().map(|s| s.to_string()).collect();
         m.pp = moves.iter().map(|s| data.moves[*s].pp).collect();
         m
+    }
+
+    /// PR #69 review: after a STRUGGLE, a trainer's decision scripts read the target's last move (AI_CV_DefenseUp4
+    /// and the like): STRUGGLE is a move there (power 50, NORMAL), not an unknown one that stops the turn. A trainer's
+    /// METAPOD with HARDEN, the viability script on, against a player out of PP, to the battle's end.
+    #[test]
+    fn a_trainer_decides_after_a_struggle() {
+        let data = Data::source();
+        // AI_CV_DefenseUp3 to 4 (battle_ai_scripts.s 938-949): the user under 70% HP and from 40%, the target's
+        // last move read for its power and type.
+        // HARDEN is EFFECT_DEFENSE_UP, which AI_CheckViability sends to AI_CV_DefenseUp (DEFENSE CURL reaches only
+        // the bad-move check): a trainer's METAPOD or KAKUNA.
+        let mut user = kind(&data, "Metapod", 12, &["MOVE_HARDEN", "MOVE_TACKLE"]);
+        user.hp = user.stats[0] / 2;
+        let mut foe = kind(&data, "Rattata", 14, &["MOVE_TACKLE"]);
+        foe.last_move = Some(STRUGGLE.into());
+        for seed in 1..=20 {
+            let mut rng = Rng { state: seed, calls: 0 };
+            choose_as(&data, &user, &foe, &mut rng, false).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        }
+        // And a whole battle: a trainer's GEODUDE against a player out of PP, to its end.
+        for seed in 1..=6 {
+            let mut b = Battle::new(&data, seed);
+            b.flags = 3;
+            b.is_wild = false;
+            b.mons[0] = kind(&data, "Rattata", 14, &["MOVE_TACKLE"]);
+            b.mons[0].pp = vec![0];
+            b.mons[1] = kind(&data, "Metapod", 12, &["MOVE_HARDEN", "MOVE_TACKLE"]);
+            let mut turns = 0;
+            while b.winner.is_none() && turns < 200 {
+                b.play(&data, 0).unwrap_or_else(|e| panic!("seed {seed}, turn {turns}: {e}"));
+                turns += 1;
+            }
+            assert!(b.winner.is_some(), "seed {seed}: no end in {turns} turns");
+        }
+    }
+
+    /// BL-3091: with a move that still has PP the player does not STRUGGLE (a slot at 0 PP is refused, the other
+    /// used); STRUGGLE's recoil is a quarter of the damage dealt, at least 1; a wild foe out of PP STRUGGLES too.
+    #[test]
+    fn struggle_only_without_pp_with_a_quarter_back_and_for_a_wild_foe() {
+        let data = Data::source();
+        let mut b = Battle::new(&data, 4);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_TACKLE", "MOVE_TAIL_WHIP"]);
+        b.mons[0].pp = vec![0, 30];
+        b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
+        assert_eq!(b.play(&data, 0).unwrap_err(), "That move has no PP");
+        b.play(&data, 1).unwrap();
+        assert!(!b.log.iter().any(|l| l.contains("STRUGGLE") || l.contains("no moves left")), "{:?}", b.log);
+        // The recoil: a quarter of what was dealt, at least 1.
+        let mut r = Battle::new(&data, 9);
+        r.flags = 3;
+        r.is_wild = true;
+        r.mons[0] = kind(&data, "Rattata", 30, &["MOVE_TACKLE"]);
+        r.mons[0].pp = vec![0];
+        r.mons[1] = kind(&data, "Pidgey", 30, &["MOVE_GROWL"]);
+        r.mons[1].stats[0] = 999;
+        r.mons[1].hp = 999;
+        let (foe_before, mine_before) = (r.mons[1].hp, r.mons[0].hp);
+        r.play(&data, 0).unwrap();
+        let dealt = foe_before - r.mons[1].hp;
+        if dealt > 0 {
+            let recoil = r.log.iter().find_map(|l| l.split("is hit with recoil! ").nth(1)).and_then(|t| t.split(' ').next()).and_then(|n| n.parse::<u16>().ok());
+            assert_eq!(recoil, Some((dealt / 4).max(1)), "{:?}", r.log);
+            assert!(r.mons[0].hp <= mine_before - (dealt / 4).max(1));
+        }
+        // A wild foe with no PP left STRUGGLES.
+        let mut w = Battle::new(&data, 5);
+        w.flags = 3;
+        w.is_wild = true;
+        w.mons[0] = kind(&data, "Rattata", 15, &["MOVE_TAIL_WHIP"]);
+        w.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
+        w.mons[1].pp = vec![0];
+        w.play(&data, 0).unwrap();
+        assert!(w.log.iter().any(|l| l.contains("used STRUGGLE!")), "{:?}", w.log);
+        assert_eq!(w.mons[1].moves.len(), 1, "STRUGGLE's slot does not stay");
+    }
+
+    /// BL-3091: a STRUGGLE whose recoil downs the user as its hit downs the last foe is a loss, both faints said,
+    /// the user's first.
+    #[test]
+    fn struggle_that_downs_both_is_a_loss_with_both_faints_mover_first() {
+        let data = Data::source();
+        let mut b = Battle::new(&data, 21);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = kind(&data, "Rattata", 30, &["MOVE_TACKLE"]);
+        b.mons[1] = kind(&data, "Pidgey", 5, &["MOVE_GROWL"]);
+        b.mons[0].pp = vec![0];
+        b.mons[0].hp = 1;
+        b.mons[1].hp = 1;
+        b.play(&data, 0).unwrap();
+        let mine = b.log.iter().position(|l| *l == format!("{} fainted.", b.mons[0].name));
+        let foe = b.log.iter().position(|l| l.starts_with(&format!("{} fainted. ", b.mons[1].name)));
+        assert!(mine.is_some() && mine < foe, "{:?}", b.log);
+        assert_eq!(b.winner, Some(1));
+    }
+
+    /// BL-3091: with every move out of PP, the player is told it has no moves left and STRUGGLES, a trainer's
+    /// Pokemon STRUGGLES without being asked, each hit typeless with a quarter of the damage back; the battle goes
+    /// on to its end and STRUGGLE's slot never stays.
+    #[test]
+    fn out_of_pp_either_side_struggles_to_the_end() {
+        let data = Data::source();
+        for (side, wild) in [(0usize, true), (1, false), (0, false)] {
+            let mut b = Battle::new(&data, 21);
+            b.flags = 3;
+            b.is_wild = wild;
+            b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_TACKLE"]);
+            b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
+            b.mons[side].pp = vec![0];
+            if side == 0 && !wild {
+                b.mons[1].pp = vec![0];
+            }
+            let (mut turns, mut said) = (0, Vec::new());
+            while b.winner.is_none() && turns < 200 {
+                b.play(&data, 0).unwrap_or_else(|e| panic!("side {side}, turn {turns}: {e}"));
+                said.extend(b.log.iter().map(|l| l.replace('\n', " ")));
+                turns += 1;
+                assert_eq!(b.mons[0].moves.len(), 1, "STRUGGLE's slot is gone after the turn");
+                assert_eq!(b.mons[1].moves.len(), 1);
+            }
+            assert!(b.winner.is_some(), "side {side}: ended in {turns} turns");
+            let all = said.join(" | ");
+            assert!(all.contains("used STRUGGLE!") && all.contains("is hit with recoil!"), "{all}");
+            assert_eq!(all.contains("has no moves left!"), side == 0, "{all}");
+        }
     }
 
     /// AI_CV_Heal5 (battle_ai_scripts.s 1417-1423): `if_doesnt_have_move_with_effect AI_TARGET, EFFECT_SNATCH`

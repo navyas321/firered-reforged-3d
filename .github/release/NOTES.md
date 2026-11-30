@@ -6,18 +6,24 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.2: report a problem, and three battle fixes
+### What's new in 0.7.3: STRUGGLE, and a setting for the start fault
 
-Version 0.7.2 is published again with what it should have held, and 0.7.3 is withdrawn: it only worked around a fault.
+This is a new 0.7.3. The first one was withdrawn because it only worked around a fault; if you still have it, Setup offers this one as an update.
+
+- **A Pokémon with no moves left uses STRUGGLE, as in FireRed.** Before, a trainer's Pokémon that ran out of PP stopped the battle, and yours could not attack. Now it STRUGGLES without being asked, with FireRed's line "... has no moves left!", and is hurt by a quarter of the damage it deals. If STRUGGLE makes both sides' last Pokémon faint, the battle is lost, as in FireRed.
+- **GPU PREPROCESSING is a setting now**, under OPTION, DISPLAY. It is ON, as it always was. It is there for the fault below, and a change takes effect the next time you start the game.
+- **A save's old copies are in the SAVE RECYCLE BIN.** That is the new name of EARLIER COPIES. It works as before: PUT BACK brings back an old copy, or a save you deleted.
+- **A fault we know of and have not fixed:** when the graphics card is busy with other programs, the game can close with an error just as it starts (4 of 130 starts in our own tests with the card under load, never on an idle card). Starting it again works. If it keeps happening to you, turn GPU PREPROCESSING to OFF. In our tests the game never closed with it off (0 of 100 starts under the same load), but that is too few starts to be sure. Turning it off cost no speed on our test PC: Route 1 with eight Pokémon in view drew a frame in 4.3 ms with it off and 5.6 ms with it on, and battles were the same either way. Other graphics cards may differ. We have not found a fix for the cause; it stays on our list.
+
+**Updating:** open the new setup and click **Update**. This works from every earlier version, the first 0.7.3 included. Your saves and settings are kept, and nothing has to be added again.
+
+### In 0.7.2: report a problem, and three battle fixes
 
 - **Report a problem from inside the game.** Press F8, hold both sticks in for a second, or choose OPTION, HELP, REPORT A PROBLEM. The game saves the moment in a folder under `reports`: a picture of the screen, a text file with the details (version, place, what was open, your rules and settings, your graphics card and Windows version, the game's last lines) and the game's state at that instant. A small screen asks what kind of problem it is and takes one optional line from you.
 - **SEND IT takes the report to us.** It opens this project's report page in your browser with the kind of problem, the version and the place filled in, and puts the report's text on the clipboard: paste it, drag the picture in from the folder, and submit. You need a GitHub account. Nothing leaves your PC until you submit the page yourself; your Windows user name and PC name are left out of the text, and no game file goes into it. OPEN THE FOLDER shows you the files, and the game keeps the newest ten.
 - **Fixed: a battle could stop before anyone moved.** It happened when the other Pokémon knew WRAP, SING, SUPERSONIC, WATER SPORT or LEECH SEED, for example a wild JIGGLYPUFF on Route 3 or an EKANS.
 - **Fixed: LEECH SEED stopped the turn.** It now seeds, drains an eighth of the target's HP each turn for the user, and does nothing to a GRASS Pokémon, with FireRed's lines.
 - **Wild Pokémon pick their moves at random, as in FireRed.** Before, they chose the way trainers' Pokémon do.
-- **A fault we know of and have not fixed yet:** when the graphics card is busy with other programs, the game can close with an error just as it starts (about 1 start in 40 in our own tests with the card under load, never on an idle card). Start it again. 0.7.3 made the game start itself again when this happened; that hid the fault and did not fix it, so it is out. We are finding the cause, and the fix will be its own release.
-
-**Updating:** open the new setup and click **Update**. This works from the first 0.7.2 and from 0.7.3 too: Setup says *Version 0.7.3 was withdrawn. Version 0.7.2 takes its place.* Your saves and settings are kept, and nothing has to be added again.
 
 ### In 0.7.1: Route 1 as it should look
 

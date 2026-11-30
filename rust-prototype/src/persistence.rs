@@ -110,8 +110,8 @@ pub(super) struct Session {
     unreadable: bool,
     /// Which file the unreadable one is (SAVE moves between saves, H-6).
     unreadable_at: Option<PathBuf>,
-    /// The save this game came from or was last saved to: SAVE over any other save keeps that one as an
-    /// earlier copy first (H-8). None for a new game.
+    /// The save this game came from or was last saved to: SAVE over any other save keeps that one in
+    /// the SAVE RECYCLE BIN first (H-8). None for a new game.
     loaded_from: Option<PathBuf>,
     pub error: String,
     /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
@@ -291,7 +291,7 @@ impl Session {
         if had_save {
             std::fs::rename(&self.path, &backup).map_err(|e| e.to_string())?;
         }
-        // The old game's autosave goes to its earlier copies too (the launcher design, H-5: nothing deleted).
+        // The old game's autosave goes to the SAVE RECYCLE BIN too (the launcher design, H-5: nothing deleted).
         if self.recovery_path().exists() {
             let _ = std::fs::rename(self.recovery_path(), self.path.with_extension(format!("autosave-{}.bak", now_secs())));
         }
@@ -545,7 +545,7 @@ impl Session {
         if !self.active {
             return Err("Saving is off for this run".into());
         }
-        // Another game's save is kept as an earlier copy before this game takes its place (H-8).
+        // Another game's save is kept in the SAVE RECYCLE BIN before this game takes its place (H-8).
         if self.path.is_file() && !self.unreadable && self.loaded_from.as_ref() != Some(&self.path) {
             let mut t = now_secs();
             let copy = loop {
@@ -897,7 +897,7 @@ mod tests {
     }
 
     /// H-6, H-8: SAVE writes the save chosen with Left and Right; writing over another game's save keeps that
-    /// one as an earlier copy first; saving again over its own does not.
+    /// one in the SAVE RECYCLE BIN first; saving again over its own does not.
     #[test]
     fn save_moves_between_saves_and_keeps_another_game_s() {
         use super::super::files::{Slot, earlier_copies, path};

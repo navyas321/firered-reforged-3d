@@ -26,7 +26,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break; past a route's edge the land goes on, with FireRed's own border of trees.
 - **A camera you control.** Play in third person and turn the camera with the mouse or the right stick.
 - **A team that grows.** Catch Pokémon, level them up and watch them evolve, teach them FireRed's moves, give them nicknames, keep the rest in the PC's boxes, and save whenever you like.
-- **A start screen and three save files.** CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave. Each save keeps earlier copies you can put back, so a save written by mistake is never the end of a game.
+- **A start screen and three save files.** CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave. Each save keeps its old copies in the SAVE RECYCLE BIN, where you can put them back, so a save written by mistake is never the end of a game.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures and opens each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
 - **One file to install.** Download one file and open it: setup takes your own copies of the games and does the rest.
@@ -150,7 +150,7 @@ Pokémon FireRed, USA version (original or Rev 1), as a .gba file. Pokémon: Let
 No. Setup and the game work entirely offline on your PC.
 
 **How do I keep my progress?**
-Save whenever you like: press F5 while exploring, or open the start menu (Enter, or Menu on a controller) and choose **SAVE**. You have three saves; at SAVE, Q / E (LB / RB) choose which one is written. When the game starts, **CONTINUE** plays on from your newest save and **LOAD GAME** shows all of them. Each save keeps earlier copies under EARLIER COPIES, and a save you delete can be put back from there.
+Save whenever you like: press F5 while exploring, or open the start menu (Enter, or Menu on a controller) and choose **SAVE**. You have three saves; at SAVE, Q / E (LB / RB) choose which one is written. When the game starts, **CONTINUE** plays on from your newest save and **LOAD GAME** shows all of them. Each save keeps its old copies in the SAVE RECYCLE BIN, and a save you delete can be put back from there.
 With the Modern rules **AUTOSAVE** is on: the game also keeps a copy of its own after each battle, heal and new area, and never touches your three saves. You can turn it off under OPTION, RULES.
 
 **I updated, and most Pokémon still show as a tuft of grass.**
@@ -160,7 +160,7 @@ Your Let's Go files were added by an older version. Open **FireRed Reforged 3D S
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
 
 **The game closed with an error right after I started it.**
-This is a fault we know of and have not fixed yet: when the graphics card is busy with other programs, the graphics driver can drop the game in its first second. Start it again. Nothing is lost: it happens before the game has loaded your save.
+This is a fault we know of and have not fixed yet: when the graphics card is busy with other programs, the graphics driver can drop the game in its first second. Start it again. Nothing is lost: it happens before the game has loaded your save. If it keeps happening, open OPTION, DISPLAY and turn **GPU PREPROCESSING** to OFF; the change takes effect the next time you start the game.
 
 **Something looks wrong. How do I report it?**
 Press F8 (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture of the screen, a text file of the details and the game's state at that moment, and asks what kind of problem it is. **SEND IT** opens this project's report page in your browser with the report's text on the clipboard: paste it, drag the picture in from the folder, and submit (you need a GitHub account). Nothing leaves your PC until you submit that page yourself, and your Windows user name and PC name are left out of the text. **OPEN THE FOLDER** shows you the files.

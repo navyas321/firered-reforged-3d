@@ -44,6 +44,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::KeyH, "LET'S GO SHADING", "Soft light and outlines in the style of Let's Go."),
         row(KeyCode::KeyK, "EFFECTS", "Bloom and haze."),
         row(KeyCode::KeyG, "3D BATTLE STAGE", "Battles on a 3D stage with models. Off: the flat battle screen."),
+        // BL-3098 (D-255): read once at start; the game never changes it by itself.
+        row(KeyCode::F20, "GPU PREPROCESSING", "Turn it OFF if the game closes with an error as it starts."),
     ]),
     ("CONTROLS", &[
         row(KeyCode::Digit3, "CAMERA WITH THE MOUSE OR STICK", "Look around with the mouse or the right stick. Off: a fixed camera above."),
@@ -71,6 +73,15 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::KeyA, "CHARACTER ANIMATIONS", "People and POKéMON move as they walk."),
     ]),
 ];
+
+/// Said under a row whose new value waits for the next start (GPU PREPROCESSING, BL-3098).
+pub(super) const TAKES_EFFECT: &str = "This takes effect the next time you start the game.";
+
+/// The help line for the highlighted row: its own help, and once its value differs from the one the game
+/// started with, the line that the change waits for the next start.
+pub(super) fn help_for(row: &Row, changed_since_start: bool) -> String {
+    if changed_since_start { TAKES_EFFECT.to_string() } else { row.help.to_string() }
+}
 
 /// Rows that do something once instead of switching: no ON / OFF is shown.
 pub(super) const ACTIONS: [KeyCode; 2] = [KeyCode::KeyU, KeyCode::F18];
@@ -233,7 +244,10 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let rules = session.state.rules();
     let special = |label: &str| special_value(label, p.battle_set, p.game_speed, p.roaming, rules);
-    let shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
+    let mut shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
+    if at(pad.row).label == "GPU PREPROCESSING" {
+        shown.help = help_for(at(pad.row), p.gpu_preprocessing != p.gpu_preprocessing_at_start);
+    }
     let state = format!("{shown:?}");
     if screen.drawn.as_ref() == Some(&state) {
         return;
@@ -294,6 +308,42 @@ mod tests {
                 assert!(!r.label.chars().any(|c| c.is_ascii_lowercase()), "{:?}", r.label);
             }
         }
+    }
+
+    /// BL-3098 (D-255): GPU PREPROCESSING is a DISPLAY row with ON and OFF, its help line, and the line that a
+    /// change waits for the next start once its value differs from the start's.
+    #[test]
+    fn gpu_preprocessing_is_a_display_row() {
+        let (display, rows) = GROUPS[2];
+        assert_eq!(display, "DISPLAY");
+        let r = rows.iter().find(|r| r.label == "GPU PREPROCESSING").expect("the row");
+        assert_eq!(r.key, KeyCode::F20);
+        assert_eq!(r.help, "Turn it OFF if the game closes with an error as it starts.");
+        let i = all().position(|x| x.key == KeyCode::F20).unwrap();
+        let mine = |s: &Shown| s.rows.iter().find(|(n, _, _)| n == "GPU PREPROCESSING").cloned().unwrap();
+        assert_eq!(mine(&shown(i, |k| k == KeyCode::F20, |_| None, false, &Pad::default())), ("GPU PREPROCESSING".into(), "ON".into(), true));
+        assert_eq!(mine(&shown(i, |_| false, |_| None, false, &Pad::default())).1, "OFF");
+        assert_eq!(help_for(r, false), r.help);
+        assert_eq!(help_for(r, true), "This takes effect the next time you start the game.");
+        assert!(!ACTIONS.contains(&KeyCode::F20));
+    }
+
+    /// The new row name and both of its help lines are no wider than texts the screen already shows (the
+    /// longest row name and help line before BL-3098), measured with the embedded fonts' own advances.
+    #[test]
+    fn gpu_preprocessing_texts_fit_where_others_already_fit() {
+        let width = |font: &[u8], text: &str| {
+            let face = ttf_parser::Face::parse(font, 0).unwrap();
+            text.chars().map(|c| face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).unwrap_or(0) as u32).sum::<u32>()
+        };
+        let (bold, medium) = (super::super::ui_tokens::POPPINS_BOLD, super::super::ui_tokens::POPPINS_MEDIUM);
+        let others = || all().filter(|r| r.key != KeyCode::F20);
+        let widest_name = others().map(|r| width(bold, r.label)).max().unwrap();
+        let widest_help = others().map(|r| width(medium, r.help)).max().unwrap();
+        let r = all().find(|r| r.key == KeyCode::F20).unwrap();
+        assert!(width(bold, r.label) <= widest_name);
+        assert!(width(medium, r.help) <= widest_help);
+        assert!(width(medium, TAKES_EFFECT) <= widest_help);
     }
 
     #[test]

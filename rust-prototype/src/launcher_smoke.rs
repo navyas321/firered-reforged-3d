@@ -2,7 +2,7 @@
 //! in a fresh folder of its own: NEW GAME, SAVE (SAVE 1), a new area (the autosave), RETURN TO TITLE,
 //! CONTINUE (the autosave, newest, still saving to SAVE 1), RETURN TO TITLE, NEW GAME, SAVE with E then Q
 //! (SAVE 2, proposed as the first empty one), RETURN TO TITLE, LOAD GAME SAVE 1, RETURN TO TITLE, then the
-//! delete key on LOAD GAME (H-18): NO keeps SAVE 2; YES moves it to its earlier copies byte for byte; PUT BACK
+//! delete key on LOAD GAME (H-18): NO keeps SAVE 2; YES moves it to the SAVE RECYCLE BIN byte for byte; PUT BACK
 //! restores it; a copy deleted for good is gone; the key does nothing on an empty card. It checks the place,
 //! the save in use and the files after each step, and never touches the player's saves.
 //!
@@ -375,13 +375,13 @@ pub(super) fn drive(
                 13 => {
                     let kept = copies();
                     let same = kept.first().and_then(|c| std::fs::read(&c.path).ok()).as_deref() == Some(&sm.save2[..]);
-                    sm.check("YES moves SAVE 2 to its earlier copies, byte for byte", !file(2).exists() && kept.len() == 1 && same, format!("file {}, copies {}", file(2).exists(), kept.len()));
+                    sm.check("YES moves SAVE 2 to the SAVE RECYCLE BIN, byte for byte", !file(2).exists() && kept.len() == 1 && same, format!("file {}, copies {}", file(2).exists(), kept.len()));
                     keys.press(KeyCode::Space);
                 }
                 14 => keys.press(KeyCode::Space),
                 15 => {
                     let bad = misfits(title.root(), &texts, &nodes, &children);
-                    sm.check("EARLIER COPIES: every row one line, inside its box", bad.is_empty(), format!("{bad:?}"));
+                    sm.check("SAVE RECYCLE BIN: every row one line, inside its box", bad.is_empty(), format!("{bad:?}"));
                     shot(sm, &mut c, "launcher-copies");
                 }
                 16 => keys.press(KeyCode::Space),
