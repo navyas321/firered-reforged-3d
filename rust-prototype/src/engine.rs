@@ -4587,12 +4587,18 @@ old {:?}", new.log, old.log);
             b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
             b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
             b.mons[1].moves.push(battle::STRUGGLE.into());
-            b.mons[1].pp.push(1);
+            // PP 10, so SPITE (which needs more than 1) would have something to take if it found STRUGGLE.
+            b.mons[1].pp.push(10);
             b.mons[1].last_move = Some(battle::STRUGGLE.into());
             b.last_resulting_move[1] = Some(battle::STRUGGLE.into());
             run_move(&mut b, &all, 0, 0).unwrap();
-            assert!(b.disabled_move[1].is_none(), "{m}: {:?}", b.log);
-            assert!(b.log.iter().any(|l| l == "But it failed!" || l.contains("missed")), "{m}: {:?}", b.log);
+            assert!(b.log.iter().any(|l| l == "But it failed!"), "{m}: {:?}", b.log);
+            if m == "MOVE_DISABLE" {
+                assert!(b.disabled_move[1].is_none(), "{m}: {:?}", b.log);
+            } else {
+                assert_eq!(b.mons[1].pp[1], 10, "SPITE took no PP: {:?}", b.log);
+                assert!(!b.log.iter().any(|l| l.starts_with("Reduced")), "{:?}", b.log);
+            }
         }
     }
 
@@ -4642,9 +4648,7 @@ old {:?}", new.log, old.log);
         run_move(&mut b, &all, 1, 0).unwrap();
         b.log.clear();
         run_move(&mut b, &all, 0, 0).unwrap();
-        if b.log.iter().any(|l| l.contains("missed")) {
-            return;
-        }
+        assert!(!b.log.iter().any(|l| l.contains("missed")), "seed 7 hits: {:?}", b.log);
         assert_eq!(b.encored_move[1].as_deref(), Some("MOVE_GROWL"), "{:?}", b.log);
         assert!((3..=6).contains(&b.encore_timer[1]));
         assert!(b.log.iter().any(|l| l == "Foe PIDGEY got an ENCORE!"), "{:?}", b.log);
