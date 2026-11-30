@@ -56,6 +56,16 @@ pub struct Npc {
     pub elevation: u8,
     pub movement: String,
     pub graphics: String,
+    /// FireRed's flag that hides the object, by its name ("0", or none in an older import: always there). The
+    /// world holds every object (BL-3017, SO-2); who is there is the game's rule (Npc::always_there, actors.rs).
+    #[serde(default)]
+    pub flag: String,
+}
+impl Npc {
+    /// An object FireRed shows whatever the story's flags (no hiding flag).
+    pub fn always_there(&self) -> bool {
+        self.flag.is_empty() || self.flag == "0"
+    }
 }
 /// Money as the player reads it, everywhere (decision D-43): "$40". FireRed writes its own currency
 /// sign, which the bundled font lacks; this is the one place to change for amounts the game formats.
@@ -255,9 +265,15 @@ pub struct Respawn {
 }
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
-        let w: Self =
+        let mut w: Self =
             serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
+        // Free play's rule for who is there (SO-7, D-273): with no story flags, an object FireRed hides behind a
+        // flag is not placed, as before the import kept them. A Story game's people are the actors (actors.rs), the
+        // same objects by local id, present when their flag is clear.
+        for m in &mut w.maps {
+            m.npcs.retain(Npc::always_there);
+        }
         w.validate()?;
         Ok(w)
     }
@@ -884,6 +900,25 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+    /// S-1 (BL-3017; SO-1, SO-7): world.json keeps every object with its flag; Free play places only those without
+    /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.
+    #[test]
+    fn free_play_places_only_objects_without_a_flag() {
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/world.json").unwrap()).unwrap();
+        let w = world();
+        let runner = crate::actors::Data::source();
+        let mut flagged = 0;
+        for (m, r) in w.maps.iter().zip(raw["maps"].as_array().unwrap()) {
+            let all = r["npcs"].as_array().unwrap();
+            let id = |n: &serde_json::Value| n["local_id"].as_u64().unwrap();
+            let free: Vec<u64> = all.iter().filter(|n| n["flag"] == "0").map(id).collect();
+            assert_eq!(m.npcs.iter().map(|n| u64::from(n.local_id)).collect::<Vec<_>>(), free, "{}", m.id);
+            flagged += all.len() - free.len();
+            let ids: Vec<u64> = runner.maps[&m.id].objects.iter().map(|o| u64::from(o.local_id)).collect();
+            assert_eq!(ids, all.iter().map(id).collect::<Vec<_>>(), "{}", m.id);
+        }
+        assert!(flagged > 100, "{flagged}");
     }
     /// BattleSetup_GetTerrainId (design BATTLE-B0 section 1): the tile first (tall grass, sand or shallow water),
     /// then the map's type (a cave is CAVE whatever its floor, its water POND; indoor is BUILDING), then deep water

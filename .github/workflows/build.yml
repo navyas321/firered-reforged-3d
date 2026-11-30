@@ -223,6 +223,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'import_modern failed' }
           git diff --exit-code -- data/modern-provenance.json
           if ($LASTEXITCODE) { throw 'modern-provenance.json differs from what the importer writes' }
+          # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
+          python -I tools/test_world_objects.py
+          if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
 
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI

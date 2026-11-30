@@ -15,11 +15,10 @@ groups = json.loads(read('data/maps/map_groups.json'))
 numbers = {name:[g,n] for g,group in enumerate(groups['group_order']) for n,name in enumerate(groups[group])}
 originals = {m['id']:json.loads(read('data/maps/'+m['source']+'/map.json')) for m in world['maps']}
 symbols = set()
-for m in originals.values():
-    for obj in m['object_events']:
-        if obj.get('type') == 'clone': continue
-        symbols.update([obj['flag'],obj['movement_type'],obj.get('trainer_type', '0')])
-    for event in m['coord_events']:
+for m in world['maps']:
+    for obj in m['npcs']:
+        symbols.update([obj['flag'],obj['movement'],obj['trainer_type']])
+    for event in m['coords']:
         if event['type']=='trigger': symbols.update([event['var'],event['var_value']])
 symbols = sorted(s for s in symbols if re.fullmatch(r'[A-Z][A-Z0-9_]*',s))
 headers = ['constants/flags.h','constants/vars.h','constants/event_object_movement.h', 'constants/trainer_types.h']
@@ -36,15 +35,12 @@ for name,expr in re.findall(r'^NATIVE_VALUE_(\w+) (.*)$',pre,re.M):
 def value(s): return values[s] if s in values else int(s,0)
 maps = {}
 for m in world['maps']:
-    orig = originals[m['id']]
-    objects = []
-    for i,obj in enumerate(orig['object_events'],1):
-        if obj.get('type') == 'clone': continue
-        objects.append(dict(local_id=i,at=[obj['x'],obj['y']],elevation=obj['elevation'],
-            flag=value(obj['flag']),movement=value(obj['movement_type']),graphics=obj['graphics_id'],script=obj['script'],
-            trainer_type=value(obj.get('trainer_type', '0')), trainer_sight=value(obj.get('trainer_sight_or_berry_tree_id', '0'))))
-    coords = [dict(at=[e['x'],e['y']],elevation=e['elevation'],variable=value(e['var']),
-        value=value(e['var_value']),script=e['script']) for e in orig['coord_events'] if e['type']=='trigger']
+    # The world's own list (SO-1): the same objects, by the same local ids, with FireRed's numbers for the runner.
+    objects = [dict(local_id=obj['local_id'],at=obj['at'],elevation=obj['elevation'],
+            flag=value(obj['flag']),movement=value(obj['movement']),graphics=obj['graphics'],script=obj['script'],
+            trainer_type=value(obj['trainer_type']), trainer_sight=value(obj['trainer_sight'])) for obj in m['npcs']]
+    coords = [dict(at=e['at'],elevation=e['elevation'],variable=value(e['var']),
+        value=value(e['var_value']),script=e['script']) for e in m['coords'] if e['type']=='trigger']
     maps[m['id']] = dict(number=numbers[m['source']],script=m['source']+'_MapScripts',objects=objects,coords=coords)
 for path in ['src/script_movement.c','src/event_object_movement.c','src/script.c','src/scrcmd.c','src/field_control_avatar.c']:
     read(path)
