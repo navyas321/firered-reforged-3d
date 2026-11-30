@@ -1041,7 +1041,7 @@ fn learn_in_battle(
     screen.battle.mons[0].sync_to_pokemon(m);
     screen.evolve_after.push(slot);
     let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
-    let name = screen.battle.mons[0].name.clone();
+    let name = screen.battle.mons[0].name.to_uppercase();
     match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
         Ok(steps) => {
             let lines = super::battle_screen::learn_lines(data, slot, &name, &steps, &mut screen.learn);

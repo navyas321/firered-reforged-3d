@@ -476,7 +476,18 @@ pub struct Mon {
     /// FIRE move; cleared at the battle's start, every coming in (SwitchInClearSetData, BATON PASS too) and a faint.
     pub flash_fire: bool,
 }
+/// The one key rule for a battler's kind (Mon::kind_key, the show's battle boxes): the kind's name as the battle
+/// holds it ("Mr. Mime", "Farfetch'd") to the key the models and pictures use ("mr_mime", "farfetchd").
+pub fn kind_key_of(species: &str) -> String {
+    species.to_lowercase().replace(['\'', '.'], "").replace([' ', '-'], "_")
+}
 impl Mon {
+    /// The battler's kind as the game keys kinds everywhere (the models, the Summary, the POKéDEX:
+    /// models::species_key): the SPECIES_ constant's name in lower case ("bulbasaur", "mr_mime", "nidoran_f").
+    /// Taken from the kind, never from `name`, which shows a nickname when the Pokémon has one.
+    pub fn kind_key(&self) -> String {
+        kind_key_of(&self.species)
+    }
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
     /// poison), BRN, FRZ or PAR; None when healthy.
     pub fn status_label(&self) -> Option<&'static str> {
@@ -4128,6 +4139,31 @@ mod tests {
             assert_eq!(mon.experience, b.mons[0].experience);
         }
     }
+    #[test]
+    fn a_battlers_model_key_is_its_kind_never_its_nickname() {
+        // Orch's 0.9.0 finding: a nicknamed Pokémon (SKY) was looked up by the name shown and had no model.
+        // Every kind that can battle keys as models::species_key does (its SPECIES_ constant in lower case),
+        // with or without a nickname.
+        let battle_data = Data::source();
+        let core_data = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 0x12345678, calls: 0 };
+        let mut kinds = 0;
+        for (constant, &id) in core_data.ids.iter().filter(|(k, _)| k.starts_with("SPECIES_")) {
+            let Ok(mut mon) = crate::core::Pokemon::create(&core_data, &mut rng, id, 5, 31, None, crate::core::OtId::Player, 12345)
+            else {
+                continue;
+            };
+            let Ok(plain) = Mon::from_pokemon(&battle_data, &core_data, &mon) else { continue };
+            let want = constant.trim_start_matches("SPECIES_").to_lowercase();
+            assert_eq!(plain.kind_key(), want);
+            mon.nickname = Some("SKY".into());
+            let named = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
+            assert_eq!((named.name.as_str(), named.kind_key()), ("SKY", want));
+            kinds += 1;
+        }
+        assert_eq!(kinds, 151);
+    }
+
     #[test]
     fn amulet_coin_marks_the_participant_for_double_prize() {
         let battle_data = Data::source();

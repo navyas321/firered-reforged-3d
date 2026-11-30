@@ -26,6 +26,7 @@ pub mod show;
 pub mod sound;
 pub mod sound_hooks;
 pub mod sound_names;
+pub mod rooms;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -197,6 +198,9 @@ pub struct Sign {
     pub at: Cell,
     pub lines: Vec<String>,
     pub script: String,
+    /// The side the player must face to use it (FireRed's bg_event player_facing_dir), when FireRed gives one.
+    #[serde(default)]
+    pub facing: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Warp {
@@ -714,6 +718,21 @@ pub struct Game {
     pending_potion: bool,
 }
 impl Game {
+    /// A new game, Story or Free play, where FireRed starts one (design BL-2859 V-8, 0.9.0 C-2): the map and tile of
+    /// new_game.c WarpToPlayersRoom as the intro import holds them (the one source), facing south (overworld.c
+    /// GetAdjustedInitialDirection: a warp with no direction onto plain floor); Pallet Town in a world without it.
+    pub fn new_game(world: &World, intro: &intro::Intro) -> Self {
+        match intro.start_in(world) {
+            Some((map, cell)) => {
+                let mut g = Self::new(world, &map);
+                g.position = cell;
+                g.elevation = world.map(&map).elevation(cell);
+                g.facing = SOUTH;
+                g
+            }
+            None => Self::new(world, "pallet"),
+        }
+    }
     pub fn new(world: &World, id: &str) -> Self {
         let position = world.map(id).spawn;
         Self {

@@ -418,6 +418,12 @@ impl Session {
     pub fn new_game(save: PathBuf, game: &mut Game, world: &World) -> Self {
         Self::new_game_as(save, game, world, Play::Story)
     }
+    /// The launcher's NEW GAME or FREE PLAY: the game placed where FireRed begins one (Game::new_game, by the intro
+    /// import, the same for both), then the session as `new_game_as` makes it.
+    pub fn begin(save: PathBuf, game: &mut Game, world: &World, play: Play, intro: &firered_native_prototype::intro::Intro) -> Self {
+        *game = Game::new_game(world, intro);
+        Self::new_game_as(save, game, world, play)
+    }
     /// NEW GAME (Story) or FREE PLAY (Free play), the save remembering which (Y-8).
     pub fn new_game_as(save: PathBuf, game: &mut Game, world: &World, play: Play) -> Self {
         let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
@@ -921,6 +927,27 @@ mod tests {
         assert!(!names.iter().any(|n| n.ends_with(".bak")), "no copy of the bad save: {names:?}");
         assert!(matches!(card(&base, Slot::Manual(1), &world), Card::Game(_)));
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// V-8 and the planner's one-source ruling: a Story game and a FREE PLAY game begin on the same tile, facing the
+    /// same way, and it is the intro import's start (new_game.c WarpToPlayersRoom); FireRed's is Red's room at (6, 6).
+    #[test]
+    fn story_and_free_play_begin_on_the_import_s_start() {
+        let world = world();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let begun: Vec<_> = [Play::Story, Play::Free]
+            .into_iter()
+            .map(|play| {
+                let mut game = Game::new(&world, "pallet");
+                let session = Session::begin(Default::default(), &mut game, &world, play, &intro);
+                assert_eq!(session.state.play(), play);
+                (world.map(&game.map).source.clone(), game.position, game.facing)
+            })
+            .collect();
+        assert_eq!(begun[0], begun[1], "Story and Free play begin on one tile");
+        let start = (intro.start.source.clone(), firered_native_prototype::Cell(intro.start.x, intro.start.y), firered_native_prototype::SOUTH);
+        assert_eq!(begun[0], start, "the import's start");
+        assert_eq!(start, ("PalletTown_PlayersHouse_2F".to_string(), firered_native_prototype::Cell(6, 6), firered_native_prototype::SOUTH), "FireRed's");
     }
 
     // Test 13: two new games differ; --seed repeats.

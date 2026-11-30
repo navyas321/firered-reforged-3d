@@ -105,6 +105,13 @@ pub(super) struct BoxMon {
     pub status: u32,
 }
 
+impl BoxMon {
+    /// The kind's key by the one rule (battle::kind_key_of), never the name the box shows.
+    pub fn kind_key(&self) -> String {
+        firered_native_prototype::battle::kind_key_of(&self.species)
+    }
+}
+
 /// Where the ball is, for the stage to draw (W3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Ball {
@@ -411,7 +418,16 @@ impl Player {
     /// The kind of Pokemon on `side` as the director shows it, lower case: the model that stands on that side's spot
     /// (never the nickname the box shows).
     pub fn model_kind(&self, side: usize) -> Option<String> {
-        self.boxes[side].as_ref().map(|b| b.species.to_lowercase())
+        self.boxes[side].as_ref().map(BoxMon::kind_key)
+    }
+    /// The kind on `side`'s spot, by the one key rule (battle::kind_key_of): the director's box while it plays a turn
+    /// (`directed`: a switch changes it where the ball opens, not before), else the battle's battler. The battle
+    /// model and the camera's height both read it.
+    pub fn kind_on(&self, side: usize, directed: bool, battle: &firered_native_prototype::battle::Battle) -> String {
+        match self.box_of(side).filter(|_| directed) {
+            Some(b) => b.kind_key(),
+            None => battle.mons[side].kind_key(),
+        }
     }
     /// The boxes show what the battle has now (the buttons are up, or a battle begins): the turn has been seen.
     pub fn snap(&mut self, battle: &firered_native_prototype::battle::Battle) {

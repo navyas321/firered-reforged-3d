@@ -124,6 +124,8 @@ fn note_path(dir: &Path, folder: &str) -> PathBuf {
 /// Every note in the install folder.
 pub fn read(dir: &Path) -> Vec<Note> {
     let mut folders: Vec<String> = recipes().into_iter().map(|r| r.folder).collect();
+    // Groups that share a folder are not always side by side in the table: each folder read once.
+    folders.sort();
     folders.dedup();
     let mut out = Vec::new();
     for folder in folders {
@@ -148,6 +150,9 @@ pub fn write(dir: &Path, notes: &[Note]) -> std::io::Result<()> {
         list.retain(|n| n.group != note.group);
         list.push(note.clone());
         let text = serde_json::to_string_pretty(&list.iter().map(note_json).collect::<Vec<_>>()).unwrap_or_default();
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, &path)?;
@@ -209,6 +214,12 @@ impl State {
 fn inferred(dir: &Path, r: &Recipe) -> Option<u32> {
     let folder = dir.join(&r.folder);
     let has_files = std::fs::read_dir(&folder).is_ok_and(|mut d| d.next().is_some());
+    // The rooms (0.9.0) came after the rest of the Let's Go import: an install that has Let's Go's scenery but no
+    // rooms has them at recipe 0, so an update makes them from the remembered files.
+    if r.group == "letsgo_rooms" && !has_files {
+        let scenery = std::fs::read_dir(dir.join("assets/letsgo")).is_ok_and(|d| d.flatten().any(|e| e.file_name() != "rooms"));
+        return scenery.then_some(0);
+    }
     if !has_files {
         return None;
     }
@@ -350,6 +361,12 @@ mod tests {
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
         assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real Poké Ball: Let's Go's own Poké, Great, Ultra, Master and Premier Ball in battle".into()]));
+        // The rooms came after the rest of Let's Go (0.9.0): an install with Let's Go's scenery and no rooms has them at
+        // recipe 0, so an update makes them; one with no Let's Go import has none to add.
+        std::fs::write(dir.join("assets/letsgo/scenery.json"), b"{}").unwrap();
+        assert_eq!(of_after(&dir, "letsgo_rooms"), State::CanBeImproved(vec!["Red's house built to FireRed's plan with Let's Go's own furniture, floor and walls".into()]));
+        std::fs::remove_file(dir.join("assets/letsgo/scenery.json")).unwrap();
+        assert_eq!(of_after(&dir, "letsgo_rooms"), State::NotAdded);
         // An import at the current recipe writes notes; two groups share assets/models.
         let src = Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() };
         write(&dir, &[note("letsgo_pokemon", vec![src.clone()], "151 of 151 Pokémon"), note("letsgo_people", vec![src], "11 people")]).unwrap();

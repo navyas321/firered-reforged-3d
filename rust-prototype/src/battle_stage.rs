@@ -426,10 +426,7 @@ pub(super) fn camera(
     }
     // Each Pokemon's own height (the drawn size the import gave it), so every view keeps the subject whole.
     let height = |i: usize| {
-        let key = match director.player.box_of(i).filter(|_| director.directing()) {
-            Some(b) => b.species.to_lowercase(),
-            None => screen.battle.mons[i].species.to_lowercase(),
-        };
+        let key = director.player.kind_on(i, director.directing(), &screen.battle);
         if catalog.has(&key) { catalog.height(&key) } else { 0.7 }
     };
     let (h0, h1) = (height(0), height(1));

@@ -1285,19 +1285,12 @@ fn input(
                 // H-7: overwrites nothing now. The new game's first autosave replaces the AUTOSAVE; where that
                 // held a game no SAVE has, the launcher asked first (V3-4). SAVE proposes the first empty save.
                 let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
-                s.game = firered_native_prototype::Game::new(&world, "pallet");
-                *session = persistence::Session::new_game_as(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, play);
+                // V-8 (0.9.0 C-2): every new game, Story or Free play, begins where FireRed's does, in the player's
+                // room upstairs, as the intro import says (Session::begin).
+                *session = persistence::Session::begin(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, play, welcome.intro());
                 // S-3: a Story game begins with Oak's welcome, which names the player and the rival. One player
                 // model so far: no BOY or GIRL (Y-7). Its draw is FireRed's Random() for an empty player name.
                 if play == firered_native_prototype::core::Play::Story {
-                    // FireRed's new game begins in the player's room upstairs (new_game.c WarpToPlayersRoom, 2F at
-                    // 6, 6), facing down; Free play begins in Pallet Town as before.
-                    if let Some((map, cell)) = welcome.start(&world) {
-                        s.game.map = map;
-                        s.game.position = cell;
-                        s.game.facing = firered_native_prototype::Cell(0, 1);
-                        s.game.elevation = world.map(&s.game.map).elevation(cell);
-                    }
                     welcome.open(false, session.state.rng.next16());
                 }
             }

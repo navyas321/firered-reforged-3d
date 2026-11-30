@@ -314,7 +314,7 @@ mod tests {
         assert!(!r.missing[0].contains("eyes"), "the Pokémon are current: {}", r.missing[0]);
         // Both current: an update has nothing to add.
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
-        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], "")]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());
     }
 
@@ -326,7 +326,7 @@ mod tests {
         let (_g, dir) = install("choices-people");
         let mut people = notes::note("letsgo_people", vec![], "");
         people.recipe = 1;
-        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), people]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), people]).unwrap();
         let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
         for (p, b) in [(&game, 1u8), (&keys, 3)] {
             std::fs::write(p, vec![b; 2048]).unwrap();
@@ -341,10 +341,10 @@ mod tests {
         assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person and the real Poké Ball."]);
         let mut people = notes::note("letsgo_people", vec![], "");
         people.recipe = 2;
-        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), people]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), people]).unwrap();
         assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person and the real Poké Ball."]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
-        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], "")]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], ""), notes::note("letsgo_rooms", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());
     }
 }
