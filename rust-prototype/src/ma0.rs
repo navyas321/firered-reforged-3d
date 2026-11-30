@@ -186,9 +186,21 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if b.sure_hit_by[1 - s] == Some(s) && aim != 0 {
         vol.insert("lockon".into(), json!(aim));
     }
+    // E-1b FOCUS PUNCH: the simulator keeps its focuspunch volatile to the turn's end, unless the user lost its focus.
+    let lost_focus = b.log.iter().any(|l| l.contains(&m.name.to_uppercase()) && l.contains("lost its focus"));
+    if b.chosen_move[s].as_deref() == Some("MOVE_FOCUS_PUNCH") && !lost_focus && m.hp != 0 {
+        vol.insert("focuspunch".into(), json!(1));
+    }
+    // E-1b: the side's screens and guards with their turns left, as the simulator's side conditions (BRICK BREAK).
+    let mut side = serde_json::Map::new();
+    for (key, turns) in [("reflect", b.reflect_turns[s]), ("lightscreen", b.light_screen_turns[s]), ("safeguard", b.safeguard_turns[s]), ("mist", b.mist_turns[s])] {
+        if turns != 0 {
+            side.insert(key.into(), json!({ "duration": turns, "layers": Value::Null }));
+        }
+    }
     json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
             "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
-            "boosts": boosts, "volatiles": vol, "side": {}, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
+            "boosts": boosts, "volatiles": vol, "side": side, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
 }
 
 /// The field states the simulator reports by turns left (MB-8: the newest games' MUD SPORT and WATER SPORT).
@@ -228,7 +240,9 @@ fn events(lines: &[String]) -> Vec<String> {
         // recharging turn (CANCELLER_RECHARGE: "... must recharge!", MA-2).
         } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
             // A move IMPRISON sealed (CANCELLER_IMPRISONED: "... can't use the sealed ...!") is a turn lost too.
-            || l.contains("can't use the sealed") {
+            || l.contains("can't use the sealed")
+            // FOCUS PUNCH hit first (BattleScript_EffectFocusPunch: "... lost its focus and couldn't move!", E-1b).
+            || l.contains("lost its focus") {
             "cant"
         } else {
             continue;

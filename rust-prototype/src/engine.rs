@@ -133,6 +133,8 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_SP_ATK_TWO_DOWN", 59),
     ("MOVE_EFFECT_ATK_DEF_DOWN", 37),
     ("MOVE_EFFECT_RAPIDSPIN", 35),
+    // E-1b: RAGE (SetMoveEffect 2606-2608: the user rages).
+    ("MOVE_EFFECT_RAGE", 30),
 ];
 
 /// gBattleWeather's groups (include/constants/battle.h).
@@ -297,6 +299,7 @@ fn status_flags(effect: u8) -> Option<(u32, u32)> {
         12 => (0, 1 << 12),
         10 => (0, 0x70),
         29 => (0, 1 << 22),
+        30 => (0, 1 << 23), // STATUS2_RAGE (RAGE's miss clears it, BattleScript_RageMiss)
         53 => (0, 0b11 << 10),
         _ => return None,
     })
@@ -358,6 +361,9 @@ fn stat_effect(effect: u8) -> Option<(u8, i8)> {
 /// A setmoveeffect argument ("MOVE_EFFECT_BURN", or with "| MOVE_EFFECT_AFFECTS_USER | MOVE_EFFECT_CERTAIN") as
 /// FireRed's byte, if its effect is built.
 fn effect_byte(arg: &str) -> Option<u8> {
+    if arg == "0" {
+        return Some(0); // setmoveeffect 0: no effect (RAGE's script, after seteffectprimary)
+    }
     let mut byte = 0;
     for part in arg.split('|').map(str::trim) {
         byte |= match part {
@@ -433,6 +439,12 @@ fn chooser_value(arg: &str) -> Option<usize> {
         "B_MSG_ABSORB" | "B_MSG_ABILITY_PREVENTS_MOVE_STATUS" => Some(0),
         "B_MSG_ABSORB_OOZE" => Some(1),
         "B_MSG_STAT_ROSE_ITEM" => Some(4),
+        // E-1b: gStatDownStringIds' (MEMENTO) and gPartyStatusHealStringIds' (HEAL BELL, AROMATHERAPY) indexes.
+        "B_MSG_ATTACKER_STAT_FELL" | "B_MSG_BELL" => Some(0),
+        "B_MSG_DEFENDER_STAT_FELL" | "B_MSG_BELL_SOUNDPROOF_ATTACKER" => Some(1),
+        "B_MSG_BELL_SOUNDPROOF_PARTNER" => Some(2),
+        "B_MSG_BELL_BOTH_SOUNDPROOF" => Some(3),
+        "B_MSG_SOOTHING_AROMA" => Some(4),
         // battle_string_ids.h 525-526: the future attack's own line and hit (BattleScript_MonTookFutureAttack).
         "B_MSG_FUTURE_SIGHT" => Some(0),
         "B_MSG_DOOM_DESIRE" => Some(1),
@@ -617,7 +629,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "setbyte" if a(0) == "cMULTISTRING_CHOOSER" => chooser_value(a(1)).is_some(),
         "setbyte" if a(0) == "gBattleOutcome" => a(1) == "B_OUTCOME_PLAYER_TELEPORTED",
         "setbyte" if a(0) == "gMoveResultFlags" => a(1).parse::<u8>().is_ok(),
-        "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "sB_ANIM_TURN" | "sB_ANIM_TARGETS_HIT" | "sSTAT_ANIM_PLAYED" | "gBattleCommunication" | "sBATTLER")
+        "setbyte" => matches!(a(0), "gBattlerTarget" | "sDMG_MULTIPLIER" | "sB_ANIM_TURN" | "sB_ANIM_TARGETS_HIT" | "sSTAT_ANIM_PLAYED" | "gBattleCommunication" | "sBATTLER")
             || (a(0) == "sTWOTURN_STRINGID" && twoturn_value(a(1)).is_some()) || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
         "jumpifbyte" => {
             compare(a(0), 0, 0).is_some()
@@ -626,7 +638,9 @@ fn args_built(op: &str, args: &[String]) -> bool {
                     || (a(1) == "gBattleOutcome" && a(2).parse::<usize>().is_ok())
                     || (a(1) == "gBattleCommunication" && a(2).parse::<usize>().is_ok())
                     || (a(1) == "cMISS_TYPE" && a(2) == "B_MSG_PROTECTED")
-                    || (a(1) == "gCritMultiplier" && a(2).parse::<usize>().is_ok()))
+                    || (a(1) == "gCritMultiplier" && a(2).parse::<usize>().is_ok())
+                    // E-1b: BRICK BREAK's animation turn, TRIPLE KICK's count of hits.
+                    || (matches!(a(1), "sB_ANIM_TURN" | "sMULTIHIT_STRING + 4") && a(2).parse::<usize>().is_ok()))
         }
         "jumpifstatus" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status1_bits(a(1)).is_some(),
         "jumpifstat" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && compare(a(1), 0, 0).is_some() && stat_id(a(2)).is_some_and(|s| s > 0) && stage_value(a(3)).is_some(),
@@ -639,8 +653,16 @@ fn args_built(op: &str, args: &[String]) -> bool {
             compare(a(0), 0, 0).is_some()
                 && ((a(1) == "gHitMarker" && bits_of(a(2), hit_marker_bit).is_some()) || (a(1) == "gBattleMoveDamage" && (a(2) == "NULL" || a(2).parse::<i64>().is_ok())))
         }
-        "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER" | "gBattlerTarget"),
-        "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
+        "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER" | "gBattlerTarget" | "sTRIPLE_KICK_POWER"),
+        "jumpifbytenotequal" => {
+            (matches!(a(0), "gBattleCommunication" | "sBATTLER" | "gBattlerTarget") && a(1) == "gBattlersCount")
+                || (a(0) == "gBattlerAttacker" && a(1) == "gBattlerTarget")
+        }
+        "jumpifbyteequal" => a(0) == "gBattlerAttacker" && a(1) == "gBattlerTarget",
+        "sethword" => a(0) == "sTRIPLE_KICK_POWER" && a(1).parse::<u16>().is_ok(),
+        "copyhword" => a(0) == "gDynamicBasePower" && a(1) == "sTRIPLE_KICK_POWER",
+        "jumpiftype2" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && battle::type_value(a(1)).is_ok(),
+        "getmovetarget" => a(0) == "BS_ATTACKER",
         "setword" => a(0) == "gBattleMoveDamage" && a(1).parse::<i64>().is_ok(),
         "jumpifnostatus3" | "jumpifstatus3" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status3_bits(a(1)).is_some(),
         // NO_ACC_CALC, NO_ACC_CALC_CHECK_LOCK_ON and FUTURE SIGHT's own moves take other paths (not built).
@@ -660,6 +682,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
                 || (a(0) == "gEffectBattler" && a(1) == "gBattlerTarget")
                 || (a(0) == "cMULTISTRING_CHOOSER" && a(1) == "sTWOTURN_STRINGID")
                 || (a(0) == "sBATTLER" && a(1) == "sBATTLER_WITH_ABILITY")
+                || (a(0) == "gBattlerTarget" && a(1) == "gBattlerAttacker")
         }
 
         "copyarray" => a(0) == "gBattleTextBuff1" && a(1) == "sMULTIHIT_STRING",
@@ -742,6 +765,11 @@ struct Run {
     twoturn: usize,
     /// gDynamicBasePower: the move's power for this use when a command set it (ROLLOUT, FURY CUTTER), else 0.
     dynamic_power: u16,
+    /// gBattleScripting.animTurn: set by setbyte and removelightscreenreflect, one more at each attackanimation that
+    /// plays (Cmd_attackanimation 1662-1700); BRICK BREAK's script reads it.
+    anim_turn: u8,
+    /// sTRIPLE_KICK_POWER: TRIPLE KICK's power, 10 more each kick.
+    triple_kick: u16,
     /// gBattleScripting.bideDmg: what BIDE gives back.
     bide_damage: i64,
     /// gBattleScripting.painSplitHp: what PAIN SPLIT takes from (or gives to) the target (Cmd_painsplitdmgcalc).
@@ -1585,6 +1613,11 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             b.mons[r.foe].status2 |= 1 << 27;
             return Ok(Then::Next);
         }
+        // E-1b RAGE (2606-2608): the user rages (STATUS2_RAGE), no line.
+        30 => {
+            b.mons[r.actor].status2 |= 1 << 23;
+            return Ok(Then::Next);
+        }
         // REMOVE_PARALYSIS (SMELLING SALT, battle_script_commands.c 2690-2706): the target's paralysis healed, with
         // its line; nothing without one.
         36 => {
@@ -1852,6 +1885,8 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         painsplit_hp: 0,
         with_ability: 0,
         dynamic_power: 0,
+        anim_turn: 0,
+        triple_kick: 0,
         obeys: false,
         chosen_unavailable: false,
         miss_type: 0,
@@ -2089,12 +2124,27 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !std::mem::take(&mut r.moveend_again) {
                     r.moveend_state = start;
                 }
-                let (mut shown, mut cured, mut synced) = (false, false, false);
+                let (mut shown, mut cured, mut synced, mut rage) = (false, false, false, false);
                 let mut contact: Option<&'static str> = None;
                 let mut item: Option<&'static str> = None;
                 while r.moveend_state != MOVEEND_COUNT && !shown {
-                    // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
+                    // E-1b MOVEEND_RAGE (4086-4100): a raging target of the other side hit by a damaging move with effect
+                    // this action, below the most ATTACK: ATTACK +1, "<target>'s RAGE is building!".
                     let t = r.foe;
+                    if r.moveend_state == 0
+                        && t < 2
+                        && b.mons[t].status2 & (1 << 23) != 0
+                        && b.mons[t].hp != 0
+                        && actor != t
+                        && r.out.result & NO_EFFECT == 0
+                        && r.damaged[t]
+                        && r.mv.power != 0
+                        && b.mons[t].stages[0] < 12
+                    {
+                        b.mons[t].stages[0] += 1;
+                        (shown, rage) = (true, true);
+                    }
+                    // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
                     if r.moveend_state == 1
                         && b.mons[t].status & (1 << 5) != 0
                         && b.mons[t].hp != 0
@@ -2227,6 +2277,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             label
                         } else if synced {
                             "BattleScript_SynchronizeActivates"
+                        } else if rage {
+                            "BattleScript_RageIsBuilding"
                         } else {
                             "BattleScript_DefrostedViaFireMove"
                         },
@@ -2271,7 +2323,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 "cMULTISTRING_CHOOSER" => r.chooser = chooser_value(arg(1)).ok_or_else(|| format!("{}: setbyte cMULTISTRING_CHOOSER {}", r.move_id, arg(1)))?,
                 "sTWOTURN_STRINGID" => r.twoturn = twoturn_value(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))?,
                 // The animation's turn, its targets hit and whether the stats' animation has played: the director's (M4).
-                "sB_ANIM_TURN" | "sB_ANIM_TARGETS_HIT" | "sSTAT_ANIM_PLAYED" => {}
+                "sB_ANIM_TURN" => r.anim_turn = arg(1).parse().unwrap_or(0),
+                "sB_ANIM_TARGETS_HIT" | "sSTAT_ANIM_PLAYED" => {}
                 "gBattleCommunication" => r.comm0 = arg(1).parse().unwrap_or(0),
                 // The result flags set outright (the future attack's end clears them: setbyte gMoveResultFlags, 0).
                 "gMoveResultFlags" => r.out.result = arg(1).parse().unwrap_or(0),
@@ -2295,6 +2348,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     "cMISS_TYPE" => (r.miss_type, (arg(2) == "B_MSG_PROTECTED").then_some(1)),
                     // gCritMultiplier: 2 after a critical hit, else 1 (BEAT UP's script reads it after critcalc).
                     "gCritMultiplier" => (if r.out.critical { 2 } else { 1 }, arg(2).parse().ok()),
+                    // E-1b: BRICK BREAK's animation turn; TRIPLE KICK's hits so far (sMULTIHIT_STRING's count).
+                    "sB_ANIM_TURN" => (usize::from(r.anim_turn), arg(2).parse().ok()),
+                    "sMULTIHIT_STRING + 4" => (r.hits as usize, arg(2).parse().ok()),
                     other => return Err(format!("{}: jumpifbyte on {other} is not built yet", r.move_id)),
                 };
                 let y = y.ok_or_else(|| format!("{}: jumpifbyte value {}", r.move_id, arg(2)))?;
@@ -2405,6 +2461,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "initmultihitstring" => r.hits = 0,
             "addbyte" => match arg(0) {
                 "sMULTIHIT_STRING + 4" => r.hits += 1,
+                "sTRIPLE_KICK_POWER" => r.triple_kick += arg(1).parse::<u16>().unwrap_or(0),
                 "gBattlerTarget" => r.foe += 1,
                 "gBattleCommunication" => r.comm0 += 1,
                 "sBATTLER" => r.scr_counter += 1,
@@ -2412,7 +2469,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             },
             "copyarray" => r.buff1 = r.hits.to_string(),
             "copybyte" => {
-                if arg(0) == "gBattlerTarget" {
+                if arg(0) == "gBattlerTarget" && arg(1) == "gBattlerAttacker" {
+                    r.foe = actor; // CURSE (not a GHOST): its stat changes aim at the user
+                } else if arg(0) == "gBattlerTarget" {
                     r.foe = r.scr; // BattleScript_WrapFree: the target back from sBATTLER
                 } else if arg(0) == "cMULTISTRING_CHOOSER" {
                     r.chooser = r.twoturn;
@@ -2756,7 +2815,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 hang_on(b, data, &mut r, true);
             }
             // What is shown: the director plays these as beats (M4); the lines come from FireRed's strings.
-            "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" | "makevisible" => {}
+            // Cmd_attackanimation (1662-1700): an animation that plays (no NO_EFFECT) counts a turn more; BRICK BREAK's
+            // "The wall shattered!" reads it. The pictures are the director's (M4).
+            "attackanimation" => {
+                if r.out.result & NO_EFFECT == 0 {
+                    r.anim_turn = r.anim_turn.saturating_add(1);
+                }
+            }
+            "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" | "makevisible" => {}
             // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
             // below zero (RECOVER), never past the most.
             "datahpupdate" => {
@@ -2986,15 +3052,22 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "playanimation_var" => {}
             // Two byte counters against gBattlersCount (2 in a single battle).
             "jumpifbytenotequal" => {
-                let x = match arg(0) {
-                    "gBattleCommunication" => r.comm0,
-                    "sBATTLER" => r.scr_counter,
-                    other => return Err(format!("{}: jumpifbytenotequal {other} is not built yet", r.move_id)),
+                // gBattlersCount is 2: one against one.
+                let (x, y) = match (arg(0), arg(1)) {
+                    ("gBattleCommunication", "gBattlersCount") => (r.comm0 as usize, 2),
+                    ("sBATTLER", "gBattlersCount") => (r.scr_counter as usize, 2),
+                    // E-1b: TEETER DANCE's walk over the battlers; CURSE's GHOST test of who it aims at.
+                    ("gBattlerTarget", "gBattlersCount") => (r.foe, 2),
+                    ("gBattlerAttacker", "gBattlerTarget") => (actor, r.foe),
+                    (x, y) => return Err(format!("{}: jumpifbytenotequal {x} {y} is not built yet", r.move_id)),
                 };
-                if arg(1) != "gBattlersCount" {
-                    return Err(format!("{}: jumpifbytenotequal against {} is not built yet", r.move_id, arg(1)));
+                if x != y {
+                    jump(&mut r, arg(2))?;
                 }
-                if x != 2 {
+            }
+            // E-1b: TEETER DANCE passes over its user (jumpifbyteequal, the macro of jumpifarrayequal).
+            "jumpifbyteequal" => {
+                if actor == r.foe {
                     jump(&mut r, arg(2))?;
                 }
             }
@@ -4035,6 +4108,149 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_settypetorandomresistance (7699-7752): no move landed on the user (or one without effect), or a
             // two-turn move whose user is still between its turns, and it jumps (fails); else the user takes a type
             // that resists the type that hit it (both its types), its name in gBattleTextBuff1, or it fails.
+            // E-1b MEMENTO. Cmd_trymemento (8681-8699): a target not protected whose ATTACK and SP. ATK are both at the
+            // bottom: it jumps (fails); else the user's HP is the damage (the bar drops at once).
+            "trymemento" => {
+                let t = &b.mons[r.foe];
+                if t.stages[0] == 0 && t.stages[3] == 0 && r.miss_type != 1 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    r.damage = i64::from(b.mons[actor].hp);
+                }
+            }
+            // Cmd_setatkhptozero (6294-6305): the user's HP 0. Modern (MB-1, the pinned source): a protected target
+            // stops MEMENTO whole and the user stays; FireRed's script makes it faint all the same.
+            "setatkhptozero" => {
+                if !(b.modern_details && r.miss_type == 1) {
+                    b.mons[actor].hp = 0;
+                }
+            }
+            // Cmd_jumpiftype2 (3826-3834): either of the battler's types (CURSE's GHOST test).
+            "jumpiftype2" => {
+                let side = who(&r, arg(0));
+                if b.mons[side].types.contains(&battle::type_value(arg(1))?) {
+                    jump(&mut r, arg(2))?;
+                }
+            }
+            // VARIOUS_GET_MOVE_TARGET (6084-6086): GetMoveTarget(CURSE: MOVE_TARGET_SELECTED). One against one it is
+            // the one foe; its Random() draw runs only when the target was the user, which a single battle never makes.
+            "getmovetarget" => r.foe = actor ^ 1,
+            // Cmd_cursetarget (8093-8108): a target already cursed fails; else cursed, and half the user's most HP (at
+            // least 1) is the damage the user takes.
+            "cursetarget" => {
+                if b.mons[r.foe].status2 & (1 << 28) != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    b.mons[r.foe].status2 |= 1 << 28;
+                    r.damage = i64::from((b.mons[actor].stats[0] / 2).max(1));
+                }
+            }
+            // E-1b TRIPLE KICK: sethword (setbyte twice), setmultihit (3486-3490: gMultiHitCounter), copyhword
+            // gDynamicBasePower (copyarray of two bytes).
+            "sethword" => r.triple_kick = arg(1).parse().unwrap_or(0),
+            "setmultihit" => r.hits_left = arg(0).parse().unwrap_or(0),
+            "copyhword" => r.dynamic_power = r.triple_kick,
+            // E-1b CONVERSION. Cmd_tryconversiontypechange (7003-7062): the user's moves (a TYPE_MYSTERY move, CURSE, is
+            // GHOST for a GHOST, else NORMAL); none of a type the user is not, it fails; else Random() & 3 until a slot
+            // holding one, and the user takes that type. MA-0 name: the pinned simulator's generation 3 "onHit:sample",
+            // a position among the types of the user's moves it is not, each once, in the moves' order.
+            // Modern (MB-1, the pinned source's conversion): the type of the user's first move; it fails if the user is
+            // already of that type.
+            "tryconversiontypechange" => {
+                let (user_types, moves) = (b.mons[actor].types, b.mons[actor].moves.clone());
+                let mut types = Vec::new();
+                for m in &moves {
+                    let t = move_of(data, m)?.move_type;
+                    types.push(if t == 9 { if user_types.contains(&7) { 7 } else { 0 } } else { t });
+                }
+                let new = if b.modern_details {
+                    types.first().copied().filter(|t| !user_types.contains(t))
+                } else if types.iter().all(|t| user_types.contains(t)) {
+                    None
+                } else {
+                    let mut others: Vec<u8> = Vec::new();
+                    for t in &types {
+                        if !user_types.contains(t) && !others.contains(t) {
+                            others.push(*t);
+                        }
+                    }
+                    loop {
+                        let slot = usize::from(
+                            b.rng.told("onHit:sample", |v| {
+                                let ty = others.get(v.as_u64().unwrap_or(0) as usize).copied();
+                                types.iter().position(|t| Some(*t) == ty).unwrap_or(0) as u16
+                            }) & 3,
+                        );
+                        if slot < types.len() && !user_types.contains(&types[slot]) {
+                            break Some(types[slot]);
+                        }
+                    }
+                };
+                match new {
+                    Some(ty) => {
+                        b.mons[actor].types = [ty, ty];
+                        r.buff1 = TYPE_SHORT_NAMES.get(usize::from(ty)).copied().unwrap_or("???").into();
+                    }
+                    None => jump(&mut r, arg(0))?,
+                }
+            }
+            // E-1b FOCUS PUNCH. Cmd_jumpifnodamage (8757-8763): no physical or special damage taken this turn
+            // (gProtectStructs), it goes on to its hit; else it lost its focus.
+            "jumpifnodamage" => {
+                if b.physical_dmg[actor] == 0 && b.special_dmg[actor] == 0 {
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // E-1b BRICK BREAK. Cmd_removelightscreenreflect (9441-9461): the foe's side loses REFLECT and LIGHT SCREEN
+            // (animation turn 1), else animation turn 0.
+            // Modern (MB-1, the pinned source's brickbreak onTryHit: only when the target is not immune to it): a target
+            // the move's type has no effect on keeps its screens.
+            "removelightscreenreflect" => {
+                let side = actor ^ 1;
+                let immune = b.modern_details
+                    && type_table(data)?.iter().any(|&(atk, def, mul)| atk == r.mv.move_type && b.mons[side].types.contains(&def) && mul == 0);
+                if !immune && (b.reflect_turns[side] != 0 || b.light_screen_turns[side] != 0) {
+                    (b.reflect_turns[side], b.light_screen_turns[side]) = (0, 0);
+                    r.anim_turn = 1;
+                } else {
+                    r.anim_turn = 0;
+                }
+            }
+            // E-1b HEAL BELL and AROMATHERAPY. Cmd_healpartystatus (7995-8091), one against one: HEAL BELL cures the user
+            // unless it is SOUNDPROOF (then B_MSG_BELL_SOUNDPROOF_ATTACKER) and every party Pokemon that is not
+            // SOUNDPROOF (the one in battle by its battle ability, the rest by kind); AROMATHERAPY cures the user and the
+            // whole party. A cure takes the status and a NIGHTMARE. The party slots cured are kept for the field to
+            // write back to the team (Battle::party_healed); the party in order takes them at once.
+            "healpartystatus" => {
+                let active = b.party_active[actor];
+                let mut to_heal: u8 = 0;
+                if r.move_id == "MOVE_HEAL_BELL" {
+                    r.chooser = 0; // B_MSG_BELL
+                    if b.mons[actor].ability != 43 {
+                        b.mons[actor].status = 0;
+                        b.mons[actor].status2 &= !(1 << 27);
+                    } else {
+                        r.chooser |= 1; // B_MSG_BELL_SOUNDPROOF_ATTACKER
+                    }
+                    for (i, m) in b.party_order[actor].iter().enumerate() {
+                        let ability = if i == active { b.mons[actor].ability } else { m.ability };
+                        if ability != 43 {
+                            to_heal |= 1 << i;
+                        }
+                    }
+                } else {
+                    r.chooser = 4; // B_MSG_SOOTHING_AROMA
+                    to_heal = (1 << 6) - 1;
+                    b.mons[actor].status = 0;
+                    b.mons[actor].status2 &= !(1 << 27);
+                }
+                for (i, m) in b.party_order[actor].iter_mut().enumerate() {
+                    if to_heal & (1 << i) != 0 {
+                        m.status = 0;
+                    }
+                }
+                b.party_healed[actor] |= to_heal;
+            }
             "settypetorandomresistance" => {
                 let landed = b.last_landed[actor].clone();
                 let two_turn = |m: &str| {
@@ -4244,6 +4460,10 @@ const BUILT: &[&str] = &[
     "setdestinybond", "trysetgrudge", "tryimprison", "trysetmagiccoat", "setmagiccoattarget", "trysetsnatch", "snatchsetbattlers", "swapattackerwithtarget", "settypetorandomresistance", "mimicattackcopy", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
+    // E-1b (D-361): MEMENTO, CURSE, TRIPLE KICK, CONVERSION, FOCUS PUNCH, BRICK BREAK, HEAL BELL, AROMATHERAPY,
+    // TEETER DANCE (RAGE is setmoveeffect and moveend's).
+    "trymemento", "setatkhptozero", "jumpiftype2", "getmovetarget", "cursetarget", "sethword", "setmultihit", "copyhword",
+    "tryconversiontypechange", "jumpifnodamage", "removelightscreenreflect", "healpartystatus", "jumpifbyteequal",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
     "setdamagetohealthdifference", "painsplitdmgcalc",
     // Engine tail: YAWN (with its end of the turn).
@@ -4268,6 +4488,26 @@ const BUILT: &[&str] = &[
     // M3: THRASH, PETAL DANCE, OUTRAGE.
     "confuseifrepeatingattackends",
 ];
+
+/// E-1b. CheckFocusPunch_ClearVarsBeforeTurnStarts (battle_main.c 3669-3700), once both have chosen: each one that
+/// chose FOCUS PUNCH, not asleep and not loafing (TRUANT), says it is tightening its focus (BattleScript_FocusPunchSetUp);
+/// then TryClearRageStatuses (battle_util.c 1222-1230): one raging that did not choose RAGE stops raging. Nothing when
+/// the engine plays no battle.
+pub fn turn_starts(b: &mut Battle) -> Result<(), String> {
+    let Some(data) = active() else { return Ok(()) };
+    for side in 0..2 {
+        let loafing = b.mons[side].ability == 54 && b.truant[side];
+        if b.chosen_move[side].as_deref() == Some("MOVE_FOCUS_PUNCH") && b.mons[side].status & 7 == 0 && !loafing && b.mons[side].hp != 0 {
+            run_script(b, data, "BattleScript_FocusPunchSetUp", side, 0)?;
+        }
+    }
+    for side in 0..2 {
+        if b.mons[side].status2 & (1 << 23) != 0 && b.chosen_move[side].as_deref() != Some("MOVE_RAGE") {
+            b.mons[side].status2 &= !(1 << 23);
+        }
+    }
+    Ok(())
+}
 
 /// Whether a move's whole script uses only the commands built so far (for M2's coverage count).
 pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
@@ -4318,7 +4558,7 @@ pub fn missing_from(data: &BattleData, label: &str, built: &[&str]) -> Vec<Strin
 /// battler in ENDTURN_ORDER's order, then the turn's random number (gRandomTurnNumber = Random()). Built: the order
 /// (GetWhoStrikesFirst with this turn's chosen moves, a draw on a speed tie), SAFEGUARD's end, and poison, bad
 /// poison and burn damage, LEECH SEED's drain and a trap's turns. A state whose end-of-turn step is not built yet
-/// (a nightmare, a curse) stops with its name. UPROAR's and THRASH's turns run down here too. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
+/// (none now: E-1b built the curse's). UPROAR's and THRASH's turns run down here too. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
 /// abilities part) and held items. The faints are the battle's to resolve after (M4 note 10).
 /// BattleTurnPassed (battle_main.c 2953-2969) is two parts: end_of_turn_effects (DoFieldEndTurnEffects and
 /// DoBattlerEndTurnEffects), then, after a fainted Pokemon's replacement, turn_end_wishes (HandleWishPerishSongOnTurnEnd
@@ -4332,15 +4572,6 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
 /// undecided, a turn with a faint among them (BL-3144); a Pokemon that has fainted is passed over, as FireRed passes
 /// over an absent battler.
 pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), String> {
-    // A status whose end-of-turn step is not built yet.
-    for (side, mon) in b.mons.iter().enumerate() {
-        let unbuilt = [
-            (mon.status2 & (1 << 28), "a curse"),
-        ];
-        if let Some((_, what)) = unbuilt.iter().find(|(bits, _)| *bits != 0) {
-            return Err(format!("end of turn: {what} on side {side} is not built yet"));
-        }
-    }
     let order = end_turn_order(b, data);
     // DoFieldEndTurnEffects (battle_util.c 505-578): REFLECT, then LIGHT SCREEN, then MIST, side 0 then 1: a turn
     // less, at 0 "<side>'s <move> wore off!" (BattleScript_SideStatusWoreOff, the setter's side). Then SAFEGUARD.
@@ -4522,6 +4753,10 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
             } else {
                 b.mons[side].status2 &= !(1 << 27);
             }
+        }
+        // E-1b ENDTURN_CURSE (battle_util.c 861-870): a quarter of the most HP (at least 1), with its line.
+        if b.mons[side].status2 & (1 << 28) != 0 && b.mons[side].hp != 0 {
+            run_script(b, data, "BattleScript_CurseTurnDmg", side, (max / 4).max(1))?;
         }
         // ENDTURN_WRAP (after nightmares and curse): one turn less; still trapped, a sixteenth; else freed.
         if b.mons[side].status2 & (0b111 << 13) != 0 && b.mons[side].hp != 0 {
@@ -6121,9 +6356,11 @@ old {:?}", new.log, old.log);
         let calls = b.rng.calls;
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.rng.calls - calls, 2);
-        // What is not built yet is named.
+        // E-1b: a curse's end of turn is built (a quarter of the most HP).
         b.mons[1].status2 |= 1 << 28;
-        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("a curse"));
+        let hp = b.mons[1].hp;
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(b.mons[1].hp < hp || hp == 0, "{:?}", b.log);
     }
 
     /// M3: WRAP traps for three to six turns from one draw, with the trapping move's line; each end of turn takes
@@ -6792,6 +7029,113 @@ old {:?}", new.log, old.log);
         b.log.clear();
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+    }
+
+    /// E-1b (D-361): the assistant's ten FireRed moves run on the engine by FireRed's own scripts. MEMENTO (the user
+    /// faints, ATTACK and SP. ATK -2), CURSE (not a GHOST: SPEED -1, ATTACK and DEFENSE +1; a GHOST: half its HP, a
+    /// quarter at each end of turn), TRIPLE KICK (three kicks), CONVERSION (FireRed's: a type of its moves it is not;
+    /// Modern's: its first move's), FOCUS PUNCH (hurt this turn, it loses its focus), RAGE (hit while raging, ATTACK +1),
+    /// BRICK BREAK (REFLECT goes), HEAL BELL and AROMATHERAPY (the user and the party in order cured, kept for the field),
+    /// TEETER DANCE (the target confused); the turn's start says FOCUS PUNCH's line and ends a RAGE not chosen again.
+    #[test]
+    fn the_e1b_ten_run_on_the_engine() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let ten = ["MOVE_MEMENTO", "MOVE_CURSE", "MOVE_TRIPLE_KICK", "MOVE_CONVERSION", "MOVE_FOCUS_PUNCH", "MOVE_RAGE", "MOVE_BRICK_BREAK", "MOVE_AROMATHERAPY", "MOVE_HEAL_BELL", "MOVE_TEETER_DANCE"];
+        for m in ten {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let fresh = |user: &str, moves: &[&str], foe: &str, foe_moves: &[&str]| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, user, 30, moves, &all);
+            b.mons[1] = mon(&d, foe, 30, foe_moves, &all);
+            b
+        };
+        let said = |b: &Battle, part: &str| b.log.iter().any(|l| l.contains(part));
+        // MEMENTO.
+        let mut b = fresh("Rattata", &["MOVE_MEMENTO"], "Bulbasaur", &["MOVE_SPLASH"]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].hp, b.mons[1].stages[0], b.mons[1].stages[3]), (0, 4, 4), "{:?}", b.log);
+        // CURSE, not a GHOST.
+        let mut b = fresh("Bulbasaur", &["MOVE_CURSE"], "Rattata", &["MOVE_SPLASH"]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stages[2], b.mons[0].stages[0], b.mons[0].stages[1]), (5, 7, 7), "{:?}", b.log);
+        // CURSE by a GHOST: half its most HP; the foe loses a quarter at the end of the turn.
+        let mut b = fresh("Rattata", &["MOVE_CURSE"], "Bulbasaur", &["MOVE_SPLASH"]);
+        b.mons[0].types = [7, 7]; // a GHOST
+        let (max, foe_max) = (b.mons[0].stats[0], b.mons[1].stats[0]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[0].hp, max - max / 2, "{:?}", b.log);
+        assert_ne!(b.mons[1].status2 & (1 << 28), 0);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].hp, foe_max - foe_max / 4, "{:?}", b.log);
+        // TRIPLE KICK: three kicks.
+        let mut b = fresh("Rattata", &["MOVE_TRIPLE_KICK"], "Pidgey", &["MOVE_SPLASH"]);
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false))]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(said(&b, "3"), "{:?}", b.log);
+        // CONVERSION: FireRed's takes EMBER's FIRE (the only other type); Modern's the first move's, so with CONVERSION
+        // first it fails.
+        let mut b = fresh("Rattata", &["MOVE_EMBER", "MOVE_CONVERSION"], "Pidgey", &["MOVE_SPLASH"]);
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_eq!(b.mons[0].types, [10, 10], "{:?}", b.log);
+        let mut b = fresh("Rattata", &["MOVE_CONVERSION", "MOVE_EMBER"], "Pidgey", &["MOVE_SPLASH"]);
+        b.modern_details = true;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(said(&b, "But it failed!"), "{:?}", b.log);
+        // FOCUS PUNCH: hurt this turn, it loses its focus; not, it hits.
+        let mut b = fresh("Bulbasaur", &["MOVE_FOCUS_PUNCH"], "Rattata", &["MOVE_SPLASH"]);
+        b.physical_dmg[0] = 10;
+        let hp = b.mons[1].hp;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(said(&b, "lost its focus") && b.mons[1].hp == hp, "{:?}", b.log);
+        let mut b = fresh("Bulbasaur", &["MOVE_FOCUS_PUNCH"], "Pidgey", &["MOVE_SPLASH"]);
+        let hp = b.mons[1].hp;
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false))]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].hp < hp, "{:?}", b.log);
+        // RAGE: raging, then hit: ATTACK +1 with its line.
+        let mut b = fresh("Rattata", &["MOVE_RAGE"], "Bulbasaur", &["MOVE_TACKLE"]);
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false))]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_ne!(b.mons[0].status2 & (1 << 23), 0, "{:?}", b.log);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[0].stages[0] == 7 && said(&b, "RAGE is building"), "{:?}", b.log);
+        // The turn's start: FOCUS PUNCH's line; a RAGE not chosen again ends.
+        b.chosen_move = [Some("MOVE_TACKLE".into()), Some("MOVE_FOCUS_PUNCH".into())];
+        b.mons[1].moves = vec!["MOVE_FOCUS_PUNCH".into()];
+        b.log.clear();
+        set_on(true);
+        turn_starts(&mut b).unwrap();
+        set_on(false);
+        assert!(said(&b, "tightening its focus") && b.mons[0].status2 & (1 << 23) == 0, "{:?}", b.log);
+        // BRICK BREAK: REFLECT goes, with its line.
+        let mut b = fresh("Bulbasaur", &["MOVE_BRICK_BREAK"], "Pidgey", &["MOVE_SPLASH"]);
+        b.reflect_turns[1] = 5;
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false))]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.reflect_turns[1] == 0 && said(&b, "wall shattered"), "{:?}", b.log);
+        // HEAL BELL and AROMATHERAPY: the user and the party in order cured, kept for the field.
+        for m in ["MOVE_HEAL_BELL", "MOVE_AROMATHERAPY"] {
+            let mut b = fresh("Jigglypuff", &[m], "Bulbasaur", &["MOVE_SPLASH"]);
+            b.mons[0].status = 1 << 3; // poisoned (a status that does not stop the move)
+            let mut bench = b.mons[1].clone();
+            bench.status = 1 << 4; // burned
+            b.party_order[0] = vec![b.mons[0].clone(), bench];
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!((b.mons[0].status, b.party_order[0][1].status, b.party_healed[0] & 3), (0, 0, 3), "{m}: {:?}", b.log);
+        }
+        // TEETER DANCE: the target confused.
+        let mut b = fresh("Rattata", &["MOVE_TEETER_DANCE"], "Bulbasaur", &["MOVE_SPLASH"]);
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true))]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert_ne!(b.mons[1].status2 & 7, 0, "{:?}", b.log);
     }
 
     /// Engine tail: SNATCH (Cmd_trysetsnatch, attackcanceler 876-887, BattleScript_SnatchedMove): moving last it
