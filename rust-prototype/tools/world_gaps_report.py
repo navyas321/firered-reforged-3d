@@ -25,6 +25,14 @@ for what it now draws, from the same code where it can (tools/letsgo/world_fit.p
   both maps (the ones one walks across), with the base heights the game gives maps without a height map (S2a);
 - (c) measures each drawn door's opening against its entry tile's face (WR-10: within a tenth of a tile);
 - (d) ledges: for every ledge cell of a map whose ground is FireRed's own, the drop across its south edge and the lip.
+
+Since W2 (the kit maps), the same rules hold on every map dressed with kit pieces alone:
+- a tree is a tree by the tileset its metatile number belongs to (a number above 639 is the map's second tileset's
+  own: 0x2aa is a tree in Pallet Town's and not in Cerulean's), and a kit tree stands over its block's blocked tree
+  cells (`centred`); the fillers fill what is still bare;
+- (c) the kit's door table (`kit_doors`, world_fill.rs): every way into a building gets a door or an open doorway on
+  the face of its entry tile the player crosses;
+- (d) every south ledge's block carries a lip along its top.
 """
 import argparse
 import json
@@ -38,7 +46,61 @@ import world_fit  # noqa: E402
 
 SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
-TREE_TILES = {0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x2aa, 0x2ab, 0x2b2, 0x2ba}
+# world_fill.rs TREE_TILES: FireRed's tree metatiles per tileset; a number above 639 is the map's second tileset's own.
+TREE_TILES = {'primary/general': {0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27},
+              'secondary/pallet_town': {0x2aa, 0x2ab, 0x2b2, 0x2ba}}
+
+
+def is_tree(m, mid):
+    """world_fill.rs is_tree: by the tileset the number belongs to (every listed number for an older import)."""
+    sets = m.get('tilesets') or []
+    own = 1 if mid >= 640 else 0
+    if own < len(sets):
+        return mid in TREE_TILES.get(sets[own], ())
+    return any(mid in ids for ids in TREE_TILES.values())
+
+
+# world_fill.rs kit_doors: FireRed's arrow warps (MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP) and its door (MB_WARP_DOOR,
+# entered walking north), pokefirered include/constants/metatile_behaviors.h.
+ARROWS = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
+MB_WARP_DOOR = 0x69
+
+
+def kit_doors(m, maps):
+    """world_fill.rs kit_doors, the door table of a map dressed with kit pieces (WR-10 to WR-12): for every way into a
+    building (a warp to an indoor map) not under a house or lab prop (those draw their own door), the way the player
+    walks in (`into`), the face of the entry tile the player crosses (`face`: the cell's centre less half a step), and
+    whether FireRed draws a door there (MB_WARP_DOOR) or an open doorway. A warp the rule finds no way into has no
+    row (and the checks fail for it)."""
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
+    def tile(x, z):
+        return m['tiles'][z][x] if 0 <= x < w and 0 <= z < h else '#'
+    out = []
+    for wp in m['warps']:
+        if not maps.get(wp['map'], {}).get('indoor'):
+            continue
+        x, z = wp['at']
+        if any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props):
+            continue
+        b = m['behaviors'][z * w + x]
+        if b in ARROWS:
+            into = ARROWS[b]
+        elif b == MB_WARP_DOOR:
+            into = (0, -1)
+        elif tile(x, z) == 'X':
+            # A blocked entry: walked into from its open side (south first, as a door is).
+            into = next(((-dx, -dz) for dx, dz in ((0, 1), (0, -1), (-1, 0), (1, 0)) if tile(x + dx, z + dz) not in 'XW#'), None)
+        else:
+            # An open entry against the building: walked in towards it (north first).
+            into = next(((dx, dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)) if tile(x + dx, z + dz) == 'X'), None)
+        if into is None:
+            continue
+        out.append(dict(tile=[x, z], to=wp['map'], into=list(into), face=[x - into[0] / 2, z - into[1] / 2],
+                        door=b == MB_WARP_DOOR))
+    return out
+
+
 RELEASED = ['pallet', 'route1', 'viridian', 'route2', 'route22', 'viridian_forest', 'pewter', 'route3', 'mt_moon_1f']
 
 
@@ -179,13 +241,13 @@ def tree_spot(m, x, z, centred):
     props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab', 'sign')]
     def meta(x, z):
         return m['cells'][z * w + x] & 0x3ff if 0 <= x < w and 0 <= z < h else -1
-    if x % 2 or z % 2 or meta(x, z) not in TREE_TILES or any(
+    if x % 2 or z % 2 or not is_tree(m, meta(x, z)) or any(
             p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props):
         return None
     if not centred:
         return (x + 0.5, z + 0.5), [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
     cells = [(cx, cz) for cx, cz in ((x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1))
-             if cx < w and cz < h and m['tiles'][cz][cx] == 'X' and meta(cx, cz) in TREE_TILES]
+             if cx < w and cz < h and m['tiles'][cz][cx] == 'X' and is_tree(m, meta(cx, cz))]
     if not cells:
         return None
     return (sum(c[0] for c in cells) / len(cells), sum(c[1] for c in cells) / len(cells)), cells
@@ -201,7 +263,7 @@ def kit_covers(m, x, z, lg_trees, centred=False):
         return m['cells'][z * w + x] & 0x3ff if 0 <= x < w and 0 <= z < len(m['tiles']) else -1
     if prop(x, z):
         return True
-    if meta(x, z) in TREE_TILES:
+    if is_tree(m, meta(x, z)):
         spot = tree_spot(m, x - x % 2, z - z % 2, centred)
         return spot is not None and not any(math.hypot(a - spot[0][0], b - spot[0][1]) < 1.6 for a, b in lg_trees)
     return True
@@ -325,7 +387,7 @@ def kit_cover(m, lg_trees=(), centred=False):
     for z, row in enumerate(m['tiles']):
         for x, ch in enumerate(row):
             mid = m['cells'][z * w + x] & 0x3ff
-            if mid in TREE_TILES and not covered_by_prop(x, z):
+            if is_tree(m, mid) and not covered_by_prop(x, z):
                 spot = tree_spot(m, x, z, centred)
                 if spot is not None and not any(math.hypot(a - spot[0][0], b - spot[0][1]) < 1.6 for a, b in lg_trees):
                     for cx, cz in spot[1]:
@@ -417,7 +479,7 @@ def main(argv=None):
         m = maps[i]
         trees = heights_of[i].trees if i in lg else ()
         kit_pass = i not in lg or bool(scenery[i].get('overlay'))
-        centred = i in lg and kit_pass  # a map dressed with kit pieces on Let's Go's ground
+        centred = kit_pass  # a map dressed with kit pieces (on Let's Go's ground since W1, on the kit's own since W2)
         samples = kit_cover(m, trees, centred) if kit_pass else set()
         open_samples = set(samples)
         filled = []
@@ -429,28 +491,44 @@ def main(argv=None):
                 area |= rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
             share = share_by_tile(area)
             samples |= area
-            # The game's fillers (world_fill.rs), on the maps drawn from a Let's Go area.
-            bxs = boxes_of[i] or [[p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
+        else:
+            share = {}
+        # The game's fillers (world_fill.rs), on every outdoor map: one drawn from a Let's Go area, and (W2) one
+        # dressed with the kit alone.
+        bxs = boxes_of.get(i) or [[p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
                                   for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
-            for x, z, kind in fillers(m, lambda x, z: share.get((x, z), 0.0), kit_pass, trees, centred):
-                if kind == 'bush':
-                    bx, bz, size = bush_spot((x, z), bxs)
-                    filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3)))
-                    piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz))
-                else:
-                    filled.append(dict(tile=[x, z], kind=kind))
-                    piece = rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
-                samples |= piece
-                open_samples |= piece
+        for x, z, kind in fillers(m, lambda x, z: share.get((x, z), 0.0), kit_pass, trees, centred):
+            if kind == 'bush':
+                bx, bz, size = bush_spot((x, z), bxs)
+                filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3)))
+                piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz))
+            else:
+                filled.append(dict(tile=[x, z], kind=kind))
+                piece = rect_samples(x - 0.5, z - 0.5, x + 0.5, z + 0.5)
+            samples |= piece
+            open_samples |= piece
         blocked, looks = blocked_lists(m, samples, open_samples)
         for b in blocked:
             b['nearest_drawn'] = nearest_drawn(b['tile'], samples)
         found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if '/inndoor' in p]) if i in lg else []
+        # The kit's door table (world_fill.rs kit_doors), on a map dressed with kit pieces whose area draws no door.
+        table = {tuple(d['tile']): d for d in kit_doors(m, maps)} if kit_pass and not found else {}
         entries = []
         for wp in m['warps']:
             if maps.get(wp['map'], {}).get('indoor'):
                 e = dict(tile=wp['at'], to=wp['map'])
-                if found:
+                row = table.get(tuple(wp['at']))
+                if row:
+                    # The door is drawn on the face the table gives; the player crosses the entry tile's face on the
+                    # side it is walked into from, coming from the tile before it (which must be open ground).
+                    opening = {(0, -1): 'down', (0, 1): 'up', (1, 0): 'left', (-1, 0): 'right'}[tuple(row['into'])]
+                    tx, tz = world_fit.tile_face(tuple(wp['at']), opening)
+                    ax, az = wp['at'][0] - row['into'][0], wp['at'][1] - row['into'][1]
+                    w = len(m['tiles'][0])
+                    e.update(door=row['face'], opening=opening, face=[tx, tz], kit=True, kind='door' if row['door'] else 'opening',
+                             tiles_off=round(math.hypot(row['face'][0] - tx, row['face'][1] - tz), 2),
+                             approach_open=0 <= ax < w and 0 <= az < len(m['tiles']) and m['tiles'][az][ax] not in 'XW')
+                elif found:
                     d = min(found, key=lambda p: math.hypot(p['centre'][0] - wp['at'][0], p['centre'][1] - wp['at'][1]))
                     fx, fz = world_fit.door_face(d)
                     tx, tz = world_fit.tile_face(tuple(wp['at']), d['opening'])
@@ -464,7 +542,9 @@ def main(argv=None):
             [p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
             for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
         report['maps'][i] = dict(blocked_not_drawn=blocked, open_looks_blocked=looks, doors=entries, filled=filled, buildings=buildings,
-                                 ledges=ledges(m, heights_of[i], i in lg and scenery[i].get('ground') == 'firered'))
+                                 # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
+                                 # dressed with the kit alone, along the top of its ledge blocks.
+                                 ledges=ledges(m, heights_of[i], i not in lg or scenery[i].get('ground') == 'firered'))
     # (b) seams: each connection between two outdoor maps, along the shared edge.
     seams = []
     for i in order:
@@ -618,7 +698,7 @@ def write_markdown(r, out):
         known = [d for d in m['doors'] if isinstance(d['door'], list)]
         unknown = [d for d in m['doors'] if not isinstance(d['door'], list)]
         if m['doors']:
-            L.append(f"- **{i}**: " + "; ".join(f"{d['tile']} -> {d['to']}: door opening {d['door']} against the tile's face {d['face']}, {d['tiles_off']} tiles off" for d in known)
+            L.append(f"- **{i}**: " + "; ".join(f"{d['tile']} -> {d['to']}: {d.get('kind', 'door')} {d['door']} against the tile's face {d['face']}, {d['tiles_off']} tiles off" for d in known)
                      + (("; " if known else "") + f"{len(unknown)} door not known from the file" if unknown else ""))
     L += ["", "## (d) Ledges (drop across the south edge; lip drawn)", ""]
     for i, m in r['maps'].items():

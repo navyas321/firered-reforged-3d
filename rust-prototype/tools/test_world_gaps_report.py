@@ -46,6 +46,34 @@ def test_door_parts_are_connected_pieces():
     assert len(parts) == 2 and abs(parts[0][0] - 1.07) < 0.01 and abs(parts[1][1] - 5.07) < 0.01
 
 
+def test_a_tree_number_is_read_in_its_own_tileset():
+    m = made_up_map()
+    m['tilesets'] = ['primary/general', 'secondary/pallet_town']
+    assert r.is_tree(m, 0x0e) and r.is_tree(m, 0x2aa)
+    m['tilesets'] = ['primary/general', 'secondary/cerulean_city']
+    assert r.is_tree(m, 0x0e) and not r.is_tree(m, 0x2aa)
+    del m['tilesets']
+    assert r.is_tree(m, 0x2aa), 'an older import without tilesets: every listed number'
+
+
+def test_kit_doors_stand_on_the_face_one_walks_through():
+    # 3 x 3: a building row on top. (1, 0): FireRed's door (entered walking north); (0, 1): an open tile with a south
+    # arrow warp; (2, 1): an open doorway against the building to its north.
+    tiles = ['XXX', '...', '...']
+    m = dict(id='t', tiles=tiles, cells=[1 << 10] * 3 + [1] * 6, behaviors=[0, r.MB_WARP_DOOR, 0, 0x65, 0, 0x60, 0, 0, 0],
+             props=[], connections=[], indoor=False,
+             warps=[dict(at=[1, 0], map='in'), dict(at=[0, 1], map='in'), dict(at=[2, 1], map='in'), dict(at=[1, 2], map='out')])
+    maps = {'in': dict(indoor=True), 'out': dict(indoor=False)}
+    rows = {tuple(d['tile']): d for d in r.kit_doors(m, maps)}
+    assert set(rows) == {(1, 0), (0, 1), (2, 1)}, 'only ways into buildings'
+    assert rows[(1, 0)]['face'] == [1, 0.5] and rows[(1, 0)]['door']
+    assert rows[(0, 1)]['into'] == [0, 1] and rows[(0, 1)]['face'] == [0, 0.5] and not rows[(0, 1)]['door']
+    assert rows[(2, 1)]['into'] == [0, -1] and rows[(2, 1)]['face'] == [2, 1.5]
+    # Under a house prop the building draws its own door.
+    m['props'] = [dict(kind='house', at=[0, 0], size=[3, 1])]
+    assert (1, 0) not in {tuple(d['tile']) for d in r.kit_doors(m, maps)}
+
+
 if __name__ == '__main__':
     for n, f in list(globals().items()):
         if n.startswith('test_'):

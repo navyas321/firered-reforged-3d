@@ -10,8 +10,10 @@ Over every imported outdoor map:
 - every map drawn by its own model lists its holes (the game draws ground there);
 - no filler's centre lies within a house's or lab's ground footprint (the area model's drawn box, or the kit's prop);
 - the lists (a) blocked tiles nothing shows, (a') open tiles that look blocked, doors not known from the files, and
-  ledges without a lip or a drop are no longer than tools/world_gaps_known.json says (the kit maps, W2), and empty
-  for any map it does not name: a map added later fails until it passes;
+  ledges without a lip or a drop are no longer than tools/world_gaps_known.json says, and empty for any map it does
+  not name: a map added later fails until it passes (since W2 only the kit maps' ledge drops are named);
+- every kit door (world_fill.rs kit_doors) stands on its entry tile's face and faces the open tile it is walked in
+  from;
 - the owner's tiles by name: Pallet Town (11,0) and (11,1), Route 1 (22,31) and (23,31) show what blocks them, and
   the exit seam at x 12 and 13 is one level.
 """
@@ -49,6 +51,9 @@ def check(rep, known, scenery, assets):
         for d in m['doors']:
             if isinstance(d['door'], list) and d['tiles_off'] > 0.1:
                 bad.append(f"{i}: door of {d['tile']} {d['tiles_off']} tiles off its face")
+            # W2: a kit door faces the open tile it is walked in from.
+            if d.get('kit') and not d.get('approach_open'):
+                bad.append(f"{i}: the kit door of {d['tile']} faces no open tile")
         have = counts(m)
         allowed = known.get(i, {})
         for k, n in have.items():
