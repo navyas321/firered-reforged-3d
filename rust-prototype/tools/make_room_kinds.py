@@ -50,6 +50,7 @@ PIECE = {
     "rubble": ["rock"], "truck": ["truck"],
 }
 STAND = {"bed"}
+PARTS = {"counter": {"center": ["fb2558fe88db4a06964ca92fd6"]}}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
 # so names.txt, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
@@ -134,6 +135,10 @@ def make(names, root):
         kinds[k] = {"class": "piece", "letsgo": words, **({"stand": True} if k in STAND else {})}
     # FA-11: an unclear metatile is named before its room is released; a room that holds one is not built.
     kinds["unclear"] = {"class": "unclear"}
+    # Parts the kind table names for a kind in a kind of room (data, RC-3: a room's own piece is always tried first,
+    # named or not): the Pokemon Centers' own counter is a part with no name in Let's Go's model.
+    for kind, by_room in PARTS.items():
+        kinds[kind]["parts"] = by_room
     # RC-15, RC-15a: a floor covering is laid on its cells, stretched on each axis by itself; one walks on it. A seat
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}

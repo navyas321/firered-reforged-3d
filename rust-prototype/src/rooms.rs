@@ -278,6 +278,10 @@ pub struct Piece {
     /// It stands against a wall (its front then looks away from it); a free-standing piece may be turned a quarter
     /// so its long side lies along its cells' (presentation.rs).
     pub against_wall: bool,
+    /// RC-11k: a piece cut from a group of one kind that is not a rectangle: the whole group's bounding box, and
+    /// whether this is the group's first rectangle (the game lays one piece over the box there, when the import
+    /// found one that leaves the open cells free).
+    pub group: Option<(Rect, bool)>,
     /// For stairs: up or down, and the side one steps on from (the landing's side).
     pub stairs: Option<(bool, Side)>,
 }
@@ -422,7 +426,7 @@ pub fn plan(map: &Map) -> Plan {
             // RC-15a: a flat cushion on its own cell; one walks over it.
             let r = Rect::of_cell(c);
             let rect = Rect { lo: [r.lo[0] + INSET * 2., r.lo[1] + INSET * 2.], hi: [r.hi[0] - INSET * 2., r.hi[1] - INSET * 2.] };
-            out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front: Side::South, stand: true, against_wall: false, stairs: None });
+            out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front: Side::South, stand: true, against_wall: false, group: None, stairs: None });
             continue;
         }
         if seen.contains(&c) || !(hung || stairs || matches!(info.class, Class::Piece | Class::Cover)) || (!hung && band(c)) {
@@ -456,8 +460,16 @@ pub fn plan(map: &Map) -> Plan {
         }
         // RC-11: a piece whose cells are not a rectangle (a Center's counter round the nurse) is drawn as its
         // rectangles, each a piece of its kind, so nothing stands over the open cells inside its outline.
-        let parts = if info.class == Class::Piece && !stairs { rectangles(&all_feet) } else { vec![all_feet] };
-        for feet in parts {
+        let parts = if info.class == Class::Piece && !stairs { rectangles(&all_feet) } else { vec![all_feet.clone()] };
+        let whole = (parts.len() > 1).then(|| {
+            // The group's box takes in the tops FireRed draws in the wall row above it (a Center's counter is 7 x 3).
+            let tops: Vec<Cell> = all_feet.iter().map(|c| Cell(c.0, c.1 - 1)).filter(|t| top(*t) && name(*t) == Some(n)).collect();
+            let box_cells: Vec<Cell> = all_feet.iter().chain(tops.iter()).copied().collect();
+            let (x0, x1) = (box_cells.iter().map(|c| c.0).min().unwrap(), box_cells.iter().map(|c| c.0).max().unwrap());
+            let (z0, z1) = (box_cells.iter().map(|c| c.1).min().unwrap(), box_cells.iter().map(|c| c.1).max().unwrap());
+            Rect { lo: [x0 as f32 - 0.5 + INSET, z0 as f32 - 0.5 + INSET], hi: [x1 as f32 + 0.5 - INSET, z1 as f32 + 0.5 - INSET] }
+        });
+        for (k, feet) in parts.into_iter().enumerate() {
             let (x0, x1) = (feet.iter().map(|c| c.0).min().unwrap(), feet.iter().map(|c| c.0).max().unwrap());
             let (z0, z1) = (feet.iter().map(|c| c.1).min().unwrap(), feet.iter().map(|c| c.1).max().unwrap());
             // Stairs and floor coverings are laid exactly on their cells.
@@ -486,7 +498,7 @@ pub fn plan(map: &Map) -> Plan {
                 (up, entry)
             });
             let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
-            out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, stairs });
+            out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs });
         }
     }
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
@@ -542,7 +554,7 @@ fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot:
     } else {
         (Side::North, Rect { lo: [x0 as f32 - 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z0 as f32 - 0.5] })
     };
-    Piece { kind: kind.to_string(), class: Class::Wall, cells, rect, front, stand: false, against_wall: true, stairs: None }
+    Piece { kind: kind.to_string(), class: Class::Wall, cells, rect, front, stand: false, against_wall: true, group: None, stairs: None }
 }
 
 /// RC-11a: the open cells a drawn outline (x0, z0, x1, z1) stands over by more than a sliver, with how much.

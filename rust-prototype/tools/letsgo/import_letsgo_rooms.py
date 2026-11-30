@@ -121,6 +121,7 @@ def room_kinds(world_map, table, corrections):
     blocked = {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if (v >> 10) & 3}
     # Tall: FireRed draws it over two rows or more (finding 1), its top included.
     tall = {k: any((c[0], c[1] + 1) in cells for c in cells) for k, cells in kinds.items()}
+    whole_cells = {k: set(v) for k, v in kinds.items()}  # with the tops, for RC-11k's box
     for k in list(kinds):
         if k in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
             kinds[k] = {c for c in kinds[k] if c in blocked}  # the open cell is the landing: floor
@@ -155,6 +156,8 @@ def room_kinds(world_map, table, corrections):
         # RC-15a: a seat on an open cell is a flat cushion laid on its own cell.
         out[k] = (1, 1, False) if table["kinds"].get(k, {}).get("class") == "cushion" else best
     room_kinds.groups = groups
+    room_kinds.with_tops = whole_cells
+    room_kinds.walkable = {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if not (v >> 10) & 3}
     return out, missing
 
 
@@ -186,6 +189,58 @@ def neighbours(groups, a, b):
                 xs, zs = [c[0] for c in cells], [c[1] for c in cells]
                 return (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1)
     return None
+
+
+def squeeze(e, quarter, want):
+    """RC-11j: how a part fits `want` cells, height kept: (sx, sz) on the part's own width and depth, or None.
+    One scale within a quarter (never up past a quarter); else its depth alone, or its width alone, squeezed down to
+    a half with the other side as it is. The better of the part's two quarter turns (RC-12)."""
+    w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
+    best = None
+    for a, b in ((w, d), (d, w)) if quarter is None else (((d, w) if quarter % 2 else (w, d)),):
+        sw, sd = want[0] / max(a, 0.01), want[1] / max(b, 0.01)
+        if min(sw, sd) >= 0.75:
+            k = min(sw, sd, 1.25)
+            got = (k, k, "one scale")
+        elif sw >= 1.0 and sd >= 0.5:
+            got = (1.0, sd, "depth squeezed")
+        elif sd >= 1.0 and sw >= 0.5:
+            got = (sw, 1.0, "width squeezed")
+        else:
+            continue
+        if best is None or got[2] == "one scale":
+            best = got
+    return best
+
+
+def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
+    """RC-11k: how much of each cell a part's own solid footprint covers, laid centred on (cx, cz) in cells and
+    scaled (sx, sz): its triangles' floor projections sampled n x n per cell."""
+    flat = []
+    for t in tris:
+        ps = [t[2][0][v] for v in t[1]]
+        pts = [((p[0] - t_c[0]) * sx / UNIT + cx, (p[2] - t_c[1]) * sz / UNIT + cz) for p in ps for t_c in (raster_cover.centre,)]
+        flat.append((pts, min(q[0] for q in pts), max(q[0] for q in pts), min(q[1] for q in pts), max(q[1] for q in pts)))
+
+    def inside(x, z, pts):
+        (x1, z1), (x2, z2), (x3, z3) = pts
+        d1 = (x - x2) * (z1 - z2) - (x1 - x2) * (z - z2)
+        d2 = (x - x3) * (z2 - z3) - (x2 - x3) * (z - z3)
+        d3 = (x - x1) * (z3 - z1) - (x3 - x1) * (z - z1)
+        return not ((d1 < 0 or d2 < 0 or d3 < 0) and (d1 > 0 or d2 > 0 or d3 > 0))
+    out = {}
+    for c in cells:
+        hit = 0
+        for i in range(n):
+            for j in range(n):
+                x, z = c[0] - 0.5 + (i + 0.5) / n, c[1] - 0.5 + (j + 0.5) / n
+                if any(a <= x <= b and lo <= z <= hi and inside(x, z, pts) for pts, a, b, lo, hi in flat):
+                    hit += 1
+        out[c] = hit / (n * n)
+    return out
+
+
+raster_cover.centre = (0.0, 0.0)
 
 
 def covers_half(e, scale, want):
@@ -422,12 +477,18 @@ class Model:
         self.splits[key] = ids
         return ids
 
-    def candidates(self, words, stairs):
-        """Parts whose name has one of the words (the topmost bone of each match), with their extents."""
+    def candidates(self, words, stairs, names=()):
+        """Parts whose name has one of the words (the topmost bone of each match), or that the kind table names for
+        this kind of room, with their extents."""
         out = []
         bones = self.m["bones"]
         for i, b in enumerate(bones):
             name = b["name"]
+            if name in names:
+                e = self.extent([i])
+                if e:
+                    out.append((0, i, e))
+                continue
             # The model's own root is no piece; another part at the top (the Pewter Gym's `rock`) may be.
             if HASH.match(name) or (b["parent"] < 0 and name.lower().startswith(self.folder[:4])):
                 continue
@@ -554,14 +615,15 @@ def base_texture(model, texdir, bone):
 
 def wall_texture(model, texdir):
     """RC-2, by shape: the wall picture is the material covering the most area of the model's own upright faces at
-    the room's outer bounds (the walls the model really has; the floor part's outline is the bounds). Returns
+    the room's outer bounds that reach its wall height (four fifths of the tallest there or more; the walls the model
+    really has, not what stands against them; the floor part's outline is the bounds). Returns
     (texture, cells per repeat, area share) or (None, None, 0) when the model has no upright faces at its bounds."""
     (x0, x1), (z0, z1) = room_box(model)
     if x0 < -1e8:
         return None, None, 0.0
     near = 40.0
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    area, span = {}, {}
+    area, span, faces = {}, {}, []
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -574,6 +636,13 @@ def wall_texture(model, texdir):
         inside = x0 - near <= cx <= x1 + near and z0 - near <= cz <= z1 + near
         edge = min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) <= near
         if not (inside and edge):
+            continue
+        faces.append((mi, f, cols, size, max(pa[1], pb[1], pc[1])))
+    # Only faces whose top reaches four fifths of the tallest upright face at the bounds count: shelves and
+    # cupboards standing against the wall do not, the wall itself does even under a frame that rises above it.
+    tallest = max((x[4] for x in faces), default=0.0)
+    for mi, f, cols, size, top in faces:
+        if top < 0.8 * tallest:
             continue
         mat = model.m["materials"][mi]
         sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
@@ -719,6 +788,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
     manifest = {"recipe": RECIPE, "rooms": {}}
     scaled = []
+    whole = {}
     walls = []
     for room in rooms_data["rooms"]:
         name = room["map"]
@@ -780,7 +850,48 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
                 # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
                 nearest = None
+                names = table["kinds"][kind].get("parts", {}).get(room["building"], [])
+                # RC-11k: a group of one kind that is not a rectangle is first offered ONE piece over its bounding box,
+                # accepted when its own footprint leaves every walkable cell in and around the box at most a tenth
+                # covered.
+                group = max(room_kinds.groups.get(kind, [set()]), key=len)
+                # The box takes in the tops FireRed draws in the wall row above the group (rooms.rs does the same).
+                boxed = set(group) | {(c[0], c[1] - 1) for c in group if (c[0], c[1] - 1) in room_kinds.with_tops.get(kind, set())}
+                gx = [c[0] for c in boxed] or [0]
+                gz = [c[1] for c in boxed] or [0]
+                gw, gd = max(gx) - min(gx) + 1, max(gz) - min(gz) + 1
+                if info["class"] == "piece" and not stairs and group and len(group) < gw * gd:
+                    near = [(x, z) for x in range(min(gx) - 1, max(gx) + 2) for z in range(min(gz) - 1, max(gz) + 2) if (x, z) in room_kinds.walkable]
+                    for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
+                        for key in keys:
+                            try:
+                                mdl = model(key)
+                            except Exception:
+                                continue
+                            box = room_box(mdl)
+                            for rank, bone, e in mdl.candidates(words, stairs, names):
+                                if e[1][0] > 150:
+                                    continue
+                                q = front_of(mdl, e, box)
+                                sq = squeeze(e, q, (gw, gd))
+                                if not sq:
+                                    continue
+                                tris = turned(mdl.triangles([bone]), q, ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2))
+                                pts = [t[2][0][v] for t in tris for v in t[1]]
+                                raster_cover.centre = ((min(p[0] for p in pts) + max(p[0] for p in pts)) / 2, (min(p[2] for p in pts) + max(p[2] for p in pts)) / 2)
+                                cov = raster_cover(tris, (min(gx) + max(gx)) / 2, (min(gz) + max(gz)) / 2, sq[0], sq[1], near)
+                                worst = max(cov.values(), default=0.0)
+                                if worst <= 0.1:
+                                    found = (mdl, bone, e, None, None, min(sq[:2]), place + f", one piece over the {gw} x {gd} group ({sq[2]}), open cells covered at most {worst:.2f}")
+                                    whole[(name, kind)] = sq
+                                    break
+                            if found:
+                                break
+                        if found:
+                            break
                 for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
+                    if found:
+                        break
                     best = None
                     for key in keys:
                         try:
@@ -789,7 +900,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
-                        cands = mdl.candidates(words, stairs)
+                        cands = mdl.candidates(words, stairs, names)
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
                         if place == "own room" and info["class"] == "piece":
@@ -824,8 +935,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.
                             flat = info["class"] in ("wall", "cover", "cushion")
-                            # A small piece may be scaled up by a quarter at most, never more (RC-11i).
-                            if (flat or (scale >= 0.75 and covers_half(ext, min(scale, 1.25), cells))) and (best is None or cost < best[0]):
+                            # A small piece may be scaled up by a quarter at most, never more (RC-11i); RC-11j: or
+                            # its depth alone or its width alone squeezed to a half, height kept.
+                            sq = None if flat else squeeze(ext, None, cells)
+                            if (flat or (sq and covers_half(ext, min(sq[0], sq[1], 1.25) if sq[2] == "one scale" else 1.0, cells))) and (best is None or cost < best[0]):
                                 best = item
                     if best:
                         found = best[1:] + (place,)
@@ -896,6 +1009,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 hw, hd = (max(xs) - min(xs)) * 0.2, (max(zs) - min(zs)) * 0.2
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
+            if (name, kind) in whole:
+                # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
+                item["whole"] = True
+                item["squeeze"] = [round(whole[(name, kind)][0], 3), round(whole[(name, kind)][1], 3)]
             if kind in joins:
                 # RC-13: one piece over both kinds' cells; the game mirrors it when the part that reacts must lie on
                 # the other side. "react": where that part lies across the piece, -1 left, +1 right (facing it).

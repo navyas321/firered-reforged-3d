@@ -551,6 +551,8 @@ pub(super) struct RoomPiece {
     pub joins: Option<String>,
     pub mirror: Option<Handle<Scene>>,
     pub react: f32,
+    /// RC-11k: one piece over a group's bounding box, with its squeeze (width, depth; height kept).
+    pub whole: Option<(f32, f32)>,
     /// Width, height, depth in cells, made facing south.
     pub size: Vec3,
     /// FA-8: the height one stands at on it.
@@ -603,7 +605,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene = |k: &str| p[k].as_str().map(|f| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())));
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., size: Vec3::ONE, stand: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -612,6 +614,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     joins: p["joins"].as_str().map(String::from),
                     mirror: scene("mirror"),
                     react: p["react"].as_f64().unwrap_or(0.) as f32,
+                    whole: p["whole"].as_bool().filter(|w| *w).and_then(|_| Some((p["squeeze"][0].as_f64()? as f32, p["squeeze"][1].as_f64()? as f32))),
                     size: Vec3::new(f(0), f(1), f(2)),
                     stand: p["stand"].as_f64().map(|s| s as f32),
                 }))

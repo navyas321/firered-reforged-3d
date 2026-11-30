@@ -188,7 +188,12 @@
    "class": "piece",
    "letsgo": [
     "counter"
-   ]
+   ],
+   "parts": {
+    "center": [
+     "fb2558fe88db4a06964ca92fd6"
+    ]
+   }
   },
   "table": {
    "class": "piece",

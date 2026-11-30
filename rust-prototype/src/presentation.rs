@@ -1758,6 +1758,21 @@ impl Quads {
 pub(super) fn fit_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> f32 {
     (want_w / own_w.max(0.01)).min(want_d / own_d.max(0.01)).clamp(0.75, 1.25)
 }
+/// RC-11j: furniture keeps its height. One scale within a quarter when that fits; else its depth alone, or its
+/// width alone, squeezed down to a half with the other side as it is; else the one scale (counted by the import).
+/// The scale on the piece's own width, height, depth.
+pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> Vec3 {
+    let (sw, sd) = (want_w / own_w.max(0.01), want_d / own_d.max(0.01));
+    if sw.min(sd) >= 0.75 {
+        Vec3::splat(sw.min(sd).min(1.25))
+    } else if sw >= 1. && sd >= 0.5 {
+        Vec3::new(1., 1., sd)
+    } else if sd >= 1. && sw >= 0.5 {
+        Vec3::new(sw, 1., 1.)
+    } else {
+        Vec3::splat(fit_scale(want_w, want_d, own_w, own_d))
+    }
+}
 /// A room built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1; firered_native_prototype::rooms):
 /// Let's Go's floor and wall laid on FireRed's floor and walls (RC-14: back and side walls full height, closed at the
 /// corners, the near wall low), one mat across each doorway (RC-16), and each piece standing on its cells, facing its
@@ -1793,14 +1808,19 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     for p in &plan.pieces {
         let Some(art) = look.pieces.get(&p.kind) else { continue };
         let Some(scene) = art.scene.clone() else { continue }; // drawn with the piece it joins (RC-13)
+        // RC-11k: one piece over the whole group's box, laid once (at the group's first rectangle).
+        let whole = art.whole.and_then(|sq| p.group.map(|(g, first)| (g, first, sq)));
+        if whole.is_some_and(|(_, first, _)| !first) {
+            continue;
+        }
         // RC-13: one piece over the cells of both kinds.
         let partner = art.joins.as_ref().and_then(|k| {
             plan.pieces.iter().find(|q| &q.kind == k && q.cells.iter().any(|a| p.cells.iter().any(|b| (a.0 - b.0).abs() + (a.1 - b.1).abs() == 1)))
         });
-        let rect = partner.map_or(p.rect, |q| Rect {
+        let rect = whole.map(|(g, _, _)| g).unwrap_or_else(|| partner.map_or(p.rect, |q| Rect {
             lo: [p.rect.lo[0].min(q.rect.lo[0]), p.rect.lo[1].min(q.rect.lo[1])],
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
-        });
+        }));
         let [w, d] = rect.size();
         let mut side = p.stairs.map_or(p.front, |(_, entry)| entry);
         // RC-12: a free-standing piece whose long side lies across its cells' is turned a quarter.
@@ -1813,6 +1833,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             // RC-16: stairs rise no higher than the room's wall.
             s = s.min(WALL_HIGH / art.size.y);
         }
+        // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
+        // piece keeps its height and may be squeezed along its depth or width alone.
+        let scale = if matches!(p.class, Class::Cover | Class::Cushion) {
+            Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
+        } else if let Some((_, _, (sx, sz))) = whole {
+            Vec3::new(sx, 1., sz)
+        } else if p.class == Class::Piece && p.stairs.is_none() {
+            squeeze_scale(want_w, want_d, art.size.x, art.size.z)
+        } else {
+            Vec3::splat(s)
+        };
         let [cx, cz] = rect.centre();
         let mut at = Vec3::new(cx, 0., cz);
         let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
@@ -1821,7 +1852,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             at += front * art.size.z * s / 2.;
         } else if p.against_wall && p.stairs.is_none() {
             // Its back against the wall it stands at.
-            at -= front * (want_d - art.size.z * s) / 2.;
+            at -= front * (want_d - art.size.z * scale.z) / 2.;
         }
         let rotation = Quat::from_rotation_y(side.yaw());
         let mirror = partner.is_some() && {
@@ -1830,15 +1861,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         };
         let scene = if mirror { art.mirror.clone().unwrap_or(scene) } else { scene };
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
-        if p.class == Class::Piece && !p.stand {
+        // (A piece over a whole group is checked by the import on its own footprint, RC-11k.)
+        if p.class == Class::Piece && !p.stand && whole.is_none() {
             let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
-            let outline = Rect { lo: [at.x - hx * s / 2., at.z - hz * s / 2.], hi: [at.x + hx * s / 2., at.z + hz * s / 2.] };
+            let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
+            let outline = Rect { lo: [at.x - hx * ox / 2., at.z - hz * oz / 2.], hi: [at.x + hx * ox / 2., at.z + hz * oz / 2.] };
             let over = firered_native_prototype::rooms::open_cover(m, outline);
             if !over.is_empty() {
                 eprintln!("[rooms] over open: {} {} at {:?}: {:?}", m.source, p.kind, p.cells[0], over.iter().map(|(c, f)| format!("({},{}) {:.2}", c.0, c.1, f)).collect::<Vec<_>>());
             }
         }
-        if (want_w / art.size.x).min(want_d / art.size.z) < 0.75 && p.class == Class::Piece {
+        if (want_w / art.size.x).min(want_d / art.size.z) < 0.75 && p.class == Class::Piece && scale.x == scale.z && whole.is_none() {
             eprintln!("[rooms] scaled beyond a quarter: {} {} at {:?} ({:.2} x {:.2} on {:.2} x {:.2} cells)", m.source, p.kind, p.cells[0], art.size.x, art.size.z, want_w, want_d);
         }
         if p.stairs.is_some_and(|(up, _)| !up) {
@@ -1854,8 +1887,6 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 block(c, a, at, size, DARK);
             }
         }
-        // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself.
-        let scale = if matches!(p.class, Class::Cover | Class::Cushion) { Vec3::new(want_w / art.size.x, 1., want_d / art.size.z) } else { Vec3::splat(s) };
         c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
     }
 }
@@ -2382,6 +2413,15 @@ mod tests {
         assert_eq!(fit_scale(0.8, 1., 1., 1.), 0.8);
         assert_eq!(fit_scale(2., 2., 1., 1.), 1.25, "never blown up beyond a quarter");
         assert_eq!(fit_scale(0.5, 1., 1., 1.), 0.75, "scaled down by a quarter at most; the rest is listed");
+    }
+
+    /// RC-11j: furniture keeps its height; its depth or its width alone may be squeezed to a half.
+    #[test]
+    fn a_piece_keeps_its_height_and_may_be_squeezed_along_one_side() {
+        assert_eq!(squeeze_scale(1., 1., 1., 1.), Vec3::ONE);
+        assert_eq!(squeeze_scale(7., 3., 6.85, 4.2), Vec3::new(1., 1., 3. / 4.2), "the Centers' counter: depth alone");
+        assert_eq!(squeeze_scale(0.6, 2., 1., 1.), Vec3::new(0.6, 1., 1.), "width alone");
+        assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::splat(0.75), "neither: the one scale, counted");
     }
 
     #[test]
