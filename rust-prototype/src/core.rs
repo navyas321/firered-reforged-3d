@@ -660,6 +660,22 @@ pub struct PokemonStorage {
     pub names: Vec<String>,
     pub wallpapers: Vec<u8>,
 }
+impl PokemonStorage {
+    /// The box's own name, the one every line that names a box reads (bufferboxname, the catch line, the BOXES
+    /// screen): FireRed's default (firered_box_name) or the name the player gave.
+    pub fn name(&self, box_id: usize) -> &str {
+        self.names.get(box_id).map_or("", String::as_str)
+    }
+    /// A box never renamed holds FireRed's name (firered_box_name). A save from before this rule holds this game's old
+    /// default, "Box n", for such a box: it becomes FireRed's. A name the player gave is kept.
+    pub fn firered_box_names(&mut self) {
+        for (i, name) in self.names.iter_mut().enumerate() {
+            if *name == format!("Box {}", i + 1) { // box-name-source: this game's old default, to be replaced
+                *name = firered_box_name(i + 1);
+            }
+        }
+    }
+}
 impl Default for PokemonStorage {
     /// pokemon_storage_system_menu.c:ResetPokemonStorageSystem.
     fn default() -> Self {
@@ -669,7 +685,7 @@ impl Default for PokemonStorage {
                 .map(|_| vec![None; IN_BOX_COUNT])
                 .collect(),
             names: (1..=TOTAL_BOXES_COUNT)
-                .map(|box_id| format!("Box {box_id}"))
+                .map(firered_box_name)
                 .collect(),
             wallpapers: (0..TOTAL_BOXES_COUNT)
                 .map(|box_id| (box_id % 4) as u8)
@@ -677,6 +693,17 @@ impl Default for PokemonStorage {
         }
     }
 }
+/// VAR_PC_BOX_TO_SEND_MON and FLAG_SHOWN_BOX_WAS_FULL_MESSAGE (constants/vars.h, flags.h): the box a Pokemon was last
+/// sent to, and whether "the box was full" has been said for it.
+pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
+pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
+
+/// ResetPokemonStorageSystem (pokemon_storage_system_menu.c 415-416): a box is named gText_Box ("BOX", strings.c 684)
+/// and its number, BOX1 to BOX14.
+pub fn firered_box_name(number: usize) -> String {
+    format!("BOX{number}") // box-name-source: FireRed's default name
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GiveMonResult {
     Party,
@@ -1020,6 +1047,10 @@ pub struct State {
     pub player_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rival_name: Option<String>,
+    /// sPCBoxToSendMon (field_specials.c 50): the box a Pokemon was last sent to, kept as SendMonToPC starts (not saved,
+    /// as FireRed keeps it in EWRAM).
+    #[serde(skip)]
+    pub pc_box_to_send_mon: u8,
     /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
     /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
     #[serde(default)]
@@ -1314,6 +1345,7 @@ impl State {
             player_name: None,
             rival_name: None,
             pp_modern: data.modern_numbers,
+            pc_box_to_send_mon: 0,
         }
     }
     /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
@@ -1411,14 +1443,16 @@ impl State {
         self.party.push(mon);
         Ok(())
     }
-    /// pokemon.c:GiveMonToPlayer/SendMonToPC regular path.
+    /// pokemon.c:GiveMonToPlayer/SendMonToPC regular path. SendMonToPC first keeps the box last sent to
+    /// (SetPCBoxToSendMon, field_specials.c 1975: GetPCBoxToSendMon answers it).
     pub fn give_mon(&mut self, data: &Data, mut mon: Pokemon) -> Result<GiveMonResult, String> {
         mon.ot_id = self.trainer_id;
         if self.party.len() < 6 {
             self.party.push(mon);
             return Ok(GiveMonResult::Party);
         }
-        let previous_box = self.events.var_get(0x4037)? as usize;
+        let previous_box = self.events.var_get(VAR_PC_BOX_TO_SEND_MON)? as usize;
+        self.pc_box_to_send_mon = previous_box as u8;
         let start = usize::from(self.storage.current_box);
         for offset in 0..TOTAL_BOXES_COUNT {
             let box_id = (start + offset) % TOTAL_BOXES_COUNT;
@@ -1429,9 +1463,9 @@ impl State {
                 self.events.var_set(0x8010, box_id as u16)?;
                 self.events.var_set(0x8011, box_position as u16)?;
                 if previous_box != box_id {
-                    self.events.flag_clear(0x843);
+                    self.events.flag_clear(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
                 }
-                self.events.var_set(0x4037, box_id as u16)?;
+                self.events.var_set(VAR_PC_BOX_TO_SEND_MON, box_id as u16)?;
                 return Ok(GiveMonResult::Pc {
                     box_id: box_id as u8,
                     box_position: box_position as u8,
@@ -1456,7 +1490,8 @@ impl State {
     }
     pub fn load(data: &Data, path: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let state: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let mut state: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        state.storage.firered_box_names();
         state.validate(data)?;
         Ok(state)
     }
@@ -2032,5 +2067,34 @@ mod pickup_tests {
                 assert_eq!(state.party[0].held_item, item);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod box_name_tests {
+    /// #167: a box's name is made in one place. No source line builds one (a BOX or Box and a number) but the two
+    /// marked box-name-source in this file (FireRed's default and the old default replaced on load); every line that
+    /// names a box reads PokemonStorage::name.
+    #[test]
+    fn a_box_s_name_is_made_in_one_place() {
+        let quote = char::from(34);
+        let patterns = [format!("{quote}bo{}", "x {"), format!("{quote}bo{}", "x{"), format!("to bo{}", "x {")];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let lower = line.to_ascii_lowercase();
+                if patterns.iter().any(|p| lower.contains(p.as_str())) && !line.contains("box-name-source") {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a box's name built outside PokemonStorage::name: {found:?}");
+        assert_eq!(super::PokemonStorage::default().name(0), "BOX1");
     }
 }
