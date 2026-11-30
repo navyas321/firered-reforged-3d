@@ -612,13 +612,14 @@ pub(super) fn drive(
                 match scene {
                     0..=3 => keys.press([KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][scene]),
                     4 => {
-                        // A turn whose first move misses: the rules' own roll, found by playing a copy of the battle
-                        // from other seeds (TACKLE is 95 accurate), then given to the real one.
+                        // A turn whose first move misses (the script's own miss: no attack animation, the sound of a miss): the
+                        // rules' own roll, found by playing a copy of the battle from other seeds (TACKLE is 95 accurate),
+                        // then given to the real one.
                         let mut found = None;
-                        for seed in 1..400_000u32 {
+                        for seed in 1..5_000u32 {
                             let mut copy = battle.battle.clone();
                             copy.rng.state = seed;
-                            if copy.play(&battle.data, 0).is_ok() && copy.show_events().iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::AttackAnimation { side: 0, plays: false, .. })) {
+                            if copy.play(&battle.data, 0).is_ok() && copy.show_events().iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::EffectivenessSound { side: 1, result: firered_native_prototype::show::Effect::Missed })) {
                                 found = Some(seed);
                                 break;
                             }
