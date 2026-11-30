@@ -1,0 +1,307 @@
+//! `--story-smoke` (0.10.0 Y-10), hidden and silent, in a fresh folder of its own: a NEW GAME of the story played as a
+//! player plays it, beat by beat in FireRed's order, and a result that says how far it got. It is the play test's tool
+//! (BL-3147), not a gate: the result's "reached" lists each beat with the frame it was reached on, "stopped_at" names
+//! the first beat it could not reach and why, and "passed" is true only when every beat was reached.
+//!
+//! It only presses keys, as a player would (Space or Enter for A, the arrows, the digits a battle and a choice read):
+//! Oak's welcome is walked as the launcher smoke walks it; a line or a script is read on with A; a YES / NO is answered
+//! YES, except a nickname's, answered NO; a battle is fought with the first move. Between those, each beat's acts walk
+//! the shortest way by the game's own movement rules (`route`, asked again at every step, so people who walk are met
+//! where they stand) and talk to a person found by their script. Nothing is placed or set by hand.
+//!
+//! The beats and how each is known (what the game shows, never a flag written for the smoke): the names given; home's
+//! downstairs; Pallet Town; Oak's walk to his lab; a first Pokémon in the team; the rival's battle; Viridian City; OAK's
+//! PARCEL in the BAG (or the POKéDEX already); the POKéDEX (FLAG_SYS_POKEDEX_GET); Pewter City; the BOULDERBADGE
+//! (FLAG_BADGE01_GET). Result story-smoke-result.json beside the exe, with a picture at each beat reached.
+use super::{Simulation, battle_screen, field_screen, launcher, persistence, welcome_screen};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use firered_native_prototype::Cell;
+use firered_native_prototype::route::{At, route};
+use std::path::PathBuf;
+
+/// One thing a beat does, in order.
+#[derive(Clone, Copy, Debug)]
+enum Act {
+    /// Walk to the map (to the cell, or anywhere on it).
+    Go(&'static str, Option<(i32, i32)>),
+    /// Walk up to the person on the map whose script ends so, face them and press A.
+    Talk(&'static str, &'static str),
+}
+
+/// What the smoke looks at to know a beat is reached.
+struct Seen<'a> {
+    s: &'a Simulation,
+    session: &'a persistence::Session,
+    battles_in_lab: u32,
+}
+
+struct Beat {
+    name: &'static str,
+    reached: fn(&Seen) -> bool,
+    acts: &'static [Act],
+}
+
+/// FireRed's order (BL-2872-opening-to-the-pokedex.md; S-3, S-4, S-8).
+const BEATS: &[Beat] = &[
+    Beat { name: "Oak's welcome names you and your rival", reached: |w| w.session.state.player_name.is_some(), acts: &[] },
+    Beat { name: "Downstairs at home", reached: |w| w.s.game.map == "home", acts: &[Act::Go("home", None)] },
+    Beat { name: "Out into Pallet Town", reached: |w| w.s.game.map == "pallet", acts: &[Act::Go("pallet", None)] },
+    Beat { name: "Oak stops you at the grass and walks you to his lab", reached: |w| w.s.game.map == "lab", acts: &[Act::Go("route1", None)] },
+    Beat { name: "You choose your first Pokémon", reached: |w| !w.session.state.party.is_empty(), acts: &[Act::Talk("lab", "BulbasaurBall")] },
+    Beat { name: "Your rival's first battle", reached: |w| w.battles_in_lab > 0, acts: &[Act::Go("pallet", None)] },
+    Beat { name: "Route 1 to Viridian City", reached: |w| w.s.game.map == "viridian", acts: &[Act::Go("viridian", None)] },
+    Beat { name: "OAK's PARCEL at Viridian's mart", reached: |w| has_item(w.session, "ITEM_OAKS_PARCEL") || pokedex(w.session), acts: &[Act::Go("viridian_mart", None)] },
+    Beat { name: "Oak's POKéDEX", reached: |w| pokedex(w.session), acts: &[Act::Talk("lab", "ProfOak")] },
+    Beat { name: "Viridian Forest to Pewter City", reached: |w| w.s.game.map == "pewter", acts: &[Act::Go("pewter", None)] },
+    Beat { name: "Brock's BOULDERBADGE", reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG), acts: &[Act::Talk("pewter_gym", "Brock")] },
+];
+
+/// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
+const BEAT_FRAMES: u32 = 240 * 240;
+
+fn pokedex(session: &persistence::Session) -> bool {
+    session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)
+}
+
+fn has_item(session: &persistence::Session, name: &str) -> bool {
+    let Some(&id) = session.data.ids.get(name) else { return false };
+    session.data.pocket(id).is_some_and(|p| session.state.bag.pockets[p].iter().any(|s| s.item == id && s.quantity > 0))
+}
+
+#[derive(Resource, Default)]
+pub(super) struct StorySmoke {
+    result: Option<PathBuf>,
+    saves: PathBuf,
+    frames: u32,
+    /// The beat being played, the act in it, and frames spent on each.
+    beat: usize,
+    act: usize,
+    beat_t: u32,
+    act_t: u32,
+    /// For Talk: the cell to stand on and the way to face, once chosen.
+    talk_spot: Option<(Cell, Cell)>,
+    reached: Vec<serde_json::Value>,
+    stopped_at: Option<String>,
+    log: Vec<String>,
+    last_text: String,
+    in_battle: bool,
+    battles_in_lab: u32,
+    shots: Vec<String>,
+    done: bool,
+}
+
+impl StorySmoke {
+    pub fn new(enabled: bool, result: PathBuf, saves: PathBuf) -> Self {
+        Self { result: enabled.then_some(result), saves, ..default() }
+    }
+    fn note(&mut self, line: String) {
+        eprintln!("[story-smoke] {line}");
+        self.log.push(line);
+    }
+}
+
+fn arrow(d: Cell) -> KeyCode {
+    match (d.0, d.1) {
+        (0, -1) => KeyCode::ArrowUp,
+        (0, 1) => KeyCode::ArrowDown,
+        (-1, 0) => KeyCode::ArrowLeft,
+        _ => KeyCode::ArrowRight,
+    }
+}
+
+const PRESSED: [KeyCode; 13] = [
+    KeyCode::Space, KeyCode::Enter, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight,
+    KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6,
+];
+
+/// Plays the story (PreUpdate, after the controller translation, before the screens read the keys).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    mut c: Commands,
+    mut sm: ResMut<StorySmoke>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    s: Res<Simulation>,
+    mut title: ResMut<launcher::Launcher>,
+    session: Res<persistence::Session>,
+    (field, battle, welcome): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>),
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(path) = sm.result.clone() else { return };
+    let sm = &mut *sm;
+    sm.frames += 1;
+    for k in PRESSED {
+        keys.release(k);
+    }
+    if sm.done {
+        return;
+    }
+    // A new game of the story, as NEW GAME starts one, in the run's own saves folder.
+    if sm.frames < 30 {
+        return;
+    }
+    if sm.frames == 30 {
+        let _ = std::fs::remove_dir_all(&sm.saves);
+        let _ = std::fs::create_dir_all(&sm.saves);
+        title.base = sm.saves.clone();
+        title.pending = Some(launcher::Act::New(firered_native_prototype::core::Play::Story));
+        sm.note("NEW GAME (Story)".into());
+        return;
+    }
+    // What the game says, once per line: the log of the run.
+    let text = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i).cloned()).unwrap_or_default();
+    if !text.is_empty() && text != sm.last_text {
+        sm.note(format!("says: {}", text.replace('\n', " / ")));
+    }
+    sm.last_text = text.clone();
+    if battle.active != sm.in_battle {
+        sm.in_battle = battle.active;
+        if battle.active {
+            if s.game.map == "lab" {
+                sm.battles_in_lab += 1;
+            }
+            let foe = &battle.battle.mons[1];
+            sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
+        } else {
+            sm.note(format!("battle over: winner {:?}", battle.battle.winner));
+        }
+    }
+    if !session.error.is_empty() && !sm.log.iter().any(|l| l.ends_with(&session.error)) {
+        let e = session.error.clone();
+        sm.note(format!("script error: {e}"));
+    }
+    sm.beat_t += 1;
+    let beat = &BEATS[sm.beat];
+    let seen = Seen { s: &s, session: &session, battles_in_lab: sm.battles_in_lab };
+    let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
+    if !busy && (beat.reached)(&seen) {
+        let name = beat.name;
+        sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
+        sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
+        let shot = format!("story-{:02}.png", sm.beat + 1);
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+        sm.shots.push(shot);
+        sm.beat += 1;
+        (sm.act, sm.beat_t, sm.act_t, sm.talk_spot) = (0, 0, 0, None);
+        if sm.beat == BEATS.len() {
+            finish(sm, &path, &session, &mut exit);
+        }
+        return;
+    }
+    if sm.beat_t > BEAT_FRAMES {
+        let why = format!("not reached in {} frames: map {} {:?}, busy {busy}, last line {:?}", BEAT_FRAMES, s.game.map, s.game.position, sm.last_text);
+        sm.stopped_at = Some(format!("{}: {why}", beat.name));
+        sm.note(format!("STOPPED at {}: {why}", beat.name));
+        finish(sm, &path, &session, &mut exit);
+        return;
+    }
+    // Oak's welcome: the launcher smoke's walk, one press every 12 frames.
+    if let Some(w) = &welcome.welcome {
+        if sm.frames % 12 == 0 {
+            keys.press(welcome_screen::smoke_key(w));
+        }
+        return;
+    }
+    if battle.active {
+        if sm.frames % 20 == 0 {
+            let k = if !battle.learn.is_empty() {
+                // "Forget which move?": B is "do not learn", then A.
+                if sm.frames % 40 == 0 { KeyCode::Escape } else { KeyCode::Space }
+            } else if battle.team.is_some() {
+                [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6][(sm.frames / 20 % 6) as usize]
+            } else if sm.frames % 40 == 0 {
+                KeyCode::Digit1
+            } else {
+                KeyCode::Space
+            };
+            keys.press(k);
+        }
+        return;
+    }
+    if field.active() && field.wants_choice() {
+        if sm.frames % 20 == 0 {
+            // YES, except to a nickname (the name stays the kind's).
+            keys.press(if text.to_lowercase().contains("nickname") { KeyCode::Digit2 } else { KeyCode::Digit1 });
+        }
+        return;
+    }
+    if busy {
+        if sm.frames % 14 == 0 && (s.game.dialogue.is_some() || field.active()) {
+            keys.press(KeyCode::Space);
+        }
+        return;
+    }
+    // The beat's acts, one after another; when all are done, the beat waits to be reached.
+    let Some(act) = beat.acts.get(sm.act).copied() else { return };
+    sm.act_t += 1;
+    let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
+    let next = |sm: &mut StorySmoke| {
+        sm.act += 1;
+        sm.act_t = 0;
+        sm.talk_spot = None;
+    };
+    match act {
+        Act::Go(map, cell) => match route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) {
+            Some(path) if path.is_empty() => next(sm),
+            Some(path) => keys.press(arrow(path[0])),
+            None => {
+                if sm.act_t % 600 == 1 {
+                    sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell));
+                }
+            }
+        },
+        Act::Talk(map, script) => {
+            if s.game.map != map {
+                if let Some(path) = route(&s.world, &at, map, None) {
+                    if let Some(d) = path.first() {
+                        keys.press(arrow(*d));
+                    }
+                }
+                return;
+            }
+            let Some(person) = s.world.map(map).npcs.iter().find(|n| n.script.ends_with(script)).map(|n| n.at) else {
+                if sm.act_t % 600 == 1 {
+                    sm.note(format!("nobody with a script ending {script} on {map}"));
+                }
+                return;
+            };
+            // A cell beside them that can be walked to, and the way to face from it.
+            if sm.talk_spot.is_none() || sm.act_t % 120 == 1 {
+                sm.talk_spot = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
+                    .into_iter()
+                    .map(|d| (person.offset(d), Cell(-d.0, -d.1)))
+                    .filter(|(spot, _)| route(&s.world, &at, map, Some(*spot)).is_some())
+                    .min_by_key(|(spot, _)| route(&s.world, &at, map, Some(*spot)).map_or(usize::MAX, |p| p.len()));
+            }
+            let Some((spot, face)) = sm.talk_spot else { return };
+            match route(&s.world, &at, map, Some(spot)) {
+                Some(path) if !path.is_empty() => keys.press(arrow(path[0])),
+                Some(_) if s.game.facing != face => keys.press(arrow(face)),
+                Some(_) => {
+                    keys.press(KeyCode::Space);
+                    next(sm);
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
+    sm.done = true;
+    let passed = sm.reached.len() == BEATS.len();
+    let json = serde_json::json!({
+        "passed": passed,
+        "beats": BEATS.iter().map(|b| b.name).collect::<Vec<_>>(),
+        "reached": sm.reached,
+        "stopped_at": sm.stopped_at,
+        "pictures": sm.shots,
+        "frames": sm.frames,
+        "names": [session.state.player_name.clone(), session.state.rival_name.clone()],
+        "error": (!session.error.is_empty()).then(|| session.error.clone()),
+        "log": sm.log,
+    });
+    let _ = crate::smoke_report::write(&path.to_path_buf(), serde_json::to_string_pretty(&json).unwrap_or_default());
+    let _ = std::fs::remove_dir_all(&sm.saves);
+    exit.write(if passed { AppExit::Success } else { AppExit::from_code(1) });
+}

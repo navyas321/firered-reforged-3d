@@ -30,6 +30,7 @@ mod files;
 mod imports;
 mod launcher;
 mod launcher_smoke;
+mod story_smoke;
 mod menu_repeat;
 mod prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
@@ -392,11 +393,11 @@ impl Simulation {
 }
 /// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
 /// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 20] = [
+const TEST_FLAGS: [&str; 21] = [
     "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
     "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
     "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    gpu_watch::FORCE,
+    "--story-smoke", gpu_watch::FORCE,
 ];
 
 /// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
@@ -906,6 +907,8 @@ fn main() {
         .insert_resource(welcome_screen::WelcomeScreen::new(intro))
         .insert_resource(launcher_run)
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
+        .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
+        .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
         .insert_resource(battle)
         .insert_resource(battle_screen::Replay::new(
             battle_smoke,
