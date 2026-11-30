@@ -53,8 +53,8 @@ pub const BUILT: &[&str] = &[
     // Part 4: turn order, accuracy, critical hits, KING'S ROCK, SHELL BELL.
     "HOLD_EFFECT_QUICK_CLAW", "HOLD_EFFECT_EVASION_UP", "HOLD_EFFECT_SCOPE_LENS", "HOLD_EFFECT_LUCKY_PUNCH",
     "HOLD_EFFECT_STICK", "HOLD_EFFECT_FLINCH", "HOLD_EFFECT_SHELL_BELL",
-    // Part 5: CHOICE_BAND's move lock (its Attack was part 2's).
-    "HOLD_EFFECT_CHOICE_BAND",
+    // Part 5: CHOICE_BAND's move lock (its Attack was part 2's); MACHO_BRACE (speed, EVs); EXP_SHARE.
+    "HOLD_EFFECT_CHOICE_BAND", "HOLD_EFFECT_MACHO_BRACE", "HOLD_EFFECT_EXP_SHARE",
 ];
 
 /// Whether a held item's effect is built (the gate's question); no item or HOLD_EFFECT_NONE is.
@@ -181,6 +181,71 @@ pub fn lucky_egg(held: Option<&Held>, exp: u32) -> u32 {
 /// turn's one random number (gRandomTurnNumber, drawn once per turn for both) is below 0xFFFF * param / 100.
 pub fn quick_claw(held: Option<&Held>, random_turn_number: u16) -> bool {
     held.is_some_and(|h| h.effect == "HOLD_EFFECT_QUICK_CLAW" && u32::from(random_turn_number) < 0xFFFF * u32::from(h.param) / 100)
+}
+
+/// A team member's held item (`item`, its id) as the gate sees it: its hold effect and parameter from the item's own
+/// data, when built (else None, as no item).
+pub fn held_item(core: &crate::core::Data, item: u16) -> Option<Held> {
+    let fields = &core.items.get(&item)?.fields;
+    let effect = fields.get("holdEffect")?.as_str()?;
+    let held = Held { effect: effect.to_owned(), param: fields.get("holdEffectParam").and_then(|v| v.as_u64()).unwrap_or(0) as u8 };
+    (effect != "HOLD_EFFECT_NONE" && built(Some(&held))).then_some(held)
+}
+
+/// Cmd_getexp case 1 (battle_script_commands.c 3143-3185): from the fainted foe's yield * level / 7 (`calculated`), the
+/// share of each sent-in Pokemon still standing and EXP SHARE's (gExpShareExp), each at least 1. With an EXP SHARE
+/// held by a standing team member (`via_exp_share` of them), half goes to the sent-in ones and half to the holders;
+/// else all to the sent-in ones and none to holders. SAFE_DIV by no one sent in is 0 (made 1).
+pub fn exp_shares(calculated: u32, via_sent_in: u32, via_exp_share: u32) -> (u32, u32) {
+    let div = |a: u32, b: u32| a.checked_div(b).unwrap_or(0).max(1);
+    if via_exp_share > 0 { (div(calculated / 2, via_sent_in), div(calculated / 2, via_exp_share)) } else { (div(calculated, via_sent_in), 0) }
+}
+
+/// Cmd_getexp case 2 (3215-3233): what one standing team member gets: its sent-in share if it was sent in, plus
+/// gExpShareExp if it holds an EXP SHARE; then LUCKY EGG's x1.5 and a trainer battle's x1.5, each rounded down. One
+/// neither sent in nor holding an EXP SHARE gets nothing (case 2 skips it).
+pub fn exp_gained(share: u32, share_exp: u32, sent_in: bool, held: Option<&Held>, trainer: bool) -> u32 {
+    let is = |e: &str| held.is_some_and(|h| h.effect == e);
+    let mut exp = if sent_in { share } else { 0 };
+    if is("HOLD_EFFECT_EXP_SHARE") {
+        exp += share_exp;
+    }
+    exp = lucky_egg(held, exp);
+    if trainer { exp * 150 / 100 } else { exp }
+}
+
+/// MonGainEVs (pokemon.c 5512-5583): the defeated kind's effort yields added stat by stat in order (HP, Attack, Defense,
+/// Speed, Sp. Atk, Sp. Def), doubled by MACHO BRACE (and by POKeRUS, which is not in the game), each cut so the total
+/// stays at most 510 and each stat at most 255; it stops once the total reaches 510.
+pub fn gain_evs(evs: [u16; 6], yields: [u16; 6], held: Option<&Held>) -> [u16; 6] {
+    const MAX_TOTAL: u16 = 510;
+    const MAX_STAT: u16 = 255;
+    let mut evs = evs;
+    let mut total: u16 = evs.iter().sum();
+    for i in 0..6 {
+        if total >= MAX_TOTAL {
+            break;
+        }
+        let mut inc = yields[i];
+        if held.is_some_and(|h| h.effect == "HOLD_EFFECT_MACHO_BRACE") {
+            inc *= 2;
+        }
+        if total + inc > MAX_TOTAL {
+            inc = MAX_TOTAL - total;
+        }
+        if evs[i] + inc > MAX_STAT {
+            inc = MAX_STAT.saturating_sub(evs[i]);
+        }
+        evs[i] += inc;
+        total += inc;
+    }
+    evs
+}
+
+/// MACHO BRACE (GetWhoStrikesFirst, battle_main.c 3447-3448, 3472-3473): the holder's speed halved, rounding down, after
+/// its stage and the badge boost and before paralysis (the two halvings give the same whole number in either order).
+pub fn macho_brace_speed(held: Option<&Held>, speed: u32) -> u32 {
+    if held.is_some_and(|h| h.effect == "HOLD_EFFECT_MACHO_BRACE") { speed / 2 } else { speed }
 }
 
 /// BRIGHT POWDER (EVASION_UP; Cmd_accuracycheck, battle_script_commands.c 1089-1090): the TARGET's item makes the hit
@@ -454,6 +519,46 @@ mod tests {
         m.hp = hp.min(m.stats[0]);
         m
     }
+    /// Part 5, MACHO BRACE (GetWhoStrikesFirst 3447-3448): half the speed, rounding down; other items keep it.
+    #[test]
+    fn macho_brace_halves_speed() {
+        assert_eq!(macho_brace_speed(Some(&h("HOLD_EFFECT_MACHO_BRACE", 0)), 45), 22);
+        assert_eq!(macho_brace_speed(Some(&h("HOLD_EFFECT_QUICK_CLAW", 20)), 45), 45);
+        assert_eq!(macho_brace_speed(None, 45), 45);
+    }
+
+    /// Part 5, MonGainEVs (pokemon.c 5512-5583): the yields in stat order, x2 with MACHO BRACE, the total kept at most
+    /// 510 and each stat at most 255, nothing once the total is 510.
+    #[test]
+    fn effort_values_with_macho_brace_and_the_caps() {
+        let brace = h("HOLD_EFFECT_MACHO_BRACE", 0);
+        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 0, 0], None), [0, 0, 1, 0, 0, 0]);
+        assert_eq!(gain_evs([0; 6], [0, 0, 1, 0, 0, 0], Some(&brace)), [0, 0, 2, 0, 0, 0]);
+        assert_eq!(gain_evs([254, 0, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0], None), [255, 0, 0, 0, 0, 0], "a stat stops at 255");
+        assert_eq!(gain_evs([255, 254, 0, 0, 0, 0], [0, 3, 0, 0, 0, 0], None), [255, 255, 0, 0, 0, 0]);
+        // 509 in all: the first stat that gains takes the last one; then it stops.
+        assert_eq!(gain_evs([255, 254, 0, 0, 0, 0], [0, 0, 2, 2, 0, 0], None), [255, 254, 1, 0, 0, 0]);
+        assert_eq!(gain_evs([255, 255, 0, 0, 0, 0], [3, 3, 3, 3, 3, 3], Some(&brace)), [255, 255, 0, 0, 0, 0], "510: nothing");
+    }
+
+    /// Part 5, Cmd_getexp (3143-3233): with no EXP SHARE the sent-in Pokemon split it all; with holders, half each way,
+    /// each at least 1; a holder gets both parts if it was sent in too; LUCKY EGG then the trainer battle, x1.5 each.
+    #[test]
+    fn experience_with_and_without_exp_share() {
+        let share = h("HOLD_EFFECT_EXP_SHARE", 0);
+        let egg = h("HOLD_EFFECT_LUCKY_EGG", 0);
+        assert_eq!(exp_shares(64, 2, 0), (32, 0));
+        assert_eq!(exp_shares(64, 1, 1), (32, 32));
+        assert_eq!(exp_shares(64, 2, 3), (16, 10));
+        assert_eq!(exp_shares(1, 1, 1), (1, 1), "at least 1 each");
+        assert_eq!(exp_shares(64, 0, 0), (1, 0), "SAFE_DIV by no one: 0, made 1");
+        assert_eq!(exp_gained(32, 32, true, None, false), 32, "sent in, no item");
+        assert_eq!(exp_gained(32, 32, false, Some(&share), false), 32, "benched holder: the share only");
+        assert_eq!(exp_gained(32, 32, true, Some(&share), true), 96, "sent-in holder in a trainer battle: (32 + 32) x1.5");
+        assert_eq!(exp_gained(32, 0, true, Some(&egg), true), 72, "LUCKY EGG then the trainer battle: 32 x1.5 x1.5");
+        assert_eq!(exp_gained(32, 32, false, None, false), 0, "neither sent in nor holding: nothing");
+    }
+
     fn h(effect: &str, param: u8) -> Held {
         Held { effect: effect.into(), param }
     }
@@ -499,7 +604,7 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), BUILT.len());
-        assert_eq!(BUILT.len(), 57);
+        assert_eq!(BUILT.len(), 59);
         assert!(BUILT.contains(&"HOLD_EFFECT_CHOICE_BAND"), "its move lock is built (part 5)");
         assert!(built(None) && built(Some(&h("HOLD_EFFECT_FIGHTING_POWER", 10))));
         assert!(!built(Some(&h("HOLD_EFFECT_UP_GRADE", 0))), "not built: trading is not");

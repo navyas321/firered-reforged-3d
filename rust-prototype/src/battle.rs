@@ -999,6 +999,8 @@ pub struct AiView {
     /// as GetWhoStrikesFirst does (WEATHER_HAS_EFFECT); `weather` itself is raw (get_weather reads it so).
     pub damage_weather: u16,
     pub speed_weather: u16,
+    /// gRandomTurnNumber, for QUICK CLAW in GetWhoStrikesFirst (if_user_faster, if_target_faster).
+    pub random_turn: u16,
     /// The battle's record of the player's side's ability (Battle::ability_record) and the target's kind's two
     /// abilities (gSpeciesInfo[].abilities), for get_ability.
     pub recorded_ability: u8,
@@ -1225,6 +1227,18 @@ pub fn weather_speed(mon: &Mon, weather: u16) -> u32 {
     speed
 }
 
+/// GetWhoStrikesFirst's speed with the held items (battle_main.c 3423-3478, D-275): weather_speed, then MACHO BRACE
+/// halves it and a QUICK CLAW that draws under the turn's number (gRandomTurnNumber) makes it the highest. `held` is the
+/// built held item on the engine's path (none on today's rules); no badge boost yet.
+pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16) -> u32 {
+    let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather));
+    if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
+}
+/// The built held item of a Pokemon in an engine battle (what strike_speed reads), else None.
+fn engine_held(mon: &Mon) -> Option<crate::engine_items::Held> {
+    crate::engine::active().and_then(|all| crate::engine::mon_held(all, mon)).filter(|h| crate::engine_items::built(Some(h)))
+}
+
 /// BattleAI_SetupAIData / BattleAI_ChooseMoveOrAction / original script order.
 /// The duplicate candidate when a later slot becomes best is retained from C.
 pub fn choose(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng) -> Result<AiDecision, String> {
@@ -1429,7 +1443,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // if_user_faster: Cmd_if_would_go_first 0: GetWhoStrikesFirst(user, target, TRUE) is 0, the user
                     // faster or, on a tie, the draw's low bit 0.
                     "if_user_faster" => {
-                        let speed = |m: &Mon| if view.engine { weather_speed(m, view.speed_weather) } else { effective_speed(m) };
+                        let speed = |m: &Mon| if view.engine { strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn) } else { effective_speed(m) };
                         let (u, t) = (speed(user), speed(foe));
                         jump = if u == t { rng.next() & 1 == 0 } else { u > t };
                     }
@@ -1513,7 +1527,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     "if_target_faster" => {
                         // GetWhoStrikesFirst(user, target, TRUE) (battle_main.c 3409-3421): the weather's speed on the
                         // engine's path; today's rules know no weather.
-                        let speed = |m: &Mon| if view.engine { weather_speed(m, view.speed_weather) } else { effective_speed(m) };
+                        let speed = |m: &Mon| if view.engine { strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn) } else { effective_speed(m) };
                         let user_speed = speed(user);
                         let target_speed = speed(foe);
                         // GetWhoStrikesFirst consumes Random on equal speed even though
@@ -1601,10 +1615,20 @@ pub struct Battle {
     /// is shared with them (Cmd_getexp). Set by the field, which keeps the team (BL-2861, D-42).
     #[serde(skip)]
     pub benched_standing: u32,
-    /// Each standing participant's experience from the last foe that fainted, for the field to credit
-    /// the benched ones.
+    /// Team members besides the one in battle, standing and holding an EXP SHARE, sent in or not (Cmd_getexp's
+    /// viaExpShare less the one in battle). Set by the field with benched_standing (D-275).
+    #[serde(skip)]
+    pub bench_exp_shares: u32,
+    /// From the last foe that fainted, for the field to credit the team: each standing sent-in Pokemon's share before
+    /// any multiplier (Cmd_getexp's *exp), and an EXP SHARE holder's (gExpShareExp; 0 with no holder).
     #[serde(skip)]
     pub exp_share: u32,
+    #[serde(skip)]
+    pub exp_share_holder: u32,
+    /// Whether that foe fell in a battle the engine plays (D-275): the held items (EXP SHARE, LUCKY EGG, MACHO BRACE)
+    /// and MonGainEVs' caps count only then (today's rules are not patched, D-221).
+    #[serde(skip)]
+    pub exp_items: bool,
     #[serde(default)]
     pub fled: bool,
     #[serde(default)]
@@ -1689,6 +1713,10 @@ pub struct Battle {
     /// gDisableStructs[].chargeTimer: CHARGE's turns (2 from the move; at 0 STATUS3_CHARGED_UP goes).
     #[serde(default)]
     pub charge_timer: [u8; 2],
+    /// gRandomTurnNumber: drawn once a turn (HandleEndTurn_ContinueBattle, battle_main.c 2999) and at the battle's
+    /// start (TryDoEventsBeforeFirstTurn, 2926), read by QUICK CLAW in GetWhoStrikesFirst. Drawn by the engine only.
+    #[serde(default)]
+    pub random_turn: u16,
     /// gDisableStructs[].disabledMove and disableTimer: the move DISABLE shut off and its turns left.
     #[serde(default)]
     pub disabled_move: [Option<String>; 2],
@@ -1867,6 +1895,9 @@ impl Battle {
             split: false,
             benched_standing: 0,
             exp_share: 0,
+            bench_exp_shares: 0,
+            exp_share_holder: 0,
+            exp_items: false,
             fled: false,
             catch_rate: 0,
             run_tries: 0,
@@ -1892,6 +1923,7 @@ impl Battle {
             ability_record: 0,
             party_others: Default::default(),
             charge_timer: [0; 2],
+            random_turn: 0,
             disabled_move: [None, None],
             choiced_move: [None, None],
             disable_timer: [0; 2],
@@ -1936,6 +1968,9 @@ impl Battle {
             split: false,
             benched_standing: 0,
             exp_share: 0,
+            bench_exp_shares: 0,
+            exp_share_holder: 0,
+            exp_items: false,
             fled: false,
             catch_rate: 0,
             run_tries: 0,
@@ -1961,6 +1996,7 @@ impl Battle {
             ability_record: 0,
             party_others: Default::default(),
             charge_timer: [0; 2],
+            random_turn: 0,
             disabled_move: [None, None],
             choiced_move: [None, None],
             disable_timer: [0; 2],
@@ -2001,6 +2037,9 @@ impl Battle {
             split: false,
             benched_standing: 0,
             exp_share: 0,
+            bench_exp_shares: 0,
+            exp_share_holder: 0,
+            exp_items: false,
             fled: false,
             catch_rate,
             run_tries: 0,
@@ -2026,6 +2065,7 @@ impl Battle {
             ability_record: 0,
             party_others: Default::default(),
             charge_timer: [0; 2],
+            random_turn: 0,
             disabled_move: [None, None],
             choiced_move: [None, None],
             disable_timer: [0; 2],
@@ -2667,6 +2707,7 @@ impl Battle {
             weather: self.weather,
             damage_weather: if all.is_some() && crate::engine::weather_has_effect2(self) { self.weather } else { 0 },
             speed_weather: if all.is_some() && crate::engine::weather_has_effect(self) { self.weather } else { 0 },
+            random_turn: self.random_turn,
             protect_uses: [self.protect_uses[1], self.protect_uses[0]],
             first_turn: [self.first_turn[1], self.first_turn[0]],
         }
@@ -2929,31 +2970,28 @@ impl Battle {
             .unwrap_or(0);
         let base_exp = data.species[rival_idx].exp_yield * self.mons[1].level as u32 / 7;
         let standing = self.benched_standing + u32::from(self.mons[0].hp > 0);
-        let share = (base_exp / standing.max(1)).max(1);
-        let gain = if self.is_wild {
-            share
-        } else {
-            (share * 150) / 100
-        };
-        self.exp_share = gain;
-        // LUCKY EGG (Cmd_getexp, battle_script_commands.c 3232-3233), the new engine's (D-275; today's rules are not
-        // patched, D-221): the holder's share x1.5, before the trainer battle's x1.5. The benched participants'
-        // shares (exp_share) are the field's.
-        let gain = match crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
-            Some(all) => {
-                let egg = crate::engine::mon_held(all, &self.mons[0]).filter(|h| crate::engine_items::built(Some(h)));
-                let own = crate::engine_items::lucky_egg(egg.as_ref(), share);
-                if self.is_wild { own } else { own * 150 / 100 }
-            }
-            None => gain,
-        };
+        // The held items of Cmd_getexp and MonGainEVs on the new engine's battles (D-275; today's rules are not
+        // patched, D-221): EXP SHARE (its holders on the team share half), LUCKY EGG, MACHO BRACE, and the EV caps.
+        // The benched participants and holders are the field's (exp_share, exp_share_holder).
+        let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self));
+        let held = engine.and_then(|all| crate::engine::mon_held(all, &self.mons[0])).filter(|h| crate::engine_items::built(Some(h)));
+        let holds_share = self.mons[0].hp > 0 && held.as_ref().is_some_and(|h| h.effect == "HOLD_EFFECT_EXP_SHARE");
+        let via_exp_share = if engine.is_some() { self.bench_exp_shares + u32::from(holds_share) } else { 0 };
+        let (share, share_exp) = crate::engine_items::exp_shares(base_exp, standing, via_exp_share);
+        (self.exp_share, self.exp_share_holder, self.exp_items) = (share, share_exp, engine.is_some());
+        let gain = crate::engine_items::exp_gained(share, share_exp, true, held.as_ref(), !self.is_wild);
         // A participant that fainted gets nothing.
         if self.mons[0].hp == 0 {
             return;
         }
         self.mons[0].experience += gain;
-        for i in 0..6 {
-            self.mons[0].evs[i] += data.species[rival_idx].ev_yield[i];
+        let yields = data.species[rival_idx].ev_yield;
+        if engine.is_some() {
+            self.mons[0].evs = crate::engine_items::gain_evs(self.mons[0].evs, yields, held.as_ref());
+        } else {
+            for i in 0..6 {
+                self.mons[0].evs[i] += yields[i];
+            }
         }
         let p_name = self.mons[0].name.clone();
         self.log
@@ -3317,8 +3355,10 @@ impl Battle {
         let e_prio = priority(e_mv);
         // Weather is only ever up on the new engine (its moves set it); today's rules see 0.
         let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
-        let p_speed = weather_speed(&self.mons[0], weather);
-        let e_speed = weather_speed(&self.mons[1], weather);
+        // With the held items on the engine's path (MACHO BRACE, QUICK CLAW; D-275).
+        let held = |side: usize| engine_on.filter(|_| crate::engine::battle_whole(self)).and_then(|_| engine_held(&self.mons[side]));
+        let p_speed = strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn);
+        let e_speed = strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn);
         let first = if p_prio != e_prio {
             if p_prio > e_prio {
                 0
@@ -3775,9 +3815,11 @@ mod tests {
         assert_eq!(b.winner, Some(0));
         let foe = d.species.iter().position(|s| s.name.eq_ignore_ascii_case(&b.mons[1].name)).unwrap();
         let base = d.species[foe].exp_yield * u32::from(b.mons[1].level) / 7;
-        // Two standing: half each, then the trainer-battle bonus.
-        assert_eq!(b.exp_share, (base / 2).max(1) * 150 / 100);
-        assert_eq!(b.mons[0].experience, before + b.exp_share);
+        // Two standing: half each (Cmd_getexp's *exp, what the field gives the benched one), then the trainer-battle
+        // bonus.
+        assert_eq!(b.exp_share, (base / 2).max(1));
+        assert_eq!(b.exp_share_holder, 0, "no EXP SHARE");
+        assert_eq!(b.mons[0].experience, before + b.exp_share * 150 / 100);
     }
     /// D-44: levels follow the kind's growth curve, one at a time, stats and HP with them.
     #[test]

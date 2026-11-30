@@ -3510,8 +3510,8 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         // only what acts on a move's turn too acts here (a status berry for a status taken this turn; not LEFTOVERS).
         items_normal(b, data, side, true)?;
     }
-    // gRandomTurnNumber.
-    b.rng.next();
+    // gRandomTurnNumber (HandleEndTurn_ContinueBattle, battle_main.c 2999): kept for the next turn's QUICK CLAW.
+    b.random_turn = b.rng.next();
     Ok(())
 }
 
@@ -3629,6 +3629,9 @@ pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     for side in order {
         items_switch_in(b, data, side)?;
     }
+    // gRandomTurnNumber (2926), for the first turn's QUICK CLAW. The order above reads no held item: the number it
+    // would read is the one left from before the battle (not kept here).
+    b.random_turn = b.rng.next();
     Ok(())
 }
 
@@ -3676,14 +3679,14 @@ fn intimidate(b: &mut Battle, data: &BattleData) -> Result<(), String> {
 }
 
 /// ENDTURN_ORDER: GetWhoStrikesFirst(0, 1) with this turn's chosen moves (their priority), speed with SWIFT SWIM
-/// or CHLOROPHYLL in their weather, its stage and paralysis, and a draw on a tie. No held items (QUICK CLAW,
-/// MACHO BRACE) or badge boost yet.
+/// or CHLOROPHYLL in their weather, its stage, MACHO BRACE, paralysis and QUICK CLAW (this turn's number), and a draw
+/// on a tie. No badge boost yet.
 fn end_turn_order(b: &mut Battle, data: &BattleData) -> [usize; 2] {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
-    let speed = |m: &battle::Mon| battle::weather_speed(m, weather);
+    let speed = |side: usize| battle::strike_speed(&b.mons[side], weather, built_held(b, data, side).as_ref(), b.random_turn);
     let priority = |side: usize| b.chosen_move[side].as_ref().and_then(|m| data.moves.get(m)).map_or(0, |m| m.priority);
     let (p0, p1) = (priority(0), priority(1));
-    let (s0, s1) = (speed(&b.mons[0]), speed(&b.mons[1]));
+    let (s0, s1) = (speed(0), speed(1));
     let second_first = if p0 != p1 { p0 < p1 } else if s0 == s1 { b.rng.next() & 1 != 0 } else { s0 < s1 };
     if second_first { [1, 0] } else { [0, 1] }
 }
@@ -3955,6 +3958,77 @@ mod tests {
         assert!(!battle_whole(&b), "UP-GRADE is not built");
         b.mons[0].held_item = Some("ITEM_CHOICE_BAND".into());
         assert!(battle_whole(&b), "CHOICE BAND, its lock built (part 5)");
+    }
+
+    /// Held items part 5 (D-275), GetWhoStrikesFirst (battle_main.c 3423-3478): a slower QUICK CLAW holder (20) moves
+    /// first when the turn's number (gRandomTurnNumber) is under 0xFFFF * 20 / 100, not above it; a faster MACHO BRACE
+    /// holder at half its speed moves second. The engine draws the next turn's number at the turn's end.
+    #[test]
+    fn quick_claw_and_macho_brace_in_the_turn_order() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let first = |item: (&str, &str), side: usize, random_turn: u16| {
+            let mut b = Battle::new(&d, 9);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_TAIL_WHIP"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            (b.mons[0].stats[3], b.mons[1].stats[3]) = (30, 20);
+            b.mons[side].held_item = Some(item.0.into());
+            b.mons[side].held_item_name = item.1.into();
+            b.random_turn = random_turn;
+            set_on(true);
+            assert!(battle_whole(&b));
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            let at = |who: &str| b.log.iter().position(|l| l.contains(who) && l.contains("used")).unwrap_or(usize::MAX);
+            (at("RATTATA") < at("PIKACHU"), b.random_turn)
+        };
+        let claw = ("ITEM_QUICK_CLAW", "QUICK CLAW");
+        assert_eq!(first(claw, 1, 0).0, true, "the claw's draw: the slower RATTATA first");
+        assert_eq!(first(claw, 1, (0xFFFF_u32 * 20 / 100 - 1) as u16).0, true);
+        assert_eq!(first(claw, 1, (0xFFFF_u32 * 20 / 100) as u16).0, false, "not under the line: PIKACHU first");
+        assert_eq!(first(claw, 0, 0).0, false, "on the faster one it changes nothing");
+        let brace = ("ITEM_MACHO_BRACE", "MACHO BRACE");
+        assert_eq!(first(brace, 0, 0xFFFF).0, true, "PIKACHU at 15 against 20: RATTATA first");
+        assert_eq!(first(brace, 1, 0xFFFF).0, false);
+        let (_, next) = first(claw, 1, 0x1234);
+        assert_ne!(next, 0x1234, "the turn's end drew the next number");
+    }
+
+    /// Held items part 5 (D-275), Cmd_getexp in a battle the engine plays: with an EXP SHARE on the bench, the one in
+    /// battle gets half the yield and the holders' half is kept for the field; with none, the one in battle gets it
+    /// all. MACHO BRACE doubles its effort values.
+    #[test]
+    fn exp_share_on_the_bench_halves_the_one_in_battle() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let win = |bench_shares: u32, item: Option<(&str, &str)>| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].hp = 1;
+            b.bench_exp_shares = bench_shares;
+            if let Some((id, name)) = item {
+                b.mons[0].held_item = Some(id.into());
+                b.mons[0].held_item_name = name.into();
+            }
+            let (exp, evs) = (b.mons[0].experience, b.mons[0].evs);
+            set_on(true);
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            assert_eq!(b.winner, Some(0), "{:?}", b.log);
+            (b.mons[0].experience - exp, b.exp_share, b.exp_share_holder, b.exp_items, b.mons[0].evs[3] - evs[3])
+        };
+        let calculated = d.species.iter().find(|s| s.name == "Pidgey").unwrap().exp_yield * 20 / 7;
+        assert_eq!(win(0, None), (calculated, calculated, 0, true, 1), "no EXP SHARE: all of it; PIDGEY's 1 Speed EV");
+        assert_eq!(win(1, None), (calculated / 2, calculated / 2, calculated / 2, true, 1), "a holder on the bench: half each");
+        let (gain, _, holders, _, _) = win(1, Some(("ITEM_EXP_SHARE", "EXP. SHARE")));
+        assert_eq!((gain, holders), (calculated / 2 + calculated / 4, calculated / 4), "it holds one too: its share and a holder's");
+        assert_eq!(win(0, Some(("ITEM_MACHO_BRACE", "MACHO BRACE"))).4, 2, "MACHO BRACE: 2 Speed EVs");
     }
 
     /// Held items part 5 (D-275), CHOICE BAND's lock: the move its holder uses first is the only one it may choose
@@ -5693,14 +5767,14 @@ old {:?}", new.log, old.log);
         let mut b = fresh(false);
         let calls = b.rng.calls;
         battle_start(&mut b, &all).unwrap();
-        assert_eq!(b.rng.calls - calls, 0, "no draw without a tie");
+        assert_eq!(b.rng.calls - calls, 1, "no draw for the order without a tie; gRandomTurnNumber (2926)");
         assert_eq!(b.mons[1].stages[0], 5);
         assert_eq!(b.mons[0].status3 & STATUS3_INTIMIDATE_POKES, 0);
         assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>(), vec!["EKANS's INTIMIDATE cuts Wild PIDGEY's ATTACK!".to_string()]);
         let mut b = fresh(true);
         let calls = b.rng.calls;
         battle_start(&mut b, &all).unwrap();
-        assert_eq!(b.rng.calls - calls, 1, "a tie draws once");
+        assert_eq!(b.rng.calls - calls, 2, "a tie draws once, then gRandomTurnNumber");
         // Coming in with it.
         let mut b = fresh(false);
         b.mons[0].ability = 0;
