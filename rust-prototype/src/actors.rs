@@ -414,6 +414,8 @@ pub struct Actors {
     pub map: String,
     pub actors: Vec<Actor>,
     player: Option<Task>,
+    /// The player's emote, frames left (a script's emote_exclamation_mark on LOCALID_PLAYER, as for anyone).
+    pub player_emote: u16,
     last_moving: u16,
     /// Loaded from the exploration fixture (MAP SCENES off): the people move by their types, but no
     /// script moves, adds or removes them.
@@ -640,7 +642,11 @@ impl Actors {
     }
     pub fn tick(&mut self, data: &Scripts, game: &mut Game, around: &Around) -> Result<(), String> {
         self.walk(game, around);
+        self.player_emote = self.player_emote.saturating_sub(1);
         if let Some(task) = &mut self.player {
+            if emote_starts(task, data)? {
+                self.player_emote = EMOTE_FRAMES;
+            }
             let facing = game.facing;
             let position = game.position;
             if step(
@@ -657,15 +663,12 @@ impl Actors {
         for a in &mut self.actors {
             a.emote = a.emote.saturating_sub(1);
             if let Some(t) = &mut a.task {
+                if emote_starts(t, data)? {
+                    a.emote = EMOTE_FRAMES;
+                    continue;
+                }
                 if t.remaining == 0 {
                     let next = byte(data, t.pc)?;
-                    if next == 0x62 || next == 0x63 {
-                        // Source starts the effect and immediately completes the held action.
-                        // Native marker lifetime uses trainer_see.c's 4+4+52-frame animation.
-                        a.emote = 60;
-                        t.pc += 1;
-                        continue;
-                    }
                     if next == 0x60 {
                         a.visible = false;
                     } else if next == 0x61 {
@@ -708,6 +711,20 @@ impl Actors {
         }
     }
 }
+/// How long an emote shows: trainer_see.c's 4 + 4 + 52-frame animation.
+const EMOTE_FRAMES: u16 = 60;
+
+/// The task's next action is an emote (MOVEMENT_ACTION_EMOTE_EXCLAMATION_MARK 0x62, _QUESTION_MARK 0x63): the source
+/// starts the effect and completes the held action at once, whoever the task moves (a person or the player). True
+/// when it did; the task has moved past it.
+fn emote_starts(t: &mut Task, data: &Scripts) -> Result<bool, String> {
+    if t.remaining == 0 && matches!(byte(data, t.pc)?, 0x62 | 0x63) {
+        t.pc += 1;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn seed(map: &str) -> u32 {
     map.bytes().fold(0x9e37_79b9u32, |h, b| h.rotate_left(5) ^ u32::from(b)).max(1)
 }
@@ -754,6 +771,9 @@ fn step(
         0x0c..=0x0f => (Some(action - 0x0c), 23, true),
         0x9b..=0x9e => (Some(action - 0x9b), 160, true),
         0x10..=0x13 => (Some(action - 0x10), 16, true),
+        // MOVEMENT_ACTION_JUMP_2_DOWN/UP/LEFT/RIGHT (event_object_movement.c 5816-5880: InitJumpRegular with
+        // JUMP_DISTANCE_FAR): two cells in DoJumpSpriteMovement's 32 frames (one pixel a frame), below.
+        0x14..=0x17 => (Some(action - 0x14), 32, true),
         0x18..=0x1c => (None, 1 << (action - 0x18), false),
         0x1d..=0x20 => (Some(action - 0x1d), 8, true),
         0x21..=0x24 => (Some(action - 0x21), 32, false),
@@ -786,6 +806,9 @@ fn step(
         *face = direction(d + 1)?;
         if walk {
             t.to = at.offset(*face);
+            if (0x14..=0x17).contains(&action) {
+                t.to = t.to.offset(*face);
+            }
         }
     }
     t.duration = frames;
@@ -1013,6 +1036,49 @@ mod tests {
             }
         }
         assert!(moved, "she never moved again after the talk");
+    }
+
+    /// S-4 (Oak at the grass, PalletTown_EventScript_OakTrigger): a script's emote_exclamation_mark on the player
+    /// (Common_Movement_ExclamationMark) shows the "!" over the player for trainer_see.c's 60 frames, and the movement
+    /// ends at once, as the source completes the held action (so `waitmovement` goes on).
+    #[test]
+    fn the_player_shows_the_exclamation_mark_a_script_gives() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        let pc = scripts.labels["Common_Movement_ExclamationMark"];
+        actors.apply(0xff, pc, &game);
+        let around = Around { world: &world, frozen: true, selected: 0 };
+        actors.tick(&scripts, &mut game, &around).unwrap();
+        assert!(actors.finished(0xff), "the movement ends at once");
+        assert_eq!(actors.player_emote, EMOTE_FRAMES);
+        let mut shown = 1;
+        while actors.player_emote > 0 {
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            shown += 1;
+            assert!(shown <= 61);
+        }
+        assert_eq!(shown, 61, "60 frames shown");
+    }
+
+    /// S-4 (Viridian City's scripts use jump_2_down): a far jump moves two cells in DoJumpSpriteMovement's 32 frames.
+    #[test]
+    fn a_far_jump_moves_two_cells_in_32_frames() {
+        let scripts = Scripts::source();
+        // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
+        let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5) };
+        let (mut at, mut face) = (Cell(5, 5), NORTH);
+        let mut frames = 0;
+        while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
+            frames += 1;
+            assert!(frames < 100);
+        }
+        assert_eq!((at, face), (Cell(5, 7), SOUTH));
+        assert_eq!(frames, 1 + 32, "the jump's 32 frames after the step that starts it");
     }
 
     /// Point 6 of the review: the player's collision sees the cell a person is leaving as well as the one it stands

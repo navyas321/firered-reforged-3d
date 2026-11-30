@@ -26,6 +26,10 @@ fn map_tag(id: &str) -> u64 {
 fn geo() -> (Geometry, MapPiece) {
     (Geometry, MapPiece(TAG.with(|t| t.get())))
 }
+/// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
+#[derive(Component)]
+pub(super) struct PlayerEmote;
+
 #[derive(Component)]
 pub(super) struct NpcPart {
     id: u16,
@@ -954,6 +958,11 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     if player {
         c.entity(shadow)
             .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
+        // The same "!" the people have, over the player (shown while Actors::player_emote runs).
+        for (offset, size) in EMOTE_MARKS {
+            let mark = block(c, a, pos + offset, size, WHITE);
+            c.entity(mark).insert((PlayerPart(offset), PlayerEmote, Visibility::Hidden));
+        }
     } else {
         c.entity(shadow).insert(NpcPart {
             id: npc,
@@ -961,10 +970,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             emote: false,
             model, // the imported model casts a real shadow; hide the block plate with it
         });
-        for (offset, size) in [
-            (Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)),
-            (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1)),
-        ] {
+        for (offset, size) in EMOTE_MARKS {
             let mark = block(c, a, pos + offset, size, WHITE);
             c.entity(mark).insert((
                 NpcPart {
@@ -978,6 +984,8 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         }
     }
 }
+/// The "!" over a head: its bar and its dot (offset from the feet, size).
+const EMOTE_MARKS: [(Vec3, Vec3); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1))];
 /// FireRed block scenery for one map, offset by the current ORIGIN.
 /// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
@@ -2005,7 +2013,7 @@ pub(super) fn animate(
     p: Res<Preferences>,
     models: Query<&models::Character>,
     mut actors: Query<
-        (&PlayerPart, &mut Transform, &mut Visibility),
+        (&PlayerPart, &mut Transform, &mut Visibility, Option<&PlayerEmote>),
         (With<PlayerPart>, Without<SceneCamera>),
     >,
     mut npcs: Query<
@@ -2060,10 +2068,12 @@ pub(super) fn animate(
         (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32)
     };
     let rotation = Quat::from_rotation_y(yaw);
-    for (part, mut t, mut visibility) in &mut actors {
+    for (part, mut t, mut visibility, emote) in &mut actors {
         t.translation = s.displayed + rotation * part.0;
         t.rotation = rotation;
-        *visibility = if close.0 || (p.red_model && models::player_ready(&models)) {
+        *visibility = if emote.is_some() {
+            if field.actors.player_emote > 0 { Visibility::Inherited } else { Visibility::Hidden }
+        } else if close.0 || (p.red_model && models::player_ready(&models)) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
