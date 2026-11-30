@@ -95,7 +95,7 @@ pub(super) fn draw(
         pocket: POCKETS[bag.pocket].to_string(),
         rows: list.iter().map(|(id, q)| (name_of(*id), *q)).collect(),
         highlighted: current.map(|(id, _)| name_of(id)),
-        description: current.map(|(id, _)| bag_screen::item_description(data, id)).unwrap_or_default(),
+        description: current.map(|(id, _)| bag_screen::item_description(data, id, session.state.rules().exp_share())).unwrap_or_default(),
         actions: actions.iter().map(|a| a.label().to_string()).collect(),
         dialog,
         prompts: prompts(&bag, pad.shows_pad(), &pad),

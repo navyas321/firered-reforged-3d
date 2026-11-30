@@ -117,6 +117,47 @@ pub struct Vm {
     pub battle_mode: u8,
     pub battle_trainer: u16,
     pub battle_flags: u16,
+    /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
+    /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
+    pub text_override: Option<(u32, String)>,
+}
+
+/// FireRed's flag for the aide's EXP. SHARE (include/constants/flags.h FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE).
+pub const FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE: u16 = 0x256;
+/// The aide's scripts on Route 15 (data/maps/Route15_WestEntrance_2F/scripts.inc), by label.
+const AIDE_SCRIPTS: [&str; 3] = [
+    "Route15_WestEntrance_2F_EventScript_Aide",
+    "Route15_WestEntrance_2F_EventScript_AlreadyGotExpShare",
+    "Route15_WestEntrance_2F_EventScript_GetAideRequestInfo",
+];
+/// The aide's line that explains the EXP. SHARE itself.
+const AIDE_EXPLAIN: &str = "Route15_WestEntrance_2F_Text_ExplainExpShare";
+
+/// Whether `pc` is inside one of the aide's scripts: each from its label to the next label of the archive (worked out
+/// once: the archive is the pinned one).
+fn in_aide(data: &Data, pc: u32) -> bool {
+    static RANGES: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
+    let ranges = RANGES.get_or_init(|| {
+        AIDE_SCRIPTS
+            .iter()
+            .filter_map(|l| data.labels.get(*l))
+            .map(|&start| (start, data.labels.values().filter(|&&a| a > start).min().copied().unwrap_or(u32::MAX)))
+            .collect()
+    });
+    ranges.iter().any(|(start, end)| (*start..*end).contains(&pc))
+}
+
+/// Under the EXP. SHARE row ON (D-297 ES-4, ES-5), the aide's script as FireRed wrote it reads: the item EXP. SHARE as
+/// the LUCKY EGG; his flag as "either reward handed" when checked, and the LUCKY EGG's own flag (game-flags.json) when
+/// set. Under OFF nothing changes.
+struct AideOn {
+    exp_share: u16,
+    lucky_egg: u16,
+}
+impl AideOn {
+    fn item(&self, id: u16) -> u16 {
+        if id == self.exp_share { self.lucky_egg } else { id }
+    }
 }
 impl Vm {
     pub fn start(data: &Data, label: &str) -> Result<Self, String> {
@@ -131,6 +172,7 @@ impl Vm {
             battle_mode: 0,
             battle_trainer: 0,
             battle_flags: 0,
+            text_override: None,
         })
     }
     pub fn at(data: &Data, address: u32) -> Result<Self, String> {
@@ -276,6 +318,10 @@ impl Vm {
         core: &CoreData,
         state: &mut State,
     ) -> Result<Option<Host>, String> {
+        let at = self.pc.unwrap_or(0);
+        let aide = (state.rules().exp_share() && in_aide(data, at))
+            .then(|| Some(AideOn { exp_share: *core.ids.get("ITEM_EXP_SHARE")?, lucky_egg: *core.ids.get("ITEM_LUCKY_EGG")? }))
+            .flatten();
         let opcode = self.byte(data)?;
         let Some(handler) = data.handlers.get(opcode as usize) else {
             self.pc = None;
@@ -323,6 +369,13 @@ impl Vm {
                     u32::from(self.byte(data)?)
                 };
                 *self.locals.get_mut(i).ok_or("Invalid local index")? = value;
+                // A-149: under ON the aide's last line is FireRed's own LUCKY EGG description, no word changed, its first
+                // line a page of its own as his line has it.
+                if aide.is_some() && data.labels.get(AIDE_EXPLAIN) == Some(&value) {
+                    let egg = core.ids.get("ITEM_LUCKY_EGG").and_then(|id| core.items.get(id));
+                    let text = egg.and_then(|i| i.fields.get("description_english")).and_then(|v| v.as_str()).ok_or("Missing LUCKY EGG description")?;
+                    self.text_override = Some((value, text.replacen("\\n", "\\p", 1) + "$"));
+                }
             }
             "copylocal" => {
                 let a = self.byte(data)? as usize;
@@ -336,7 +389,8 @@ impl Vm {
                 let value = match name {
                     "setvar" => operand,
                     "copyvar" => Self::variable(state, operand)?,
-                    "setorcopyvar" => state.events.var_get(operand)?,
+                    // msgreceiveditem's item (VAR_0x8000) under ON in the aide's script: the LUCKY EGG.
+                    "setorcopyvar" => aide.as_ref().map_or(state.events.var_get(operand)?, |a| a.item(state.events.var_get(operand).unwrap_or(operand))),
                     "addvar" => Self::variable(state, id)?.wrapping_add(operand),
                     _ => Self::variable(state, id)?.wrapping_sub(state.events.var_get(operand)?),
                 };
@@ -368,6 +422,15 @@ impl Vm {
             }
             "setflag" | "clearflag" | "checkflag" => {
                 let id = self.half(data)?;
+                if aide.is_some() && id == FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE && name != "clearflag" {
+                    let egg = crate::game_flags::id(crate::game_flags::LUCKY_EGG_FROM_OAKS_AIDE);
+                    if name == "setflag" {
+                        state.events.flag_set(egg);
+                    } else {
+                        self.comparison = u8::from(state.events.flag_get(egg) || state.events.flag_get(id));
+                    }
+                    return Ok(None);
+                }
                 match name {
                     "setflag" => {
                         state.events.flag_set(id);
@@ -400,6 +463,7 @@ impl Vm {
             }
             "additem" | "removeitem" | "checkitem" | "checkitemspace" => {
                 let item = self.value(data, state)?;
+                let item = aide.as_ref().map_or(item, |a| a.item(item));
                 let quantity = u16::from(self.value(data, state)? as u8);
                 let result = match name {
                     "additem" => state.bag.add(core, &mut state.events, item, quantity),
@@ -435,6 +499,7 @@ impl Vm {
             "bufferitemname" => {
                 let i = self.byte(data)? as usize;
                 let id = self.value(data, state)?;
+                let id = aide.as_ref().map_or(id, |a| a.item(id));
                 let item = core.items.get(&id).ok_or("Unsupported item name")?;
                 let text = item
                     .fields
@@ -843,6 +908,93 @@ mod tests {
             assert_eq!(vm.strings[0], expected_rival_name);
             assert!(state.events.flag_get(0x828)); // FLAG_SYS_POKEMON_GET
         }
+    }
+
+    /// Talks to Oak's aide on Route 15 to the end of his script, answering YES: the texts shown (their addresses), the
+    /// script's string buffers, and the text the script put in place of one.
+    fn talk_to_aide(field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3], Option<(u32, String)>) {
+        let mut vm = Vm::start(field, "Route15_WestEntrance_2F_EventScript_Aide").unwrap();
+        let mut shown = Vec::new();
+        for _ in 0..256 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::YesNo(..)) => {
+                    state.events.var_set(0x800D, 1).unwrap(); // VAR_RESULT: YES
+                }
+                // As the field runs it (field_screen.rs): the Kanto counts into VAR_0x8005 and VAR_0x8006.
+                Step::Host(Host::Special { name, destination }) if name == "GetPokedexCount" => {
+                    let (seen, caught) = (state.pokedex.count(false, false), state.pokedex.count(true, false));
+                    state.events.var_set(0x8005, seen).unwrap();
+                    state.events.var_set(0x8006, caught).unwrap();
+                    state.events.var_set(destination.unwrap_or(0x800D), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        (shown, vm.strings.clone(), vm.text_override.clone())
+    }
+
+    /// D-297 ES-4, ES-5 (A-149): under the EXP. SHARE row ON the aide hands a LUCKY EGG, his lines naming it and his last
+    /// line the LUCKY EGG's own description, and never an EXP. SHARE; switched OFF after it, he hands the EXP. SHARE once
+    /// (also when the LUCKY EGG was sold), and not twice; switched ON again nothing more. Under OFF from the start his
+    /// script and lines are FireRed's: the EXP. SHARE, its name, his own last line, nothing put in place.
+    #[test]
+    fn oaks_aide_by_the_exp_share_row() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (share, egg) = (core.ids["ITEM_EXP_SHARE"], core.ids["ITEM_LUCKY_EGG"]);
+        let egg_flag = crate::game_flags::id(crate::game_flags::LUCKY_EGG_FROM_OAKS_AIDE);
+        let explain = field.labels["Route15_WestEntrance_2F_Text_ExplainExpShare"];
+        let fresh = |rules: crate::core::Rules| {
+            let mut state = State::new(&core, 42, 1234);
+            state.rules = Some(rules);
+            for kind in 1..=60u16 {
+                state.pokedex.set_caught(kind, 1).unwrap();
+            }
+            state
+        };
+        let count = |state: &State, item: u16| (1..=3u16).filter(|n| state.bag.has(&core, item, *n)).count();
+        // ON: the LUCKY EGG.
+        let mut state = fresh(crate::core::Rules::modern());
+        let (shown, strings, put) = talk_to_aide(&field, &core, &mut state);
+        assert_eq!((count(&state, egg), count(&state, share)), (1, 0));
+        assert!(state.events.flag_get(egg_flag) && !state.events.flag_get(FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE));
+        assert_eq!(strings[1], "LUCKY EGG", "his lines name it");
+        let description = core.items[&egg].fields["description_english"].as_str().unwrap();
+        let (at, text) = put.expect("his last line in place");
+        assert_eq!((at, text.replace("\\p", "\\n")), (explain, format!("{description}$")), "FireRed's description, no word changed");
+        assert!(shown.contains(&explain));
+        // ON again: nothing more.
+        talk_to_aide(&field, &core, &mut state);
+        assert_eq!((count(&state, egg), count(&state, share)), (1, 0));
+        // OFF after the LUCKY EGG, which was sold: the EXP. SHARE, once.
+        assert!(state.bag.remove(&core, egg, 1));
+        state.rules = Some(crate::core::Rules::firered());
+        talk_to_aide(&field, &core, &mut state);
+        assert_eq!(count(&state, share), 1);
+        assert!(state.events.flag_get(FLAG_GOT_EXP_SHARE_FROM_OAKS_AIDE));
+        talk_to_aide(&field, &core, &mut state);
+        assert_eq!(count(&state, share), 1, "not twice");
+        // ON again: nothing more; the owned EXP. SHARE stays.
+        state.rules = Some(crate::core::Rules::modern());
+        talk_to_aide(&field, &core, &mut state);
+        assert_eq!((count(&state, egg), count(&state, share)), (0, 1));
+        // OFF from the start: FireRed's script and lines.
+        let mut off = fresh(crate::core::Rules::firered());
+        let (shown, strings, put) = talk_to_aide(&field, &core, &mut off);
+        assert_eq!((count(&off, egg), count(&off, share)), (0, 1));
+        assert!(!off.events.flag_get(egg_flag));
+        assert_eq!(strings[1], "EXP. SHARE");
+        assert_eq!(put, None);
+        assert!(shown.contains(&explain));
+        // Then switched ON: nothing more (his EXP. SHARE counts as the reward handed).
+        off.rules = Some(crate::core::Rules::modern());
+        talk_to_aide(&field, &core, &mut off);
+        assert_eq!((count(&off, egg), count(&off, share)), (0, 1), "OFF to ON: nothing more");
+        let mut on = fresh(crate::core::Rules::modern());
+        let (shown_on, _, _) = talk_to_aide(&field, &core, &mut on);
+        assert_eq!(shown_on, shown, "the same lines in the same order; under ON only the name and the last line's words differ");
     }
 
     #[test]

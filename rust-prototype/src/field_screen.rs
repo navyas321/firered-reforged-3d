@@ -310,6 +310,11 @@ impl Field {
     }
     fn text(&self, address: u32) -> Result<Vec<String>, String> {
         let vm = self.vm.as_ref().ok_or("No current script")?;
+        // A text the script shows in place of the original (the aide's last line under EXP. SHARE ON, A-149).
+        if let Some((at, raw)) = vm.text_override.as_ref().filter(|(at, _)| *at == address) {
+            let _ = at;
+            return decode_pages(raw, &vm.strings);
+        }
         decode_pages(self.data.text(address)?, &vm.strings)
     }
 }
