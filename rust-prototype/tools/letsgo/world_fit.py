@@ -363,6 +363,26 @@ HEAD = 1.5
 _lattice = {}
 
 
+def low_points(tri, lo, hi, step=0.1):
+    """Points spread over a triangle (about `step` apart) whose height lies between `lo` and `hi`: [(sample x,
+    sample z, height)]."""
+    import numpy as np
+    ys = [v[1] for v in tri]
+    if max(ys) <= lo or min(ys) >= hi:
+        return []
+    a, b, c = (np.array(v, dtype=float) for v in tri)
+    edge = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
+    n = int(max(1, min(48, math.ceil(edge / step))))
+    if n not in _lattice:
+        _lattice[n] = np.array([(i / n, j / n) for i in range(n + 1) for j in range(n + 1 - i)], dtype=float)
+    uv = _lattice[n]
+    pts = a + np.outer(uv[:, 0], b - a) + np.outer(uv[:, 1], c - a)
+    pts = pts[(pts[:, 1] > lo) & (pts[:, 1] < hi)]
+    sx = np.floor((pts[:, 0] + 0.5) * SUB).astype(int)
+    sz = np.floor((pts[:, 2] + 0.5) * SUB).astype(int)
+    return list(zip(sx.tolist(), sz.tolist(), pts[:, 1].tolist()))
+
+
 def low_samples(tri, g, head=HEAD, step=0.1):
     """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
     points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a

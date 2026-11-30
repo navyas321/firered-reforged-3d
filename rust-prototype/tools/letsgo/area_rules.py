@@ -144,7 +144,9 @@ def things(parts):
     TREE_REACH of each other) with the other tree parts whose middle lies within TRUNK_REACH of it, nearest trunk
     first (terrain.tree_filter's rule); a tree part with no trunk near is a tree with the parts whose middles lie in
     each other's boxes (crossed cards). A prop, a fence or a sign is each part."""
-    trees = [p for p in parts if p['kind'] == 'tree']
+    # A tree's shadow on the ground (walk-through, SF-7) belongs to its tree: it goes when the tree goes.
+    shadow = lambda p: p['kind'] == 'walk' and all('shadow' in (n or '').lower() for n, _ in p['tris'])
+    trees = [p for p in parts if p['kind'] == 'tree' or shadow(p)]
     parent = list(range(len(trees)))
 
     def find(i):
@@ -354,9 +356,9 @@ FILL_SHRINK = (0.75,)         # the cells one walks on; only if none can, the ne
 
 
 def footprint(t, k):
-    """The cells a thing stands on when its middle is on cell (0, 0), scaled by k on all axes about its foot:
-    {(dx, dz): samples of the 4 x 4 covered by its triangles standing more than HIGH above its foot and not wholly
-    overhead (WR-4)}. Whole-cell offsets keep the samples, so a placement at (x, z) covers (x + dx, z + dz)."""
+    """Where a thing reaches when its middle is on cell (0, 0) and its foot at height 0, scaled by k on all axes
+    about its foot: {(dx, dz): [(sample x, sample z, height)]} of its points up to 3 cells above head height (whole
+    cell offsets keep the samples; blocks_walk measures them against each cell's own ground)."""
     cache = t.setdefault('_foot', {})
     if k not in cache:
         low = min(v[1] for p in t['parts'] for _, tri in p['tris'] for v in tri)
@@ -365,19 +367,48 @@ def footprint(t, k):
         for p in t['parts']:
             for _, tri in p['tris']:
                 q = [((v[0] - cx) * k, (v[1] - low) * k, (v[2] - cz) * k) for v in tri]
-                for sx, sz in world_fit.low_samples(q, 0.0):
-                    cells.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
-        cache[k] = {c: len(s) for c, s in cells.items()}
+                for sx, sz, y in world_fit.low_points(q, -3.0, world_fit.HEAD + 3.0):
+                    cells.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, y))
+        cache[k] = cells
     return cache[k]
 
 
-def blocks_walk(fm, t, x, z, k):
-    """Whether a thing placed at cell (x, z), scaled by k, covers half or more of a cell one walks on."""
+def reaches(fm, t, x, z, k, ground=None, taken=None):
+    """The cells one walks on that a thing placed at cell (x, z), scaled by k, stands on (SF-5a): half or more of the
+    cell's samples hold its geometry between HIGH and head height above that cell's own ground, counted with what
+    `taken` already holds there ({cell: samples}: the fills placed before it, so neighbours do not add up)."""
+    ground = ground or (lambda x, z: 0.0)
+    foot = ground(x, z)
     half = world_fit.SUB * world_fit.SUB / 2
-    return any(n >= half and walkable(fm, x + dx, z + dz) for (dx, dz), n in footprint(t, k).items())
+    out = []
+    for (dx, dz), pts in footprint(t, k).items():
+        cx, cz = x + dx, z + dz
+        if not walkable(fm, cx, cz):
+            continue
+        g = ground(cx, cz)
+        hit = {(sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts if world_fit.HIGH < foot + y - g < world_fit.HEAD}
+        if len(hit | (taken or {}).get((cx, cz), set())) >= half:
+            out.append((cx, cz))
+    return out
 
 
-def fill(fm, cover, things_by_model, rocks_by_model):
+def add_taken(fm, t, x, z, k, ground, taken):
+    """Records where a placed fill stands on cells one walks on (its samples there, in the map's sample grid)."""
+    ground = ground or (lambda x, z: 0.0)
+    foot = ground(x, z)
+    for (dx, dz), pts in footprint(t, k).items():
+        cx, cz = x + dx, z + dz
+        if walkable(fm, cx, cz):
+            g = ground(cx, cz)
+            taken.setdefault((cx, cz), set()).update((sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts
+                                                     if world_fit.HIGH < foot + y - g < world_fit.HEAD)
+
+
+def blocks_walk(fm, t, x, z, k, ground=None, taken=None):
+    """Whether a thing placed at cell (x, z), scaled by k, stands on a cell one walks on (SF-5a)."""
+    return bool(reaches(fm, t, x, z, k, ground, taken))
+
+def fill(fm, cover, things_by_model, rocks_by_model, ground=None):
     """SF-6: each blocking cell under half covered gets a thing of its kind (the map's own models first, then the
     same area's, then any; nearest first) at its own size, the first whose low geometry stands on no cell one walks
     on (SF-5a, SF-6a); if none can, the nearest at 0.75, `shrunk`, with the walkable cells it still stands on
@@ -385,6 +416,7 @@ def fill(fm, cover, things_by_model, rocks_by_model):
     None if Let's Go has no such thing in the models read)."""
     out = []
     pools = {}
+    taken = {}
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):
             if ch != 'X' or cover[z][x] >= 0.5:
@@ -403,16 +435,16 @@ def fill(fm, cover, things_by_model, rocks_by_model):
             for n, _ in pool:
                 order.setdefault(n, len(order))
             ranked = sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
-            chosen = next(((n, t, k) for n, t in ranked[:12] for k in FILL_SCALES if not blocks_walk(fm, t, x, z, k)), None)
+            chosen = next(((n, t, k) for n, t in ranked for k in FILL_SCALES if not blocks_walk(fm, t, x, z, k, ground, taken)), None)
             shrunk = chosen is None
             intrudes = 0
             if shrunk:
                 n, t = ranked[0]
-                k = next((k for k in FILL_SHRINK if not blocks_walk(fm, t, x, z, k)), FILL_SHRINK[-1])
-                half = world_fit.SUB * world_fit.SUB / 2
-                intrudes = sum(1 for (dx, dz), c in footprint(t, k).items() if c >= half and walkable(fm, x + dx, z + dz))
+                k = next((k for k in FILL_SHRINK if not blocks_walk(fm, t, x, z, k, ground, taken)), FILL_SHRINK[-1])
+                intrudes = len(reaches(fm, t, x, z, k, ground, taken))
                 chosen = (n, t, k)
             name, t, k = chosen
+            add_taken(fm, t, x, z, k, ground, taken)
             p = t['parts'][0]
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
