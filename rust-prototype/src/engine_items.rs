@@ -119,6 +119,8 @@ pub struct Stats {
 /// Sp. Atk (attacking) and Sp. Def (defending), not in the Battle Tower; DEEP_SEA_TOOTH doubles a CLAMPERL's Sp. Atk;
 /// DEEP_SEA_SCALE a CLAMPERL's Sp. Def; LIGHT_BALL a PIKACHU's Sp. Atk; METAL_POWDER a DITTO's Defense; THICK_CLUB a
 /// CUBONE's or MAROWAK's Attack. Each x1.5 is (150 * stat) / 100, rounded down; the stats are u16 as there.
+/// The kinds are the battlers' IN-BATTLE species (gBattleMons[].species), which TRANSFORM changes: a transformed DITTO
+/// loses METAL POWDER, and a DITTO transformed into PIKACHU holding LIGHT BALL gets it (review N1).
 pub fn stat_items(attacker: (Option<&Held>, &str), defender: (Option<&Held>, &str), battle_tower: bool, s: Stats) -> Stats {
     let is = |h: Option<&Held>, e: &str| h.is_some_and(|h| h.effect == e);
     let kind = |name: &str, k: &[&str]| k.iter().any(|x| name.eq_ignore_ascii_case(x));
@@ -249,6 +251,7 @@ pub fn random_stat_up(mon: &Mon, held: &Held, move_turn: bool, mut rng: impl FnM
 /// WHITE HERB (RESTORE_STATS; battle_util.c 2536-2550, 2605-2619, 2974-2988): every lowered stage back to 0 (ATK to
 /// EVASION). It acts on switching in (End2 script), at the end of the turn and after every move; its scripts remove
 /// it. `end2` picks the End2 script, else the Ret one (after a move).
+/// ITEMEFFECT_MOVE_END runs it for EVERY battler in turn, not only the mover: the hook's loop (review N2).
 pub fn white_herb(mon: &mut Mon, held: &Held, end2: bool) -> Option<Used> {
     if held.effect != "HOLD_EFFECT_RESTORE_STATS" || !mon.stages.iter().any(|&s| s < 6) {
         return None;
