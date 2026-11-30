@@ -322,6 +322,19 @@ $commitAtEnd = Get-PcFreeCommitGB
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
 if ($deviceLostRetries -and $p.ExitCode -eq 3) { $fail += 'the graphics device was lost at start twice in a row (BL-3081)' }
+# A shader or pipeline the renderer could not make (every run, BL-3122: a WGSL error left every character out of the
+# pictures, and no test saw it): the errors log names it, and the run fails.
+if (Test-Path "$Log-errors.log") {
+    $shaderErrors = @(Select-String -Path "$Log-errors.log" -Pattern 'failed to process shader|failed to create (shader|render pipeline|compute pipeline)|pipeline_cache.*(ERROR|error:)|ERROR.*pipeline_cache' | Select-Object -First 3)
+    if ($shaderErrors.Count) { $fail += 'the renderer logged a shader or pipeline error: ' + ($shaderErrors[0].Line -replace '\[[0-9;]*m', '').Trim() }
+}
+# A model sheet that asked for kinds (--only a,b,c) must show every one of them (tools/check-model-sheet.ps1).
+if ($Mode -eq 'model-sheet' -and $Arguments -contains '--only') {
+    $sheetDir = $Arguments[[array]::IndexOf($Arguments, '--model-sheet') + 1]
+    $asked = @(($Arguments[[array]::IndexOf($Arguments, '--only') + 1]) -split ',' | Where-Object { $_ })
+    $drawn = [int](& (Join-Path $PSScriptRoot 'check-model-sheet.ps1') -Dir $sheetDir -Kinds $asked | Select-Object -Last 1)
+    if ($drawn -ne $asked.Count) { $fail += "the model sheet drew $drawn of the $($asked.Count) kinds asked for" }
+}
 $r = $null
 if (!$NoResult) {
     if (!(Test-Path $Result)) {

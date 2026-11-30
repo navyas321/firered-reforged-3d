@@ -535,6 +535,14 @@ pub(super) fn attach(
                 }
             }
         }
+        eprintln!(
+            "[model-fx] {}: {} eye part(s), {} gas/flame part(s), {} joint(s), blinks {}",
+            motion.pack,
+            parts.iter().filter(|p| matches!(p.kind, PartKind::Eye { .. })).count(),
+            parts.iter().filter(|p| !matches!(p.kind, PartKind::Eye { .. })).count(),
+            joints.len(),
+            motion.blinks()
+        );
         let seed = seed_of(root, &motion.pack);
         let phase = Rng::new(seed ^ 7).next_f32() * motion.loop_clip.as_ref().map_or(0., |l| l.frames / l.fps.max(1.));
         c.entity(root).insert(Fx { motion, parts, joints, gas_meshes, blink: BlinkClock::new(seed, time.elapsed_secs()), phase });
