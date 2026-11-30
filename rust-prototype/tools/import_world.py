@@ -511,7 +511,11 @@ for name,id in NAMES.items():
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,encounter_types=encounter_types,
                      indoor=original['map_type']=='MAP_TYPE_INDOOR',allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,warps=[],connections=[],source=name,
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
-                     border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8]))))
+                     border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
+                     # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary
+                     # tileset's own, so what it shows (a tree in Pallet Town's, a wall in Cerulean's) depends on
+                     # which one (W2, design WORLD-reads-as-it-plays WR-3)
+                     tilesets=[TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']]]))
 for m in maps:
     original=originals[m['id']]
     for warp in original['warp_events']:
