@@ -669,9 +669,20 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
         if !reset.error.is_empty() || !reset_game.flags.is_empty() || reset.state.events.flag_get(0x230) || !reset.actors.is_empty() {
             return Err("Starting a new game did not clear progress".into());
         }
-        // A file that cannot be read is kept as it was and reported.
+        // A file that cannot be read is kept as it was. With its previous file there (V3-5), that one is loaded and
+        // the damaged line said; without one, the error is reported.
         let bytes = b"invalid native save";
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        if let Some(previous) = previous_of(&path).filter(|p| p.exists()) {
+            let damaged = Session::open(path.clone(), true, &mut restored, world);
+            if !damaged.error.is_empty()
+                || damaged.notice.as_ref().map(|n| n.0.as_str()) != Some(DAMAGED_LINE)
+                || std::fs::read(&path).map_err(|e| e.to_string())? != bytes
+            {
+                return Err("A damaged save was not loaded from its previous file".into());
+            }
+            std::fs::remove_file(previous).map_err(|e| e.to_string())?;
+        }
         let rejected = Session::open(path.clone(), true, &mut restored, world);
         if rejected.error.is_empty() || std::fs::read(&path).map_err(|e| e.to_string())? != bytes {
             return Err("An unreadable save was not kept".into());
