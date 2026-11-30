@@ -68,6 +68,10 @@ pub const DOESNT_AFFECT_FOE: u8 = 1 << 3;
 pub const ONE_HIT_KO: u8 = 1 << 4;
 pub const FAILED: u8 = 1 << 5;
 pub const FOE_ENDURED: u8 = 1 << 6;
+/// MOVE_RESULT_FOE_HUNG_ON: FOCUS BAND held the target at 1 HP.
+pub const FOE_HUNG_ON: u8 = 1 << 7;
+/// resultmessage's mark for FOCUS BAND's script (not a string id).
+const FOCUS_BAND: &str = "FOCUS_BAND";
 /// MOVE_RESULT_NO_EFFECT.
 pub const NO_EFFECT: u8 = MISSED | DOESNT_AFFECT_FOE | FAILED;
 
@@ -111,16 +115,21 @@ fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
 
 /// The end of Cmd_adjustnormaldamage, adjustnormaldamage2 (no FALSE SWIPE check) and adjustsetdamage: a hit that
 /// would faint the target leaves it 1 HP for FALSE SWIPE or ENDURE (MOVE_RESULT_FOE_ENDURED), not behind a
-/// substitute. FOCUS BAND waits for held items in battle.
-fn hang_on(b: &Battle, r: &mut Run, false_swipe: bool) {
+/// substitute. A target's built FOCUS BAND draws Random() % 100 first, only for a holder and even behind a substitute
+/// (battle_script_commands.c 1596-1613), and holds it at 1 HP below its param (MOVE_RESULT_FOE_HUNG_ON, ENDURE first).
+fn hang_on(b: &mut Battle, data: &BattleData, r: &mut Run, false_swipe: bool) {
+    let band = built_held(b, data, r.foe).filter(|h| crate::engine_items::holds_focus_band(Some(h)));
+    let banded = band.is_some_and(|h| crate::engine_items::focus_band(&h, b.rng.next() % 100));
     let t = &b.mons[r.foe];
     if t.status2 & (1 << 24) == 0
-        && ((false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE") || b.endured[r.foe])
+        && ((false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE") || b.endured[r.foe] || banded)
         && i64::from(t.hp) <= r.damage
     {
         r.damage = i64::from(t.hp) - 1;
         if b.endured[r.foe] {
             r.out.result |= FOE_ENDURED;
+        } else if banded {
+            r.out.result |= FOE_HUNG_ON;
         }
     }
 }
@@ -837,6 +846,7 @@ fn result_flag(arg: &str) -> Option<u8> {
         "MOVE_RESULT_DOESNT_AFFECT_FOE" => DOESNT_AFFECT_FOE,
         "MOVE_RESULT_FAILED" => FAILED,
         "MOVE_RESULT_FOE_ENDURED" => 1 << 6,
+        "MOVE_RESULT_FOE_HUNG_ON" => 1 << 7,
         "MOVE_RESULT_NO_EFFECT" => NO_EFFECT,
         _ => return None,
     })
@@ -2022,7 +2032,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
                 }
-                hang_on(b, &mut r, false);
+                hang_on(b, data, &mut r, false);
             }
             "status2animation" | "nop" => {}
             // Cmd_playstatchangeanimation only chooses and plays the animation (the director's, M4).
@@ -2196,7 +2206,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
                 }
-                hang_on(b, &mut r, true);
+                hang_on(b, data, &mut r, true);
             }
             // What is shown: the director plays these as beats (M4); the lines come from FireRed's strings.
             "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" => {}
@@ -2308,7 +2318,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 _ => return Err(format!("{}: copyword {} {} is not built yet", r.move_id, arg(0), arg(1))),
             },
             // Cmd_adjustsetdamage: FOCUS BAND and ENDURE only, neither in a battle yet.
-            "adjustsetdamage" => hang_on(b, &mut r, true),
+            "adjustsetdamage" => hang_on(b, data, &mut r, true),
             // Cmd_typecalc2: LEVITATE against GROUND, and "doesn't affect" (the other flags come with damagecalc).
             // WONDER GUARD waits for its ability.
             "typecalc2" => {
@@ -2959,6 +2969,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         SUPER_EFFECTIVE => "STRINGID_SUPEREFFECTIVE",
                         NOT_VERY_EFFECTIVE => "STRINGID_NOTVERYEFFECTIVE",
                         FOE_ENDURED => "STRINGID_PKMNENDUREDHIT",
+                        FOE_HUNG_ON => FOCUS_BAND,
                         FAILED => "STRINGID_BUTITFAILED",
                         DOESNT_AFFECT_FOE => "STRINGID_ITDOESNTAFFECT",
                         ONE_HIT_KO => "STRINGID_ONEHITKO",
@@ -2975,11 +2986,22 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             again = true;
                             "STRINGID_PKMNENDUREDHIT"
                         }
+                        // After ENDURE (1986-2000): FOCUS BAND's script, then back into resultmessage.
+                        x if x & FOE_HUNG_ON != 0 => FOCUS_BAND,
                         x if x & FAILED != 0 => "STRINGID_BUTITFAILED",
                         _ => "",
                     };
                     id.to_string()
                 };
+                // MOVE_RESULT_FOE_HUNG_ON (1965-1971, 1992-2000): gLastUsedItem the target's, both flags cleared, the
+                // cursor pushed and BattleScript_FocusBandActivates run; its return comes back into resultmessage.
+                if id == FOCUS_BAND {
+                    r.last_item = b.mons[r.foe].held_item_name.clone();
+                    r.out.result &= !(FOE_ENDURED | FOE_HUNG_ON);
+                    r.stack.push(r.pc - 1);
+                    jump(&mut r, "BattleScript_FocusBandActivates")?;
+                    continue;
+                }
                 say(b, data, &id, &r)?;
                 if again {
                     r.pc -= 1;
@@ -3754,6 +3776,34 @@ mod tests {
         let crits = |b: &mut Battle, item: u8| (0..8000).filter(|_| critcalc(b, &r, item)).count();
         let (plain, lens) = (crits(&mut b, 0), crits(&mut b, 1));
         assert!((400..600).contains(&plain) && (850..1150).contains(&lens), "1/16 then 1/8: {plain} {lens}");
+    }
+
+    /// D-275 hooks in adjustnormaldamage: a foe holding FOCUS BAND (param 10) that a hit would faint hangs on at 1 HP
+    /// about one time in ten, with FireRed's line naming the band, and stays in the battle; it is kept.
+    #[test]
+    fn focus_band_holds_about_one_time_in_ten() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(missing_from(&all, "BattleScript_FocusBandActivates", BUILT).is_empty());
+        let mut held_on = 0;
+        for seed in 1..=200 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 50, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 5, &["MOVE_TAIL_WHIP"], &all);
+            b.mons[1].held_item = Some("ITEM_FOCUS_BAND".into());
+            b.mons[1].held_item_name = "FOCUS BAND".into();
+            set_on(true);
+            let _ = b.play(&d, 0);
+            set_on(false);
+            if b.mons[1].hp == 1 {
+                held_on += 1;
+                assert!(b.log.iter().any(|l| l.contains("hung on") && l.contains("FOCUS BAND")), "{:?}", b.log);
+                assert_eq!(b.mons[1].held_item.as_deref(), Some("ITEM_FOCUS_BAND"), "the band is kept");
+            }
+        }
+        assert!((8..40).contains(&held_on), "about a tenth of 200: {held_on}");
     }
 
     /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the
