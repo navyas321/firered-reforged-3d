@@ -7,24 +7,18 @@
 use bevy::math::Vec2;
 use firered_native_prototype::{Cell, Map};
 
-/// FireRed's tree metatiles, per tileset (pret's folder names; presentation.rs draws a tree on the even cell of each
-/// 2x2 block of them). A metatile number above 639 is the map's second tileset's own: 0x2aa is a tree in Pallet
-/// Town's and something else in Cerulean City's (W2). Viridian City's 0x2ba draws the same tree tiles on its top
-/// layer as Pallet Town's 0x2aa and the general tileset's 0x0e (tiles 0x6, 0x7, 0x16, 0x17), over other ground. The
-/// other outdoor tilesets' 0x2aa to 0x2ba draw no tree tiles (pokefirered data/tilesets, metatiles.bin).
-pub const TREE_TILES: [(&str, &[u16]); 3] = [
-    ("primary/general", &[0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27]),
-    ("secondary/pallet_town", &[0x2aa, 0x2ab, 0x2b2, 0x2ba]),
-    ("secondary/viridian_city", &[0x2ba]),
-];
+/// The tree metatile numbers the game used for every map before the import worked them out (W2): read only for a
+/// world.json made before `Map::tree_metatiles`.
+pub const LEGACY_TREE_TILES: [u16; 18] = [0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x2aa, 0x2ab, 0x2b2, 0x2ba];
 
-/// Whether a metatile number of this map shows a tree: read in the tileset it belongs to (`Map::tilesets`); for an
-/// import from before the tilesets were named, every listed number.
+/// Whether a metatile number of this map draws FireRed's tree: the import's answer from the tile data
+/// (`Map::tree_metatiles`, tools/import_world.py: its tree layer is tile for tile the tree layer of one of FireRed's
+/// own tree metatiles), or the old list for an older import. Whatever it draws, only a blocked cell ever gets a tree
+/// or a filler (`tree_spot`, `fillers`).
 pub fn is_tree(m: &Map, mid: u16) -> bool {
-    let own = usize::from(mid >= 640);
-    match m.tilesets.get(own) {
-        Some(set) => TREE_TILES.iter().any(|(name, ids)| name == set && ids.contains(&mid)),
-        None => TREE_TILES.iter().any(|(_, ids)| ids.contains(&mid)),
+    match &m.tree_metatiles {
+        Some(ids) => ids.contains(&mid),
+        None => LEGACY_TREE_TILES.contains(&mid),
     }
 }
 /// A kit tree is not drawn this near a Let's Go tree (tiles): the Let's Go tree stands there.
@@ -68,15 +62,16 @@ pub fn tree_spot(m: &Map, x: i32, z: i32, centred: bool) -> Option<(f32, f32)> {
     if x.rem_euclid(2) != 0 || z.rem_euclid(2) != 0 || !is_tree(m, metatile(m, x, z)) || prop_at(m, x, z, &["house", "lab", "sign"]).is_some() {
         return None;
     }
-    if !centred {
-        return Some((x as f32 + 0.5, z as f32 + 0.5));
-    }
+    // A tree stands only where a blocked cell draws one: an open cell never gets a tree, whatever it draws.
     let cells: Vec<(i32, i32)> = [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
         .into_iter()
         .filter(|&(cx, cz)| tile(m, cx, cz) == b'X' && cx < m.width() as i32 && cz < m.height() as i32 && is_tree(m, metatile(m, cx, cz)))
         .collect();
     if cells.is_empty() {
         return None;
+    }
+    if !centred {
+        return Some((x as f32 + 0.5, z as f32 + 0.5));
     }
     let n = cells.len() as f32;
     Some((cells.iter().map(|c| c.0 as f32).sum::<f32>() / n, cells.iter().map(|c| c.1 as f32).sum::<f32>() / n))
@@ -404,16 +399,47 @@ mod tests {
         assert_eq!(porch_walls(&m, &t), vec![(Cell(1, 1), Cell(-1, 0))]);
     }
 
+    /// The import's tree metatiles against what the tile data shows (pokefirered data/tilesets, metatiles.bin: the
+    /// same tree layer as FireRed's own trees), for every outdoor map's second tileset: these are trees, and of
+    /// 0x2aa, 0x2ab, 0x2b2 and 0x2ba no others are.
     #[test]
-    fn a_tree_number_is_read_in_its_own_tileset() {
-        let mut m = map(&["X"], vec![0x2aa | 1 << 10]);
-        assert!(is_tree(&m, 0x2aa) && is_tree(&m, 0x0e), "an import without tilesets: every listed number");
-        m.tilesets = vec!["primary/general".into(), "secondary/pallet_town".into()];
-        assert!(is_tree(&m, 0x2aa) && is_tree(&m, 0x0e));
-        m.tilesets[1] = "secondary/cerulean_city".into();
-        assert!(!is_tree(&m, 0x2aa) && is_tree(&m, 0x0e));
-        // Not a tree there: a kit stone shows the cell, no filler.
-        assert!(kit_covers(&m, 0, 0, &[], true) && fillers(&m, &|_, _| 0., true, &[], true).is_empty());
+    fn the_imported_trees_are_the_ones_the_tile_data_draws() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let want: [(&str, &[u16]); 4] = [
+            ("secondary/pallet_town", &[0x2aa, 0x2ab, 0x2b2, 0x2ba]),
+            ("secondary/viridian_city", &[0x2b8, 0x2ba, 0x2bc]),
+            ("secondary/cerulean_city", &[0x288, 0x289]),
+            ("secondary/lavender_town", &[0x284, 0x2e8]),
+        ];
+        let mut seen = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            assert!(m.tree_metatiles.is_some(), "{}: the import names its trees", m.id);
+            let own = want.iter().find(|(set, _)| m.tilesets.get(1).map(String::as_str) == Some(*set)).map_or(&[][..], |w| w.1);
+            for id in own {
+                assert!(is_tree(m, *id), "{} {id:#x} draws the tree", m.id);
+            }
+            for id in [0x2aa, 0x2ab, 0x2b2, 0x2ba] {
+                assert_eq!(is_tree(m, id), own.contains(&id), "{} {id:#x}", m.id);
+            }
+            // FireRed's own trees, in every tileset.
+            assert!([0x0e, 0x0f, 0x14, 0x15].iter().all(|id| is_tree(m, *id)), "{}", m.id);
+            seen += usize::from(!own.is_empty());
+        }
+        assert!(seen >= 4);
+    }
+
+    #[test]
+    fn only_a_blocked_cell_gets_a_tree() {
+        // A 2x2 block of tree metatiles all open: no tree; one of them blocked: a tree over it.
+        let mut m = map(&["..", ".."], vec![0x0e; 4]);
+        m.tree_metatiles = Some(vec![0x0e]);
+        assert_eq!(tree_spot(&m, 0, 0, false), None);
+        assert_eq!(tree_spot(&m, 0, 0, true), None);
+        m.tiles[1] = ".X".into();
+        assert_eq!(tree_spot(&m, 0, 0, true), Some((1., 1.)));
+        // An older import without the field reads the old list.
+        m.tree_metatiles = None;
+        assert!(is_tree(&m, 0x2aa) && !is_tree(&m, 0x288));
     }
 
     #[test]
