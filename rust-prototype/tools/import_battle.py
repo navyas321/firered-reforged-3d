@@ -40,7 +40,9 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      'Grimer', 'Muk', 'Koffing', 'Weezing', 'Magnemite', 'Magneton', 'Voltorb', 'Electrode',
                      'Tentacool', 'Tentacruel',
                      # Cerulean City to Route 25: the trainers' DROWZEE and MACHOP, Route 25's SLOWPOKE.
-                     'Drowzee', 'Hypno', 'Machop', 'Machoke', 'Slowpoke', 'Slowbro']
+                     'Drowzee', 'Hypno', 'Machop', 'Machoke', 'Slowpoke', 'Slowbro',
+                     # Routes 5 and 6: the wild MEOWTH.
+                     'Meowth', 'Persian']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
