@@ -50,6 +50,12 @@ pub(super) enum Mode {
     Remember(usize),
     /// "Forget which move?" for the move chosen there, with the highlighted slot.
     RememberForget(u16, usize),
+    /// An item from the BAG waits for a Pokemon: "Use on which POKéMON?" (item_flow.rs, 0.10.0 S-7).
+    UseItem,
+    /// The same item asks which move ("Restore which move?", "Boost PP of which?"), with the highlighted slot.
+    UseMove(usize),
+    /// "Forget which move?" for this move, a level-up (a RARE CANDY) or a TM waiting to be learned.
+    Teach(u16, usize),
 }
 
 #[derive(Resource, Default)]
@@ -65,6 +71,14 @@ pub(super) struct Team {
     pub just_closed: bool,
     /// A line in place of the help line until A or B (REMEMBER MOVES: what was learned, or why not).
     pub note: Option<String>,
+    /// The item from the BAG being used (the screen is its chooser: item_flow.rs), if any.
+    pub item: Option<u16>,
+    /// The lines after the one in `note`, said one by one with A.
+    pub pages: std::collections::VecDeque<String>,
+    /// Moves waiting on "Forget which move?": (party slot, move).
+    pub waiting: std::collections::VecDeque<(usize, u16)>,
+    /// A stone that makes a Pokemon evolve: (party slot, the kind); the scene starts when the screen closes.
+    pub evolve: Option<(usize, u16)>,
 }
 
 /// One press on the open screen.
@@ -103,6 +117,15 @@ impl Team {
         self.mode = Mode::List;
         self.order = order;
         self.note = None;
+    }
+    /// Opens as the chooser for an item from the BAG ("Use on which POKéMON?").
+    pub fn open_for_item(&mut self, item: u16) {
+        self.open_at(false);
+        self.item = Some(item);
+        self.mode = Mode::UseItem;
+        self.pages.clear();
+        self.waiting.clear();
+        self.evolve = None;
     }
     fn close(&mut self) {
         self.open = false;
@@ -157,6 +180,8 @@ impl Team {
             (Mode::Summary(_), Press::Back | Press::Confirm) => self.mode = Mode::Actions(0),
             // The keys of REMEMBER MOVES need the Pokemon's moves: `remember_press`.
             (Mode::Remember(_) | Mode::RememberForget(..), _) => {}
+            // An item's chooser has its own keys (item_flow::press).
+            (Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..), _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
@@ -272,6 +297,8 @@ pub(super) fn controls(
     mut session: ResMut<persistence::Session>,
     director: Res<super::battle_director::Director>,
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
+    mut bag: ResMut<super::bag_screen::BagScreen>,
+    mut evolution: ResMut<super::evolution_screen::Evolution>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
@@ -291,6 +318,29 @@ pub(super) fn controls(
         return;
     }
     let len = session.state.party.len();
+    // An item from the BAG is being used (item_flow.rs): its keys, and the BAG comes back when it is done.
+    if team.item.is_some() {
+        let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
+        for (key, press) in item_presses() {
+            if !keys.just_pressed(key) {
+                continue;
+            }
+            let persistence::Session { data, state, .. } = &mut *session;
+            match super::item_flow::press(&mut team, press, state, data, &runnable) {
+                super::item_flow::Then::Stay => {}
+                super::item_flow::Then::Left => bag.hidden = false,
+                super::item_flow::Then::Evolve(slot, into) => {
+                    bag.hidden = false;
+                    let name = super::battle_screen::party_name_of(data, &state.party[slot]);
+                    evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.) });
+                }
+            }
+            break;
+        }
+        team.just_closed = !team.open;
+        team.cursor = team.cursor.min(len.saturating_sub(1));
+        return;
+    }
     if team.naming() {
         for press in name_presses(&keys, &typed) {
             if let Effect::Rename(slot, name) = team.name_press(press) {
@@ -346,6 +396,24 @@ pub(super) fn controls(
     }
     team.just_closed = !team.open;
     team.cursor = team.cursor.min(len.saturating_sub(1));
+}
+
+/// The keys of an item's chooser: A, B, the arrows and LB / RB.
+fn item_presses() -> [(KeyCode, Press); 12] {
+    [
+        (KeyCode::ArrowUp, Press::Up),
+        (KeyCode::KeyW, Press::Up),
+        (KeyCode::ArrowDown, Press::Down),
+        (KeyCode::KeyS, Press::Down),
+        (KeyCode::Space, Press::Confirm),
+        (KeyCode::Enter, Press::Confirm),
+        (KeyCode::ShiftLeft, Press::Back),
+        (KeyCode::Backspace, Press::Back),
+        (KeyCode::KeyQ, Press::Prev),
+        (KeyCode::KeyE, Press::Next),
+        (KeyCode::Escape, Press::Close),
+        (KeyCode::KeyT, Press::Close),
+    ]
 }
 
 /// REMEMBER MOVES' keys (BL-3012): up and down through the list, A remembers the highlighted move (into a

@@ -85,6 +85,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("battle_screen.rs", "a move", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4], Key(FIGHT, b(B::South))),
     ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(super::BATTLE_RUN_BUTTON))),
     ("battle_screen.rs", "the team chooser", &[K::Digit6], Key(FIGHT, b(B::RightTrigger2))),
+    ("battle_screen.rs", "the BAG", &[K::Digit7], Key(FIGHT, b(B::LeftTrigger2))),
     ("battle_screen.rs", "throw a POKé BALL", &[K::KeyC], Key(FIGHT, b(super::BATTLE_BALL_BUTTON))),
     ("battle_screen.rs", "restart the practice battle", &[K::KeyR], Key(FIGHT, b(B::RightThumb))),
     ("battle_screen.rs", "leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),

@@ -1740,6 +1740,12 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     }))
 }
 
+/// BattleScript_PlayerUseItem (battle_scripts_2.s): the script FireRed runs for the player's item, after its menu has
+/// worked the effect out (`moveendcase 15`, `end`).
+pub fn player_uses_item(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    run_script(b, data, "BattleScript_PlayerUseItem", 0, 0)
+}
+
 /// Runs the move in `slot` of `actor`'s Pokémon against the other side: its effect's script from start to end.
 pub fn run_move(b: &mut Battle, data: &BattleData, actor: usize, slot: usize) -> Result<Outcome, String> {
     run_move_in_turn(b, data, actor, slot, false)

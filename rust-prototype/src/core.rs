@@ -106,6 +106,10 @@ pub struct Data {
     /// The words of the summary and learning screens (BL-2978), from the decompilation's text.
     #[serde(default)]
     pub text: Text,
+    /// FireRed's item effect table (gItemEffectTable, item_effects.h) by item: the bytes of each row, as
+    /// PokemonUseItemEffects reads them. An item with no row has no effect (`item_use`).
+    #[serde(default)]
+    pub item_effects: HashMap<u16, Vec<u8>>,
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
@@ -141,6 +145,9 @@ pub struct Text {
     pub dex_categories: HashMap<String, String>,
     #[serde(default)]
     pub dex_descriptions: HashMap<String, String>,
+    /// FireRed's words for using an item (party_menu.c, battle_message.c), raw as written (`item_use::words`).
+    #[serde(default)]
+    pub item_words: HashMap<String, String>,
 }
 impl Text {
     pub fn move_name(&self, id: u16) -> Option<&str> {

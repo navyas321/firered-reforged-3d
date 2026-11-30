@@ -15,6 +15,7 @@ mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_screen;
+mod item_flow;
 mod gpu_watch;
 mod battle_stage;
 mod display;
