@@ -57,7 +57,9 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      'Doduo', 'Dodrio', 'Machamp', 'Ninetales',
                      # Routes 12 to 15 (FUCHSIA CITY: nothing new): the wild DITTO, the trainers' FARFETCH'D, HITMONCHAN,
                      # HITMONLEE, MAGIKARP and WIGGLYTUFF.
-                     'Ditto', 'Farfetchd', 'Hitmonchan', 'Hitmonlee', 'Magikarp', 'Wigglytuff']
+                     'Ditto', 'Farfetchd', 'Hitmonchan', 'Hitmonlee', 'Magikarp', 'Wigglytuff',
+                     # The SAFARI ZONE: CHANSEY, PINSIR and TAUROS (its other kinds are open already).
+                     'Chansey', 'Pinsir', 'Tauros']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
