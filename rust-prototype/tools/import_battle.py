@@ -65,7 +65,9 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      'Alakazam', 'Mr_Mime', 'Nidoqueen',
                      # Routes 19 and 20 and the SEAFOAM ISLANDS: the wild SEEL, DEWGONG and KRABBY (with KINGLER), the
                      # trainers' CLOYSTER.
-                     'Seel', 'Dewgong', 'Krabby', 'Kingler', 'Cloyster']
+                     'Seel', 'Dewgong', 'Krabby', 'Kingler', 'Cloyster',
+                     # CINNABAR ISLAND and the POKeMON MANSION, Route 21 and the POWER PLANT: the trainers' ARCANINE.
+                     'Arcanine']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
