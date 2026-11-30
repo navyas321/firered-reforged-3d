@@ -43,9 +43,12 @@ impl Trainer {
         let last = self.party.last().map_or(0, |m| u32::from(m.1));
         u32::from(self.money) * last * 4 * if self.double { 2 } else { 1 }
     }
-    /// The battle text's name for the trainer ("BUG CATCHER RICK"); the rival is the player's rival, BLUE.
+    /// The battle text's name for the trainer, {B_TRAINER1_CLASS} {B_TRAINER1_NAME} ("BUG CATCHER RICK"). A RIVAL or
+    /// CHAMPION class is named by the player's rival, not by its own data (battle_message.c 2077-2081:
+    /// PLACEHOLDER_ID_RIVAL): "RIVAL BLUE".
     pub fn label(&self) -> String {
-        if self.cls == "RIVAL" { "BLUE".into() } else { format!("{} {}", self.cls, self.name) }
+        let name = if matches!(self.cls.as_str(), "RIVAL" | "CHAMPION") { "BLUE" } else { self.name.as_str() };
+        format!("{} {}", self.cls, name)
     }
     /// The party's personalities as CreateNPCTrainerParty makes them: 0x88 (0x78 for a female trainer)
     /// plus, shifted left 8, a hash of the trainer's name and every kind's name so far, in FireRed's
@@ -1775,7 +1778,7 @@ mod trainer_tests {
         // The old one-Pokémon fixtures' prizes come out the same (BL-2951).
         assert_eq!(data.trainer(104).unwrap().prize(), 108);
         assert_eq!(data.trainer(326).unwrap().prize(), 80);
-        assert_eq!(data.trainer(326).unwrap().label(), "BLUE");
+        assert_eq!(data.trainer(326).unwrap().label(), "RIVAL BLUE", "FireRed names a RIVAL class by the rival's name");
         assert_eq!(super::gba_char('A'), 0xBB);
         assert_eq!(rick.personalities(|_| "A".into()).len(), 2);
     }
