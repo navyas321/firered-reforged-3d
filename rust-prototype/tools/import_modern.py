@@ -122,6 +122,11 @@ def added_moves(src, dex, species):
                 learned.setdefault(mid, []).append({'kind': by_sid[base_kid], 'partner': forme == 'Starter', 'game': game, 'ways': own})
     out = {}
     for mid, who in learned.items():
+        # D-355 (the owner: "You don't need let's go exclusive moves for partner pikachu / eevee"): a move only Let's
+        # Go's partner PIKACHU or EEVEE learns (the pinned source's "Starter" forme learnsets) is not added: no row, no
+        # learn list, no tutor.
+        if all(w['partner'] for w in who):
+            continue
         vals = {k: field(base[mid], k) for k in NUMBERS}
         frm = 'gen9'
         if vals['isNonstandard'] not in (None, 'null'):
