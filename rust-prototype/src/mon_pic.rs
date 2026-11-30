@@ -106,4 +106,22 @@ mod tests {
         assert_eq!(lines(&session, id("SPECIES_SQUIRTLE")).1, "TINY TURTLE POKéMON".to_string());
         assert_eq!(lines(&session, id("SPECIES_CHARMANDER")).1, "LIZARD POKéMON".to_string());
     }
+
+    /// #144's read: the chips beside a shown Pokémon are the types the rules in force give it, by the Summary's own
+    /// path (`pokemon_screen::types` over the session's data, which MODERN BATTLES rewrites): CLEFAIRY is NORMAL under
+    /// FireRed's rules and FAIRY under MODERN BATTLES.
+    #[test]
+    fn a_shown_pokemon_s_types_follow_the_rules_in_force() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let clefairy = session.data.ids["SPECIES_CLEFAIRY"];
+        session.data.use_modern_numbers(false);
+        let firered = super::super::pokemon_screen::types(&session.data, clefairy);
+        session.data.use_modern_numbers(true);
+        let modern = super::super::pokemon_screen::types(&session.data, clefairy);
+        assert_eq!(firered, [0], "NORMAL");
+        assert_ne!(modern, firered, "MODERN BATTLES' types");
+        assert!(!modern.contains(&0), "{modern:?}");
+    }
 }
