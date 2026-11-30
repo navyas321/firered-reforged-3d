@@ -897,6 +897,19 @@ pub fn critical_roll(mv: &Move, flags: u8, defender: &Mon, rng: &mut Rng) -> boo
     roll && flags & 1 != 0
 }
 
+/// The decision commands `choose_as` runs (keep this in step with its match): a command not here, or a status
+/// or stat its arguments name that `status_mask` / `stat_index` do not know, stops a decision with an error
+/// (M3 AI, design section 5b: what_keeps_the_decisions_off_every_move ranks them).
+const AI_COMMANDS: &[&str] = &[
+    "end", "goto", "score", "if_effect", "if_not_effect", "if_move", "if_not_move", "if_equal", "if_equal_", "if_not_equal",
+    "if_not_equal_", "get_how_powerful_move_is", "get_ability", "get_last_used_move", "get_move_power_from_result",
+    "get_move_type_from_result", "get_target_type1", "get_target_type2", "get_user_type1", "get_user_type2", "if_can_faint",
+    "if_doesnt_have_move_with_effect", "if_has_move_with_effect", "if_hp_equal", "if_hp_less_than", "if_hp_more_than",
+    "if_hp_not_equal", "if_in_bytes", "if_not_in_bytes", "if_status", "if_not_status", "if_status2", "if_not_status2",
+    "if_status3", "if_not_status3", "if_random_less_than", "if_stat_level_equal", "if_stat_level_less_than",
+    "if_stat_level_more_than", "if_target_faster", "if_type_effectiveness", "if_user_has_no_attacking_moves",
+];
+
 #[derive(Clone, Debug, Serialize)]
 pub struct AiDecision {
     pub slot: usize,
@@ -4692,6 +4705,145 @@ mod tests {
             let all = said.join(" | ");
             assert!(all.contains("used STRUGGLE!") && all.contains("is hit with recoil!"), "{all}");
             assert_eq!(all.contains("has no moves left!"), side == 0, "{all}");
+        }
+    }
+
+    /// M3 AI (design section 5b, AI-2): every decision command and state the three scripts trainers use
+    /// (`ai_roots`) can reach that `choose_as` does not run, with the moves whose lines reach it (a move's own
+    /// `if_effect` / `if_move` branch; a stop on the common path counts for every move), most moves first. Run
+    /// with --nocapture to read it. The released moves reach none: a trainer battle of today cannot stop on one.
+    #[test]
+    fn what_keeps_the_decisions_off_every_move() {
+        use std::collections::{BTreeMap, BTreeSet, HashSet};
+        let data = Data::source();
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let ins = &data.instructions;
+        // What stops a decision at one instruction, if anything.
+        let stop = |op: &str, a: &[String]| -> Option<String> {
+            if !AI_COMMANDS.contains(&op) && !op.starts_with("if_not_") {
+                return Some(op.to_string());
+            }
+            if !AI_COMMANDS.contains(&op) && !AI_COMMANDS.contains(&op.replacen("if_not_", "if_", 1).as_str()) {
+                return Some(op.to_string());
+            }
+            let bad = match op {
+                "if_status" | "if_not_status" | "if_status2" | "if_not_status2" | "if_status3" | "if_not_status3" => a.get(1).filter(|v| status_mask(v).is_err()),
+                "if_stat_level_equal" | "if_stat_level_less_than" | "if_stat_level_more_than" => a.get(1).filter(|v| stat_index(v).is_err()),
+                _ => None,
+            };
+            bad.map(|v| format!("{op} {v}"))
+        };
+        // From `start`, what can be reached and stops; with `branches` false the moves' own branches are not
+        // followed (the common path).
+        let reach = |start: usize, branches: bool| -> BTreeSet<String> {
+            let (mut seen, mut todo, mut stops) = (HashSet::new(), vec![start], BTreeSet::new());
+            while let Some(pc) = todo.pop() {
+                if pc >= ins.len() || !seen.insert(pc) {
+                    continue;
+                }
+                let (op, a) = &ins[pc];
+                if op.starts_with('.') || op.starts_with('#') {
+                    continue;
+                }
+                if let Some(why) = stop(op, a) {
+                    stops.insert(why);
+                    continue;
+                }
+                if op == "end" {
+                    continue;
+                }
+                // A move's own branch, or one taken only for a Pokemon with an ability (get_ability, then
+                // if_equal ABILITY_X): not the common path.
+                let own_branch = matches!(op.as_str(), "if_effect" | "if_move")
+                    || (matches!(op.as_str(), "if_equal" | "if_not_equal") && a.first().is_some_and(|v| v.starts_with("ABILITY_")));
+                if branches || !own_branch {
+                    if let Some(target) = a.last().and_then(|l| data.labels.get(l)) {
+                        todo.push(*target);
+                    }
+                }
+                if op != "goto" {
+                    todo.push(pc + 1);
+                }
+            }
+            stops
+        };
+        let roots: Vec<usize> = data.ai_roots.iter().map(|r| data.labels[r]).collect();
+        let common: BTreeSet<String> = roots.iter().flat_map(|r| reach(*r, false)).collect();
+        // The moves' own branches, from every if_effect / if_move the scripts can reach.
+        let mut reachable = HashSet::new();
+        let mut todo = roots.clone();
+        let mut branch: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        while let Some(pc) = todo.pop() {
+            if pc >= ins.len() || !reachable.insert(pc) {
+                continue;
+            }
+            let (op, a) = &ins[pc];
+            if op.starts_with('.') || op == "end" {
+                continue;
+            }
+            let by_ability = matches!(op.as_str(), "if_equal" | "if_not_equal") && a.first().is_some_and(|v| v.starts_with("ABILITY_"));
+            if matches!(op.as_str(), "if_effect" | "if_move") || by_ability {
+                if let (Some(key), Some(target)) = (a.first(), a.last().and_then(|l| data.labels.get(l))) {
+                    branch.entry(key.clone()).or_default().insert(*target);
+                }
+            }
+            if let Some(target) = a.last().and_then(|l| data.labels.get(l)) {
+                todo.push(*target);
+            }
+            if op != "goto" {
+                todo.push(pc + 1);
+            }
+        }
+        let stops_of = |id: &str, effect: &str| -> BTreeSet<String> {
+            let mut out = common.clone();
+            for key in [effect, id] {
+                for target in branch.get(key).into_iter().flatten() {
+                    out.extend(reach(*target, true));
+                }
+            }
+            out
+        };
+        let mut ranking: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut ids: Vec<&String> = all.moves.keys().filter(|m| *m != "MOVE_NONE").collect();
+        ids.sort();
+        for id in &ids {
+            for why in stops_of(id, &all.moves[*id].effect) {
+                ranking.entry(why).or_default().push(id.trim_start_matches("MOVE_").to_string());
+            }
+        }
+        // A Pokemon's ability opens its own lines (the target's VOLT ABSORB, LEVITATE...).
+        let mut by_ability: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (key, targets) in &branch {
+            if key.starts_with("ABILITY_") {
+                for target in targets {
+                    // Its lines only: where they rejoin the scripts, the moves' branches are counted per move.
+                    for why in reach(*target, false) {
+                        by_ability.entry(why).or_default().insert(key.trim_start_matches("ABILITY_").to_string());
+                    }
+                }
+            }
+        }
+        let mut rows: Vec<_> = ranking.iter().collect();
+        rows.sort_by_key(|(why, moves)| (std::cmp::Reverse(moves.len()), why.to_string()));
+        println!("{} decision commands or states not built; on the common path: {:?}", rows.len() + by_ability.len(), common);
+        for (why, moves) in &rows {
+            println!("{:>4} moves  {why}: {}", moves.len(), moves.iter().take(8).cloned().collect::<Vec<_>>().join(", "));
+        }
+        for (why, abilities) in &by_ability {
+            println!("  ability  {why}: with {}", abilities.iter().cloned().collect::<Vec<_>>().join(", "));
+        }
+        for id in data.moves.keys() {
+            let stops = stops_of(id, &all.moves[id].effect);
+            assert!(stops.is_empty(), "{id}, released, can stop a trainer's decision: {stops:?}");
+        }
+        // No released kind has an ability whose lines stop a decision.
+        for kind in &data.species {
+            let key = format!("SPECIES_{}", kind.name.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"));
+            for ability in all.species.get(&key).and_then(|s| s.get("abilities")).and_then(|a| a.as_array()).into_iter().flatten().filter_map(|a| a.as_str()) {
+                let name = ability.trim_start_matches("ABILITY_");
+                let stops: Vec<_> = by_ability.iter().filter(|(_, with)| with.contains(name)).map(|(why, _)| why).collect();
+                assert!(stops.is_empty(), "{}'s {name} can stop a trainer's decision: {stops:?}", kind.name);
+            }
         }
     }
 
