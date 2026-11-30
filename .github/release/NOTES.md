@@ -6,7 +6,12 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.4: eyes, Pallet Town and Route 1 put right, and saves
+### What's new in 0.7.5
+
+- **Every town and route reads the way it plays.** What 0.7.4 did for Pallet Town and Route 1 now holds from Viridian City on: where something stops you, something stands there (a tree, undergrowth or stone, never open-looking ground); every building has its doorway on the tile you walk in by, one opening for one doorway, and gates and cave mouths sit in a porch; ledges show a lip from above.
+- **People look like themselves.** Mom, Professor OAK, the nurses, clerks, trainers and townspeople are drawn with Let's Go's own model of each, and item balls, small trees and boulders with theirs. Setup makes them from your Let's Go files when you update; until it has, everyone looks as before.
+
+### In 0.7.4: eyes, Pallet Town and Route 1 put right, and saves
 
 - **Pokémon have their eyes.** Sixteen had blank or wrong eyes, among them KOFFING, MEOWTH, PSYDUCK, JIGGLYPUFF, POLIWAG, GEODUDE and PARAS; BEEDRILL's and SCYTHER's wings are see-through as they should be. Setup adds the models again by itself when you update.
 - **Portraits show the whole Pokémon.** CATERPIE's head was cut off in the start menu and on the POKéMON screen.
