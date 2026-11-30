@@ -1060,6 +1060,8 @@ fn typed_damage_core(
     (damage, effectiveness)
 }
 /// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
+/// STATUS3_IMPRISONED_OTHERS (include/constants/battle.h): IMPRISON's user; the other side cannot use a move it knows.
+pub const STATUS3_IMPRISONED_OTHERS: u32 = 1 << 13;
 pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
 
 /// Cmd_accuracycheck and Cmd_critcalc for the supported battle state. A target in the air, underground or
@@ -3067,8 +3069,8 @@ impl Battle {
         }
     }
     /// CheckMoveLimitations' answer (battle_util.c 361-404): every move out of PP, DISABLEd, (TORMENT) the last
-    /// one used, (TAUNT) without power or (CHOICE BAND) not the move it holds to (IMPRISON, its other limit, is not
-    /// built).
+    /// one used, (TAUNT) without power, (IMPRISON) known to the other side's IMPRISON user or (CHOICE BAND) not the
+    /// move it holds to.
     fn no_usable_move(&self, side: usize) -> bool {
         (0..self.mons[side].moves.len()).all(|i| self.mons[side].pp[i] == 0 || self.is_limited(side, i))
     }
@@ -3076,7 +3078,7 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_choiced_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i)
     }
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
@@ -3115,6 +3117,13 @@ impl Battle {
     fn is_taunted_out(&self, side: usize, i: usize) -> bool {
         self.taunt_timer[side] != 0
             && self.mons[side].moves.get(i).is_some_and(|id| crate::engine::active().and_then(|all| all.moves.get(id)).is_some_and(|m| m.power == 0))
+    }
+    /// GetImprisonedMovesCount (battle_util.c 425-445): slot `i` of `side` is a move the other side's IMPRISON user
+    /// knows (STRUGGLE never is).
+    pub(crate) fn is_imprisoned(&self, side: usize, i: usize) -> bool {
+        let other = 1 - side;
+        self.mons[other].status3 & STATUS3_IMPRISONED_OTHERS != 0
+            && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.mons[other].moves.contains(m))
     }
     /// Whether slot `i` of `side` is the move DISABLE shut off.
     fn is_disabled(&self, side: usize, i: usize) -> bool {
@@ -3646,7 +3655,11 @@ impl Battle {
             if self.is_taunted_out(0, player_slot) {
                 refusal = Some(format!("{name} can't use {m} after the TAUNT!"));
             }
-            // CHOICE BAND (345-351), after IMPRISON (not built): sText_ItemAllowsOnlyYMove with gCurrentMove the move
+            // IMPRISON (339-344): sText_PkmnCantUseMoveSealed, "can't use the sealed X!".
+            if self.is_imprisoned(0, player_slot) {
+                refusal = Some(format!("{name} can't use the sealed {m}!"));
+            }
+            // CHOICE BAND (345-351), after IMPRISON: sText_ItemAllowsOnlyYMove with gCurrentMove the move
             // it holds to.
             if self.is_choiced_out(0, player_slot) {
                 let held = self.choiced_move[0].as_deref().unwrap_or("").trim_start_matches("MOVE_").replace('_', " ");

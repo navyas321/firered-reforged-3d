@@ -973,16 +973,24 @@ fn arm_destiny_bond(b: &Battle, r: &mut Run, only_with_effect: bool) {
     }
 }
 
+/// GetImprisonedMovesCount (battle_util.c 425-445) for `side`'s `move_id`: the other side's IMPRISON user knows it.
+fn imprisoned(b: &Battle, side: usize, move_id: &str) -> bool {
+    let other = 1 - side;
+    b.mons[other].status3 & battle::STATUS3_IMPRISONED_OTHERS != 0 && b.mons[other].moves.iter().any(|m| m == move_id)
+}
+
 /// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
 /// stops the move sends the script to its own; asleep-but-waking, a thaw and confusion without a hit come back to
 /// attackcanceler (BattleScriptPushCursor) and the next step. Not built yet, as nothing can set them: DISABLE,
-/// TAUNT, IMPRISON, a Pokémon Tower GHOST.
+/// a Pokémon Tower GHOST.
 fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then> {
     const END: u8 = 15;
     let a = r.actor;
     while r.canceller < END {
         let step = r.canceller;
         r.canceller += 1;
+        // CANCELLER_IMPRISONED's test, read before the user's own fields are borrowed.
+        let sealed = step == 8 && imprisoned(b, a, &r.move_id);
         let mon = &mut b.mons[a];
         match step {
             // CANCELLER_FLAGS (battle_util.c 1260-1264): the user's DESTINY BOND and GRUDGE end as it moves again.
@@ -1062,6 +1070,13 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 b.unable[a] = true;
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedIsTaunted"));
+            }
+            // CANCELLER_IMPRISONED (battle_util.c 1396-1404): a move the other side's IMPRISON user knows stops ("can't
+            // use the sealed X!").
+            8 if sealed => {
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::Goto("BattleScript_MoveUsedIsImprisoned"));
             }
             // CANCELLER_CONFUSED: one turn less; still confused, half the time it hits itself (POUND's power 40 at
             // itself, the random multiplier in the script).
@@ -3481,6 +3496,27 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
             }
+            // Cmd_tryimprison (9019-9057): one up already, it jumps (fails); else PRESSURE on the other side takes one
+            // more PP of IMPRISON (PressurePPLoseOnUsingImprison, battle_util.c 105-134), and IMPRISON is set when
+            // the user shares a move with the other side, or it fails (generation 3).
+            "tryimprison" => {
+                let other = 1 - actor;
+                if b.mons[actor].status3 & battle::STATUS3_IMPRISONED_OTHERS != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    if b.mons[other].ability == 46 {
+                        if let Some(j) = b.mons[actor].moves.iter().position(|m| m == "MOVE_IMPRISON") {
+                            b.mons[actor].pp[j] = b.mons[actor].pp[j].saturating_sub(1);
+                        }
+                    }
+                    let shares = b.mons[actor].moves.iter().any(|m| m != "MOVE_NONE" && b.mons[other].moves.contains(m));
+                    if shares {
+                        b.mons[actor].status3 |= battle::STATUS3_IMPRISONED_OTHERS;
+                    } else {
+                        jump(&mut r, arg(0))?;
+                    }
+                }
+            }
             // Cmd_trysetgrudge (9061-9072): GRUDGE on its user, or it jumps (fails) when one is up already.
             "trysetgrudge" => {
                 if b.mons[actor].status3 & STATUS3_GRUDGE != 0 {
@@ -3570,7 +3606,7 @@ const BUILT: &[&str] = &[
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
     // M3: DESTINY BOND, TAUNT, TORMENT, ENCORE.
-    "setdestinybond", "trysetgrudge", "settaunt", "settorment", "trysetencore",
+    "setdestinybond", "trysetgrudge", "tryimprison", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
@@ -5847,6 +5883,51 @@ old {:?}", new.log, old.log);
         run_move(&mut b2, &all, 0, 0).unwrap();
         run_move(&mut b2, &all, 1, 0).unwrap();
         assert!(b2.mons[1].hp > 0);
+    }
+
+    /// Engine tail: IMPRISON (Cmd_tryimprison, CANCELLER_IMPRISONED, CheckMoveLimitations): it fails with no shared
+    /// move; set, the other side's shared move stops with FireRed's line and cannot be chosen; a second use fails;
+    /// PRESSURE takes one PP more.
+    #[test]
+    fn imprison_seals_the_shared_moves() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_IMPRISON"), "{:?}", missing(&all, "MOVE_IMPRISON", BUILT));
+        // No move in common: it fails.
+        let mut alone = Battle::new(&d, 7);
+        alone.flags = 3;
+        alone.mons[0] = mon(&d, "Rattata", 20, &["MOVE_IMPRISON", "MOVE_GROWL"], &all);
+        alone.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        run_move(&mut alone, &all, 0, 0).unwrap();
+        assert_eq!(alone.mons[0].status3 & battle::STATUS3_IMPRISONED_OTHERS, 0);
+        assert!(alone.log.iter().any(|l| l == "But it failed!"), "{:?}", alone.log);
+        // TACKLE shared: set, and the foe's TACKLE stops; its GROWL does not.
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_IMPRISON", "MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE", "MOVE_GROWL"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_ne!(b.mons[0].status3 & battle::STATUS3_IMPRISONED_OTHERS, 0);
+        assert!(b.log.iter().any(|l| l == "RATTATA sealed the opponent's move(s)!"), "{:?}", b.log);
+        assert!(b.is_imprisoned(1, 0) && !b.is_imprisoned(1, 1) && !b.is_imprisoned(0, 1));
+        let hp = b.mons[0].hp;
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[0].hp, hp, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY can't use the sealed TACKLE!"), "{:?}", b.log);
+        // A second IMPRISON while one is up fails.
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        // PRESSURE on the other side takes one PP more.
+        let mut p = Battle::new(&d, 7);
+        p.flags = 3;
+        p.mons[0] = mon(&d, "Rattata", 20, &["MOVE_IMPRISON", "MOVE_TACKLE"], &all);
+        p.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        p.mons[1].ability = 46;
+        let before = p.mons[0].pp[0];
+        run_move(&mut p, &all, 0, 0).unwrap();
+        assert_eq!(p.mons[0].pp[0], before - 2, "{:?}", p.log);
     }
 
     /// Engine tail: GRUDGE (Cmd_trysetgrudge, Cmd_tryfaintmon 2894-2909): set on its user (a second use fails), ended
