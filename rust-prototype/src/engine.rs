@@ -425,8 +425,9 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
-    (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn (YAWN not built: nobody can be drowsy; build it with this read), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
-    (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities); battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
+    (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (YAWN not built: nobody can be drowsy; build both with it), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
+    (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386"),
+    (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
     (50, "RUN AWAY: battle_main.c 3015 (IsRunningFromBattleImpossible), 4246 (TryRunFromBattle)"),
     (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE)"),
     (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
@@ -645,6 +646,8 @@ struct Run {
     /// taken in this action only (SpecialStatusesClear after each action, battle_main.c 4457), which
     /// TARGET_TURN_DAMAGED reads; b.physical_dmg / special_dmg are gProtectStructs', kept the whole turn.
     damaged: [bool; 2],
+    /// gBattleStruct->synchronizeMoveEffect: the effect SetMoveEffect last gave with HITMARKER_SYNCHRONISE_EFFECT.
+    sync_effect: u8,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
     /// gDynamicBasePower: the move's power for this use when a command set it (ROLLOUT, FURY CUTTER), else 0.
@@ -681,7 +684,7 @@ fn twoturn_value(arg: &str) -> Option<usize> {
 /// for a plain reason each: nobody can be in the air, underground or underwater, behind a substitute or charging
 /// until those moves are built, and passive damage, damage tracking, a grudge and the wake-up clear belong to
 /// end-of-turn and status scripts still to come.
-const HIT_MARKERS: [&str; 14] = [
+const HIT_MARKERS: [&str; 15] = [
     "HITMARKER_ATTACKSTRING_PRINTED",
     "HITMARKER_NO_PPDEDUCT",
     "HITMARKER_ALLOW_NO_PP",
@@ -698,6 +701,8 @@ const HIT_MARKERS: [&str; 14] = [
     // A status given by an ability (a contact ability through BattleScript_ApplySecondaryEffect): SHIELD DUST and
     // SAFEGUARD do not stop it, and its line names the ability (B_MSG_STATUSED_BY_ABILITY).
     "HITMARKER_STATUS_ABILITY_EFFECT",
+    // A poison, toxic, burn or paralysis was just given (SetMoveEffect 2376-2386): SYNCHRONIZE may pass it back.
+    "HITMARKER_SYNCHRONISE_EFFECT",
 ];
 fn hit_marker_bit(name: &str) -> Option<u32> {
     HIT_MARKERS.iter().position(|n| *n == name).map(|i| 1 << i)
@@ -745,6 +750,27 @@ fn immunity_cure(b: &mut Battle) -> Option<(usize, &'static str)> {
         }
     }
     None
+}
+
+/// ABILITYEFFECT_SYNCHRONIZE and _ATK_SYNCHRONIZE (battle_util.c 2185-2216), at MOVEEND_SYNCHRONIZE_TARGET (the
+/// target, `attacker` false) and MOVEEND_SYNCHRONIZE_ATTACKER: a SYNCHRONIZE holder that was just given a poison,
+/// burn or paralysis gives it back (a toxic as a poison) through BattleScript_SynchronizeActivates, a primary
+/// effect with the ability's marker; the marker of what was given is spent.
+fn synchronize(b: &Battle, r: &mut Run, attacker: bool) -> bool {
+    let holder = if attacker { r.actor } else { r.foe };
+    let bit = hit_marker_bit("HITMARKER_SYNCHRONISE_EFFECT").unwrap_or(0);
+    if b.mons[holder].ability != 28 || r.hit_marker & bit == 0 {
+        return false;
+    }
+    r.hit_marker &= !bit;
+    let mut effect = r.sync_effect & !(AFFECTS_USER | CERTAIN);
+    if effect == 6 {
+        effect = 2;
+    }
+    r.effect = if attacker { effect } else { effect | AFFECTS_USER };
+    r.scr = holder;
+    r.hit_marker |= hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
+    true
 }
 
 /// Cmd_moveend's cases (include/constants/battle_script_commands.h).
@@ -1134,6 +1160,12 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             r.chooser = statused_by(r);
             return Ok(Then::Call("BattleScript_MoveEffectSleep"));
         }
+        // An ability's sure status (SYNCHRONIZE's) on a POISON or STEEL target (2198-2206, 2322-2330): "had no
+        // effect", the marker kept.
+        2 | 6 if (of_type(3) || of_type(8)) && by_ability && sure && ability != 17 => {
+            r.chooser = 2; // B_MSG_STATUS_HAD_NO_EFFECT
+            return Ok(Then::Call("BattleScript_PSNPrevention"));
+        }
         2 | 6 if ability == 17 && sure => {
             r.chooser = statused_by(r); // B_MSG_ABILITY_PREVENTS_MOVE_STATUS (or _ABILITY_STATUS): IMMUNITY
             return Ok(Then::Call("BattleScript_PSNPrevention"));
@@ -1141,6 +1173,11 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         2 => !of_type(3) && !of_type(8) && status == 0 && ability != 17,
         3 if ability == 41 && sure => {
             r.chooser = statused_by(r); // WATER VEIL
+            return Ok(Then::Call("BattleScript_BRNPrevention"));
+        }
+        // The same for a FIRE target of an ability's sure burn (2239-2247).
+        3 if of_type(10) && by_ability && sure => {
+            r.chooser = 2; // B_MSG_STATUS_HAD_NO_EFFECT
             return Ok(Then::Call("BattleScript_BRNPrevention"));
         }
         3 => !of_type(10) && ability != 41 && status == 0,
@@ -1269,6 +1306,11 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     }
     b.mons[e].status |= 1 << (effect + 1);
     r.chooser = statused_by(r); // B_MSG_STATUSED, or B_MSG_STATUSED_BY_ABILITY
+    // For SYNCHRONIZE (2376-2386): a poison, toxic, burn or paralysis given is kept with the marker.
+    if matches!(effect, 2 | 3 | 5 | 6) {
+        r.sync_effect = effect;
+        r.hit_marker |= hit_marker_bit("HITMARKER_SYNCHRONISE_EFFECT").unwrap_or(0);
+    }
     Ok(Then::Call(match effect {
         2 => "BattleScript_MoveEffectPoison",
         3 => "BattleScript_MoveEffectBurn",
@@ -1329,6 +1371,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         hit_marker: 0,
         self_hit: false,
         damaged: [false; 2],
+        sync_effect: 0,
         twoturn: 0,
         bide_damage: 0,
         dynamic_power: 0,
@@ -1421,7 +1464,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !std::mem::take(&mut r.moveend_again) {
                     r.moveend_state = start;
                 }
-                let (mut shown, mut cured, mut contact) = (false, false, false);
+                let (mut shown, mut cured, mut contact, mut synced) = (false, false, false, false);
                 while r.moveend_state != MOVEEND_COUNT && !shown {
                     // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
                     let t = r.foe;
@@ -1441,6 +1484,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // last_move, set at attackstring) takes the same mark at M4 (note 17).
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
+                    }
+                    // MOVEEND_SYNCHRONIZE_TARGET (4121-4125) and MOVEEND_SYNCHRONIZE_ATTACKER (4137-4141), the state
+                    // going on.
+                    let at_attacker = r.moveend_state == 5;
+                    if matches!(r.moveend_state, 2 | 5) && synchronize(b, &mut r, at_attacker) {
+                        (shown, synced) = (true, true);
                     }
                     // MOVEEND_ON_DAMAGE_ABILITIES (4126-4130): the target's contact ability, the state going on.
                     if r.moveend_state == 3 && on_damage_ability(b, data, &mut r) {
@@ -1471,6 +1520,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             "BattleScript_AbilityCuredStatus"
                         } else if contact {
                             "BattleScript_ApplySecondaryEffect"
+                        } else if synced {
+                            "BattleScript_SynchronizeActivates"
                         } else {
                             "BattleScript_DefrostedViaFireMove"
                         },
@@ -3812,6 +3863,63 @@ old {:?}", new.log, old.log);
             assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
             assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
         }
+    }
+
+    /// SYNCHRONIZE: a holder poisoned, burned or paralysed by a move gives the same back to its user, with the
+    /// ability's line (a toxic as a poison); a POISON user is not affected ("had no effect"); a holder that gives a
+    /// status through STATIC... is not in play here; a user statused by the holder's contact ability with
+    /// SYNCHRONIZE of its own passes it on (MOVEEND_SYNCHRONIZE_ATTACKER).
+    #[test]
+    fn synchronize_gives_it_back() {
+        let (d, all) = data();
+        let go_seed = |m: &str, user: &str, prep: &dyn Fn(&mut Battle), seed: u32| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, user, 20, &[m], &all);
+            b.mons[0].ability = 0;
+            b.mons[1] = mon(&d, "Abra", 20, &["MOVE_TELEPORT"], &all);
+            b.mons[1].ability = 28;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            assert!(log.iter().all(|l| !l.contains('{')), "{log:?}");
+            (b, log)
+        };
+        let go = |m: &str, user: &str, prep: &dyn Fn(&mut Battle)| go_seed(m, user, prep, 4);
+        // The first seed on which the move lands on the holder.
+        let landed = |m: &str, user: &str| (1..100).map(|seed| go_seed(m, user, &|_| {}, seed)).find(|(b, _)| b.mons[1].status != 0).unwrap();
+        let (b, log) = go("MOVE_THUNDER_WAVE", "Pikachu", &|_| {});
+        assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 6, 1 << 6), "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("Foe ABRA's SYNCHRONIZE paralyzed PIKACHU! It may be unable to move!"), "{log:?}");
+        let (b, log) = landed("MOVE_TOXIC", "Rattata");
+        assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 3, 1 << 7), "a toxic comes back as a poison: {log:?}");
+        let (b, log) = landed("MOVE_POISON_POWDER", "Oddish");
+        assert_eq!(b.mons[0].status, 0, "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("Foe ABRA's SYNCHRONIZE had no effect on ODDISH!"), "{log:?}");
+        // Without SYNCHRONIZE nothing comes back.
+        let (b, _) = go("MOVE_THUNDER_WAVE", "Pikachu", &|b| b.mons[1].ability = 0);
+        assert_eq!(b.mons[0].status, 0);
+        // The user's own SYNCHRONIZE passes on what the holder's STATIC gave it (MOVEEND_SYNCHRONIZE_ATTACKER).
+        let mut passed = 0;
+        for seed in 1..60 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Abra", 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = 28;
+            b.mons[1] = mon(&d, "Pikachu", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 9;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            if b.mons[0].status == 1 << 6 {
+                assert_eq!(b.mons[1].status, 1 << 6, "seed {seed}: {:?}", b.log);
+                passed += 1;
+            }
+        }
+        assert!(passed > 5, "{passed}");
     }
 
     /// NATURAL CURE: a Pokémon leaving by choice loses its status on the new engine; not on today's rules, and
