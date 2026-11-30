@@ -1125,7 +1125,8 @@ pub fn typed_damage_as(
 ) -> (u32, u32) {
     typed_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true)
 }
-/// `typed_damage_as` in weather (see `base_damage_in`).
+/// `typed_damage_as` in weather (see `base_damage_in`). Tests only since E-1d (the engine computes its own).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn typed_damage_in(
     attacker: &Mon,
@@ -1176,9 +1177,9 @@ fn typed_damage_core(
 pub const STATUS3_IMPRISONED_OTHERS: u32 = 1 << 13;
 pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
 
-/// Cmd_accuracycheck and Cmd_critcalc for the supported battle state. A target in the air, underground or
-/// underwater (only the new engine's moves put one there) makes today's moves miss without a draw
-/// (AccuracyCalcHelper; the moves that reach it, GUST, EARTHQUAKE, SURF and the rest, are the engine's).
+/// Cmd_accuracycheck and Cmd_critcalc in one, checked against the C vectors: since E-1d only the tests' oracle for
+/// the engine's own accuracy and critical rolls (the engine calls accuracy_roll_held and its critcalc).
+#[cfg(test)]
 pub fn accuracy_and_critical(
     mv: &Move,
     actor: usize,
@@ -1297,6 +1298,12 @@ fn accuracy_roll_with(
     true
 }
 
+/// The engine's data for a battle (E-1d, D-370: every battle is the engine's). Err, said on the battle screen, only
+/// when it could not be loaded.
+fn engine_data() -> Result<&'static crate::battle_data::BattleData, String> {
+    crate::engine::active().ok_or_else(|| "The battle data (battle_all.json) could not be loaded.".to_string())
+}
+
 /// Cmd_critcalc: whether this hit is a critical one.
 pub fn critical_roll(mv: &Move, flags: u8, defender: &Mon, rng: &mut Rng) -> bool {
     // Cmd_critcalc short-circuits before Random for critical-hit immunity.
@@ -1338,12 +1345,10 @@ const AI_SHORTCUTS: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_
 const AI_FAITHFUL: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_is", "get_ability"];
 
 /// What the trainers' decisions see of the battle beyond the two Pokémon (M3 AI, design section 5b AI-2):
-/// gBattleWeather, and PROTECT's count and isFirstTurn of the user and of the target (in that order), and whether
-/// the new engine plays the battle: then the commands follow the source; today's rules keep their shortcuts
-/// (D-221, D-241).
+/// gBattleWeather, and PROTECT's count and isFirstTurn of the user and of the target (in that order). The commands
+/// follow the source (D-241; since E-1d every battle is the engine's, so no shortcut is left).
 #[derive(Clone, Debug, Default)]
 pub struct AiView {
-    pub engine: bool,
     /// gBattleWeather as CalculateBaseDamage sees it (WEATHER_HAS_EFFECT2: none under CLOUD NINE or AIR LOCK) and
     /// as GetWhoStrikesFirst does (WEATHER_HAS_EFFECT); `weather` itself is raw (get_weather reads it so).
     pub damage_weather: u16,
@@ -1572,9 +1577,6 @@ fn stat_index(arg: &str) -> Result<usize, String> {
     }
 }
 
-fn effective_speed(mon: &Mon) -> u32 {
-    weather_speed(mon, 0, false)
-}
 /// GetWhoStrikesFirst's speed (battle_main.c 3409-3440): SWIFT SWIM in rain and CHLOROPHYLL in sun double it
 /// before its stage, when `weather` (gBattleWeather, or 0 when CLOUD NINE or AIR LOCK is out) says so;
 /// paralysis quarters it (halves it with `modern_status`, MB-6: Showdown conditions.ts par, floor(spe * 50 / 100)).
@@ -1663,22 +1665,14 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 966-1028) on the new engine: the
                     // damage of each of the user's moves (AI_CalcDmg, TypeCalc, the simulated roll) against the
                     // considered one's (D-241).
-                    "get_how_powerful_move_is" if view.engine => {
+                    "get_how_powerful_move_is" => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
                         result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.damage_weather, view.side_status[1])?.into();
-                    }
-                    "get_how_powerful_move_is" => {
-                        result = if mv.power <= 1 {
-                            "MOVE_POWER_DISCOURAGED"
-                        } else {
-                            "MOVE_MOST_POWERFUL"
-                        }
-                        .into();
                     }
                     // Cmd_get_ability (battle_ai_script_commands.c 1138-1196) on the new engine (D-241): the AI knows
                     // its own Pokémon's ability; for the player's it reads the battle's record, then a SHADOW TAG,
                     // MAGNET PULL or ARENA TRAP as it is, then the kind's only ability, or one of its two by a draw.
-                    "get_ability" if view.engine => {
+                    "get_ability" => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
                         let id = if a[0] == "AI_USER" {
                             user.ability
@@ -1696,14 +1690,6 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                             view.target_abilities[1]
                         };
                         result = all.abilities.get(usize::from(id)).cloned().unwrap_or_default();
-                    }
-                    "get_ability" => {
-                        result = if target(&a[0], user, foe).species == "Charmander" {
-                            "ABILITY_BLAZE"
-                        } else {
-                            "ABILITY_TORRENT"
-                        }
-                        .into();
                     }
                     "get_last_used_move" => {
                         result = target(&a[0], user, foe)
@@ -1740,14 +1726,12 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     "get_target_type2" => result = foe.types[1].to_string(),
                     "get_user_type1" => result = user.types[0].to_string(),
                     "get_user_type2" => result = user.types[1].to_string(),
-                    // Cmd_if_type_effectiveness (battle_ai_script_commands.c 1240-1274) on the new engine (D-241);
-                    // today's rules answer only x1.
-                    "if_type_effectiveness" if view.engine => {
+                    // Cmd_if_type_effectiveness (battle_ai_script_commands.c 1240-1274) (D-241).
+                    "if_type_effectiveness" => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
                         let mine = crate::engine::ai_effectiveness(all, user, foe, mv.move_type, mv.power)?;
                         jump = ai_effectiveness_value(&a[0]).ok_or_else(|| format!("Unsupported AI effectiveness {}", a[0]))? == mine;
                     }
-                    "if_type_effectiveness" => jump = a[0] == "AI_EFFECTIVENESS_x1",
                     // Cmd_if_side_affecting (703-720): the side's gSideStatuses (REFLECT, LIGHT SCREEN, SAFEGUARD, MIST;
                     // SPIKES and FUTURE SIGHT come with their moves).
                     "if_side_affecting" => {
@@ -1807,7 +1791,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // if_user_faster: Cmd_if_would_go_first 0: GetWhoStrikesFirst(user, target, TRUE) is 0, the user
                     // faster or, on a tie, the draw's low bit 0.
                     "if_user_faster" => {
-                        let speed = |m: &Mon| if view.engine { strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status) } else { effective_speed(m) };
+                        let speed = |m: &Mon| strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status);
                         let (u, t) = (speed(user), speed(foe));
                         jump = if u == t { rng.next() & 1 == 0 } else { u > t };
                     }
@@ -1891,7 +1875,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     "if_target_faster" => {
                         // GetWhoStrikesFirst(user, target, TRUE) (battle_main.c 3409-3421): the weather's speed on the
                         // engine's path; today's rules know no weather.
-                        let speed = |m: &Mon| if view.engine { strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status) } else { effective_speed(m) };
+                        let speed = |m: &Mon| strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status);
                         let user_speed = speed(user);
                         let target_speed = speed(foe);
                         // GetWhoStrikesFirst consumes Random on equal speed even though
@@ -1959,7 +1943,13 @@ pub struct Battle {
     pub mons: [Mon; 2],
     pub rng: Rng,
     pub turn: u32,
+    /// OAK's lessons in FireRed's first battle (BtlCtrl_OakOldMan state2 flags, battle_controllers.h 287-293): 1 the
+    /// foe's HP bar moved (INFLICT_DMG), 2 a foe's stat fell (STAT_CHG). An ordinary battle starts at 3.
     pub flags: u8,
+    /// BATTLE_TYPE_FIRST_BATTLE: the Oak-lab rival battle (and the practice battle that repeats it). OAK's lessons
+    /// (`flags`) decide accuracy and critical hits, and running is forbidden with OAK's line.
+    #[serde(default)]
+    pub first_battle: bool,
     pub log: Vec<String>,
     /// Each "NAME used MOVE!" line: its place in `log` and the side that moved (0 the player's). The
     /// names alone cannot say which side when both are the same kind (BL-3059: the stage animates by it).
@@ -2283,57 +2273,9 @@ impl Battle {
         self.modern_types = modern;
         self.modern_details = modern;
     }
-    fn move_power(&self, mv: &Move) -> u16 {
-        // CalculateBaseDamage changes gBattleMovePower before the ordinary
-        // formula whenever any battler has an active Water Sport marker.
-        if mv.move_type == 10 && self.mons.iter().any(|mon| mon.status3 & (1 << 17) != 0) {
-            mv.power / 2
-        } else {
-            mv.power
-        }
-    }
 
-    fn restore_half_hp(&mut self, actor: usize) -> bool {
-        let max_hp = self.mons[actor].stats[0];
-        if self.mons[actor].hp == max_hp {
-            self.log.push("But it failed!".into());
-            return false;
-        }
-        let amount = (max_hp / 2).max(1);
-        let healed = amount.min(max_hp - self.mons[actor].hp);
-        self.mons[actor].hp += healed;
-        self.log.push(format!(
-            "{} regained health! {healed} HP restored",
-            self.mons[actor].name
-        ));
-        true
-    }
 
-    fn defense_curl(&mut self, actor: usize) {
-        // Cmd_setdefensecurlbit precedes statbuffchange, so the Rollout marker
-        // is retained even when Defense is already at its stage ceiling.
-        self.mons[actor].status2 |= 1 << 30;
-        if self.mons[actor].stages[1] == 12 {
-            self.log.push(format!(
-                "{}'s Defense won't go higher!",
-                self.mons[actor].name
-            ));
-        } else {
-            self.mons[actor].stages[1] += 1;
-            self.log
-                .push(format!("{}'s Defense rose!", self.mons[actor].name));
-        }
-    }
 
-    fn water_sport(&mut self, actor: usize) -> bool {
-        if self.mons[actor].status3 & (1 << 17) != 0 {
-            self.log.push("But it failed!".into());
-            return false;
-        }
-        self.mons[actor].status3 |= 1 << 17;
-        self.log.push("Fire's power was weakened!".into());
-        true
-    }
 
     /// Why the player's Pokémon cannot be switched out, in FireRed's words, or None
     /// (HandleTurnActionSelectionState: a foe's Shadow Tag, Arena Trap or Magnet Pull; wrapped, under
@@ -2355,41 +2297,7 @@ impl Battle {
         None
     }
 
-    fn teleport(&mut self, actor: usize) -> bool {
-        if !self.is_wild {
-            self.log.push("But it failed!".into());
-            return false;
-        }
-        let foe = actor ^ 1;
-        let actor_mon = &self.mons[actor];
-        let foe_mon = &self.mons[foe];
-        let trapped_by_ability = foe_mon.ability == 23
-            || (foe_mon.ability == 71 && actor_mon.ability != 26 && !actor_mon.types.contains(&2))
-            || (foe_mon.ability == 42 && actor_mon.types.contains(&8));
-        let trapped_by_status = actor_mon.status2 & ((0b111 << 13) | (1 << 26)) != 0
-            || actor_mon.status3 & (1 << 10) != 0;
-        // IsRunningFromBattleImpossible checks Run Away/Smoke Ball first.
-        if !actor_mon.always_run && (trapped_by_ability || trapped_by_status) {
-            self.log.push("But it failed!".into());
-            return false;
-        }
-        self.fled = true;
-        self.winner = Some(2);
-        self.log
-            .push(format!("{} fled from battle!", self.mons[actor].name));
-        true
-    }
 
-    fn log_effectiveness(&mut self, effectiveness: u32, foe: usize) {
-        if effectiveness == 0 {
-            self.log
-                .push(format!("It doesn't affect {}...", self.mons[foe].name));
-        } else if effectiveness < 10 {
-            self.log.push("It's not very effective...".into());
-        } else if effectiveness > 10 {
-            self.log.push("It's super effective!".into());
-        }
-    }
 
     pub fn new(data: &Data, seed: u32) -> Self {
         Self {
@@ -2403,6 +2311,7 @@ impl Battle {
             },
             turn: 0,
             flags: 0,
+            first_battle: false,
             used: Vec::new(),
             winner: None,
             last_ai: None,
@@ -2525,6 +2434,7 @@ impl Battle {
             turn: 0,
             // Ordinary matchups begin after both Oak tutorial prompts.
             flags: 3,
+            first_battle: false,
             used: Vec::new(),
             winner: None,
             last_ai: None,
@@ -2637,6 +2547,7 @@ impl Battle {
             },
             turn: 0,
             flags: 3,
+            first_battle: false,
             used: Vec::new(),
             winner: None,
             last_ai: None,
@@ -2749,7 +2660,7 @@ impl Battle {
             self.log.push("Cannot run from a trainer battle!".into());
             return RunResult::Failed;
         }
-        let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self));
+        let engine = crate::engine::active();
         if let Some(all) = engine {
             let (chooser, by) = crate::engine::run_impossible(self, 0);
             if chooser != 0 {
@@ -2986,289 +2897,6 @@ impl Battle {
         }
         Ok(shakes)
     }
-    fn damaging_secondary(&mut self, mv: &Move, foe: usize, no_effect: bool) {
-        if !matches!(
-            mv.effect.as_str(),
-            "EFFECT_POISON_HIT"
-                | "EFFECT_BURN_HIT"
-                | "EFFECT_FREEZE_HIT"
-                | "EFFECT_PARALYZE_HIT"
-                | "EFFECT_CONFUSE_HIT"
-                | "EFFECT_SPEED_DOWN_HIT"
-        ) {
-            return;
-        }
-        // Cmd_seteffectwithchance uses <= rather than < and consumes this draw
-        // even when SetMoveEffect later rejects a fainted/immune/statused target.
-        let chance = if self.mons[foe ^ 1].ability == 32 {
-            u16::from(mv.secondary_chance) * 2
-        } else {
-            u16::from(mv.secondary_chance)
-        };
-        let succeeds = self.rng.next() % 100 <= chance;
-        if !succeeds || no_effect {
-            return;
-        }
-        if mv.effect == "EFFECT_SPEED_DOWN_HIT" {
-            if self.mons[foe].hp == 0 || self.mons[foe].status2 & (1 << 24) != 0 {
-                return;
-            }
-            // SetMoveEffect marks >=100% effects certain. That source flag
-            // bypasses Shield Dust, Clear Body and White Smoke in ChangeStatBuffs.
-            if chance < 100 && matches!(self.mons[foe].ability, 19 | 29 | 73) {
-                return;
-            }
-            if self.mons[foe].stages[2] == 0 {
-                self.log.push("The stat cannot fall any lower!".into());
-            } else {
-                self.mons[foe].stages[2] -= 1;
-                self.log
-                    .push(format!("{}'s Speed fell!", self.mons[foe].name));
-            }
-            return;
-        }
-        if self.mons[foe].ability == 19 {
-            return;
-        }
-        // SetMoveEffect checks Safeguard after Shield Dust but before the fainted
-        // target and Substitute gates. The chance draw above is still consumed.
-        if self.safeguard_turns[foe] != 0 {
-            return;
-        }
-        if self.mons[foe].hp == 0 || self.mons[foe].status2 & (1 << 24) != 0 {
-            return;
-        }
-        match mv.effect.as_str() {
-            "EFFECT_POISON_HIT" if self.mons[foe].status == 0 && !self.mons[foe].poison_immune => {
-                self.mons[foe].status = 1 << 3;
-                self.log
-                    .push(format!("{} was poisoned!", self.mons[foe].name));
-            }
-            "EFFECT_BURN_HIT"
-                if self.mons[foe].status == 0
-                    && !self.mons[foe].types.contains(&10)
-                    && self.mons[foe].ability != 41 =>
-            {
-                self.mons[foe].status = 1 << 4;
-                self.log
-                    .push(format!("{} was burned!", self.mons[foe].name));
-            }
-            "EFFECT_FREEZE_HIT"
-                if self.mons[foe].status == 0
-                    && !self.mons[foe].types.contains(&15)
-                    && self.mons[foe].ability != 40 =>
-            {
-                // The source also rejects freeze in harsh sunlight. Weather is
-                // not represented by this bounded battle state yet.
-                self.mons[foe].status = 1 << 5;
-                self.log
-                    .push(format!("{} was frozen solid!", self.mons[foe].name));
-            }
-            "EFFECT_PARALYZE_HIT" if self.mons[foe].status == 0 && self.mons[foe].ability != 7 => {
-                self.mons[foe].status = 1 << 6;
-                self.log.push(format!(
-                    "{} is paralyzed! It may be unable to move!",
-                    self.mons[foe].name
-                ));
-            }
-            "EFFECT_CONFUSE_HIT"
-                if self.mons[foe].status2 & 7 == 0 && self.mons[foe].ability != 20 =>
-            {
-                self.mons[foe].status2 |= u32::from(self.rng.next() % 4 + 2);
-                self.log
-                    .push(format!("{} became confused!", self.mons[foe].name));
-            }
-            _ => {}
-        }
-    }
-    /// The status moves (BL-2968 batch 2): EFFECT_PARALYZE (STUN SPORE, THUNDER WAVE), EFFECT_POISON
-    /// (POISON POWDER) and EFFECT_CONFUSE (SUPERSONIC), with BattleScript_EffectParalyze, EffectPoison and
-    /// EffectConfuse's checks in their order (the hit has been rolled already) and FireRed's lines.
-    fn status_move(&mut self, mv: &Move, foe: usize) {
-        let name = self.mons[foe].name.clone();
-        let (ability, status) = (self.mons[foe].ability, self.mons[foe].status);
-        let substitute = self.mons[foe].status2 & (1 << 24) != 0;
-        let line = match mv.effect.as_str() {
-            "EFFECT_PARALYZE" => {
-                // Cmd_typecalc: THUNDER WAVE does not affect GROUND.
-                let immune = type_matchup(mv.move_type, self.mons[foe].types[0]) == 0
-                    || type_matchup(mv.move_type, self.mons[foe].types[1]) == 0;
-                if ability == 7 {
-                    format!("{name}'s LIMBER prevents paralysis!")
-                } else if substitute {
-                    "But it failed!".into()
-                } else if immune {
-                    format!("It doesn't affect {name}\u{2026}")
-                } else if status & (1 << 6) != 0 {
-                    format!("{name} is already paralyzed!")
-                } else if status != 0 {
-                    "But it failed!".into()
-                } else if self.safeguard_turns[foe] != 0 {
-                    format!("{name}'s party is protected by SAFEGUARD!")
-                } else {
-                    self.mons[foe].status = 1 << 6;
-                    format!("{name} is paralyzed! It may be unable to move!")
-                }
-            }
-            "EFFECT_POISON" => {
-                if ability == 17 {
-                    format!("{name}'s IMMUNITY prevents poisoning!")
-                } else if substitute {
-                    "But it failed!".into()
-                } else if status & ((1 << 3) | (1 << 7)) != 0 {
-                    format!("{name} is already poisoned.")
-                } else if self.mons[foe].poison_immune {
-                    format!("It doesn't affect {name}\u{2026}")
-                } else if status != 0 {
-                    "But it failed!".into()
-                } else if self.safeguard_turns[foe] != 0 {
-                    format!("{name}'s party is protected by SAFEGUARD!")
-                } else {
-                    self.mons[foe].status = 1 << 3;
-                    format!("{name} was poisoned!")
-                }
-            }
-            "EFFECT_CONFUSE" => {
-                if ability == 20 {
-                    format!("{name}'s OWN TEMPO prevents confusion!")
-                } else if substitute {
-                    "But it failed!".into()
-                } else if self.mons[foe].status2 & 7 != 0 {
-                    format!("{name} is already confused!")
-                } else if self.safeguard_turns[foe] != 0 {
-                    format!("{name}'s party is protected by SAFEGUARD!")
-                } else {
-                    self.mons[foe].status2 |= u32::from(self.rng.next() % 4 + 2);
-                    format!("{name} became confused!")
-                }
-            }
-            _ => return,
-        };
-        self.log.push(line);
-    }
-    fn apply_absorb(&mut self, mv: &Move, actor: usize, foe: usize, dealt: u16) -> bool {
-        if mv.effect != "EFFECT_ABSORB" || dealt == 0 {
-            return false;
-        }
-        // Cmd_negativedamage uses actual HP dealt and integer division. It does
-        // not force a minimum, so one point of damage restores zero HP.
-        let drain = dealt / 2;
-        if self.mons[foe].ability == 64 {
-            self.mons[actor].hp = self.mons[actor].hp.saturating_sub(drain);
-            self.log.push(format!(
-                "{} sucked up the liquid ooze! {drain} damage",
-                self.mons[actor].name
-            ));
-            self.mons[actor].hp == 0
-        } else {
-            let missing = self.mons[actor].stats[0].saturating_sub(self.mons[actor].hp);
-            let healed = drain.min(missing);
-            self.mons[actor].hp += healed;
-            self.log.push(format!(
-                "{} had its energy drained! {healed} HP restored",
-                self.mons[foe].name
-            ));
-            false
-        }
-    }
-    fn paralysis_stops(&mut self, actor: usize) -> bool {
-        if self.mons[actor].status & (1 << 6) == 0 || self.rng.next() % 4 != 0 {
-            return false;
-        }
-        self.log.push(format!(
-            "{} is paralyzed! It can't move!",
-            self.mons[actor].name
-        ));
-        self.unable[actor] = true;
-        true
-    }
-    fn confusion_stops(&mut self, actor: usize, data: &Data) -> bool {
-        if self.mons[actor].status2 & 7 == 0 {
-            return false;
-        }
-        self.mons[actor].status2 -= 1;
-        if self.mons[actor].status2 & 7 == 0 {
-            self.log.push(format!(
-                "{} snapped out of confusion!",
-                self.mons[actor].name
-            ));
-            return false;
-        }
-        self.log
-            .push(format!("{} is confused!", self.mons[actor].name));
-        if self.rng.next() & 1 != 0 {
-            return false;
-        }
-        let base = base_damage(&self.mons[actor], &self.mons[actor], 40, 0, false);
-        let damage = (base * (100 - self.rng.next() % 16) as u32 / 100).max(1) as u16;
-        self.mons[actor].hp = self.mons[actor].hp.saturating_sub(damage);
-        self.log
-            .push(format!("It hurt itself in its confusion! {damage} damage"));
-        self.unable[actor] = true;
-        if self.mons[actor].hp == 0 {
-            self.resolve_faint(data, actor ^ 1);
-        }
-        true
-    }
-    fn sleep_stops(&mut self, actor: usize) -> bool {
-        if self.mons[actor].status & 7 == 0 {
-            return false;
-        }
-        if self.mons[actor].ability != 43 && self.mons.iter().any(|mon| mon.status2 & 0x70 != 0) {
-            self.mons[actor].status &= !7;
-            self.mons[actor].status2 &= !(1 << 27);
-            self.log
-                .push(format!("{} woke up in the uproar!", self.mons[actor].name));
-            return false;
-        }
-        let decrement = if self.mons[actor].ability == 48 { 2 } else { 1 };
-        let turns = self.mons[actor].status & 7;
-        self.mons[actor].status = if turns < decrement {
-            self.mons[actor].status & !7
-        } else {
-            self.mons[actor].status - decrement
-        };
-        if self.mons[actor].status & 7 != 0 {
-            self.log
-                .push(format!("{} is fast asleep.", self.mons[actor].name));
-            true
-        } else {
-            self.mons[actor].status2 &= !(1 << 27);
-            self.log.push(format!("{} woke up!", self.mons[actor].name));
-            false
-        }
-    }
-    fn freeze_stops(&mut self, actor: usize, thawing_move: bool) -> bool {
-        if self.mons[actor].status & (1 << 5) == 0 {
-            return false;
-        }
-        if self.rng.next() % 5 == 0 {
-            self.mons[actor].status &= !(1 << 5);
-            self.log
-                .push(format!("{} thawed out!", self.mons[actor].name));
-            return false;
-        }
-        // BattleScript_MoveUsedIsFrozen defers thawing moves until the later
-        // canceller stage, after confusion and paralysis have had their turn.
-        if thawing_move {
-            return false;
-        }
-        self.log
-            .push(format!("{} is frozen solid!", self.mons[actor].name));
-        true
-    }
-    /// A flinch (set only by the new engine's added effects, M3) stops the move and is used up; any flinch
-    /// left from the last turn is cleared when a turn starts (TurnValuesCleanUp).
-    fn flinch_stops(&mut self, actor: usize) -> bool {
-        if self.mons[actor].status2 & (1 << 3) == 0 {
-            return false;
-        }
-        self.mons[actor].status2 &= !(1 << 3);
-        self.unable[actor] = true;
-        self.cancel_multi_turn(actor);
-        self.log.push(format!("{} flinched!", self.mons[actor].name));
-        true
-    }
     fn clear_flinches(&mut self) {
         for mon in &mut self.mons {
             mon.status2 &= !(1 << 3);
@@ -3321,29 +2949,25 @@ impl Battle {
     /// move.
     /// The battle's start on the new engine (the switch on and the battle its, D-222): TryDoEventsBeforeFirstTurn's
     /// abilities (INTIMIDATE). Called once both leads are in. Today's rules have none (D-221).
-    pub fn begin(&mut self) {
+    /// An engine error is returned for the battle screen to show (E-1d: never printed and passed over).
+    pub fn begin(&mut self) -> Result<(), String> {
         // TryDoEventsBeforeFirstTurn's ITEMEFFECT_ON_SWITCH_IN for both (battle_main.c 2893-2898): AMULET COIN.
         self.prize_doubled |= self.mons.iter().any(|m| m.double_prize);
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
-            if let Err(e) = crate::engine::battle_start(self, all) {
-                eprintln!("[engine] {e}; no start-of-battle abilities");
-            }
-        }
+        crate::engine::battle_start(self, engine_data()?)
     }
-    pub fn send_in(&mut self, side: usize, mon: Mon) {
+    /// A Pokémon sent in: Cmd_switchineffects on the engine (INTIMIDATE, SPIKES, the switch-in items). `data` is the
+    /// battle's own (its rules' numbers), for a faint the coming-in causes. An engine error is returned for the battle
+    /// screen to show (E-1d: never printed and passed over).
+    pub fn send_in(&mut self, data: &Data, side: usize, mon: Mon) -> Result<(), String> {
         self.enter(side, mon);
-        // Cmd_switchineffects' abilities (INTIMIDATE) on the new engine (D-222); today's rules have none (D-221).
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
-            if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
-                eprintln!("[engine] {e}; no switch-in abilities");
-            }
-        }
+        crate::engine::switch_in_effects(self, engine_data()?, side)?;
         // E-1b (#98's read): one that fainted on SPIKES as it came in takes the faint path at once
-        // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon): the field then sends in the next
-        // one, or the battle ends, as after any faint.
+        // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon), with the battle's own data (its
+        // rules' yields): the field then sends in the next one, or the battle ends, as after any faint.
         if self.mons[side].hp == 0 && self.winner.is_none() {
-            self.resolve_faint(&Data::source(), side ^ 1);
+            self.resolve_faint(data, side ^ 1);
         }
+        Ok(())
     }
     /// Cmd_givepaydaymoney (battle_script_commands.c 7064-7080), at a battle the player won (BattleScript_PayDayMoneyAnd
     /// PickUpItems): PAY DAY's coins times gBattleStruct->moneyMultiplier (an AMULET COIN's two), with FireRed's line,
@@ -3391,7 +3015,13 @@ impl Battle {
     pub fn enter_passing(&mut self, side: usize, mon: Mon) {
         let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
         let foe_aims = self.sure_hit_by[side ^ 1] == Some(side) && self.mons[side ^ 1].status3 & (0b11 << 3) != 0;
+        // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
+        // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
+        let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
+        let foe_trapped = self.mons[side ^ 1].status2 & (1 << 26);
         self.enter(side, mon);
+        (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
+        self.mons[side ^ 1].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
         new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
@@ -3441,7 +3071,7 @@ impl Battle {
         self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
         self.last_resulting_move[side] = None;
-        // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (no BATON PASS yet).
+        // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (BATON PASS keeps them: enter_passing).
         (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
         self.last_taken[side] = None;
         self.mons[side].status2 &= !(1 << 24);
@@ -3460,16 +3090,17 @@ impl Battle {
     /// what FireRed reads: 2 at the end of the turn it came in (no SPEED BOOST), 1 through its first turn of its
     /// own (FAKE OUT works), 0 after. M4 note 20: the countdown moves to the turn's end when the turn code is
     /// rebuilt, and this goes back to `send_in`.
-    pub fn switch_in(&mut self, side: usize, mon: Mon) {
-        self.send_in(side, mon);
+    pub fn switch_in(&mut self, data: &Data, side: usize, mon: Mon) -> Result<(), String> {
+        self.send_in(data, side, mon)?;
         self.first_turn[side] = 3;
+        Ok(())
     }
     /// Cmd_switchoutabilities (battle_script_commands.c 9196-9212) for the Pokémon leaving by choice or by
     /// BATTLE STYLE SHIFT (BattleScript_DoSwitchOut 3063, BattleScript_FaintedMonTryChoose 2860; not one that
     /// fainted): NATURAL CURE clears its status, silently. Only on the new engine (the switch on and the battle
     /// its, D-222); today's rules are not patched (D-221). Call it before the leaving Pokémon is written back.
     pub fn switch_out_abilities(&mut self, side: usize) {
-        let engine = crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self);
+        let engine = crate::engine::active().is_some();
         if engine && self.mons[side].ability == 30 {
             self.mons[side].status = 0;
         }
@@ -3495,7 +3126,6 @@ impl Battle {
     pub fn ai_view(&self) -> AiView {
         let all = crate::engine::active();
         AiView {
-            engine: all.is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self),
             recorded_ability: self.ability_record,
             side_status: [1, 0].map(|side| {
                 u32::from(self.reflect_turns[side] != 0)
@@ -3570,7 +3200,7 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_old_rules_out(side, i) || self.is_rules_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_rules_out(side, i)
     }
     /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
     /// added move) stays in its slot with its PP and cannot be chosen.
@@ -3579,23 +3209,11 @@ impl Battle {
             crate::added_moves::is_added(m) && !crate::engine::active().is_some_and(|all| crate::engine::claims(all, m, self.split))
         })
     }
-    /// E-1c (D-368 point 2): the two sets of battle code are never mixed in one battle. In a battle today's rules play
-    /// (one whose Pokemon has an ability not built whole, D-222) a move outside today's battle data cannot be chosen:
-    /// they cannot play it, and the engine never plays half a battle. (None of the 55 kinds that battle today can
-    /// bring that about.)
-    pub(crate) fn is_old_rules_out(&self, side: usize, i: usize) -> bool {
-        static TODAY: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
-        let on_engine = crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self);
-        !on_engine
-            && crate::engine::active().is_some()
-            && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && !TODAY.get_or_init(|| Data::source().moves.into_keys().collect()).contains(m))
-    }
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
     pub(crate) fn is_choiced_out(&self, side: usize, i: usize) -> bool {
         self.choiced_move[side].as_ref().is_some_and(|c| self.mons[side].moves.get(i) != Some(c))
             && crate::engine::active()
-                .filter(|_| self.flags & 3 == 3)
                 .and_then(|all| crate::engine::mon_held(all, &self.mons[side]))
                 .is_some_and(|h| h.effect == "HOLD_EFFECT_CHOICE_BAND")
     }
@@ -3655,129 +3273,12 @@ impl Battle {
             }
         }
     }
-    /// STRUGGLE's recoil on today's rules (BattleScript_EffectRecoil, MOVE_EFFECT_RECOIL_25: a quarter of what it
-    /// dealt, at least 1; ROCK HEAD does not stop it for STRUGGLE): "is hit with recoil!"; the battle ends if a
-    /// side faints. The recoil script's tryfaintmon for the user runs before the target's; with both last
-    /// Pokemon down checkteamslost gives LOST and WON, B_OUTCOME_DREW, which ends as a loss
-    /// (battle_script_commands.c 3385-3413, battle_main.c 585): the player's side is checked first. True when it
-    /// ended.
-    fn struggle_recoil(&mut self, data: &Data, actor: usize, dealt: u16) -> bool {
-        let foe = actor ^ 1;
-        let recoil = (dealt / 4).max(1).min(self.mons[actor].hp);
-        self.mons[actor].hp -= recoil;
-        self.log.push(format!("{} is hit with recoil! {recoil} damage", self.mons[actor].name));
-        let _ = foe;
-        if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
-            self.resolve_both_down(data, actor);
-            return true;
-        }
-        if self.mons[0].hp == 0 {
-            self.resolve_faint(data, 1);
-            return true;
-        }
-        if self.mons[1].hp == 0 {
-            self.resolve_faint(data, 0);
-            return true;
-        }
-        false
-    }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
         self.rollout_timer[side] = 0;
         self.fury_cutter[side] = 0;
         self.mons[side].status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
         self.mons[side].status3 &= !SEMI_INVULNERABLE;
-    }
-    /// CANCELLER_RECHARGE: the turn after a recharge move goes to recharging.
-    fn recharge_stops(&mut self, actor: usize) -> bool {
-        if self.mons[actor].status2 & (1 << 22) == 0 {
-            return false;
-        }
-        self.mons[actor].status2 &= !(1 << 22);
-        self.recharge_timer[actor] = 0;
-        self.cancel_multi_turn(actor);
-        self.log.push(format!("{} must recharge!", self.mons[actor].name));
-        true
-    }
-    fn thaw_for_move(&mut self, actor: usize, effect: &str) {
-        if effect == "EFFECT_THAW_HIT" && self.mons[actor].status & (1 << 5) != 0 {
-            self.mons[actor].status &= !(1 << 5);
-            self.log
-                .push(format!("{} thawed out!", self.mons[actor].name));
-        }
-    }
-    fn thaw_from_fire_hit(
-        &mut self,
-        mv: &Move,
-        attacker: usize,
-        target: usize,
-        damage: u16,
-        no_effect: bool,
-    ) {
-        if attacker != target
-            && mv.move_type == 10
-            && damage != 0
-            && !no_effect
-            && self.mons[target].hp != 0
-            && self.mons[target].status & (1 << 5) != 0
-        {
-            self.mons[target].status &= !(1 << 5);
-            self.log
-                .push(format!("{} thawed out!", self.mons[target].name));
-        }
-    }
-    fn sleep_move_blocked(&mut self, foe: usize) -> bool {
-        let foe_name = self.mons[foe].name.clone();
-        if self.mons[foe].ability == 43 {
-            self.log
-                .push(format!("{foe_name}'s Soundproof blocks Sing!"));
-        } else if self.mons[foe].status2 & (1 << 24) != 0 {
-            self.log.push("But it failed!".into());
-        } else if self.mons[foe].status & 7 != 0 {
-            self.log.push(format!("{foe_name} is already asleep!"));
-        } else if self.mons.iter().any(|mon| mon.status2 & 0x70 != 0)
-            || matches!(self.mons[foe].ability, 15 | 72)
-        {
-            self.log.push(format!("{foe_name} stayed awake!"));
-        } else if self.mons[foe].status != 0 {
-            self.log.push("But it failed!".into());
-        } else {
-            return false;
-        }
-        true
-    }
-    fn apply_sleep(&mut self, foe: usize) {
-        self.mons[foe].status = u32::from((self.rng.next() & 3) + 2);
-        self.log
-            .push(format!("{} fell asleep!", self.mons[foe].name));
-    }
-    fn set_safeguard(&mut self, actor: usize) -> bool {
-        if self.safeguard_turns[actor] != 0 {
-            self.log.push("But it failed!".into());
-            return false;
-        }
-        self.safeguard_turns[actor] = 5;
-        self.log.push(if actor == 0 {
-            "Your team became cloaked in a mystical veil!".into()
-        } else {
-            "The foe's team became cloaked in a mystical veil!".into()
-        });
-        true
-    }
-    fn tick_safeguard(&mut self) {
-        for side in 0..2 {
-            if self.safeguard_turns[side] == 0 {
-                continue;
-            }
-            self.safeguard_turns[side] -= 1;
-            if self.safeguard_turns[side] == 0 {
-                self.log.push(if side == 0 {
-                    "Your team's Safeguard faded!".into()
-                } else {
-                    "The foe's Safeguard faded!".into()
-                });
-            }
-        }
     }
     /// Both last Pokemon down after `first`'s move: DESTINY BOND's taker (tryfaintmon BS_ATTACKER inside
     /// BattleScript_DestinyBondTakesLife runs before the target's BattleScript_FaintTarget, battle_script_commands.c
@@ -3808,7 +3309,7 @@ impl Battle {
             return Ok(());
         }
         // An engine error stops the battle with its name, as at every other step (#92 read): never swallowed.
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+        if let Some(all) = crate::engine::active() {
             crate::engine::end_of_turn_effects(self, all)?;
             self.end_turn_owed = true;
         }
@@ -3828,7 +3329,7 @@ impl Battle {
             return Ok(());
         }
         // An engine error is the caller's to show (#92 read): never swallowed.
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+        if let Some(all) = crate::engine::active() {
             crate::engine::turn_end_wishes(self, all)?;
             if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
@@ -3882,7 +3383,7 @@ impl Battle {
         // The held items of Cmd_getexp and MonGainEVs on the new engine's battles (D-275; today's rules are not
         // patched, D-221): EXP SHARE (its holders on the team share half), LUCKY EGG, MACHO BRACE, and the EV caps.
         // The benched participants and holders are the field's (exp_share, exp_share_holder).
-        let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self));
+        let engine = crate::engine::active();
         let held = engine.and_then(|all| crate::engine::mon_held(all, &self.mons[0])).filter(|h| crate::engine_items::built(Some(h)));
         // Under the EXP. SHARE row ON the item does nothing (ES-4): no holder halves anyone's share.
         let held = held.filter(|h| !(self.team_share && h.effect == "HOLD_EFFECT_EXP_SHARE"));
@@ -3911,70 +3412,16 @@ impl Battle {
             self.log.push(format!("{p_name} grew to level {level}!"));
         }
     }
-    fn end_turn_status_damage(&mut self, data: &Data) {
-        // M3 (hidden switch): the engine's end of the turn, in the source's order (engine::end_of_turn); then the
-        // faints, the first in that order resolved (M4 note 10 for both at once).
-        // D-222: only in a battle whose Pokémon all have abilities built whole, as at the two move seams.
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
-            match crate::engine::end_of_turn(self, all) {
-                Ok(()) => {
-                    if self.mons[0].hp == 0 {
-                        self.resolve_faint(data, 1);
-                    } else if self.mons[1].hp == 0 {
-                        self.resolve_faint(data, 0);
-                    }
-                    return;
-                }
-                Err(e) => {
-                    eprintln!("[engine] {e}; the old end of the turn instead");
-                }
-            }
+    /// The end of the turn (engine::end_of_turn, in FireRed's order); then the faints, the first in that order resolved
+    /// (M4 note 10 for both at once). An engine error stops the battle with its name (E-1d: nothing falls back).
+    fn end_turn_status_damage(&mut self, data: &Data) -> Result<(), String> {
+        crate::engine::end_of_turn(self, engine_data()?)?;
+        if self.mons[0].hp == 0 {
+            self.resolve_faint(data, 1);
+        } else if self.mons[1].hp == 0 {
+            self.resolve_faint(data, 0);
         }
-        for battler in 0..2 {
-            if self.mons[battler].hp == 0 {
-                continue;
-            }
-            // ENDTURN_LEECH_SEED: the seeded one loses an eighth of its most HP (at least 1) and the one that
-            // seeded it gains what it lost, while both stand (LIQUID OOZE is the new engine's).
-            let seed = self.mons[battler].status3;
-            let seeder = (seed & 0b11) as usize;
-            if seed & (1 << 2) != 0 && self.mons[seeder].hp != 0 {
-                let lost = (self.mons[battler].stats[0] / 8).max(1).min(self.mons[battler].hp);
-                self.mons[battler].hp -= lost;
-                self.mons[seeder].hp = (self.mons[seeder].hp + lost).min(self.mons[seeder].stats[0]);
-                self.log.push(format!("{}'s health is sapped by LEECH SEED! {lost} damage", self.mons[battler].name));
-                if self.mons[battler].hp == 0 {
-                    self.resolve_faint(data, battler ^ 1);
-                    break;
-                }
-            }
-            let (damage, cause) = if self.mons[battler].status & (1 << 3) != 0 {
-                ((self.mons[battler].stats[0] / 8).max(1), "poison")
-            } else if self.mons[battler].status & (1 << 7) != 0 {
-                let base = (self.mons[battler].stats[0] / 16).max(1);
-                if self.mons[battler].status & 0xf00 != 0xf00 {
-                    self.mons[battler].status += 1 << 8;
-                }
-                let counter = ((self.mons[battler].status & 0xf00) >> 8) as u16;
-                (base.saturating_mul(counter), "poison")
-            } else if self.mons[battler].status & (1 << 4) != 0 {
-                ((self.mons[battler].stats[0] / 8).max(1), "its burn")
-            } else {
-                continue;
-            };
-            self.mons[battler].hp = self.mons[battler].hp.saturating_sub(damage);
-            self.log.push(format!(
-                "{} is hurt by {cause}! {damage} damage",
-                self.mons[battler].name,
-            ));
-            if self.mons[battler].hp == 0 {
-                self.resolve_faint(data, battler ^ 1);
-                break;
-            }
-        }
-        if self.winner.is_none() {
-            self.tick_safeguard();
-        }
+        Ok(())
     }
     pub fn enemy_turn(&mut self, data: &Data) -> Result<(), String> {
         let out = self.enemy_turn_with(data);
@@ -4003,181 +3450,20 @@ impl Battle {
         let id = self.mons[1].moves[slot].clone();
         self.chosen_move = [None, Some(id.clone())];
         crate::engine::turn_starts(self)?;
-        let mv = &data.move_data(&id).ok_or_else(|| format!("no data for {id}"))?;
-        // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
-        // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
-        let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::battle_whole(self));
-        if engine.is_none()
-            && (self.sleep_stops(1)
-                || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
-                || self.recharge_stops(1)
-                || self.flinch_stops(1)
-                || self.confusion_stops(1, data)
-                || self.paralysis_stops(1))
-        {
-            self.last_resulting_move[1] = None;
-            if self.winner.is_none() {
-                self.end_turn_status_damage(data);
-            }
-            return Ok(());
+        // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
+        // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
+        let all = engine_data()?;
+        if !crate::engine::claims(all, &id, self.split) {
+            return Err(format!("{id} is not on the battle engine yet"));
         }
-        if engine.is_none() {
-            self.last_resulting_move[1] = Some(id.clone());
-        }
-        if engine.is_none() {
-            self.thaw_for_move(1, &mv.effect);
-        }
-        if let Some(all) = engine {
-            crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
-            if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
-                self.resolve_turn_faints(data, 1)?;
-            } else {
-                self.end_turn_status_damage(data);
-            }
-            return Ok(());
-        }
-        self.mons[1].pp[slot] = self.mons[1].pp[slot].saturating_sub(1);
-        self.mons[1].last_move = Some(id.clone());
-        self.used.push((self.log.len(), 1));
-        self.log.push(format!(
-            "{} used {}!",
-            self.mons[1].name,
-            id.trim_start_matches("MOVE_").replace('_', " ")
-        ));
-        if mv.effect == "EFFECT_SLEEP" && self.sleep_move_blocked(0) {
-            self.end_turn_status_damage(data);
-            return Ok(());
-        }
-        let (hit, critical) = accuracy_and_critical(
-            mv,
-            1,
-            self.flags,
-            &self.mons[1],
-            &self.mons[0],
-            &mut self.rng,
-        );
-        if !hit {
-            self.log.push("The attack missed!".into());
-            self.end_turn_status_damage(data);
-            return Ok(());
-        }
-        if mv.power != 0 {
-            let (base, effectiveness) = if id == STRUGGLE {
-                (base_damage_as(&self.mons[1], &self.mons[0], self.move_power(mv), mv.move_type, critical, is_physical(self.split, mv)), 10)
-            } else {
-                typed_damage_as(
-                    &self.mons[1],
-                    &self.mons[0],
-                    self.move_power(mv),
-                    mv.move_type,
-                    critical,
-                    is_physical(self.split, mv),
-                )
-            };
-            let random = (100 - self.rng.next() % 16) as u32;
-            let damage = if base == 0 {
-                0
-            } else {
-                (base * random / 100).max(1) as u16
-            };
-            let hp_before = self.mons[0].hp;
-            self.mons[0].hp = self.mons[0].hp.saturating_sub(damage);
-            self.taken_damage[0] += u32::from(damage);
-            self.taken_by[0] = 1;
-            let dealt = hp_before - self.mons[0].hp;
-            self.record_hit(0, 1, dealt, is_physical(self.split, mv));
-            self.log.push(format!(
-                "{} damage{}",
-                damage,
-                if critical { " - critical hit!" } else { "" }
-            ));
-            self.log_effectiveness(effectiveness, 0);
-            self.damaging_secondary(mv, 0, effectiveness == 0);
-            self.thaw_from_fire_hit(mv, 1, 0, damage, effectiveness == 0);
-            if self.apply_absorb(mv, 1, 0, dealt) {
-                self.resolve_faint(data, 0);
-                return Ok(());
-            }
-            if id == STRUGGLE && self.struggle_recoil(data, 1, dealt) {
-                return Ok(());
-            }
+        crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
+        if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
+            self.resolve_turn_faints(data, 1)?;
         } else {
-            match mv.effect.as_str() {
-                "EFFECT_ATTACK_DOWN" => {
-                    if self.mons[0].stages[0] == 0 {
-                        self.log.push("The stat cannot fall any lower!".into());
-                    } else {
-                        self.mons[0].stages[0] -= 1;
-                        self.log
-                            .push(format!("{}'s Attack fell!", self.mons[0].name));
-                    }
-                }
-                "EFFECT_DEFENSE_DOWN" => {
-                    if self.mons[0].stages[1] == 0 {
-                        self.log.push("The stat cannot fall any lower!".into());
-                    } else {
-                        self.mons[0].stages[1] -= 1;
-                        self.log
-                            .push(format!("{}'s Defense fell!", self.mons[0].name));
-                    }
-                }
-                "EFFECT_DEFENSE_UP" => {
-                    if self.mons[1].stages[1] == 12 {
-                        self.log
-                            .push(format!("{}'s Defense won't go higher!", self.mons[1].name));
-                    } else {
-                        self.mons[1].stages[1] += 1;
-                        self.log
-                            .push(format!("{}'s Defense rose!", self.mons[1].name));
-                    }
-                }
-                "EFFECT_RESTORE_HP" => {
-                    self.restore_half_hp(1);
-                }
-                "EFFECT_DEFENSE_CURL" => self.defense_curl(1),
-                "EFFECT_WATER_SPORT" => {
-                    self.water_sport(1);
-                }
-                "EFFECT_TELEPORT" => {
-                    if self.teleport(1) {
-                        return Ok(());
-                    }
-                }
-                "EFFECT_SPEED_DOWN" => {
-                    if self.mons[0].stages[2] == 0 {
-                        self.log.push("The stat cannot fall any lower!".into());
-                    } else {
-                        self.mons[0].stages[2] -= 1;
-                        self.log
-                            .push(format!("{}'s Speed fell!", self.mons[0].name));
-                    }
-                }
-                "EFFECT_ACCURACY_DOWN" => {
-                    if self.mons[0].stages[5] == 0 {
-                        self.log.push("The stat cannot fall any lower!".into());
-                    } else {
-                        self.mons[0].stages[5] -= 1;
-                        self.log
-                            .push(format!("{}'s Accuracy fell!", self.mons[0].name));
-                    }
-                }
-                "EFFECT_SLEEP" if self.safeguard_turns[0] != 0 => {
-                    self.log.push("Safeguard protected the target!".into());
-                }
-                "EFFECT_SLEEP" => self.apply_sleep(0),
-                "EFFECT_SAFEGUARD" => {
-                    self.set_safeguard(1);
-                }
-                "EFFECT_PARALYZE" | "EFFECT_POISON" | "EFFECT_CONFUSE" => self.status_move(&mv, 0),
-                _ => {}
-            }
+            self.end_turn_status_damage(data)?;
         }
-        if self.mons[0].hp == 0 {
-            self.resolve_faint(data, 1);
-        } else {
-            self.end_turn_status_damage(data);
-        }
-        Ok(())
+        return Ok(());
+    
     }
     pub fn play(&mut self, data: &Data, player_slot: usize) -> Result<(), String> {
         let out = self.play_with(data, player_slot);
@@ -4218,10 +3504,6 @@ impl Battle {
             }
             if self.is_taunted_out(0, player_slot) {
                 refusal = Some(format!("{name} can't use {m} after the TAUNT!"));
-            }
-            // E-1c (D-368): a move today's rules cannot play, in a battle they play.
-            if self.is_old_rules_out(0, player_slot) {
-                refusal = Some(format!("{name} can't use {m} in this battle yet!"));
             }
             // MW-1 (MA-W): an added move the rules do not claim; with MODERN BATTLES off, the row is named.
             if self.is_rules_out(0, player_slot) {
@@ -4268,7 +3550,7 @@ impl Battle {
         let e_mv = &self.mons[1].moves[slots[1]];
         // Today's rules know one priority move, QUICK ATTACK; with the new engine on, every move has FireRed's
         // (gBattleMoves[].priority: PROTECT, DETECT and ENDURE +3, ...), whichever engine runs it.
-        let engine_on = crate::engine::active().filter(|_| self.flags & 3 == 3);
+        let engine_on = crate::engine::active();
         let priority = |id: &str| match engine_on {
             Some(all) => all.moves.get(id).map_or(0, |m| m.priority),
             None => i32::from(id == "MOVE_QUICK_ATTACK"),
@@ -4278,7 +3560,7 @@ impl Battle {
         // Weather is only ever up on the new engine (its moves set it); today's rules see 0.
         let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
         // With the held items on the engine's path (MACHO BRACE, QUICK CLAW; D-275).
-        let held = |side: usize| engine_on.filter(|_| crate::engine::battle_whole(self)).and_then(|_| engine_held(&self.mons[side]));
+        let held = |side: usize| engine_on.and_then(|_| engine_held(&self.mons[side]));
         let p_speed = strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status);
         let e_speed = strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status);
         let first = if p_prio != e_prio {
@@ -4302,240 +3584,24 @@ impl Battle {
                 break;
             }
             let id = self.mons[actor].moves[slots[actor]].clone();
-            let mv = &data.move_data(&id).ok_or_else(|| format!("no data for {id}"))?;
-            // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
-            // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
-            // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
-            let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::battle_whole(self));
-            if engine.is_none()
-                && (self.sleep_stops(actor)
-                    || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
-                    || self.recharge_stops(actor)
-                    || self.flinch_stops(actor)
-                    || self.confusion_stops(actor, data)
-                    || self.paralysis_stops(actor))
-            {
-                // gLastResultingMoves for today's rules (the engine's moveend sets it for its moves): a stopped
-                // turn leaves MOVE_UNAVAILABLE, a move that goes ahead is the move.
-                self.last_resulting_move[actor] = None;
-                continue;
+            // E-1d (D-370): every move is the engine's, which checks what stops a Pokémon before its move itself
+            // (attackcanceler, AtkCanceller_UnableToUseMove). A move it does not claim is an error, never another rule.
+            let all = engine_data()?;
+            if !crate::engine::claims(all, &id, self.split) {
+                return Err(format!("{id} is not on the battle engine yet"));
             }
-            if engine.is_none() {
-                self.last_resulting_move[actor] = Some(id.clone());
-            }
-            if engine.is_none() {
-                self.thaw_for_move(actor, &mv.effect);
-            }
-            if let Some(all) = engine {
-                // HandleAction_UseMove (battle_main.c 3994-3999): an ENCORE set earlier this turn takes hold now, as
-                // long as the move is still in its slot; a locked move and STRUGGLE go first.
-                let slot = if self.locked_slot(actor).is_some() || self.mons[actor].moves.get(slots[actor]).map(String::as_str) == Some(STRUGGLE) {
-                    slots[actor]
-                } else {
-                    self.encore_slot(actor).unwrap_or(slots[actor])
-                };
-                crate::engine::run_move_in_turn(self, all, actor, slot, actor == first)?;
-                // A faint ends the turn's actions; the end of the turn and the faint are resolved after the loop
-                // (resolve_turn_faints, BL-3144).
-                if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
-                    engine_faint = Some(actor);
-                    break;
-                }
-                if self.winner.is_some() {
-                    break;
-                }
-                continue;
-            }
-            self.mons[actor].pp[slots[actor]] -= 1;
-            self.mons[actor].last_move = Some(id.clone());
-            self.used.push((self.log.len(), actor));
-            self.log.push(format!(
-                "{} used {}!",
-                self.mons[actor].name,
-                id.trim_start_matches("MOVE_").replace('_', " ")
-            ));
-            if mv.effect == "EFFECT_SLEEP" && self.sleep_move_blocked(foe) {
-                continue;
-            }
-            // Cmd_accuracycheck tests gBattleMoves[ACC_CURR_MOVE=0].power BEFORE
-            // resolving the current move. MOVE_NONE has power 0: preserve this
-            // original first-battle quirk, rather than 'fixing' its RNG calls.
-            let (hit, critical) = accuracy_and_critical(
-                mv,
-                actor,
-                self.flags,
-                &self.mons[actor],
-                &self.mons[foe],
-                &mut self.rng,
-            );
-            if !hit {
-                self.log.push("The attack missed!".into());
-                continue;
-            }
-            if mv.power != 0 {
-                // Cmd_critcalc consumes Random even while tutorial flag gates crits.
-                let (base, effectiveness) = if id == STRUGGLE {
-                    (base_damage_as(&self.mons[actor], &self.mons[foe], self.move_power(mv), mv.move_type, critical, is_physical(self.split, mv)), 10)
-                } else {
-                    typed_damage_as(
-                        &self.mons[actor],
-                        &self.mons[foe],
-                        self.move_power(mv),
-                        mv.move_type,
-                        critical,
-                        is_physical(self.split, mv),
-                    )
-                };
-                let random = (100 - self.rng.next() % 16) as u32;
-                let damage = if base == 0 {
-                    0
-                } else {
-                    (base * random / 100).max(1) as u16
-                };
-                let hp_before = self.mons[foe].hp;
-                self.mons[foe].hp = self.mons[foe].hp.saturating_sub(damage);
-                self.taken_damage[foe] += u32::from(damage);
-                self.taken_by[foe] = actor;
-                let dealt = hp_before - self.mons[foe].hp;
-                self.record_hit(foe, actor, dealt, is_physical(self.split, mv));
-                self.log.push(format!(
-                    "{} damage{}",
-                    damage,
-                    if critical { " - critical hit!" } else { "" }
-                ));
-                self.log_effectiveness(effectiveness, foe);
-                self.damaging_secondary(mv, foe, effectiveness == 0);
-                self.thaw_from_fire_hit(mv, actor, foe, damage, effectiveness == 0);
-                if self.apply_absorb(mv, actor, foe, dealt) {
-                    self.resolve_faint(data, foe);
-                    break;
-                }
-                if id == STRUGGLE && self.struggle_recoil(data, actor, dealt) {
-                    break;
-                }
-                if actor == 0 && self.flags & 1 == 0 {
-                    self.flags |= 1;
-                    self.log
-                        .push("OAK: Inflicting damage is key to any battle.".into());
-                }
+            // HandleAction_UseMove (battle_main.c 3994-3999): an ENCORE set earlier this turn takes hold now, as
+            // long as the move is still in its slot; a locked move and STRUGGLE go first.
+            let slot = if self.locked_slot(actor).is_some() || self.mons[actor].moves.get(slots[actor]).map(String::as_str) == Some(STRUGGLE) {
+                slots[actor]
             } else {
-                match mv.effect.as_str() {
-                    "EFFECT_ATTACK_DOWN" => {
-                        if self.mons[foe].stages[0] == 0 {
-                            self.log.push("The stat cannot fall any lower!".into());
-                        } else {
-                            self.mons[foe].stages[0] -= 1;
-                            self.log
-                                .push(format!("{}'s Attack fell!", self.mons[foe].name));
-                            if actor == 0 && self.flags & 2 == 0 {
-                                self.flags |= 2;
-                                self.log.push(
-                                    "OAK: Lowering the foe's stats can put you at an advantage."
-                                        .into(),
-                                );
-                            }
-                        }
-                    }
-                    "EFFECT_DEFENSE_DOWN" => {
-                        if self.mons[foe].stages[1] == 0 {
-                            self.log.push("The stat cannot fall any lower!".into());
-                        } else {
-                            self.mons[foe].stages[1] -= 1;
-                            self.log
-                                .push(format!("{}'s Defense fell!", self.mons[foe].name));
-                            if actor == 0 && self.flags & 2 == 0 {
-                                self.flags |= 2;
-                                self.log.push(
-                                    "OAK: Lowering the foe's stats can put you at an advantage."
-                                        .into(),
-                                );
-                            }
-                        }
-                    }
-                    "EFFECT_DEFENSE_UP" => {
-                        if self.mons[actor].stages[1] == 12 {
-                            self.log.push(format!(
-                                "{}'s Defense won't go higher!",
-                                self.mons[actor].name
-                            ));
-                        } else {
-                            self.mons[actor].stages[1] += 1;
-                            self.log
-                                .push(format!("{}'s Defense rose!", self.mons[actor].name));
-                        }
-                    }
-                    "EFFECT_RESTORE_HP" => {
-                        self.restore_half_hp(actor);
-                    }
-                    "EFFECT_DEFENSE_CURL" => self.defense_curl(actor),
-                    "EFFECT_WATER_SPORT" => {
-                        self.water_sport(actor);
-                    }
-                    "EFFECT_TELEPORT" => {
-                        if self.teleport(actor) {
-                            break;
-                        }
-                    }
-                    "EFFECT_SPEED_DOWN" => {
-                        if self.mons[foe].stages[2] == 0 {
-                            self.log.push("The stat cannot fall any lower!".into());
-                        } else {
-                            self.mons[foe].stages[2] -= 1;
-                            self.log
-                                .push(format!("{}'s Speed fell!", self.mons[foe].name));
-                            if actor == 0 && self.flags & 2 == 0 {
-                                self.flags |= 2;
-                                self.log.push(
-                                    "OAK: Lowering the foe's stats can put you at an advantage."
-                                        .into(),
-                                );
-                            }
-                        }
-                    }
-                    "EFFECT_ACCURACY_DOWN" => {
-                        if self.mons[foe].stages[5] == 0 {
-                            self.log.push("The stat cannot fall any lower!".into());
-                        } else {
-                            self.mons[foe].stages[5] -= 1;
-                            self.log
-                                .push(format!("{}'s Accuracy fell!", self.mons[foe].name));
-                            if actor == 0 && self.flags & 2 == 0 {
-                                self.flags |= 2;
-                                self.log.push(
-                                    "OAK: Lowering the foe's stats can put you at an advantage."
-                                        .into(),
-                                );
-                            }
-                        }
-                    }
-                    // Cmd_setseeded (battle_script_commands.c): already seeded, it "evaded the attack!"; a GRASS
-                    // target is not affected; else it is seeded for the user (STATUS3_LEECHSEED and the user's
-                    // battler in the low bits). Today's rules had no arm for it and stopped the turn (BL-3087).
-                    "EFFECT_LEECH_SEED" => {
-                        if self.mons[foe].status3 & (1 << 2) != 0 {
-                            self.log.push(format!("{} evaded the attack!", self.mons[foe].name));
-                        } else if self.mons[foe].types.contains(&12) {
-                            self.log.push(format!("It doesn't affect {}...", self.mons[foe].name));
-                        } else {
-                            self.mons[foe].status3 = (self.mons[foe].status3 & !0b11) | (1 << 2) | actor as u32;
-                            self.log.push(format!("{} was seeded!", self.mons[foe].name));
-                        }
-                    }
-                    "EFFECT_SLEEP" if self.safeguard_turns[foe] != 0 => {
-                        self.log.push("Safeguard protected the target!".into());
-                    }
-                    "EFFECT_SLEEP" => self.apply_sleep(foe),
-                    "EFFECT_SAFEGUARD" => {
-                        self.set_safeguard(actor);
-                    }
-                    "EFFECT_PARALYZE" | "EFFECT_POISON" | "EFFECT_CONFUSE" => self.status_move(&mv, foe),
-                    // BattleScript_EffectSplash (battle_scripts_1.s 1168-1177): STRINGID_BUTNOTHINGHAPPENED (BL-3115).
-                    "EFFECT_SPLASH" => self.log.push("But nothing happened!".into()),
-                    _ => return Err("Unsupported move effect".into()),
-                }
-            }
-            if self.mons[foe].hp == 0 {
-                self.resolve_faint(data, actor);
+                self.encore_slot(actor).unwrap_or(slots[actor])
+            };
+            crate::engine::run_move_in_turn(self, all, actor, slot, actor == first)?;
+            // A faint ends the turn's actions; the end of the turn and the faint are resolved after the loop
+            // (resolve_turn_faints, BL-3144).
+            if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
+                engine_faint = Some(actor);
                 break;
             }
             if self.winner.is_some() {
@@ -4545,7 +3611,7 @@ impl Battle {
         if let Some(actor) = engine_faint {
             self.resolve_turn_faints(data, actor)?;
         } else if self.winner.is_none() {
-            self.end_turn_status_damage(data);
+            self.end_turn_status_damage(data)?;
         }
         Ok(())
     }
@@ -4561,6 +3627,35 @@ mod tests {
             m.status = status;
             assert_eq!(m.status_label(), label, "status {status:#x}");
         }
+    }
+    /// E-1d (D-370): every battle is the engine's. A test fails if a caller of the old rules or the engine's switch
+    /// comes back anywhere in the game's code: the switch (its hidden argument, set_on, the flags gate, battle_whole), the
+    /// old-rules refusal, or a removed old-rules step. (The names are built from parts so this test does not find
+    /// itself.)
+    #[test]
+    fn no_caller_of_the_old_rules_comes_back() {
+        let gone: Vec<String> = [
+            ["--new", "-engine"], ["set", "_on("], ["load_for", "_tests("], ["flags & 3", " == 3"], ["battle", "_whole("],
+            ["is_old_rules", "_out("], ["sleep", "_stops("], ["freeze", "_stops("], ["paralysis", "_stops("], ["confusion", "_stops("],
+            ["flinch", "_stops("], ["recharge", "_stops("], ["damaging", "_secondary("], ["status", "_move(&"], ["apply", "_absorb("],
+            ["struggle", "_recoil("], ["set", "_safeguard("], ["tick", "_safeguard("], ["view", ".engine"],
+        ]
+        .iter()
+        .map(|p| p.concat())
+        .collect();
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir("src").unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                for g in &gone {
+                    if text.contains(g.as_str()) {
+                        found.push(format!("{}: {g}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "old-rules callers came back: {found:?}");
     }
     #[test]
     fn matches_original_c_ai_and_damage_vectors() {
@@ -4853,14 +3948,14 @@ mod tests {
         // foe's coin counts too; without one it is not.
         let plain = Mon::from_pokemon(&battle_data, &core_data, &crate::core::Pokemon { held_item: 0, ..mon.clone() }).unwrap();
         let mut b = Battle::new(&battle_data, 1);
-        b.begin();
+        b.begin().unwrap();
         assert!(!b.prize_doubled, "no coin");
-        b.send_in(0, participant.clone());
-        b.send_in(0, plain.clone());
+        b.send_in(&battle_data, 0, participant.clone()).unwrap();
+        b.send_in(&battle_data, 0, plain.clone()).unwrap();
         assert!(b.prize_doubled, "the holder came in, then left");
         let mut foe = Battle::new(&battle_data, 1);
         foe.mons[1] = participant;
-        foe.begin();
+        foe.begin().unwrap();
         assert!(foe.prize_doubled, "the foe's lead holds one");
     }
     /// MIMIC's slot is the battle's only: after the battle the party Pokemon keeps its own move and its PP there.
@@ -4901,85 +3996,6 @@ mod tests {
         fighter.held_item = None;
         fighter.sync_to_pokemon(&mut mon);
         assert_eq!(mon.held_item, 0, "eaten in battle: gone after it");
-    }
-    #[test]
-    fn poison_sting_and_end_turn_poison_follow_source_order() {
-        let data = Data::source();
-        let core_data = crate::core::Data::source();
-        let mut core_rng = crate::core::Rng {
-            state: 0x12345678,
-            calls: 0,
-        };
-        let charmander = crate::core::Pokemon::create(
-            &core_data,
-            &mut core_rng,
-            core_data.id("SPECIES_CHARMANDER").unwrap(),
-            5,
-            31,
-            Some(0),
-            crate::core::OtId::Player,
-            12345,
-        )
-        .unwrap();
-        let bulbasaur = crate::core::Pokemon::create(
-            &core_data,
-            &mut core_rng,
-            core_data.id("SPECIES_BULBASAUR").unwrap(),
-            5,
-            31,
-            Some(0),
-            crate::core::OtId::Player,
-            12345,
-        )
-        .unwrap();
-        let player = Mon::from_pokemon(&data, &core_data, &charmander).unwrap();
-        let immune = Mon::from_pokemon(&data, &core_data, &bulbasaur).unwrap();
-        assert!(!player.poison_immune);
-        assert!(immune.poison_immune);
-
-        let seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() % 100 <= 30
-            })
-            .unwrap();
-        let weedle = Mon::create_at_level(&data, 8, 9, [0; 6], [0; 6], 0);
-        let mut battle = Battle::from_matchup(&data, player, weedle.clone(), seed);
-        battle.damaging_secondary(&data.moves["MOVE_POISON_STING"], 0, false);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[0].status, 1 << 3);
-        let before = battle.mons[0].hp;
-        battle.end_turn_status_damage(&data);
-        assert_eq!(
-            battle.mons[0].hp,
-            before - (battle.mons[0].stats[0] / 8).max(1)
-        );
-
-        let mut protected = Battle::from_matchup(&data, immune, weedle, seed);
-        protected.damaging_secondary(&data.moves["MOVE_POISON_STING"], 0, false);
-        assert_eq!(protected.rng.calls, 1);
-        assert_eq!(protected.mons[0].status, 0);
-
-        protected.mons[0].poison_immune = false;
-        protected.mons[0].status = 1 << 7;
-        let before = protected.mons[0].hp;
-        protected.end_turn_status_damage(&data);
-        assert_eq!(protected.mons[0].status & 0xf00, 1 << 8);
-        assert_eq!(
-            protected.mons[0].hp,
-            before - (protected.mons[0].stats[0] / 16).max(1)
-        );
-
-        protected.mons[0].status = 0;
-        protected.mons[1].status = 1 << 3;
-        protected.mons[1].hp = 1;
-        let experience = protected.mons[0].experience;
-        protected.end_turn_status_damage(&data);
-        assert_eq!(protected.winner, Some(0));
-        assert!(protected.mons[0].experience > experience);
     }
     #[test]
     fn wild_battle_catch_and_flee_mechanics() {
@@ -5137,149 +4153,6 @@ mod tests {
     }
 
     #[test]
-    fn string_shot_speed_stage_changes_turn_order() {
-        let data = Data::source();
-        let player = Mon::create_at_level(&data, 0, 5, [31; 6], [0; 6], 0);
-        let mut caterpie = Mon::create_at_level(&data, 5, 5, [0; 6], [0; 6], 0);
-        caterpie.pp[0] = 0;
-
-        let mut lowered = None;
-        for seed in 0..256 {
-            let mut battle = Battle::from_matchup(&data, player.clone(), caterpie.clone(), seed);
-            battle.enemy_turn(&data).unwrap();
-            if battle.mons[0].stages[2] == 5 {
-                lowered = Some(battle);
-                break;
-            }
-        }
-        let lowered = lowered.expect("String Shot should hit for at least one deterministic seed");
-        assert!(lowered
-            .log
-            .iter()
-            .any(|line| line == "Charmander's Speed fell!"));
-
-        let mut player = player;
-        player.stats[3] = 12;
-        player.stages[2] = 5;
-        let mut caterpie = caterpie;
-        caterpie.stats[3] = 10;
-        caterpie.pp[0] = 35;
-        caterpie.pp[1] = 0;
-        let mut battle = Battle::from_matchup(&data, player, caterpie, 0);
-        assert_eq!(effective_speed(&battle.mons[0]), 8);
-        assert_eq!(effective_speed(&battle.mons[1]), 10);
-        battle.play(&data, 0).unwrap();
-        assert!(battle.log[0].starts_with("Caterpie used "));
-
-        battle.mons[0].stages[2] = 6;
-        battle.mons[0].status = 1 << 6;
-        assert_eq!(effective_speed(&battle.mons[0]), 3);
-    }
-
-    #[test]
-    fn harden_raises_defense_and_uses_no_accuracy_roll() {
-        let data = Data::source();
-        let harden = &data.moves["MOVE_HARDEN"];
-        let mut rng = Rng { state: 7, calls: 0 };
-        let fixture = Battle::new(&data, 0);
-        assert_eq!(
-            accuracy_and_critical(harden, 1, 0, &fixture.mons[1], &fixture.mons[0], &mut rng),
-            (true, false)
-        );
-        assert_eq!(rng.calls, 0);
-
-        let mut player_harden = Battle::new(&data, 11);
-        player_harden.mons[0].moves[0] = "MOVE_HARDEN".into();
-        player_harden.mons[0].pp[0] = harden.pp;
-        player_harden.play(&data, 0).unwrap();
-        assert_eq!(player_harden.mons[0].stages[1], 7);
-        assert!(player_harden
-            .log
-            .iter()
-            .any(|line| line == "Charmander's Defense rose!"));
-
-        let mut capped = Battle::new(&data, 11);
-        capped.mons[0].moves[0] = "MOVE_HARDEN".into();
-        capped.mons[0].pp[0] = harden.pp;
-        capped.mons[0].stages[1] = 12;
-        capped.play(&data, 0).unwrap();
-        assert_eq!(capped.mons[0].stages[1], 12);
-        assert!(capped
-            .log
-            .iter()
-            .any(|line| line == "Charmander's Defense won't go higher!"));
-
-        let mut attacker = capped.mons[1].clone();
-        attacker.level = 50;
-        attacker.stats[1] = 100;
-        let mut defender = capped.mons[0].clone();
-        defender.stats[2] = 50;
-        defender.stages[1] = 6;
-        let before = base_damage(&attacker, &defender, 40, 0, false);
-        defender.stages[1] = 7;
-        assert!(base_damage(&attacker, &defender, 40, 0, false) < before);
-
-        assert_eq!(data.species[6].types, [6, 6]);
-        assert_eq!(data.moves["MOVE_SCRATCH"].move_type, 0);
-        assert!(result_in_byte_list(&data, "AI_CV_DefenseUp_PhysicalTypes", "0").unwrap());
-        assert!(!result_in_byte_list(&data, "AI_CV_DefenseUp_PhysicalTypes", "10").unwrap());
-
-        for seed in 0..256 {
-            let player = Mon::create_at_level(&data, 0, 5, [31; 6], [0; 6], 0);
-            let metapod = Mon::create_at_level(&data, 6, 5, [0; 6], [0; 6], 0);
-            let mut opponent_harden = Battle::from_matchup(&data, player, metapod, seed);
-            opponent_harden.play(&data, 0).unwrap();
-            opponent_harden.play(&data, 0).unwrap();
-            assert_eq!(opponent_harden.mons[1].stages[1], 8);
-            assert_eq!(
-                opponent_harden.mons[0].last_move.as_deref(),
-                Some("MOVE_SCRATCH")
-            );
-        }
-    }
-
-    #[test]
-    fn sand_attack_changes_accuracy_with_source_stage_ratios() {
-        let data = Data::source();
-        let player = Mon::create_at_level(&data, 0, 5, [31; 6], [0; 6], 0);
-        let mut pidgey = Mon::create_at_level(&data, 3, 3, [0; 6], [0; 6], 0);
-        pidgey.pp[0] = 0;
-        let mut battle = Battle::from_matchup(&data, player, pidgey, 0);
-        battle.enemy_turn(&data).unwrap();
-        assert_eq!(battle.mons[0].stages[5], 5);
-        assert!(battle
-            .log
-            .iter()
-            .any(|line| line == "Charmander's Accuracy fell!"));
-
-        let scratch = &data.moves["MOVE_SCRATCH"];
-        let mut saw_stage_miss = false;
-        for seed in 0..1024 {
-            let mut rng = Rng {
-                state: seed,
-                calls: 0,
-            };
-            let (hit, _) =
-                accuracy_and_critical(scratch, 1, 0, &battle.mons[0], &battle.mons[1], &mut rng);
-            if !hit {
-                assert_eq!(rng.calls, 1);
-                saw_stage_miss = true;
-                break;
-            }
-        }
-        assert!(saw_stage_miss);
-
-        battle.mons[0].stages[5] = 6;
-        battle.mons[1].stages[6] = 7;
-        let mut rng = Rng {
-            state: u32::MAX,
-            calls: 0,
-        };
-        let _ = accuracy_and_critical(scratch, 1, 0, &battle.mons[0], &battle.mons[1], &mut rng);
-        assert!(rng.calls >= 1);
-    }
-
-    #[test]
     fn generation_three_move_types_select_physical_or_special_stats() {
         let data = Data::source();
         assert_eq!(data.moves["MOVE_SCRATCH"].move_type, 0);
@@ -5327,472 +4200,6 @@ mod tests {
         attacker.types = [10, 10];
         defender.types = [12, 11]; // Fire's x2 and x0.5 cancel.
         assert_eq!(typed_damage(&attacker, &defender, 40, 10, false).1, 10);
-    }
-
-    #[test]
-    fn ember_burn_uses_source_chance_immunity_damage_and_guts_rules() {
-        let data = Data::source();
-        let ember = &data.moves["MOVE_EMBER"];
-        assert_eq!(ember.secondary_chance, 10);
-
-        let attacker = Mon::create_at_level(&data, 0, 50, [0; 6], [0; 6], 0);
-        let target = Mon::create_at_level(&data, 1, 50, [0; 6], [0; 6], 0);
-        let seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() % 100 <= 10
-            })
-            .unwrap();
-        let mut battle = Battle::from_matchup(&data, attacker, target, seed);
-        battle.damaging_secondary(ember, 1, false);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[1].status, 1 << 4);
-        let before = battle.mons[1].hp;
-        battle.end_turn_status_damage(&data);
-        assert_eq!(battle.mons[1].hp, before - battle.mons[1].stats[0] / 8);
-        assert!(battle
-            .log
-            .iter()
-            .any(|line| line.contains("hurt by its burn")));
-
-        let mut physical_user = battle.mons[0].clone();
-        physical_user.stats[1] = 100;
-        physical_user.stats[4] = 100;
-        physical_user.status = 1 << 4;
-        let mut defender = battle.mons[1].clone();
-        defender.stats[2] = 50;
-        defender.stats[5] = 50;
-        let burned = base_damage(&physical_user, &defender, 40, 0, false);
-        physical_user.status = 0;
-        let healthy = base_damage(&physical_user, &defender, 40, 0, false);
-        assert!(burned < healthy);
-        physical_user.status = 1 << 4;
-        assert_eq!(
-            base_damage(&physical_user, &defender, 40, 10, false),
-            healthy
-        );
-        physical_user.ability = 62;
-        assert_eq!(
-            base_damage(&physical_user, &defender, 40, 0, false),
-            healthy
-        );
-
-        let mut fire_target = defender.clone();
-        fire_target.types = [10, 10];
-        fire_target.status = 0;
-        let mut protected = Battle::from_matchup(&data, battle.mons[0].clone(), fire_target, seed);
-        protected.damaging_secondary(ember, 1, false);
-        assert_eq!(protected.rng.calls, 1);
-        assert_eq!(protected.mons[1].status, 0);
-        protected.mons[1].types = [11, 11];
-        protected.mons[1].ability = 41;
-        protected.rng = Rng {
-            state: seed,
-            calls: 0,
-        };
-        protected.damaging_secondary(ember, 1, false);
-        assert_eq!(protected.rng.calls, 1);
-        assert_eq!(protected.mons[1].status, 0);
-    }
-
-    #[test]
-    fn thunder_shock_paralysis_uses_source_chance_speed_and_action_check() {
-        let data = Data::source();
-        let thunder_shock = &data.moves["MOVE_THUNDER_SHOCK"];
-        assert_eq!(thunder_shock.secondary_chance, 10);
-        let attacker = Mon::create_at_level(&data, 11, 5, [0; 6], [0; 6], 0);
-        let target = Mon::create_at_level(&data, 0, 5, [0; 6], [0; 6], 0);
-        let status_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() % 100 <= 10
-            })
-            .unwrap();
-        let mut battle = Battle::from_matchup(&data, attacker, target, status_seed);
-        let original_speed = effective_speed(&battle.mons[1]);
-        battle.damaging_secondary(thunder_shock, 1, false);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[1].status, 1 << 6);
-        assert_eq!(effective_speed(&battle.mons[1]), original_speed / 4);
-
-        battle.mons[1].status = 0;
-        battle.mons[1].ability = 7;
-        battle.rng = Rng {
-            state: status_seed,
-            calls: 0,
-        };
-        battle.damaging_secondary(thunder_shock, 1, false);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[1].status, 0);
-
-        let stop_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() % 4 == 0
-            })
-            .unwrap();
-        battle.mons[1].ability = 0;
-        battle.mons[1].status = 1 << 6;
-        battle.rng = Rng {
-            state: stop_seed,
-            calls: 0,
-        };
-        assert!(battle.paralysis_stops(1));
-        assert_eq!(battle.rng.calls, 1);
-
-        let mut saw_stopped_turn = false;
-        for seed in 0..2048 {
-            let mut fixture = Battle::new(&data, seed);
-            fixture.mons[0].status = 1 << 6;
-            let pp = fixture.mons[0].pp[0];
-            fixture.play(&data, 0).unwrap();
-            if fixture
-                .log
-                .iter()
-                .any(|line| line == "Charmander is paralyzed! It can't move!")
-            {
-                assert_eq!(fixture.mons[0].pp[0], pp);
-                assert_eq!(fixture.mons[0].last_move, None);
-                saw_stopped_turn = true;
-                break;
-            }
-        }
-        assert!(saw_stopped_turn);
-    }
-
-    #[test]
-    fn sing_sleep_uses_source_duration_prevention_and_wakeup_order() {
-        let data = Data::source();
-        let sing = &data.moves["MOVE_SING"];
-        assert_eq!(sing.accuracy, 55);
-        let sleeper = Mon::create_at_level(&data, 23, 5, [0; 6], [0; 6], 0);
-        let target = Mon::create_at_level(&data, 0, 5, [0; 6], [0; 6], 0);
-        let duration_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() & 3 == 0
-            })
-            .unwrap();
-        let mut battle = Battle::from_matchup(&data, sleeper, target, duration_seed);
-        battle.apply_sleep(1);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[1].status & 7, 2);
-        assert!(battle.sleep_stops(1));
-        assert_eq!(battle.mons[1].status & 7, 1);
-        assert!(!battle.sleep_stops(1));
-        assert_eq!(battle.mons[1].status & 7, 0);
-        assert!(battle.log.iter().any(|line| line == "Charmander woke up!"));
-
-        battle.mons[1].status = 5;
-        battle.mons[1].ability = 48;
-        assert!(battle.sleep_stops(1));
-        assert_eq!(battle.mons[1].status & 7, 3);
-        battle.mons[1].ability = 15;
-        battle.mons[1].status = 0;
-        assert!(battle.sleep_move_blocked(1));
-        battle.mons[1].ability = 43;
-        assert!(battle.sleep_move_blocked(1));
-
-        battle.mons[1].ability = 0;
-        battle.mons[1].status = 4;
-        battle.mons[1].status2 = 1 << 27;
-        battle.mons[0].status2 = 1 << 4;
-        assert!(!battle.sleep_stops(1));
-        assert_eq!(battle.mons[1].status & 7, 0);
-        assert_eq!(battle.mons[1].status2 & (1 << 27), 0);
-
-        let mut saw_sleep = false;
-        for seed in 0..4096 {
-            let mut fixture = Battle::new(&data, seed);
-            fixture.flags = 2;
-            fixture.mons[0].moves[0] = "MOVE_SING".into();
-            fixture.mons[0].pp[0] = sing.pp;
-            let enemy_pp = fixture.mons[1].pp.clone();
-            fixture.play(&data, 0).unwrap();
-            if fixture
-                .log
-                .iter()
-                .any(|line| line == "Squirtle fell asleep!")
-            {
-                assert!(fixture.mons[1].status & 7 != 0);
-                assert_eq!(fixture.mons[1].pp, enemy_pp);
-                assert_eq!(fixture.mons[1].last_move, None);
-                assert!(fixture
-                    .log
-                    .iter()
-                    .any(|line| line == "Squirtle is fast asleep."));
-                saw_sleep = true;
-                break;
-            }
-        }
-        assert!(saw_sleep);
-    }
-
-    #[test]
-    fn confusion_uses_source_duration_action_rng_and_self_damage() {
-        let data = Data::source();
-        let confusion = &data.moves["MOVE_CONFUSION"];
-        assert_eq!(confusion.secondary_chance, 10);
-        let attacker = Mon::create_at_level(&data, 7, 10, [0; 6], [0; 6], 0);
-        let mut target = Mon::create_at_level(&data, 0, 10, [0; 6], [0; 6], 0);
-        target.status = 1 << 4; // Volatile confusion can coexist with burn.
-        let duration_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() % 100 <= 10 && rng.next() % 4 == 0
-            })
-            .unwrap();
-        let mut battle = Battle::from_matchup(&data, attacker, target, duration_seed);
-        battle.damaging_secondary(confusion, 1, false);
-        assert_eq!(battle.rng.calls, 2);
-        assert_eq!(battle.mons[1].status2 & 7, 2);
-        assert_eq!(battle.mons[1].status, 1 << 4);
-
-        battle.mons[1].status2 = 0;
-        battle.mons[1].ability = 20;
-        battle.rng = Rng {
-            state: duration_seed,
-            calls: 0,
-        };
-        battle.damaging_secondary(confusion, 1, false);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[1].status2 & 7, 0);
-
-        let self_hit_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() & 1 == 0
-            })
-            .unwrap();
-        battle.mons[1].ability = 0;
-        battle.mons[1].status2 = 2;
-        battle.mons[1].hp = battle.mons[1].stats[0];
-        battle.rng = Rng {
-            state: self_hit_seed,
-            calls: 0,
-        };
-        let before = battle.mons[1].hp;
-        let base = base_damage(&battle.mons[1], &battle.mons[1], 40, 0, false);
-        let mut expected_rng = battle.rng;
-        assert_eq!(expected_rng.next() & 1, 0);
-        let expected = (base * (100 - expected_rng.next() % 16) as u32 / 100).max(1) as u16;
-        assert!(battle.confusion_stops(1, &data));
-        assert_eq!(battle.rng.calls, 2);
-        assert_eq!(battle.mons[1].status2 & 7, 1);
-        assert_eq!(battle.mons[1].hp, before - expected);
-
-        battle.mons[1].status2 = 1;
-        battle.rng.calls = 0;
-        assert!(!battle.confusion_stops(1, &data));
-        assert_eq!(battle.rng.calls, 0);
-        assert!(battle
-            .log
-            .iter()
-            .any(|line| line == "Charmander snapped out of confusion!"));
-    }
-
-    #[test]
-    fn safeguard_uses_source_side_timer_and_secondary_rng_order() {
-        let data = Data::source();
-        let confusion = &data.moves["MOVE_CONFUSION"];
-        let attacker = Mon::create_at_level(&data, 7, 10, [0; 6], [0; 6], 0);
-        let target = Mon::create_at_level(&data, 0, 10, [0; 6], [0; 6], 0);
-        let status_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() % 100 <= 10
-            })
-            .unwrap();
-        let mut battle = Battle::from_matchup(&data, attacker, target, status_seed);
-
-        assert!(battle.set_safeguard(1));
-        assert_eq!(battle.safeguard_turns, [0, 5]);
-        assert!(!battle.set_safeguard(1));
-        assert_eq!(battle.safeguard_turns, [0, 5]);
-        battle.damaging_secondary(confusion, 1, false);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[1].status2 & 7, 0);
-
-        assert!(battle.set_safeguard(0));
-        battle.rng = Rng {
-            state: status_seed,
-            calls: 0,
-        };
-        battle.damaging_secondary(confusion, 0, false);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[0].status2 & 7, 0);
-
-        for turns in [4, 3, 2, 1, 0] {
-            battle.end_turn_status_damage(&data);
-            assert_eq!(battle.safeguard_turns, [turns, turns]);
-        }
-        battle.rng = Rng {
-            state: status_seed,
-            calls: 0,
-        };
-        battle.damaging_secondary(confusion, 1, false);
-        assert_eq!(battle.rng.calls, 2);
-        assert_ne!(battle.mons[1].status2 & 7, 0);
-
-        let mut saw_primary_block = false;
-        for seed in 0..4096 {
-            let mut fixture = Battle::new(&data, seed);
-            fixture.flags = 2;
-            fixture.mons[0].moves[0] = "MOVE_SING".into();
-            fixture.mons[0].pp[0] = data.moves["MOVE_SING"].pp;
-            fixture.safeguard_turns[1] = 1;
-            let pp = fixture.mons[0].pp[0];
-            fixture.play(&data, 0).unwrap();
-            if fixture
-                .log
-                .iter()
-                .any(|line| line == "Safeguard protected the target!")
-            {
-                assert_eq!(fixture.mons[1].status & 7, 0);
-                assert_eq!(fixture.mons[0].pp[0], pp - 1);
-                assert_eq!(fixture.safeguard_turns[1], 0);
-                saw_primary_block = true;
-                break;
-            }
-        }
-        assert!(saw_primary_block);
-    }
-
-    #[test]
-    fn freeze_uses_source_infliction_action_and_thaw_rules() {
-        let data = Data::source();
-        let attacker = Mon::create_at_level(&data, 7, 10, [0; 6], [0; 6], 0);
-        let mut target = Mon::create_at_level(&data, 0, 10, [0; 6], [0; 6], 0);
-        target.ability = 0;
-        target.types = [0, 0];
-        let freeze_hit = Move {
-            power: 40,
-            accuracy: 100,
-            pp: 10,
-            effect: "EFFECT_FREEZE_HIT".into(),
-            move_type: 15,
-            secondary_chance: 100,
-            category: None,
-        };
-        let mut battle = Battle::from_matchup(&data, attacker, target, 0);
-
-        battle.damaging_secondary(&freeze_hit, 1, false);
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[1].status, 1 << 5);
-
-        for (types, ability, status, safeguard, substitute) in [
-            ([15, 15], 0, 0, 0, false),
-            ([0, 0], 40, 0, 0, false),
-            ([0, 0], 0, 1 << 4, 0, false),
-            ([0, 0], 0, 0, 1, false),
-            ([0, 0], 0, 0, 0, true),
-        ] {
-            battle.mons[1].types = types;
-            battle.mons[1].ability = ability;
-            battle.mons[1].status = status;
-            battle.mons[1].status2 = if substitute { 1 << 24 } else { 0 };
-            battle.safeguard_turns[1] = safeguard;
-            battle.rng = Rng { state: 0, calls: 0 };
-            battle.damaging_secondary(&freeze_hit, 1, false);
-            assert_eq!(battle.rng.calls, 1);
-            assert_eq!(battle.mons[1].status, status);
-        }
-
-        let frozen_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() % 5 != 0
-            })
-            .unwrap();
-        battle.mons[1].status = 1 << 5;
-        battle.rng = Rng {
-            state: frozen_seed,
-            calls: 0,
-        };
-        assert!(battle.freeze_stops(1, false));
-        assert_eq!(battle.rng.calls, 1);
-        assert_eq!(battle.mons[1].status, 1 << 5);
-
-        let thaw_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut rng = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                rng.next() % 5 == 0
-            })
-            .unwrap();
-        battle.rng = Rng {
-            state: thaw_seed,
-            calls: 0,
-        };
-        assert!(!battle.freeze_stops(1, false));
-        assert_eq!(battle.mons[1].status, 0);
-
-        battle.mons[1].status = 1 << 5;
-        battle.rng = Rng {
-            state: frozen_seed,
-            calls: 0,
-        };
-        assert!(!battle.freeze_stops(1, true));
-        assert_eq!(battle.mons[1].status, 1 << 5);
-        battle.thaw_for_move(1, "EFFECT_THAW_HIT");
-        assert_eq!(battle.mons[1].status, 0);
-
-        let ember = &data.moves["MOVE_EMBER"];
-        battle.mons[1].status = 1 << 5;
-        battle.mons[1].hp = 1;
-        battle.thaw_from_fire_hit(ember, 0, 1, 1, false);
-        assert_eq!(battle.mons[1].status, 0);
-        for (hp, damage, no_effect) in [(0, 1, false), (1, 0, false), (1, 1, true)] {
-            battle.mons[1].status = 1 << 5;
-            battle.mons[1].hp = hp;
-            battle.thaw_from_fire_hit(ember, 0, 1, damage, no_effect);
-            assert_eq!(battle.mons[1].status, 1 << 5);
-        }
-
-        let mut saw_blocked_turn = false;
-        for seed in 0..4096 {
-            let mut fixture = Battle::new(&data, seed);
-            fixture.mons[0].status = 1 << 5;
-            let pp = fixture.mons[0].pp[0];
-            fixture.play(&data, 0).unwrap();
-            if fixture
-                .log
-                .iter()
-                .any(|line| line == "Charmander is frozen solid!")
-            {
-                assert_eq!(fixture.mons[0].pp[0], pp);
-                assert_eq!(fixture.mons[0].last_move, None);
-                saw_blocked_turn = true;
-                break;
-            }
-        }
-        assert!(saw_blocked_turn);
     }
 
     /// BL-2916 / BL-3010 (N-11): every kind a battle-ready kind evolves into by level is battle-ready, so an
@@ -5957,365 +4364,6 @@ mod tests {
     }
 
     #[test]
-    fn batch_two_status_moves_follow_firered_s_checks() {
-        // BL-2968 batch 2: the status moves, with battle_moves.h's values.
-        let data = Data::source();
-        for (name, accuracy, pp, effect, move_type) in [
-            ("MOVE_STUN_SPORE", 75, 30, "EFFECT_PARALYZE", 12),
-            ("MOVE_THUNDER_WAVE", 100, 20, "EFFECT_PARALYZE", 13),
-            ("MOVE_POISON_POWDER", 75, 35, "EFFECT_POISON", 3),
-            ("MOVE_SUPERSONIC", 55, 20, "EFFECT_CONFUSE", 0),
-        ] {
-            let m = &data.moves[name];
-            assert_eq!((m.power, m.accuracy, m.pp, m.effect.as_str(), m.move_type), (0, accuracy, pp, effect, move_type), "{name}");
-        }
-        let attacker = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0);
-        let defender = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0);
-        let fresh = || Battle::from_matchup(&data, attacker.clone(), defender.clone(), 0);
-        let name = defender.name.clone();
-        let last = |b: &Battle| b.log.last().cloned().unwrap_or_default();
-        // Paralysis, then "already"; LIMBER; GROUND against THUNDER WAVE; SAFEGUARD.
-        let mut b = fresh();
-        b.status_move(&data.moves["MOVE_STUN_SPORE"], 1);
-        assert_eq!((b.mons[1].status, last(&b)), (1 << 6, format!("{name} is paralyzed! It may be unable to move!")));
-        b.status_move(&data.moves["MOVE_STUN_SPORE"], 1);
-        assert_eq!(last(&b), format!("{name} is already paralyzed!"));
-        let mut b = fresh();
-        b.mons[1].ability = 7;
-        b.status_move(&data.moves["MOVE_THUNDER_WAVE"], 1);
-        assert_eq!((b.mons[1].status, last(&b)), (0, format!("{name}'s LIMBER prevents paralysis!")));
-        let mut b = fresh();
-        b.mons[1].types = [4, 4];
-        b.status_move(&data.moves["MOVE_THUNDER_WAVE"], 1);
-        assert_eq!((b.mons[1].status, last(&b)), (0, format!("It doesn't affect {name}\u{2026}")));
-        let mut b = fresh();
-        b.safeguard_turns[1] = 5;
-        b.status_move(&data.moves["MOVE_STUN_SPORE"], 1);
-        assert_eq!((b.mons[1].status, last(&b)), (0, format!("{name}'s party is protected by SAFEGUARD!")));
-        // Poison, then "already"; a POISON or STEEL kind is not affected; another status fails.
-        let mut b = fresh();
-        b.status_move(&data.moves["MOVE_POISON_POWDER"], 1);
-        assert_eq!((b.mons[1].status, last(&b)), (1 << 3, format!("{name} was poisoned!")));
-        b.status_move(&data.moves["MOVE_POISON_POWDER"], 1);
-        assert_eq!(last(&b), format!("{name} is already poisoned."));
-        let mut b = fresh();
-        b.mons[1].poison_immune = true;
-        b.status_move(&data.moves["MOVE_POISON_POWDER"], 1);
-        assert_eq!((b.mons[1].status, last(&b)), (0, format!("It doesn't affect {name}\u{2026}")));
-        let mut b = fresh();
-        b.mons[1].status = 1 << 6;
-        b.status_move(&data.moves["MOVE_POISON_POWDER"], 1);
-        assert_eq!(last(&b), "But it failed!");
-        // Confusion for 2 to 5 turns, then "already"; OWN TEMPO.
-        let mut b = fresh();
-        b.status_move(&data.moves["MOVE_SUPERSONIC"], 1);
-        assert!((2..=5).contains(&(b.mons[1].status2 & 7)) && last(&b) == format!("{name} became confused!"));
-        b.status_move(&data.moves["MOVE_SUPERSONIC"], 1);
-        assert_eq!(last(&b), format!("{name} is already confused!"));
-        let mut b = fresh();
-        b.mons[1].ability = 20;
-        b.status_move(&data.moves["MOVE_SUPERSONIC"], 1);
-        assert_eq!((b.mons[1].status2 & 7, last(&b)), (0, format!("{name}'s OWN TEMPO prevents confusion!")));
-    }
-
-    #[test]
-    fn batch_one_moves_carry_source_data_and_run_through_their_effects() {
-        // BL-2968 batch 1 (D-57): eleven moves the early kinds learn, whose effects the battles already run.
-        let data = Data::source();
-        let core = crate::core::Data::source();
-        let expect: [(&str, u16, u16, u8, &str, u8, u8); 11] = [
-            // name, power, accuracy, pp, effect, type (pokefirered battle_moves.h), secondary chance
-            ("MOVE_HORN_ATTACK", 65, 100, 25, "EFFECT_HIT", 0, 0),
-            ("MOVE_SLAM", 80, 75, 20, "EFFECT_HIT", 0, 0),
-            ("MOVE_WING_ATTACK", 60, 100, 35, "EFFECT_HIT", 2, 0),
-            ("MOVE_BUBBLE_BEAM", 65, 100, 20, "EFFECT_SPEED_DOWN_HIT", 11, 10),
-            ("MOVE_CONSTRICT", 10, 100, 35, "EFFECT_SPEED_DOWN_HIT", 0, 10),
-            ("MOVE_RAZOR_LEAF", 55, 95, 25, "EFFECT_HIGH_CRITICAL", 12, 0),
-            ("MOVE_SLASH", 70, 100, 20, "EFFECT_HIGH_CRITICAL", 0, 0),
-            ("MOVE_SLEEP_POWDER", 0, 75, 15, "EFFECT_SLEEP", 12, 0),
-            ("MOVE_SPORE", 0, 100, 15, "EFFECT_SLEEP", 12, 0),
-            ("MOVE_AERIAL_ACE", 60, 0, 20, "EFFECT_ALWAYS_HIT", 2, 0),
-            ("MOVE_SMOKESCREEN", 0, 100, 20, "EFFECT_ACCURACY_DOWN", 0, 0),
-        ];
-        for (name, power, accuracy, pp, effect, move_type, chance) in expect {
-            let m = &data.moves[name];
-            assert_eq!(
-                (m.power, m.accuracy, m.pp, m.effect.as_str(), m.move_type, m.secondary_chance),
-                (power, accuracy, pp, effect, move_type, chance),
-                "{name}"
-            );
-            // The level-up rules count it as a move the battles run (BL-2967).
-            assert!(core.ids.contains_key(name));
-        }
-
-        // Aerial Ace never misses: no accuracy roll even against the highest evasion.
-        let attacker = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0);
-        let mut defender = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0);
-        let mut aerial_ace = data.moves["MOVE_AERIAL_ACE"].clone();
-        aerial_ace.accuracy = 1;
-        let mut blind = attacker.clone();
-        blind.stages[5] = 0;
-        defender.stages[6] = 12;
-        let mut rng = Rng { state: 0, calls: 0 };
-        assert!(accuracy_and_critical(&aerial_ace, 1, 1, &blind, &defender, &mut rng).0);
-        assert_eq!(rng.calls, 1);
-        defender.stages[6] = 6;
-
-        // Slash and Razor Leaf use the high critical-hit stage.
-        let crit_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut candidate = Rng { state: *seed, calls: 0 };
-                let value = candidate.next();
-                value % 8 == 0 && value % 16 != 0
-            })
-            .unwrap();
-        for name in ["MOVE_SLASH", "MOVE_RAZOR_LEAF"] {
-            let mut mv = data.moves[name].clone();
-            mv.accuracy = 0;
-            let mut rng = Rng { state: crit_seed, calls: 0 };
-            assert!(accuracy_and_critical(&mv, 1, 1, &attacker, &defender, &mut rng).1, "{name}");
-        }
-
-        // Bubble Beam and Constrict lower Speed one stage at their 10% chance.
-        let proc_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut candidate = Rng { state: *seed, calls: 0 };
-                candidate.next() % 100 == 5
-            })
-            .unwrap();
-        for name in ["MOVE_BUBBLE_BEAM", "MOVE_CONSTRICT"] {
-            let mut battle = Battle::from_matchup(&data, attacker.clone(), defender.clone(), proc_seed);
-            battle.damaging_secondary(&data.moves[name], 1, false);
-            assert_eq!(battle.mons[1].stages[2], 5, "{name}");
-        }
-
-        // Spore puts the foe to sleep; Smokescreen lowers its accuracy; Horn Attack deals damage. Each
-        // through a whole turn, costing one PP.
-        let mut slept = false;
-        let mut blinded = false;
-        let mut hurt = false;
-        for seed in 0..4096 {
-            for (name, done) in [("MOVE_SPORE", &mut slept), ("MOVE_SMOKESCREEN", &mut blinded), ("MOVE_HORN_ATTACK", &mut hurt)] {
-                if *done {
-                    continue;
-                }
-                let mut fixture = Battle::new(&data, seed);
-                fixture.flags = 2;
-                fixture.mons[0].moves[0] = name.into();
-                fixture.mons[0].pp[0] = data.moves[name].pp;
-                let hp = fixture.mons[1].hp;
-                fixture.play(&data, 0).unwrap();
-                assert_eq!(fixture.mons[0].pp[0], data.moves[name].pp - 1, "{name}");
-                *done = match name {
-                    "MOVE_SPORE" => fixture.mons[1].status & 7 != 0,
-                    "MOVE_SMOKESCREEN" => fixture.mons[1].stages[5] == 5,
-                    _ => fixture.mons[1].hp < hp,
-                };
-            }
-            if slept && blinded && hurt {
-                break;
-            }
-        }
-        assert!(slept && blinded && hurt, "spore {slept}, smokescreen {blinded}, horn attack {hurt}");
-    }
-
-    #[test]
-    fn imported_damage_effects_use_source_accuracy_crit_drain_and_speed_drop() {
-        let data = Data::source();
-        let attacker = Mon::create_at_level(&data, 0, 20, [0; 6], [0; 6], 0);
-        let mut defender = Mon::create_at_level(&data, 1, 20, [0; 6], [0; 6], 0);
-
-        let mut swift = data.moves["MOVE_SWIFT"].clone();
-        swift.accuracy = 1; // Prove the effect, rather than imported zero, bypasses accuracy.
-        let mut inaccurate = attacker.clone();
-        inaccurate.stages[5] = 0;
-        defender.stages[6] = 12;
-        let mut rng = Rng { state: 0, calls: 0 };
-        assert!(accuracy_and_critical(&swift, 1, 1, &inaccurate, &defender, &mut rng).0);
-        assert_eq!(rng.calls, 1); // Critical roll only.
-
-        let mut karate_chop = data.moves["MOVE_KARATE_CHOP"].clone();
-        karate_chop.accuracy = 0;
-        let crit_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut candidate = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                let value = candidate.next();
-                value % 8 == 0 && value % 16 != 0
-            })
-            .unwrap();
-        let mut high_rng = Rng {
-            state: crit_seed,
-            calls: 0,
-        };
-        assert!(accuracy_and_critical(&karate_chop, 1, 1, &attacker, &defender, &mut high_rng).1);
-        let mut ordinary = karate_chop.clone();
-        ordinary.effect = "EFFECT_HIT".into();
-        let mut ordinary_rng = Rng {
-            state: crit_seed,
-            calls: 0,
-        };
-        assert!(!accuracy_and_critical(&ordinary, 1, 1, &attacker, &defender, &mut ordinary_rng).1);
-        defender.ability = 4;
-        let mut armor_rng = Rng {
-            state: crit_seed,
-            calls: 0,
-        };
-        assert!(!accuracy_and_critical(&karate_chop, 1, 1, &attacker, &defender, &mut armor_rng).1);
-        assert_eq!(armor_rng.calls, 0);
-
-        defender.ability = 0;
-        defender.stages[2] = 6;
-        let bubble = &data.moves["MOVE_BUBBLE"];
-        assert_eq!(bubble.secondary_chance, 10);
-        let proc_seed = (0..u32::MAX)
-            .find(|seed| {
-                let mut candidate = Rng {
-                    state: *seed,
-                    calls: 0,
-                };
-                candidate.next() % 100 == 10
-            })
-            .unwrap();
-        let mut battle = Battle::from_matchup(&data, attacker.clone(), defender.clone(), proc_seed);
-        battle.damaging_secondary(bubble, 1, false);
-        assert_eq!(battle.mons[1].stages[2], 5);
-        assert_eq!(battle.rng.calls, 1);
-
-        battle.mons[1].stages[2] = 6;
-        battle.mons[1].ability = 29;
-        battle.rng = Rng {
-            state: proc_seed,
-            calls: 0,
-        };
-        battle.damaging_secondary(bubble, 1, false);
-        assert_eq!(battle.mons[1].stages[2], 6);
-        let rock_tomb = &data.moves["MOVE_ROCK_TOMB"];
-        assert_eq!(rock_tomb.secondary_chance, 100);
-        battle.rng = Rng { state: 0, calls: 0 };
-        battle.damaging_secondary(rock_tomb, 1, false);
-        assert_eq!(battle.mons[1].stages[2], 5);
-        assert_eq!(battle.rng.calls, 1);
-
-        battle.mons[0].hp = 1;
-        let before = battle.mons[0].hp;
-        assert!(!battle.apply_absorb(&data.moves["MOVE_ABSORB"], 0, 1, 5));
-        assert_eq!(battle.mons[0].hp, before + 2);
-        let before = battle.mons[0].hp;
-        assert!(!battle.apply_absorb(&data.moves["MOVE_ABSORB"], 0, 1, 1));
-        assert_eq!(battle.mons[0].hp, before);
-        battle.mons[0].hp = 3;
-        battle.mons[1].ability = 64;
-        assert!(battle.apply_absorb(&data.moves["MOVE_LEECH_LIFE"], 0, 1, 6));
-        assert_eq!(battle.mons[0].hp, 0);
-
-        let mut integrated = Battle::new(&data, 0);
-        integrated.flags = 3;
-        integrated.mons[0].moves[0] = "MOVE_ABSORB".into();
-        integrated.mons[0].pp[0] = data.moves["MOVE_ABSORB"].pp;
-        integrated.mons[0].hp = 1;
-        integrated.mons[1].status = 5;
-        integrated.play(&data, 0).unwrap();
-        assert!(integrated.mons[0].hp > 1);
-        assert!(integrated
-            .log
-            .iter()
-            .any(|line| line.contains("HP restored")));
-    }
-
-    #[test]
-    fn self_effects_use_source_heal_curl_sport_and_teleport_rules() {
-        let data = Data::source();
-        let mut battle = Battle::new(&data, 0);
-        battle.flags = 3;
-
-        battle.mons[0].stats[0] = 11;
-        battle.mons[0].hp = 2;
-        assert!(battle.restore_half_hp(0));
-        assert_eq!(battle.mons[0].hp, 7);
-        battle.mons[0].hp = 11;
-        assert!(!battle.restore_half_hp(0));
-
-        battle.mons[0].stages[1] = 11;
-        battle.defense_curl(0);
-        assert_eq!(battle.mons[0].stages[1], 12);
-        assert_ne!(battle.mons[0].status2 & (1 << 30), 0);
-        battle.defense_curl(0);
-        assert_eq!(battle.mons[0].stages[1], 12);
-
-        let ember = &data.moves["MOVE_EMBER"];
-        assert_eq!(battle.move_power(ember), ember.power);
-        let mut sport_rng = Rng { state: 0, calls: 0 };
-        assert!(
-            accuracy_and_critical(
-                &data.moves["MOVE_WATER_SPORT"],
-                1,
-                3,
-                &battle.mons[1],
-                &battle.mons[0],
-                &mut sport_rng,
-            )
-            .0
-        );
-        assert_eq!(sport_rng.calls, 0);
-        assert!(battle.water_sport(1));
-        assert_eq!(battle.move_power(ember), ember.power / 2);
-        assert!(!battle.water_sport(1));
-
-        battle.is_wild = false;
-        assert!(!battle.teleport(0));
-        battle.is_wild = true;
-        battle.mons[0].status2 = 1 << 26;
-        assert!(!battle.teleport(0));
-        battle.mons[0].always_run = true;
-        assert!(battle.teleport(0));
-        assert!(battle.fled);
-        assert_eq!(battle.winner, Some(2));
-
-        let mut trapped = Battle::new(&data, 0);
-        trapped.is_wild = true;
-        trapped.mons[1].ability = 23;
-        assert!(!trapped.teleport(0));
-        trapped.mons[1].ability = 71;
-        trapped.mons[0].types = [2, 2];
-        assert!(trapped.teleport(0));
-
-        for (move_id, setup) in [
-            ("MOVE_RECOVER", 0u8),
-            ("MOVE_DEFENSE_CURL", 1),
-            ("MOVE_WATER_SPORT", 2),
-        ] {
-            let mut fixture = Battle::new(&data, 7);
-            fixture.flags = 3;
-            fixture.mons[0].moves[0] = move_id.into();
-            fixture.mons[0].pp[0] = data.moves[move_id].pp;
-            fixture.mons[1].status = 2;
-            if setup == 0 {
-                fixture.mons[0].hp = 1;
-            }
-            fixture.play(&data, 0).unwrap();
-            assert_eq!(fixture.mons[0].pp[0], data.moves[move_id].pp - 1);
-            match setup {
-                0 => assert!(fixture.mons[0].hp > 1),
-                1 => assert_ne!(fixture.mons[0].status2 & (1 << 30), 0),
-                _ => assert_ne!(fixture.mons[0].status3 & (1 << 17), 0),
-            }
-        }
-
-        let mut wild = Battle::new(&data, 11);
-        wild.flags = 3;
-        wild.is_wild = true;
-        wild.mons[0].moves[0] = "MOVE_TELEPORT".into();
-        wild.mons[0].pp[0] = data.moves["MOVE_TELEPORT"].pp;
-        wild.play(&data, 0).unwrap();
-        assert_eq!(wild.mons[0].pp[0], data.moves["MOVE_TELEPORT"].pp - 1);
-        assert!(wild.fled);
-        assert_eq!(wild.winner, Some(2));
-    }
-
-    #[test]
     fn battle_reports_source_type_effectiveness_messages() {
         let data = Data::source();
         let mut battle = Battle::new(&data, 11);
@@ -6371,49 +4419,6 @@ mod tests {
             }
             assert!(b.winner.is_some(), "seed {seed}: no end in {turns} turns");
         }
-    }
-
-    /// BL-3091: with a move that still has PP the player does not STRUGGLE (a slot at 0 PP is refused, the other
-    /// used); STRUGGLE's recoil is a quarter of the damage dealt, at least 1; a wild foe out of PP STRUGGLES too.
-    #[test]
-    fn struggle_only_without_pp_with_a_quarter_back_and_for_a_wild_foe() {
-        let data = Data::source();
-        let mut b = Battle::new(&data, 4);
-        b.flags = 3;
-        b.is_wild = true;
-        b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_TACKLE", "MOVE_TAIL_WHIP"]);
-        b.mons[0].pp = vec![0, 30];
-        b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
-        assert_eq!(b.play(&data, 0).unwrap_err(), "That move has no PP");
-        b.play(&data, 1).unwrap();
-        assert!(!b.log.iter().any(|l| l.contains("STRUGGLE") || l.contains("no moves left")), "{:?}", b.log);
-        // The recoil: a quarter of what was dealt, at least 1.
-        let mut r = Battle::new(&data, 9);
-        r.flags = 3;
-        r.is_wild = true;
-        r.mons[0] = kind(&data, "Rattata", 30, &["MOVE_TACKLE"]);
-        r.mons[0].pp = vec![0];
-        r.mons[1] = kind(&data, "Pidgey", 30, &["MOVE_GROWL"]);
-        r.mons[1].stats[0] = 999;
-        r.mons[1].hp = 999;
-        let (foe_before, mine_before) = (r.mons[1].hp, r.mons[0].hp);
-        r.play(&data, 0).unwrap();
-        let dealt = foe_before - r.mons[1].hp;
-        if dealt > 0 {
-            let recoil = r.log.iter().find_map(|l| l.split("is hit with recoil! ").nth(1)).and_then(|t| t.split(' ').next()).and_then(|n| n.parse::<u16>().ok());
-            assert_eq!(recoil, Some((dealt / 4).max(1)), "{:?}", r.log);
-            assert!(r.mons[0].hp <= mine_before - (dealt / 4).max(1));
-        }
-        // A wild foe with no PP left STRUGGLES.
-        let mut w = Battle::new(&data, 5);
-        w.flags = 3;
-        w.is_wild = true;
-        w.mons[0] = kind(&data, "Rattata", 15, &["MOVE_TAIL_WHIP"]);
-        w.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
-        w.mons[1].pp = vec![0];
-        w.play(&data, 0).unwrap();
-        assert!(w.log.iter().any(|l| l.contains("used STRUGGLE!")), "{:?}", w.log);
-        assert_eq!(w.mons[1].moves.len(), 1, "STRUGGLE's slot does not stay");
     }
 
     /// BL-3091: a STRUGGLE whose recoil downs the user as its hit downs the last foe is a loss, both faints said,
@@ -6643,13 +4648,10 @@ mod tests {
     #[test]
     fn each_decision_command_reads_its_input() {
         let data = Data::source();
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        crate::engine::load_for_tests(all.clone());
-        crate::engine::set_on(true);
         let user = kind(&data, "Rattata", 20, &["MOVE_TACKLE"]);
         let mut foe = kind(&data, "Pidgey", 10, &["MOVE_GROWL"]);
         foe.last_move = Some("MOVE_TACKLE".into());
-        let base = AiView { engine: true, ..Default::default() };
+        let base = AiView::default();
         // Every listed command runs.
         let args = |c: &str| -> Vec<&str> {
             match c {
@@ -6732,7 +4734,6 @@ mod tests {
         assert_eq!(draws(two.clone()) - draws(AiView { target_abilities: [50, 0], ..base.clone() }), 1);
         assert_eq!(draws(AiView { recorded_ability: 51, ..two.clone() }), draws(AiView { target_abilities: [50, 0], ..base.clone() }));
         assert!(branch(&data, &[("get_ability", &["AI_TARGET"]), ("if_equal", &["ABILITY_KEEN_EYE", "YES"])], &user, &foe, AiView { recorded_ability: 51, ..two.clone() }));
-        crate::engine::set_on(false);
     }
 
     /// The view as the battle fills it: CLOUD NINE takes the weather away from the damage and the speed, never
@@ -6740,9 +4741,6 @@ mod tests {
     #[test]
     fn the_decisions_view_of_the_weather() {
         let data = Data::source();
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        crate::engine::load_for_tests(all);
-        crate::engine::set_on(true);
         let mut b = Battle::new(&data, 4);
         b.flags = 3;
         b.weather = 1;
@@ -6751,7 +4749,6 @@ mod tests {
         b.mons[0].ability = 13; // CLOUD NINE
         let v = b.ai_view();
         assert_eq!((v.weather, v.damage_weather, v.speed_weather), (1, 0, 0));
-        crate::engine::set_on(false);
     }
 
     /// M3 AI: results compare as the source's numbers (AI_WEATHER_SUN is 0, a gender is a number), halfword lists
@@ -6775,9 +4772,6 @@ mod tests {
     #[test]
     fn a_trainer_s_decisions_read_the_parties() {
         let data = Data::source();
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-        crate::engine::load_for_tests(all.clone());
-        crate::engine::set_on(true);
         let explosion_score = |player_others: Vec<(u16, u32)>, trainer_others: Vec<(u16, u32)>| {
             let mut b = Battle::new(&data, 6);
             b.flags = 3;
@@ -6794,7 +4788,6 @@ mod tests {
         let alone_vs_two = explosion_score(vec![(20, 0), (15, 0)], vec![]);
         let alone_vs_none = explosion_score(vec![(0, 0)], vec![]);
         let with_others = explosion_score(vec![(20, 0)], vec![(30, 0)]);
-        crate::engine::set_on(false);
         assert_eq!(alone_vs_none - alone_vs_two, 9, "-1 against -10: {alone_vs_none} {alone_vs_two}");
         assert_eq!(with_others - alone_vs_none, 1, "with others standing, no penalty: {with_others} {alone_vs_none}");
     }
@@ -6903,49 +4896,4 @@ mod tests {
         }
     }
 
-    /// BL-3087: LEECH SEED on today's rules. The target is seeded with FireRed's line, loses an eighth of its
-    /// most HP at the end of each turn and the user gains what it lost; a GRASS target is not affected; a seeded
-    /// one "evaded the attack!"; the seed's drain comes before poison.
-    #[test]
-    fn leech_seed_seeds_drains_and_spares_grass() {
-        let data = Data::source();
-        let mut seeded = None;
-        for seed in 1..60 {
-            let mut b = Battle::new(&data, seed);
-            b.flags = 3;
-            b.is_wild = true;
-            b.mons[0] = kind(&data, "Bulbasaur", 20, &["MOVE_LEECH_SEED"]);
-            b.mons[1] = kind(&data, "Charmander", 20, &["MOVE_GROWL"]);
-            b.mons[0].hp -= 20;
-            let (hp_user, hp_foe) = (b.mons[0].hp, b.mons[1].hp);
-            b.log.clear();
-            b.play(&data, 0).unwrap();
-            if b.mons[1].status3 & (1 << 2) == 0 {
-                continue; // it missed
-            }
-            let eighth = (b.mons[1].stats[0] / 8).max(1);
-            assert!(b.log.iter().any(|l| l == "Charmander was seeded!"), "{:?}", b.log);
-            assert_eq!(b.mons[1].status3 & 0b111, 1 << 2, "seeded for side 0");
-            assert_eq!((hp_foe - b.mons[1].hp, b.mons[0].hp - hp_user), (eighth, eighth), "{:?}", b.log);
-            assert!(b.log.iter().any(|l| l.starts_with("Charmander's health is sapped by LEECH SEED!")), "{:?}", b.log);
-            // Again on a seeded target: FireRed's own line, no second seed.
-            b.log.clear();
-            b.play(&data, 0).unwrap();
-            if b.log.iter().any(|l| l == "Charmander evaded the attack!") {
-                seeded = Some(seed);
-                break;
-            }
-        }
-        assert!(seeded.is_some(), "no seed landed twice in 60 seeds");
-        // A GRASS target is never seeded.
-        for seed in 1..40 {
-            let mut b = Battle::new(&data, seed);
-            b.flags = 3;
-            b.is_wild = true;
-            b.mons[0] = kind(&data, "Bulbasaur", 20, &["MOVE_LEECH_SEED"]);
-            b.mons[1] = kind(&data, "Oddish", 20, &["MOVE_ABSORB"]);
-            b.play(&data, 0).unwrap();
-            assert_eq!(b.mons[1].status3 & (1 << 2), 0, "seed {seed}: {:?}", b.log);
-        }
-    }
 }
