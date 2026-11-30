@@ -34,11 +34,12 @@ pub fn active() -> Option<&'static BattleData> {
     if on { DATA.get() } else { None }
 }
 thread_local! {
-    /// A test's own switch, so tests that run side by side never see each other's (unit tests only).
+    /// This thread's own switch, over the global one: tests that run side by side never see each other's, and the
+    /// both-engines comparison (engine_sweep) plays one clone of a battle each way.
     static TEST_ON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
-#[cfg(test)]
-fn set_on(on: bool) {
+/// Turns the engine on or off for this thread only (the data must be loaded: `enable`).
+pub fn set_on(on: bool) {
     TEST_ON.with(|t| t.set(Some(on)));
 }
 
@@ -398,6 +399,34 @@ pub fn hidden_power(iv: [u16; 6]) -> (u16, u8) {
         ty += 1; // past TYPE_MYSTERY
     }
     (power, ty)
+}
+
+/// D-222: the abilities built whole, each with every place FireRed's battle code reads it (the decision
+/// scripts' reads come with "M3 AI"). A battle in which a Pokémon in battle has an ability not on this list is not
+/// the engine's (abilities_whole): today's rules play it, so the engine never plays a battle it would get wrong.
+pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
+    (0, "ABILITY_NONE"),
+    (3, "SPEED BOOST: battle_util.c 1857 (end of the turn)"),
+    (5, "STURDY: battle_script_commands.c 7127 (tryKO)"),
+    (8, "SAND VEIL: battle_script_commands.c 1071 (accuracy), 7235 (weatherdamage)"),
+    (19, "SHIELD DUST: battle_script_commands.c 2132 (SetMoveEffect), 6753 (ChangeStatBuffs)"),
+    (33, "SWIFT SWIM: battle_main.c 3411, 3416 (GetWhoStrikesFirst)"),
+    (34, "CHLOROPHYLL: battle_main.c 3412, 3417 (GetWhoStrikesFirst)"),
+    (35, "ILLUMINATE: no battle read (wild_encounter.c only)"),
+    (39, "INNER FOCUS: battle_script_commands.c 2420 (SetMoveEffect's flinch)"),
+    (44, "RAIN DISH: battle_util.c 1822 (end of the turn)"),
+    (51, "KEEN EYE: battle_script_commands.c 3990 (the stat animation's count), 6727 (ChangeStatBuffs)"),
+    (65, "OVERGROW: pokemon.c 2496 (CalculateBaseDamage)"),
+    (66, "BLAZE: pokemon.c 2498 (CalculateBaseDamage)"),
+    (67, "TORRENT: pokemon.c 2500 (CalculateBaseDamage)"),
+    (68, "SWARM: pokemon.c 2502 (CalculateBaseDamage)"),
+    (69, "ROCK HEAD: battle_scripts_1.s 3901 (the recoil script's jumpifability)"),
+    (75, "SHELL ARMOR: battle_script_commands.c 1196 (critcalc)"),
+];
+
+/// D-222: every Pokémon in battle has an ability on ABILITIES_WHOLE.
+pub fn abilities_whole(b: &Battle) -> bool {
+    b.mons.iter().all(|m| ABILITIES_WHOLE.iter().any(|(a, _)| *a == m.ability))
 }
 
 /// D-223: whether the engine plays `move_id` in a battle: its whole script built (runs_today) and, under the
@@ -1682,6 +1711,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 {
                     power /= 2;
                 }
+                // OVERGROW, BLAZE, TORRENT, SWARM (pokemon.c 2496-2503): at a third of the most HP or less, a GRASS,
+                // FIRE, WATER or BUG move of the user's has half again its power.
+                let user = &b.mons[actor];
+                if user.hp <= user.stats[0] / 3 && matches!((user.ability, r.mv.move_type), (65, 12) | (66, 10) | (67, 11) | (68, 6)) {
+                    power = (150 * u32::from(power) / 100) as u16;
+                }
                 let base = battle::base_damage_in(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM");
                 r.damage = i64::from(base) * i64::from(r.multiplier);
             }
@@ -2883,6 +2918,7 @@ old {:?}", new.log, old.log);
             b.mons[0] = mon(&d, "Charmander", 20, &["MOVE_BITE"], &all);
             b.mons[1] = mon(&d, "Rattata", 40, &["MOVE_TACKLE"], &all);
             b.mons[0].stats[3] = 999; // Speed
+            b.mons[1].ability = 0; // RATTATA's RUN AWAY / GUTS are not built whole yet (D-222's gate)
             b.play(&d, 0).unwrap();
             if b.log.iter().any(|l| l.ends_with("flinched!")) {
                 assert!(!b.log.iter().any(|l| l.contains("used TACKLE")), "{:?}", b.log);
@@ -5464,6 +5500,69 @@ old {:?}", new.log, old.log);
             b.mons[0].always_run = true;
         });
         assert!(b.fled, "RUN AWAY or SMOKE BALL first");
+    }
+
+    /// D-222: the abilities still to build whole, most kinds first (run with --nocapture to read it); the gate leaves
+    /// a battle with one of them in it to today's rules. The released kinds' 27 first (D-225).
+    #[test]
+    fn what_keeps_abilities_off_the_engine() {
+        let (d, all) = data();
+        let released: std::collections::BTreeSet<String> = d
+            .species
+            .iter()
+            .flat_map(|s| all.species.get(&format!("SPECIES_{}", s.name.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"))))
+            .flat_map(|s| s["abilities"].as_array().cloned().unwrap_or_default())
+            .filter_map(|a| a.as_str().map(str::to_string))
+            .filter(|a| a != "ABILITY_NONE")
+            .collect();
+        assert_eq!(released.len(), 27, "{released:?}");
+        let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
+        for s in all.species.values() {
+            for a in s["abilities"].as_array().into_iter().flatten().filter_map(|a| a.as_str()) {
+                *kinds.entry(a.to_string()).or_default() += 1;
+            }
+        }
+        let built = |name: &str| all.abilities.iter().position(|a| a == name).is_some_and(|i| ABILITIES_WHOLE.iter().any(|(id, _)| usize::from(*id) == i));
+        let mut left: Vec<_> = kinds.iter().filter(|(a, _)| *a != "ABILITY_NONE" && !built(a)).collect();
+        left.sort_by_key(|(a, n)| (!released.contains(*a), std::cmp::Reverse(**n)));
+        let released_left = left.iter().filter(|(a, _)| released.contains(*a)).count();
+        println!("{} of 77 abilities built whole; of the released 27, {} left", ABILITIES_WHOLE.len() - 1, released_left);
+        for (a, n) in left.iter().take(30) {
+            println!("{n:3} kinds  {a}{}", if released.contains(*a) { "  (released)" } else { "" });
+        }
+    }
+
+    /// D-222: a battle is the engine's only when both Pokémon in it have abilities built whole; OVERGROW, BLAZE,
+    /// TORRENT and SWARM give half again the power of their type's move at a third of the most HP or less.
+    #[test]
+    fn the_ability_gate_and_the_pinch_boosts() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 1);
+        b.mons[0].ability = 65;
+        b.mons[1].ability = 51;
+        assert!(abilities_whole(&b));
+        b.mons[1].ability = 22; // INTIMIDATE, not built
+        assert!(!abilities_whole(&b));
+        let hit = |m: &str, ability: u8, hp: u16| {
+            let mut b = Battle::new(&d, 9);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[0].ability = ability;
+            b.mons[0].stats[0] = 90;
+            b.mons[0].hp = hp;
+            b.mons[1] = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].ability = 4; // BATTLE ARMOR: no critical hit
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        for (m, ability) in [("MOVE_VINE_WHIP", 65), ("MOVE_EMBER", 66), ("MOVE_WATER_GUN", 67), ("MOVE_LEECH_LIFE", 68)] {
+            let (full, pinch, at_third) = (hit(m, ability, 90), hit(m, ability, 31), hit(m, ability, 30));
+            assert!(full > 0 && pinch == full && at_third > full * 4 / 3, "{m}: {full} {pinch} {at_third}");
+            assert_eq!(hit(m, 0, 30), full, "{m} without the ability");
+        }
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
