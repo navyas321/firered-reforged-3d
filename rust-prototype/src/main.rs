@@ -105,6 +105,9 @@ struct Simulation {
 }
 #[derive(Resource)]
 struct Preferences {
+    /// The player's own switches as the preferences file holds them (#110's read, point 1). A way of playing (a
+    /// Story or a Free play game, Y-8) sets the values used while playing, below, and never these: only these are saved.
+    own: Own,
     field_scripts: bool,
     /// Wild Pokémon appear in tall grass (on unless config.ini says wild_encounters=0).
     wild_encounters: bool,
@@ -204,8 +207,10 @@ pub(crate) fn next_game_speed(speed: u8) -> u8 {
 impl Preferences {
     fn load(path: PathBuf) -> Self {
         let ini = std::fs::read_to_string(&path).unwrap_or_default();
+        let own = Own { scenes: ini.contains("actor_scenes=1"), scripts: ini.contains("field_scripts=1"), quick_start: !ini.contains("quick_start=0") };
         Self {
-            field_scripts: ini.contains("field_scripts=1"),
+            own,
+            field_scripts: own.scripts,
             wild_encounters: !ini.contains("wild_encounters=0"),
             // Every launch starts at 1x: a saved 4x left players stuck fast without knowing why
             // (D-24). An old game_speed= line is ignored, and dropped on the next save.
@@ -215,14 +220,14 @@ impl Preferences {
             battle_set: ini.contains("battle_style=set"),
             autosave: ini.contains("autosave=1"),
             import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
-            actor_scenes: ini.contains("actor_scenes=1"),
+            actor_scenes: own.scenes,
             red_model: !ini.contains("red_model=0"),
             character_animation: !ini.contains("character_animation=0"),
             trainer_models: !ini.contains("trainer_models=0"),
             pokemon_models: !ini.contains("pokemon_models=0"),
             letsgo_scenery: !ini.contains("letsgo_scenery=0"),
             effects: !ini.contains("effects=0"),
-            quick_start: !ini.contains("quick_start=0"),
+            quick_start: own.quick_start,
             battle_3d: !ini.contains("battle_3d=0"),
             letsgo_shading: !ini.contains("letsgo_shading=0"),
             native_state: ini.contains("native_state=1"),
@@ -257,7 +262,7 @@ impl Preferences {
     fn save(&self) {
         let text = format!(
             "[Prototype]\nfield_scripts={}\nnative_state={}\nbattle_slice={}\nsource_textures={}\nmusic={}\nfree_movement={}\ndiagonal_movement={}\nthird_person={}\ncamera_rotation={}\nsmooth_movement={}\n",
-            u8::from(self.field_scripts),
+            u8::from(self.own.scripts),
             u8::from(self.native_state),
             u8::from(self.battle_slice),
             u8::from(self.source_art),
@@ -268,9 +273,9 @@ impl Preferences {
             u8::from(self.orbit),
             u8::from(self.smooth)
         );
-        let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.actor_scenes), u8::from(self.red_model));
+        let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.own.scenes), u8::from(self.red_model));
         let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
-        let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
+        let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.own.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
         let text = format!(
             "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\nautosave={}\n",
             u8::from(self.saved_fullscreen),
@@ -333,15 +338,23 @@ struct TextBoxShown(bool);
 /// Y-8 (0.10.0 S-3): the game is played as its save says. Story: FireRed's scripts and the map's scenes run, and the
 /// quick start gives nothing (Y-9). Free play: as before 0.10.0: the quick start's team; the scripts run only with
 /// MAP SCENES on (ADVANCED), which needs them. Set when a game starts or loads; the two switches are not in OPTION.
+/// The player's own switches that a way of playing overrides while it is played: MAP SCENES, and the scripts and
+/// quick start values the file holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Own {
+    scenes: bool,
+    scripts: bool,
+    quick_start: bool,
+}
+
+/// How a game is played is read from its save (Y-8), into the values used while playing, never into the player's own
+/// switches: a Story game has FireRed's scripts and the map's scenes and no quick start; a Free play game has the quick
+/// start, and the scripts and scenes as the player's MAP SCENES says (as before 0.10.0). OPTION shows the rows the way
+/// of playing obeys (point 2: MAP SCENES only in Free play).
 fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) {
-    match play {
-        firered_native_prototype::core::Play::Story => {
-            (p.field_scripts, p.actor_scenes, p.quick_start) = (true, true, false);
-        }
-        firered_native_prototype::core::Play::Free => {
-            (p.field_scripts, p.quick_start) = (p.actor_scenes, true);
-        }
-    }
+    let story = play == firered_native_prototype::core::Play::Story;
+    (p.field_scripts, p.actor_scenes, p.quick_start) = if story { (true, true, false) } else { (p.own.scenes, p.own.scenes, true) };
+    option_screen::set_story(story);
 }
 
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
@@ -1434,10 +1447,11 @@ fn input(
             p.wild_encounters = !p.wild_encounters;
             p.save();
         }
-        if pick == Some(KeyCode::KeyM) {
-            p.actor_scenes = !p.actor_scenes;
-            // The scenes need FireRed's scripts; a Story game keeps them either way (Y-8).
-            p.field_scripts = p.actor_scenes || session.state.play() == firered_native_prototype::core::Play::Story;
+        // MAP SCENES, the player's own switch: a Free play game follows it at once (the scenes need FireRed's scripts).
+        // A Story game does not show the row and does not obey it (#110's read, point 2).
+        if pick == Some(KeyCode::KeyM) && session.state.play() == firered_native_prototype::core::Play::Free {
+            p.own.scenes = !p.own.scenes;
+            (p.actor_scenes, p.field_scripts) = (p.own.scenes, p.own.scenes);
             p.save();
         }
         if pick == Some(KeyCode::KeyV) {
@@ -1666,7 +1680,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
         KeyCode::KeyV => p.red_model,
-        KeyCode::KeyM => p.actor_scenes,
+        KeyCode::KeyM => p.own.scenes,
         KeyCode::KeyA => p.character_animation,
         KeyCode::KeyT => p.trainer_models,
         KeyCode::KeyP => p.pokemon_models,
@@ -2106,14 +2120,33 @@ mod play_tests {
     #[test]
     fn the_game_is_played_as_its_save_says() {
         let mut p = Preferences::load(std::env::temp_dir().join("fr3d-no-config-for-play.ini"));
-        p.actor_scenes = false;
+        p.own.scenes = false;
         follow_play(&mut p, Play::Story);
         assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, false));
-        p.actor_scenes = false;
         follow_play(&mut p, Play::Free);
-        assert_eq!((p.field_scripts, p.quick_start), (false, true));
-        p.actor_scenes = true;
+        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (false, false, true));
+        p.own.scenes = true;
         follow_play(&mut p, Play::Free);
-        assert_eq!((p.field_scripts, p.quick_start), (true, true), "MAP SCENES needs the scripts");
+        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, true), "MAP SCENES needs the scripts");
+    }
+
+    /// #110's read, point 1: MAP SCENES off, a Story game, back to the title, FREE PLAY: the scripts and scenes are off,
+    /// and the preferences file, saved on the way, still says MAP SCENES off (and the scripts and quick start as before).
+    #[test]
+    fn a_story_game_never_changes_the_player_s_switches() {
+        let path = std::env::temp_dir().join(format!("fr3d-play-prefs-{}.ini", std::process::id()));
+        std::fs::write(&path, "[Prototype]\nfield_scripts=0\nactor_scenes=0\nquick_start=1\n").unwrap();
+        let mut p = Preferences::load(path.clone());
+        p.save();
+        let before = std::fs::read_to_string(&path).unwrap();
+        follow_play(&mut p, Play::Story);
+        assert!(p.actor_scenes && p.field_scripts);
+        p.save();
+        follow_play(&mut p, Play::Free);
+        assert_eq!((p.field_scripts, p.actor_scenes), (false, false), "FREE PLAY after a Story game: as the player set it");
+        p.save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "the preferences file is unchanged");
+        assert!(before.contains("actor_scenes=0"));
+        let _ = std::fs::remove_file(&path);
     }
 }
