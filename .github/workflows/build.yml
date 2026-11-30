@@ -221,8 +221,10 @@ jobs:
           # Every FireRed move and kind must have its Showdown row, and each file its pinned hash.
           python -I tools/import_modern.py
           if ($LASTEXITCODE) { throw 'import_modern failed' }
-          git diff --exit-code -- data/modern-provenance.json
-          if ($LASTEXITCODE) { throw 'modern-provenance.json differs from what the importer writes' }
+          # BL-3157: every tracked provenance file is exactly its tool's output from the pinned sources (what a tool learns
+          # from the player's own file is in untracked data/rom-check-*.json), so all of them are compared.
+          git diff --exit-code --ignore-cr-at-eol -- 'data/*provenance*.json'
+          if ($LASTEXITCODE) { throw 'a provenance file differs from what its importer writes (BL-3157)' }
 
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI

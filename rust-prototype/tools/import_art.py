@@ -172,5 +172,8 @@ else:
     red=[rgb555((r>>3)|((g>>3)<<5)|((b>>3)<<10)) for r,g,b in (map(int,l.split()) for l in pal)]
 # Sprite palette and General greenery colour the solid abstract character and trees.
 (ROOT/'data/art.json').write_text(json.dumps({'red_palette':red,'tree_palette':tileset('gTileset_General')[1][0]},indent=2))
-(ROOT/'data/art-provenance.json').write_text(json.dumps({'repository':'https://github.com/pret/pokefirered','revision':REV,'rom_sha1':hashlib.sha1(rom).hexdigest() if rom else None,'rom_verified_tilesets':list(cache) if rom else [],'source_hashes':hashes,'textures':outputs},indent=2))
+# BL-3157: the tracked provenance holds the pinned sources' part only; the player's own file's check is untracked.
+if rom:
+    (ROOT/'data/rom-check-art.json').write_text(json.dumps({'rom_sha1':hashlib.sha1(rom).hexdigest(),'rom_verified_tilesets':list(cache)},indent=2))
+(ROOT/'data/art-provenance.json').write_text(json.dumps({'repository':'https://github.com/pret/pokefirered','revision':REV,'source_hashes':hashes,'textures':outputs},indent=2))
 print('Baked',len(outputs),'source textures;','ROM-verified tiles, palettes and metatile definitions' if rom else 'no ROM check (pret graphics only)')
