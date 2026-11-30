@@ -21,6 +21,9 @@ pub(super) struct Screen {
     /// Team slots that gained a level in this battle: each is looked at for evolution once the battle has
     /// ended (evolution_screen, BL-3010).
     pub evolve_after: Vec<usize>,
+    /// The world battle's opening lines before "Go! {mon}!" in FireRed's words (battle_director::opening_lines), set where
+    /// the field starts it. Empty for the practice battle, which is not directed.
+    pub opening: Vec<String>,
     /// E-2 (D-308 point 2): `data` holds Modern's numbers (the battle under the Modern rules), and the other set,
     /// made the first time it is needed, waits here for the next battle under the other rules.
     pub modern: bool,
@@ -154,6 +157,7 @@ impl Screen {
             party_slot: 0,
             learn: Default::default(),
             evolve_after: Vec::new(),
+            opening: Vec::new(),
             modern: false,
             other: None,
         }

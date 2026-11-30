@@ -6977,8 +6977,8 @@ mod tests {
         b.play(&d, 0).unwrap();
         let at = |p: &dyn Fn(&str) -> bool| b.log.iter().position(|l| p(l));
         let took = at(&|l| l.ends_with("with it!") && l.contains(" took "));
-        let foe = at(&|l| l == format!("{} fainted.", b.mons[1].name));
-        let mine = at(&|l| l.starts_with(&format!("{} fainted. ", b.mons[0].name)));
+        let foe = at(&|l| l == b.fainted_line(1));
+        let mine = at(&|l| l == b.fainted_line(0));
         assert!(took.is_some() && took < foe && foe < mine, "{:?}", b.log);
         assert_eq!((b.mons[0].hp, b.mons[1].hp, b.winner), (0, 0, Some(1)));
         // A failed run ends the FURY CUTTER count.
@@ -7896,8 +7896,8 @@ mod tests {
                 let at = |p: &dyn Fn(&str) -> bool| b.log.iter().position(|l| p(l));
                 // The script's own lines print the name in capitals (FireRed's buffer); the test's Pokemon is "Rattata".
                 let recoil = at(&|l| l.to_uppercase().starts_with(&format!("{} IS HIT WITH RECOIL!", b.mons[0].name.to_uppercase())));
-                let mine = at(&|l| l == format!("{} fainted.", b.mons[0].name));
-                let foe = at(&|l| l.starts_with(&format!("{} fainted. Wild Pokémon won!", b.mons[1].name)));
+                let mine = at(&|l| l == b.fainted_line(0));
+                let foe = at(&|l| l == b.fainted_line(1));
                 assert!(recoil.is_some() && recoil < mine && mine < foe, "engine {engine}, seed {seed}: {:?}", b.log);
                 assert_eq!((b.mons[0].hp, b.winner), (0, Some(1)), "engine {engine}, seed {seed}: a loss");
             }
