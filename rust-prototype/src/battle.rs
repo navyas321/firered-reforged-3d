@@ -470,6 +470,12 @@ impl Mon {
                 pokemon.pp[i] = p;
             }
         }
+        // An item used up in battle is gone from the party Pokemon too: removeitem sends REQUEST_HELDITEM_BATTLE
+        // with 0 at once (Cmd_removeitem, battle_script_commands.c 6447-6457), so an eaten berry does not come
+        // back after the battle. Nothing in battle gives an item yet, so only the loss is carried back.
+        if self.held_item.is_none() {
+            pokemon.held_item = 0;
+        }
     }
 }
 pub fn stage(stat: u16, stage: u8) -> u32 {
@@ -3802,6 +3808,24 @@ mod tests {
         mon.held_item = core_data.id("ITEM_AMULET_COIN").unwrap();
         let participant = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
         assert!(participant.double_prize);
+    }
+    /// Cmd_removeitem sends REQUEST_HELDITEM_BATTLE 0 at once: an item used up in battle is gone from the party
+    /// Pokemon after it; one kept stays.
+    #[test]
+    fn an_item_used_up_in_battle_is_gone_after_it() {
+        let battle_data = Data::source();
+        let core_data = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 0x2468ace0, calls: 0 };
+        let mut mon = crate::core::Pokemon::create(&core_data, &mut rng, core_data.id("SPECIES_PIDGEY").unwrap(), 5, 31, None, crate::core::OtId::Player, 12345).unwrap();
+        let oran = core_data.id("ITEM_ORAN_BERRY").unwrap();
+        mon.held_item = oran;
+        let mut fighter = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
+        assert_eq!(fighter.held_item.as_deref(), Some("ITEM_ORAN_BERRY"));
+        fighter.sync_to_pokemon(&mut mon);
+        assert_eq!(mon.held_item, oran, "kept through a battle that did not use it");
+        fighter.held_item = None;
+        fighter.sync_to_pokemon(&mut mon);
+        assert_eq!(mon.held_item, 0, "eaten in battle: gone after it");
     }
     #[test]
     fn poison_sting_and_end_turn_poison_follow_source_order() {
