@@ -105,8 +105,10 @@ def water_mask(models, root, width, height, res=4):
                                 mask[j][i] = True
     return mask
 
-def tree_filter(m, root, tiles):
-    """Return drop(material_name, (x, z) model centroid) culling Let's Go trees on FireRed walkable tiles."""
+def tree_filter(m, root, tiles, cull_walkable=True, ground=None):
+    """Return drop(material_name, (x, z) model centroid) culling Let's Go trees on FireRed walkable tiles (with
+    cull_walkable), and (WR-4, any map) the trees whose canopy covers more than half of a cell one can walk on, the
+    worst first, until none does; `ground(x, z)` in tiles is the ground under them."""
     tx, tz, s = root
     trunks = []
     for grp in m['groups']:
@@ -129,7 +131,57 @@ def tree_filter(m, root, tiles):
         if j < 0 or j >= len(tiles) or i < 0 or i >= len(tiles[0]):
             return True   # outside the FireRed map: keep the Let's Go backdrop
         return tiles[j][i] == 'X'
-    keep = [blocking(x, z) for x, z in trunks]
+    keep = [blocking(x, z) if cull_walkable else True for x, z in trunks]
+    if ground is not None and trunks:
+        import world_fit
+        tx, tz, s = root
+        nearest = lambda cx, cz: min(range(len(trunks)), key=lambda i: math.hypot(trunks[i][0] - cx, trunks[i][1] - cz))
+        samples = [set() for _ in trunks]
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode_vertices(mesh)
+            for poly in mesh['polys']:
+                if not any(k in (m['materials'][poly['material']]['name'] or '') for k in ('tree', 'miki')):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    vs = [cols[0][v] for v in f[t:t + 3]]
+                    cx, cz = sum(v[0] for v in vs) / 3, sum(v[2] for v in vs) / 3
+                    k = nearest(cx, cz)
+                    if math.hypot(trunks[k][0] - cx, trunks[k][1] - cz) > 200:
+                        continue
+                    tri = [(v[0] * s + tx, v[1] * s, v[2] * s + tz) for v in vs]
+                    g = ground(cx * s + tx, cz * s + tz)
+                    lo, hi = min(v[1] for v in tri) - g, max(v[1] for v in tri) - g
+                    if hi > world_fit.HIGH and lo < world_fit.OVERHEAD:
+                        samples[k] |= world_fit.tri_samples(tri)
+        W, H = len(tiles[0]), len(tiles)
+        walkable = lambda x, z: 0 <= x < W and 0 <= z < H and tiles[z][x] not in 'XW'
+        dropped = []
+        while True:
+            share = {}
+            for k, ss in enumerate(samples):
+                if keep[k]:
+                    for sx, sz in ss:
+                        share.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz, k))
+            worst = None
+            for (x, z), hits in share.items():
+                # Half or more (WR-4 allows up to half; the trees alone are kept under it, so with the ground's
+                # own low parts a cell does not tip over).
+                if walkable(x, z) and len({(a, b) for a, b, _ in hits}) >= world_fit.SUB * world_fit.SUB / 2:
+                    by = {}
+                    for _, _, k in hits:
+                        by[k] = by.get(k, 0) + 1
+                    k = max(by, key=by.get)
+                    if worst is None or by[k] > worst[1]:
+                        worst = (k, by[k])
+            if worst is None:
+                break
+            keep[worst[0]] = False
+            dropped.append(worst[0])
+        if dropped:
+            print('trees whose canopy covers a cell one can walk on, not drawn (WR-4):',
+                  [(round(trunks[k][0] * s + tx, 1), round(trunks[k][1] * s + tz, 1)) for k in dropped])
     def drop(name, c):
         if not any(k in name for k in ('tree', 'miki', 'shadow')):
             return False

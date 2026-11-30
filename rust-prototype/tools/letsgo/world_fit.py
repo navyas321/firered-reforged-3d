@@ -22,6 +22,17 @@ SIGN_NODES = ('_post',)
 DOOR_NODE = 'inndoor'
 HIGH = 0.25
 SUB = 4
+# Things one walks through in both games (tall grass, flowers): they never show a cell blocked nor make an open
+# one look blocked (the kit's own grass pieces on FireRed's grass cells are not counted either).
+WALK_THROUGH = ('_grass', 'grass_s', 'flower')
+# WR-4 is about what stands in the way: a part wholly above this (tiles over the ground: higher than RED and every
+# door's top) hangs overhead, as a lab's emblem over its door, and does not make the cell under it look blocked.
+OVERHEAD = 2.0
+
+
+def walk_through(path):
+    p = path.lower()
+    return any(k in p for k in WALK_THROUGH)
 
 # Doors the rule cannot find, by map and entry tile: (door centre x, z, opening) in tiles, written by hand. Every
 # row needs a comment saying why the rule could not find it. Empty: every door of the imported areas is found.

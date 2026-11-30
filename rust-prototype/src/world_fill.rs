@@ -40,33 +40,53 @@ fn prop_at<'a>(m: &'a Map, x: i32, z: i32, kinds: &[&str]) -> Option<&'a firered
     m.props.iter().find(|v| kinds.contains(&v.kind.as_str()) && x >= v.at.0 && x < v.at.0 + v.size.0 && z >= v.at.1 && z < v.at.1 + v.size.1)
 }
 
+/// Where the kit tree of the 2x2 tree block anchored at (x, z) (its even cell) stands, if one does: the anchor
+/// must be a tree tile no house, lab or sign covers. In the middle of the block; with `centred` (a map on Let's Go
+/// ground), in the middle of the block's blocked tree cells, so a tree never stands over FireRed's walkable tree
+/// tops (WR-4), and none when the block has no blocked tree cell.
+pub fn tree_spot(m: &Map, x: i32, z: i32, centred: bool) -> Option<(f32, f32)> {
+    if x.rem_euclid(2) != 0 || z.rem_euclid(2) != 0 || !TREE_TILES.contains(&metatile(m, x, z)) || prop_at(m, x, z, &["house", "lab", "sign"]).is_some() {
+        return None;
+    }
+    if !centred {
+        return Some((x as f32 + 0.5, z as f32 + 0.5));
+    }
+    let cells: Vec<(i32, i32)> = [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
+        .into_iter()
+        .filter(|&(cx, cz)| tile(m, cx, cz) == b'X' && cx < m.width() as i32 && cz < m.height() as i32 && TREE_TILES.contains(&metatile(m, cx, cz)))
+        .collect();
+    if cells.is_empty() {
+        return None;
+    }
+    let n = cells.len() as f32;
+    Some((cells.iter().map(|c| c.0 as f32).sum::<f32>() / n, cells.iter().map(|c| c.1 as f32).sum::<f32>() / n))
+}
+
 /// Whether the kit pieces presentation.rs places from FireRed's cells (`spawn_map_blocks`) cover a blocked cell:
-/// a house, lab or sign over it; a tree drawn for its 2x2 block (not where a Let's Go tree stands); a stone or a
-/// fence on any other blocked cell.
-pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2]) -> bool {
+/// a house, lab or sign over it; a tree drawn for its 2x2 block (`tree_spot`, not where a Let's Go tree stands); a
+/// stone or a fence on any other blocked cell.
+pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> bool {
     if prop_at(m, x, z, &["house", "lab", "sign"]).is_some() {
         return true;
     }
     if TREE_TILES.contains(&metatile(m, x, z)) {
         let (ax, az) = (x - x.rem_euclid(2), z - z.rem_euclid(2));
-        let anchor_tree = TREE_TILES.contains(&metatile(m, ax, az)) && prop_at(m, ax, az, &["house", "lab", "sign"]).is_none();
-        let at = Vec2::new(ax as f32 + 0.5, az as f32 + 0.5);
-        return anchor_tree && !lg_trees.iter().any(|t| t.distance(at) < LG_TREE_NEAR);
+        return tree_spot(m, ax, az, centred).is_some_and(|(tx, tz)| !lg_trees.iter().any(|t| t.distance(Vec2::new(tx, tz)) < LG_TREE_NEAR));
     }
     true
 }
 
 /// The blocked cells that nothing drawn shows, and what fills each. `cover(x, z)`: how much of the cell the
 /// area's model covers (0 without one); `kit_pass`: whether the kit pieces are placed from the cells on this map;
-/// `lg_trees`: the Let's Go trees kept on it.
-pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2]) -> Vec<(Cell, Filler)> {
+/// `lg_trees`: the Let's Go trees kept on it; `centred`: the map stands on Let's Go's ground (`tree_spot`).
+pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2], centred: bool) -> Vec<(Cell, Filler)> {
     let mut out = Vec::new();
     for z in 0..m.height() as i32 {
         for x in 0..m.width() as i32 {
             if tile(m, x, z) != b'X' {
                 continue;
             }
-            if kit_pass && kit_covers(m, x, z, lg_trees) {
+            if kit_pass && kit_covers(m, x, z, lg_trees, centred) {
                 continue;
             }
             if cover(x, z) >= SHOWN {
@@ -159,22 +179,27 @@ mod tests {
         let tree = 0x0e | 1 << 10;
         let m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
         let none = |_: i32, _: i32| 0.;
-        assert_eq!(fillers(&m, &none, true, &[]), vec![(Cell(3, 0), Filler::Bush)]);
+        assert_eq!(fillers(&m, &none, true, &[], false), vec![(Cell(3, 0), Filler::Bush)]);
         // A Let's Go tree beside the block: no kit tree there, and nothing of the Let's Go tree counted here.
         let near = [Vec2::new(0.5, 0.5)];
-        assert_eq!(fillers(&m, &none, true, &near).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Cell(0, 0), Cell(1, 0), Cell(3, 0)]);
+        assert_eq!(fillers(&m, &none, true, &near, false).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Cell(0, 0), Cell(1, 0), Cell(3, 0)]);
+        // On Let's Go ground a block's tree stands over its blocked cells only; a block of walkable tree tops has none.
+        assert_eq!(tree_spot(&m, 0, 0, true), Some((0.5, 0.)), "two blocked tree cells in row 0");
+        assert_eq!(tree_spot(&m, 0, 0, false), Some((0.5, 0.5)));
+        let tops = map(&["..", "XX"], vec![tree, tree, tree, tree]);
+        assert_eq!(tree_spot(&tops, 0, 0, true), Some((0.5, 1.)));
         // The area covers (3, 0) well enough: nothing to fill.
         let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
-        assert!(fillers(&m, &area, true, &[]).is_empty());
+        assert!(fillers(&m, &area, true, &[], false).is_empty());
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
-        assert_eq!(fillers(&m, &none, false, &[]).len(), 4);
+        assert_eq!(fillers(&m, &none, false, &[], false).len(), 4);
     }
 
     #[test]
     fn fence_cells_take_the_fence_along_their_run() {
         let fence = 0x284 | 1 << 10;
         let m = map(&["XXX", "..X", "..X"], vec![fence, fence, fence, 1, 1, fence, 1, 1, fence]);
-        let f = fillers(&m, &|_, _| 0., false, &[]);
+        let f = fillers(&m, &|_, _| 0., false, &[], false);
         assert_eq!(f[0], (Cell(0, 0), Filler::Fence { along_x: true }));
         assert_eq!(f.last().copied(), Some((Cell(2, 2), Filler::Fence { along_x: false })));
     }

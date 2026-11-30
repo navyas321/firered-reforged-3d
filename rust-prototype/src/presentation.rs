@@ -1125,7 +1125,7 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     let trees: Vec<Vec2> = g.map(|g| g.trees.clone()).unwrap_or_default();
     let cover = |x: i32, z: i32| g.map_or(0., |g| g.covered(x, z));
     let ground = |x: f32, z: f32| g.map_or(0., |g| g.at(x, z));
-    for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees) {
+    for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass && g.is_some()) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
         let at = Vec3::new(x, ground(x, z), z);
         match kind {
@@ -1429,8 +1429,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 ]
                 .contains(&mid);
                 if tree_tile && !covered {
-                    if x % 2 == 0 && z % 2 == 0 {
-                        let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
+                    // On Let's Go ground a tree stands over the blocked cells of its block, not over FireRed's
+                    // walkable tree tops (WR-4); elsewhere in the middle of the block, as before.
+                    if let Some((tx, tz)) = super::world_fill::tree_spot(m, x as i32, z as i32, terrain) {
                         if terrain && lg_tree_near(tx, tz) {
                             // a Let's Go tree already stands here
                         } else if kit {
