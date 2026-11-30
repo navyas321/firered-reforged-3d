@@ -1951,17 +1951,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // no roll; a target out of reach makes it jump (no MISSED flag), else a protected one makes it miss.
             // LOCK-ON and MIND READER's sure hit (STATUS3_ALWAYS_HITS, set by this user) passes CHECK_LOCK_ON.
             "accuracycheck" if matches!(arg(1), "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON") => {
+                // No JumpIfMoveFailed on these paths (battle_script_commands.c 1019-1027): DESTINY BOND is not armed
+                // here (OHKO arms it itself after tryKO).
                 if sure_hit(b, &r) && arg(1) == "NO_ACC_CALC_CHECK_LOCK_ON" {
                     // Taken aim at: on, with no PROTECT test.
-                    arm_destiny_bond(b, &mut r, true);
                 } else if b.mons[r.foe].status3 & battle::SEMI_INVULNERABLE != 0 {
                     jump(&mut r, arg(0))?;
                 } else if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
                     jump(&mut r, arg(0))?;
-                } else {
-                    arm_destiny_bond(b, &mut r, true);
                 }
             }
             "accuracycheck" => {
@@ -4484,6 +4483,62 @@ old {:?}", new.log, old.log);
         b.mons[1].status = 0;
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.mons[1].status2 & (1 << 27), 0, "awake, the nightmare ends");
+    }
+
+    /// Review (batch 1): with both last Pokemon down by DESTINY BOND both faint lines are said, the taker's first,
+    /// and it is the player's loss; a failed run and a ball end the FURY CUTTER count; the player's refusal is the
+    /// last limit that applies (TAUNT over TORMENT over DISABLE), and only TORMENT's ends a multi-turn count.
+    #[test]
+    fn destiny_bond_faints_both_and_the_refusals_follow_the_source() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        // The player's RATTATA (faster) bonds; the wild PIDGEY's TACKLE faints it and is taken too.
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_DESTINY_BOND"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_TACKLE"], &all);
+        b.mons[0].hp = 1;
+        set_on(true);
+        b.play(&d, 0).unwrap();
+        set_on(false);
+        let at = |p: &dyn Fn(&str) -> bool| b.log.iter().position(|l| p(l));
+        let took = at(&|l| l.ends_with("with it!") && l.contains(" took "));
+        let foe = at(&|l| l == format!("{} fainted.", b.mons[1].name));
+        let mine = at(&|l| l.starts_with(&format!("{} fainted. ", b.mons[0].name)));
+        assert!(took.is_some() && took < foe && foe < mine, "{:?}", b.log);
+        assert_eq!((b.mons[0].hp, b.mons[1].hp, b.winner), (0, 0, Some(1)));
+        // A failed run ends the FURY CUTTER count.
+        let mut r = Battle::new(&d, 3);
+        r.is_wild = true;
+        r.mons[0] = mon(&d, "Rattata", 5, &["MOVE_TACKLE"], &all);
+        r.mons[1] = mon(&d, "Pidgey", 50, &["MOVE_TACKLE"], &all);
+        r.fury_cutter[0] = 2;
+        for _ in 0..20 {
+            if r.run() == battle::RunResult::Failed {
+                break;
+            }
+            r.winner = None;
+            r.fled = false;
+        }
+        assert_eq!(r.fury_cutter[0], 0);
+        // The refusals: DISABLE alone, then TORMENT's line over it, then TAUNT's over both.
+        let mut c = Battle::new(&d, 3);
+        c.flags = 3;
+        c.mons[0] = mon(&d, "Rattata", 20, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+        c.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        c.disabled_move[0] = Some("MOVE_GROWL".into());
+        set_on(true);
+        let says = |c: &mut Battle| c.play(&d, 0).unwrap_err();
+        assert_eq!(says(&mut c), "RATTATA's GROWL is disabled!");
+        c.mons[0].status2 |= STATUS2_TORMENT;
+        c.last_resulting_move[0] = Some("MOVE_GROWL".into());
+        c.fury_cutter[0] = 1;
+        assert_eq!(says(&mut c), "RATTATA can't use the same move in a row due to the TORMENT!");
+        assert_eq!(c.fury_cutter[0], 0, "CancelMultiTurnMoves on the TORMENT refusal");
+        c.taunt_timer[0] = 2;
+        assert_eq!(says(&mut c), "RATTATA can't use GROWL after the TAUNT!");
+        set_on(false);
     }
 
     /// M3: TORMENT: the move used last cannot be chosen again (the AI's limited slot), until a switch; a second

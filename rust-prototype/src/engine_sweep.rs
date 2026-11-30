@@ -505,7 +505,14 @@ fn soak(every_move: bool) {
         b.mons = [fighter(&data, k0, l0, pick.next() as usize), fighter(&data, k1, l1, pick.next() as usize)];
         if every_move {
             for m in &mut b.mons {
-                m.moves = (0..4).map(|_| claimed[pick.next() as usize % claimed.len()].clone()).collect();
+                // Four different moves, as a Pokemon never knows one twice (GiveMoveToMon, pokemon.c 2225-2226).
+                m.moves.clear();
+                while m.moves.len() < 4 {
+                    let id = &claimed[pick.next() as usize % claimed.len()];
+                    if !m.moves.contains(id) {
+                        m.moves.push(id.clone());
+                    }
+                }
                 m.pp = m.moves.iter().map(|id| all.moves[id].pp as u8).collect();
             }
         }

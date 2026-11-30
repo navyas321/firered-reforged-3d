@@ -2030,7 +2030,9 @@ impl Battle {
             self.log.push("Got away safely!".into());
             RunResult::Escaped
         } else {
-            // ClearFuryCutterDestinyBondGrudge (battle_main.c 4311): DESTINY BOND, only the engine's, ends.
+            // ClearFuryCutterDestinyBondGrudge (battle_main.c 4311, battle_util.c 3041-3046): the FURY CUTTER
+            // count and DESTINY BOND (only the engine's) end.
+            self.fury_cutter[0] = 0;
             self.mons[0].status2 &= !(1 << 25);
             self.log.push("Can't escape!".into());
             RunResult::Failed
@@ -2082,7 +2084,9 @@ impl Battle {
     }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
-        // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155): DESTINY BOND, the engine's.
+        // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155): the FURY CUTTER count and
+        // DESTINY BOND (the engine's) end.
+        self.fury_cutter[0] = 0;
         self.mons[0].status2 &= !(1 << 25);
         if !self.is_wild {
             self.log.push("The trainer blocked the BALL!".into());
@@ -2659,9 +2663,6 @@ impl Battle {
         self.mons[actor].hp -= recoil;
         self.log.push(format!("{} is hit with recoil! {recoil} damage", self.mons[actor].name));
         let _ = foe;
-        // The recoil script's tryfaintmon for the user runs before the target's; with both last Pokemon down
-        // checkteamslost gives LOST and WON, B_OUTCOME_DREW, which ends as a loss (battle_script_commands.c
-        // 3385-3413, battle_main.c 585).
         if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
             self.resolve_both_down(data, actor);
             return true;
@@ -2774,8 +2775,10 @@ impl Battle {
             }
         }
     }
-    /// Both last Pokemon down after STRUGGLE: its user's recoil faint is said first, then the other's, then the
-    /// loss (checkteamslost's DREW).
+    /// Both last Pokemon down after `first`'s move: DESTINY BOND's taker (tryfaintmon BS_ATTACKER inside
+    /// BattleScript_DestinyBondTakesLife runs before the target's BattleScript_FaintTarget, battle_script_commands.c
+    /// 2870-2893) or STRUGGLE's user (its recoil's tryfaintmon first) faints first, then the other; checkteamslost
+    /// gives DREW, a loss (battle_main.c 585).
     fn resolve_both_down(&mut self, data: &Data, first: usize) {
         self.log.push(format!("{} fainted.", self.mons[first].name));
         if first == 1 {
@@ -2948,7 +2951,9 @@ impl Battle {
         }
         if let Some(all) = engine {
             crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
-            if self.mons[0].hp == 0 {
+            if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
+                self.resolve_both_down(data, 1);
+            } else if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
             } else if self.mons[1].hp == 0 {
                 self.resolve_faint(data, 0);
@@ -3128,6 +3133,9 @@ impl Battle {
                 refusal = Some(format!("{name}'s {m} is disabled!"));
             }
             if self.is_tormented_out(0, player_slot) {
+                // Its branch alone calls CancelMultiTurnMoves (battle_util.c 317-321): the FURY CUTTER and ROLLOUT
+                // counts end.
+                self.cancel_multi_turn(0);
                 refusal = Some(format!("{name} can't use the same move in a row due to the TORMENT!"));
             }
             if self.is_taunted_out(0, player_slot) {
@@ -3212,8 +3220,11 @@ impl Battle {
             }
             if let Some(all) = engine {
                 crate::engine::run_move_in_turn(self, all, actor, slots[actor], actor == first)?;
-                // The player's side first: with both last Pokemon down (DESTINY BOND) checkteamslost gives DREW, a
-                // loss (battle_main.c 585).
+                // Both last Pokemon down (DESTINY BOND): checkteamslost gives DREW, a loss (battle_main.c 585).
+                if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
+                    self.resolve_both_down(data, actor);
+                    break;
+                }
                 if self.mons[0].hp == 0 {
                     self.resolve_faint(data, 1);
                     break;
