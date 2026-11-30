@@ -173,6 +173,88 @@ pub(super) fn update(
     }
 }
 
+/// The camera's vertical field of view.
+const FOV_Y_DEGREES: f32 = 42.;
+/// The part of the screen a battle view keeps its subject in, as fractions of the screen's height from the top: under the
+/// name cards, above the text box (the box's top edge is about 0.74 of the way down).
+pub(super) const SAFE_TOP: f32 = 0.17;
+pub(super) const SAFE_BOTTOM: f32 = 0.72;
+
+/// Where a standing Pokemon's top and bottom fall on the screen (0 the top edge, 1 the bottom) seen from `eye` towards
+/// `look`; None when it is behind the camera.
+pub(super) fn screen_span(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> Option<(f32, f32)> {
+    let forward = (look - eye).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let up = right.cross(forward);
+    let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
+    let at = |p: Vec3| {
+        let v = p - eye;
+        let z = v.dot(forward);
+        (z > 0.05).then(|| 0.5 - v.dot(up) / z / (2. * half))
+    };
+    Some((at(feet + Vec3::Y * height)?, at(feet)?))
+}
+
+/// Does every subject (feet, height) stay whole inside the part of the screen above the text box?
+fn fits(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> bool {
+    subjects.iter().all(|(feet, h)| screen_span(eye, look, *feet, *h).is_some_and(|(top, bottom)| top >= SAFE_TOP && bottom <= SAFE_BOTTOM))
+}
+
+/// Tilts the view so the subjects, together, sit in the middle of the safe part of the screen.
+fn centre(eye: Vec3, mut look: Vec3, subjects: &[(Vec3, f32)]) -> Vec3 {
+    let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
+    let target = (SAFE_TOP + SAFE_BOTTOM) / 2.;
+    for _ in 0..10 {
+        let spans: Vec<(f32, f32)> = subjects.iter().filter_map(|(f, h)| screen_span(eye, look, *f, *h)).collect();
+        if spans.len() != subjects.len() {
+            break;
+        }
+        let (top, bottom) = spans.iter().fold((f32::MAX, f32::MIN), |a, s| (a.0.min(s.0), a.1.max(s.1)));
+        let seen = (eye - look).length() * 2. * half;
+        // Too low on the screen: look lower, and it rises.
+        look.y -= ((top + bottom) / 2. - target) * seen;
+    }
+    look
+}
+
+/// A close view of one Pokemon from behind it, towards `toward` (the attacker's side, the foe's side, the first sight of
+/// a wild one): as far back as its own height needs, so the whole of it stays inside the part of the screen above the
+/// text box, whatever its size. Returns the eye and the point looked at.
+pub(super) fn close_view(feet: Vec3, toward: Vec3, height: f32) -> (Vec3, Vec3) {
+    let height = height.max(0.2);
+    let dir = (toward - feet).with_y(0.).normalize_or_zero();
+    let mut d = (2.7 * height).max(0.9);
+    let mut best = (feet, feet);
+    for _ in 0..16 {
+        let eye = feet - dir * d + Vec3::X * 0.25 * d + Vec3::Y * 0.5 * height;
+        let aim = feet.lerp(toward, 0.25) + Vec3::Y * 0.5 * height;
+        let look = centre(eye, aim, &[(feet, height)]);
+        best = (eye, look);
+        if fits(eye, look, &[(feet, height)]) {
+            break;
+        }
+        d *= 1.1;
+    }
+    best
+}
+
+/// The main view with every Pokemon on the stage whole above the text box: the given view backed away along its own
+/// line (and tilted) until all of them fit.
+pub(super) fn main_view(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)]) -> (Vec3, Vec3) {
+    let mut k = 1.;
+    let mut best = (eye, look);
+    for _ in 0..24 {
+        let e = look + (eye - look) * k;
+        let l = centre(e, look, subjects);
+        best = (e, l);
+        if fits(e, l, subjects) {
+            break;
+        }
+        k *= 1.07;
+    }
+    best
+}
+
 /// Runs after presentation::animate and overrides the scene camera while a battle is on.
 pub(super) fn camera(
     p: Res<Preferences>,
@@ -180,6 +262,7 @@ pub(super) fn camera(
     stages: Res<Stages>,
     mut state: ResMut<StageState>,
     director: Res<super::battle_director::Director>,
+    catalog: Res<models::Catalog>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
 ) {
@@ -196,12 +279,20 @@ pub(super) fn camera(
     if std::env::args().any(|a| a == "--capture") {
         t += 3.; // QA stills show the settled view, not the intro sweep
     }
-    // Main view: over the trainer's shoulder towards the foe, like Let's Go.
-    let eye = STAGE + Vec3::new(0.9, 1.5, 5.6);
-    let look = STAGE + Vec3::new(-0.1, 0.45, -1.0);
+    // Each Pokemon's own height (the drawn size the import gave it), so every view keeps the subject whole.
+    let height = |i: usize| {
+        let key = match director.player.box_of(i).filter(|_| director.directing()) {
+            Some(b) => b.name.to_lowercase(),
+            None => screen.battle.mons[i].name.to_lowercase(),
+        };
+        if catalog.has(&key) { catalog.height(&key) } else { 0.7 }
+    };
+    let (h0, h1) = (height(0), height(1));
+    // Main view: over the trainer's shoulder towards the foe, like Let's Go, backed away as far as the biggest of the
+    // two needs.
+    let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(spot(0), h0), (spot(1), h1)]);
     // Intro: start close on the wild Pokemon, then pull back over the player's side.
-    let intro_eye = spot(1) + Vec3::new(1.2, 0.7, 2.6);
-    let intro_look = spot(1) + Vec3::Y * 0.35;
+    let (intro_eye, intro_look) = close_view(spot(1), spot(0), h1);
     let k = ((t - 0.6) / 1.6).clamp(0., 1.);
     let k = k * k * (3. - 2. * k);
     let mut eye = intro_eye.lerp(eye, k);
@@ -216,11 +307,7 @@ pub(super) fn camera(
     let rate = 1. - (-time.delta_secs() * 7.).exp();
     state.side_k += (want_side - state.side_k) * rate;
     if state.side_k > 0.001 {
-        let a = spot(side);
-        let target = spot(1 - side);
-        let dir = (target - a).with_y(0.).normalize_or_zero();
-        let side_eye = a - dir * 1.7 + Vec3::new(1.2, 0.85, 0.);
-        let side_look = a.lerp(target, 0.4) + Vec3::Y * 0.5;
+        let (side_eye, side_look) = close_view(spot(side), spot(1 - side), if side == 0 { h0 } else { h1 });
         eye = eye.lerp(side_eye, state.side_k);
         look = look.lerp(side_look, state.side_k);
     }
@@ -316,5 +403,32 @@ pub(super) fn hud_style(
         node.margin = if on { UiRect { top: Val::Auto, bottom: px(super::ui_tokens::BATTLE_STAGE_GAP), ..default() } } else { UiRect::ZERO };
         node.padding = if on { UiRect::axes(px(across), px(down)) } else { UiRect::ZERO };
         bg.0 = if on { text_color.with_alpha(super::ui_tokens::BATTLE_GLASS) } else { Color::NONE };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In every battle view the Pokemon the view is of stays whole inside the part of the screen above the text box, by
+    /// its own height: a small kind and a large one, from each side, and the main view with both on the stage.
+    #[test]
+    fn every_view_keeps_its_subject_whole_above_the_text_box() {
+        let mine = spot(0);
+        let foe = spot(1);
+        for h in [0.25_f32, 0.5, 1.0, 2.0, 4.5] {
+            for (feet, toward) in [(mine, foe), (foe, mine)] {
+                let (eye, look) = close_view(feet, toward, h);
+                let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
+                assert!(top >= SAFE_TOP - 0.001 && bottom <= SAFE_BOTTOM + 0.001, "close view of a {h} m Pokemon: {top:.2} to {bottom:.2}");
+            }
+        }
+        for (a, b) in [(0.25_f32, 0.25_f32), (0.25, 4.5), (4.5, 0.25), (1.0, 1.0), (4.5, 4.5)] {
+            let (eye, look) = main_view(STAGE + Vec3::new(0.9, 1.5, 5.6), STAGE + Vec3::new(-0.1, 0.45, -1.0), &[(mine, a), (foe, b)]);
+            for (feet, h) in [(mine, a), (foe, b)] {
+                let (top, bottom) = screen_span(eye, look, feet, h).expect("in front of the camera");
+                assert!(top >= SAFE_TOP - 0.001 && bottom <= SAFE_BOTTOM + 0.001, "main view of {a} m and {b} m: a {h} m one at {top:.2} to {bottom:.2}");
+            }
+        }
     }
 }
