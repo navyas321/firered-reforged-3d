@@ -62,5 +62,6 @@ for name,species,table in [
     records.append(dict(name=name,species=species,table=table,sprite_pointer=hex(ptr+0x08000000),
         palette_pointer=hex(palptr+0x08000000),source_tiles_sha256=hashlib.sha256(tiles).hexdigest(),
         output_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
-(ROOT/'data/battle-art-provenance.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records),indent=2)+'\n')
+# BL-3157: every record comes from the player's own file, so the record is untracked (no tracked provenance file).
+(ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records),indent=2)+'\n')
 print(f'Extracted {len(records)} original battle pictures; transparent native UI art.')

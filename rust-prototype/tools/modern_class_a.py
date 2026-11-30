@@ -248,6 +248,9 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     # The sound flag is kept for SOUNDPROOF to read when it is built (FireRed lists sound moves by name).
     if flags.get('sound'):
         fire.append('FLAG_SOUND')
+    # The pulse flag, for MEGA LAUNCHER (an added ability) under Modern.
+    if flags.get('pulse'):
+        fire.append('FLAG_PULSE')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')

@@ -1284,39 +1284,55 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         block(c, a, at(0., HIGH + POST / 2., DEEP / 2.), size(wide + 2. * POST, POST, DEEP), BARK);
     }
 }
-/// WR-5, WR-6: a light rounded lip along every ledge's upper edge, from the first ledge cell's west edge to the last
-/// one's east edge, on the high ground just above the drop, so a ledge reads from above and from every side. `front`:
-/// how far south of the row's centre the drop is (half a tile where the ground itself steps down; the front of the
-/// ledge block on a map dressed with the kit alone).
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32) {
+/// WR-5, WR-6, the cut's section 3 (BL-3121): a light rounded lip along every ledge's upper edge on its drop side,
+/// whichever way it drops (read from the cell's behaviour code), from the run's first cell to its last, on the high
+/// side just above the drop, so a ledge reads from above and from every side. `front`: how far toward the drop from
+/// the run's centre line the drop is (half a tile where the ground itself steps down; the ridge's jump edge on a map
+/// dressed with the kit alone); `inset`: how far short of a run's ends the lip stops (where a ridge slopes down).
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32, inset: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     for run in super::world_fill::ledge_runs(m) {
-        // The drop is at the run's south edge; the lip sits on the high side, its outer face over the drop.
-        let edge = run.row as f32 + front;
-        let zc = edge - R * 0.7;
-        let (x0, x1) = (run.from as f32 - 0.5, run.to as f32 + 0.5);
-        let n = ((x1 - x0) / STEP).round().max(1.) as usize;
+        // In the run's own frame: u along it, v toward the drop. The lip sits on the high side, its outer face over
+        // the drop; a mirrored frame (a north or an east drop) turns its triangles round.
+        let (al, d) = (run.along(), run.drop);
+        let (al, d) = (Vec3::new(al.0 as f32, 0., al.1 as f32), Vec3::new(d.0 as f32, 0., d.1 as f32));
+        let line = run.row as f32 * if run.drop.1 != 0 { Vec3::Z } else { Vec3::X };
+        let edge = front;
+        let vc = edge - R * 0.7;
+        let (u0, u1) = (run.from as f32 - 0.5 + inset, run.to as f32 + 0.5 - inset);
+        if u1 <= u0 {
+            continue;
+        }
+        let at = |u: f32, v: f32| line + al * u + d * v;
+        let mirrored = run.along().0 * run.drop.1 - run.along().1 * run.drop.0 < 0;
+        let n = ((u1 - u0) / STEP).round().max(1.) as usize;
         let first = pos.len() as u32;
         for k in 0..=n {
-            let x = x0 + (x1 - x0) * k as f32 / n as f32;
-            let y = top(x, edge - 0.2);
-            // Half a ring from south (over the drop) round the top to north (over the high ground).
+            let u = u0 + (u1 - u0) * k as f32 / n as f32;
+            let back = at(u, edge - 0.2);
+            let y = top(back.x, back.z);
+            // Half a ring from over the drop round the top to over the high ground.
             for r in 0..RING {
                 let t = std::f32::consts::PI * r as f32 / (RING - 1) as f32;
-                let (sz, sy) = (t.cos(), t.sin());
-                pos.push([x, y + sy * R * 0.8, zc + sz * R]);
-                nrm.push(Vec3::new(0., sy, sz).normalize().to_array());
-                uv.push([x, r as f32 / (RING - 1) as f32]);
+                let (sv, sy) = (t.cos(), t.sin());
+                let q = at(u, vc + sv * R);
+                pos.push([q.x, y + sy * R * 0.8, q.z]);
+                nrm.push((Vec3::Y * sy + d * sv).normalize().to_array());
+                uv.push([u, r as f32 / (RING - 1) as f32]);
             }
         }
         for k in 0..n as u32 {
             for r in 0..(RING - 1) as u32 {
                 let a0 = first + k * RING as u32 + r;
                 let b0 = a0 + RING as u32;
-                idx.extend([a0, b0, a0 + 1, a0 + 1, b0, b0 + 1]);
+                if mirrored {
+                    idx.extend([a0, a0 + 1, b0, a0 + 1, b0 + 1, b0]);
+                } else {
+                    idx.extend([a0, b0, a0 + 1, a0 + 1, b0, b0 + 1]);
+                }
             }
         }
     }
@@ -1563,10 +1579,18 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 if tile == b'L' && own_ground {
                     // The ledge is the ground's own terrace face (spawn_own_ground).
                 } else if tile == b'L' && kit {
-                    use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP};
-                    c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_cliff.clone()),
-                        Transform::from_translation(p + Vec3::Y * (KIT_LEDGE_TOP / 2. + lift(p.x, p.z)) + origin())
-                            .with_scale(Vec3::new(1., KIT_LEDGE_TOP, KIT_LEDGE_FRONT * 2.))));
+                    // D-360: no ground is raised; the ledge cell is a ridge rising to the ledge's height at its jump
+                    // edge, with the drop face there and sloped ends where its run ends (world_fill::kit_ridge).
+                    if let Some((pos, nrm, idx)) = super::world_fill::kit_ridge(m, x as i32, z as i32) {
+                        let uv: Vec<[f32; 2]> = pos.iter().map(|q| [q[0] + q[2], q[1]]).collect();
+                        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                            .with_inserted_indices(Indices::U32(idx));
+                        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()),
+                            Transform::from_translation(p + Vec3::Y * lift(p.x, p.z) + origin())));
+                    }
                 } else if tile == b'L' {
                     block(
                         c,
@@ -1935,9 +1959,9 @@ pub(super) fn rebuild(
             // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
             // a lip along the top of each south ledge's block (BL-3101, BL-3102).
             if kit_on && !lg {
-                use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP};
+                use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
                 spawn_fillers(&mut c, &a, map, None, true);
-                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT);
+                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT, KIT_RIDGE_END);
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
@@ -1960,7 +1984,7 @@ pub(super) fn rebuild(
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay);
                 if let (true, Some(g)) = (own, ground) {
-                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5);
+                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5, 0.);
                 }
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
