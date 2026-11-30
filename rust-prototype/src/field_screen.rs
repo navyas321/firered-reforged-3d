@@ -870,6 +870,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             if !forced {
                 let out = screen.battle.mons[0].name.to_uppercase();
                 screen.battle.log.push(format!("{out}, come back!"));
+                // Cmd_returnatktoball: it goes back into its ball after the line.
+                let ball = screen.battle.mons[0].poke_ball;
+                screen.battle.show(firered_native_prototype::show::ShowEvent::ReturnToBall { side: 0, ball });
             }
             // A switch by choice that costs the turn comes before this turn's countdown of isFirstTurn
             // (Battle::switch_in); a forced one or BATTLE STYLE SHIFT's is between turns.

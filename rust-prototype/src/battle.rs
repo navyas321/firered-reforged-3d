@@ -2,6 +2,7 @@
 //! executed directly; unsupported state/opcodes are errors, never fallback AI.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use crate::show::ShowEvent;
 
 #[derive(Clone, Deserialize)]
 pub struct Species {
@@ -382,6 +383,23 @@ pub enum RunResult {
     Forbidden,
 }
 
+/// The status condition a status1 value shows in FireRed's battle box (see `Mon::status_label`).
+pub fn status_label_of(s: u32) -> Option<&'static str> {
+    if s & 0x7 != 0 {
+        Some("SLP")
+    } else if s & ((1 << 3) | (1 << 7)) != 0 {
+        Some("PSN")
+    } else if s & (1 << 4) != 0 {
+        Some("BRN")
+    } else if s & (1 << 5) != 0 {
+        Some("FRZ")
+    } else if s & (1 << 6) != 0 {
+        Some("PAR")
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Mon {
     /// The name the battle shows: the player's nickname, else the kind's name (BL-2999).
@@ -462,20 +480,7 @@ impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
     /// poison), BRN, FRZ or PAR; None when healthy.
     pub fn status_label(&self) -> Option<&'static str> {
-        let s = self.status;
-        if s & 0x7 != 0 {
-            Some("SLP")
-        } else if s & ((1 << 3) | (1 << 7)) != 0 {
-            Some("PSN")
-        } else if s & (1 << 4) != 0 {
-            Some("BRN")
-        } else if s & (1 << 5) != 0 {
-            Some("FRZ")
-        } else if s & (1 << 6) != 0 {
-            Some("PAR")
-        } else {
-            None
-        }
+        status_label_of(self.status)
     }
     /// CalculateMonStats/CALC_STAT/ModifyStatByNature (pokemon.c).
     pub fn create(
@@ -2021,6 +2026,16 @@ pub struct Battle {
     /// tell a new turn's log from lines added to the last one (BL-2944).
     #[serde(skip)]
     pub log_starts: u32,
+    /// What the turn showed, in the order FireRed's scripts showed it (0.11.0 W-1, `show`): one event per show command
+    /// the engine ran, and each line of `log` in its place. Cleared with the log at the start of a move turn.
+    #[serde(skip)]
+    pub events: Vec<crate::show::ShowEvent>,
+    /// How many of the log's lines `events` already holds as `Line` events.
+    #[serde(skip)]
+    pub events_synced: usize,
+    /// A test's record of every show command the scripts ran, by name (the events must name the same ones).
+    #[serde(skip)]
+    pub show_trace: Option<Vec<&'static str>>,
     /// Team members besides the one in battle that fought this foe and are still standing: experience
     /// is shared with them (Cmd_getexp). Set by the field, which keeps the team (BL-2861, D-42).
     #[serde(skip)]
@@ -2400,6 +2415,9 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2530,6 +2548,9 @@ impl Battle {
             is_wild: false,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2647,6 +2668,9 @@ impl Battle {
             is_wild: true,
             caught: false,
             log_starts: 0,
+            events: Vec::new(),
+            events_synced: 0,
+            show_trace: None,
             split: false,
             modern_formula: false,
             modern_crit: false,
@@ -2948,11 +2972,18 @@ impl Battle {
         } else {
             (self.firered_shakes(ball)?, false)
         };
+        // WS-5: the catch's five beats are events of the same list: the throw, one rock per shake (three before a
+        // click), then the break-out or the click, with FireRed's lines after.
+        self.show(ShowEvent::BallThrow { ball });
         if critical {
             // CT-6d: a critical capture has its own line (K-8's added lines: FireRed has none).
             self.log.push("A critical capture!".into());
         }
+        for _ in 0..shakes.min(3) {
+            self.show(ShowEvent::BallRock);
+        }
         if shakes == 4 {
+            self.show(ShowEvent::BallClick);
             self.mons[1].poke_ball = ball;
             self.caught = true;
             self.winner = Some(0);
@@ -2960,6 +2991,7 @@ impl Battle {
                 .push(format!("Gotcha! {} was caught!", self.mons[1].name));
             Ok(true)
         } else {
+            self.show(ShowEvent::BallBreakOut);
             self.log.push(
                 match shakes {
                     0 => "Oh no! The Pokémon broke free!",
@@ -3067,6 +3099,13 @@ impl Battle {
     /// screen to show (E-1d: never printed and passed over).
     pub fn send_in(&mut self, data: &Data, side: usize, mon: Mon) -> Result<(), String> {
         self.enter(side, mon);
+        // Cmd_switchinanim: the newcomer comes out of its ball, before its switch-in effects.
+        let event = self.switch_in_event(side);
+        self.show(event);
+        // The proof's record of the show commands counts this send-out as the command it stands for.
+        if let Some(trace) = self.show_trace.as_mut() {
+            trace.push("switchinanim");
+        }
         crate::engine::switch_in_effects(self, engine_data()?, side)?;
         // E-1b (#98's read): one that fainted on SPIKES as it came in takes the faint path at once
         // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon), with the battle's own data (its
@@ -3464,8 +3503,55 @@ impl Battle {
     /// Both down in one move: the first's faint, then the other's (FireRed's tryfaintmon order); DREW is a loss.
     fn resolve_both_down(&mut self, _data: &Data, first: usize) {
         let lines = [self.fainted_line(first), self.fainted_line(first ^ 1)];
-        self.log.extend(lines);
+        for (i, line) in lines.into_iter().enumerate() {
+            self.show_faint(first ^ i);
+            self.log.push(line);
+        }
         self.winner = Some(1);
+    }
+
+    /// Adds a line of the log to the events, in its place: the lines said since the last event first (no string id),
+    /// then the last one with FireRed's string id when it has one.
+    pub fn note_line(&mut self, id: Option<&str>) {
+        let from = self.events_synced.min(self.log.len());
+        let last = self.log.len();
+        for (i, text) in self.log.iter().enumerate().skip(from) {
+            let id = if i + 1 == last { id.map(str::to_owned) } else { None };
+            self.events.push(crate::show::ShowEvent::Line { text: text.clone(), id });
+        }
+        self.events_synced = self.log.len();
+    }
+    /// A show command ran: the lines said before it first, then its event.
+    pub fn show(&mut self, event: crate::show::ShowEvent) {
+        self.note_line(None);
+        self.events.push(event);
+    }
+    /// How many entries `show_events` has.
+    pub fn show_len(&self) -> usize {
+        self.events.len() + self.log.len().saturating_sub(self.events_synced.min(self.log.len()))
+    }
+    /// The turn's events with every line of the log in its place (lines said after the last event come last).
+    pub fn show_events(&self) -> Vec<crate::show::ShowEvent> {
+        let mut out = self.events.clone();
+        for text in self.log.iter().skip(self.events_synced.min(self.log.len())) {
+            out.push(crate::show::ShowEvent::Line { text: text.clone(), id: None });
+        }
+        out
+    }
+    /// switchinanim's event for the Pokemon on `side` now.
+    pub fn switch_in_event(&self, side: usize) -> ShowEvent {
+        let m = &self.mons[side];
+        ShowEvent::SwitchInAnim { side: side as u8, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status, ball: m.poke_ball }
+    }
+    /// tryfaintmon's faint (BattleScript_FaintTarget): the cry, then the faint animation, then the line.
+    fn show_faint(&mut self, side: usize) {
+        self.show(ShowEvent::PlayFaintCry { side: side as u8 });
+        self.show(ShowEvent::FaintAnimation { side: side as u8 });
+    }
+    /// The log starts afresh: its events go with it.
+    pub fn clear_show(&mut self) {
+        self.events.clear();
+        self.events_synced = 0;
     }
     /// FireRed's B_ATK_NAME_WITH_PREFIX / B_DEF_NAME_WITH_PREFIX: the player's Pokémon by its name, the other side's
     /// with "Wild " or "Foe " before it (battle_message.c's prefixes), in capitals as the game's buffers hold them.
@@ -3480,6 +3566,7 @@ impl Battle {
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = winner ^ 1;
         self.winner = Some(winner);
+        self.show_faint(fainted);
         let line = self.fainted_line(fainted);
         self.log.push(line);
         if winner != 0 {
@@ -3658,6 +3745,7 @@ impl Battle {
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         self.log.clear();
+        self.clear_show();
         self.log_starts = self.log_starts.wrapping_add(1);
         // BattleScript_NoMovesLeft's selection line (STRINGID_PKMNHASNOMOVESLEFT) for the player's STRUGGLE.
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
