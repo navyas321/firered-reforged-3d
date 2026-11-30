@@ -2859,11 +2859,26 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_setalwayshitflag: the target can be hit for sure by this user through the end of the next
             // turn (STATUS3_ALWAYS_HITS_TURN(2), a two-bit counter; gDisableStructs.battlerWithSureHit the user).
             "setalwayshitflag" => {
+                // MB-8: with the newest games' details a LOCK-ON while still aimed fails (Showdown lockon onTryHit:
+                // the user's lockon volatile); FireRed's script has no such branch (battle_scripts_1.s 1282-1292).
+                if b.modern_details && b.sure_hit_by[r.foe] == Some(actor) && b.mons[r.foe].status3 & (0b11 << 3) != 0 {
+                    jump(&mut r, "BattleScript_ButItFailed")?;
+                    continue;
+                }
                 b.mons[r.foe].status3 = (b.mons[r.foe].status3 & !(0b11 << 3)) | (2 << 3);
                 b.sure_hit_by[r.foe] = Some(actor);
             }
             // Cmd_setforesight: STATUS2_FORESIGHT on the target (FORESIGHT, ODOR SLEUTH).
-            "setforesight" => b.mons[r.foe].status2 |= STATUS2_FORESIGHT,
+            "setforesight" => {
+                // MB-8: with the newest games' details FORESIGHT on a target already identified fails (Showdown: the
+                // foresight volatile is not added twice); FireRed's script has no such branch (battle_scripts_1.s
+                // 1551-1561).
+                if b.modern_details && b.mons[r.foe].status2 & STATUS2_FORESIGHT != 0 {
+                    jump(&mut r, "BattleScript_ButItFailed")?;
+                    continue;
+                }
+                b.mons[r.foe].status2 |= STATUS2_FORESIGHT;
+            }
             // Cmd_settypebasedhalvers: MUD SPORT and WATER SPORT on the user (STATUS3_MUDSPORT / WATERSPORT, until
             // it leaves the battle), with gSportsUsedStringIds' line; already up, it jumps (fails).
             "settypebasedhalvers" => {

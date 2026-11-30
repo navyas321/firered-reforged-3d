@@ -165,7 +165,8 @@ fn events(lines: &[String]) -> Vec<String> {
         let l = &l.replace('\n', " ");
         let tag = if l.contains("missed") || l.contains("avoided") {
             "-miss"
-        } else if l.contains("But it failed") {
+        // FireRed's own ways of saying a move failed (MB-8): a status already there, HP already full.
+        } else if l.contains("But it failed") || l.contains(" is already ") || l.contains("already has a burn") || l.contains("'s HP is full!") {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
             "-immune"
@@ -359,6 +360,18 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         assert_eq!(wrap("firered"), [(93, serde_json::json!(4)), (71, serde_json::json!(3))]);
         assert_eq!(two("modern", "disable")[1].1["disable"], 3);
         assert_eq!(two("firered", "disable")[1].1["disable"], 2);
+        // MB-8 part 2b: FireRed's "is already paralyzed!" is a failure in both (harness mb2-thunderwave); a second
+        // FORESIGHT on an identified target fails under Modern only (FireRed's script has no such branch).
+        let events = |rules: &str, mv: &str| {
+            let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535, "onBeforeMove:1/4": false });
+            let turn = serde_json::json!({ "p1": "move 1", "p2": "move 1", "rolls": rolls });
+            let case = serde_json::json!({ "name": "fails", "rules": rules, "p1": { "species": "Rattata", "level": 50, "moves": [mv], "ability": "No Ability" },
+                "p2": { "species": "Pidgey", "level": 50, "moves": ["splash"], "ability": "No Ability" }, "turns": [turn.clone(), turn] });
+            super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][1]["events"].clone()
+        };
+        assert_eq!(events("firered", "thunderwave"), serde_json::json!(["-fail"]));
+        assert_eq!(events("modern", "foresight"), serde_json::json!(["-fail"]));
+        assert_eq!(events("firered", "foresight"), serde_json::json!([]));
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines
