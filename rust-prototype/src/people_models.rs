@@ -47,6 +47,10 @@ pub struct Row {
     /// FireRed's picture number, where a script sets the variable to it or the map data writes the number.
     #[serde(default)]
     pub id: Option<u16>,
+    /// The key an import made before this table gave the kind (BL-3109 review N1): drawn while the player's models are
+    /// still that import's, until Setup adds the files again (the recipe raise offers it).
+    #[serde(default)]
+    pub was: Option<String>,
     #[serde(skip)]
     key: Option<String>,
 }
@@ -149,12 +153,22 @@ impl Table {
         graphics.to_owned()
     }
 }
-/// The catalog key that draws a picture, for the field (models::npc_key).
+/// The catalog key that draws a picture.
 pub fn model_key(graphics: &str) -> Option<&'static str> {
     match table().drawn(graphics) {
         Drawn::Model(key) => Some(key),
         _ => None,
     }
+}
+/// The catalog key the field draws a picture with, given the keys the player's models hold (`has`): the table's model,
+/// else the older import's model of that kind (`was`), else the table's key (not held: the stand-in).
+pub fn model_key_in(graphics: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
+    let key = model_key(graphics)?;
+    if has(key) {
+        return Some(key);
+    }
+    let was = table().row(graphics).and_then(|r| r.was.as_deref()).filter(|w| has(w));
+    Some(was.unwrap_or(key))
 }
 
 #[cfg(test)]
@@ -269,6 +283,29 @@ mod tests {
         assert_eq!(table().drawn("OBJ_EVENT_GFX_SS_ANNE"), Drawn::WithPlace);
         assert_eq!(model_key("OBJ_EVENT_GFX_NOT_A_KIND"), None);
         assert_eq!(table().drawn("OBJ_EVENT_GFX_NOT_A_KIND"), Drawn::StandIn);
+    }
+    /// Review N1: an install whose models are still the older import's (keys blue, youngster, ...) keeps drawing
+    /// those people after the update, until Setup adds the files again; then the table's models are drawn.
+    #[test]
+    fn an_older_import_keeps_its_people_until_added_again() {
+        let old = ["red", "blue", "brock", "youngster", "camper", "woman", "fat_man", "scientist", "clerk", "girl", "old_man"];
+        let older = |k: &str| old.contains(&k);
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_BLUE", older), Some("blue"));
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_BOY", older), Some("youngster"));
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_WOMAN_3", older), Some("woman"));
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_LASS", older), Some("girl"));
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_OLD_MAN_2", older), Some("old_man"));
+        // Every kind the older import drew is still drawn by it.
+        let drawn_before = ["BLUE", "BROCK", "YOUNGSTER", "BOY", "CAMPER", "WOMAN_1", "WOMAN_2", "WOMAN_3", "FAT_MAN", "SCIENTIST", "CLERK", "LASS", "OLD_MAN_1", "OLD_MAN_2"];
+        for k in drawn_before {
+            let key = model_key_in(&format!("{PREFIX}{k}"), older).unwrap();
+            assert!(older(key), "{k}: {key}");
+        }
+        // A kind it never drew stays the stand-in (its table key, not held).
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_MOM", older), Some("tr0005_00_mother"));
+        // Added again: the table's model wins.
+        let new = |k: &str| k.starts_with("tr0") || older(k);
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_BLUE", new), Some("tr0023_00_green"));
     }
     #[test]
     fn a_row_names_one_source() {
