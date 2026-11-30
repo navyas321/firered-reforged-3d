@@ -55,6 +55,11 @@ pub const BUILT: &[&str] = &[
     "HOLD_EFFECT_STICK", "HOLD_EFFECT_FLINCH", "HOLD_EFFECT_SHELL_BELL",
     // Part 5: CHOICE_BAND's move lock (its Attack was part 2's); MACHO_BRACE (speed, EVs); EXP_SHARE.
     "HOLD_EFFECT_CHOICE_BAND", "HOLD_EFFECT_MACHO_BRACE", "HOLD_EFFECT_EXP_SHARE",
+    // Part 5c: those whose effect is read outside the battle's turns: AMULET COIN (Battle::prize_doubled), SMOKE BALL
+    // (Mon::smoke_ball, read by the run), SOOTHE BELL (friendship_delta), EVERSTONE (Data::evolution_target), CLEANSE
+    // TAG (encounter.rs, by its item as wild_encounter.c does).
+    "HOLD_EFFECT_DOUBLE_PRIZE", "HOLD_EFFECT_CAN_ALWAYS_RUN", "HOLD_EFFECT_FRIENDSHIP_UP", "HOLD_EFFECT_PREVENT_EVOLVE",
+    "HOLD_EFFECT_REPEL",
 ];
 
 /// Whether a held item's effect is built (the gate's question); no item or HOLD_EFFECT_NONE is.
@@ -240,6 +245,13 @@ pub fn gain_evs(evs: [u16; 6], yields: [u16; 6], held: Option<&Held>) -> [u16; 6
         total += inc;
     }
     evs
+}
+
+/// SOOTHE BELL (HOLD_EFFECT_FRIENDSHIP_UP; AdjustFriendship, pokemon.c 5484-5486, and the item macro 3982): a friendship
+/// gain x1.5, rounding down; a loss as it is. The game has no friendship gain yet (only the faint outside battle's
+/// loss, which the bell leaves alone): each gain that comes must pass through this.
+pub fn friendship_delta(held: Option<&Held>, delta: i16) -> i16 {
+    if delta > 0 && held.is_some_and(|h| h.effect == "HOLD_EFFECT_FRIENDSHIP_UP") { 150 * delta / 100 } else { delta }
 }
 
 /// MACHO BRACE (GetWhoStrikesFirst, battle_main.c 3447-3448, 3472-3473): the holder's speed halved, rounding down, after
@@ -519,6 +531,15 @@ mod tests {
         m.hp = hp.min(m.stats[0]);
         m
     }
+    /// Part 5c, SOOTHE BELL: a gain x1.5 rounding down (3 to 4, 5 to 7), a loss unchanged, other items nothing.
+    #[test]
+    fn soothe_bell_raises_gains_only() {
+        let bell = h("HOLD_EFFECT_FRIENDSHIP_UP", 0);
+        assert_eq!([3, 5, 2, -5].map(|d| friendship_delta(Some(&bell), d)), [4, 7, 3, -5]);
+        assert_eq!(friendship_delta(None, 5), 5);
+        assert_eq!(friendship_delta(Some(&h("HOLD_EFFECT_LUCKY_EGG", 0)), 5), 5);
+    }
+
     /// Part 5, MACHO BRACE (GetWhoStrikesFirst 3447-3448): half the speed, rounding down; other items keep it.
     #[test]
     fn macho_brace_halves_speed() {
@@ -604,7 +625,7 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), BUILT.len());
-        assert_eq!(BUILT.len(), 59);
+        assert_eq!(BUILT.len(), 64);
         assert!(BUILT.contains(&"HOLD_EFFECT_CHOICE_BAND"), "its move lock is built (part 5)");
         assert!(built(None) && built(Some(&h("HOLD_EFFECT_FIGHTING_POWER", 10))));
         assert!(!built(Some(&h("HOLD_EFFECT_UP_GRADE", 0))), "not built: trading is not");

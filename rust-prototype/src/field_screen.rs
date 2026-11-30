@@ -1276,7 +1276,8 @@ pub(super) fn update(
                         battle.battle.mons[0].sync_to_pokemon(pmon);
                         if winner == 0 {
                             let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
-                            let prize = if battle.battle.mons[0].double_prize { base * 2 } else { base };
+                            // gBattleStruct->moneyMultiplier: an AMULET COIN that came in at any point, either side.
+                            let prize = if battle.battle.prize_doubled { base * 2 } else { base };
                             session.state.add_money(prize);
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
@@ -2098,7 +2099,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         let mut battle = app
             .world_mut()
             .resource_mut::<super::battle_screen::Screen>();
-        assert!(battle.battle.mons[0].double_prize);
+        assert!(battle.battle.mons[0].double_prize && battle.battle.prize_doubled);
         battle.battle.winner = Some(0);
         battle.active = false;
     }

@@ -1629,6 +1629,10 @@ pub struct Battle {
     /// and MonGainEVs' caps count only then (today's rules are not patched, D-221).
     #[serde(skip)]
     pub exp_items: bool,
+    /// gBattleStruct->moneyMultiplier 2: ITEMEFFECT_ON_SWITCH_IN's DOUBLE_PRIZE (battle_util.c 2535-2537) for any battler
+    /// holding an AMULET COIN that came in, either side, at the start or later; it stays for the battle (D-275).
+    #[serde(default)]
+    pub prize_doubled: bool,
     #[serde(default)]
     pub fled: bool,
     #[serde(default)]
@@ -1899,6 +1903,7 @@ impl Battle {
             exp_share_holder: 0,
             exp_items: false,
             fled: false,
+            prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
             catch_context: CatchContext::default(),
@@ -1972,6 +1977,7 @@ impl Battle {
             exp_share_holder: 0,
             exp_items: false,
             fled: false,
+            prize_doubled: false,
             catch_rate: 0,
             run_tries: 0,
             catch_context: CatchContext::default(),
@@ -2041,6 +2047,7 @@ impl Battle {
             exp_share_holder: 0,
             exp_items: false,
             fled: false,
+            prize_doubled: false,
             catch_rate,
             run_tries: 0,
             catch_context: CatchContext::default(),
@@ -2589,6 +2596,8 @@ impl Battle {
     /// The battle's start on the new engine (the switch on and the battle its, D-222): TryDoEventsBeforeFirstTurn's
     /// abilities (INTIMIDATE). Called once both leads are in. Today's rules have none (D-221).
     pub fn begin(&mut self) {
+        // TryDoEventsBeforeFirstTurn's ITEMEFFECT_ON_SWITCH_IN for both (battle_main.c 2893-2898): AMULET COIN.
+        self.prize_doubled |= self.mons.iter().any(|m| m.double_prize);
         if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
             if let Err(e) = crate::engine::battle_start(self, all) {
                 eprintln!("[engine] {e}; no start-of-battle abilities");
@@ -2596,6 +2605,8 @@ impl Battle {
         }
     }
     pub fn send_in(&mut self, side: usize, mon: Mon) {
+        // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
+        self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
         let new = &mut self.mons[side];
         new.stages = [6; 7];
@@ -3928,6 +3939,19 @@ mod tests {
         mon.held_item = core_data.id("ITEM_AMULET_COIN").unwrap();
         let participant = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
         assert!(participant.double_prize);
+        // Part 5c (battle_util.c 2535-2537): the prize stays doubled once a holder came in, even if it leaves, and a
+        // foe's coin counts too; without one it is not.
+        let plain = Mon::from_pokemon(&battle_data, &core_data, &crate::core::Pokemon { held_item: 0, ..mon.clone() }).unwrap();
+        let mut b = Battle::new(&battle_data, 1);
+        b.begin();
+        assert!(!b.prize_doubled, "no coin");
+        b.send_in(0, participant.clone());
+        b.send_in(0, plain.clone());
+        assert!(b.prize_doubled, "the holder came in, then left");
+        let mut foe = Battle::new(&battle_data, 1);
+        foe.mons[1] = participant;
+        foe.begin();
+        assert!(foe.prize_doubled, "the foe's lead holds one");
     }
     /// Cmd_removeitem sends REQUEST_HELDITEM_BATTLE 0 at once: an item used up in battle is gone from the party
     /// Pokemon after it; one kept stays.
