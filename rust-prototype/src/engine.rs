@@ -2260,7 +2260,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.obeys = true;
                 // The end of Cmd_attackcanceler (battle_script_commands.c 896-905): a protected target makes the
                 // move miss (CURSE only for a GHOST, a two-turn move only on its second turn); the multi-turn move
-                // ends. No double battle (LIGHTNING ROD) or SNATCH yet.
+                // ends. No double battle (LIGHTNING ROD) yet.
                 // MAGIC COAT (868-874): the target's bounceMove and a FLAG_MAGIC_COAT_AFFECTED move: a PRESSURE user
                 // takes one more PP of the target's MAGIC COAT (PressurePPLose), the bounce is used up, and
                 // BattleScript_MagicCoatBounce runs (BattleScriptPushCursor: attackcanceler again after it, with the
@@ -2276,6 +2276,21 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     b.bounce_move[r.foe] = false;
                     then(&mut r, Then::CursorCall("BattleScript_MagicCoatBounce"))?;
+                    continue;
+                }
+                // SNATCH (876-887): another battler's stealMove and a FLAG_SNATCH_AFFECTED move: a PRESSURE user takes
+                // one more PP of the snatcher's SNATCH, the steal is used up, the snatcher is gBattleScripting.battler,
+                // and BattleScript_SnatchedMove runs (a cursor call: attackcanceler again, the snatcher now the user).
+                let other = 1 - actor;
+                if b.steal_move[other] && data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SNATCH_AFFECTED")) {
+                    if b.mons[actor].ability == 46 {
+                        if let Some(j) = b.mons[other].moves.iter().position(|m| m == "MOVE_SNATCH") {
+                            b.mons[other].pp[j] = b.mons[other].pp[j].saturating_sub(1);
+                        }
+                    }
+                    b.steal_move[other] = false;
+                    r.scr = other;
+                    then(&mut r, Then::CursorCall("BattleScript_SnatchedMove"))?;
                     continue;
                 }
                 let two_turns = matches!(
@@ -3513,6 +3528,34 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
             }
+            // Cmd_trysetsnatch (9160-9172): moving last it jumps (fails), else its steal is up for the rest of the turn.
+            "trysetsnatch" => {
+                if !r.foe_moves_later {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    b.steal_move[actor] = true;
+                }
+            }
+            // Cmd_snatchsetbattlers (9500-9511): the snatcher (gBattleScripting.battler) becomes the target (and the
+            // user too, for a move at its own user), and the old user gBattleScripting.battler, for the line.
+            "snatchsetbattlers" => {
+                let effect = r.actor;
+                if r.actor == r.foe {
+                    r.actor = r.scr;
+                    r.foe = r.scr;
+                } else {
+                    r.foe = r.scr;
+                }
+                r.scr = effect;
+                if r.actor != actor {
+                    return interpret(b, data, r, slot);
+                }
+            }
+            // Cmd_swapattackerwithtarget: the user and the target change places; the rest of the run goes on so.
+            "swapattackerwithtarget" => {
+                std::mem::swap(&mut r.actor, &mut r.foe);
+                return interpret(b, data, r, slot);
+            }
             // Cmd_trysetmagiccoat (9144-9157): the user is its own target; moving last it jumps (fails), else its
             // bounce is up for the rest of the turn.
             "trysetmagiccoat" => {
@@ -3639,7 +3682,7 @@ const BUILT: &[&str] = &[
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
     // M3: DESTINY BOND, TAUNT, TORMENT, ENCORE.
-    "setdestinybond", "trysetgrudge", "tryimprison", "trysetmagiccoat", "setmagiccoattarget", "settaunt", "settorment", "trysetencore",
+    "setdestinybond", "trysetgrudge", "tryimprison", "trysetmagiccoat", "setmagiccoattarget", "trysetsnatch", "snatchsetbattlers", "swapattackerwithtarget", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
@@ -5916,6 +5959,35 @@ old {:?}", new.log, old.log);
         run_move(&mut b2, &all, 0, 0).unwrap();
         run_move(&mut b2, &all, 1, 0).unwrap();
         assert!(b2.mons[1].hp > 0);
+    }
+
+    /// Engine tail: SNATCH (Cmd_trysetsnatch, attackcanceler 876-887, BattleScript_SnatchedMove): moving last it
+    /// fails; up, the foe's SWORDS DANCE raises the snatcher's ATTACK instead, with FireRed's line.
+    #[test]
+    fn snatch_takes_a_self_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_SNATCH"), "{:?}", missing(&all, "MOVE_SNATCH", BUILT));
+        let fresh = || {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_SWORDS_DANCE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_SNATCH"], &all);
+            b
+        };
+        let mut last = fresh();
+        run_move(&mut last, &all, 1, 0).unwrap();
+        assert!(!last.steal_move[1]);
+        assert!(last.log.iter().any(|l| l == "But it failed!"), "{:?}", last.log);
+        let mut b = fresh();
+        run_move_in_turn(&mut b, &all, 1, 0, true).unwrap();
+        assert!(b.steal_move[1], "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(!b.steal_move[1]);
+        assert_eq!((b.mons[0].stages[0], b.mons[1].stages[0]), (6, 8), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY SNATCHED RATTATA's move!"), "{:?}", b.log);
+        assert_eq!(b.log.iter().filter(|l| l.contains("used SWORDS DANCE!")).count(), 1, "{:?}", b.log);
     }
 
     /// Engine tail: MAGIC COAT (Cmd_trysetmagiccoat, attackcanceler 868-874, BattleScript_MagicCoatBounce): moving

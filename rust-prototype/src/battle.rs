@@ -1894,6 +1894,10 @@ pub struct Battle {
     /// FLAG_MAGIC_COAT_AFFECTED comes back at its user).
     #[serde(default)]
     pub bounce_move: [bool; 2],
+    /// gProtectStructs[i].stealMove: SNATCH is up for side i this turn (the next FLAG_SNATCH_AFFECTED move another
+    /// uses is taken and used by i instead).
+    #[serde(default)]
+    pub steal_move: [bool; 2],
     #[serde(default)]
     pub wish_counter: [u8; 2],
     /// The name the line gives the one who wished (PREPARE_MON_NICK_WITH_PREFIX_BUFFER of wishMonId).
@@ -2203,6 +2207,7 @@ impl Battle {
             wish_counter: [0; 2],
             stockpile: [0; 2],
             bounce_move: [false; 2],
+            steal_move: [false; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2296,6 +2301,7 @@ impl Battle {
             wish_counter: [0; 2],
             stockpile: [0; 2],
             bounce_move: [false; 2],
+            steal_move: [false; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2377,6 +2383,7 @@ impl Battle {
             wish_counter: [0; 2],
             stockpile: [0; 2],
             bounce_move: [false; 2],
+            steal_move: [false; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2879,6 +2886,7 @@ impl Battle {
         // TurnValuesCleanUp: the protect structs start each turn empty.
         self.protected = [false; 2];
         self.bounce_move = [false; 2];
+        self.steal_move = [false; 2];
         self.endured = [false; 2];
         self.physical_dmg = [0; 2];
         self.special_dmg = [0; 2];
