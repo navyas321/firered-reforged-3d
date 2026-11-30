@@ -9,11 +9,14 @@
 # Needs the imported models (-Assets: a folder with assets/models). Examples:
 #   ./tools/portraits-all.ps1 -Exe target/release/firered-native-prototype.exe -Assets output
 #   ./tools/portraits-all.ps1 -Quick        # a build with uncommitted changes (results in runs-quick)
+#   ./tools/portraits-all.ps1 -NoGpuPreprocessing   # with the GPU PREPROCESSING setting off (BL-3117: the CPU
+#                                                     path once drew 142 of 151 portraits empty); run both ways
 param(
     [string]$Exe,
     [string]$Assets,
     [string]$Name = 'portraits-all',
-    [switch]$Quick
+    [switch]$Quick,
+    [switch]$NoGpuPreprocessing
 )
 $ErrorActionPreference = 'Stop'
 $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
@@ -21,6 +24,10 @@ $how = @{ Mode = 'style-sheet'; Name = $Name; Arguments = @('--style-sheet', 'po
 if ($Exe) { $how.Exe = $Exe }
 if ($Assets) { $how.Assets = $Assets }
 if ($Quick) { $how.Quick = $true }
+if ($NoGpuPreprocessing) {
+    $how.Arguments += '--no-gpu-preprocessing'
+    if ($Name -eq 'portraits-all') { $how.Name = 'portraits-all-no-gpu-preprocessing' }
+}
 function Show-Counts([string]$dir) {
     $file = Join-Path $dir 'portraits-all/all-portraits.json'
     if (!(Test-Path $file)) { Write-Output "no all-portraits.json in $dir"; return }
