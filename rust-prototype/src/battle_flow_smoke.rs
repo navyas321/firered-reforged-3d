@@ -615,6 +615,8 @@ pub(super) fn drive(
                         // A turn whose first move misses (the script's own miss: no attack animation, the sound of a miss): the
                         // rules' own roll, found by playing a copy of the battle from other seeds (TACKLE is 95 accurate),
                         // then given to the real one.
+                        // The foe's SAND-ATTACKs must not decide it: the stage is the move's own.
+                        battle.battle.mons[0].stages[5] = 6;
                         let mut found = None;
                         for seed in 1..5_000u32 {
                             let mut copy = battle.battle.clone();
@@ -631,12 +633,15 @@ pub(super) fn drive(
                         keys.press(KeyCode::Digit1);
                     }
                     _ => {
-                        // The last blow: the foe has 1 HP.
+                        // The last blow: the foe has 1 HP and the attacker's accuracy is at the top stage (it hits).
                         battle.battle.mons[1].hp = 1;
+                        battle.battle.mons[0].stages[5] = 12;
                         keys.press(KeyCode::Digit1);
                     }
                 }
-                sm.film_scene += 1;
+                if sm.film_scene < FILM_SCENES.len() {
+                    sm.film_scene += 1;
+                }
                 return;
             }
             // The failed catch or run: once its line is shown, leave by running.
