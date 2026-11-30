@@ -98,6 +98,25 @@ def test_learned_takes_only_the_kind_range():
     assert dict(m.learned(table, 152, 386, nums)) == {"magicalleaf": {"chikorita"}}
 
 
+def test_another_showdown_commit_is_refused(tmp_path, monkeypatch):
+    # D-231: only the pinned commit counts. A checkout elsewhere is refused before anything is read or written,
+    # unless --any-commit says it is exploration.
+    out = tmp_path / "report.md"
+    monkeypatch.setattr(m, "showdown_commit", lambda path: "0123456789abcdef")
+    assert m.main(["--showdown", str(tmp_path), "--out", str(out)]) == 2
+    assert not out.exists()
+    monkeypatch.setattr(m, "showdown_commit", lambda path: "")
+    assert m.main(["--showdown", str(tmp_path), "--out", str(out)]) == 2
+
+
+def test_the_paths_are_required():
+    import pytest
+    with pytest.raises(SystemExit):
+        m.main(["--out", "x.md"])
+    with pytest.raises(SystemExit):
+        m.main(["--showdown", "ps"])
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

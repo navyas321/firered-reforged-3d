@@ -1,7 +1,7 @@
 """Read-only count for decision D-254: the moves Modern would add beyond FireRed's 354, and what each needs.
 
 Reads, never writes them:
-  - Pokemon Showdown at a pinned commit (--showdown, default firered-build/showdown-src/ps):
+  - Pokemon Showdown at the pinned commit PINNED below (--showdown, required; another commit only with --any-commit):
     data/moves.ts, data/pokedex.ts, data/mods/gen7letsgo/{learnsets,moves}.ts, data/mods/gen8bdsp/{learnsets,moves}.ts
   - the original's include/constants/moves.h and src/data/battle_moves.h (--pokefirered).
 Writes one Markdown report (--out). Every number in it is counted here; nothing is typed from memory.
@@ -21,6 +21,9 @@ import pathlib
 import re
 import subprocess
 import sys
+
+# The Showdown commit D-231 approved (data fetched and its hash recorded); the count is made only from it.
+PINNED = "51d66c4"
 
 STANDARD = {"num", "accuracy", "basePower", "category", "name", "pp", "priority", "flags", "target", "type",
             "contestType", "isNonstandard", "zMove", "maxMove", "isZ", "isMax", "secondary", "critRatio",
@@ -120,20 +123,29 @@ def signature(body):
     return (status, tuple((k, v) for k, v in extras if k != "flags+"))
 
 
+def showdown_commit(path):
+    """The full commit the Showdown checkout is at, or "" when it is not a git checkout."""
+    try:
+        return subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        return ""
+
+
 def main(argv=None):
     here = pathlib.Path(__file__).resolve()
-    build = here.parents[3]
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--showdown", default=str(build / "showdown-src" / "ps"))
+    ap.add_argument("--showdown", required=True, help="a checkout of Pokemon Showdown at PINNED")
     ap.add_argument("--pokefirered", default=str(here.parents[1] / "reference" / "pokefirered"))
-    ap.add_argument("--out", default=str(build / "research" / "modern-moves-count.md"))
+    ap.add_argument("--out", required=True, help="the Markdown report to write")
+    ap.add_argument("--any-commit", action="store_true", help="for exploration only: count from another commit")
     a = ap.parse_args(argv)
     sd, pf = pathlib.Path(a.showdown), pathlib.Path(a.pokefirered)
     read = lambda p: p.read_text(encoding="utf-8")
-    try:
-        commit = subprocess.check_output(["git", "-C", str(sd), "rev-parse", "--short", "HEAD"], text=True).strip()
-    except Exception:
-        commit = "unknown"
+    commit = showdown_commit(sd)
+    if not commit.startswith(PINNED) and not a.any_commit:
+        print(f"Showdown is at {commit or 'no commit'}, not the pinned {PINNED} (D-231); pass --any-commit to explore", file=sys.stderr)
+        return 2
+    commit = commit[:7]
 
     moves = entries(read(sd / "data/moves.ts"))
     num_of = {k: int(top_keys(b).get("num", "0").rstrip(",")) for k, b in moves.items()}
