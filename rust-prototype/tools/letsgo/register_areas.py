@@ -6,15 +6,17 @@ writes the table back (with --check it only compares with the table, within a qu
 difference). Nothing of the Let's Go files is written: the table holds names and numbers measured from them.
 
 The rule, at 100 Let's Go units to a FireRed cell:
-1. Registration: every model is laid on its map where its standing geometry best covers FireRed's blocking cells and
-   least covers the cells one walks on: score = share of blocking cells covered - share of walkable cells covered (a
-   cell is covered when half its 4 x 4 samples are). In a cave a cell with no floor counts as covered too.
-2. Doors: where the model's doors pair with FireRed's entries (within 3 cells of the registered place), the doors
-   decide: the root moves by the median of the moves that bring each door onto its entry (repeated once).
-3. Frames: the models of one Let's Go area folder share a frame. Its anchor is the model with the most doors paired
-   (ties: the first in the table's order); every other model of the frame whose map is joined to an already placed
-   one by FireRed's connections gets its root by that chain (as Route 1 from Pallet Town). A model the chain does not
-   reach keeps its own (doors, else registration).
+1. Registration (SF-2a): every model is laid on its map where the scenery that does not move (trees, cliffs and rock
+   standing on the ground; in a cave the walls and where there is no floor) best covers FireRed's blocking cells and
+   least covers the cells one walks on, and its water best lies on FireRed's water: score = share of blocking cells
+   covered - share of walkable cells covered (+ share of water cells under water - share of walkable cells under
+   water, on a map with water). A cell is covered when half its 4 x 4 samples are. Buildings do not vote: each is
+   moved onto its own entry anyway (WR-10). Sharpness = the best score less the mean of the scores one cell round it.
+2. Frames: the models of one Let's Go area folder share a frame. A frame holding a released area keeps that area's
+   released root (the table's `released`) as its anchor; the tool's own answer for it is printed beside it as a check.
+   Otherwise the anchor is the model whose registration is sharpest. Every other model of the frame whose map is
+   joined to an already placed one by FireRed's connections gets its root by that chain (as Route 1 from Pallet
+   Town); a model the chain does not reach keeps its own registration.
 4. Bands: a map drawn by several models is cut in strips of 10 cells along its length; each strip goes to the model
    that scores best on it, and a model also reaches into a neighbouring strip of another's where it scores at least
    BAND_REACH there. The seam is the middle of the overlap (SF-3).
@@ -35,7 +37,6 @@ TABLE = os.path.join(HERE, 'letsgo_roots.json')
 SCALE = 0.01          # Let's Go units to a FireRed cell
 Q = 25.0              # raster step in model units: 4 x 4 samples per cell (world_fit.SUB)
 HIGH = 25.0           # standing: more than a quarter cell above the ground (world_fit.HIGH)
-PAIR = 3.0            # a door pairs with an entry within 3 cells (world_fit.fit_moves)
 STRIP = 10
 BAND_REACH = 0.2
 TOLERANCE = 0.25      # a quarter cell
@@ -124,9 +125,12 @@ def raster(m, cave):
         y = l1 * tp[0, 1] + l2 * tp[1, 1] + l3 * tp[2, 1]
         return J[ok], I[ok], y[ok]
 
+    # SF-2a: the place is measured on what does not move: the ground one walks on (ground, paving), and standing on it
+    # trees and rock (cliffs; in a cave the walls and where there is no floor), and the water. Buildings, doors, signs,
+    # fences and props do not vote: each building is moved onto its own entry anyway (WR-10).
     ground = np.full((H, W), -1e9)
     for name, _, tp in tris:
-        if scenery_kinds.is_ground(name, cave):
+        if scenery_kinds.kind(name) in ('ground', 'paving'):
             c = cells(tp)
             if c is not None:
                 np.maximum.at(ground, (c[0], c[1]), c[2])
@@ -140,7 +144,7 @@ def raster(m, cave):
             if c is not None:
                 layers[k][c[0], c[1]] = True
             continue
-        if not scenery_kinds.is_standing(name, cave):
+        if k not in ('tree', 'rock'):
             continue
         cx, cz = tp[:, 0].mean(), tp[:, 2].mean()
         gi, gj = min(max(int((cx - x0) / Q), 0), W - 1), min(max(int((cz - z0) / Q), 0), H - 1)
@@ -181,7 +185,7 @@ def score(r, fm, root, cave, region=None):
     """Registration score of a model laid at root on a map (or on a region (x0, x1, z0, z1) of it)."""
     c = classes(fm)
     h, w = c.shape
-    sh = shares(r, root[0], root[1], w, h, ['block', 'floor'])
+    sh = shares(r, root[0], root[1], w, h, ['block', 'floor', 'water'])
     blk = sh['block'] >= 0.5
     if cave:
         blk = blk | (sh['floor'] < 0.5)
@@ -192,7 +196,15 @@ def score(r, fm, root, cave, region=None):
         m[region[2]:region[3], region[0]:region[1]] = True
         X, walk = X & m, walk & m
     nX, nW = max(int(X.sum()), 1), max(int(walk.sum()), 1)
-    return float((blk & X).sum() / nX - (blk & walk).sum() / nW)
+    s = float((blk & X).sum() / nX - (blk & walk).sum() / nW)
+    Wt = c == 'W'
+    if region is not None:
+        Wt = Wt & m
+    if Wt.any():
+        # The water's edge: FireRed's water cells under the model's water, less the cells one walks on under it.
+        wet = sh['water'] >= 0.5
+        s += float((wet & Wt).sum() / Wt.sum() - (wet & walk).sum() / nW)
+    return s
 
 
 def search(r, fm, cave):
@@ -225,33 +237,11 @@ def search(r, fm, cave):
     return best
 
 
-def model_doors(m):
-    """The model's doors in model-relative cells (root (0, 0)): world_fit.doors on the model's parts."""
-    import world_fit
-    return world_fit.doors(world_fit.parts(m, (0.0, 0.0, SCALE), decode_vertices))
-
-
-def door_root(doors, fm, maps, root):
-    """SF-2: the root that brings the paired doors onto FireRed's entries: (root, paired count, spread of the moves)."""
-    import world_fit
-    entries = world_fit.entries(fm, maps)
-    if not doors or not entries:
-        return root, 0, 0.0
-    paired = 0
-    spread = 0.0
-    for _ in range(2):
-        placed = [dict(d, centre=(d['centre'][0] + root[0], d['centre'][1] + root[1]),
-                       bbox=(d['bbox'][0] + root[0], d['bbox'][1] + root[0], d['bbox'][2] + root[1], d['bbox'][3] + root[1]))
-                  for d in doors]
-        moves = world_fit.door_pairs(placed, entries, PAIR)
-        if not moves:
-            return root, 0, 0.0
-        mx = float(np.median([mv[0] for mv in moves]))
-        mz = float(np.median([mv[1] for mv in moves]))
-        spread = float(max(math.hypot(mv[0] - mx, mv[1] - mz) for mv in moves))
-        paired = len(moves)
-        root = (root[0] + mx, root[1] + mz)
-    return root, paired, spread
+def sharpness(r, fm, root, cave):
+    """How much the score at a root stands above the mean of the scores one cell round it."""
+    s = score(r, fm, root, cave)
+    ring = [score(r, fm, (root[0] + dx, root[1] + dz), cave) for dx in (-1, 0, 1) for dz in (-1, 0, 1) if dx or dz]
+    return s - sum(ring) / len(ring)
 
 
 def chain(maps, root, frm, to):
@@ -304,9 +294,12 @@ def bands(fm, models):
     return out
 
 
-def register(romfs, rows, log=print):
-    """rows: [{map, area, model}] in the design's order. Returns the rows with root, band, how, score, doors."""
+def register(romfs, rows, log=print, released=None):
+    """rows: [{map, area, model}] in the design's order; released: {model: [tx, tz]} the released roots (SF-2a).
+    Returns the rows with root, band, how, score, registration, sharpness (and, for a released model, the tool's own
+    answer and how far it lands from the released root)."""
     maps = world()
+    released = released or {}
     models = []
     for row in rows:
         fm = maps[row['map']]
@@ -314,17 +307,22 @@ def register(romfs, rows, log=print):
         cave = is_cave(fm, m)
         r = raster(m, cave)
         s, tx, tz = search(r, fm, cave)
-        doors = model_doors(m)
-        droot, paired, spread = door_root(doors, fm, maps, (tx, tz))
-        models.append(dict(row, _raster=r, _cave=cave, _doors=doors, reg=(tx, tz), reg_score=s, door_root=droot,
-                           paired=paired, spread=spread))
-        log(f"{row['map']} {row['model']}: registered at ({tx:.2f}, {tz:.2f}) score {s:.3f}; {len(doors)} door(s), "
-            f"{paired} paired, door root ({droot[0]:.2f}, {droot[1]:.2f})")
-    for mdl in models:
-        mdl['root'], mdl['how'] = (mdl['door_root'], 'doors') if mdl['paired'] else (mdl['reg'], 'registration')
+        sharp = sharpness(r, fm, (tx, tz), cave)
+        models.append(dict(row, _raster=r, _cave=cave, reg=(tx, tz), reg_score=s, sharp=sharp,
+                           root=(tx, tz), how='registration'))
+        log(f"{row['map']} {row['model']}: registered at ({tx:.2f}, {tz:.2f}) score {s:.3f} sharpness {sharp:.3f}")
     for area in dict.fromkeys(mdl['area'] for mdl in models):
         frame = [mdl for mdl in models if mdl['area'] == area]
-        anchor = max(frame, key=lambda mdl: (mdl['paired'], -frame.index(mdl)))
+        kept = [mdl for mdl in frame if mdl['model'] in released]
+        if kept:
+            anchor = kept[0]
+            anchor['root'] = tuple(released[anchor['model']])
+            anchor['how'] = 'released'
+            d = math.hypot(anchor['reg'][0] - anchor['root'][0], anchor['reg'][1] - anchor['root'][1])
+            log(f"{anchor['map']} {anchor['model']}: released root {anchor['root']} kept; the tool's own answer "
+                f"({anchor['reg'][0]:.2f}, {anchor['reg'][1]:.2f}) lands {d:.2f} cells from it")
+        else:
+            anchor = max(frame, key=lambda mdl: (round(mdl['sharp'], 6), -frame.index(mdl)))
         placed = {anchor['map']: anchor}
         queue = [anchor['map']]
         while queue:
@@ -337,23 +335,24 @@ def register(romfs, rows, log=print):
                 to['how'] = 'chain from ' + frm
                 placed[to['map']] = to
                 queue.append(to['map'])
-    out = []
     for mid in dict.fromkeys(mdl['map'] for mdl in models):
         mine = [mdl for mdl in models if mdl['map'] == mid]
         for mdl, band in zip(mine, bands(maps[mid], mine)):
             mdl['band'] = band
+    out = []
     for mdl in models:
         cave = mdl['_cave']
         o = dict(map=mdl['map'], area=mdl['area'], model=mdl['model'],
                  root=[round(mdl['root'][0], 2), round(mdl['root'][1], 2)], how=mdl['how'], band=mdl['band'],
                  cave=cave, score=round(score(mdl['_raster'], maps[mdl['map']], mdl['root'], cave), 3),
-                 registration=[round(mdl['reg'][0], 2), round(mdl['reg'][1], 2)], doors_paired=mdl['paired'])
+                 registration=[round(mdl['reg'][0], 2), round(mdl['reg'][1], 2)], sharpness=round(mdl['sharp'], 3))
+        if mdl['how'] == 'released':
+            o['released_check'] = round(math.hypot(mdl['reg'][0] - mdl['root'][0], mdl['reg'][1] - mdl['root'][1]), 2)
         if 'strip_scores' in mdl:
             o['strip_scores'] = mdl['strip_scores']
         out.append(o)
         log(f"{o['map']} {o['model']}: root {o['root']} by {o['how']}, band {o['band']}, score {o['score']}")
     return out
-
 
 def compare(want, have):
     """The rows whose root differs from the table's by more than a quarter cell (or that are missing)."""
@@ -373,7 +372,7 @@ def main(argv):
         return 2
     t = json.load(open(TABLE, encoding='utf-8'))
     rows = [dict(map=r['map'], area=r['area'], model=r['model']) for r in t['models']]
-    have = register(argv[1], rows)
+    have = register(argv[1], rows, released=t.get('released'))
     if '--check' in argv:
         bad = compare(t['models'], have)
         for b in bad:

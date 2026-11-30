@@ -24,9 +24,10 @@ def counts(out, mid, entry, maps):
     cave = bool(entry.get('cave'))
     ground = lambda x, z: terrain.sample(hj['res'], hj['grid'], x, z)
     samples = {}
+    what = {}
     mats = set()
-    for s in entry['scenes']:
-        for _, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True):
+    for si, s in enumerate(entry['scenes']):
+        for path, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True):
             mats.add(mat)
             if not scenery_kinds.is_standing(mat, cave):
                 continue
@@ -34,18 +35,25 @@ def counts(out, mid, entry, maps):
             g = ground(cx, cz)
             if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g < world_fit.OVERHEAD:
                 for sx, sz in world_fit.tri_samples(tri):
-                    samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+                    c = (sx // world_fit.SUB, sz // world_fit.SUB)
+                    samples.setdefault(c, set()).add((sx, sz))
+                    w_ = what.setdefault(c, {})
+                    key = (os.path.basename(s['path']), scenery_kinds.kind(mat), path.rsplit('/', 1)[-1])
+                    w_[key] = w_.get(key, 0) + 1
     standing = sorted(c for c, ss in samples.items() if area_rules.walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
     entries = world_fit.entries(fm, maps)
     fit = entry.get('fit', {})
-    doored = {tuple(d['tile']) for d in fit.get('doors', [])} | {tuple(d['tile']) for d in fit.get('standins', [])}
+    doored = {tuple(d['tile']) for d in fit.get('buildings', [])}
     on = sum(1 for e in entries if tuple(e['at']) in doored)
     uncovered = [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'X' and hj['cover'][z][x] < 0.5]
     unfilled = [f['cell'] for f in hj.get('fill', []) if f['source'] is None]
     return dict(map=mid, entries=len(entries), doors_on=on, standing_on_walkable=len(standing),
                 blocking=sum(row.count('X') for row in fm['tiles']), uncovered=len(uncovered), unfilled=len(unfilled),
                 unclassified=len(scenery_kinds.unclassified(m for m in mats if m)),
-                grass_missing=len(hj.get('grass_missing', [])), models=len(entry.get('models', [])) or 1)
+                grass_missing=len(hj.get('grass_missing', [])), models=len(entry.get('models', [])) or 1,
+                shrunk=sum(1 for b in fit.get('buildings', []) if b.get('shrunk')),
+                standing_cells=[(c, max(what[c], key=what[c].get)) for c in standing],
+                no_door=[e['at'] for e in entries if tuple(e['at']) not in doored])
 
 
 def main(argv):
@@ -56,15 +64,24 @@ def main(argv):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps = register_areas.world()
     want = argv[2:] or list(manifest)
-    print('| Map | Models | Entries with door on / all | Standing on walkable cells | Blocking uncovered / all (no fill) | '
-          'Unclassified materials | Tall grass without Let\'s Go grass |')
-    print('|---|---|---|---|---|---|---|')
+    print('| Map | Models | Entries with door on / all | Buildings scaled down | Standing on walkable cells | '
+          'Blocking uncovered / all (no fill) | Unclassified materials | Tall grass without Let\'s Go grass |')
+    print('|---|---|---|---|---|---|---|---|')
+    detail = []
     bad = False
     for mid in want:
         c = counts(out, mid, manifest[mid], maps)
-        print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['standing_on_walkable']} | "
+        print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['shrunk']} | {c['standing_on_walkable']} | "
               f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} |")
+        for cell, (scene, kind, node) in c['standing_cells']:
+            detail.append(f'- {mid} cell {list(cell)}: {kind} {node} ({scene})')
+        for at in c['no_door']:
+            detail.append(f'- {mid} entry {list(at)}: no door on it')
         bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['unfilled'] > 0 or c['unclassified'] > 0
+    if detail:
+        print()
+        print('Cells and entries still open:')
+        print('\n'.join(detail))
     import test_walkable_unchanged
     walk = test_walkable_unchanged.main(['x'])
     return 1 if bad or walk else 0

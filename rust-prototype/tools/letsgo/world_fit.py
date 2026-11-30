@@ -218,7 +218,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None):
     pairs = _match([d['centre'] for d in found], tiles, 3.0)
     moves = []  # (door index, dx, dz)
     report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
-                  gone_parts=[], placed_parts=[], unmatched_door_list=[])
+                  gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[])
     for i, d in enumerate(found):
         if i not in pairs:
             report['unmatched_doors'].append([round(c, 2) for c in d['centre']])
@@ -231,6 +231,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None):
         tx, tz = tile_face(tile, d['opening'])
         moves.append((i, tx - fx, tz - fz))
         report['doors'].append(dict(tile=list(tile), opening=d['opening'], move=[round(tx - fx, 3), round(tz - fz, 3)]))
+        report['paired'].append((d, tile))
     for j, t in enumerate(tiles):
         if j not in pairs.values():
             report['unmatched_tiles'].append(list(t))

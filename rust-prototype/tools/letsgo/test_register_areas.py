@@ -34,7 +34,7 @@ def test_the_table_has_every_model_placed():
     assert t['scale'] == register_areas.SCALE
     for r in t['models']:
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
-        assert r['how'] in ('doors', 'registration') or r['how'].startswith('chain from '), r
+        assert r['how'] in ('released', 'registration') or r['how'].startswith('chain from '), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map.
     assert len({r['map'] for r in t['models']}) == 12
 
@@ -53,20 +53,15 @@ def test_chain_follows_firered_connections():
     assert register_areas.chain(dict(a=a, b=b), (10.0, 20.0), 'a', 'b') == (9.0, 25.0)
 
 
-def test_pallet_root_is_todays():
-    """SF-2: Pallet Town's root comes out within a quarter cell of the importer's old hand-set (-8.86, 0.09). It does
-    not: Pallet's three doors pair with FireRed's entries 1.0 to 1.5 cells off at that root, and the doors decide
-    (the table has the rule's answer). Kept as a known failure for the planner's ruling."""
-    pallet = next(r for r in table()['models'] if r['map'] == 'pallet')
-    ok = abs(pallet['root'][0] + 8.86) <= register_areas.TOLERANCE and abs(pallet['root'][1] - 0.09) <= register_areas.TOLERANCE
-    try:
-        import pytest
-    except ImportError:
-        print('known failure: Pallet root', pallet['root'], 'is not within a quarter cell of (-8.86, 0.09)' if not ok else 'ok')
-        return
-    if not ok:
-        pytest.xfail(f"Pallet's root by rule is {pallet['root']}, not within a quarter cell of (-8.86, 0.09)")
-
+def test_pallet_keeps_its_released_root():
+    """SF-2a: a frame holding a released area keeps that area's released root as its anchor (Pallet Town's), and the
+    maps of its frame chain from it; the tool's own answer is a check written beside it, not used."""
+    t = table()
+    rows = {r['model']: r for r in t['models']}
+    assert t['released'] == {'town001_00': [-8.86, 0.09]}
+    assert rows['town001_00']['root'] == [-8.86, 0.09] and rows['town001_00']['how'] == 'released'
+    assert 'released_check' in rows['town001_00']
+    assert rows['road001_00']['root'] == [-8.86, 40.09] and rows['road001_00']['how'] == 'chain from pallet'
 
 def test_the_tool_gives_the_table():
     world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
@@ -75,7 +70,7 @@ def test_the_tool_gives_the_table():
             return
     t = table()
     rows = [dict(map=r['map'], area=r['area'], model=r['model']) for r in t['models']]
-    have = register_areas.register(ROMFS, rows, log=lambda *a: None)
+    have = register_areas.register(ROMFS, rows, log=lambda *a: None, released=t.get('released'))
     bad = register_areas.compare(t['models'], have)
     assert not bad, bad
 
@@ -84,6 +79,6 @@ if __name__ == '__main__':
     test_the_table_has_every_model_placed()
     test_compare_is_within_a_quarter_cell()
     test_chain_follows_firered_connections()
-    test_pallet_root_is_todays()
+    test_pallet_keeps_its_released_root()
     test_the_tool_gives_the_table()
     print('ok')

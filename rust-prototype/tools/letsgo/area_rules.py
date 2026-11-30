@@ -7,6 +7,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - grass_drop / water_keep: Let's Go encounter grass only on FireRed's tall grass (SF-8); water only on FireRed's water
   cells (SF-9).
 - fill(): what each blocking cell left uncovered is filled with (SF-6).
+- placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
 import math
 
@@ -219,13 +220,6 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None):
     all_things = [t for t in things(parts) if not any(p['key'] in keep for p in t['parts'])]
     gone = []
     rest = []
-    # A building placed on its entry stays, but a part of it (an awning, a step, a wing) standing on half of a cell
-    # one walks on is taken away like any other thing (SF-5), where it stands after its move.
-    for p in parts:
-        if p['key'] in keep:
-            dx, dz = (shifts or {}).get(p['key'], (0.0, 0.0))
-            q = dict(p, tris=[(n, tuple((v[0] + dx, v[1], v[2] + dz) for v in tri)) for n, tri in p['tris']])
-            rest.append(dict(kind='building', parts=[q], centre=(p['centre'][0] + dx, p['centre'][1] + dz), bbox=p['bbox']))
     for t in all_things:
         x, z = cell_of(*t['centre'])
         if t['kind'] == 'fence':
@@ -262,6 +256,30 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None):
     return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
 
 
+BUILDING_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)                 # SF-4a: one scale within a quarter
+SHRINK_SCALES = tuple(round(0.7 - 0.05 * i, 2) for i in range(11))  # then down to 0.2, counted
+
+
+def placed_cells(parts, src_face, dst_face, k, ground, fm, free=()):
+    """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
+    its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
+    about it, standing on `ground`. Returns (cells, dy: the height to add after scaling)."""
+    low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    dy = ground(dst_face[0], dst_face[1]) - k * low
+    samples = {}
+    for p in parts:
+        for _, tri in p['tris']:
+            t = [(dst_face[0] + k * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * (v[2] - src_face[1])) for v in tri]
+            cx, cz = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3
+            g = ground(cx, cz)
+            if max(v[1] for v in t) - g > world_fit.HIGH and min(v[1] for v in t) - g < world_fit.OVERHEAD:
+                for sx, sz in world_fit.tri_samples(t):
+                    samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    free = set(free)
+    cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
+    return cells, dy
+
+
 def inside(fm, t):
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     x, z = t['centre']
@@ -273,15 +291,6 @@ def standing_samples_of(t, ground):
     for p in t['parts']:
         out |= standing_samples(p, ground)
     return out
-
-
-def wall_drop(fm, ground):
-    """SF-10: in a cave a cell one walks on is floor: a wall or rock triangle standing on it is not drawn."""
-    def drop(tri):
-        cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
-        x, z = cell_of(cx, cz)
-        return walkable(fm, x, z) and max(v[1] for v in tri) - ground(cx, cz) > world_fit.HIGH
-    return drop
 
 
 def on_cells(tri, cells):
