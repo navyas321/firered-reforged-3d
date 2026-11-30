@@ -220,13 +220,13 @@ pub fn gender_chip(p: &mut ChildSpawnerCommands, kit: &Kit, g: Gender) {
 
 /// A type chip (FireRed's type index).
 pub fn type_chip(p: &mut ChildSpawnerCommands, kit: &Kit, ty: usize) {
-    let colour = t::TYPE_COLOURS[ty.min(17)];
+    let colour = t::TYPE_COLOURS[ty.min(18)];
     p.spawn((
         Node { height: px(t::TYPE_CHIP_H), padding: UiRect::horizontal(px(t::TYPE_CHIP_PAD)), align_items: AlignItems::Center, ..default() },
         BackgroundColor(colour),
         round(t::TYPE_CHIP_H / 2.),
     ))
-    .with_child(kit.text(t::TYPE_CHIP, t::TYPE_NAMES[ty.min(17)], t::on_colour(colour)));
+    .with_child(kit.text(t::TYPE_CHIP, t::TYPE_NAMES[ty.min(18)], t::on_colour(colour)));
 }
 
 /// A party card: portrait disc, name, gender, status, level, HP bar and numbers.

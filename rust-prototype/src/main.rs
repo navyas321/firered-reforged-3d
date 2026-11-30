@@ -602,6 +602,11 @@ fn main() {
     } else {
         persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke, &mut game, &world, persistence::new_game_seed(&args))
     };
+    // E-2b (D-360): a test run on FireRed original's rules (a new game starts on Modern), so a smoke such as
+    // --battle-flow-smoke runs once under each preset. Test runs only; a player's save keeps its own rules.
+    if test_run(&args) && args.iter().any(|a| a == "--rules-firered") {
+        persistence.state.rules = Some(firered_native_prototype::core::Rules::firered());
+    }
     if let Some(out) = save_report {
         let mut report = persistence.report(&game);
         if args.iter().any(|a| a == "--save-now") {

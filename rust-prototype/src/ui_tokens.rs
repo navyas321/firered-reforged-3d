@@ -93,10 +93,11 @@ pub const STATUS_FNT: Color = Color::srgb_u8(0x6E, 0x77, 0x87);
 pub const MALE: Color = Color::srgb_u8(0x2F, 0x7F, 0xD6);
 pub const FEMALE: Color = Color::srgb_u8(0xE0, 0x4F, 0x8A);
 
-/// FireRed's types in its own order (NORMAL 0 to DARK 17; 9 is "???"), the chip colour of each. Fire
+/// FireRed's types in its own order (NORMAL 0 to DARK 17; 9 is "???"), then Modern's FAIRY (18, MB-7), the chip colour
+/// of each. Fire
 /// (#F08030) is the design's; the build proposes the rest. A type whose colour is too light for white text
 /// at chip size is written in ink instead (`type_text`).
-pub const TYPE_COLOURS: [Color; 18] = [
+pub const TYPE_COLOURS: [Color; 19] = [
     Color::srgb_u8(0xA8, 0xA8, 0x78), // NORMAL
     Color::srgb_u8(0xC0, 0x30, 0x28), // FIGHTING
     Color::srgb_u8(0xA8, 0x90, 0xF0), // FLYING
@@ -115,10 +116,11 @@ pub const TYPE_COLOURS: [Color; 18] = [
     Color::srgb_u8(0x98, 0xD8, 0xD8), // ICE
     Color::srgb_u8(0x70, 0x38, 0xF8), // DRAGON
     Color::srgb_u8(0x70, 0x58, 0x48), // DARK
+    Color::srgb_u8(0xEE, 0x99, 0xAC), // FAIRY (E-2b: Modern's types on the screens)
 ];
-pub const TYPE_NAMES: [&str; 18] = [
+pub const TYPE_NAMES: [&str; 19] = [
     "NORMAL", "FIGHTING", "FLYING", "POISON", "GROUND", "ROCK", "BUG", "GHOST", "STEEL", "???", "FIRE", "WATER",
-    "GRASS", "ELECTRIC", "PSYCHIC", "ICE", "DRAGON", "DARK",
+    "GRASS", "ELECTRIC", "PSYCHIC", "ICE", "DRAGON", "DARK", "FAIRY",
 ];
 
 /// The screens' accents (U-7): the selection gradient's two ends and the header's dark start.
