@@ -197,9 +197,14 @@ pub enum Offer {
     Newer,
     /// The same number, made later: a release published again under its number.
     SameNumber,
-    /// A lower number, made later: the installed version was withdrawn and this one took its place.
+    /// The installed version was withdrawn (WITHDRAWN) and this lower number took its place.
     Replaces,
 }
+
+/// The versions that were published and then withdrawn: the release that took their place has a lower number,
+/// and Setup offers it to an install of one of these. A number on this list is never published again.
+/// 0.7.3 only worked around a fault (D-227); 0.7.2 was published again in its place (D-234).
+pub const WITHDRAWN: &[&str] = &["0.7.3"];
 
 impl Offer {
     pub fn name(self) -> &'static str {
@@ -213,18 +218,19 @@ impl Offer {
 }
 
 /// `setup` and `installed` are (version, when its commit was made). A higher number is an update, as it always
-/// was. Below that the date decides: a setup made later than the installed game is an update whatever the
-/// numbers say, and an install with no date (0) was made by a setup older than any that carries one. A setup
-/// with no date offers only what its number says.
+/// was. A lower number is an update only over a version on WITHDRAWN: never on its date alone, so a later patch
+/// of an older line is not offered to a newer game, and "was withdrawn" is never said of a version that was
+/// not. The same number is an update when this setup was made later; an install with no date (0) was made by a
+/// setup older than any that carries one, and a setup with no date offers only what its number says.
 pub fn offer(setup: (&str, u64), installed: (&str, u64)) -> Offer {
     if version_newer(setup.0, installed.0) {
         Offer::Newer
-    } else if setup.1 <= installed.1 {
-        Offer::Nothing
     } else if version_newer(installed.0, setup.0) {
-        Offer::Replaces
-    } else {
+        if WITHDRAWN.contains(&installed.0.trim()) { Offer::Replaces } else { Offer::Nothing }
+    } else if setup.1 > installed.1 {
         Offer::SameNumber
+    } else {
+        Offer::Nothing
     }
 }
 
@@ -476,8 +482,13 @@ mod tests {
         assert_eq!(offer(("0.8.0", 0), ("0.7.2", later)), Offer::Newer);
         // The first 0.7.2 (no date) under the 0.7.2 published again.
         assert_eq!(offer(("0.7.2", later), ("0.7.2", 0)), Offer::SameNumber);
-        // The withdrawn 0.7.3 (no date) under it.
+        // The withdrawn 0.7.3 (no date) under it: by the list, not by the date.
         assert_eq!(offer(("0.7.2", later), ("0.7.3", 0)), Offer::Replaces);
+        assert_eq!(offer(("0.7.2", later), ("0.7.3", later + 9)), Offer::Replaces);
+        // A higher number that was not withdrawn is never replaced, however late the lower one was made: a
+        // patch of an older line built after 0.8.0 is not an update to 0.8.0 (the build session's review).
+        assert_eq!(offer(("0.7.4", later), ("0.8.0", later - 100)), Offer::Nothing);
+        assert_eq!(offer(("0.7.4", later), ("0.8.0", 0)), Offer::Nothing);
         // Itself, once installed: nothing more to offer.
         assert_eq!(offer(("0.7.2", later), ("0.7.2", later)), Offer::Nothing);
         // An older setup never calls itself an update: the first 0.7.2's file over the new one, an old
@@ -485,7 +496,8 @@ mod tests {
         assert_eq!(offer(("0.7.2", 0), ("0.7.2", later)), Offer::Nothing);
         assert_eq!(offer(("0.7.2", later - 5), ("0.7.2", later)), Offer::Nothing);
         assert_eq!(offer(("0.7.2", later - 5), ("0.8.0", later)), Offer::Nothing);
-        assert_eq!(offer(("0.7.2", 0), ("0.7.3", 0)), Offer::Nothing);
+        // A withdrawn number is never published again, so no setup carries one.
+        assert!(!WITHDRAWN.contains(&env!("CARGO_PKG_VERSION")));
         // A version Windows holds no number for (an entry damaged by hand): the date still decides.
         assert_eq!(offer(("0.7.2", later), ("", 0)), Offer::SameNumber);
         assert_eq!(offer(("0.7.2", 0), ("", 0)), Offer::Nothing);

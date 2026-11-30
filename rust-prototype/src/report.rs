@@ -586,7 +586,7 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Opt
         ),
         Page::Done if screen.sending => (
             "IN YOUR BROWSER: PASTE, THEN SEND",
-            "The report's text is copied. Paste it into the page's box, and drag picture.png onto it from the folder.".to_string(),
+            "The report's text is copied. Paste it into THE REPORT, and drag picture.png onto ANYTHING TO ADD.".to_string(),
             vec![(ok, "OK"), (back, "CLOSE")],
         ),
         Page::Done => (
