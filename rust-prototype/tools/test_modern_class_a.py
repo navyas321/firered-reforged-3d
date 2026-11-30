@@ -1,0 +1,207 @@
+"""Tests for modern_class_a.py (MA-2, MM-4) on small made-up files in Pokemon Showdown's own layout.
+Run: python -I tools/test_modern_class_a.py"""
+import pathlib
+import sys
+import tempfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import modern_class_a as ca
+
+BASE = """export const Moves = {
+\tsplashydef: {
+\t\tnum: 710,
+\t\taccuracy: 100,
+\t\tbasePower: 85,
+\t\tcategory: "Physical",
+\t\tname: "Splashy Def",
+\t\tpp: 10,
+\t\tpriority: 0,
+\t\tflags: { contact: 1, protect: 1, mirror: 1, metronome: 1 },
+\t\tsecondary: {
+\t\t\tchance: 20,
+\t\t\tboosts: {
+\t\t\t\tdef: -1,
+\t\t\t},
+\t\t},
+\t\ttarget: "normal",
+\t\ttype: "Water",
+\t\tcontestType: "Cool",
+\t},
+\tsplashyspd: {
+\t\tnum: 711,
+\t\taccuracy: 100,
+\t\tbasePower: 80,
+\t\tcategory: "Special",
+\t\tname: "Splashy Spd",
+\t\tpp: 10,
+\t\tpriority: 0,
+\t\tflags: { protect: 1, mirror: 1 },
+\t\tsecondary: {
+\t\t\tchance: 10,
+\t\t\tboosts: {
+\t\t\t\tspd: -1,
+\t\t\t},
+\t\t},
+\t\ttarget: "normal",
+\t\ttype: "Water",
+\t},
+\tborrowedfist: {
+\t\tnum: 712,
+\t\taccuracy: 100,
+\t\tbasePower: 95,
+\t\tcategory: "Physical",
+\t\tname: "Borrowed Fist",
+\t\tpp: 15,
+\t\tpriority: 0,
+\t\tflags: { contact: 1, protect: 1, mirror: 1 },
+\t\toverrideOffensivePokemon: 'target',
+\t\ttarget: "normal",
+\t\ttype: "Dark",
+\t},
+\tzappy: {
+\t\tnum: 713,
+\t\taccuracy: 100,
+\t\tbasePower: 80,
+\t\tcategory: "Physical",
+\t\tisNonstandard: "LGPE",
+\t\tname: "Zappy",
+\t\tpp: 10,
+\t\tpriority: 2,
+\t\tflags: { contact: 1, protect: 1, mirror: 1 },
+\t\ttarget: "normal",
+\t\ttype: "Electric",
+\t},
+\tsappy: {
+\t\tnum: 714,
+\t\taccuracy: 100,
+\t\tbasePower: 75,
+\t\tcategory: "Physical",
+\t\tname: "Sappy",
+\t\tpp: 10,
+\t\tpriority: 0,
+\t\tflags: { contact: 1, protect: 1, mirror: 1, punch: 1 },
+\t\tdrain: [1, 2],
+\t\ttarget: "normal",
+\t\ttype: "Fighting",
+\t},
+\tglumspark: {
+\t\tnum: 715,
+\t\taccuracy: 100,
+\t\tbasePower: 0,
+\t\tcategory: "Status",
+\t\tname: "Glum Spark",
+\t\tpp: 15,
+\t\tpriority: 0,
+\t\tflags: { protect: 1, reflectable: 1, mirror: 1 },
+\t\tboosts: {
+\t\t\tspa: -2,
+\t\t},
+\t\ttarget: "normal",
+\t\ttype: "Electric",
+\t},
+\ttwofold: {
+\t\tnum: 716,
+\t\taccuracy: 100,
+\t\tbasePower: 70,
+\t\tcategory: "Physical",
+\t\tname: "Twofold",
+\t\tpp: 10,
+\t\tpriority: 0,
+\t\tflags: { contact: 1, protect: 1, mirror: 1 },
+\t\trecoil: [1, 4],
+\t\tsecondary: {
+\t\t\tchance: 10,
+\t\t\tstatus: 'par',
+\t\t},
+\t\ttarget: "normal",
+\t\ttype: "Electric",
+\t},
+};
+"""
+EMPTY = 'export const Moves: {[k: string]: ModdedMoveData} = {\n};\n'
+GEN7 = """export const Moves: {[k: string]: ModdedMoveData} = {
+\tzappy: {
+\t\tinherit: true,
+\t\tbasePower: 50,
+\t\twillCrit: true,
+\t\tsecondary: undefined, // no inherit
+\t},
+};
+"""
+LETSGO = """export const Moves: {[k: string]: ModdedMoveData} = {
+\tzappy: {
+\t\tinherit: true,
+\t\tisNonstandard: null,
+\t},
+};
+"""
+ADDED = {
+    'MOVE_SPLASHY_DEF': {'showdown': 'splashydef', 'from': 'gen9', 'code': False},
+    'MOVE_SPLASHY_SPD': {'showdown': 'splashyspd', 'from': 'gen9', 'code': False},
+    'MOVE_BORROWED_FIST': {'showdown': 'borrowedfist', 'from': 'gen9', 'code': False},
+    'MOVE_ZAPPY': {'showdown': 'zappy', 'from': 'gen7letsgo', 'code': False},
+    'MOVE_SAPPY': {'showdown': 'sappy', 'from': 'gen9', 'code': False},
+    'MOVE_GLUM_SPARK': {'showdown': 'glumspark', 'from': 'gen9', 'code': False},
+    'MOVE_TWOFOLD': {'showdown': 'twofold', 'from': 'gen9', 'code': False},
+}
+FIRE = {m: {'effect': e} for m, e in [('MOVE_IRON_TAIL', 'EFFECT_DEFENSE_DOWN_HIT'), ('MOVE_CRUNCH', 'EFFECT_SPECIAL_DEFENSE_DOWN_HIT'),
+                                       ('MOVE_ABSORB', 'EFFECT_ABSORB'), ('MOVE_TACKLE', 'EFFECT_HIT')]}
+
+
+def run():
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d)
+        (src / 'data').mkdir()
+        (src / 'data/moves.ts').write_text(BASE, encoding='utf-8')
+        for mod, text in (('gen8', EMPTY), ('gen8bdsp', EMPTY), ('gen7', GEN7), ('gen7letsgo', LETSGO)):
+            (src / f'data/mods/{mod}').mkdir(parents=True)
+            (src / f'data/mods/{mod}/moves.ts').write_text(text, encoding='utf-8')
+        return ca.class_a(src, ADDED, FIRE)
+
+
+def test_the_stat_a_secondary_lowers_decides_the_effect():
+    rows, _ = run()
+    # LIQUIDATION's case: a DEFENSE drop is EFFECT_DEFENSE_DOWN_HIT, never CRUNCH's SP. DEF one.
+    assert rows['MOVE_SPLASHY_DEF']['effect'] == 'EFFECT_DEFENSE_DOWN_HIT'
+    assert rows['MOVE_SPLASHY_DEF']['secondaryEffectChance'] == 20
+    assert rows['MOVE_SPLASHY_SPD']['effect'] == 'EFFECT_SPECIAL_DEFENSE_DOWN_HIT'
+
+
+def test_a_field_firered_has_no_command_for_leaves_the_move_out():
+    _, left = run()
+    assert 'overrideOffensivePokemon' in left['MOVE_BORROWED_FIST']
+
+
+def test_the_rule_set_s_chain_is_read_whole():
+    # The base entry is a plain priority hit; Let's Go's inherits gen 7's sure critical hit: left out.
+    rows, left = run()
+    assert 'MOVE_ZAPPY' not in rows and 'willCrit' in left['MOVE_ZAPPY']
+
+
+def test_drain_and_its_row():
+    rows, _ = run()
+    r = rows['MOVE_SAPPY']
+    assert r['effect'] == 'EFFECT_ABSORB' and r['power'] == 75 and r['type'] == 'TYPE_FIGHTING'
+    assert r['flags'] == ['FLAG_MAKES_CONTACT', 'FLAG_MIRROR_MOVE_AFFECTED', 'FLAG_PROTECT_AFFECTED', 'FLAG_KINGS_ROCK_AFFECTED']
+
+
+def test_an_effect_no_firered_move_uses_is_not_taken():
+    # A SP. ATK drop of two by a status move would be EFFECT_SPECIAL_ATTACK_DOWN_2, whose script is the plain hit's.
+    _, left = run()
+    assert 'no script of its own' in left['MOVE_GLUM_SPARK']
+
+
+def test_two_extras_are_not_one_effect():
+    _, left = run()
+    assert left['MOVE_TWOFOLD'] == 'more than one extra'
+
+
+def test_the_literal_reader():
+    assert ca.literal("\t\ta: 'x',\n\t\tb: undefined, // c\n\t\tc: { d: [1, 2], },\n") == {'a': 'x', 'b': None, 'c': {'d': [1, 2]}}
+
+
+if __name__ == '__main__':
+    tests = [f for n, f in sorted(globals().items()) if n.startswith('test_')]
+    for t in tests:
+        t()
+    print(f'{len(tests)} ok')

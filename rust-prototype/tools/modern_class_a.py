@@ -1,0 +1,213 @@
+"""MA-2 (design BATTLE-modern-added-moves.md MM-4): the added moves that are one of FireRed's effects with numbers,
+written as rows of FireRed's move table for the engine to run under Modern only (MM-1).
+
+The effect is worked out from each added move's own entry in the pinned simulator source (Pokemon Showdown 51d66c4,
+the files import_modern.py pins by hash): its secondary effect, the stat it changes and by how much, recoil, drain,
+hits, critical ratio, a trap, recharge, by one rule for every move. The entry is read along the rule set the move is
+taken from (MM-2: the base file, then each mod of import_modern's CHAINS laid over it, as Showdown's `inherit: true`
+does). A move is left out, with the reason, when:
+- the simulator gives it code of its own (Class C, MM-6);
+- any link of its chain has a field outside SAFE (a switch, a forced switch, breaking PROTECT, another Pokemon's or
+  stat's numbers, a sure critical hit, a side, field or slot condition, a heal: Class B, MM-5);
+- its data needs more than FireRed's effect says, or FireRed's effect has no script of its own (no FireRed move uses
+  it: EFFECT_SPECIAL_ATTACK_DOWN_2 points at the plain hit's script).
+Never forced into the nearest effect.
+
+import_modern.py calls class_a() and writes data/modern-class-a.json (counts in modern-provenance.json). By hand:
+python -I tools/modern_class_a.py <pinned Showdown source> data   (reads data/modern.json and data/battle_all.json)
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
+        'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
+STATUS_HIT = {'par': 'EFFECT_PARALYZE_HIT', 'psn': 'EFFECT_POISON_HIT', 'brn': 'EFFECT_BURN_HIT',
+              'frz': 'EFFECT_FREEZE_HIT'}
+# The simulator's targets as FireRed's (one battler a side: MM-8).
+TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self': 'MOVE_TARGET_USER',
+          'allAdjacentFoes': 'MOVE_TARGET_BOTH', 'allAdjacent': 'MOVE_TARGET_FOES_AND_ALLY',
+          'randomNormal': 'MOVE_TARGET_RANDOM'}
+# The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
+FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED', 'contact': 'FLAG_MAKES_CONTACT',
+        'snatch': 'FLAG_SNATCH_AFFECTED', 'reflectable': 'FLAG_MAGIC_COAT_AFFECTED'}
+# The raw fields a Class A move may have: numbers, names, flags and the extras effect_of reads.
+SAFE = {'num', 'accuracy', 'basePower', 'category', 'name', 'pp', 'priority', 'flags', 'target', 'type', 'contestType',
+        'isNonstandard', 'maxMove', 'zMove', 'critRatio', 'drain', 'recoil', 'multihit', 'secondary', 'secondaries',
+        'self', 'boosts', 'volatileStatus', 'status', 'inherit'}
+TYPES = ['NORMAL', 'FIGHTING', 'FLYING', 'POISON', 'GROUND', 'ROCK', 'BUG', 'GHOST', 'STEEL', 'MYSTERY', 'FIRE', 'WATER',
+         'GRASS', 'ELECTRIC', 'PSYCHIC', 'ICE', 'DRAGON', 'DARK', 'FAIRY']
+
+
+def literal(text):
+    """One entry of a Showdown data file (its fields, as `rows` returns them) as a dict. Only for entries without
+    code: field values are numbers, strings, booleans, null/undefined, arrays and nested objects."""
+    t = re.sub(r'//[^\n]*', '', text)
+    t = re.sub(r"'([^'\"]*)'", r'"\1"', t)
+    t = re.sub(r'\bundefined\b', 'null', t)
+    t = re.sub(r'(?<=[{,\s])([A-Za-z_]\w*)\s*:', r'"\1":', t)
+    t = re.sub(r',(\s*[}\]])', r'\1', '{' + t + '}')
+    t = re.sub(r',\s*}$', '}', t)
+    return json.loads(t)
+
+
+def effect_of(m, raw_keys=()):
+    """FireRed's effect that says this move's data exactly, or (None, the reason)."""
+    if m.get('code'):
+        return None, 'code of its own in the simulator'
+    other = sorted(set(raw_keys) - SAFE)
+    if other:
+        return None, 'fields FireRed has no command for: ' + ', '.join(other)
+    if set(m.get('self') or {}) - {'boosts', 'volatileStatus'}:
+        return None, f"the user's own extra {sorted(m['self'])}"
+    sec = m.get('secondary') or {}
+    if len(m.get('secondaries') or []) > 1:
+        return None, 'more than one secondary effect'
+    if set(sec) - {'chance', 'status', 'boosts', 'volatileStatus'}:
+        return None, f'a secondary FireRed has no effect for ({sorted(sec)})'
+    selfb = (m.get('self') or {}).get('boosts')
+    selfv = (m.get('self') or {}).get('volatileStatus')
+    boosts = m.get('boosts')
+    damaging = m.get('category') != 'Status'
+    extras = [k for k in ('drain', 'recoil', 'multihit') if m.get(k)]
+    crit = (m.get('critRatio') or 1) > 1
+    vol = m.get('volatileStatus')
+    if not damaging:
+        if extras or sec or selfb or selfv or crit or vol or m.get('status'):
+            return None, 'a status move with more than one stat change'
+        if not boosts or len(boosts) != 1:
+            return None, 'a status move without exactly one stat change'
+        (stat, n), = boosts.items()
+        if stat not in STAT or n not in (-2, -1, 1, 2):
+            return None, f'a stat change FireRed has no effect for ({stat} {n})'
+        if (n > 0) != (m.get('target') == 'self'):
+            return None, 'a raise on the foe or a drop on the user'
+        return f"EFFECT_{STAT[stat]}_{'UP' if n > 0 else 'DOWN'}{'_2' if abs(n) == 2 else ''}", None
+    if boosts or m.get('status'):
+        return None, "a damaging move with a status move's fields"
+    # Damaging: at most one extra; a raised critical ratio alone, or with a poison chance (POISON TAIL's shape).
+    kinds = len(extras) + bool(sec) + bool(selfb) + bool(selfv) + bool(vol)
+    if kinds > 1:
+        return None, 'more than one extra'
+    if crit and kinds and not (sec.get('status') == 'psn' and set(sec) <= {'chance', 'status'}):
+        return None, 'a raised critical ratio with another extra'
+    if m.get('drain'):
+        return ('EFFECT_ABSORB', None) if m['drain'] == [1, 2] else (None, f"drain {m['drain']}")
+    if m.get('recoil'):
+        r = m['recoil']
+        if r == [1, 4]:
+            return 'EFFECT_RECOIL', None
+        if r in ([33, 100], [1, 3]):
+            return 'EFFECT_DOUBLE_EDGE', None
+        return None, f'recoil {r}'
+    if m.get('multihit'):
+        return ('EFFECT_DOUBLE_HIT', None) if m['multihit'] == 2 else (None, f"{m['multihit']} hits")
+    if selfb:
+        return ('EFFECT_OVERHEAT', None) if selfb == {'spa': -2} else (None, f"the user's own stat change {selfb}")
+    if selfv:
+        return ('EFFECT_RECHARGE', None) if selfv == 'mustrecharge' else (None, f'self {selfv}')
+    if vol:
+        return ('EFFECT_TRAP', None) if vol == 'partiallytrapped' else (None, f'volatile {vol}')
+    if sec:
+        if len(set(sec) - {'chance'}) != 1:
+            return None, f'a secondary FireRed has no effect for ({sorted(sec)})'
+        if sec.get('status'):
+            if sec['status'] == 'psn' and crit:
+                return 'EFFECT_POISON_TAIL', None
+            return (STATUS_HIT[sec['status']], None) if sec['status'] in STATUS_HIT else (None, f"status {sec['status']}")
+        if sec.get('volatileStatus') == 'confusion':
+            return 'EFFECT_CONFUSE_HIT', None
+        if sec.get('volatileStatus') == 'flinch':
+            return 'EFFECT_FLINCH_HIT', None
+        b = sec.get('boosts') or {}
+        if len(b) == 1:
+            (stat, n), = b.items()
+            if stat in STAT and n == -1:
+                return f'EFFECT_{STAT[stat]}_DOWN_HIT', None
+        return None, f'secondary {sec}'
+    if crit:
+        return 'EFFECT_HIGH_CRITICAL', None
+    # A plain hit; with priority it is QUICK ATTACK's (EFFECT_QUICK_ATTACK is EFFECT_HIT with the table's priority).
+    return ('EFFECT_QUICK_ATTACK' if (m.get('priority') or 0) > 0 else 'EFFECT_HIT'), None
+
+
+def row(m, effect, sid, source):
+    flags = m.get('flags') or {}
+    fire = [FLAG[f] for f in sorted(flags) if f in FLAG]
+    # FireRed gives KING'S ROCK to damaging moves that have no flinch of their own (MM-9: FireRed's items).
+    if m.get('category') != 'Status' and effect != 'EFFECT_FLINCH_HIT':
+        fire.append('FLAG_KINGS_ROCK_AFFECTED')
+    sec = m.get('secondary') or {}
+    acc = m.get('accuracy')
+    return {
+        'effect': effect, 'power': m.get('basePower') or 0, 'type': 'TYPE_' + m['type'].upper(),
+        # FireRed's table writes 0 for a move that never misses.
+        'accuracy': 0 if acc is True else acc, 'pp': m['pp'],
+        'secondaryEffectChance': sec.get('chance', 0),
+        'target': TARGET[m.get('target')], 'priority': m.get('priority') or 0,
+        'flags': fire, 'showdown': sid, 'from': source,
+    }
+
+
+def class_a(src, added, fire_moves):
+    """The rows and the moves left with their reasons. `src` the pinned Showdown source, `added` import_modern's
+    added moves (showdown id, from, code), `fire_moves` FireRed's move table (battle_all.json's moves)."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from import_modern import CHAINS, rows
+    files = {'gen9': rows((src / 'data/moves.ts').read_text(encoding='utf-8'))}
+    for chain in CHAINS.values():
+        for mod in chain:
+            files.setdefault(mod, rows((src / f'data/mods/{mod}/moves.ts').read_text(encoding='utf-8')))
+    proved = {m.get('effect') for m in fire_moves.values() if isinstance(m, dict)}
+    out, left = {}, {}
+    for name, a in sorted(added.items()):
+        sid, source = a['showdown'], a['from']
+        if a['code']:
+            left[name] = 'code of its own in the simulator'
+            continue
+        # The entry along its chain: each link's fields laid over the base's (Showdown's inherit), and every field
+        # any link names counted for SAFE.
+        m, keys = {}, set()
+        for f in ['gen9'] + CHAINS.get(source, []):
+            text = files[f].get(sid)
+            if text is None:
+                continue
+            keys.update(re.findall(r'(?m)^\t\t(\w+):', text))
+            m.update(literal(text))
+        m.pop('inherit', None)
+        if (m.get('type') or '').upper() not in TYPES:
+            left[name] = f"type {m.get('type')} has no number in the engine's types"
+            continue
+        if m.get('target') not in TARGET:
+            left[name] = f"target {m.get('target')} (a partner or the field: MM-6, MM-8)"
+            continue
+        effect, why = effect_of(m, keys)
+        if effect and effect not in proved:
+            effect, why = None, f'{effect} has no script of its own in FireRed (no FireRed move uses it)'
+        if effect:
+            out[name] = row(m, effect, sid, source)
+        else:
+            left[name] = why
+    return out, left
+
+
+def document(rows_out, left):
+    return json.dumps({
+        'about': 'MA-2 (MM-4): the added moves that are FireRed effects with numbers, as rows of its move table; Modern '
+                 'only (MM-1). Made by tools/modern_class_a.py from the pinned simulator (51d66c4); "left": the others '
+                 'and why.',
+        'rows': rows_out, 'left': left}, indent=1, sort_keys=True, ensure_ascii=False) + '\n'
+
+
+def main():
+    src, data = Path(sys.argv[1]), Path(sys.argv[2])
+    added = json.loads((data / 'modern.json').read_text(encoding='utf-8'))['added_moves']
+    fire = json.loads((data / 'battle_all.json').read_text(encoding='utf-8'))['moves']
+    rows_out, left = class_a(src, added, fire)
+    (data / 'modern-class-a.json').write_text(document(rows_out, left), encoding='utf-8')
+    print(f'{len(rows_out)} rows, {len(left)} left')
+
+
+if __name__ == '__main__':
+    main()
