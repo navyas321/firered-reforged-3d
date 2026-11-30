@@ -228,6 +228,33 @@ def first_text(script):
     m=re.search(r'(?:msgbox|message)\s+(\w+)',body)
     return texts.get(m[1],[]) if m else []
 
+# Which metatiles draw a tree (design WORLD-reads-as-it-plays WR-3, W2), worked out from the tile data so no
+# tileset's numbers are written by hand. The one anchor is FireRed's own tree: the general tileset's tree
+# metatiles, the 2x2 trees every route is lined with (data/tilesets/primary/general/metatiles.bin; the game drew
+# these numbers as trees before W2). A metatile's "tree layer" is its upper layer, or its lower layer when the upper
+# draws nothing (an all-zero layer). A metatile is a tree when its tree layer is, tile for tile, the tree layer of
+# one of the anchor's metatiles: the same four tile numbers with the same flips (any palette). The anchor's layers
+# draw primary tiles only (numbers under 640), which every tileset shares, so the same numbers are the same
+# picture, whatever ground the metatile draws under it.
+TREE_ANCHOR=[0x0e,0x0f,0x1c,0x1d,0x1e,0x1f,0x14,0x15,0x16,0x17,0x24,0x25,0x26,0x27]
+def metatile_layers(folder):
+    data=read('data/tilesets/'+folder+'/metatiles.bin')
+    return [struct.unpack_from('<8H',data,i*16) for i in range(len(data)//16)]
+def tree_layer(refs):
+    upper=tuple(r&0xfff for r in refs[4:8]);lower=tuple(r&0xfff for r in refs[0:4])
+    return lower if all((r&0x3ff)==0 for r in upper) else upper
+TREE_LAYERS={tree_layer(metatile_layers('primary/general')[i]) for i in TREE_ANCHOR}
+assert all(t&0x3ff<640 for layer in TREE_LAYERS for t in layer)
+_trees={}
+def tree_metatiles(primary,secondary):
+    """Every metatile number of a map with these two tilesets that draws a tree (secondary numbers from 640)."""
+    key=(primary,secondary)
+    if key not in _trees:
+        out=[i for i,refs in enumerate(metatile_layers(primary)) if tree_layer(refs) in TREE_LAYERS]
+        out+=[640+i for i,refs in enumerate(metatile_layers(secondary)) if tree_layer(refs) in TREE_LAYERS]
+        _trees[key]=out
+    return _trees[key]
+
 maps=[]; originals={}
 for name,id in NAMES.items():
     original=json.loads(read(f'data/maps/{name}/map.json'))
@@ -515,7 +542,11 @@ for name,id in NAMES.items():
                      # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary
                      # tileset's own, so what it shows (a tree in Pallet Town's, a wall in Cerulean's) depends on
                      # which one (W2, design WORLD-reads-as-it-plays WR-3)
-                     tilesets=[TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']]]))
+                     tilesets=[TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']]],
+                     # The metatiles that draw FireRed's tree (tree_metatiles above): the game puts a tree or
+                     # undergrowth on a blocked cell of these, never on an open one
+                     tree_metatiles=tree_metatiles(TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']])
+                     if original['map_type']!='MAP_TYPE_INDOOR' else []))
 for m in maps:
     original=originals[m['id']]
     for warp in original['warp_events']:
