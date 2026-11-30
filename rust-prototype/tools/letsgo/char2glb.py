@@ -206,9 +206,10 @@ def eye_rest_translate_by_rule(mat, raw_uv):
     return tuple(out)
 
 
-def alpha_in_use(texpath, mat, poly, cols, flip_v):
+def alpha_in_use(texpath, mat, poly, cols, flip_v, ct=None):
     """D-284: how clear the texels are that this material's triangles read (every corner, centre and edge middle,
-    through its colour UV transform and wrap mode): (share clear, alpha under a half; share partly clear)."""
+    through its colour UV transform and wrap mode; ct, when given, is the translate the model is written at): (share
+    clear, alpha under a half; share partly clear)."""
     import numpy as np
     from PIL import Image
     if not texpath or not os.path.exists(texpath) or 3 not in cols:
@@ -219,7 +220,8 @@ def alpha_in_use(texpath, mat, poly, cols, flip_v):
     H, W = img.shape[:2]
     v = mat['values']
     cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
-    ct = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    if ct is None:
+        ct = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
     w = mat.get('wraps', {})
     cw = w.get('L0ColTex') or w.get('Col0Tex') or (0, 0)
     f = poly['faces']
@@ -428,6 +430,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             if (tn and layer and not layer.startswith('dummy') and mat['switches'].get('Layer1Enable')
                     and os.path.exists(os.path.join(texdir, layer + '.png')) and 3 in cols):
                 tn = eye_layered(texdir, tn, layer, mat, [cols[3][vx] for vx in set(poly['faces'])], flip_v)
+            # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for.
+            tu, tv = (eye_rest_translate(mat, [cols[3][vx] for vx in set(poly['faces'])]) if 3 in cols and mat['switches'].get('Layer1Enable')
+                      else (mat['values'].get('ColorUVTranslateU', 0.0), mat['values'].get('ColorUVTranslateV', 0.0)))
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
@@ -449,7 +454,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # clear), never solid over clear texels. Read after the eye bake, so a baked eye is solid.
                 blend = False
                 if not cut:
-                    clear, partly = alpha_in_use(os.path.join(texdir, tn + '.png') if tn else None, mat, poly, cols, flip_v)
+                    clear, partly = alpha_in_use(os.path.join(texdir, tn + '.png') if tn else None, mat, poly, cols, flip_v, (tu, tv))
                     blend = partly >= 0.5
                     cut = not blend and clear > 0
                 mid = g.material(mat['name'] + ('__blend' if blend else ''), os.path.join(texdir, tn + '.png') if tn else None, cut, cut, None, ex)
@@ -462,9 +467,6 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                     pbr['baseColorTexture']['index'] = g.wrapped(pbr['baseColorTexture']['index'], wrap)
             pa = attrs
             su, sv = mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0)
-            # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for.
-            tu, tv = (eye_rest_translate(mat, [cols[3][vx] for vx in set(poly['faces'])]) if 3 in cols and mat['switches'].get('Layer1Enable')
-                      else (mat['values'].get('ColorUVTranslateU', 0.0), mat['values'].get('ColorUVTranslateV', 0.0)))
             if (su, sv, tu, tv) != (1.0, 1.0, 0.0, 0.0):
                 # Pokemon eyes select an atlas cell with a per-material UV transform (uv * scale + translate)
                 raw = cols.get(3, [(0, 0)] * n)

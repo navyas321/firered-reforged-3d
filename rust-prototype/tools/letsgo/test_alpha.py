@@ -1,7 +1,7 @@
 """D-284 / MF-13: over every Pokemon kind, no material whose triangles read clear texels is written out solid. It
 reads the imported models (assets/models/<kind>/<kind>.glb, every kind the manifest lists, so a kind added later is
 covered) and, for each material written OPAQUE, samples the texels its primitives read from the picture the model
-carries; any clear texel (alpha under a half) fails. Skipped when no models have been imported.
+carries, through the sampler's own wrap mode (the eyes mirror across U); any clear texel (alpha under a half) fails. Skipped when no models have been imported.
 Run: python -m pytest tools/letsgo/test_alpha.py (or run the file)."""
 import io, json, os, struct
 import numpy as np
@@ -34,6 +34,16 @@ def image(j, binary, tex):
     return np.asarray(Image.open(io.BytesIO(binary[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])).convert('RGBA'))
 
 
+def wrap(x, mode):
+    """The sampler's own wrap mode: repeat (10497), mirrored repeat (33648) or clamp (33071)."""
+    if mode == 33648:
+        m = np.mod(x, 2.0)
+        return np.where(m > 1.0, 2.0 - m, m)
+    if mode == 33071:
+        return np.clip(x, 0.0, 1.0)
+    return np.mod(x, 1.0)
+
+
 def solid_over_clear(path):
     j, binary = glb(path)
     bad = []
@@ -51,7 +61,8 @@ def solid_over_clear(path):
             tri = uv[idx].reshape(-1, 3, 2)
             pts = np.concatenate([tri.reshape(-1, 2), tri.mean(axis=1)])
             H, W = img.shape[:2]
-            u, v = np.mod(pts[:, 0], 1.0), np.mod(pts[:, 1], 1.0)
+            smp = j['samplers'][j['textures'][tex['index']]['sampler']] if 'sampler' in j['textures'][tex['index']] else {}
+            u, v = wrap(pts[:, 0], smp.get('wrapS', 10497)), wrap(pts[:, 1], smp.get('wrapT', 10497))
             a = img[np.clip((v * H).astype(int), 0, H - 1), np.clip((u * W).astype(int), 0, W - 1), 3]
             if (a < 128).any():
                 bad.append('%s: %s written solid over %d clear texels of %d read' % (os.path.basename(path), mat['name'], int((a < 128).sum()), len(a)))
