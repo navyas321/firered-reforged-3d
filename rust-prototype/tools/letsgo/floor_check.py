@@ -9,9 +9,11 @@ moment of the clip the game plays there, against the origin, is where it stands 
 - a Pokemon in the world: its world idle (FieldIdle when the manifest says field_idle, else Idle), Walk and Run;
 - a Pokemon in battle: Idle.
 Meshes the glb marks lg_hidden are not drawn by the game and not measured. Per clip: the usual lowest point (median
-over the clip) and the deepest moment, metres, negative under the floor; for a Pokemon's walk and run, the usual lowest
-point of its standing parts (the vertices within 3 cm of its lowest point in the world idle's median moment); and
-every deepest moment more than 3 cm under, with the joint that carries the lowest vertex.
+over the clip) and the deepest moment, metres, negative under the floor; for a Pokemon's walk and run, where what it
+stands on stands as a whole (D-327): its standing vertices (those within 3 cm of its lowest point in the world idle's
+median moment), each at its usual height over the clip (its median over the moments), and the median of those; the
+standing vertices under the floor while the whole is not (a drip the walk parks under the ground, a tail tip that
+drags), by mesh and joint; and every deepest moment more than 3 cm under, with the joint that carries the lowest vertex.
 """
 import json, math, os, struct, sys
 import numpy as np
@@ -133,6 +135,13 @@ class Model:
                 out += [names[ni]] * len(hp)
         return out
 
+    def mesh_names(self):
+        """The mesh node's name of each drawn vertex, in the order ys() gives the vertices."""
+        out = []
+        for ni, hp, _ in self.prims:
+            out += [self.j['nodes'][ni].get('name', '')] * len(hp)
+        return out
+
     def ys(self, clip, t):
         """The height of every drawn vertex at moment t of the clip (the bind pose when the model has no such clip)."""
         world = self.world(clip, t)
@@ -173,10 +182,29 @@ STANDING_BAND_M = 0.03
 OFF_M = 0.03
 
 
+def standing_whole(ys, stand, meshes, joints):
+    """D-327: where what a kind stands on stands as a whole over a clip. ys: (moments, vertices) heights; stand: the
+    standing vertices (a mask). Each standing vertex's usual height is its median over the moments; the whole stands at
+    the median of those. Returns (whole, parts): parts are the standing vertices whose usual height is more than OFF_M
+    under the floor, grouped as [mesh, joint, vertex count, deepest usual height]."""
+    usual = np.median(ys[:, stand], axis=0)
+    whole = float(np.median(usual))
+    groups = {}
+    for v, u in zip(np.flatnonzero(stand), usual):
+        if u < -OFF_M:
+            g = groups.setdefault((meshes[v], joints[v]), [0, 0.0])
+            g[0] += 1
+            g[1] = min(g[1], float(u))
+    parts = [[mesh, joint, n, round(d, 4)] for (mesh, joint), (n, d) in sorted(groups.items(), key=lambda kv: kv[1][1])]
+    return whole, parts
+
+
 def check(assets):
     """Every manifest entry with a model file: {key: {kind, scale, float_m, clips: {place clip: [usual, deepest]},
-    standing: {place clip: usual lowest of the standing parts} (Pokemon walk and run), under: [[place clip, deepest,
-    joint of the lowest vertex]] for every clip whose deepest moment is more than OFF_M under the floor}}."""
+    standing: {place clip: where its standing vertices stand as a whole (standing_whole)} (Pokemon walk and run),
+    sunk_parts: [[place clip, mesh, joint, vertex count, depth]] (standing vertices under the floor, standing_whole),
+    under: [[place clip, deepest, joint of the lowest vertex]] for every clip whose deepest moment is more than OFF_M
+    under the floor}}."""
     manifest = json.load(open(os.path.join(assets, 'models', 'slice-models.json'), encoding='utf8'))
     out = {}
     for e in manifest:
@@ -192,7 +220,8 @@ def check(assets):
         else:
             places = [('world ' + ('Idle' if 'Idle' in m.anims else 'bind pose'), 'Idle')]
         names = m.joint_names()
-        clips, standing, under = {}, {}, []
+        meshes = m.mesh_names()
+        clips, standing, sunk_parts, under = {}, {}, [], []
         stand = None
         for label, clip in places:
             ys = m.clip_ys(clip) * scale
@@ -204,13 +233,16 @@ def check(assets):
                 f = int(np.argmin(np.abs(lows - usual)))
                 stand = ys[f] <= ys[f].min() + STANDING_BAND_M
             elif pokemon and label.split()[-1] in ('Walk', 'Run'):
-                standing[label] = round(float(np.median(ys[:, stand].min(axis=1))), 4)
+                whole, parts = standing_whole(ys, stand, meshes, names)
+                standing[label] = round(whole, 4)
+                sunk_parts += [[label] + part for part in parts]
             if deepest < -OFF_M:
                 f = int(np.argmin(lows))
                 under.append([label, round(deepest, 4), names[int(np.argmin(ys[f]))]])
         out[e['key']] = dict(kind='pokemon' if pokemon else ('kit' if e['file'].startswith('letsgo/kit/') else
                              ('object' if (e.get('letsgo_pack') or '').split('/')[-1].startswith('ob') else 'person')),
-                             scale=scale, float_m=e.get('float_m', 0.0), clips=clips, standing=standing, under=under)
+                             scale=scale, float_m=e.get('float_m', 0.0), clips=clips, standing=standing,
+                             sunk_parts=sunk_parts, under=under)
     return out
 
 
@@ -221,8 +253,9 @@ if __name__ == '__main__':
     assets = a[0] if a else os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets')
     res = check(assets)
     for k, r in res.items():
-        print('%-42s %-7s %s%s%s' % (k, r['kind'], '  '.join('%s %+.3f/%+.3f' % (c, u, d) for c, (u, d) in r['clips'].items()),
+        print('%-42s %-7s %s%s%s%s' % (k, r['kind'], '  '.join('%s %+.3f/%+.3f' % (c, u, d) for c, (u, d) in r['clips'].items()),
                                    ''.join('  standing %s %+.3f' % kv for kv in r['standing'].items()),
-                                   ''.join('  UNDER %s %+.3f %s' % tuple(x) for x in r['under'])))
+                                   ''.join('  UNDER %s %+.3f %s' % tuple(x) for x in r['under']),
+                                   ''.join('  PART %s %s %s %d %+.3f' % tuple(x) for x in r['sunk_parts'])))
     if js:
         json.dump(res, open(js, 'w'), indent=1)
