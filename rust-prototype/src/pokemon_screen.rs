@@ -53,9 +53,7 @@ pub(super) fn move_name(data: &Data, id: u16) -> String {
 
 /// A move's full PP with the bonuses it has had (FireRed's CalculatePPWithBonus).
 fn max_pp(data: &Data, m: &Pokemon, slot: usize) -> u8 {
-    let base = data.moves.get(&m.moves[slot]).map_or(0, |mv| mv.pp);
-    let ups = (m.pp_bonuses >> (2 * slot)) & 3;
-    base.saturating_add(base / 5 * ups)
+    data.max_pp(m.moves[slot], m.pp_bonuses, slot)
 }
 
 /// A move's power and accuracy as FireRed's summary shows them: "---" for none.
@@ -498,7 +496,7 @@ mod tests {
         assert_eq!(category_chip(&data, bite, true).map(|c| c.0), Some("PHYSICAL"), "BITE is physical under the split");
         assert_eq!(category_chip(&data, thunderbolt, true).map(|c| c.0), Some("SPECIAL"));
         assert_eq!(category_chip(&data, charm, true).map(|c| c.0), Some("STATUS"));
-        assert_eq!(data.moves[&future].pp, 15, "PP stays FireRed's");
+        assert_eq!(data.moves[&future].pp, 10, "MP-1: Modern's PP");
         data.use_modern_numbers(false);
         firered(&data);
     }
