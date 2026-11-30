@@ -1,10 +1,10 @@
 {
  "commit": "51d66c4096cbc62343fd76d075810e5bf269a8d1",
  "counts": {
-  "added_moves": 195,
-  "added_with_code": 84,
-  "class_a_left": 119,
-  "class_a_rows": 76,
+  "added_moves": 182,
+  "added_with_code": 79,
+  "class_a_left": 112,
+  "class_a_rows": 70,
   "moves": 354,
   "species": 386,
   "type_chart_rows": 120

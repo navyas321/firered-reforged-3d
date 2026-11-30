@@ -863,7 +863,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 49;
+const EXPECTED_CHECKS: usize = 52;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -1229,9 +1229,12 @@ pub(super) fn pad_smoke(
         }
         // On RULES' first row after RB: the EXP. SHARE row with the controller alone (D-297 BL-3114): up wraps to the
         // group's last row, EXP. SHARE; right flips it and the preset row turns CUSTOM; right again puts both back.
+        // BL-3139: each press is a release in one frame and a press in a later one (a release and a press in the same
+        // frame is no new press), and each check waits on the row's value, capped at 5 s of real time (BL-3132).
         22 => {
             let rules = session.state.rules();
             let preset = format!("{:?}", rules.preset());
+            let mut waiting = false;
             match t.mark_n {
                 0 => {
                     out.push(b(B::RightTrigger, 0.0));
@@ -1246,23 +1249,35 @@ pub(super) fn pad_smoke(
                 }
                 2 => {
                     out.push(b(B::DPadRight, 0.0));
-                    let was_on = t.mark.starts_with("true");
-                    t.check("right flips EXP. SHARE and the preset shows CUSTOM", rules.exp_share() != was_on && preset == "Custom", format!("{} -> {} {preset}", t.mark, rules.exp_share()));
-                    out.push(b(B::DPadRight, 1.0));
+                    t.mark_f = time.elapsed_secs();
+                }
+                3 | 5 => {
+                    let want = if t.mark_n == 3 { !t.mark.starts_with("true") } else { t.mark.starts_with("true") };
+                    if rules.exp_share() != want && time.elapsed_secs() - t.mark_f < 5. {
+                        waiting = true;
+                    } else if t.mark_n == 3 {
+                        let was_on = t.mark.starts_with("true");
+                        t.check("right flips EXP. SHARE and the preset shows CUSTOM", rules.exp_share() != was_on && preset == "Custom", format!("{} -> {} {preset}", t.mark, rules.exp_share()));
+                        out.push(b(B::DPadRight, 1.0));
+                    } else {
+                        let back = format!("{} {preset}", rules.exp_share());
+                        t.check("right again puts EXP. SHARE and the preset back", back == t.mark, format!("{} -> {back}", t.mark));
+                    }
                 }
                 _ => {
                     out.push(b(B::DPadRight, 0.0));
-                    let back = format!("{} {preset}", rules.exp_share());
-                    t.check("right again puts EXP. SHARE and the preset back", back == t.mark, format!("{} -> {back}", t.mark));
+                    t.mark_f = time.elapsed_secs();
                 }
             }
-            if t.mark_n < 3 {
+            if waiting {
+                t.step = 22;
+            } else if t.mark_n < 5 {
                 t.mark_n += 1;
                 t.step = 22;
             } else {
                 t.mark_n = 0;
             }
-            t.wait = 3;
+            t.wait = if waiting { 0 } else { 3 };
         }
         23 => {
             out.push(b(B::RightTrigger, 1.0));

@@ -151,8 +151,9 @@ impl Screen {
     }
     /// Where a battle starts, before its Pokémon are made (E-2, D-308 point 2): the battle's data and the engine's
     /// follow the save's rules, Modern's (`modern`: its MODERN BATTLES row) or FireRed's; the battle made from them
-    /// then takes `self.modern` (Battle::set_modern_rules). Modern's numbers come from FireRed's data the first time; a
-    /// table that lacks something says so and the battle is FireRed's, rules and numbers alike.
+    /// then takes `self.modern` (Battle::set_modern_rules). Modern's numbers come from FireRed's data the first time; if
+    /// they cannot be made (the screen's or the engine's), the battle screen says so and the battle is FireRed's, rules
+    /// and numbers alike (E-2b: never a silent fallback).
     pub fn follow_rules(&mut self, modern: bool) {
         if self.modern != modern {
             let other = match self.other.take() {
@@ -165,7 +166,17 @@ impl Screen {
                     self.other = Some(std::mem::replace(&mut self.data, d));
                     self.modern = modern;
                 }
-                Err(e) => eprintln!("[battle] Modern's numbers could not be made ({e}): this battle is FireRed's"),
+                Err(e) => self.error = format!("Modern's numbers could not be made ({e}): this battle is FireRed's."),
+            }
+        }
+        // E-2b (D-360): never a silent fallback. The engine's Modern numbers too, or the battle is FireRed's whole, said.
+        if self.modern {
+            if let Some(e) = firered_native_prototype::engine::modern_error() {
+                self.error = format!("Modern's numbers could not be made ({e}): this battle is FireRed's.");
+                if let Some(d) = self.other.take() {
+                    self.other = Some(std::mem::replace(&mut self.data, d));
+                    self.modern = false;
+                }
             }
         }
         // The rules go with the numbers the battle has: never Modern's rules on FireRed's numbers (D-308 point 2).
@@ -1157,6 +1168,7 @@ mod tests {
         assert!(p.stats[2] > firered_stats[2] && p.stats[0] - p.hp == 10, "{firered_stats:?} -> {:?} hp {}", p.stats, p.hp);
         let mut screen = super::Screen::practice(&s).unwrap();
         assert!(screen.modern && screen.data.modern_numbers);
+        assert_eq!(screen.error, "", "Modern's numbers are made from the shipped data: no fallback, nothing to say");
         assert_eq!(screen.data.moves["MOVE_THUNDER_WAVE"].accuracy, 90);
         let b = &screen.battle;
         assert!(b.split && b.modern_formula && b.modern_crit && b.modern_fractions && b.modern_status && b.modern_types && b.modern_details);
