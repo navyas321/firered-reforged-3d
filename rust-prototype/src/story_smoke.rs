@@ -101,13 +101,14 @@ impl StorySmoke {
     }
 }
 
-fn arrow(d: Cell) -> KeyCode {
-    match (d.0, d.1) {
-        (0, -1) => KeyCode::ArrowUp,
-        (0, 1) => KeyCode::ArrowDown,
-        (-1, 0) => KeyCode::ArrowLeft,
-        _ => KeyCode::ArrowRight,
-    }
+/// The arrow that walks the player one step `d` on the map: the keys turn with the camera in the third-person view
+/// (input's `camera_direction` at the camera's angle), so the arrow is the one whose step at this angle is `d`.
+fn arrow(d: Cell, p: &super::Preferences) -> KeyCode {
+    let angle = if p.third_person { p.angle } else { 0. };
+    [(KeyCode::ArrowUp, 0, -1), (KeyCode::ArrowDown, 0, 1), (KeyCode::ArrowLeft, -1, 0), (KeyCode::ArrowRight, 1, 0)]
+        .into_iter()
+        .find(|(_, x, z)| firered_native_prototype::camera_direction(*x, *z, angle, false) == Some(d))
+        .map_or(KeyCode::ArrowUp, |(k, _, _)| k)
 }
 
 const PRESSED: [KeyCode; 13] = [
@@ -126,6 +127,7 @@ pub(super) fn drive(
     session: Res<persistence::Session>,
     (field, battle, welcome): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>),
     mut exit: MessageWriter<AppExit>,
+    p: Res<super::Preferences>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -243,7 +245,7 @@ pub(super) fn drive(
     match act {
         Act::Go(map, cell) => match route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) {
             Some(path) if path.is_empty() => next(sm),
-            Some(path) => keys.press(arrow(path[0])),
+            Some(path) => keys.press(arrow(path[0], &p)),
             None => {
                 if sm.act_t % 600 == 1 {
                     sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell));
@@ -254,7 +256,7 @@ pub(super) fn drive(
             if s.game.map != map {
                 if let Some(path) = route(&s.world, &at, map, None) {
                     if let Some(d) = path.first() {
-                        keys.press(arrow(*d));
+                        keys.press(arrow(*d, &p));
                     }
                 }
                 return;
@@ -275,8 +277,8 @@ pub(super) fn drive(
             }
             let Some((spot, face)) = sm.talk_spot else { return };
             match route(&s.world, &at, map, Some(spot)) {
-                Some(path) if !path.is_empty() => keys.press(arrow(path[0])),
-                Some(_) if s.game.facing != face => keys.press(arrow(face)),
+                Some(path) if !path.is_empty() => keys.press(arrow(path[0], &p)),
+                Some(_) if s.game.facing != face => keys.press(arrow(face, &p)),
                 Some(_) => {
                     keys.press(KeyCode::Space);
                     next(sm);
