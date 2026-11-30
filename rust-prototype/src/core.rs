@@ -764,6 +764,23 @@ impl Events {
             self.special_flags.get_mut(usize::from(id - 0x4000) / 8)
         }
     }
+    /// ClearTempFieldEventData (event_data.c 49-58), run at every map load (overworld.c 762; SO-5): the temporary
+    /// flags FLAG_TEMP_1 to FLAG_TEMP_1F (0x00-0x1F, TEMP_FLAGS_SIZE 4 bytes) and the temporary variables VAR_TEMP_0
+    /// to VAR_TEMP_F (0x4000-0x400F) cleared, then five system flags: FLAG_SYS_WHITE_FLUTE_ACTIVE (0x803),
+    /// FLAG_SYS_BLACK_FLUTE_ACTIVE (0x804), FLAG_SYS_USE_STRENGTH (0x805), FLAG_SYS_SPECIAL_WILD_BATTLE (0x807) and
+    /// FLAG_SYS_INFORMED_OF_LOCAL_WIRELESS_PLAYER (0x842). A Cut tree or a smashed rock uses a temporary flag, so it
+    /// is back on the next visit.
+    pub fn clear_temp_field_data(&mut self) {
+        for b in self.flags.iter_mut().take(4) {
+            *b = 0;
+        }
+        for v in self.vars.iter_mut().take(16) {
+            *v = 0;
+        }
+        for flag in [0x803, 0x804, 0x805, 0x807, 0x842] {
+            self.flag_clear(flag);
+        }
+    }
     pub fn flag_get(&self, id: u16) -> bool {
         if id == 0 {
             return false;
@@ -1454,6 +1471,33 @@ mod repel_tests {
 
         state.money = 100;
         assert_eq!(state.whiteout_money_loss(), 100);
+    }
+}
+
+#[cfg(test)]
+mod temp_field_data_tests {
+    use super::Events;
+
+    /// SO-5: ClearTempFieldEventData clears exactly the 32 temporary flags, the 16 temporary variables and five
+    /// system flags, and nothing next to them.
+    #[test]
+    fn a_map_load_clears_the_temporary_flags_and_variables_only() {
+        let mut e = Events::default();
+        for f in [0x01, 0x1f, 0x20, 0x500, 0x802, 0x803, 0x804, 0x805, 0x806, 0x807, 0x842, 0x843] {
+            e.flag_set(f);
+        }
+        for v in [0x4000, 0x400f, 0x4010, 0x40ff] {
+            e.var_set(v, 7).unwrap();
+        }
+        e.clear_temp_field_data();
+        for f in [0x01, 0x1f, 0x803, 0x804, 0x805, 0x807, 0x842] {
+            assert!(!e.flag_get(f), "{f:#x} cleared");
+        }
+        for f in [0x20, 0x500, 0x802, 0x806, 0x843] {
+            assert!(e.flag_get(f), "{f:#x} kept");
+        }
+        assert_eq!((e.var_get(0x4000).unwrap(), e.var_get(0x400f).unwrap()), (0, 0));
+        assert_eq!((e.var_get(0x4010).unwrap(), e.var_get(0x40ff).unwrap()), (7, 7));
     }
 }
 
