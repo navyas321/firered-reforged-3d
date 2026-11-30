@@ -106,6 +106,12 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// E-2 (D-308 point 2): the kinds' base stats are Modern's (`use_modern_bases`); FireRed's own are kept here
+    /// meanwhile, to go back to.
+    #[serde(skip)]
+    pub modern_bases: bool,
+    #[serde(skip)]
+    firered_bases: HashMap<u16, [u16; 6]>,
 }
 /// FireRed's names and descriptions: moves by id (as a string key, as JSON keeps them), abilities and
 /// natures by index.
@@ -138,6 +144,30 @@ impl Text {
 impl Data {
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables")
+    }
+    /// E-2 (D-308 point 2): every kind's base stats Modern's (Modern's table, battle::modern_base) or FireRed's, as a
+    /// game's rules say, so the stats a Pokemon is given (Pokemon::recalculate) are the rules' own. A kind Modern's
+    /// table does not hold (FireRed's placeholders between CELEBI and TREECKO, the egg) keeps FireRed's.
+    pub fn use_modern_bases(&mut self, modern: bool) {
+        if modern == self.modern_bases {
+            return;
+        }
+        if modern {
+            let names: HashMap<u16, &str> = self.ids.iter().filter_map(|(k, v)| k.strip_prefix("SPECIES_").map(|n| (*v, n))).collect();
+            for (id, species) in &mut self.species {
+                if let Some(base) = names.get(id).and_then(|n| crate::battle::modern_base(n)) {
+                    self.firered_bases.insert(*id, species.base);
+                    species.base = base;
+                }
+            }
+        } else {
+            for (id, base) in self.firered_bases.drain() {
+                if let Some(species) = self.species.get_mut(&id) {
+                    species.base = base;
+                }
+            }
+        }
+        self.modern_bases = modern;
     }
     /// The kind a Pokémon of this kind and level evolves into by level now (FireRed's EVO_LEVEL, the only
     /// method 0.6.0 acts on; design 0.6.0-growing-team section 3).
@@ -869,7 +899,9 @@ pub struct Rules {
     pub boxes_from_menu: bool,
     /// REMEMBER MOVES on the Summary (BL-3012).
     pub remember_moves: bool,
-    /// The physical / special split (BL-2989 G2): a move is physical or special by itself, not its type.
+    /// MODERN BATTLES (BL-2989 G2; E-2, D-308 point 2): battles under the newest games' rules, all at once: the
+    /// physical / special split by the move (the row's first rule), Modern's numbers, types and base stats, and MB-3 to
+    /// MB-8 (Battle::set_modern_rules, battle_screen::Screen::follow_rules, Session::follow_rules). Off: FireRed's.
     #[serde(default = "yes")]
     pub split: bool,
     /// AUTOSAVE (the launcher design v2, H-16): on in Modern, off in FireRed original. Missing from a save
@@ -1674,6 +1706,30 @@ mod trainer_tests {
 #[cfg(test)]
 mod rules_tests {
     use super::{Data, Preset, Rules, State};
+
+    /// E-2 (D-308 point 2): Modern's base stats in place of FireRed's for every kind Modern's table holds, and back
+    /// to FireRed's exactly; a Pokemon worked out again keeps the damage it had taken (CalculateMonStats).
+    #[test]
+    fn modern_bases_and_back() {
+        let firered = Data::source();
+        let mut data = Data::source();
+        let pikachu = data.ids["SPECIES_PIKACHU"];
+        data.use_modern_bases(true);
+        assert_eq!(data.species[&pikachu].base, [35, 55, 40, 90, 50, 50]);
+        let changed = data.species.iter().filter(|(id, s)| s.base != firered.species[*id].base).count();
+        assert!(changed > 20, "kinds whose base stats Modern changes: {changed}");
+        let mut rng = super::Rng { state: 1, calls: 0 };
+        let mut mon = super::Pokemon::create(&firered, &mut rng, pikachu, 50, 31, Some(0), super::OtId::Player, 1).unwrap();
+        let before = mon.stats;
+        mon.hp -= 10;
+        mon.recalculate(&data).unwrap();
+        assert!(mon.stats[2] > before[2] && mon.stats[5] > before[5] && mon.stats[1] == before[1], "{before:?} -> {:?}", mon.stats);
+        assert_eq!(mon.stats[0] - mon.hp, 10, "the damage taken is kept");
+        data.use_modern_bases(false);
+        assert!(data.species.iter().all(|(id, s)| s.base == firered.species[id].base));
+        mon.recalculate(&data).unwrap();
+        assert_eq!(mon.stats, before);
+    }
 
     #[test]
     fn presets_set_every_row_and_one_change_is_custom() {

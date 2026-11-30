@@ -271,6 +271,23 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
 }
 
 impl Session {
+    /// E-2 (D-308 point 2): the kinds' base stats follow the game's rules (its MODERN BATTLES row). When the two
+    /// differ (a save loaded, a new game, the row or the preset changed), every team Pokemon's stats are worked out
+    /// again from the rules' base stats, as FireRed's CalculateMonStats does: its HP keeps the damage it had taken.
+    /// A Pokemon in a box has no stats until it is taken out, and is worked out then (BoxPokemon::into_pokemon).
+    pub(super) fn follow_rules(&mut self) {
+        let modern = self.state.rules().split;
+        if modern == self.data.modern_bases {
+            return;
+        }
+        self.data.use_modern_bases(modern);
+        let Session { data, state, .. } = self;
+        for p in &mut state.party {
+            if let Err(e) = p.recalculate(data) {
+                eprintln!("[rules] a team Pokemon's stats could not be worked out again: {e}");
+            }
+        }
+    }
     fn recovery_path(&self) -> PathBuf {
         recovery_path(&self.path)
     }
@@ -1028,5 +1045,12 @@ mod tests {
         // Local time: one hour ahead moves 23:30 UTC on the 28th into the 29th.
         assert_eq!(when_at(now - 12 * 3600 - 1800, now, 3600), "today at 00:30");
         assert_eq!(civil(0), (1970, 1, 1));
+    }
+}
+
+/// Each frame: the session's base stats follow its rules (Session::follow_rules); nothing is touched while they agree.
+pub(super) fn follow_rules(mut session: ResMut<Session>) {
+    if session.state.rules().split != session.data.modern_bases {
+        session.follow_rules();
     }
 }

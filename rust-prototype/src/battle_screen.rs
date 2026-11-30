@@ -21,6 +21,10 @@ pub(super) struct Screen {
     /// Team slots that gained a level in this battle: each is looked at for evolution once the battle has
     /// ended (evolution_screen, BL-3010).
     pub evolve_after: Vec<usize>,
+    /// E-2 (D-308 point 2): `data` holds Modern's numbers (the battle under the Modern rules), and the other set,
+    /// made the first time it is needed, waits here for the next battle under the other rules.
+    pub modern: bool,
+    other: Option<Data>,
 }
 
 /// A move a team member can learn only by forgetting one (team design C5, decision D-57).
@@ -114,6 +118,7 @@ impl Screen {
     /// open and the line to show comes back.
     pub fn practice(session: &super::persistence::Session) -> Result<Self, String> {
         let mut screen = Self::new(false);
+        screen.follow_rules(session.state.rules().split);
         screen.battle = super::field_screen::practice_rival(&screen.data, &session.data, &session.state)?;
         screen.active = true;
         Ok(screen)
@@ -132,7 +137,31 @@ impl Screen {
             party_slot: 0,
             learn: Default::default(),
             evolve_after: Vec::new(),
+            modern: false,
+            other: None,
         }
+    }
+    /// Where a battle starts, before its Pokémon are made (E-2, D-308 point 2): the battle's data and the engine's
+    /// follow the save's rules, Modern's (`modern`: its MODERN BATTLES row) or FireRed's; the battle made from them
+    /// then takes `self.modern` (Battle::set_modern_rules). Modern's numbers come from FireRed's data the first time; a
+    /// table that lacks something says so and the battle is FireRed's, rules and numbers alike.
+    pub fn follow_rules(&mut self, modern: bool) {
+        if self.modern != modern {
+            let other = match self.other.take() {
+                Some(d) => Ok(d),
+                None if modern => self.data.with_modern_numbers(),
+                None => Ok(Data::source()),
+            };
+            match other {
+                Ok(d) => {
+                    self.other = Some(std::mem::replace(&mut self.data, d));
+                    self.modern = modern;
+                }
+                Err(e) => eprintln!("[battle] Modern's numbers could not be made ({e}): this battle is FireRed's"),
+            }
+        }
+        // The rules go with the numbers the battle has: never Modern's rules on FireRed's numbers (D-308 point 2).
+        firered_native_prototype::engine::set_modern(self.modern);
     }
     /// The answer to "Forget which move?": 0-3 forgets that move, 4 is "Do not learn". FireRed's lines
     /// follow, then the next question's lines, if any (BL-2967).
@@ -216,6 +245,7 @@ impl Screen {
                     self.error = "A world battle cannot be restarted.".into();
                 } else {
                     // RESTART: the same pairing again, from the save as it stands (unchanged by the practice battle).
+                    self.follow_rules(session.state.rules().split);
                     match super::field_screen::practice_rival(&self.data, &session.data, &session.state) {
                         Ok(battle) => self.battle = battle,
                         Err(e) => self.error = e,
@@ -1080,6 +1110,39 @@ pub(super) fn replay(
 #[cfg(test)]
 mod tests {
     use super::{button_exists, Action};
+
+    /// E-2 (D-308 point 2): with MODERN BATTLES on, a battle is Modern's whole: its data's numbers and types, every
+    /// rule switch, and the team's stats from Modern's base stats; off again, all FireRed's, the HP keeping the damage.
+    #[test]
+    fn modern_battles_set_the_data_the_rules_and_the_stats() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng, Rules};
+        let mut s = session(Some(0));
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        let pikachu = s.data.ids["SPECIES_PIKACHU"];
+        let mut rng = Rng { state: 1, calls: 0 };
+        let mon = Pokemon::create(&s.data, &mut rng, pikachu, 50, 31, Some(0), OtId::Player, 1).unwrap();
+        let firered_stats = mon.stats;
+        s.state.party.push(mon);
+        s.state.party[1].hp -= 10;
+        s.state.rules = Some(Rules::modern());
+        s.follow_rules();
+        let p = &s.state.party[1];
+        assert!(p.stats[2] > firered_stats[2] && p.stats[0] - p.hp == 10, "{firered_stats:?} -> {:?} hp {}", p.stats, p.hp);
+        let mut screen = super::Screen::practice(&s).unwrap();
+        assert!(screen.modern && screen.data.modern_numbers);
+        assert_eq!(screen.data.moves["MOVE_THUNDER_WAVE"].accuracy, 90);
+        let b = &screen.battle;
+        assert!(b.split && b.modern_formula && b.modern_crit && b.modern_fractions && b.modern_status && b.modern_types && b.modern_details);
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        assert_eq!(s.state.party[1].stats, firered_stats);
+        screen.follow_rules(false);
+        assert!(!screen.modern && !screen.data.modern_numbers);
+        assert_eq!(screen.data.moves["MOVE_THUNDER_WAVE"].accuracy, 100);
+        screen.battle.set_modern_rules(screen.modern);
+        assert!(!screen.battle.split && !screen.battle.modern_formula);
+    }
 
     /// A new game's session (nothing on disk) with the quick start's starter `choice` (0 BULBASAUR, 1 CHARMANDER, 2
     /// SQUIRTLE), or none.

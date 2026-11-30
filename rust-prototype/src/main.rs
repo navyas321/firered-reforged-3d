@@ -1072,6 +1072,8 @@ fn main() {
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
+        // E-2: the base stats follow the rules before anything this frame reads a Pokemon's stats.
+        .add_systems(PreUpdate, persistence::follow_rules)
         .init_resource::<models::ModelCache>()
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()
