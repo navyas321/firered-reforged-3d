@@ -407,9 +407,11 @@ mod tests {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
         let want: [(&str, &[u16]); 4] = [
             ("secondary/pallet_town", &[0x2aa, 0x2ab, 0x2b2, 0x2ba]),
-            ("secondary/viridian_city", &[0x2b8, 0x2ba, 0x2bc]),
+            // 0x2b9, 0x2bb (and 0x2d0 below, 0xb5 in the general tileset): a tree's right half with its top-right
+            // tile left blank (the build session's review, F1).
+            ("secondary/viridian_city", &[0x2b8, 0x2b9, 0x2ba, 0x2bb, 0x2bc]),
             ("secondary/cerulean_city", &[0x288, 0x289]),
-            ("secondary/lavender_town", &[0x284, 0x2e8]),
+            ("secondary/lavender_town", &[0x284, 0x2d0, 0x2e8]),
         ];
         let mut seen = 0;
         for m in world.maps.iter().filter(|m| !m.indoor) {
@@ -422,7 +424,7 @@ mod tests {
                 assert_eq!(is_tree(m, id), own.contains(&id), "{} {id:#x}", m.id);
             }
             // FireRed's own trees, in every tileset.
-            assert!([0x0e, 0x0f, 0x14, 0x15].iter().all(|id| is_tree(m, *id)), "{}", m.id);
+            assert!([0x0e, 0x0f, 0x14, 0x15, 0xb4, 0xb5].iter().all(|id| is_tree(m, *id)), "{}", m.id);
             seen += usize::from(!own.is_empty());
         }
         assert!(seen >= 4);
