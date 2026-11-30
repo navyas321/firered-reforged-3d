@@ -51,6 +51,23 @@ pub struct Npc {
     pub movement: String,
     pub graphics: String,
 }
+/// One object the original places on a map (BL-3017 SO-1): the one list the world and the script runner both read
+/// (`tools/import_world.py`; `data/actors.json` is the same list with its names resolved to numbers). Its flag is the
+/// original's name for it; "0" means always there.
+#[derive(Clone, Debug, Deserialize)]
+pub struct MapObject {
+    pub local_id: u16,
+    pub at: Cell,
+    pub elevation: u8,
+    pub flag: String,
+    pub graphics: String,
+    pub movement: String,
+    pub script: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
 /// Money as the player reads it, everywhere (decision D-43): "$40". FireRed writes its own currency
 /// sign, which the bundled font lacks; this is the one place to change for amounts the game formats.
 /// The sign inside original texts ("It cost ¥500!") is swapped by the game's font_safe in main.rs.
@@ -198,7 +215,13 @@ pub struct Map {
     #[serde(default)]
     pub music: u16,
     pub props: Vec<Prop>,
+    /// The people placed when the map is shown: built at load from `objects` (SO-1), the objects with no flag, as
+    /// every Free play save has them (SO-7). The story's presence rule comes with SO-b.
+    #[serde(default)]
     pub npcs: Vec<Npc>,
+    /// Every object the original places, flagged or not (SO-2).
+    #[serde(default)]
+    pub objects: Vec<MapObject>,
     pub signs: Vec<Sign>,
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
@@ -222,11 +245,35 @@ pub struct Respawn {
     pub x: i32,
     pub y: i32,
 }
+/// The people a map shows today, from its one list: every object with no flag, in the list's order, as the import
+/// placed them before SO-1. Their local id stays 0 here, as before: the script runner gives the ids (actors.rs).
+pub fn placed_people(objects: &[MapObject]) -> Vec<Npc> {
+    objects
+        .iter()
+        .filter(|o| o.flag == "0")
+        .map(|o| Npc {
+            local_id: 0,
+            invisible: false,
+            at: o.at,
+            name: o.name.clone(),
+            lines: o.lines.clone(),
+            script: o.script.clone(),
+            elevation: o.elevation,
+            movement: o.movement.clone(),
+            graphics: o.graphics.clone(),
+        })
+        .collect()
+}
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
-        let w: Self =
+        let mut w: Self =
             serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
+        for m in &mut w.maps {
+            if m.npcs.is_empty() {
+                m.npcs = placed_people(&m.objects);
+            }
+        }
         w.validate()?;
         Ok(w)
     }
@@ -384,6 +431,7 @@ impl Map {
             music: 0,
             props: vec![],
             npcs: vec![],
+            objects: vec![],
             signs: vec![],
             warps: vec![],
             connections: vec![],
@@ -798,6 +846,40 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+    /// BL-3017 SO-1: one list. The script runner's objects (actors.json) are the world's objects, one for one, with the
+    /// same local id, tile, script and look.
+    #[test]
+    fn the_world_and_the_script_runner_read_one_list() {
+        let w = world();
+        let actors = actors::Data::source();
+        for m in &w.maps {
+            let ours: Vec<_> = m.objects.iter().map(|o| (o.local_id, o.at, o.script.clone(), o.graphics.clone())).collect();
+            let theirs: Vec<_> = actors.maps[&m.id].objects.iter().map(|o| (o.local_id, o.at, o.script.clone(), o.graphics.clone())).collect();
+            assert_eq!(ours, theirs, "{}", m.id);
+        }
+    }
+    /// SO-1 and SO-7: the people a map shows are built from that list, the objects with no flag, as the import placed
+    /// them before (554 on the 180 maps; local id 0, the list's order, the same name and lines).
+    #[test]
+    fn the_people_shown_are_the_objects_with_no_flag() {
+        let w = world();
+        let mut total = 0;
+        for m in &w.maps {
+            let unflagged: Vec<&MapObject> = m.objects.iter().filter(|o| o.flag == "0").collect();
+            assert_eq!(m.npcs.len(), unflagged.len(), "{}", m.id);
+            for (n, o) in m.npcs.iter().zip(&unflagged) {
+                assert_eq!((n.local_id, n.at, &n.script, &n.graphics, &n.name, &n.movement), (0, o.at, &o.script, &o.graphics, &o.name, &o.movement));
+                assert_eq!(n.lines, o.lines, "{} {}", m.id, o.script);
+            }
+            total += m.npcs.len();
+        }
+        if w.maps.len() == 180 {
+            assert_eq!(total, 554);
+        }
+        let sign_lady = w.map("pallet").npcs.iter().find(|n| n.script == "PalletTown_EventScript_SignLady").unwrap();
+        assert!(!sign_lady.lines.is_empty());
+        assert!(w.map("route2").objects.iter().any(|o| o.flag != "0"), "flagged objects are kept in the list");
     }
     /// The ways-through audit, data part (BL-2859 section 6, step W1): every one of FireRed's ways through
     /// on all 180 maps leads to a map that exists, onto a tile in it where the player can stand (after the

@@ -251,6 +251,12 @@ for name,id in NAMES.items():
     # Every object the original places (BL-3017 SO-1, SO-2): the one list the world and the script runner read.
     # Its local id is its place in the map's list, clones counted (tools/mapjson/mapjson.cpp 415-416). Clones
     # stay out (SO-3): each is a neighbour map's object seen across a border, kept here only by name.
+    # The name and the lines the field shows for a person when the story scripts are off (Free play).
+    def person_lines(script):
+        lines=first_text(script)
+        if script=='PalletTown_EventScript_SignLady':lines=texts['PalletTown_Text_RaisingMonsToo']
+        if id=='home':lines=texts['PalletTown_PlayersHouse_1F_Text_YouShouldTakeQuickRest']+texts['PalletTown_PlayersHouse_1F_Text_LookingGreatTakeCare']
+        return lines
     objects=[];clones=[]
     for local_id,n in enumerate(original['object_events'],1):
         if n.get('type') == 'clone':
@@ -260,7 +266,8 @@ for name,id in NAMES.items():
         objects.append(dict(local_id=local_id,local_id_name=n.get('local_id'),at=[n['x'],n['y']],elevation=n['elevation'],
                             flag=n.get('flag','0'),graphics=n['graphics_id'],movement=n['movement_type'],
                             movement_range=[n['movement_range_x'],n['movement_range_y']],script=n.get('script',''),
-                            trainer_type=n['trainer_type'],trainer_sight=n['trainer_sight_or_berry_tree_id']))
+                            trainer_type=n['trainer_type'],trainer_sight=n['trainer_sight_or_berry_tree_id'],
+                            name=n['graphics_id'].replace('OBJ_EVENT_GFX_','').replace('_',' ').title(),lines=person_lines(n.get('script',''))))
     # Hidden items (bg_events of type hidden_item) and every coord_event, as the original has them (SO-8, SO-9).
     hidden_items=[dict(at=[b['x'],b['y']],elevation=b['elevation'],item=b['item'],flag=b['flag'],
                        quantity=b.get('quantity',1),underfoot=b.get('underfoot',False))
@@ -268,15 +275,6 @@ for name,id in NAMES.items():
     coord_events=[dict(at=[e['x'],e['y']],elevation=e['elevation'],type=e['type'],var=e.get('var'),
                        var_value=e.get('var_value'),script=e.get('script'),weather=e.get('weather'))
                   for e in original['coord_events']]
-    npcs=[]
-    for n in original['object_events']:
-        # Today's world places only the objects with no flag (Free play, SO-7); the rest are in `objects`.
-        if n.get('type') == 'clone' or n.get('flag', '0') != '0': continue
-        script=n.get('script', '');lines=first_text(script)
-        if script=='PalletTown_EventScript_SignLady':lines=texts['PalletTown_Text_RaisingMonsToo']
-        if id=='home':lines=texts['PalletTown_PlayersHouse_1F_Text_YouShouldTakeQuickRest']+texts['PalletTown_PlayersHouse_1F_Text_LookingGreatTakeCare']
-        npcs.append(dict(at=[n['x'],n['y']],name=n['graphics_id'].replace('OBJ_EVENT_GFX_','').replace('_',' ').title(),
-                         lines=lines,script=script,elevation=n['elevation'],movement=n['movement_type'],graphics=n['graphics_id']))
     signs=[]
     for s in original['bg_events']:
         if 'script' not in s: continue
@@ -529,7 +527,7 @@ for name,id in NAMES.items():
         'safari_secret_house': 'Safari Zone Secret House',
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,warps=[],connections=[],source=name,
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,signs=signs,warps=[],connections=[],source=name,
                      objects=objects,clones=clones,hidden_items=hidden_items,coord_events=coord_events,
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8]))))

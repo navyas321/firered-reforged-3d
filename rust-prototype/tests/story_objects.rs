@@ -83,9 +83,10 @@ fn the_world_and_the_script_runner_read_one_list() {
         let ours: Vec<_> = list(m, "objects").iter().map(key).collect();
         let theirs: Vec<_> = list(&actors["maps"][id.as_str()], "objects").iter().map(key).collect();
         assert_eq!(ours, theirs, "{id}");
-        let unflagged: Vec<_> = list(m, "objects").iter().filter(|x| s(&x["flag"]) == "0").map(|x| (s(&x["at"]), s(&x["script"]), s(&x["graphics"]))).collect();
-        let npcs: Vec<_> = list(m, "npcs").iter().map(|n| (s(&n["at"]), s(&n["script"]), s(&n["graphics"]))).collect();
-        assert_eq!(npcs, unflagged, "{id}: placed people");
+        // One list in the file: no second list of placed people (the game builds them from `objects`, lib.rs
+        // placed_people), and every object carries the name and lines the field shows.
+        assert!(m.get("npcs").is_none(), "{id}: a second list of people");
+        assert!(list(m, "objects").iter().all(|x| x["name"].is_string() && x["lines"].is_array()), "{id}: name and lines");
         let triggers = list(m, "coord_events").iter().filter(|e| e["type"] == "trigger").count();
         assert_eq!(list(&actors["maps"][id.as_str()], "coords").len(), triggers, "{id}: triggers");
     }
