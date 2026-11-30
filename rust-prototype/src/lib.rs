@@ -20,6 +20,7 @@ pub mod people_models;
 pub mod ma0;
 pub mod roam;
 pub mod shops;
+pub mod route;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -49,6 +50,10 @@ pub struct Prop {
 pub struct Npc {
     #[serde(default)]
     pub local_id: u16,
+    /// While the person steps: the other cell it covers (the one it leaves, or the one a script walks it to).
+    /// FireRed keeps both taken until the step ends (event_object_movement.c DoesObjectCollideWithObjectAt).
+    #[serde(default)]
+    pub leaving: Option<Cell>,
     #[serde(default)]
     pub invisible: bool,
     pub at: Cell,
@@ -635,7 +640,7 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     }
     if m.npcs
         .iter()
-        .any(|n| n.at == q && (elevation == 0 || n.elevation == 0 || n.elevation == elevation))
+        .any(|n| (n.at == q || n.leaving == Some(q)) && (elevation == 0 || n.elevation == 0 || n.elevation == elevation))
     {
         return Collision::Npc;
     }

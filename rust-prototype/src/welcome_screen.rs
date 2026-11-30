@@ -113,6 +113,18 @@ impl WelcomeScreen {
     }
 }
 
+/// The key a smoke presses next on the welcome (the launcher and story smokes): A through the pages; on the name entry
+/// A types the highlighted letter, then Enter finishes; on the rival's menu Down twice to GARY, then A.
+pub(super) fn smoke_key(w: &Welcome) -> KeyCode {
+    let rival_menu = matches!(w.asking(), Some(super::welcome::Ask::RivalMenu(_)));
+    match &w.entry {
+        Some(e) if e.text.is_empty() => KeyCode::Space,
+        Some(_) => KeyCode::Enter,
+        None if rival_menu && w.cursor < 2 => KeyCode::ArrowDown,
+        None => KeyCode::Space,
+    }
+}
+
 fn key(k: KeyCode) -> Option<Key> {
     match k {
         KeyCode::Space | KeyCode::Enter => Some(Key::A),

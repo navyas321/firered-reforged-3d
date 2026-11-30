@@ -1099,6 +1099,31 @@ impl State {
             && self.events.flag_get(0x840)
     }
     /// money.c: cap includes the original unsigned-overflow check.
+    /// Cmd_pickup (battle_script_commands.c 9261-9287), at the end of a battle the player won
+    /// (BattleScript_PayDayMoneyAndPickUpItems): each party Pokemon whose ability is PICKUP, holding nothing, finds an
+    /// item one time in ten (Random() % 10, drawn only for those), by Random() % 100 in sPickupItems (772-790). The
+    /// ability is the species' second when the ability number is not 0, else its first (MEOWTH's second is none). No line.
+    pub fn pickup(&mut self, data: &Data) {
+        const ITEMS: [(&str, u32); 16] = [
+            ("ITEM_ORAN_BERRY", 15), ("ITEM_CHERI_BERRY", 25), ("ITEM_CHESTO_BERRY", 35), ("ITEM_PECHA_BERRY", 45),
+            ("ITEM_RAWST_BERRY", 55), ("ITEM_ASPEAR_BERRY", 65), ("ITEM_PERSIM_BERRY", 75), ("ITEM_TM10", 80),
+            ("ITEM_PP_UP", 85), ("ITEM_RARE_CANDY", 90), ("ITEM_NUGGET", 95), ("ITEM_SPELON_BERRY", 96),
+            ("ITEM_PAMTRE_BERRY", 97), ("ITEM_WATMEL_BERRY", 98), ("ITEM_DURIN_BERRY", 99), ("ITEM_BELUE_BERRY", 1),
+        ];
+        for i in 0..self.party.len() {
+            let (species, held, num) = (self.party[i].species, self.party[i].held_item, self.party[i].ability_num);
+            let abilities = data.species.get(&species).map_or([0, 0], |s| s.abilities);
+            let ability = if num != 0 { abilities[1] } else { abilities[0] };
+            if ability != 53 || species == 0 || held != 0 || self.rng.next16() % 10 != 0 {
+                continue;
+            }
+            let random = u32::from(self.rng.next16() % 100);
+            let j = ITEMS.iter().take(15).position(|(_, chance)| *chance > random).unwrap_or(15);
+            if let Some(&item) = data.ids.get(ITEMS[j].0) {
+                self.party[i].held_item = item;
+            }
+        }
+    }
     pub fn add_money(&mut self, amount: u32) {
         let sum = self.money.wrapping_add(amount);
         self.money = if sum > 999999 || sum < self.money {
@@ -1822,7 +1847,7 @@ mod trainer_tests {
         // The old one-Pokémon fixtures' prizes come out the same (BL-2951).
         assert_eq!(data.trainer(104).unwrap().prize(), 108);
         assert_eq!(data.trainer(326).unwrap().prize(), 80);
-        assert_eq!(data.trainer(326).unwrap().label("BLUE"), "RIVAL BLUE");
+        assert_eq!(data.trainer(326).unwrap().label("BLUE"), "RIVAL BLUE", "FireRed names a RIVAL class by the rival's name");
         assert_eq!(super::gba_char('A'), 0xBB);
         assert_eq!(rick.personalities(|_| "A".into()).len(), 2);
     }
@@ -1884,5 +1909,46 @@ mod rules_tests {
         let text = serde_json::to_string(&state).unwrap();
         let back: State = serde_json::from_str(&text).unwrap();
         assert_eq!((back.rules, back.rules()), (None, Rules::modern()));
+    }
+}
+
+#[cfg(test)]
+mod pickup_tests {
+    use super::*;
+    /// D-376, abilities batch 5: PICKUP (battle_script_commands.c 9261-9287). A MEOWTH with ability number 0 holding
+    /// nothing finds an item about one time in ten, from sPickupItems; one holding an item, or with ability number 1
+    /// (its second ability is none), never does.
+    #[test]
+    fn pickup_finds_items_one_time_in_ten() {
+        let data = Data::source();
+        let meowth = data.ids["SPECIES_MEOWTH"];
+        let mut state = State::new(&data, 42, 1234);
+        let mut mon = Pokemon::create(&data, &mut state.rng, meowth, 20, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        mon.ability_num = 0;
+        mon.held_item = 0;
+        let table: Vec<u16> = ["ITEM_ORAN_BERRY", "ITEM_CHERI_BERRY", "ITEM_CHESTO_BERRY", "ITEM_PECHA_BERRY", "ITEM_RAWST_BERRY",
+            "ITEM_ASPEAR_BERRY", "ITEM_PERSIM_BERRY", "ITEM_TM10", "ITEM_PP_UP", "ITEM_RARE_CANDY", "ITEM_NUGGET",
+            "ITEM_SPELON_BERRY", "ITEM_PAMTRE_BERRY", "ITEM_WATMEL_BERRY", "ITEM_DURIN_BERRY", "ITEM_BELUE_BERRY"]
+            .iter().map(|n| data.ids[*n]).collect();
+        let mut found = 0;
+        for _ in 0..2000 {
+            state.party = vec![mon.clone()];
+            state.pickup(&data);
+            let held = state.party[0].held_item;
+            if held != 0 {
+                assert!(table.contains(&held), "{held}");
+                found += 1;
+            }
+        }
+        assert!((120..=280).contains(&found), "{found}");
+        for (num, item) in [(1u8, 0u16), (0, data.ids["ITEM_POTION"])] {
+            let mut m = mon.clone();
+            (m.ability_num, m.held_item) = (num, item);
+            for _ in 0..200 {
+                state.party = vec![m.clone()];
+                state.pickup(&data);
+                assert_eq!(state.party[0].held_item, item);
+            }
+        }
     }
 }
