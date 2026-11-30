@@ -237,6 +237,46 @@ pub fn turn_to_runner_limited(t: &Trainer, player: (i16, i16), running: bool, fo
     Some(vector_direction(follow, x - tx, y - ty))
 }
 
+impl Dir {
+    /// The game's facing cell (lib.rs): south is +z.
+    pub fn cell(self) -> crate::Cell {
+        match self {
+            Dir::South => crate::Cell(0, 1),
+            Dir::North => crate::Cell(0, -1),
+            Dir::West => crate::Cell(-1, 0),
+            Dir::East => crate::Cell(1, 0),
+        }
+    }
+    pub fn from_cell(c: crate::Cell) -> Option<Dir> {
+        Dir::ALL.into_iter().find(|d| d.cell() == c)
+    }
+}
+
+/// The game's own collision answer (lib.rs `collision`) as GetCollisionFlagsAtCoords' bits, for the look of a trainer
+/// at `trainer` with height `elevation`: the trainer itself is not an object to itself (the original skips the
+/// looking object, event_object_movement.c 4907), and the player is an object both on the tile it steps onto and on
+/// the tile it leaves (4909). A ledge has no collision bit in the original, so it does not stop a look.
+pub fn world_flags(world: &crate::World, map: &str, tile: (i16, i16), dir: Dir, elevation: u8, trainer: (i16, i16), player: [(i16, i16); 2]) -> u8 {
+    use crate::Collision as C;
+    // GetCollisionFlagsAtCoords(obj, x, y, dir) asks about entering (x, y) itself (trainer_see.c 212-214, starting
+    // on the trainer's own tile); lib's `collision(p, d)` asks about entering p + d, so it is asked from one tile back.
+    // The one-way tile check then reads that tile's behaviour, where the original reads the trainer's own
+    // (IsMetatileDirectionallyImpassable, event_object_movement.c): the same on the first tile, unlike only along
+    // a line of one-way tiles.
+    let d = dir.cell();
+    let p = crate::Cell(tile.0 as i32 - d.0, tile.1 as i32 - d.1);
+    let mut f = match crate::collision(world, map, p, elevation, d) {
+        C::None | C::Ledge => 0,
+        C::Boundary | C::Impassable => IMPASSABLE,
+        C::Elevation => ELEVATION_MISMATCH,
+        C::Npc => if tile == trainer { 0 } else { OBJECT },
+    };
+    if player.contains(&tile) {
+        f |= OBJECT;
+    }
+    f
+}
+
 /// TRAINER_FLAGS_START (flags.h 1319): a trainer's own beaten mark is this plus its number (battle_setup.c 688, 845,
 /// 883), set only on a win (TS-6). MAX_TRAINERS_COUNT is 768 (opponents.h 755), so the marks run 0x500 to 0x7FF.
 pub const TRAINER_FLAGS_START: u16 = 0x500;
@@ -452,6 +492,22 @@ mod tests {
         let pair = Candidate { double: true, ..a };
         assert_eq!(first_to_see(&[pair, b], player, false, false, &flags), Some((1, 3)));
         assert_eq!(first_to_see(&[pair, b], player, true, false, &flags), Some((0, 3)));
+    }
+
+    /// T-b: the game's collision as the original's bits on a real map: Route 3's James sees down his row as before
+    /// (the made-up flags of test 1 replaced by the game's own collision), and his own tile is not an object to him.
+    #[test]
+    fn the_games_collision_as_the_originals_bits() {
+        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let james = normal((32, 6), Dir::East, 4);
+        let look = |player: (i16, i16)| approach_distance(&james, player, false, &|tile, dir| world_flags(&world, "route3", tile, dir, 3, james.at, [player, (player.0, player.1 + 1)]));
+        assert_eq!(look((34, 6)), 2);
+        assert_eq!(look((36, 6)), 4);
+        assert_eq!(look((37, 6)), 0, "beyond sight, and a wall");
+        let west = normal((32, 6), Dir::West, 4);
+        let flags = |tile, dir| world_flags(&world, "route3", tile, dir, 3, west.at, [(29, 6), (29, 6)]);
+        assert_eq!(approach_distance(&west, (29, 6), false, &flags), 0, "the wall at (30, 6) and (31, 6) stops the look");
+        assert_eq!(Dir::from_cell(crate::Cell(0, -1)), Some(Dir::North));
     }
 
     /// T-b: the scene's order (trainer_see.c 263-370): "!", distance - 1 steps, face the player, the line; a trainer
