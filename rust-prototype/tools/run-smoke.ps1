@@ -93,7 +93,14 @@ function Get-BuildCommit([string]$repo) {
 }
 
 function New-Link([string]$path, [string]$target) {
-    if (!(Test-Path $path)) { New-Item -ItemType Junction -Path $path -Target $target | Out-Null }
+    $item = Get-Item -Force -ErrorAction SilentlyContinue $path
+    # A link an earlier run made to another folder (another -Assets) is pointed at this run's: the link alone
+    # is removed (Directory.Delete without recursion removes a junction, never its target's files).
+    if ($item -and $item.LinkType -eq 'Junction') {
+        $was = ([string](@($item.Target)[0])) -replace '^\\\\\?\?\\', ''
+        if ($was.TrimEnd('\') -ne ([string]$target).TrimEnd('\')) { [System.IO.Directory]::Delete($path, $false); $item = $null }
+    }
+    if (!$item) { New-Item -ItemType Junction -Path $path -Target $target | Out-Null }
 }
 
 if (!$Commit) { $Commit = Get-BuildCommit $root }
