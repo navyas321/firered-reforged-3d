@@ -272,7 +272,9 @@ fn events(lines: &[String]) -> Vec<String> {
             || l.contains("makes GROUND moves miss") || l.contains(" blocks ")
             // Batch 2: WATER/VOLT ABSORB at full HP ("made ... useless!") and FLASH FIRE already on ("made ...
             // ineffective!"): the simulator's "-immune".
-            || l.contains(" useless!") || l.contains(" ineffective!") {
+            || l.contains(" useless!") || l.contains(" ineffective!")
+            // Batch 3: LIMBER and OWN TEMPO ("prevents paralysis", "prevents confusion").
+            || l.contains("prevents paralysis") || l.contains("prevents confusion") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
         // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).

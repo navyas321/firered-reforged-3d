@@ -888,6 +888,11 @@ fn base_damage_core(
     // GUTS (pokemon.c 2488-2489), the new engine's: half again the ATTACK with any status, on the stat before
     // its stage. Today's rules are not patched (D-221).
     let mut attack = attacker.stats[attack_stat];
+    // THICK FAT (pokemon.c 2480-2481): a FIRE or ICE move against it has the SP. ATK halved, on the stat before its
+    // stage (FireRed's FIRE and ICE are special).
+    if engine && !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
+        attack /= 2;
+    }
     if engine && physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -961,6 +966,10 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
     }
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if physical { (1, 2, 0, 1) } else { (4, 5, 3, 4) };
     let mut attack = attacker.stats[attack_stat];
+    // THICK FAT, FireRed's rule under both rule sets (D-380): the SP. ATK of a special FIRE or ICE move halved.
+    if !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
+        attack /= 2;
+    }
     if physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
