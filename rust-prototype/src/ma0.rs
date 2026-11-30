@@ -23,7 +23,14 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value) -> Result<battle::Mon, 
     let mut moves = Vec::new();
     for id in p["moves"].as_array().ok_or("no moves")? {
         let id = id.as_str().unwrap_or("");
-        let name = all.moves.keys().find(|k| norm(k.trim_start_matches("MOVE_")) == norm(id)).ok_or_else(|| format!("no move {id}"))?;
+        // By Modern's table's Showdown id first (a move renamed later: HI JUMP KICK is highjumpkick), else the name.
+        let table = &battle::modern_table()["moves"];
+        let name = all
+            .moves
+            .keys()
+            .find(|k| table[k.as_str()]["showdown"].as_str() == Some(id))
+            .or_else(|| all.moves.keys().find(|k| norm(k.trim_start_matches("MOVE_")) == norm(id)))
+            .ok_or_else(|| format!("no move {id}"))?;
         moves.push(name.clone());
     }
     m.pp = moves.iter().map(|mv| all.moves[mv].pp as u8).collect();
@@ -101,7 +108,8 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.flags = 3;
     b.is_wild = true;
     // The rules the case is compared under (D-303, EM-9: each rule a named switch). "modern" turns on Modern's rows
-    // that reach the engine today: the physical / special split (MB-1). Anything else is FireRed's rules.
+    // that reach the engine today: the physical / special split (MB-1) here, and Modern's numbers (MB-2) in the data
+    // the runner loads (run_one_case). Anything else is FireRed's rules.
     b.split = rules_modern(case);
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
@@ -144,8 +152,13 @@ mod tests {
     #[ignore]
     fn run_one_case() {
         let case: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("MA0_CASE").unwrap()).unwrap()).unwrap();
-        let data = crate::battle::Data::source();
-        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        let mut data = crate::battle::Data::source();
+        let mut all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        // MB-2: under Modern's rules both tables take Modern's numbers before the engine is given its data.
+        if super::rules_modern(&case) {
+            data = data.with_modern_numbers().unwrap();
+            all = all.with_modern_numbers().unwrap();
+        }
         crate::engine::enable(all.clone());
         crate::engine::set_on(true);
         let out = match super::run_case(&case, &data, &all) {

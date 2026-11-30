@@ -75,6 +75,22 @@ impl BattleData {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
+    /// MB-2 (D-303, EM-13a): this data with Modern's numbers for every move (power, accuracy, PP, type, priority:
+    /// battle::modern_numbers), what the engine reads when Modern's table is on. MOVE_NONE keeps its zeros; Err
+    /// names any other move the table lacks.
+    pub fn with_modern_numbers(&self) -> Result<Self, String> {
+        let mut out = self.clone();
+        for (id, mv) in &mut out.moves {
+            if id == "MOVE_NONE" {
+                continue;
+            }
+            let (power, accuracy, pp, move_type, priority) =
+                crate::battle::modern_numbers(id).ok_or_else(|| format!("{id}: not in Modern's table"))?;
+            let kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?;
+            (mv.power, mv.accuracy, mv.pp, mv.kind, mv.priority) = (power.into(), accuracy.into(), pp.into(), (*kind).to_string(), priority);
+        }
+        Ok(out)
+    }
     /// The script a move runs: its effect's.
     pub fn script_of(&self, move_name: &str) -> Option<&str> {
         let effect = &self.moves.get(move_name)?.effect;

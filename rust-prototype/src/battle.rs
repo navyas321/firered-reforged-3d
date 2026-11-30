@@ -71,14 +71,53 @@ const CATEGORIES: [(&str, Category); 53] = {
 /// MOVE_STRUGGLE (BL-3091).
 pub const STRUGGLE: &str = "MOVE_STRUGGLE";
 
-/// Every move's category in Modern's table (data/modern.json: tools/import_modern.py from Showdown's pinned data,
-/// D-231/D-233), by FireRed's constant name. One source for the split (D-303 MB-1 ruling).
+/// Modern's table (data/modern.json: tools/import_modern.py from Showdown's pinned data, D-231/D-233), compiled in:
+/// each FireRed move's power, accuracy (null: it never misses), PP, type (FireRed's numbers), category and
+/// priority by FireRed's constant name; each kind's base stats in FireRed's order (HP, ATTACK, DEFENSE, SPEED,
+/// SP. ATK, SP. DEF) by SPECIES_ name.
+pub fn modern_table() -> &'static serde_json::Value {
+    static TABLE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/modern.json")).expect("Generated Modern data"))
+}
+
+/// A move's numbers in Modern's table, as FireRed holds them: (power, accuracy, PP, type, priority). Showdown's
+/// "never misses" (accuracy null) is FireRed's accuracy 0, which the accuracy check passes without a draw
+/// (accuracy_roll_with). None for a move the table lacks.
+pub fn modern_numbers(id: &str) -> Option<(u16, u16, u8, u8, i32)> {
+    let m = modern_table()["moves"].get(id)?;
+    Some((
+        m["power"].as_u64()? as u16,
+        m["accuracy"].as_u64().unwrap_or(0) as u16,
+        m["pp"].as_u64()? as u8,
+        m["type"].as_u64()? as u8,
+        m["priority"].as_i64()? as i32,
+    ))
+}
+
+/// A kind's base stats in Modern's table, by its battle name (`Bulbasaur`): FireRed's order.
+pub fn modern_base(name: &str) -> Option<[u16; 6]> {
+    let stats = modern_table()["species"].get(format!("SPECIES_{}", name.to_ascii_uppercase()))?["base_stats"].as_array()?;
+    let mut out = [0u16; 6];
+    for (o, s) in out.iter_mut().zip(stats) {
+        *o = s.as_u64()? as u16;
+    }
+    (stats.len() == 6).then_some(out)
+}
+
+/// FireRed's type constants by number (type_value's inverse for 0 to 17).
+pub const TYPE_NAMES: [&str; 18] = [
+    "TYPE_NORMAL", "TYPE_FIGHTING", "TYPE_FLYING", "TYPE_POISON", "TYPE_GROUND", "TYPE_ROCK", "TYPE_BUG", "TYPE_GHOST",
+    "TYPE_STEEL", "TYPE_MYSTERY", "TYPE_FIRE", "TYPE_WATER", "TYPE_GRASS", "TYPE_ELECTRIC", "TYPE_PSYCHIC", "TYPE_ICE",
+    "TYPE_DRAGON", "TYPE_DARK",
+];
+
+/// Every move's category in Modern's table, by FireRed's constant name. One source for the split (D-303 MB-1
+/// ruling).
 fn modern_categories() -> &'static HashMap<String, Category> {
     static TABLE: std::sync::OnceLock<HashMap<String, Category>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
-        let table: serde_json::Value = serde_json::from_str(include_str!("../data/modern.json")).expect("Generated Modern data");
         let mut out = HashMap::new();
-        for (id, mv) in table["moves"].as_object().expect("Modern moves") {
+        for (id, mv) in modern_table()["moves"].as_object().expect("Modern moves") {
             let category = match mv["category"].as_str() {
                 Some("Physical") => Category::Physical,
                 Some("Special") => Category::Special,
@@ -179,6 +218,27 @@ impl Data {
             }
         });
         data
+    }
+    /// MB-2 (D-303, EM-13a): this data with Modern's numbers, the switch for Modern's table at the point where the
+    /// battle takes its numbers: each move's power, accuracy, PP and type (STRUGGLE's too), each kind's base stats.
+    /// Err names a move or kind the table lacks.
+    pub fn with_modern_numbers(&self) -> Result<Self, String> {
+        let mut out = self.clone();
+        let set = |id: &str, mv: &mut Move| -> Result<(), String> {
+            let (power, accuracy, pp, move_type, _) = modern_numbers(id).ok_or_else(|| format!("{id}: not in Modern's table"))?;
+            (mv.power, mv.accuracy, mv.pp, mv.move_type) = (power, accuracy, pp, move_type);
+            Ok(())
+        };
+        for (id, mv) in &mut out.moves {
+            set(id, mv)?;
+        }
+        if let Some(mv) = &mut out.struggle {
+            set(STRUGGLE, mv)?;
+        }
+        for species in &mut out.species {
+            species.base = modern_base(&species.name).ok_or_else(|| format!("{}: not in Modern's table", species.name))?;
+        }
+        Ok(out)
     }
     /// A move of today's battles by its id, STRUGGLE among them.
     pub fn move_data(&self, id: &str) -> Option<Move> {

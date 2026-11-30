@@ -7950,6 +7950,48 @@ old {:?}", new.log, old.log);
         assert!(err.contains("MOVE_UNLISTED") && err.contains("D-223"), "{err}");
     }
 
+    /// MB-2 (D-303) gate: with Modern's table on, the numbers the engine plays every FireRed move with (move_of:
+    /// power, accuracy, PP, type; the data's priority) equal data/modern.json's, read here from the file and not
+    /// through the game's reader; a null accuracy is FireRed's 0 (no draw). The battle data's moves, STRUGGLE and
+    /// kinds' base stats too. THUNDER WAVE (accuracy 100 -> 90) and CURSE (??? -> GHOST) are named.
+    #[test]
+    fn modern_numbers_equal_the_table() {
+        let (d, all) = data();
+        let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/modern.json").unwrap()).unwrap();
+        let modern = all.with_modern_numbers().unwrap();
+        let want = |id: &str| {
+            let m = &table["moves"][id];
+            (m["power"].as_u64().unwrap() as u16, m["accuracy"].as_u64().unwrap_or(0) as u16, m["pp"].as_u64().unwrap() as u8, m["type"].as_u64().unwrap() as u8, m["priority"].as_i64().unwrap() as i32)
+        };
+        let mut differ = Vec::new();
+        let mut checked = 0;
+        for id in all.moves.keys().filter(|id| *id != "MOVE_NONE") {
+            let mv = move_of(&modern, id).unwrap();
+            let got = (mv.power, mv.accuracy, mv.pp, mv.move_type, modern.moves[id].priority);
+            if got != want(id) {
+                differ.push(format!("{id}: {got:?} vs {:?}", want(id)));
+            }
+            checked += 1;
+        }
+        assert!(differ.is_empty() && checked == 354, "{checked} checked; {differ:?}");
+        assert_eq!(move_of(&modern, "MOVE_THUNDER_WAVE").unwrap().accuracy, 90);
+        assert_eq!(move_of(&all, "MOVE_THUNDER_WAVE").unwrap().accuracy, 100);
+        assert_eq!(modern.moves["MOVE_CURSE"].kind, "TYPE_GHOST");
+        assert_eq!(modern.moves["MOVE_ROAR"].accuracy, 0);
+        // The shipped path's table and the kinds.
+        let dm = d.with_modern_numbers().unwrap();
+        let struggle = dm.struggle.clone().expect("STRUGGLE");
+        for (id, mv) in dm.moves.iter().map(|(id, mv)| (id.as_str(), mv)).chain([(battle::STRUGGLE, &struggle)]) {
+            let w = want(id);
+            assert_eq!((mv.power, mv.accuracy, mv.pp, mv.move_type), (w.0, w.1, w.2, w.3), "{id}");
+        }
+        for s in &dm.species {
+            let b: Vec<u16> = table["species"][format!("SPECIES_{}", s.name.to_ascii_uppercase())]["base_stats"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u16).collect();
+            assert_eq!(s.base.to_vec(), b, "{}", s.name);
+        }
+        assert!(dm.species.iter().zip(&d.species).any(|(m, f)| m.base != f.base), "some kind's stats changed (e.g. PIDGEOT's SPEED)");
+    }
+
     /// BL-3115 (MB-1): under the split SPLASH (Status in Modern's table) is the engine's, and a whole turn of it
     /// plays FireRed's BattleScript_EffectSplash line, "But nothing happened!" (battle_scripts_1.s 1168,
     /// STRINGID_BUTNOTHINGHAPPENED), with the split on or off and the engine on or off. Before the fix every turn
