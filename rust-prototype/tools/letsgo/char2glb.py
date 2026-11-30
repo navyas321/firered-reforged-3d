@@ -810,7 +810,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False):
+            stand=False, motion=None):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -819,7 +819,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     size_rule: optional function from the native height (metres at `scale`, first Idle frame, whole
     body) to the height to draw; overrides target_height (decision D-33).
     walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
-    for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking)."""
+    for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking).
+    motion: optional data from lg_motion.collect (the Pokemon import): the eyes' and the gas's animated values, written
+    into the glb as data (lg_motion.attach) for a Pokemon model only (MR-8); the model's look does not change."""
     global CURRENT_PACK
     CURRENT_PACK = os.path.basename(pack)[:-6]
     files = gfpak.read(pack)
@@ -839,6 +841,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     else:
         clips = {k: (a, travel_speed(a)) for k, a in clips.items() if a is not None}
     g = GLB()
+    written_eyes = {}   # material index -> how it is written (lg_motion.attach)
     bones = m['bones']
     bind = []
     for b in bones:
@@ -942,6 +945,11 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 tuv = [(u, 1.0 - v if flip_v else v) for u, v in tuv]
                 pa = dict(attrs, TEXCOORD_0=g.acc(tuv, 'VEC2'))
             prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
+            if motion is not None:
+                # What this material is written with (lg_motion.attach): its picture, the translate it rests at (EY-4,
+                # and EY-10's pair step where that rule moved it) and its raw UVs.
+                written_eyes.setdefault(poly['material'], dict(mid=mid, tex=tn, translate=(tu, tv), raw=[]))['raw'].extend(
+                    cols[3][vx] for vx in set(poly['faces']) if 3 in cols)
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)
         if not kept(grp):
@@ -1115,6 +1123,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 samps.append(dict(input=ia, output=oa, interpolation='LINEAR'))
                 chans.append(dict(sampler=len(samps) - 1, target=dict(node=ni, path=path)))
         g.j['animations'].append(dict(name=name, channels=chans, samplers=samps))
+    if motion is not None and is_pokemon_model(m):
+        import lg_motion
+        lg_motion.attach(g, m, texdir, motion, written_eyes, flip_v)
     for k in ('textures', 'images'):
         if not g.j[k]: del g.j[k]
     g.save(out)
