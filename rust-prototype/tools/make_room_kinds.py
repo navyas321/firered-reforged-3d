@@ -1,0 +1,181 @@
+"""Make the kind table of FireRed's room metatiles (design ROOMS-furniture-analysis.md FA-5) as data.
+
+usage: python tools/make_room_kinds.py <names.txt> <pokefirered root> [<out json>]
+
+<names.txt> is the planning session's list of every furniture or fixture metatile named by eye
+(research/furniture-work/names.txt: "Tileset | ids | kind | note"); <pokefirered root> is the decompilation,
+read only for how many metatiles each tileset has (so the table names only metatiles that exist, test 7).
+Writes rust-prototype/room-kinds.json: the tilesets of the released stretch's rooms with their metatile
+counts, one row per line of names.txt for those tilesets, and per kind what it is (structure, a thing hung
+on the wall, furniture; whether one stands on it; the words of Let's Go's pieces that can stand for it).
+Stdlib only. The game and the room importer read the JSON, never names.txt.
+"""
+import json
+import os
+import re
+import sys
+
+# The released stretch (FA-15): the indoor maps of these places.
+RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_")
+PRIMARY_COUNT = 0x280
+
+# What each kind is. "structure": built from the grid (walls, floor, ways through); "wall": hung flat on
+# the wall it is drawn on, blocking nothing of its own; "piece": a thing standing on its cells. "stand":
+# FA-8, one stands on it where FireRed lets one walk. "letsgo": the words of Let's Go's piece and part
+# names that are this kind, best first (research/furniture-facts.md sections 3 and 5; FA-9, RC-4).
+STRUCTURE = ["void", "wall", "floor", "exit mat", "exit opening", "doorway", "stairs", "stairs up",
+             "stairs down", "escalator up", "escalator down", "elevator door", "sea", "pool", "pier",
+             "ship hull", "spin arrow", "stop pad", "warp pad", "hole", "gate", "electric barrier", "railing"]
+WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "picture", "board"],
+        "notice": ["calendar", "board", "pamphlet", "picture"], "poster": ["picture", "board", "poster"],
+        "blackboard": ["board", "blackboard"], "monitor": ["tv", "monitor"],
+        "porthole": ["window"], "blueprints": ["picture", "board"]}
+PIECE = {
+    "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
+    "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],
+    "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "shelf": ["shelf", "showcase"],
+    "statue": ["statue"], "wireless monitor": ["machine", "pc"], "display case": ["showcase", "shelf"],
+    "gym statue": ["statue"], "computer": ["pc", "machine"], "desk": ["desk", "table"],
+    "first-aid box": ["box"], "healing machine": ["machine"], "records machine": ["machine", "pc"],
+    "drinks fridge": ["vendingmachine", "icebox"], "bed": ["bed", "pokebed"], "chair": ["chair", "sofa"],
+    "dresser": ["shelf", "box"], "game console": ["switch"], "lab machine": ["machine", "machinery"],
+    "space shuttle": ["spaceshuttle", "shuttle"], "fridge": ["icebox"], "sofa": ["sofa"], "bin": ["dustbox"],
+    "lamp": ["lamp"], "vending machine": ["vendingmachine"], "telephone": ["telephone", "phone"],
+    "boxes": ["box", "container"], "crates": ["box", "container"], "barrel": ["container"],
+    "food": ["plate", "dish", "fruitbasket", "teaset", "cup"], "diary": ["book"], "sign": ["board"],
+    "planter": ["plant", "flower"], "binoculars": ["binoculars"], "gravestone": ["tomb"],
+    "fountain": ["fountain"], "bicycle": ["bike"], "tree": ["tree", "plant"], "machine": ["machine", "machinery"],
+    "network machine": ["machine", "machinery"], "generator": ["machine", "machinery"], "quiz machine": ["machine"],
+    "record machine": ["machine"], "slot machine": ["machine"], "teleporter": ["machine"], "lamp post": ["lamp"],
+    "rubble": ["rock"], "truck": ["truck"],
+}
+STAND = {"bed"}
+PARTS = {"counter": {"center": ["fb2558fe88db4a06964ca92fd6"]}}
+# RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
+# so names.txt, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
+# (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
+WALKABLE = [
+    ("Building", [0x043, 0x044, 0x045, 0x046, 0x053, 0x056, 0x05b, 0x05c, 0x05e], "rug",
+     "green rug with a dotted border (Red's house, both floors); walkable"),
+    ("GenericBuilding1", [0x296], "rug", "the rug's cell in front of Red's console, with the console's cable; walkable"),
+    ("Building", [0x04b, 0x04e], "seat", "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"),
+]
+
+
+def snake(name):
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name).lower().replace("__", "_")
+
+
+def decomp_tilesets(root):
+    """{CamelName: (folder under data/tilesets, metatile count)} from metatiles.h and the .bin sizes."""
+    text = open(os.path.join(root, "src", "data", "tilesets", "metatiles.h"), encoding="utf-8").read()
+    out = {}
+    for sym, path in re.findall(r"gMetatiles_(\w+)\[\]\s*=\s*INCBIN_U16\(\"([^\"]+)\"\)", text):
+        size = os.path.getsize(os.path.join(root, path))
+        out[sym] = (os.path.dirname(path).replace("data/tilesets/", ""), size // 16)
+    return out
+
+
+def released_tilesets(root):
+    layouts = {x["id"]: x for x in json.load(open(os.path.join(root, "data", "layouts", "layouts.json"), encoding="utf-8"))["layouts"] if "id" in x}
+    used = set()
+    maps = os.path.join(root, "data", "maps")
+    for name in sorted(os.listdir(maps)):
+        if not name.startswith(RELEASED):
+            continue
+        m = json.load(open(os.path.join(maps, name, "map.json"), encoding="utf-8"))
+        if m.get("map_type") != "MAP_TYPE_INDOOR":
+            continue
+        lay = layouts[m["layout"]]
+        used.update(t.replace("gTileset_", "") for t in (lay["primary_tileset"], lay["secondary_tileset"]))
+    return used
+
+
+def read_names(path):
+    rows = []
+    for line in open(path, encoding="utf-8").read().splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        ts, ids, kind, note = [x.strip() for x in line.split("|")]
+        rows.append((ts, [int(i, 16) for i in ids.split()], kind, note))
+    return rows
+
+
+def make(names, root):
+    sets = decomp_tilesets(root)
+    used = released_tilesets(root)
+    tilesets = {}
+    for camel in sorted(used):
+        folder, count = sets[camel]
+        primary = folder.startswith("primary/")
+        tilesets[folder] = {"first": 0 if primary else PRIMARY_COUNT, "count": count}
+    rows, seen = [], {}
+    for ts, ids, kind, note in read_names(names):
+        if ts not in used:
+            continue
+        folder = sets[ts][0]
+        # RC-5 (FA-F3): Oak's lab, Lab 0x29f, two cells on the left wall: a chart pinned to the side wall.
+        if folder == "secondary/lab" and 0x29f in ids:
+            rows.append({"tileset": folder, "ids": ["29f"], "kind": "picture",
+                         "note": "RC-5: a chart pinned to the left wall of Oak's lab, seen edge-on (was unclear: " + note + ")"})
+            seen[(folder, 0x29f)] = "picture"
+            ids = [i for i in ids if i != 0x29f]
+        for i in ids:
+            # A metatile named twice keeps its first name (names.txt is read top to bottom).
+            seen.setdefault((folder, i), kind)
+        ids = [i for i in ids if seen[(folder, i)] == kind]
+        if ids:
+            rows.append({"tileset": folder, "ids": ["%03x" % i for i in ids], "kind": kind, "note": note})
+    kinds = {}
+    for k in STRUCTURE:
+        kinds[k] = {"class": "structure"}
+    for k, words in WALL.items():
+        kinds[k] = {"class": "wall", "letsgo": words}
+    for k, words in PIECE.items():
+        kinds[k] = {"class": "piece", "letsgo": words, **({"stand": True} if k in STAND else {})}
+    # FA-11: an unclear metatile is named before its room is released; a room that holds one is not built.
+    kinds["unclear"] = {"class": "unclear"}
+    # Parts the kind table names for a kind in a kind of room (data, RC-3: a room's own piece is always tried first,
+    # named or not): the Pokemon Centers' own counter is a part with no name in Let's Go's model.
+    for kind, by_room in PARTS.items():
+        kinds[kind]["parts"] = by_room
+    # RC-15, RC-15a: a floor covering is laid on its cells, stretched on each axis by itself; one walks on it. A seat
+    # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
+    kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
+    kinds["seat"] = {"class": "cushion", "letsgo": ["zabuton", "cushion"], "stand": True}
+    for ts, ids, kind, note in WALKABLE:
+        folder = sets[ts][0]
+        ids = [i for i in ids if (folder, i) not in seen]
+        for i in ids:
+            seen[(folder, i)] = kind
+        if ids:
+            rows.append({"tileset": folder, "ids": ["%03x" % i for i in ids], "kind": kind, "note": note})
+    missing = sorted({r["kind"] for r in rows} - set(kinds))
+    return {
+        "_comment": "FA-5: what each FireRed room metatile is (kind; a piece is the touching cells of one kind on a map; its front is toward the cell it is used from, the room builder's rule). Made by tools/make_room_kinds.py from the planning "
+                    "session's names (research/furniture-work/names.txt) for the tilesets of the released stretch; "
+                    "do not edit by hand, change names.txt and make it again. 'unclear' rows stop their room's import.",
+        "tilesets": tilesets,
+        "kinds": kinds,
+        "rows": rows,
+        "unknown_kinds": missing,
+    }
+
+
+def main(argv):
+    if len(argv) < 2:
+        raise SystemExit(__doc__)
+    out = argv[2] if len(argv) > 2 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "room-kinds.json")
+    table = make(argv[0], argv[1])
+    if table["unknown_kinds"]:
+        raise SystemExit("kinds with no class: %s" % table["unknown_kinds"])
+    del table["unknown_kinds"]
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(table, f, indent=1, ensure_ascii=False)
+        f.write("\n")
+    print("room kinds: %d rows, %d metatiles, %d tilesets -> %s" % (
+        len(table["rows"]), sum(len(r["ids"]) for r in table["rows"]), len(table["tilesets"]), out))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
