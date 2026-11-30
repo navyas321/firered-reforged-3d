@@ -15,6 +15,7 @@ Version 0.7.2 is published again with what it should have held, and 0.7.3 is wit
 - **Fixed: a battle could stop before anyone moved.** It happened when the other Pokémon knew WRAP, SING, SUPERSONIC, WATER SPORT or LEECH SEED, for example a wild JIGGLYPUFF on Route 3 or an EKANS.
 - **Fixed: LEECH SEED stopped the turn.** It now seeds, drains an eighth of the target's HP each turn for the user, and does nothing to a GRASS Pokémon, with FireRed's lines.
 - **Wild Pokémon pick their moves at random, as in FireRed.** Before, they chose the way trainers' Pokémon do.
+- **A fault we know of and have not fixed yet:** when the graphics card is busy with other programs, the game can close with an error just as it starts (about 1 start in 40 in our own tests with the card under load, never on an idle card). Start it again. 0.7.3 made the game start itself again when this happened; that hid the fault and did not fix it, so it is out. We are finding the cause, and the fix will be its own release.
 
 **Updating:** open the new setup and click **Update**. This works from the first 0.7.2 and from 0.7.3 too: Setup says *Version 0.7.3 was withdrawn. Version 0.7.2 takes its place.* Your saves and settings are kept, and nothing has to be added again.
 
