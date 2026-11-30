@@ -41,6 +41,9 @@ pub struct Map {
     pub entry_flags: Vec<u16>,
     #[serde(default)]
     pub entry_objects: Vec<u16>,
+    /// The map's hidden items (SO-8), each with its own flag.
+    #[serde(default)]
+    pub hidden: Vec<crate::HiddenItem>,
 }
 impl Map {
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
@@ -426,6 +429,8 @@ pub struct Actors {
     /// The people's own random numbers (xorshift32), apart from the game's, so that wild encounters and
     /// battles draw what they drew before (decided, for the planning session to confirm).
     rng: u32,
+    /// The map's hidden items (none with the exploration fixture); `sync` gives the world those that can be found.
+    pub hidden: Vec<crate::HiddenItem>,
 }
 impl Actors {
     pub fn load(
@@ -439,6 +444,7 @@ impl Actors {
         self.player = None;
         self.fixture = false;
         self.rng = seed(map);
+        self.hidden = data.maps.get(map).map(|m| m.hidden.clone()).unwrap_or_default();
         self.actors = data
             .maps
             .get(map)
@@ -467,6 +473,7 @@ impl Actors {
         self.fixture = true;
         self.rng = seed(map);
         self.actors.clear();
+        self.hidden.clear();
         let (Some(source), Some(m)) = (data.maps.get(map), world.maps.iter_mut().find(|m| m.id == map)) else {
             return;
         };
@@ -650,6 +657,19 @@ impl Actors {
                 flag: String::new(),
             })
             .collect();
+        // The hidden items by the same rule: there while their flag is clear (field_control_avatar.c 503); underfoot
+        // ones are the ITEMFINDER's (504's caller returns before them, 498).
+        map.hidden = self.hidden.iter().filter(|h| !h.underfoot && !state.events.flag_get(h.flag)).cloned().collect();
+    }
+    /// removeobject (RemoveObjectEventByLocalIdAndMap, event_object_movement.c 1520-1528): the object goes and its own
+    /// flag is set, so it stays gone after the map is loaded again (SO-4; an item ball taken is not back).
+    pub fn remove(&mut self, id: u16, state: &mut State) {
+        if let Some(a) = self.object(id) {
+            a.present = false;
+            if a.object.flag != 0 {
+                state.events.flag_set(a.object.flag);
+            }
+        }
     }
     pub fn displayed(&self, id: u16) -> Option<([f32; 2], Cell)> {
         self.actors

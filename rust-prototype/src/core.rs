@@ -109,6 +109,9 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// The moves of TM01 to HM08 in item order (sTMHMMoves, data/party_menu.h 1197).
+    #[serde(default)]
+    pub tm_moves: Vec<u16>,
     /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power and accuracy
     /// are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
     #[serde(skip)]
@@ -141,6 +144,9 @@ pub struct Text {
     pub dex_categories: HashMap<String, String>,
     #[serde(default)]
     pub dex_descriptions: HashMap<String, String>,
+    /// bufferstdstring's words (gStdStringPtrs, script_menu.c 574), by STDSTRING_ number, FireRed's own.
+    #[serde(default)]
+    pub std_strings: Vec<String>,
 }
 impl Text {
     pub fn move_name(&self, id: u16) -> Option<&str> {
@@ -151,6 +157,11 @@ impl Text {
     }
 }
 impl Data {
+    /// ItemIdToBattleMoveId (party_menu.c 4717) for a TM or HM: its move; None for any other item.
+    pub fn tm_hm_move(&self, item: u16) -> Option<u16> {
+        let first = *self.ids.get("ITEM_TM01")?;
+        item.checked_sub(first).and_then(|i| self.tm_moves.get(usize::from(i)).copied())
+    }
     pub fn source() -> Self {
         let mut data: Self = serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.

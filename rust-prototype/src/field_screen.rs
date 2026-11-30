@@ -1398,6 +1398,13 @@ pub(super) fn update(
         };
         let _ = session.state.events.var_set(0x800c, face);
         let _ = session.state.events.var_set(0x800f, field.selected);
+        // A hidden item pressed: its flag, item and quantity where EventScript_HiddenItemScript reads them.
+        if let Some(h) = simulation.game.pending_hidden.take() {
+            let Session { data, state, .. } = &mut *session;
+            if let Err(e) = firered_native_prototype::field::hidden_item_vars(&h, data, state) {
+                eprintln!("{e}");
+            }
+        }
         field.script_label = script.clone();
         field.name = name;
         match Vm::start(&field.data, &script) {
@@ -1892,13 +1899,15 @@ pub(super) fn update(
                         if id == 0xff && command == "turnobject" {
                             simulation.game.facing =
                                 firered_native_prototype::actors::direction(values[0] as u8)?;
+                        } else if command == "removeobject" || command == "removeobjectat" {
+                            // Gone, its own flag set (Actors::remove, RemoveObjectEventByLocalIdAndMap).
+                            field.actors.remove(id as u8 as u16, &mut session.state);
                         } else if let Some(a) = field.actors.object(id as u8 as u16) {
                             match command.as_str() {
                                 "addobject" | "addobjectat" => {
                                     a.present = true;
                                     a.reset();
                                 }
-                                "removeobject" | "removeobjectat" => a.present = false,
                                 "hideobjectat" => a.visible = false,
                                 "showobjectat" => a.visible = true,
                                 "setobjectxy" => {
@@ -2202,6 +2211,15 @@ pub(super) fn update(
                             let slot = usize::from(session.state.events.var_get(0x8004)?);
                             let species = session.state.party.get(slot).map_or(0, |m| m.species);
                             session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                        }
+                        // S-7 pick-ups: FireRed's item specials, in the one place the tests run too.
+                        "BufferTMHMMoveName" | "SetHiddenItemFlag" => {
+                            let mut strings = field.vm.as_ref().map(|vm| vm.strings.clone()).unwrap_or_default();
+                            let Session { data, state, .. } = &mut *session;
+                            firered_native_prototype::field::item_special(&name, destination, &mut strings, data, state).unwrap_or(Ok(()))?;
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings = strings;
+                            }
                         }
                         // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
                         "BufferMonNickname" => {
