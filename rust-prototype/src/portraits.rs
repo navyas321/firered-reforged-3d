@@ -110,6 +110,12 @@ fn origin(i: usize) -> Vec3 {
 impl Portraits {
     /// Starts drawing a picture of each kind (by team slot, model keys); replaces any earlier set.
     pub fn draw(&mut self, c: &mut Commands, images: &mut Assets<Image>, server: &AssetServer, catalog: &Catalog, keys: &[String], parts: &Query<Entity, With<PortraitPart>>) {
+        self.draw_with(c, images, server, catalog, keys, &[], parts);
+    }
+    /// `draw`, and after RED the pictures `extra` asks for (Oak's welcome: OAK and NIDORAN F, S-3). An extra never
+    /// takes the POKéDEX model's slot or a later one (dex_model's render layer): one that would is left out.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with(&mut self, c: &mut Commands, images: &mut Assets<Image>, server: &AssetServer, catalog: &Catalog, keys: &[String], extra: &[String], parts: &Query<Entity, With<PortraitPart>>) {
         for e in parts.iter() {
             c.entity(e).despawn();
         }
@@ -120,6 +126,11 @@ impl Portraits {
         // RED, for the Trainer Card, drawn with the team (the same pass, one more camera).
         if catalog.has(TRAINER) && !self.failed.contains(TRAINER) {
             all.push(TRAINER.to_string());
+        }
+        for key in extra {
+            if all.len() < super::dex_model::SLOT {
+                all.push(key.clone());
+            }
         }
         let keys = &all[..];
         self.keys = keys.to_vec();
@@ -202,7 +213,12 @@ impl Portraits {
 
     /// RED's picture for the Trainer Card, once his model has been drawn (None without it).
     pub fn trainer(&self) -> Option<Portrait> {
-        (self.keys.len() > self.team).then(|| self.picture(self.team)).filter(|p| matches!(p, Portrait::Model(_)))
+        self.extra(TRAINER)
+    }
+    /// A picture drawn after the team's (RED's, or one `draw_with` asked for), once its model has been drawn.
+    pub fn extra(&self, key: &str) -> Option<Portrait> {
+        let i = self.team + self.keys[self.team..].iter().position(|k| k == key)?;
+        Some(self.picture(i)).filter(|p| matches!(p, Portrait::Model(_)))
     }
 
     fn ask_copies(&mut self, c: &mut Commands) {

@@ -1,0 +1,15 @@
+{
+  "revision": "037335f4c725d7c9aecdac87066f2002b4bd7e14",
+  "sources": {
+    "data/text/new_game_intro.inc": "052620086bb18c91bb2ceae680baceb00d2f0a24f789e449dcf8ecba7c022491",
+    "src/oak_speech.c": "859bbe7637670a663a089c198d1519ac833145306d1c4b8a1ae83e754eb9be53",
+    "src/strings.c": "08e3799f20dd90ae937808be25721d28c3465b4f2ebaba2e71321e52f72465c1",
+    "src/new_game.c": "55f03492ea90ee853550a40008089d44ca59c28cb47b8aa10aa2494e8d8608cc"
+  },
+  "texts": 24,
+  "names": {
+    "boy": 19,
+    "girl": 19,
+    "rival": 4
+  }
+}

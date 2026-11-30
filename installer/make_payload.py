@@ -111,8 +111,9 @@ def stage_game(version):
     (game / 'data').mkdir()
     for f in (OUTPUT / 'data').glob('*.json'):
         shutil.copy2(f, game / 'data' / f.name)
-    # The files the game cannot start without (E-1d, D-370: every battle is the engine's, on battle_all.json).
-    lost = [n for n in ('world.json', 'battle_all.json') if not (game / 'data' / n).is_file()]
+    # The files the game cannot start without (E-1d, D-370: every battle is the engine's, on battle_all.json;
+    # S-3: Oak's welcome, on intro.json).
+    lost = [n for n in ('world.json', 'battle_all.json', 'intro.json') if not (game / 'data' / n).is_file()]
     if lost:
         raise SystemExit(f'make_payload: output/data lacks {lost}: the game cannot start without them')
     for name in sorted(SHIPPED_ASSETS):

@@ -60,6 +60,9 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod name_entry;
+// Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
+mod welcome;
+mod welcome_screen;
 mod option_screen;
 mod pokedex_screen;
 mod pokemon_screen;
@@ -437,6 +440,14 @@ fn main() {
             std::process::exit(1)
         }
     }
+    // S-3: Oak's welcome, FireRed's texts and names (intro.json beside world.json); a Story game cannot start without it.
+    let intro = match firered_native_prototype::intro::Intro::load(&path.with_file_name("intro.json")) {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("Intro data error: {e}");
+            std::process::exit(1)
+        }
+    };
     let asset_root = if base.join("assets").is_dir() {
         base.join("assets")
     } else {
@@ -879,6 +890,7 @@ fn main() {
         .insert_resource(field)
         .insert_resource(persistence)
         .insert_resource(title_screen)
+        .insert_resource(welcome_screen::WelcomeScreen::new(intro))
         .insert_resource(launcher_run)
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
         .insert_resource(battle)
@@ -1044,7 +1056,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
@@ -1117,7 +1129,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 advance,
@@ -1160,7 +1172,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, dex, evo, boxes, mut report_screen): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>),
-    mut title_screen: ResMut<launcher::Launcher>,
+    (mut title_screen, mut welcome): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1203,6 +1215,19 @@ fn input(
                 let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
                 s.game = firered_native_prototype::Game::new(&world, "pallet");
                 *session = persistence::Session::new_game_as(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, play);
+                // S-3: a Story game begins with Oak's welcome, which names the player and the rival. One player
+                // model so far: no BOY or GIRL (Y-7). Its draw is FireRed's Random() for an empty player name.
+                if play == firered_native_prototype::core::Play::Story {
+                    // FireRed's new game begins in the player's room upstairs (new_game.c WarpToPlayersRoom, 2F at
+                    // 6, 6), facing down; Free play begins in Pallet Town as before.
+                    if let Some((map, cell)) = welcome.start(&world) {
+                        s.game.map = map;
+                        s.game.position = cell;
+                        s.game.facing = firered_native_prototype::Cell(0, 1);
+                        s.game.elevation = world.map(&s.game.map).elevation(cell);
+                    }
+                    welcome.open(false, session.state.rng.next16());
+                }
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
@@ -1220,8 +1245,8 @@ fn input(
         title_screen.open = false;
         title_screen.just_changed = true;
     }
-    p.title = title_screen.blocks_field();
-    if title_screen.blocks_field() {
+    p.title = title_screen.blocks_field() || welcome.blocks_field();
+    if p.title {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         // The mouse is free on the launcher (H-14); a click into the game captures it again, as always.

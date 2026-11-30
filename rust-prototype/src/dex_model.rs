@@ -22,7 +22,7 @@ use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 
 /// Portrait slot 7 (render layer 31): after the team's six and RED's.
-const SLOT: usize = 7;
+pub(super) const SLOT: usize = 7;
 /// Where the model stands, far from every map and from the team's portraits.
 const AT: Vec3 = Vec3::new(4000., 0., 4000.);
 /// The turning envelope's outline fills this share of the picture's side.
