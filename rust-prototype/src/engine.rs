@@ -12464,7 +12464,6 @@ mod tests {
             .filter_map(|a| a.as_str().map(str::to_string))
             .filter(|a| a != "ABILITY_NONE")
             .collect();
-        assert_eq!(released.len(), 27, "{released:?}");
         let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
         for s in all.species.values() {
             for a in s["abilities"].as_array().into_iter().flatten().filter_map(|a| a.as_str()) {
@@ -12475,7 +12474,10 @@ mod tests {
         let mut left: Vec<_> = kinds.iter().filter(|(a, _)| *a != "ABILITY_NONE" && !built(a)).collect();
         left.sort_by_key(|(a, n)| (!released.contains(*a), std::cmp::Reverse(**n)));
         let released_left = left.iter().filter(|(a, _)| released.contains(*a)).count();
-        println!("{} of 77 abilities built whole; of the released 27, {} left", ABILITIES_WHOLE.len() - 1, released_left);
+        println!("{} of 77 abilities built whole; of the battle kinds' {}, {} left", ABILITIES_WHOLE.len() - 1, released.len(), released_left);
+        // D-370, D-376: every ability of a kind in the battle data is built whole (the count grows as kinds are added
+        // area by area; it was the released 55 kinds' 27).
+        assert_eq!(released_left, 0, "{left:?}");
         for (a, n) in left.iter().take(30) {
             println!("{n:3} kinds  {a}{}", if released.contains(*a) { "  (released)" } else { "" });
         }

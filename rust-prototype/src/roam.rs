@@ -946,6 +946,18 @@ mod tests {
         assert_ne!(run(42).0, run(43).0);
     }
 
+    /// D-371/D-376, area by area: Mt. Moon's trainers' kinds (GRIMER, KOFFING, MAGNEMITE, VOLTORB) and Route 4's water
+    /// (TENTACOOL), with their level evolutions, are battle-ready at the levels they are met (their abilities whole).
+    #[test]
+    fn mt_moon_and_route_4_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        let kinds = ["Grimer", "Muk", "Koffing", "Weezing", "Magnemite", "Magneton", "Voltorb", "Electrode", "Tentacool", "Tentacruel"];
+        for k in kinds {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {
