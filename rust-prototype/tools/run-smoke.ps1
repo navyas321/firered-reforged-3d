@@ -38,10 +38,30 @@ param(
     [int]$StartGapMs = -1,
     # Builds from before the commit stamp (finding when something broke): the result is still deleted
     # first and must be newer than the run, but it carries no commit or start time to check.
-    [switch]$Unstamped
+    [switch]$Unstamped,
+    # Leave Windows' Auto HDR alone for this run's copy of the game (a measurement that wants it on).
+    [switch]$KeepAutoHdr,
+    # Tests only: turn Auto HDR off for this program path, print the stored value, and stop.
+    [string]$AutoHdrOffFor
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+
+# A hidden test game must not switch the display to HDR. Windows applies Auto HDR to every new copy of the
+# game at its first picture (it keeps one preference per program path for the signed-in user), and that
+# switch turns a sleeping display on for about 25 seconds. Found on 2026-11-29: the System log had a
+# Kernel-Power 566 and a Display 4125 event at every hidden start, 180 in three hours, and none for a copy
+# with the preference off. This turns it off for one program path: a run's own copy, never an installed
+# game, whose Auto HDR stays the player's choice. Other fields of the preference are kept.
+function Set-AutoHdrOff([string]$Path) {
+    $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    if (!(Test-Path $prefs)) { return $null }
+    $old = [string](Get-ItemProperty -Path $prefs -Name $Path -ErrorAction SilentlyContinue).$Path
+    $new = if ($old -match 'AutoHDREnable=\d+;') { $old -replace 'AutoHDREnable=\d+;', 'AutoHDREnable=2096;' } else { $old + 'AutoHDREnable=2096;' }
+    if ($new -ne $old) { New-ItemProperty -Path $prefs -Name $Path -Value $new -PropertyType String -Force | Out-Null }
+    return $new
+}
+if ($AutoHdrOffFor) { Set-AutoHdrOff $AutoHdrOffFor; return }
 
 # The commit the game is stamped with when built now: as build.rs works it out, from the same files.
 function Get-BuildCommit([string]$repo) {
@@ -229,6 +249,9 @@ try {
     # had been started close together. With a gap of a second and a half it still happened seven times that
     # day, three in one set (BL-3081); the gap is four seconds now. Until the cause is known, starts take
     # turns through one named lock, held for that long after each start.
+    # Auto HDR off for this run's own copy (never with -InPlace, which runs a program where it is). A failure
+    # to store the preference never fails a run.
+    if (!$InPlace -and !$KeepAutoHdr) { try { $null = Set-AutoHdrOff $game } catch { } }
     $gate = [System.Threading.Mutex]::new($false, 'Local\fr3d-game-start')
     $gateOwned = $false
     try {

@@ -118,6 +118,26 @@ Remove-Item $mine -Force
         Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
         if (!$refused -or (Test-Path $mark)) { $wrong += "unsafe arguments ($($case.Name)) were not refused before the program started" }
     }
+    # Auto HDR off for a run's own copy only: the stored preference gets AutoHDREnable=2096, an entry Windows
+    # made keeps its other fields, and the stand-in program the cases above ran in place was never touched.
+    $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    if (Test-Path $prefs) {
+        $fake = Join-Path $top 'auto-hdr\game.exe'
+        try {
+            New-ItemProperty -Path $prefs -Name $fake -Value 'AppStatus=1;AutoHDREnable=2097;' -PropertyType String -Force | Out-Null
+            $said = & $runner -Mode check -AutoHdrOffFor $fake
+            $stored = [string](Get-ItemProperty -Path $prefs -Name $fake).$fake
+            $ok = $stored -eq 'AppStatus=1;AutoHDREnable=2096;' -and $said -eq $stored
+            $inPlace = [string](Get-ItemProperty -Path $prefs -Name $shell -ErrorAction SilentlyContinue).$shell
+            if ($inPlace -match 'AutoHDREnable=2096') { $ok = $false }
+            Write-Output ('{0,-12} {1}' -f 'auto hdr', $(if ($ok) { 'off for the copy, other fields kept' } else { "WRONG: stored '$stored', in place '$inPlace'" }))
+            if (!$ok) { $wrong += "Auto HDR was not turned off for a run's copy only (stored '$stored', in place '$inPlace')" }
+        } finally {
+            Remove-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue
+        }
+    } else {
+        Write-Output ('{0,-12} {1}' -f 'auto hdr', 'no preference store on this machine: not tested')
+    }
 } finally {
     Remove-Item -Recurse -Force $top
 }
