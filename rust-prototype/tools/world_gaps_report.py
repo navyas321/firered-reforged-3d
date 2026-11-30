@@ -48,7 +48,9 @@ SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
 # world_fill.rs TREE_TILES: FireRed's tree metatiles per tileset; a number above 639 is the map's second tileset's own.
 TREE_TILES = {'primary/general': {0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27},
-              'secondary/pallet_town': {0x2aa, 0x2ab, 0x2b2, 0x2ba}}
+              'secondary/pallet_town': {0x2aa, 0x2ab, 0x2b2, 0x2ba},
+              # the same tree tiles on its top layer as Pallet Town's 0x2aa (world_fill.rs)
+              'secondary/viridian_city': {0x2ba}}
 
 
 def is_tree(m, mid):
@@ -101,7 +103,44 @@ def kit_doors(m, maps):
     return out
 
 
-RELEASED = ['pallet', 'route1', 'viridian', 'route2', 'route22', 'viridian_forest', 'pewter', 'route3', 'mt_moon_1f']
+def porch_walls(m, doors):
+    """world_fill.rs porch_walls (WR-16): [(entry tile, side)] for each side face of an open entry tile that has no
+    blocked cell beside it and is not the same doorway (an open entry tile walked into the same way)."""
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    def tile(x, z):
+        return m['tiles'][z][x] if 0 <= x < w and 0 <= z < h else 'X'
+    out = []
+    for d in doors:
+        (x, z), (ix, iz) = d['tile'], d['into']
+        if tile(x, z) == 'X':
+            continue
+        for sx, sz in ((iz, ix), (-iz, -ix)):
+            n = [x + sx, z + sz]
+            same = any(e['tile'] == n and e['into'] == d['into'] and tile(*n) != 'X' for e in doors)
+            if tile(*n) != 'X' and not same:
+                out.append(((x, z), (sx, sz)))
+    return out
+
+
+def free_faces(m, doors, walls):
+    """WR-16's measure: side faces of open entry tiles with nothing blocking beside them, not the same doorway and
+    no wall."""
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    def tile(x, z):
+        return m['tiles'][z][x] if 0 <= x < w and 0 <= z < h else 'X'
+    out = []
+    for d in doors:
+        (x, z), (ix, iz) = d['tile'], d['into']
+        if tile(x, z) == 'X':
+            continue
+        for sx, sz in ((iz, ix), (-iz, -ix)):
+            n = [x + sx, z + sz]
+            if tile(*n) != 'X' and not any(e['tile'] == n and e['into'] == d['into'] for e in doors) and ((x, z), (sx, sz)) not in walls:
+                out.append(dict(tile=[x, z], side=[sx, sz]))
+    return out
+
+
+RELEASED =['pallet', 'route1', 'viridian', 'route2', 'route22', 'viridian_forest', 'pewter', 'route3', 'mt_moon_1f']
 
 
 # ---------------------------------------------------------------- glTF (positions only, node transforms applied)
@@ -512,7 +551,9 @@ def main(argv=None):
             b['nearest_drawn'] = nearest_drawn(b['tile'], samples)
         found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if '/inndoor' in p]) if i in lg else []
         # The kit's door table (world_fill.rs kit_doors), on a map dressed with kit pieces whose area draws no door.
-        table = {tuple(d['tile']): d for d in kit_doors(m, maps)} if kit_pass and not found else {}
+        rows = kit_doors(m, maps) if kit_pass and not found else []
+        table = {tuple(d['tile']): d for d in rows}
+        walls = porch_walls(m, rows)
         entries = []
         for wp in m['warps']:
             if maps.get(wp['map'], {}).get('indoor'):
@@ -542,6 +583,7 @@ def main(argv=None):
             [p['at'][0] - 0.5, p['at'][0] + p['size'][0] - 0.5, p['at'][1] - 0.5, p['at'][1] + p['size'][1] - 0.5]
             for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
         report['maps'][i] = dict(blocked_not_drawn=blocked, open_looks_blocked=looks, doors=entries, filled=filled, buildings=buildings,
+                                 porch_walls=[[list(c), list(s)] for c, s in walls], porch_free_faces=free_faces(m, rows, walls),
                                  # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
                                  # dressed with the kit alone, along the top of its ledge blocks.
                                  ledges=ledges(m, heights_of[i], i not in lg or scenery[i].get('ground') == 'firered'))

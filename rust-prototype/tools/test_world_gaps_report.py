@@ -74,6 +74,24 @@ def test_kit_doors_stand_on_the_face_one_walks_through():
     assert (1, 0) not in {tuple(d['tile']) for d in r.kit_doors(m, maps)}
 
 
+def test_an_open_entry_tile_gets_walls_on_its_free_sides():
+    # The same made-up map as world_fill.rs: open entry tiles (1, 1) and (2, 1) walked into southward, open ground at
+    # (0, 1), a blocked cell at (3, 1): one wall, on (1, 1)'s west face.
+    tiles = ['....', '...X', 'XXXX']
+    beh = [0] * 12
+    beh[5] = beh[6] = 0x65
+    m = dict(id='t', tiles=tiles, cells=[1] * 7 + [1 << 10] * 5, behaviors=beh, props=[], connections=[], indoor=False,
+             warps=[dict(at=[1, 1], map='in'), dict(at=[2, 1], map='in')])
+    rows = r.kit_doors(m, {'in': dict(indoor=True)})
+    walls = r.porch_walls(m, rows)
+    assert walls == [((1, 1), (-1, 0))]
+    assert r.free_faces(m, rows, walls) == []
+    assert r.free_faces(m, rows, []) == [dict(tile=[1, 1], side=[-1, 0])]
+    # A tileset row added from the decomp's data: Viridian City's 0x2ba is a tree, its 0x2aa is not.
+    m['tilesets'] = ['primary/general', 'secondary/viridian_city']
+    assert r.is_tree(m, 0x2ba) and not r.is_tree(m, 0x2aa)
+
+
 if __name__ == '__main__':
     for n, f in list(globals().items()):
         if n.startswith('test_'):

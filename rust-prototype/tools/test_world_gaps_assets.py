@@ -13,7 +13,7 @@ Over every imported outdoor map:
   ledges without a lip or a drop are no longer than tools/world_gaps_known.json says, and empty for any map it does
   not name: a map added later fails until it passes (since W2 only the kit maps' ledge drops are named);
 - every kit door (world_fill.rs kit_doors) stands on its entry tile's face and faces the open tile it is walked in
-  from;
+  from, and an open entry tile has a wall on every free side face (WR-16);
 - the owner's tiles by name: Pallet Town (11,0) and (11,1), Route 1 (22,31) and (23,31) show what blocks them, and
   the exit seam at x 12 and 13 is one level.
 """
@@ -54,6 +54,9 @@ def check(rep, known, scenery, assets):
             # W2: a kit door faces the open tile it is walked in from.
             if d.get('kit') and not d.get('approach_open'):
                 bad.append(f"{i}: the kit door of {d['tile']} faces no open tile")
+        # WR-16: an open entry tile is a porch: no side face with nothing beside it and no wall.
+        for f in m.get('porch_free_faces', []):
+            bad.append(f"{i}: the entry tile {f['tile']} has a free face to {f['side']} and no wall")
         have = counts(m)
         allowed = known.get(i, {})
         for k, n in have.items():
