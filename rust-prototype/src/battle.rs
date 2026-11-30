@@ -2031,6 +2031,9 @@ pub struct Battle {
     /// DISABLE's 4 turns, HIDDEN POWER's fixed power. Only the comparison runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_details: bool,
+    /// MB-8 (modern_details): MUD SPORT's and WATER SPORT's turns left as a field state, in that order.
+    #[serde(default)]
+    pub modern_sports: [u8; 2],
 }
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
@@ -2170,6 +2173,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_sports: [0; 2],
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2250,6 +2254,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_sports: [0; 2],
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2326,6 +2331,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_sports: [0; 2],
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,

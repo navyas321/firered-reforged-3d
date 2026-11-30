@@ -2363,7 +2363,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let mut power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
                 // CalculateBaseDamage (pokemon.c 2492-2495): MUD SPORT on any battler halves an ELECTRIC move's
                 // power, WATER SPORT a FIRE move's (ABILITYEFFECT_FIELD_SPORT, no HP test).
-                if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
+                if b.modern_details {
+                    // MB-8: the newest games' field sports take an ELECTRIC / FIRE move's power to 1352/4096
+                    // (Showdown chainModify([1352, 4096]), rounded half down as a modifier).
+                    if (r.mv.move_type == 13 && b.modern_sports[0] != 0) || (r.mv.move_type == 10 && b.modern_sports[1] != 0) {
+                        power = battle::modern_modify(u32::from(power), 1352, 4096) as u16;
+                    }
+                } else if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
                     || (r.mv.move_type == 10 && b.mons.iter().any(|m| m.status3 & STATUS3_WATERSPORT != 0))
                 {
                     power /= 2;
@@ -2910,6 +2916,17 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // it leaves the battle), with gSportsUsedStringIds' line; already up, it jumps (fails).
             "settypebasedhalvers" => {
                 let (bit, chooser) = if r.mv.effect == "EFFECT_MUD_SPORT" { (STATUS3_MUDSPORT, 0) } else { (STATUS3_WATERSPORT, 1) };
+                // MB-8: with the newest games' details a field state for 5 turns, failing while it is up (Showdown
+                // mudsport / watersport pseudoWeather, duration 5).
+                if b.modern_details {
+                    if b.modern_sports[chooser] == 0 {
+                        b.modern_sports[chooser] = 5;
+                        r.chooser = chooser;
+                    } else {
+                        jump(&mut r, arg(0))?;
+                    }
+                    continue;
+                }
                 if b.mons[actor].status3 & bit == 0 {
                     b.mons[actor].status3 |= bit;
                     r.chooser = chooser;
@@ -3478,6 +3495,10 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                 run_script(b, data, "BattleScript_SafeguardEnds", side, 0)?;
             }
         }
+    }
+    // MB-8: the newest games' field sports count down at the turn's end.
+    for t in b.modern_sports.iter_mut() {
+        *t = t.saturating_sub(1);
     }
     // ENDTURN_RAIN, SANDSTORM, SUN, HAIL (DoFieldEndTurnEffects, battle_util.c 624-711; after SAFEGUARD, and WISH
     // is not built yet): a turn less unless the weather is permanent, then its line; a sandstorm or hail also

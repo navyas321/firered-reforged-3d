@@ -179,6 +179,17 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
             "boosts": boosts, "volatiles": vol, "side": {}, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
 }
 
+/// The field states the simulator reports by turns left (MB-8: the newest games' MUD SPORT and WATER SPORT).
+fn pseudo(b: &Battle) -> Value {
+    let mut out = Map::new();
+    for (key, n) in [("mudsport", b.modern_sports[0]), ("watersport", b.modern_sports[1])] {
+        if n != 0 {
+            out.insert(key.into(), json!(n));
+        }
+    }
+    Value::Object(out)
+}
+
 /// The two-turn move a side is charging (MB-8): locked into one of FireRed's two-turn moves between its turns.
 fn charging(b: &Battle, s: usize) -> Option<&str> {
     const TWO_TURN: [&str; 8] = ["MOVE_RAZOR_WIND", "MOVE_SKULL_BASH", "MOVE_SKY_ATTACK", "MOVE_SOLAR_BEAM", "MOVE_DIG", "MOVE_FLY", "MOVE_DIVE", "MOVE_BOUNCE"];
@@ -286,7 +297,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
         turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "log": lines, "rolls_used": t.used,
             "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]),
             "field": { "weather": weather, "weather_turns": if weather.is_null() { Value::Null } else { json!(b.weather_turns) },
-                       "terrain": Value::Null, "terrain_turns": Value::Null, "pseudo": {} } }));
+                       "terrain": Value::Null, "terrain_turns": Value::Null, "pseudo": pseudo(&b) } }));
     }
     Ok(json!({ "case": case["name"], "simulator": "firered engine (new engine on)", "turns": turns }))
 }
@@ -440,6 +451,15 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         };
         assert_eq!(first("bide"), serde_json::json!({ "bide": 2 }));
         assert_eq!(first("furycutter"), serde_json::json!({ "furycutter": 1 }));
+        // MB-8 part 2f: MUD SPORT is a field state for 5 turns under Modern (harness mb2-mudsport: 4 left after its turn),
+        // on the user under FireRed's rules (no field state).
+        let field = |rules: &str| {
+            let case = serde_json::json!({ "name": "sport", "rules": rules, "p1": { "species": "Rattata", "level": 50, "moves": ["mudsport"], "ability": "No Ability" },
+                "p2": { "species": "Pidgey", "level": 50, "moves": ["splash"], "ability": "No Ability" }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls.clone() }] });
+            super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][0]["field"]["pseudo"].clone()
+        };
+        assert_eq!(field("modern"), serde_json::json!({ "mudsport": 4 }));
+        assert_eq!(field("firered"), serde_json::json!({}));
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines
