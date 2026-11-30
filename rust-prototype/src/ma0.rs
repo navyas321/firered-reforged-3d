@@ -13,15 +13,56 @@ fn norm(s: &str) -> String {
     s.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect()
 }
 
+/// A kind outside the released battle data, from the engine's whole data by its simulator id: gSpeciesInfo's base
+/// stats in FireRed's order, types, yields and growth curve (abilities none: the cases fix them, "No Ability").
+fn kind_of(all: &BattleData, id: &str, modern: bool) -> Result<battle::Species, String> {
+    let (key, info) = all.species.iter().find(|(k, _)| norm(k.trim_start_matches("SPECIES_")) == norm(id)).ok_or_else(|| format!("no kind {id}"))?;
+    let n = |f: &str| info.get(f).and_then(Value::as_u64).unwrap_or(0) as u16;
+    let types: Vec<u8> = info.get("types").and_then(Value::as_array).into_iter().flatten().filter_map(|t| t.as_str()).map(battle::type_value).collect::<Result<_, _>>()?;
+    let growth = match info.get("growthRate").and_then(Value::as_str).unwrap_or("") {
+        "GROWTH_ERRATIC" => 1,
+        "GROWTH_FLUCTUATING" => 2,
+        "GROWTH_MEDIUM_SLOW" => 3,
+        "GROWTH_FAST" => 4,
+        "GROWTH_SLOW" => 5,
+        _ => 0, // GROWTH_MEDIUM_FAST
+    };
+    let name = key.trim_start_matches("SPECIES_").to_string();
+    let mut kind = battle::Species {
+        name: name.clone(),
+        base: [n("baseHP"), n("baseAttack"), n("baseDefense"), n("baseSpeed"), n("baseSpAttack"), n("baseSpDefense")],
+        types: [*types.first().ok_or("no type")?, *types.get(1).or(types.first()).ok_or("no type")?],
+        abilities: [0, 0],
+        moves: Vec::new(),
+        exp_yield: u32::from(n("expYield")),
+        ev_yield: [n("evYield_HP"), n("evYield_Attack"), n("evYield_Defense"), n("evYield_Speed"), n("evYield_SpAttack"), n("evYield_SpDefense")],
+        growth,
+    };
+    if modern {
+        kind.base = battle::modern_base(&name).ok_or_else(|| format!("{name}: not in Modern's table"))?;
+        kind.types = battle::modern_kind_types(&name).ok_or_else(|| format!("{name}: no types in Modern's table"))?;
+    }
+    Ok(kind)
+}
+
 /// A case's Pokemon as the engine's battle copy: the kind by its simulator id, its level, its moves by FireRed's
 /// constants (the simulator's id is the name without spaces), IVs 31 and EVs 0, personality 0 (HARDY).
-fn mon(data: &battle::Data, all: &BattleData, p: &Value) -> Result<battle::Mon, String> {
+fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result<battle::Mon, String> {
     let species = p["species"].as_str().ok_or("no species")?;
-    let index = data.species.iter().position(|s| norm(&s.name) == norm(species)).ok_or_else(|| format!("no kind {species}"))?;
     let level = p["level"].as_u64().unwrap_or(50) as u16;
     // The case gives the moves, so the kind is made without its own level-up list (some kinds' lists hold moves the
     // released battle data has not got: CLEFAIRY, PARAS, MANKEY; MB-7's cases).
     let mut bare = data.clone();
+    let index = match data.species.iter().position(|s| norm(&s.name) == norm(species)) {
+        Some(i) => i,
+        // A kind the released battle data has not got (MAGNEMITE, GASTLY; MB-7 and MB-8's cases): made from the
+        // engine's whole data (gSpeciesInfo: base stats, types, growth), and under Modern's rules its newest base
+        // stats and types, as with_modern_numbers gives the released kinds.
+        None => {
+            bare.species.push(kind_of(all, species, modern)?);
+            bare.species.len() - 1
+        }
+    };
     bare.species[index].moves.clear();
     let mut m = battle::Mon::create_at_level(&bare, index, level, [31; 6], [0; 6], 0);
     // The simulator's side has the case's ability; "No Ability" is FireRed's ABILITY_NONE (CLEFAIRY's CUTE CHARM would
@@ -135,7 +176,8 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     // Kinds by the simulator's id (lower case, letters and digits), as run-case.js prints them.
     let names = [norm(case["p1"]["species"].as_str().unwrap_or("")), norm(case["p2"]["species"].as_str().unwrap_or(""))];
     let mut b = Battle::new(data, 1);
-    b.mons = [mon(data, all, &case["p1"])?, mon(data, all, &case["p2"])?];
+    let modern = rules_modern(case);
+    b.mons = [mon(data, all, &case["p1"], modern)?, mon(data, all, &case["p2"], modern)?];
     b.flags = 3;
     b.is_wild = true;
     // The rules the case is compared under (D-303, EM-9: each rule a named switch). "modern" turns on Modern's rows
@@ -263,6 +305,20 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         assert_eq!(status_of("firered", "Oddish", "sleeppowder", "Bulbasaur").0, "slp");
         assert_eq!(status_of("modern", "Pidgey", "thunderwave", "Pikachu"), (serde_json::Value::Null, serde_json::json!(["-immune"])));
         assert_eq!(status_of("firered", "Pidgey", "thunderwave", "Pikachu").0, "par");
+        // GASTLY and MAGNEMITE are not in the released battle data: the runner makes them from the engine's whole data.
+        // MEAN LOOK does not hold a GHOST under Modern ("-immune", harness mb7-ghost-meanlook).
+        assert_eq!(status_of("modern", "Pidgey", "meanlook", "Gastly").1, serde_json::json!(["-immune"]));
+        assert_eq!(status_of("firered", "Pidgey", "meanlook", "Gastly").1, serde_json::json!([]));
+        // BITE into MAGNEMITE (ELECTRIC and STEEL): STEEL no longer halves DARK under Modern (harness mb7-dark-steel:
+        // 76 of 100 HP left; FireRed's halving 92).
+        let bitten = |rules: &str| {
+            let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+            let case = serde_json::json!({ "name": "steel", "rules": rules, "p1": { "species": "Rattata", "level": 50, "moves": ["bite"], "ability": "No Ability" },
+                "p2": { "species": "Magnemite", "level": 50, "moves": ["splash"], "ability": "No Ability" }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+            super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][0]["p2"]["hp"].as_u64().unwrap()
+        };
+        assert_eq!(bitten("firered"), 92);
+        assert!(bitten("modern") < 92);
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines

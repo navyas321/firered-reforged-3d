@@ -1159,14 +1159,15 @@ fn recoil_share(move_id: &str, effect: u8, dealt: u16, max_hp: u16) -> i64 {
 
 /// MB-7 (b.modern_types): a move the newest types make no effect on its target (Showdown's powder immunity of GRASS,
 /// moves.ts flags powder: SLEEP POWDER, STUN SPORE, POISON POWDER, SPORE, COTTON SPORE; and ELECTRIC's to paralysis
-/// for a move that only paralyses: THUNDER WAVE, STUN SPORE, GLARE).
+/// for a move that only paralyses: THUNDER WAVE, STUN SPORE, GLARE; and GHOST's to being held: MEAN LOOK, BLOCK, SPIDER WEB).
 fn modern_immune(b: &Battle, r: &Run) -> bool {
     if !b.modern_types || r.foe == r.actor {
         return false;
     }
     let types = b.mons[r.foe].types;
     let powder = matches!(r.move_id.as_str(), "MOVE_SLEEP_POWDER" | "MOVE_STUN_SPORE" | "MOVE_POISON_POWDER" | "MOVE_SPORE" | "MOVE_COTTON_SPORE");
-    (powder && types.contains(&12)) || (r.mv.effect == "EFFECT_PARALYZE" && types.contains(&13))
+    // GHOST cannot be held by MEAN LOOK, BLOCK or SPIDER WEB (EFFECT_MEAN_LOOK; the simulator answers -immune).
+    (powder && types.contains(&12)) || (r.mv.effect == "EFFECT_PARALYZE" && types.contains(&13)) || (r.mv.effect == "EFFECT_MEAN_LOOK" && types.contains(&7))
 }
 
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
@@ -2177,6 +2178,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 } else if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
+                    jump(&mut r, arg(0))?;
+                } else if modern_immune(b, &r) {
+                    // MB-7: MEAN LOOK and its kin on a GHOST, the newest types' immunity: "It doesn't affect" (the
+                    // result message reads DOESNT_AFFECT_FOE before FAILED).
+                    r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                    r.miss_type = 0;
                     jump(&mut r, arg(0))?;
                 }
             }
