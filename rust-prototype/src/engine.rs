@@ -501,6 +501,12 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
     (38, "POISON POINT: battle_util.c 2020 (ABILITYEFFECT_ON_DAMAGE)"),
     (49, "FLAME BODY: battle_util.c 2050 (ABILITYEFFECT_ON_DAMAGE)"),
+    // D-376, batch 1 (the kinds of Route 3 to Route 4's story: KOFFING, VOLTORB, GRIMER, MAGNEMITE).
+    (26, "LEVITATE: battle_script_commands.c 1294, 4352 (typecalc, typecalc2), 1102 and 1356 (an accuracy miss's ground line), 4974 (switchineffects: no SPIKES); battle_main.c 3029, 3205 (ARENA TRAP does not hold it)"),
+    (43, "SOUNDPROOF: battle_util.c 1874-1890 (ABILITYEFFECT_MOVES_BLOCK after the canceller, battle_script_commands.c 836), 910 and battle_script_commands.c 2154, 6525 (no UPROAR wakes it or keeps it up), 8012-8060 (HEAL BELL), 8141 (PERISH SONG); the POKe FLUTE's checks (6162-6198) come with items in battle"),
+    (1, "STENCH: no battle read in Generation 3 (wild_encounter.c 340: the encounter rate, encounter.rs)"),
+    (60, "STICKY HOLD: battle_script_commands.c 2638 (THIEF, COVET), 2732-2742 (KNOCK OFF), 8836 (TRICK)"),
+    (42, "MAGNET PULL: battle_main.c 3039 (IsRunningFromBattleImpossible), 3206 (switching, Battle::switch_blocked); no field read in FireRed"),
     (41, "WATER VEIL: battle_script_commands.c 2219, 2250 (SetMoveEffect), battle_util.c 2122 (moveend's cure), battle_scripts_1.s 2177 (WILL-O-WISP)"),
 ];
 
@@ -2807,8 +2813,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     then(&mut r, t)?;
                     continue;
                 }
-                // No ability block (SOUNDPROOF), no-PP stop or disobedience is built yet: past the canceller the
-                // move obeys (before the target's PROTECT, so a protected-against move counts as used).
+                // AbilityBattleEffects(ABILITYEFFECT_MOVES_BLOCK) on the target, the step after the canceller
+                // (battle_script_commands.c 836; battle_util.c 1874-1890): SOUNDPROOF stops a sound move, and a locked
+                // move's PP is not taken (STATUS2_MULTIPLETURNS: HITMARKER_NO_PPDEDUCT).
+                if r.foe < 2 && b.mons[r.foe].ability == 43 && sound_move(data, &r.move_id) {
+                    if b.mons[actor].status2 & (1 << 12) != 0 {
+                        r.hit_marker |= hit_marker_bit("HITMARKER_NO_PPDEDUCT").unwrap_or(0);
+                    }
+                    record_ability(b, r.foe, 43);
+                    then(&mut r, Then::Goto("BattleScript_SoundproofProtected"))?;
+                    continue;
+                }
+                // No no-PP stop or disobedience is built yet: past the canceller the move obeys (before the target's
+                // PROTECT, so a protected-against move counts as used).
                 r.obeys = true;
                 // D-374 SUCKER PUNCH (family 5, the pinned source's onTry): it fails unless the target chose a damaging
                 // move this turn and has not moved yet.
@@ -2990,6 +3007,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let powder = built_held(b, data, r.foe);
                 if !battle::accuracy_roll_held(&r.mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref()) {
                     r.out.result |= MISSED;
+                    // CheckWonderGuardAndLevitate (battle_script_commands.c 1102, 1345-1362): a damaging GROUND move
+                    // (not STRUGGLE) that misses a LEVITATE target says the ground miss, the ability recorded.
+                    if r.mv.power != 0 && r.move_id != "MOVE_STRUGGLE" && b.mons[r.foe].ability == 26 && r.mv.move_type == 4 {
+                        r.miss_type = 4; // B_MSG_GROUND_MISS
+                        record_ability(b, r.foe, 26);
+                    }
                     jump(&mut r, arg(0))?;
                 } else {
                     arm_destiny_bond(b, &mut r, true);
@@ -5595,6 +5618,16 @@ pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon,
 
 /// RecordAbilityBattle (battle_ai_script_commands.c 481-485): the battle notes an ability it showed, for the
 /// player's side only (what the trainers' get_ability may read).
+/// A sound move for SOUNDPROOF: FireRed's sSoundMovesTable (battle_util.c 31-35); under MODERN BATTLES an added
+/// move by its row's sound flag (the simulator's flags.sound, kept by tools/modern_class_a.py).
+pub fn sound_move(data: &BattleData, id: &str) -> bool {
+    const SOUND_MOVES: [&str; 10] = [
+        "MOVE_GROWL", "MOVE_ROAR", "MOVE_SING", "MOVE_SUPERSONIC", "MOVE_SCREECH", "MOVE_SNORE", "MOVE_UPROAR",
+        "MOVE_METAL_SOUND", "MOVE_GRASS_WHISTLE", "MOVE_HYPER_VOICE",
+    ];
+    SOUND_MOVES.contains(&id) || data.moves.get(id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_SOUND"))
+}
+
 fn record_ability(b: &mut Battle, battler: usize, ability: u8) {
     if battler == 0 {
         b.ability_record = ability;
@@ -7985,6 +8018,41 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
         assert!(b.fled, "{:?}", b.log);
+    }
+
+    /// D-376, abilities batch 1: SOUNDPROOF blocks GROWL at the canceller ("blocks"); a GROUND move that misses a
+    /// LEVITATE target by accuracy says the ground miss (CheckWonderGuardAndLevitate, battle_script_commands.c 1102,
+    /// 1345-1362), where the simulator says it is immune before any accuracy roll.
+    #[test]
+    fn abilities_batch_1_soundproof_blocks_and_levitate_s_miss_line() {
+        let (d, fire) = data();
+        let tell = |hit: bool| {
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(hit)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
+            ]));
+        };
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_GROWL"], &fire);
+        b.mons[1] = mon(&d, "Bulbasaur", 30, &["MOVE_SPLASH"], &fire);
+        b.mons[1].ability = 43; // SOUNDPROOF (VOLTORB's; the test data has the released kinds)
+        tell(true);
+        run_move(&mut b, &fire, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!(b.mons[1].stages[0], 6, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("blocks")), "{:?}", b.log);
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_EARTHQUAKE"], &fire);
+        b.mons[1] = mon(&d, "Bulbasaur", 30, &["MOVE_SPLASH"], &fire);
+        b.mons[1].ability = 26; // LEVITATE (KOFFING's)
+        tell(false);
+        run_move(&mut b, &fire, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.log.iter().any(|l| l.contains("makes GROUND moves miss")), "{:?}", b.log);
     }
 
     /// Engine tail: SNATCH (Cmd_trysetsnatch, attackcanceler 876-887, BattleScript_SnatchedMove): moving last it
