@@ -137,6 +137,7 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
         Mode::Summary(2) if rules.remember_moves => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(a, "REMEMBER MOVES"), p(b, "BACK")],
         Mode::Summary(_) => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(lb, "PREVIOUS"), p(rb, "NEXT"), p(b, "BACK")],
+        Mode::TeachAsk(_) | Mode::TeachStop(_) => vec![p(a, "OK"), p(b, "NO")],
         Mode::UseItem => vec![p(a, "USE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
         Mode::UseMove(_) => vec![p(a, "OK"), p(b, "BACK")],
         Mode::Teach(..) => vec![p(a, "FORGET"), p(b, "DO NOT LEARN")],
@@ -155,7 +156,13 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
     let name = party.get(team.cursor).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default();
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(data, w), "", "");
     match &team.mode {
+        Mode::UseItem if team.item.is_some_and(|i| data.tm_hm_move(i).is_some()) => words("gText_TeachWhichPokemon"),
         Mode::UseItem => words("gText_UseOnWhichPokemon"),
+        Mode::TeachAsk(_) | Mode::TeachStop(_) => {
+            let (name, mv) = team.teaching.map_or_else(Default::default, |(slot, _, mv)| (party.get(slot).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default(), move_name(data, mv)));
+            let label = if matches!(team.mode, Mode::TeachStop(_)) { "gText_StopLearningMove2" } else { "gText_PkmnNeedsToReplaceMove" };
+            firered_native_prototype::item_use::pages(firered_native_prototype::item_use::word(data, label), &name, &mv).pop().unwrap_or_default()
+        }
         Mode::UseMove(_) => {
             // ItemUseCB_PPUp asks "Boost PP of which?"; the PP restoring items "Restore which move?" (party_menu.c 4620, 4709).
             let boost = team.item.and_then(|i| firered_native_prototype::item_use::row(data, i)).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
@@ -385,7 +392,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip and the move's name; on the MOVES page its numbers and FireRed's line.
-                                Mode::Summary(2) | Mode::List | Mode::Actions(_) | Mode::UseItem => {
+                                Mode::Summary(2) | Mode::List | Mode::Actions(_) | Mode::UseItem | Mode::TeachAsk(_) | Mode::TeachStop(_) => {
                                     let summary = team.mode == Mode::Summary(2);
                                     let slots: Vec<usize> = (0..4).filter(|s| m.moves[*s] != 0).collect();
                                     for (k, slot) in slots.iter().enumerate() {
@@ -461,7 +468,12 @@ pub(super) fn draw(
                                 }
                             }
                         });
-                        if !matches!(team.mode, Mode::Summary(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
+                        if let Mode::TeachAsk(yes) | Mode::TeachStop(yes) = team.mode {
+                            p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
+                                parts::panel_button(r, &kit, "YES", yes, accent);
+                                parts::panel_button(r, &kit, "NO", !yes, accent);
+                            });
+                        } else if !matches!(team.mode, Mode::Summary(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
                                 for (i, a) in ACTIONS.iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);

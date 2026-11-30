@@ -110,6 +110,10 @@ pub struct Data {
     /// PokemonUseItemEffects reads them. An item with no row has no effect (`item_use`).
     #[serde(default)]
     pub item_effects: HashMap<u16, Vec<u8>>,
+    /// Which TMs and HMs a kind can learn (sTMHMLearnsets, tmhm_learnsets.h): a bit per machine, the first 32 in the first
+    /// word. A kind with no bit has no entry.
+    #[serde(default)]
+    pub tmhm_learnsets: HashMap<u16, [u32; 2]>,
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
@@ -167,6 +171,11 @@ impl Text {
     }
 }
 impl Data {
+    /// CanMonLearnTMHM (pokemon.c 5722): whether the kind can learn machine `tm` (0 is TM01, 50 is HM01).
+    pub fn can_learn_tmhm(&self, species: u16, tm: usize) -> bool {
+        let Some(words) = self.tmhm_learnsets.get(&species) else { return false };
+        tm < 64 && words[tm / 32] & (1 << (tm % 32)) != 0
+    }
     /// ItemIdToBattleMoveId (party_menu.c 4717) for a TM or HM: its move; None for any other item.
     pub fn tm_hm_move(&self, item: u16) -> Option<u16> {
         let first = *self.ids.get("ITEM_TM01")?;

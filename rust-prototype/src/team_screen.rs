@@ -56,6 +56,10 @@ pub(super) enum Mode {
     UseMove(usize),
     /// "Forget which move?" for this move, a level-up (a RARE CANDY) or a TM waiting to be learned.
     Teach(u16, usize),
+    /// A TM or HM with four moves to forget: "Should a move be deleted and replaced with X?" (YES highlighted when true).
+    TeachAsk(bool),
+    /// "Stop trying to teach X?" (YES highlighted when true).
+    TeachStop(bool),
 }
 
 #[derive(Resource, Default)]
@@ -79,6 +83,10 @@ pub(super) struct Team {
     pub waiting: std::collections::VecDeque<(usize, u16)>,
     /// A stone that makes a Pokemon evolve: (party slot, the kind); the scene starts when the screen closes.
     pub evolve: Option<(usize, u16)>,
+    /// A TM or HM being taught: (party slot, item, move).
+    pub teaching: Option<(usize, u16, u16)>,
+    /// What the screen goes to when the lines in `note` and `pages` are done (a question after them).
+    pub after_note: Option<Mode>,
 }
 
 /// One press on the open screen.
@@ -181,7 +189,7 @@ impl Team {
             // The keys of REMEMBER MOVES need the Pokemon's moves: `remember_press`.
             (Mode::Remember(_) | Mode::RememberForget(..), _) => {}
             // An item's chooser has its own keys (item_flow::press).
-            (Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..), _) => {}
+            (Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_), _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
