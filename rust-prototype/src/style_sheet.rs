@@ -25,8 +25,31 @@ enum Stage {
     /// Wide and long kinds' portraits (whole, never cut by the picture's edge).
     WidePortraits,
     Wide,
+    /// `--style-all-portraits`: every kind's portrait, six at a time (BL-3112), then the run ends.
+    AllPortraits,
     Done,
 }
+
+/// The every-kind portrait check (BL-3112): which kinds are left, what came out.
+#[derive(Default)]
+struct AllKinds {
+    kinds: Vec<String>,
+    /// The first kind of the batch being drawn.
+    next: usize,
+    batch: Vec<String>,
+    /// Kinds whose final picture had nothing drawn; whose model never appeared; whose picture touches its edge.
+    empty: Vec<String>,
+    missing: Vec<String>,
+    edge: Vec<String>,
+    /// Every final picture (RGBA8, `portraits::SIZE` square) in Pokedex order, for the contact sheet.
+    pictures: Vec<(String, Vec<u8>)>,
+}
+
+/// Kinds drawn at once (the six team slots).
+const BATCH: usize = 6;
+/// Contact sheet: cells this many pixels square, this many across.
+const CELL: u32 = 128;
+const ACROSS: u32 = 13;
 
 #[derive(Resource, Default)]
 pub(super) struct StyleSheet {
@@ -40,6 +63,8 @@ pub(super) struct StyleSheet {
     mock: bool,
     pictures: Vec<String>,
     notes: Vec<String>,
+    /// `--style-all-portraits` (BL-3112).
+    all: Option<AllKinds>,
 }
 
 impl StyleSheet {
@@ -48,7 +73,8 @@ impl StyleSheet {
         self.dir.is_some()
     }
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir, mock: std::env::args().any(|a| a == "--mock-colours"), ..default() }
+        let all = std::env::args().any(|a| a == "--style-all-portraits").then(AllKinds::default);
+        Self { dir, mock: std::env::args().any(|a| a == "--mock-colours"), all, ..default() }
     }
 }
 
@@ -86,6 +112,55 @@ fn save_picture(images: &Assets<Image>, handle: &Handle<Image>, path: &std::path
             let _ = picture.to_rgba8().save(path);
         }
     }
+}
+
+/// Saves an RGBA8 picture (sRGB) as a PNG.
+fn save_rgba(data: &[u8], width: u32, height: u32, path: &std::path::Path) {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let size = Extent3d { width, height, depth_or_array_layers: 1 };
+    let img = Image::new(size, TextureDimension::D2, data.to_vec(), TextureFormat::Rgba8UnormSrgb, bevy::asset::RenderAssetUsages::MAIN_WORLD);
+    if let Ok(picture) = img.try_into_dynamic() {
+        let _ = picture.to_rgba8().save(path);
+    }
+}
+
+/// Every kind's portrait on one sheet (BL-3112), `CELL` px cells over a dark ground so a clear picture shows
+/// as an empty cell, in Pokedex order, `ACROSS` to a row. Each 512 px picture is averaged down, 4 by 4.
+fn contact_sheet(pictures: &[(String, Vec<u8>)], path: &std::path::Path) {
+    let size = portraits::SIZE;
+    let step = size / CELL;
+    let rows = (pictures.len() as u32).div_ceil(ACROSS).max(1);
+    let (w, h) = (ACROSS * CELL, rows * CELL);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for (n, (_, data)) in pictures.iter().enumerate() {
+        let (cx, cy) = ((n as u32 % ACROSS) * CELL, (n as u32 / ACROSS) * CELL);
+        // A ground that alternates by cell, so neighbouring cells are told apart.
+        let ground: [f32; 3] = if (n as u32 % ACROSS + n as u32 / ACROSS) % 2 == 0 { [40., 48., 58.] } else { [52., 60., 72.] };
+        for y in 0..CELL {
+            for x in 0..CELL {
+                let mut sum = [0f32; 4];
+                if data.len() == (size * size * 4) as usize {
+                    for dy in 0..step {
+                        for dx in 0..step {
+                            let at = (((y * step + dy) * size + x * step + dx) * 4) as usize;
+                            let a = f32::from(data[at + 3]) / 255.;
+                            for k in 0..3 {
+                                sum[k] += f32::from(data[at + k]) * a;
+                            }
+                            sum[3] += a;
+                        }
+                    }
+                }
+                let cover = sum[3] / (step * step) as f32;
+                let at = (((cy + y) * w + cx + x) * 4) as usize;
+                for k in 0..3 {
+                    out[at + k] = (sum[k] / (step * step) as f32 + ground[k] * (1. - cover)).round().clamp(0., 255.) as u8;
+                }
+                out[at + 3] = 255;
+            }
+        }
+    }
+    save_rgba(&out, w, h, path);
 }
 
 /// Wide and long kinds, to see once that a portrait holds the whole Pokémon.
@@ -194,10 +269,82 @@ pub(super) fn drive(
             }
             s.place("route1", Cell(10, 6), Some(Cell(10, 5)));
             let Some(catalog) = catalog else { return };
+            if let Some(all) = sheet.all.as_mut() {
+                all.kinds = catalog.pokemon_keys();
+                all.batch = all.kinds.iter().take(BATCH).cloned().collect();
+                portraits.draw(&mut c, &mut images, &server, &catalog, &all.batch, &parts_q);
+                sheet.stage = Stage::AllPortraits;
+                sheet.frames = 0;
+                return;
+            }
             let keys: Vec<String> = team_kinds().iter().map(|k| k.to_lowercase()).collect();
             portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
             sheet.stage = Stage::Portraits;
             sheet.frames = 0;
+        }
+        Stage::AllPortraits => {
+            let Some(catalog) = catalog else { return };
+            let Some(all) = sheet.all.as_mut() else { return };
+            // A model that never appeared is given up by portraits.rs: the batch is drawn again without it.
+            if portraits.redraw {
+                portraits.draw(&mut c, &mut images, &server, &catalog, &all.batch, &parts_q);
+                return;
+            }
+            if !portraits.done && sheet.frames < PORTRAIT_WAIT {
+                return;
+            }
+            let lines: Vec<String> = portraits.framing.clone();
+            sheet.notes.extend(lines.iter().map(|f| format!("portrait framing: {f}")));
+            let pics = std::fs::create_dir_all(dir.join("portraits")).is_ok();
+            for (i, key) in all.batch.iter().enumerate() {
+                let (_, first, blank) = portraits.first_pass(i);
+                let whole = (portraits::SIZE * portraits::SIZE * 4) as usize;
+                let picture = portraits.images.get(i).and_then(|h| images.get(h)).filter(|_| portraits.done).and_then(|img| img.data.clone()).filter(|d| d.len() == whole);
+                let n = all.pictures.len() + 1;
+                if pics {
+                    if let Some(first) = first {
+                        save_rgba(first, portraits::SIZE, portraits::SIZE, &dir.join(format!("portraits/{n:03}-{key}-first.png")));
+                    }
+                    if let Some(p) = &picture {
+                        save_rgba(p, portraits::SIZE, portraits::SIZE, &dir.join(format!("portraits/{n:03}-{key}.png")));
+                    }
+                }
+                if picture.is_none() || portraits.failed.contains(key) {
+                    all.missing.push(key.clone());
+                } else if blank {
+                    all.empty.push(key.clone());
+                } else if lines.iter().any(|l| l.starts_with(&format!("{key}: final")) && l.contains("TOUCHES THE EDGE")) {
+                    all.edge.push(key.clone());
+                }
+                all.pictures.push((key.clone(), picture.unwrap_or_default()));
+            }
+            all.next += all.batch.len();
+            sheet.frames = 0;
+            if all.next < all.kinds.len() {
+                all.batch = all.kinds.iter().skip(all.next).take(BATCH).cloned().collect();
+                portraits.draw(&mut c, &mut images, &server, &catalog, &all.batch, &parts_q);
+                return;
+            }
+            contact_sheet(&all.pictures, &dir.join("all-portraits.png"));
+            let passed = all.kinds.len() == all.pictures.len() && all.empty.is_empty() && all.missing.is_empty() && all.edge.is_empty();
+            let json = serde_json::json!({
+                "passed": passed,
+                "kinds": all.kinds.len(),
+                "drawn": all.pictures.len() - all.empty.len() - all.missing.len(),
+                "empty": all.empty,
+                "missing": all.missing,
+                "touching_the_edge": all.edge,
+                "contact_sheet": format!("all-portraits.png: {} cells of {CELL} px, {ACROSS} across, in Pokedex order", all.pictures.len()),
+                "notes": sheet.notes,
+            });
+            let text = serde_json::to_string_pretty(&json).unwrap_or_default();
+            let _ = super::smoke_report::write(dir.join("all-portraits.json"), &text);
+            // The runner's result file (tools/run-smoke.ps1 -Mode style-sheet), beside the exe.
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf)).unwrap_or_default();
+            let _ = super::smoke_report::write(base.join("style-sheet-result.json"), &text);
+            println!("all portraits: {} kinds, {} empty, {} missing, {} touching the edge", all.kinds.len(), all.empty.len(), all.missing.len(), all.edge.len());
+            sheet.stage = Stage::Done;
+            exit.write(AppExit::Success);
         }
         Stage::Portraits => {
             if !portraits.done && sheet.frames < PORTRAIT_WAIT {

@@ -4,6 +4,7 @@
 //! shows; they go when the kind changes or the POKéDEX closes. Without the model the disc keeps the kind's
 //! other picture (portraits::of_kind).
 use super::models::{self, Catalog, Character, Role};
+use super::portraits;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::{RenderTarget, ScalingMode, visibility::RenderLayers};
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -59,7 +60,7 @@ pub(super) fn update(
     catalog: Option<Res<Catalog>>,
     mut images: ResMut<Assets<Image>>,
     time: Res<Time<Real>>,
-    (mut roots, children, meshes): (Query<(&mut Character, &InheritedVisibility)>, Query<&Children>, Query<(&Aabb, &GlobalTransform)>),
+    (mut roots, children, meshes, globals): (Query<(&mut Character, &InheritedVisibility)>, Query<&Children>, Query<(&Aabb, &GlobalTransform)>, Query<&GlobalTransform>),
     mut transforms: Query<(&mut Transform, Option<&mut Projection>)>,
 ) {
     let want = dex.open.then(|| dex.model_key.clone()).flatten().filter(|k| catalog.as_ref().is_some_and(|cat| cat.has(k)));
@@ -102,7 +103,13 @@ pub(super) fn update(
         r.hold_at(0.);
     }
     if !m.ready && roots.get(model).is_ok_and(|(r, v)| r.animated() && v.get()) {
-        if let Some((lo, hi)) = bounds(model, &children, &meshes) {
+        // As every portrait (BL-3112): framed from the meshes' resting boxes and the posed parts together (a
+        // floater's idle lifts it off its rest pose), and then every part's box holds everything.
+        let rest = portraits::bounds(model, &children, &meshes);
+        let posed = rest.map(|r| portraits::parts_box(model, &children, &globals).unwrap_or(r));
+        if let (Some(rest), Some(posed)) = (rest, posed) {
+            let (lo, hi) = (rest.0.min(posed.0), rest.1.max(posed.1));
+            portraits::unbox(&mut c, children.iter_descendants(model).filter(|p| meshes.contains(*p)));
             let centre = (lo + hi) / 2.;
             // It turns, so its widest side view is the diagonal across the ground.
             let size = hi - lo;
@@ -121,21 +128,4 @@ pub(super) fn update(
 
 fn view(span: f32) -> Projection {
     Projection::Orthographic(OrthographicProjection { scaling_mode: ScalingMode::Fixed { width: span, height: span }, ..OrthographicProjection::default_3d() })
-}
-
-/// The world-space box around every mesh under `root`.
-fn bounds(root: Entity, children: &Query<&Children>, meshes: &Query<(&Aabb, &GlobalTransform)>) -> Option<(Vec3, Vec3)> {
-    let (mut lo, mut hi, mut any) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN), false);
-    for e in children.iter_descendants(root) {
-        let Ok((aabb, gt)) = meshes.get(e) else { continue };
-        let (c, h) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
-        for corner in 0..8 {
-            let s = Vec3::new(if corner & 1 == 0 { -1. } else { 1. }, if corner & 2 == 0 { -1. } else { 1. }, if corner & 4 == 0 { -1. } else { 1. });
-            let p = gt.transform_point(c + h * s);
-            lo = lo.min(p);
-            hi = hi.max(p);
-            any = true;
-        }
-    }
-    any.then_some((lo, hi))
 }

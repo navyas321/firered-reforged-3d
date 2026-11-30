@@ -88,6 +88,9 @@ struct Model {
     /// A factor of the model file's own size (the people table's size, PM-9: the smashable rock is the kit's
     /// boulder, smaller); 1 for every other entry.
     scale: f32,
+    /// FT-8: the moment of the Idle clip (seconds) a portrait holds, where the face is most level, from the importer
+    /// (0, the first frame, for an import from before it and for a model without it).
+    portrait_s: f32,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -124,6 +127,10 @@ impl Catalog {
     /// How high the kind usually floats, in metres (0 on the ground).
     pub(super) fn float_height(&self, key: &str) -> f32 {
         self.0.get(key).map_or(0., |m| m.float_m)
+    }
+    /// FT-8: the moment of the kind's Idle clip a portrait holds, in seconds (0 when the import did not say).
+    pub(super) fn portrait_s(&self, key: &str) -> f32 {
+        self.0.get(key).map_or(0., |m| m.portrait_s)
     }
     /// Roaming, it idles with Let's Go's field idle (not the battle one), and how high it floats in it.
     pub(super) fn field_idle(&self, key: &str) -> Option<f32> {
@@ -724,6 +731,7 @@ pub(super) fn setup(
             field_idle: entry["field_idle"].as_bool().unwrap_or(false),
             field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
             scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
+            portrait_s: portrait_moment(entry),
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
@@ -767,6 +775,12 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+}
+/// FT-8: the manifest's `portrait_s`, kept inside the Idle clip (0 when it is missing or not a usable number).
+fn portrait_moment(entry: &serde_json::Value) -> f32 {
+    let t = entry["portrait_s"].as_f64().unwrap_or(0.) as f32;
+    let idle = entry["idle_s"].as_f64().unwrap_or(f64::MAX) as f32;
+    if t.is_finite() && t > 0. { t.min(idle) } else { 0. }
 }
 fn preview_origin(index: usize) -> Vec3 {
     Vec3::new(2000. + index as f32 * 10., 0., 2000.)
@@ -1189,8 +1203,18 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{spread_bases, Heights};
+    use super::{spread_bases, Heights, portrait_moment};
     use std::collections::HashMap;
+    /// FT-8: the portrait's moment is the importer's, kept inside the idle; an older import holds the first frame.
+    #[test]
+    fn the_portrait_moment_comes_from_the_import_and_stays_in_the_idle() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0, "portrait_s": 0.6}"#)), 0.6);
+        assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0}"#)), 0.0, "an import from before FT-8");
+        assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0, "portrait_s": 9.0}"#)), 2.0);
+        assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0, "portrait_s": -1.0}"#)), 0.0);
+        assert_eq!(portrait_moment(&j(r#"{"portrait_s": null}"#)), 0.0);
+    }
     /// S2a (SW-15): the maps beside a map with a height map take the height of the edge they meet, and pass
     /// it on: with Route 1's north edge at 3.5, Viridian City and the maps beyond it stand at 3.5.
     #[test]

@@ -125,6 +125,8 @@ def main(romfs, only=None):
                          # idle for fliers that hover in it, the battle idle for kinds whose field idle sits
                          # on the ground while they float to walk (Gastly, Koffing...).
                          field_idle=field_idle_choice(info),
+                         # FT-8: the moment of the idle a portrait holds (seconds), where the face is most level.
+                         portrait_s=(info['portrait'] or {}).get('t', 0.0),
                          letsgo_pack=rel, moves=moves, dex=k['dex'],
                          roam_speed=roam_speed(k['base_speed']),
                          weight_kg=k['weight_kg'], clips=info['clips'],
