@@ -34,6 +34,9 @@ pub(super) struct TeamSmoke {
     order_before: Vec<u16>,
     position: Option<(Cell, [f32; 2])>,
     step_frames: u32,
+    /// The Down hold of step 12 (BL-3111): the cursor as last seen, and how many times the game moved it.
+    cursor_seen: usize,
+    cursor_moves: u32,
     done: bool,
     /// Kinds run without their model (--no-models: all of them; --hide-model a,b: those).
     no_models: bool,
@@ -67,6 +70,25 @@ impl TeamSmoke {
         }
         self.checks.push(serde_json::json!({ "check": name, "passed": ok, "detail": detail }));
     }
+}
+
+/// Frames Down is held in step 12: the game's own frames, not real time (BL-3111).
+const HOLD_FRAMES: u32 = 30;
+/// The longest the hold waits for the cursor's first move.
+const HOLD_LIMIT: u32 = 600;
+
+/// One frame of step 12: a cursor that differs from the one last seen is one move (the screen takes one press a
+/// frame, team_screen.rs).
+fn track_cursor(seen: &mut usize, moves: &mut u32, cursor: usize) {
+    if cursor != *seen {
+        *moves += 1;
+        *seen = cursor;
+    }
+}
+
+/// Step 12's verdict: the player did not move, and the game moved the cursor at least once while Down was held.
+fn held_down_passes(still: bool, cursor_moves: u32) -> bool {
+    still && cursor_moves >= 1
 }
 
 /// Lines drawn in the text box against lines written: more drawn means a line wrapped.
@@ -314,16 +336,33 @@ pub(super) fn drive(
         }
         11 => {
             sm.check("B puts a picked-up slot back", team.open && team.picked.is_none(), format!("open {}, picked {:?}", team.open, team.picked));
-            // Hold Down: the cursor moves (once, or more if the hold outlasts the repeat delay of
-            // menu_repeat.rs on a slow frame rate), the player does not.
+            // Hold Down (BL-3111). The world gets HOLD_FRAMES of the game's own frames in which it would move the
+            // player if it did not stand still. The cursor's moves are counted frame by frame as the game makes
+            // them: menu_repeat.rs repeats a held key by real seconds, so a loaded, slow frame rate repeats within
+            // fewer frames and the cursor wraps past the last slot (seen: 0 and 1 with three games at once). A
+            // count of moves reads that right; a final cursor position cannot.
             keys.press(KeyCode::ArrowDown);
+            sm.cursor_seen = team.cursor;
+            sm.cursor_moves = 0;
+            sm.step_frames = 0;
             sm.step = 12;
-            sm.wait = 30;
         }
         12 => {
+            sm.step_frames += 1;
+            track_cursor(&mut sm.cursor_seen, &mut sm.cursor_moves, team.cursor);
+            // Held for HOLD_FRAMES frames, and until the first move is seen (a very slow start is waited for, up to
+            // HOLD_LIMIT frames; a cursor that never moves then fails).
+            if (sm.step_frames < HOLD_FRAMES || sm.cursor_moves == 0) && sm.step_frames < HOLD_LIMIT {
+                return;
+            }
             keys.release(KeyCode::ArrowDown);
             let still = sm.position.is_some_and(|(cell, free)| cell == s.game.position && free == s.free.position);
-            sm.check("the world stands still: Down moved the cursor, not the player", still && team.cursor >= 3, format!("cursor {}, player {:?}", team.cursor, s.game.position));
+            let (moves, frames) = (sm.cursor_moves, sm.step_frames);
+            sm.check(
+                "the world stands still: Down moved the cursor, not the player",
+                held_down_passes(still, moves),
+                format!("cursor moved {moves} times in {frames} frames (now {}), player {:?}", team.cursor, s.game.position),
+            );
             // Esc closes; reaching the field it would close the game.
             keys.press(KeyCode::Escape);
             sm.step = 13;
@@ -1092,5 +1131,46 @@ pub(super) fn drive(
             sm.wait = 5;
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HOLD_FRAMES, HOLD_LIMIT, held_down_passes, track_cursor};
+
+    /// Plays step 12's frames: the cursor the game shows on each frame, from the one seen when Down went down.
+    fn hold(start: usize, frames: &[usize]) -> u32 {
+        let (mut seen, mut moves) = (start, 0);
+        for c in frames {
+            track_cursor(&mut seen, &mut moves, *c);
+        }
+        moves
+    }
+
+    /// BL-3111: under load the repeat (real seconds) comes within the 30 frames and wraps the cursor past the last
+    /// slot: 2 -> 3, 4, 5, 0, 1. The old check (cursor >= 3) failed on that; counting the moves passes it.
+    #[test]
+    fn a_hold_that_wraps_the_cursor_still_counts_its_moves() {
+        let mut frames = vec![3; 5];
+        frames.extend([4, 5, 0, 1]);
+        frames.resize(HOLD_FRAMES as usize, 1);
+        assert_eq!(hold(2, &frames), 5);
+        assert!(held_down_passes(true, hold(2, &frames)));
+    }
+
+    /// Unloaded: one move at the first frame and no repeat within the hold.
+    #[test]
+    fn a_hold_without_a_repeat_is_one_move() {
+        assert_eq!(hold(2, &[3; HOLD_FRAMES as usize]), 1);
+        assert!(held_down_passes(true, 1));
+    }
+
+    /// It cannot pass by accident: a cursor that never moves fails, whatever its slot; a player who moved fails.
+    #[test]
+    fn no_move_or_a_moving_player_fails() {
+        assert_eq!(hold(3, &[3; HOLD_LIMIT as usize]), 0);
+        assert!(!held_down_passes(true, 0));
+        assert!(!held_down_passes(false, 4));
+        assert!(HOLD_FRAMES < HOLD_LIMIT);
     }
 }
