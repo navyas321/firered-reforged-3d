@@ -216,6 +216,12 @@ jobs:
           python tools/check_battle_source.py
           if ($LASTEXITCODE) { throw 'battle reference vectors failed' }
 
+      - name: The world import keeps every story object (BL-3017)
+        run: |
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --no-default-features --locked --test story_objects
+          if ($LASTEXITCODE) { throw 'the world import dropped or changed objects (rust-prototype/tests/story_objects.rs)' }
+
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI
 
