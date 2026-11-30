@@ -111,6 +111,10 @@ def stage_game(version):
     (game / 'data').mkdir()
     for f in (OUTPUT / 'data').glob('*.json'):
         shutil.copy2(f, game / 'data' / f.name)
+    # The files the game cannot start without (E-1d, D-370: every battle is the engine's, on battle_all.json).
+    lost = [n for n in ('world.json', 'battle_all.json') if not (game / 'data' / n).is_file()]
+    if lost:
+        raise SystemExit(f'make_payload: output/data lacks {lost}: the game cannot start without them')
     for name in sorted(SHIPPED_ASSETS):
         if not (OUTPUT / 'assets' / name).is_dir():
             raise SystemExit(f'output/assets/{name} is missing')
@@ -341,6 +345,32 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
 
+SHOWDOWN = PROTO / 'reference' / 'pokemon-showdown'
+
+
+def showdown_revision():
+    """The pinned Pokemon Showdown commit Modern's tables are made from (tools/fetch-modern.ps1's $revision)."""
+    for line in (PROTO / 'tools' / 'fetch-modern.ps1').read_text(encoding='utf-8').splitlines():
+        if line.strip().startswith('$revision ='):
+            return line.split("'")[1]
+    raise SystemExit('make_payload: no $revision in tools/fetch-modern.ps1')
+
+
+def showdown_notice(lic):
+    """Modern's tables (data/modern.json, made at build time from Pokemon Showdown's data, MIT) ship with the game, so
+    Showdown's notice travels with them, copied from its LICENSE at the pinned commit (the planning session's ruling
+    before 0.8.0's tag). A payload that stages data/modern.json without it is not made. Returns the notices' row."""
+    if not (STAGE / 'game' / 'data' / 'modern.json').exists():
+        return ''
+    src = SHOWDOWN / 'LICENSE'
+    if not src.is_file():
+        raise SystemExit(f'make_payload: data/modern.json is staged but {src} is missing (tools/fetch-modern.ps1 fetches it)')
+    shutil.copy2(src, lic / 'pokemon-showdown-LICENSE.txt')
+    return (f"Pokemon Showdown {showdown_revision()[:12]}         MIT                 pokemon-showdown-LICENSE.txt (Modern's\n"
+            "                                                            numbers in data/modern.json are made\n"
+            "                                                            from its data)\n")
+
+
 def write_notices():
     """Licences and notices travel WITH the game (game/licenses), so players keep them after the
     import tools' temporary folder is gone; the GPL audio library's full source is included."""
@@ -369,6 +399,7 @@ def write_notices():
         + ' '.join('core/' + s for s in GBA_AUDIO_SOURCES) + ' -o src/gba_audio/_native-local.pyd\n',
         encoding='utf-8')
     crates = rust_notices(lic)
+    showdown = showdown_notice(lic)
     mingw_notices(lic)
     text = f"""FireRed Reforged 3D - third-party components
 
@@ -379,7 +410,7 @@ numpy, pillow, lz4, texture2ddecoder    see their files     numpy-*, pillow-*, l
 gba-audio-tools {GBA_AUDIO[1][:12]}       GPL-3.0-or-later    gba-audio-tools-source/ (full source of the
                                                             library setup runs to record the music)
 hactool 1.4.0                           ISC                 hactool-LICENSE.txt
-{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
+{showdown}{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
                                         Zlib / BSD / ...    and in setup, with its licence text)
 MinGW-w64 runtime DLLs                  GPL-3.0 + GCC       mingw-runtime/ (versions and texts)
                                         Runtime Exception,

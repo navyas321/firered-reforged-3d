@@ -195,13 +195,13 @@ def test_the_stat_a_secondary_lowers_decides_the_effect():
     assert rows['MOVE_SPLASHY_SPD']['effect'] == 'EFFECT_SPECIAL_DEFENSE_DOWN_HIT'
 
 
-def test_a_class_b_field_rides_on_the_row_and_a_switch_is_left_out():
+def test_a_class_b_field_and_a_switch_ride_on_the_row():
     rows, left = run()
     # MA-3 part 1: the target's ATTACK (FOUL PLAY's field) is a Modern-only field of the row.
     assert rows['MOVE_BORROWED_FIST']['offensive_pokemon'] == 'target'
     assert rows['MOVE_BORROWED_FIST']['effect'] == 'EFFECT_HIT'
-    # A switch with the hit waits for the engine's switching: no half moves.
-    assert 'switch' in left['MOVE_FLIP_OUT']
+    # D-374 (MM-5): a switch with the hit is the engine's switch after the move, a row field.
+    assert rows['MOVE_FLIP_OUT'].get('self_switch') is True, rows.get('MOVE_FLIP_OUT', left.get('MOVE_FLIP_OUT'))
 
 
 def test_the_rule_set_s_chain_is_read_whole():
@@ -232,9 +232,13 @@ def test_an_effect_no_firered_move_uses_is_not_taken():
     assert 'no script of its own' in left['MOVE_GLUM_SPARK']
 
 
-def test_two_extras_are_not_one_effect():
+def test_recoil_with_a_secondary_is_the_secondary_s_effect_with_the_share():
+    # D-374 (design 2b, FLARE BLITZ's shape): recoil and one secondary are the secondary's FireRed effect, the recoil's
+    # share on the row (taken after the script).
+    # The fixture's FireRed table has no move with EFFECT_PARALYZE_HIT, so the row is left for that reason: the
+    # effect chosen is the secondary's (the real FLARE BLITZ row is EFFECT_THAW_HIT with recoil [33, 100]).
     _, left = run()
-    assert left['MOVE_TWOFOLD'] == 'more than one extra'
+    assert left['MOVE_TWOFOLD'].startswith('EFFECT_PARALYZE_HIT'), left['MOVE_TWOFOLD']
 
 
 def test_the_literal_reader():
@@ -242,11 +246,12 @@ def test_the_literal_reader():
 
 
 
-def test_a_move_through_a_substitute_is_left_out():
+def test_a_move_through_a_substitute_carries_the_flag():
+    # D-374 (design 2b): the simulator's bypasssub is a row field the engine reads (BOOMBURST, BUG BUZZ...).
     m = {'name': 'Roar Out', 'type': 'Normal', 'category': 'Special', 'basePower': 90, 'accuracy': 100, 'pp': 10,
          'target': 'allAdjacentFoes', 'flags': {'protect': 1, 'sound': 1, 'bypasssub': 1}}
     effect, why = ca.effect_of(m)
-    assert effect is None and 'SUBSTITUTE' in why
+    assert effect == 'EFFECT_HIT' and m.get('_bypass_substitute'), (effect, why)
 
 
 def test_a_move_that_thaws_its_user_is_flame_wheel_s_effect():
@@ -276,6 +281,20 @@ def test_an_effect_s_own_fixed_chance_is_taken_when_the_move_has_none():
     # A move with a chance of its own keeps it.
     m2 = dict(m, secondary={'chance': 30, 'status': 'par'})
     assert ca.row(m2, 'EFFECT_PARALYZE_HIT', 'zap', 'gen9', set(), {'EFFECT_TRAP': 100})['secondaryEffectChance'] == 30
+
+
+def test_shares_and_a_second_secondary_ride_on_the_row():
+    base = {'type': 'Fire', 'category': 'Physical', 'basePower': 65, 'accuracy': 95, 'pp': 15, 'target': 'normal',
+            'flags': {'protect': 1, 'contact': 1}}
+    fang = dict(base, name='Hot Bite', secondaries=[{'chance': 10, 'status': 'brn'}, {'chance': 10, 'volatileStatus': 'flinch'}])
+    assert ca.effect_of(fang) == ('EFFECT_BURN_HIT', None)
+    assert ca.row(fang, 'EFFECT_BURN_HIT', 'hotbite', 'gen9')['extra_secondaries'] == [{'effect': 'flinch', 'chance': 10}]
+    kiss = dict(base, name='Sweet Sip', drain=[3, 4])
+    assert ca.effect_of(kiss) == ('EFFECT_ABSORB', None) and ca.row(kiss, 'EFFECT_ABSORB', 'sweetsip', 'gen9')['drain'] == [3, 4]
+    smash = dict(base, name='Rock Butt', recoil=[1, 2])
+    assert ca.effect_of(smash) == ('EFFECT_RECOIL', None) and ca.row(smash, 'EFFECT_RECOIL', 'rockbutt', 'gen9')['recoil'] == [1, 2]
+    two_status = dict(base, name='Mixed', secondaries=[{'chance': 10, 'status': 'brn'}, {'chance': 10, 'status': 'par'}])
+    assert ca.effect_of(two_status)[0] is None
 
 if __name__ == '__main__':
     tests = [f for n, f in sorted(globals().items()) if n.startswith('test_')]

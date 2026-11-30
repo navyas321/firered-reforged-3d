@@ -1078,10 +1078,15 @@ pub(super) fn update(
                 p.red_model && !close.0
             }
             Role::Npc(id) => {
-                if p.actor_scenes && id != 0 {
+                // Every person is drawn where its own movement or a script has it (PA-5: MAP SCENES no
+                // longer decides whether people move).
+                if id != 0 && !field.actors.map.is_empty() {
                     if let Some((at, facing)) = field.actors.displayed(id) {
                         transform.translation = Vec3::new(at[0], 0.025 + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]), at[1]);
-                        transform.rotation = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
+                        // A turn where FireRed snaps (PA-5), over about the player's own turning time.
+                        let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
+                        transform.rotation = if root.previous.is_none() { goal }
+                            else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                     } else {
                         *visibility = Visibility::Hidden;
                         root.previous = None;

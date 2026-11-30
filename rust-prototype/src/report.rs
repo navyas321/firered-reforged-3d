@@ -128,7 +128,7 @@ pub(super) fn rules_words(r: firered_native_prototype::core::Rules) -> String {
             for (name, mine, theirs) in [
                 ("BOXES FROM THE MENU", r.boxes_from_menu, m.boxes_from_menu),
                 ("REMEMBER MOVES", r.remember_moves, m.remember_moves),
-                ("PHYSICAL / SPECIAL", r.split, m.split),
+                ("MODERN BATTLES", r.split, m.split),
                 ("AUTOSAVE", r.autosave.unwrap_or(true), m.autosave.unwrap_or(true)),
             ] {
                 if mine != theirs {

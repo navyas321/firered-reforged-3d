@@ -52,6 +52,17 @@ MOVES = """export const Moves = {
 \t\tpriority: 2,
 \t\tisNonstandard: "LGPE",
 \t},
+\tfloatyzap: {
+\t\tnum: 900,
+\t\tname: "Floaty Zap",
+\t\tbasePower: 90,
+\t\taccuracy: 100,
+\t\tpp: 15,
+\t\ttype: "Electric",
+\t\tcategory: "Physical",
+\t\tpriority: 0,
+\t\tisNonstandard: "LGPE",
+\t},
 \tmoonblast: {
 \t\tnum: 585,
 \t\tname: "Moonblast",
@@ -122,11 +133,13 @@ LG_LEARN = """export const Learnsets = {
 \t\tlearnset: {
 \t\t\ttackle: ["7L1"],
 \t\t\troost: ["7M", "6M"],
+\t\t\tzippyzap: ["7M"],
 \t\t},
 \t},
 \tpikachustarter: {
 \t\tlearnset: {
 \t\t\tzippyzap: ["7L1"],
+\t\t\tfloatyzap: ["7L1"],
 \t\t},
 \t},
 \traichualola: {
@@ -178,7 +191,10 @@ def test_which_moves_and_whose():
     # A way of another game does not count ("6M" for Let's Go's kind).
     assert roost['learned_by'] == [{'kind': 'SPECIES_SKARMORY', 'partner': False, 'game': 'bdsp', 'ways': ['8L28']},
                                    {'kind': 'SPECIES_PIKACHU', 'partner': False, 'game': 'letsgo', 'ways': ['7M']}], roost['learned_by']
-    assert added['MOVE_ZIPPY_ZAP']['learned_by'] == [{'kind': 'SPECIES_PIKACHU', 'partner': True, 'game': 'letsgo', 'ways': ['7L1']}]
+    assert added['MOVE_ZIPPY_ZAP']['learned_by'] == [{'kind': 'SPECIES_PIKACHU', 'partner': False, 'game': 'letsgo', 'ways': ['7M']},
+                                                     {'kind': 'SPECIES_PIKACHU', 'partner': True, 'game': 'letsgo', 'ways': ['7L1']}]
+    # D-355: a move only the partner PIKACHU or EEVEE learns is not added at all.
+    assert 'MOVE_FLOATY_ZAP' not in added
     assert added['MOVE_DOUBLE_IRON_BASH']['learned_by'][0]['ways'] == ['8L40']
 
 
@@ -204,6 +220,27 @@ def test_no_row_ships_without_a_type_number():
         assert im.untyped(added) == [], f'rows with no type number: {im.untyped(added)}'
     else:
         assert im.untyped(added) == ['MOVE_MOONBLAST'], im.untyped(added)
+
+
+def test_names_in_firered_capitals():
+    """MA-W (MM-11): each added row carries its English name in FireRed's capitals."""
+    added = run()
+    assert added['MOVE_ZIPPY_ZAP']['name'] == 'ZIPPY ZAP' and added['MOVE_ROOST']['name'] == 'ROOST'
+
+
+def test_letsgo_level_up_lists():
+    """MA-W (MM-13): a kind 1 to 151's Let's Go list by level, FireRed's moves and added ones by their constants; other
+    ways ("7M"), other games' ways and other forms (the partner, the Alolan form) are left out; "7L0" is level 1."""
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d)
+        learn = LG_LEARN.replace('\t\t\ttackle: ["7L1"],', '\t\t\ttackle: ["7L1"],\n\t\t\tmoonblast: ["7L30", "8L9"],\n\t\t\tmeteormash: ["7L0", "7L12"],')
+        (src / 'data/mods/gen7letsgo').mkdir(parents=True)
+        (src / 'data/mods/gen7letsgo/learnsets.ts').write_text(learn, encoding='utf-8')
+        dex = im.rows(DEX)
+        species = {'SPECIES_PIKACHU': {'showdown': 'pikachu'}, 'SPECIES_SKARMORY': {'showdown': 'skarmory'}}
+        added = {'MOVE_MOONBLAST': {'showdown': 'moonblast'}}
+        out = im.letsgo_level_up(src, dex, species, ['MOVE_NONE', 'MOVE_TACKLE', 'MOVE_METEOR_MASH'], added)
+    assert out == {'SPECIES_PIKACHU': [[1, 'MOVE_TACKLE'], [1, 'MOVE_METEOR_MASH'], [12, 'MOVE_METEOR_MASH'], [30, 'MOVE_MOONBLAST']]}, out
 
 
 FIRE_MOVES = """export const Moves = {

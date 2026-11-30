@@ -863,7 +863,7 @@ use bevy::input::keyboard::Key;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 /// Every check the smoke must record; fewer means something was skipped, which fails the run.
-const EXPECTED_CHECKS: usize = 49;
+const EXPECTED_CHECKS: usize = 52;
 
 #[derive(Resource)]
 pub(super) struct PadSmoke {
@@ -879,6 +879,8 @@ pub(super) struct PadSmoke {
     mark: String,
     mark_f: f32,
     mark_n: usize,
+    /// BL-3132: the frame a state wait began (its cap counts from here).
+    since: u32,
     /// The walk with copied arrows (D-47): direction changes so far, frames showing keyboard prompts,
     /// the first such frame's text, and a copy waiting to be sent after its stick change.
     walk: usize,
@@ -896,7 +898,7 @@ pub(super) struct PadSmoke {
 
 impl PadSmoke {
     pub fn new(enabled: bool, report: std::path::PathBuf) -> Self {
-        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, stray: None, stray_held: false, mark: String::new(), mark_f: 0., mark_n: 0, walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![], pad_frames: 0, scanned: 0, screens: Default::default(), named: Default::default() }
+        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, stray: None, stray_held: false, mark: String::new(), mark_f: 0., mark_n: 0, since: 0, walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![], pad_frames: 0, scanned: 0, screens: Default::default(), named: Default::default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         eprintln!("[pad-smoke] {} {name}: {detail}", if ok { "PASS" } else { "FAIL" });
@@ -997,6 +999,8 @@ pub(super) fn pad_smoke(
     let up = KeyCode::ArrowUp;
     let step = t.step;
     t.step += 1;
+    // The start menu's highlighted entry (steps 17-18 walk it one entry at a time).
+    let entry = menu.current(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     match step {
         0 if time.elapsed_secs() < input_gate::LAUNCH_SECS + 0.5 => {
             // Connect after the launch window: a pad connected at launch starts on controller prompts.
@@ -1055,7 +1059,13 @@ pub(super) fn pad_smoke(
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-field.png")));
             t.mark = pos(&s);
             out.push(b(B::DPadUp, 1.0));
-            t.wait = 30;
+            t.since = t.frame;
+            t.wait = 1;
+        }
+        // BL-3132: walking runs on real time, so wait for the walk to begin (capped), not a frame count: 30
+        // frames walked the player far further north at a slow frame rate than at a fast one.
+        4 if pos(&s) == t.mark && t.frame - t.since < 600 => {
+            t.step = step;
         }
         4 => {
             let now = pos(&s);
@@ -1100,7 +1110,9 @@ pub(super) fn pad_smoke(
                 t.mark_f = time.elapsed_secs();
             }
         }
-        9 if time.elapsed_secs() - t.mark_f < 0.15 => {
+        // BL-3132: wait for the switch itself (capped at 5 s of real time), not a fixed 0.15 s: the bar is rebuilt
+        // on a later frame, and at 12 frames a second 0.15 s is under two frames.
+        9 if (pad.active || talk != "Space") && time.elapsed_secs() - t.mark_f < 5. => {
             t.step = step;
         }
         9 => {
@@ -1119,9 +1131,16 @@ pub(super) fn pad_smoke(
         }
         12 => {
             t.check("keyboard release frees it", !keys.pressed(up), format!("ArrowUp pressed = {}", keys.pressed(up)));
+            // BL-3132: south, the way the player came (always open), and until the walk begins (capped): north
+            // depended on how far the earlier steps had walked, which a slow frame rate made reach the town's
+            // north edge (seen: stuck at row 2 at 12 frames a second).
             t.mark = pos(&s);
-            out.push(a(GamepadAxis::LeftStickY, 1.0));
-            t.wait = 45;
+            out.push(a(GamepadAxis::LeftStickY, -1.0));
+            t.since = t.frame;
+            t.wait = 1;
+        }
+        13 if pos(&s) == t.mark && t.frame - t.since < 600 => {
+            t.step = step;
         }
         13 => {
             out.push(a(GamepadAxis::LeftStickY, 0.0));
@@ -1129,8 +1148,8 @@ pub(super) fn pad_smoke(
         }
         14 => {
             let now = pos(&s);
-            let stuck = keys.pressed(up);
-            t.check("left stick walks", now != t.mark && !stuck, format!("before [{}] after [{now}]; ArrowUp still held: {stuck}", t.mark));
+            let stuck = keys.pressed(up) || keys.pressed(KeyCode::ArrowDown);
+            t.check("left stick walks", now != t.mark && !stuck, format!("before [{}] after [{now}]; ArrowUp or ArrowDown still held: {stuck}", t.mark));
             t.mark_f = p.angle;
             out.push(a(GamepadAxis::RightStickX, 1.0));
             t.wait = 30;
@@ -1149,26 +1168,31 @@ pub(super) fn pad_smoke(
             // BL-2977: Menu opens the start menu; the settings are its OPTION entry (POKéMON, BAG, SAVE, OPTION).
             t.check("Menu button opens the start menu", menu.open, format!("start menu open = {}", menu.open));
             commands.spawn(Screenshot::primary_window()).observe(save_to_disk(t.report.with_file_name("pad-smoke-start-menu.png")));
-            out.push(b(B::DPadDown, 1.0));
-            t.wait = 20;
+            t.mark = "down-released".into();
+            t.wait = 3;
         }
-        // Down until SAVE, past whatever entries come before it (BAG, RED).
-        18 if t.mark != "down-released" && menu.current(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)) != Some(super::start_menu::Entry::Save) => {
+        // Down until SAVE, past whatever entries come before it (BAG, RED), one entry at a time. BL-3132: Down is held only
+        // until the cursor moves (capped), then released: the menu repeats a held key by real seconds (menu_repeat.rs),
+        // so a hold of a fixed 20 frames ran past SAVE at a slow frame rate.
+        18 if t.mark == "down-released" && entry != Some(super::start_menu::Entry::Save) => {
+            out.push(b(B::DPadDown, 1.0));
+            t.mark = format!("down-pressed {entry:?}");
+            t.since = t.frame;
+            t.step = step;
+            t.wait = 1;
+        }
+        18 if t.mark.starts_with("down-pressed") && t.mark == format!("down-pressed {entry:?}") && t.frame - t.since < 600 => {
+            t.step = step;
+        }
+        18 if t.mark.starts_with("down-pressed") => {
             out.push(b(B::DPadDown, 0.0));
             t.mark = "down-released".into();
             t.step = step;
             t.wait = 3;
         }
-        18 if t.mark == "down-released" => {
-            out.push(b(B::DPadDown, 1.0));
-            t.mark = "down-pressed".into();
-            t.step = step;
-            t.wait = 20;
-        }
         // On SAVE (BL-2977): A asks the question; Menu there goes back to the menu and saves nothing.
         18 => {
             t.mark.clear();
-            out.push(b(B::DPadDown, 0.0));
             out.push(b(B::South, 1.0));
             t.wait = 3;
         }
@@ -1205,9 +1229,12 @@ pub(super) fn pad_smoke(
         }
         // On RULES' first row after RB: the EXP. SHARE row with the controller alone (D-297 BL-3114): up wraps to the
         // group's last row, EXP. SHARE; right flips it and the preset row turns CUSTOM; right again puts both back.
+        // BL-3139: each press is a release in one frame and a press in a later one (a release and a press in the same
+        // frame is no new press), and each check waits on the row's value, capped at 5 s of real time (BL-3132).
         22 => {
             let rules = session.state.rules();
             let preset = format!("{:?}", rules.preset());
+            let mut waiting = false;
             match t.mark_n {
                 0 => {
                     out.push(b(B::RightTrigger, 0.0));
@@ -1222,23 +1249,35 @@ pub(super) fn pad_smoke(
                 }
                 2 => {
                     out.push(b(B::DPadRight, 0.0));
-                    let was_on = t.mark.starts_with("true");
-                    t.check("right flips EXP. SHARE and the preset shows CUSTOM", rules.exp_share() != was_on && preset == "Custom", format!("{} -> {} {preset}", t.mark, rules.exp_share()));
-                    out.push(b(B::DPadRight, 1.0));
+                    t.mark_f = time.elapsed_secs();
+                }
+                3 | 5 => {
+                    let want = if t.mark_n == 3 { !t.mark.starts_with("true") } else { t.mark.starts_with("true") };
+                    if rules.exp_share() != want && time.elapsed_secs() - t.mark_f < 5. {
+                        waiting = true;
+                    } else if t.mark_n == 3 {
+                        let was_on = t.mark.starts_with("true");
+                        t.check("right flips EXP. SHARE and the preset shows CUSTOM", rules.exp_share() != was_on && preset == "Custom", format!("{} -> {} {preset}", t.mark, rules.exp_share()));
+                        out.push(b(B::DPadRight, 1.0));
+                    } else {
+                        let back = format!("{} {preset}", rules.exp_share());
+                        t.check("right again puts EXP. SHARE and the preset back", back == t.mark, format!("{} -> {back}", t.mark));
+                    }
                 }
                 _ => {
                     out.push(b(B::DPadRight, 0.0));
-                    let back = format!("{} {preset}", rules.exp_share());
-                    t.check("right again puts EXP. SHARE and the preset back", back == t.mark, format!("{} -> {back}", t.mark));
+                    t.mark_f = time.elapsed_secs();
                 }
             }
-            if t.mark_n < 3 {
+            if waiting {
+                t.step = 22;
+            } else if t.mark_n < 5 {
                 t.mark_n += 1;
                 t.step = 22;
             } else {
                 t.mark_n = 0;
             }
-            t.wait = 3;
+            t.wait = if waiting { 0 } else { 3 };
         }
         23 => {
             out.push(b(B::RightTrigger, 1.0));

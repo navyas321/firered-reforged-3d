@@ -23,12 +23,26 @@ from pathlib import Path
 
 STAT = {'atk': 'ATTACK', 'def': 'DEFENSE', 'spe': 'SPEED', 'spa': 'SPECIAL_ATTACK', 'spd': 'SPECIAL_DEFENSE',
         'accuracy': 'ACCURACY', 'evasion': 'EVASION'}
+# FireRed's stat ids (include/constants/battle.h STAT_ATK ... STAT_EVASION), for MA-3 part 2's extra changes.
+STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'evasion': 7}
+# Showdown's order of a move's boosts (its boost table's key order), which the lines follow.
+BOOST_ORDER = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion']
+
+
+def stat_extras(boosts, user, chance=0):
+    """MA-3 part 2 (MM-4: FireRed's effects given parameters): stat changes the engine runs after the move's script,
+    each with FireRed's own stat lines; chance 0 is certain."""
+    return [{'stat': STAT_ID[k], 'stages': boosts[k], 'user': user, 'chance': chance} for k in BOOST_ORDER if k in boosts]
+
+
 STATUS_HIT = {'par': 'EFFECT_PARALYZE_HIT', 'psn': 'EFFECT_POISON_HIT', 'brn': 'EFFECT_BURN_HIT',
               'frz': 'EFFECT_FREEZE_HIT'}
 # The simulator's targets as FireRed's (one battler a side: MM-8).
 TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self': 'MOVE_TARGET_USER',
           'allAdjacentFoes': 'MOVE_TARGET_BOTH', 'allAdjacent': 'MOVE_TARGET_FOES_AND_ALLY',
-          'randomNormal': 'MOVE_TARGET_RANDOM'}
+          'randomNormal': 'MOVE_TARGET_RANDOM',
+          # D-374: a condition on the foe's side, SPIKES' own target (STEALTH ROCK).
+          'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
 FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED', 'contact': 'FLAG_MAKES_CONTACT',
         'snatch': 'FLAG_SNATCH_AFFECTED', 'reflectable': 'FLAG_MAGIC_COAT_AFFECTED'}
@@ -36,7 +50,7 @@ FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED
 SAFE = {'num', 'accuracy', 'basePower', 'category', 'name', 'pp', 'priority', 'flags', 'target', 'type', 'contestType',
         'isNonstandard', 'maxMove', 'zMove', 'critRatio', 'drain', 'recoil', 'multihit', 'secondary', 'secondaries',
         'self', 'boosts', 'volatileStatus', 'status', 'inherit'} | {'willCrit', 'breaksProtect', 'overrideDefensiveStat',
-        'overrideOffensivePokemon', 'thawsTarget'}
+        'overrideOffensivePokemon', 'thawsTarget', 'selfSwitch', 'forceSwitch'}
 # MA-3 part 1 (MM-5, ruled 2026-11-30): five simulator fields FireRed has no command for are Modern-only fields of the
 # row, read at the FireRed command that already decides that point (the engine: critcalc, PROTECT's stop,
 # calculate_base_damage, where the hit lands). FireRed's own rows never carry them.
@@ -66,21 +80,36 @@ def effect_of(m, raw_keys=()):
     if m.get('code'):
         return None, 'code of its own in the simulator'
     flags = m.get('flags') or {}
-    # Through a SUBSTITUTE (the simulator's bypasssub: sound moves, PLAY NICE...): FireRed has no command for it; its
-    # damaging scripts hit the substitute and its status scripts fail on one (battle_scripts_1.s 536-538).
+    # D-374 (design 2b, the parameter leftovers): through a SUBSTITUTE by the simulator's bypasssub flag (the sound
+    # moves, PLAY NICE): a row field the engine reads at each place FireRed asks about the target's SUBSTITUTE.
     if flags.get('bypasssub'):
-        return None, 'goes through a SUBSTITUTE: FireRed has no command for it'
-    if set(raw_keys) & SWITCHING:
-        return None, "a switch with the hit: waits for the engine's switching (no half moves)"
+        m['_bypass_substitute'] = True
+    # D-374 (MM-5): a switch with the hit is the engine's own switch after the move (Battle::forced_switch): the user
+    # leaving (selfSwitch: U-TURN, VOLT SWITCH) or the target forced out (forceSwitch: DRAGON TAIL, CIRCLE THROW).
+    if m.get('selfSwitch') is True:
+        m['_self_switch'] = True
+    if m.get('forceSwitch') is True:
+        m['_force_switch'] = True
+    if set(raw_keys) & SWITCHING and not (m.get('_self_switch') or m.get('_force_switch')):
+        return None, f"a switch of its own kind ({sorted(set(raw_keys) & SWITCHING)})"
     other = sorted(set(raw_keys) - SAFE)
     if other:
         return None, 'fields FireRed has no command for: ' + ', '.join(other)
     if set(m.get('self') or {}) - {'boosts', 'volatileStatus'}:
         return None, f"the user's own extra {sorted(m['self'])}"
     sec = m.get('secondary') or {}
-    if len(m.get('secondaries') or []) > 1:
-        return None, 'more than one secondary effect'
-    if set(sec) - {'chance', 'status', 'boosts', 'volatileStatus'}:
+    secs = m.get('secondaries') or []
+    if len(secs) > 1:
+        flinch = [x for x in secs if x.get('volatileStatus') == 'flinch' and set(x) == {'chance', 'volatileStatus'}]
+        status = [x for x in secs if set(x) == {'chance', 'status'} and x['status'] in STATUS_HIT]
+        if len(secs) == 2 and len(flinch) == 1 and len(status) == 1 and not m.get('defrost'):
+            # MA-3 part 2b: the status by FireRed's _HIT effect and its chance; the flinch, rolled apart, after the
+            # script (the fangs).
+            m['secondary'] = sec = status[0]
+            m['_extra_secondaries'] = [{'effect': 'flinch', 'chance': flinch[0]['chance']}]
+        else:
+            return None, 'more than one secondary effect'
+    if set(sec) - {'chance', 'status', 'boosts', 'volatileStatus', 'self'}:
         return None, f'a secondary FireRed has no effect for ({sorted(sec)})'
     selfb = (m.get('self') or {}).get('boosts')
     selfv = (m.get('self') or {}).get('volatileStatus')
@@ -92,8 +121,18 @@ def effect_of(m, raw_keys=()):
     if not damaging:
         if extras or sec or selfb or selfv or crit or vol or m.get('status'):
             return None, 'a status move with more than one stat change'
-        if not boosts or len(boosts) != 1:
-            return None, 'a status move without exactly one stat change'
+        if not boosts:
+            return None, 'a status move without a stat change'
+        if any(k not in STAT or abs(v) > 2 or v == 0 for k, v in boosts.items()):
+            return None, f'a stat change FireRed has no effect for ({boosts})'
+        first = next(k for k in BOOST_ORDER if k in boosts)
+        if len(boosts) > 1:
+            # MA-3 part 2: the first change (Showdown's order) by FireRed's effect, the rest after the script.
+            n = boosts[first]
+            if (n > 0) != (m.get('target') == 'self'):
+                return None, 'a raise on the foe or a drop on the user'
+            m['_extras'] = stat_extras({k: v for k, v in boosts.items() if k != first}, m.get('target') == 'self')
+            return f"EFFECT_{STAT[first]}_{'UP' if n > 0 else 'DOWN'}{'_2' if abs(n) == 2 else ''}", None
         (stat, n), = boosts.items()
         if stat not in STAT or n not in (-2, -1, 1, 2):
             return None, f'a stat change FireRed has no effect for ({stat} {n})'
@@ -104,23 +143,43 @@ def effect_of(m, raw_keys=()):
         return None, "a damaging move with a status move's fields"
     # Damaging: at most one extra; a raised critical ratio alone, or with a poison chance (POISON TAIL's shape).
     kinds = len(extras) + bool(sec) + bool(selfb) + bool(selfv) + bool(vol)
+    # D-374 (design 2b, the parameter leftovers: FLARE BLITZ): recoil with one secondary is the secondary's FireRed
+    # effect (FLAME WHEEL's, which also thaws the user) with the recoil's share on the row, taken after the script.
+    if extras == ['recoil'] and sec and kinds == 2:
+        rest = {k: v for k, v in m.items() if k != 'recoil'}
+        effect, why = effect_of(rest, raw_keys)
+        if effect:
+            m.update({k: v for k, v in rest.items() if k.startswith('_')})
+            m['_recoil'] = m['recoil']
+        return effect, why
     if kinds > 1:
         return None, 'more than one extra'
     if crit and kinds and not (sec.get('status') == 'psn' and set(sec) <= {'chance', 'status'}):
         return None, 'a raised critical ratio with another extra'
     if m.get('drain'):
-        return ('EFFECT_ABSORB', None) if m['drain'] == [1, 2] else (None, f"drain {m['drain']}")
+        # MA-3 part 2b: a share other than a half rides on the row (DRAINING KISS 3/4), read where FireRed halves.
+        if m['drain'] != [1, 2]:
+            m['_drain'] = m['drain']
+        return 'EFFECT_ABSORB', None
     if m.get('recoil'):
         r = m['recoil']
         if r == [1, 4]:
             return 'EFFECT_RECOIL', None
         if r in ([33, 100], [1, 3]):
             return 'EFFECT_DOUBLE_EDGE', None
-        return None, f'recoil {r}'
+        # MA-3 part 2b: another share rides on the row (HEAD SMASH 1/2), read where FireRed takes the recoil.
+        m['_recoil'] = r
+        return 'EFFECT_RECOIL', None
     if m.get('multihit'):
         return ('EFFECT_DOUBLE_HIT', None) if m['multihit'] == 2 else (None, f"{m['multihit']} hits")
     if selfb:
-        return ('EFFECT_OVERHEAT', None) if selfb == {'spa': -2} else (None, f"the user's own stat change {selfb}")
+        if selfb == {'spa': -2}:
+            return 'EFFECT_OVERHEAT', None
+        if any(k not in STAT_ID or abs(v) > 2 for k, v in selfb.items()):
+            return None, f"the user's own stat change {selfb}"
+        # MA-3 part 2: a hit, then the user's own changes, certain (CLOSE COMBAT, HAMMER ARM, DRAGON ASCENT).
+        m['_extras'] = stat_extras(selfb, True)
+        return ('EFFECT_QUICK_ATTACK' if (m.get('priority') or 0) > 0 else 'EFFECT_HIT'), None
     if selfv:
         return ('EFFECT_RECHARGE', None) if selfv == 'mustrecharge' else (None, f'self {selfv}')
     if vol:
@@ -148,6 +207,16 @@ def effect_of(m, raw_keys=()):
             (stat, n), = b.items()
             if stat in STAT and n == -1:
                 return f'EFFECT_{STAT[stat]}_DOWN_HIT', None
+        own = (sec.get('self') or {}).get('boosts')
+        if set(sec) <= {'chance', 'boosts', 'self'} and bool(b) != bool(own) and set(sec.get('self') or {}) <= {'boosts'}:
+            changes = own or b
+            if all(k in STAT_ID and 0 < abs(v) <= 2 for k, v in changes.items()):
+                # MA-3 part 2: a hit, then the change by the secondary's chance (CHARGE BEAM, POWER-UP PUNCH, FLAME
+                # CHARGE on the user; ACID SPRAY's -2 on the target); 100 is certain.
+                chance = sec.get('chance', 100)
+                m['_extras'] = stat_extras(changes, bool(own), 0 if chance >= 100 else chance)
+                m['_no_secondary_chance'] = True
+                return ('EFFECT_QUICK_ATTACK' if (m.get('priority') or 0) > 0 else 'EFFECT_HIT'), None
         return None, f'secondary {sec}'
     if crit:
         return 'EFFECT_HIGH_CRITICAL', None
@@ -187,13 +256,27 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     extra = {CLASS_B_FIELDS[k]: v for k, v in m.items() if k in CLASS_B_FIELDS and v not in (None, False)}
     if effect == 'EFFECT_TRAP':
         extra['trap_line'] = 'STRINGID_MODERN_TRAP_' + sid.upper()
+    if m.get('_extras'):
+        extra['extra_stat_changes'] = m['_extras']
+    if m.get('_extra_secondaries'):
+        extra['extra_secondaries'] = m['_extra_secondaries']
+    if m.get('_drain'):
+        extra['drain'] = m['_drain']
+    if m.get('_recoil'):
+        extra['recoil'] = m['_recoil']
+    if m.get('_bypass_substitute'):
+        extra['bypass_substitute'] = True
+    if m.get('_self_switch'):
+        extra['self_switch'] = True
+    if m.get('_force_switch'):
+        extra['force_switch'] = True
     return {**extra,
         'effect': effect, 'power': m.get('basePower') or 0, 'type': 'TYPE_' + m['type'].upper(),
         # FireRed's table writes 0 for a move that never misses.
         'accuracy': 0 if acc is True else acc, 'pp': m['pp'],
         # The simulator's chance; with none, the chance the effect itself carries in FireRed (every FireRed move with
         # it has the same one: EFFECT_TRAP's and EFFECT_OVERHEAT's 100), which its script's secondary reads.
-        'secondaryEffectChance': sec.get('chance', (fixed_chance or {}).get(effect, 0)),
+        'secondaryEffectChance': 0 if m.get('_no_secondary_chance') else sec.get('chance', (fixed_chance or {}).get(effect, 0)),
         'target': TARGET[m.get('target')], 'priority': m.get('priority') or 0,
         'flags': fire, 'showdown': sid, 'from': source,
         # The name in the battle's lines, in capitals as FireRed writes its moves' (MM-11: the English name).
@@ -220,9 +303,12 @@ def class_a(src, added, fire_moves):
     out, left = {}, {}
     for name, a in sorted(added.items()):
         sid, source = a['showdown'], a['from']
+        special = None
         if a['code']:
-            left[name] = 'code of its own in the simulator'
-            continue
+            special = special_of('\n'.join(files[f].get(sid, '') for f in ['gen9'] + CHAINS.get(source, [])))
+            if special is None:
+                left[name] = 'code of its own in the simulator'
+                continue
         # The entry along its chain: each link's fields laid over the base's (Showdown's inherit), and every field
         # any link names counted for SAFE.
         m, keys = {}, set()
@@ -230,6 +316,8 @@ def class_a(src, added, fire_moves):
             text = files[f].get(sid)
             if text is None:
                 continue
+            if special:
+                text = strip_code(text)
             keys.update(re.findall(r'(?m)^\t\t(\w+):', text))
             m.update(literal(text))
         m.pop('inherit', None)
@@ -240,13 +328,57 @@ def class_a(src, added, fire_moves):
             left[name] = f"target {m.get('target')} (a partner or the field: MM-6, MM-8)"
             continue
         effect, why = effect_of(m, keys)
+        if special:
+            effect, why = special[0], None
         if effect and effect not in proved:
             effect, why = None, f'{effect} has no script of its own in FireRed (no FireRed move uses it)'
         if effect:
             out[name] = row(m, effect, sid, source, kings_rock, fixed_chance)
+            if special:
+                for k, v in (special[1] if isinstance(special[1][0], tuple) else (special[1],)):
+                    out[name][k] = v
         else:
             left[name] = why
     return out, left
+
+
+# D-374 (design 2b): code the engine plays, recognised by the pinned source's own text. Each names the FireRed effect
+# the row takes and its own part on the row (read by the engine); a move whose code matches none, or more than one,
+# stays left.
+SPECIALS = [
+    # CLEAR SMOG (family 6): after the hit, the target's stat changes cleared (FireRed's HAZE, on the target alone).
+    (r'onHit\(target\) \{\s*target\.clearBoosts\(\);', 'EFFECT_HIT', ('clear_target_stages', True)),
+    # ROOST (family 3): RECOVER's heal; the user's FLYING type set aside until the turn ends (CF-4).
+    (r"self: \{\s*volatileStatus: 'roost',", 'EFFECT_RESTORE_HP', ('roost', True)),
+    # SUCKER PUNCH (family 5): fails unless the target chose a damaging move this turn and has not moved yet.
+    (r"move\.category === 'Status' && move\.id !== 'mefirst'\) \|\| target\.volatiles\['mustrecharge'\]", 'EFFECT_QUICK_ATTACK',
+     ('test', 'target_attacking')),
+    # CELEBRATE (CF-7): no test and no effect: its own line in place of SPLASH's.
+    (r"this\.add\('-activate', target, 'move: Celebrate'\)", 'EFFECT_SPLASH', ('line', 'STRINGID_MODERN_CELEBRATE')),
+    # STEALTH ROCK (family 2): SPIKES' path (set on the foe's side, fails while up) with its own side condition and line.
+    (r"sideCondition: 'stealthrock'", 'EFFECT_SPIKES', (('side_condition', 'stealthrock'), ('line', 'STRINGID_MODERN_STEALTH_ROCK'))),
+]
+
+
+def strip_code(text):
+    """A code move's entry without its callbacks and its condition block, for its plain fields (SPECIALS only)."""
+    out, skip = [], False
+    for line in text.split('\n'):
+        if skip:
+            if line.startswith('\t\t}'):
+                skip = False
+            continue
+        if re.match(r'\t\t\w+\(.*\) \{', line) or re.match(r'\t\tcondition: \{', line):
+            skip = not line.rstrip().endswith('},')
+            continue
+        out.append(line)
+    return '\n'.join(out)
+
+
+def special_of(text):
+    """(effect, (field, value)) for code that matches exactly one of SPECIALS, else None."""
+    found = [(e, f) for p, e, f in SPECIALS if re.search(p, text)]
+    return found[0] if len(found) == 1 else None
 
 
 def document(rows_out, left):

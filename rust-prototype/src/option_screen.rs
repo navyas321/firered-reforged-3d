@@ -36,7 +36,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F13, "RULES", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
-        row(KeyCode::F16, "PHYSICAL / SPECIAL", "Each move is physical or special by itself, as in later games. Off: by its type, as in FireRed."),
+        row(KeyCode::F16, "MODERN BATTLES", "ON: battles as in today's games: moves physical or special by themselves; today's stats, numbers and types. OFF: FireRed's."),
         row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
         // D-297 (RULES ES-1).
         row(KeyCode::F25, "EXP. SHARE", "ON: Pokémon in your team that did not battle get half the EXP. OFF: as in FireRed, only a Pokémon holding the EXP. SHARE."),
@@ -64,7 +64,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ]),
     ("ADVANCED", &[
         row(KeyCode::Digit0, "STORY SCRIPTS", "FireRed's scripts for people, signs and events."),
-        row(KeyCode::KeyM, "MAP SCENES", "People walk and scenes play out on the map."),
+        // PA-5 (0.9.0 C-3): people walk by their own FireRed movement either way; this row keeps only the scenes.
+        row(KeyCode::KeyM, "MAP SCENES", "Scenes start by themselves on the map: events where you step, trainers who see you."),
         row(KeyCode::KeyY, "QUICK START", "Start with a team, items and the POKéDEX, for testing."),
         row(KeyCode::Digit8, "PRACTICE BATTLE", "B starts a battle anywhere, for testing."),
         row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),
@@ -219,7 +220,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         .into()),
         "BOXES FROM THE MENU" => Some(on_off(rules.boxes_from_menu)),
         "REMEMBER MOVES" => Some(on_off(rules.remember_moves)),
-        "PHYSICAL / SPECIAL" => Some(on_off(rules.split)),
+        "MODERN BATTLES" => Some(on_off(rules.split)),
         "AUTOSAVE" => Some(on_off(rules.autosave())),
         "EXP. SHARE" => Some(on_off(rules.exp_share())),
         _ => None,

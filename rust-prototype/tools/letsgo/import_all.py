@@ -26,6 +26,26 @@ SEED = [
 ]
 
 
+def heavy_lock():
+    """The machine lock (LG-19, tools/pc_lock.py): an import is a heavy job, one at a time on this PC. Only in the
+    developers' checkout, where tools/pc_lock.py exists and the repository root holds .git. Setup's own import runs
+    from the importer folder Setup unpacks (make_payload.py copies named files and tools/letsgo/*.py only, so there is
+    no pc_lock.py, and no .git): there this does nothing at all, and Setup's import is exactly what it was. A caller
+    that already holds the slot (env FR3D_PC_LOCK_HELD names it) is not made to wait for itself (pc_lock.enter)."""
+    import contextlib
+    if not os.path.exists(os.path.join(os.path.dirname(ROOT), '.git')):
+        return contextlib.nullcontext()
+    tools = os.path.dirname(HERE)
+    if not os.path.exists(os.path.join(tools, 'pc_lock.py')):
+        return contextlib.nullcontext()
+    sys.path.insert(0, tools)
+    try:
+        from pc_lock import pc_lock
+    finally:
+        sys.path.remove(tools)
+    return pc_lock('heavy', 'import_all.py')
+
+
 def seed_manifest():
     path = os.path.join(MODELS, 'slice-models.json')
     existing = []
@@ -68,4 +88,5 @@ def main(romfs):
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
-    main(sys.argv[1])
+    with heavy_lock():
+        main(sys.argv[1])
