@@ -54,7 +54,10 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # Routes 8 and 7 (nothing new) and CELADON CITY: the trainers' KANGASKHAN, TANGELA, VICTREEBEL, VILEPLUME.
                      'Kangaskhan', 'Tangela', 'Victreebel', 'Vileplume',
                      # The CYCLING ROAD (Routes 16 to 18): the wild DODUO and DODRIO, the trainers' MACHAMP and NINETALES.
-                     'Doduo', 'Dodrio', 'Machamp', 'Ninetales']
+                     'Doduo', 'Dodrio', 'Machamp', 'Ninetales',
+                     # Routes 12 to 15 (FUCHSIA CITY: nothing new): the wild DITTO, the trainers' FARFETCH'D, HITMONCHAN,
+                     # HITMONLEE, MAGIKARP and WIGGLYTUFF.
+                     'Ditto', 'Farfetchd', 'Hitmonchan', 'Hitmonlee', 'Magikarp', 'Wigglytuff']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
