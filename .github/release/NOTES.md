@@ -6,12 +6,16 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.6
+### What's new in 0.8.0
+
+- **MEOWTH's eyes are both open.** 0.7.6's Setup left out the correction that opens them, so one stayed half shut. Setup makes the Pokémon again by itself when you update.
+
+### In 0.7.6: every town reads as it plays, and people look like themselves
 
 - **Every town and route reads the way it plays.** What 0.7.4 did for Pallet Town and Route 1 now holds from Viridian City on: where something stops you, something stands there (a tree, undergrowth or stone, never open-looking ground); every building has its doorway on the tile you walk in by, one opening for one doorway, and gates and cave mouths sit in a porch; ledges show a lip from above.
 - **People look like themselves.** Mom, the nurses, clerks, trainers and townspeople are drawn with Let's Go's own model of each.
 - **Everyone stands on the ground.** All 151 Pokémon and every person were measured against the floor they stand on, and none is sunk.
-- **GASTLY and MEOWTH have their eyes.** GASTLY showed no face at all, in battle and in its pictures.
+- **GASTLY has its eyes.** GASTLY showed no face at all, in battle and in its pictures. MEOWTH's eyes were meant to be put right too, but that correction did not reach this version's Setup: one of its eyes is still half shut, as in 0.7.5. It comes with 0.8.0.
 - **Nineteen Pokémon move as they should.** CATERPIE, BUTTERFREE, WEEDLE, KAKUNA, BEEDRILL, GLOOM, VENONAT, MACHAMP, MUK, GASTLY, VOLTORB, KOFFING, STARYU, STARMIE, KABUTO and KABUTOPS played every animation one off: they stood in their landing pose, attacked when they were hurt and winced when they fainted. METAPOD, MR. MIME and DITTO stood the same way for everything.
 - **Fixed: MAGNEMITE had no picture in the menus.** Every Pokémon's portrait is drawn, and a portrait shows the Pokémon at the moment its face is most level.
 - **The POKéDEX shows each Pokémon whole and in the middle.** The turning model was small and off to one side for many, and MAGNEMITE, BUTTERFREE and BEEDRILL were cut by the edge. Now none is cut at any moment of its turn, and the model moves as it turns.
