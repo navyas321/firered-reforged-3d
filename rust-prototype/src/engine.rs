@@ -1929,7 +1929,10 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     let before = b.mons[actor].stages;
     let pile = b.stockpile[actor];
     let move_id = r.move_id.clone();
+    b.current_move = move_id.clone();
     let r = interpret(b, data, r, slot)?;
+    // A called move (METRONOME, ASSIST, NATURE POWER) leaves gCurrentMove the called one.
+    b.current_move = r.move_id.clone();
     if b.modern_details {
         modern_stockpile(b, actor, pile);
         modern_extra_boosts(b, actor, &move_id, before, &r.out);
@@ -3750,10 +3753,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "openpartyscreen" => {
                 let side = who(&r, arg(0));
                 let able = |b: &Battle, i: usize| i != b.party_active[side] && b.party_order[side].get(i).is_some_and(|m| m.hp != 0);
+                // BL-3150: the player's choice (asked here, in the middle of the move, when the screen asks: the run
+                // stops for it, Battle::awaiting_pick); a trainer's is FireRed's GetMostSuitableMonToSwitchInto
+                // (OpponentHandleChoosePokemon, battle_controller_opponent.c 1410-1443).
                 let slot = if side == 0 {
+                    if b.baton_target[0].is_none() && b.ask_mid_move && (0..b.party_order[0].len()).any(|i| able(b, i)) {
+                        b.awaiting_pick = true;
+                        return Err(AWAITING_PICK.into());
+                    }
                     b.baton_target[0].take().filter(|&i| able(b, i))
                 } else {
-                    (0..b.party_order[side].len()).find(|&i| able(b, i))
+                    let slots: Vec<usize> = (0..b.party_order[side].len()).filter(|&i| able(b, i)).collect();
+                    let mons: Vec<&battle::Mon> = slots.iter().map(|&i| &b.party_order[side][i]).collect();
+                    most_suitable_switch_in(b, data, side, &mons)?.map(|k| slots[k])
                 };
                 match slot {
                     Some(slot) => b.forced_switch[side] = Some(slot),
@@ -5704,7 +5716,17 @@ const AI_DISCOURAGED: [&str; 12] = [
 /// CalculateBaseDamage with no dynamic power, no critical hit and no random roll (the sports and the pinch
 /// abilities in it), then STAB and the type chart. `weather` is gBattleWeather.
 fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str, split: bool, weather: u16, foe_side: u32) -> Result<i64, String> {
-    let mv = move_of(data, id)?;
+    ai_damage_as(data, user, foe, id, id, split, weather, foe_side)
+}
+
+/// AI_CalcDmg for `base_id` (gCurrentMove: its power, type and class go into CalculateBaseDamage), then TypeCalc for
+/// `typed_id` (battle_script_commands.c 1455-1511: its STAB by the user's types, LEVITATE and the type chart; STRUGGLE
+/// returns at once). The two are one move but for GetMostSuitableMonToSwitchInto, which weighs each candidate's moves
+/// on the damage of the battler leaving with the last move used.
+#[allow(clippy::too_many_arguments)]
+fn ai_damage_as(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, base_id: &str, typed_id: &str, split: bool, weather: u16, foe_side: u32) -> Result<i64, String> {
+    let mv = move_of(data, base_id)?;
+    let id = base_id;
     let mut power = mv.power;
     if (mv.move_type == 13 && (user.status3 | foe.status3) & STATUS3_MUDSPORT != 0) || (mv.move_type == 10 && (user.status3 | foe.status3) & STATUS3_WATERSPORT != 0) {
         power /= 2;
@@ -5719,14 +5741,115 @@ fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str,
     if user.status3 & STATUS3_CHARGED_UP != 0 && mv.move_type == 13 {
         damage *= 2; // AI_CalcDmg 1234-1235
     }
-    if user.types.contains(&mv.move_type) {
+    if typed_id == "MOVE_STRUGGLE" {
+        return Ok(damage);
+    }
+    let typed = move_of(data, typed_id)?;
+    if user.types.contains(&typed.move_type) {
         damage = damage * 15 / 10;
     }
-    if !(foe.ability == 26 && mv.move_type == 4) {
+    if !(foe.ability == 26 && typed.move_type == 4) {
         let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
-        damage = type_walk(&type_table(data)?, damage, 0, mv.move_type, foe.types, foresight, u32::from(mv.power)).0;
+        damage = type_walk(&type_table(data)?, damage, 0, typed.move_type, foe.types, foresight, u32::from(typed.power)).0;
     }
     Ok(damage)
+}
+
+/// What Cmd_openpartyscreen returns when the player is to choose in the middle of the move (Battle::ask_mid_move).
+pub const AWAITING_PICK: &str = "the player chooses who comes in";
+
+/// TypeCalc's flags (battle_script_commands.c 1455-1511) for `id` from `user` at `foe`: STRUGGLE none; a GROUND move at
+/// LEVITATE missed; else the type chart's (FORESIGHT's mark stops the walk at a foreseen foe).
+fn type_calc_flags(data: &BattleData, table: &[(u8, u8, u8)], foe: &battle::Mon, id: &str) -> Result<u8, String> {
+    if id == "MOVE_STRUGGLE" {
+        return Ok(0);
+    }
+    let mv = move_of(data, id)?;
+    if foe.ability == 26 && mv.move_type == 4 {
+        return Ok(MISSED | DOESNT_AFFECT_FOE);
+    }
+    let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
+    Ok(type_walk(table, 0, 0, mv.move_type, foe.types, foresight, u32::from(mv.power)).1)
+}
+
+/// ModulateByTypeEffectiveness (battle_ai_switch_items.c 404-426): `var` times each chart entry of `atk` against the
+/// types `def` (the second only when it differs), FORESIGHT's mark passed over, in u8.
+fn modulate_by_type_effectiveness(table: &[(u8, u8, u8)], atk: u8, def: [u8; 2], mut var: u8) -> u8 {
+    for &(a, d, mul) in table {
+        if a == FORESIGHT || a != atk {
+            continue;
+        }
+        if d == def[0] {
+            var = (u32::from(var) * u32::from(mul) / 10) as u8;
+        }
+        if d == def[1] && def[0] != def[1] {
+            var = (u32::from(var) * u32::from(mul) / 10) as u8;
+        }
+    }
+    var
+}
+
+/// BL-3150: the Pokemon a trainer sends in, of `candidates` (its Pokemon able to come in, in party order): FireRed's
+/// GetMostSuitableMonToSwitchInto (battle_ai_switch_items.c 428-543, a single battle) and OpponentHandleChoosePokemon's
+/// fallback (battle_controller_opponent.c 1414-1435), under both rule sets. The leaving battler is `b.mons[side]`
+/// (gActiveBattler: fainted or passing), the player's battler the opposing one. First the candidate whose types the
+/// opposing battler's two types hit hardest (ModulateByTypeEffectiveness, each type in turn, starting from 10; the first
+/// of equals; 0 never chosen), if one of its moves is super effective at the opposing battler (TypeCalc's flag); else
+/// that one is passed over and the next tried. With none, the one whose move does the most damage, each move other
+/// than one of power 1 weighed as AI_CalcDmg of the LEAVING battler with gCurrentMove (b.current_move) and TypeCalc of
+/// that move (FireRed's own reading, kept), the best kept in a u8 as FireRed keeps it; none, the first able one.
+/// The index into `candidates`; None when there are none.
+pub fn most_suitable_switch_in(b: &Battle, data: &BattleData, side: usize, candidates: &[&battle::Mon]) -> Result<Option<usize>, String> {
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let table = type_table(data)?;
+    let (leaving, foe) = (&b.mons[side], &b.mons[1 - side]);
+    let moves = |c: &battle::Mon| c.moves.iter().take(4).filter(|m| m.as_str() != "MOVE_NONE").cloned().collect::<Vec<_>>();
+    let mut invalid = vec![false; candidates.len()];
+    loop {
+        let mut best: (u8, Option<usize>) = (0, None);
+        for (i, c) in candidates.iter().enumerate() {
+            if invalid[i] {
+                continue;
+            }
+            let mut type_dmg = 10u8;
+            for atk in foe.types {
+                type_dmg = modulate_by_type_effectiveness(&table, atk, c.types, type_dmg);
+            }
+            if best.0 < type_dmg {
+                best = (type_dmg, Some(i));
+            }
+        }
+        let Some(i) = best.1 else { break };
+        let mut super_effective = false;
+        for m in moves(candidates[i]) {
+            if type_calc_flags(data, &table, foe, &m)? & SUPER_EFFECTIVE != 0 {
+                super_effective = true;
+                break;
+            }
+        }
+        if super_effective {
+            return Ok(Some(i));
+        }
+        invalid[i] = true;
+    }
+    // The damage pass: gCurrentMove's AI_CalcDmg, no dynamic power, no critical hit (538-541's resets).
+    let current = if b.current_move.is_empty() || move_of(data, &b.current_move).is_err() { "MOVE_NONE" } else { b.current_move.as_str() };
+    let weather = if weather_has_effect2(b) { b.weather } else { 0 };
+    let foe_side = 1 - side;
+    let side_status = u32::from(b.reflect_turns[foe_side] != 0) | u32::from(b.light_screen_turns[foe_side] != 0) << 1;
+    let (mut best_dmg, mut best_id) = (0u8, None);
+    for (i, c) in candidates.iter().enumerate() {
+        for m in moves(c) {
+            let damage = if move_of(data, &m)?.power != 1 { ai_damage_as(data, leaving, foe, current, &m, b.split, weather, side_status)? } else { 0 };
+            if i64::from(best_dmg) < damage {
+                best_dmg = damage as u8;
+                best_id = Some(i);
+            }
+        }
+    }
+    Ok(Some(best_id.unwrap_or(0)))
 }
 
 /// Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 966-1028): MOVE_POWER_DISCOURAGED for a move of
