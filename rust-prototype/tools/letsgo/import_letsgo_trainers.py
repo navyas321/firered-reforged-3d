@@ -8,7 +8,9 @@ clips, things as they are; a row that names its standing clip (PM-9) gets that c
 (assets/letsgo/kit, made by import_letsgo_kit.py first) are listed by path, with the row's size. Each model is
 an entry of assets/models/slice-models.json under the key the game looks up (src/people_models.rs, the same
 rule as model_key below). Models use the same 0.01 scale as the Let's Go scenery so proportions match the
-world. The previous GLB of a key is kept as <key>/source/<key>_previous.glb.
+world. Each stands its usual lowest point in its standing clip on its origin, which the game stands on the ground
+(char2glb.convert(stand=True), D-318; floor_check.py measures it). The previous GLB of a key is kept as
+<key>/source/<key>_previous.glb.
 """
 import os, sys, json, shutil, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -101,11 +103,11 @@ def main(romfs):
         tmp = dst + '.new'
         try:
             try:
-                info = char2glb.convert(src, tmp, clips=clips_for(src, row))
+                info = char2glb.convert(src, tmp, clips=clips_for(src, row), stand=True)
             except ValueError as e:
                 if 'no walk/run loops' not in str(e):
                     raise
-                info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True))
+                info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True), stand=True)
                 print(key, 'clips by name:', info['clips'])
         except Exception as e:
             failed.append((key, e))
