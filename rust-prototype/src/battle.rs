@@ -1885,6 +1885,9 @@ pub struct Battle {
     #[serde(default)]
     pub safeguard_turns: [u8; 2],
     /// gWishFutureKnock.wishCounter: the turns until a WISH comes true (2 when made, ENDTURN_WISH counts down).
+    /// gDisableStructs' stockpileCounter: STOCKPILE's count (0 to 3), lost on a switch.
+    #[serde(default)]
+    pub stockpile: [u8; 2],
     #[serde(default)]
     pub wish_counter: [u8; 2],
     /// The name the line gives the one who wished (PREPARE_MON_NICK_WITH_PREFIX_BUFFER of wishMonId).
@@ -2192,6 +2195,7 @@ impl Battle {
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
+            stockpile: [0; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2283,6 +2287,7 @@ impl Battle {
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
+            stockpile: [0; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2362,6 +2367,7 @@ impl Battle {
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
+            stockpile: [0; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2942,6 +2948,7 @@ impl Battle {
         self.disable_timer[side] = 0;
         self.choiced_move[side] = None;
         self.taunt_timer[side] = 0;
+        self.stockpile[side] = 0;
         self.encored_move[side] = None;
         self.encore_pos[side] = 0;
         self.encore_timer[side] = 0;

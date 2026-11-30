@@ -582,7 +582,8 @@ fn args_built(op: &str, args: &[String]) -> bool {
                 && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some())
                     || (a(1) == "gMoveResultFlags" && result_flag(a(2)).is_some())
                     || (a(1) == "gBattleOutcome" && a(2).parse::<usize>().is_ok())
-                    || (a(1) == "gBattleCommunication" && a(2).parse::<usize>().is_ok()))
+                    || (a(1) == "gBattleCommunication" && a(2).parse::<usize>().is_ok())
+                    || (a(1) == "cMISS_TYPE" && a(2) == "B_MSG_PROTECTED"))
         }
         "jumpifstatus" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status1_bits(a(1)).is_some(),
         "jumpifstat" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && compare(a(1), 0, 0).is_some() && stat_id(a(2)).is_some_and(|s| s > 0) && stage_value(a(3)).is_some(),
@@ -1762,6 +1763,57 @@ fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usi
     interpret(b, data, r, 0).map(|_| ())
 }
 
+/// CalculateBaseDamage (pokemon.c 2392-2652) for the move `r` runs: its power (a dynamic one first) with the sports'
+/// and the pinch abilities' changes, the screen of its branch, the held items on the raw stats, then the formula.
+/// damagecalc multiplies it; SPIT UP (stockpiletobasedamage) takes it times the stockpile.
+fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usize) -> Result<u32, String> {
+    let physical = physical(b, r)?;
+    let weather = if weather_has_effect2(b) { b.weather } else { 0 };
+    let mut power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
+    // CalculateBaseDamage (pokemon.c 2492-2495): MUD SPORT on any battler halves an ELECTRIC move's
+    // power, WATER SPORT a FIRE move's (ABILITYEFFECT_FIELD_SPORT, no HP test).
+    if b.modern_details {
+        // MB-8: the newest games' field sports take an ELECTRIC / FIRE move's power to 1352/4096
+        // (Showdown chainModify([1352, 4096]), rounded half down as a modifier).
+        if (r.mv.move_type == 13 && b.modern_sports[0] != 0) || (r.mv.move_type == 10 && b.modern_sports[1] != 0) {
+            power = battle::modern_modify(u32::from(power), 1352, 4096) as u16;
+        }
+    } else if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
+        || (r.mv.move_type == 10 && b.mons.iter().any(|m| m.status3 & STATUS3_WATERSPORT != 0))
+    {
+        power /= 2;
+    }
+    // OVERGROW, BLAZE, TORRENT, SWARM (pokemon.c 2496-2503): at a third of the most HP or less, a GRASS,
+    // FIRE, WATER or BUG move of the user's has half again its power.
+    let user = &b.mons[actor];
+    if user.hp <= user.stats[0] / 3 && matches!((user.ability, r.mv.move_type), (65, 12) | (66, 10) | (67, 11) | (68, 6)) {
+        power = (150 * u32::from(power) / 100) as u16;
+    }
+    // REFLECT halves the physical branch, LIGHT SCREEN the special (by the split's branch, RULES s3).
+    let screen = if physical { b.reflect_turns[r.foe] != 0 } else { b.light_screen_turns[r.foe] != 0 };
+    // CalculateBaseDamage's held items (pokemon.c 2450-2477), on the raw stats before GUTS: the attacker's
+    // type boost, then each kind's own item and CHOICE BAND's Attack (the in-battle kinds; built items
+    // only, D-275). The formula then reads copies with those stats.
+    let (ah, dh) = (built_held(b, data, actor), built_held(b, data, r.foe));
+    let (mut atk, mut def) = (b.mons[actor].clone(), b.mons[r.foe].clone());
+    let (attack, sp_attack) = crate::engine_items::type_boost(ah.as_ref(), r.mv.move_type, atk.stats[1], atk.stats[4]);
+    let held_stats = crate::engine_items::Stats { attack, defense: def.stats[2], sp_attack, sp_defense: def.stats[5] };
+    let s = crate::engine_items::stat_items((ah.as_ref(), &atk.species), (dh.as_ref(), &def.species), false, held_stats);
+    (atk.stats[1], atk.stats[4], def.stats[2], def.stats[5]) = (s.attack, s.sp_attack, s.defense, s.sp_defense);
+    let base = if b.modern_formula {
+        // MB-3: the newest games' order; the screen waits for the end (adjustnormaldamage).
+        r.modern_screen = screen && !r.out.critical;
+        // MB-4: one and a half times for a critical hit with Modern's critical hits, else FireRed's two.
+        let crit = if b.modern_crit { (3, 2) } else { (2, 1) };
+        // MB-6: the burn's ATTACK cut waits for the end too (modern_final), with Modern's status rules.
+        r.modern_burn = b.modern_status && physical && atk.status & (1 << 4) != 0 && atk.ability != 62;
+        battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status)
+    } else {
+        battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen)
+    };
+    Ok(base)
+}
+
 /// The script interpreter: runs from `r.pc` to the script's end (`slot` is the move's, for ppreduce).
 fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Result<Run, String> {
     let actor = r.actor;
@@ -1984,6 +2036,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // gBattleOutcome stays 0 in a script: the battle's result is worked out after (M4 note 10).
                     "gBattleOutcome" => (0, arg(2).parse().ok()),
                     "gBattleCommunication" => (r.comm0, arg(2).parse().ok()),
+                    // cMISS_TYPE: SPIT UP's script asks whether the foe protected itself (B_MSG_PROTECTED, 1).
+                    "cMISS_TYPE" => (r.miss_type, (arg(2) == "B_MSG_PROTECTED").then_some(1)),
                     other => return Err(format!("{}: jumpifbyte on {other} is not built yet", r.move_id)),
                 };
                 let y = y.ok_or_else(|| format!("{}: jumpifbyte value {}", r.move_id, arg(2)))?;
@@ -2374,50 +2428,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // sDMG_MULTIPLIER; STAB and the type come in typecalc, the random 85 to 100 in adjustnormaldamage, each
             // rounding where FireRed rounds. CHARGE and HELPING HAND are not built.
             "damagecalc" => {
-                let physical = physical(b, &r)?;
-                let weather = if weather_has_effect2(b) { b.weather } else { 0 };
-                let mut power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
-                // CalculateBaseDamage (pokemon.c 2492-2495): MUD SPORT on any battler halves an ELECTRIC move's
-                // power, WATER SPORT a FIRE move's (ABILITYEFFECT_FIELD_SPORT, no HP test).
-                if b.modern_details {
-                    // MB-8: the newest games' field sports take an ELECTRIC / FIRE move's power to 1352/4096
-                    // (Showdown chainModify([1352, 4096]), rounded half down as a modifier).
-                    if (r.mv.move_type == 13 && b.modern_sports[0] != 0) || (r.mv.move_type == 10 && b.modern_sports[1] != 0) {
-                        power = battle::modern_modify(u32::from(power), 1352, 4096) as u16;
-                    }
-                } else if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
-                    || (r.mv.move_type == 10 && b.mons.iter().any(|m| m.status3 & STATUS3_WATERSPORT != 0))
-                {
-                    power /= 2;
-                }
-                // OVERGROW, BLAZE, TORRENT, SWARM (pokemon.c 2496-2503): at a third of the most HP or less, a GRASS,
-                // FIRE, WATER or BUG move of the user's has half again its power.
-                let user = &b.mons[actor];
-                if user.hp <= user.stats[0] / 3 && matches!((user.ability, r.mv.move_type), (65, 12) | (66, 10) | (67, 11) | (68, 6)) {
-                    power = (150 * u32::from(power) / 100) as u16;
-                }
-                // REFLECT halves the physical branch, LIGHT SCREEN the special (by the split's branch, RULES s3).
-                let screen = if physical { b.reflect_turns[r.foe] != 0 } else { b.light_screen_turns[r.foe] != 0 };
-                // CalculateBaseDamage's held items (pokemon.c 2450-2477), on the raw stats before GUTS: the attacker's
-                // type boost, then each kind's own item and CHOICE BAND's Attack (the in-battle kinds; built items
-                // only, D-275). The formula then reads copies with those stats.
-                let (ah, dh) = (built_held(b, data, actor), built_held(b, data, r.foe));
-                let (mut atk, mut def) = (b.mons[actor].clone(), b.mons[r.foe].clone());
-                let (attack, sp_attack) = crate::engine_items::type_boost(ah.as_ref(), r.mv.move_type, atk.stats[1], atk.stats[4]);
-                let held_stats = crate::engine_items::Stats { attack, defense: def.stats[2], sp_attack, sp_defense: def.stats[5] };
-                let s = crate::engine_items::stat_items((ah.as_ref(), &atk.species), (dh.as_ref(), &def.species), false, held_stats);
-                (atk.stats[1], atk.stats[4], def.stats[2], def.stats[5]) = (s.attack, s.sp_attack, s.defense, s.sp_defense);
-                let base = if b.modern_formula {
-                    // MB-3: the newest games' order; the screen waits for the end (adjustnormaldamage).
-                    r.modern_screen = screen && !r.out.critical;
-                    // MB-4: one and a half times for a critical hit with Modern's critical hits, else FireRed's two.
-                    let crit = if b.modern_crit { (3, 2) } else { (2, 1) };
-                    // MB-6: the burn's ATTACK cut waits for the end too (modern_final), with Modern's status rules.
-                    r.modern_burn = b.modern_status && physical && atk.status & (1 << 4) != 0 && atk.ability != 62;
-                    battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status)
-                } else {
-                    battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen)
-                };
+                let base = calculate_base_damage(b, data, &mut r, actor)?;
                 r.damage = i64::from(base) * i64::from(r.multiplier);
                 // CHARGE doubles the user's ELECTRIC move (1217-1218).
                 if b.mons[actor].status3 & STATUS3_CHARGED_UP != 0 && r.mv.move_type == 13 {
@@ -2772,6 +2783,33 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_dmgtolevel: the damage is the user's level (SEISMIC TOSS, NIGHT SHADE).
             "dmgtolevel" => r.damage = i64::from(b.mons[actor].level),
+            // Cmd_stockpile (battle_script_commands.c 6568-6584): a fourth fails (MISSED, B_MSG_CANT_STOCKPILE); else one
+            // more, its count in the line (B_MSG_STOCKPILED).
+            "stockpile" => {
+                if b.stockpile[actor] == 3 {
+                    r.out.result |= MISSED;
+                    r.chooser = 1;
+                } else {
+                    b.stockpile[actor] += 1;
+                    r.buff1 = b.stockpile[actor].to_string();
+                    r.chooser = 0;
+                }
+            }
+            // Cmd_stockpiletobasedamage (6586-6609, SPIT UP): with none stockpiled it fails; else CalculateBaseDamage (no
+            // critical hit) times the count, unless the foe protected itself, and the count is spent either way. HELPING
+            // HAND's x1.5 is a double battle's.
+            "stockpiletobasedamage" => {
+                if b.stockpile[actor] == 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    if r.miss_type != 1 {
+                        let critical = std::mem::replace(&mut r.out.critical, false);
+                        r.damage = i64::from(calculate_base_damage(b, data, &mut r, actor)?) * i64::from(b.stockpile[actor]);
+                        r.out.critical = critical;
+                    }
+                    b.stockpile[actor] = 0;
+                }
+            }
             // Cmd_trywish (battle_script_commands.c 8899-8929). 0, WISH: fails while a wish is pending; else it comes true
             // at the end of the next turn (wishCounter 2), naming who wished. 1, BattleScript_WishComesTrue: half the
             // most HP back to the battler in that place (at least 1), or only the line when its HP is full.
@@ -3490,6 +3528,8 @@ const BUILT: &[&str] = &[
     "setyawn", "makevisible",
     // Engine tail: RECYCLE, WISH.
     "tryrecycleitem", "trywish",
+    // Engine tail: STOCKPILE, SPIT UP.
+    "stockpile", "stockpiletobasedamage",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -7601,6 +7641,50 @@ old {:?}", new.log, old.log);
     /// REFRESH clears a poison, burn or paralysis with its line, and fails with none. PSYCH UP copies the
     /// target's stages. OVERHEAT always lowers the user's SP. ATK by two after its hit. ANCIENT POWER raises
     /// all five of the user's stats one in ten times.
+    /// Engine tail: STOCKPILE counts to 3 with FireRed's lines and refuses a fourth; SPIT UP does CalculateBaseDamage
+    /// times the count (no random factor: two stockpiles do exactly twice one's damage), spends the count, and with
+    /// none fails with its line; a switch loses the count.
+    #[test]
+    fn stockpile_and_spit_up() {
+        let (d, all) = data();
+        for m in ["MOVE_STOCKPILE", "MOVE_SPIT_UP"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let fresh = || {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_STOCKPILE", "MOVE_SPIT_UP"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b
+        };
+        let mut b = fresh();
+        for n in 1..=3 {
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(lines(&b).last().cloned(), Some(format!("BULBASAUR STOCKPILED {n}!")));
+        }
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(lines(&b).last().map(String::as_str), Some("BULBASAUR can't STOCKPILE any more!"));
+        assert_eq!(b.stockpile[0], 3);
+        // SPIT UP with one, then with two: exactly twice the damage, the count spent each time.
+        let spit = |count: u8| {
+            let mut b = fresh();
+            b.stockpile[0] = count;
+            run_move(&mut b, &all, 0, 1).unwrap();
+            assert_eq!(b.stockpile[0], 0);
+            999 - b.mons[1].hp
+        };
+        let (one, two) = (spit(1), spit(2));
+        assert!(one > 0 && two == 2 * one, "{one} {two}");
+        // With none: its line, no damage.
+        let mut b = fresh();
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_eq!((b.mons[1].hp, lines(&b).last().map(String::as_str)), (999, Some("But it failed to SPIT UP a thing!")));
+    }
+
     /// Engine tail: WISH comes true at the end of the next turn, not this one: half the most HP back with FireRed's two
     /// lines naming who wished; only the first line at full HP; a second WISH while one is pending fails.
     #[test]
