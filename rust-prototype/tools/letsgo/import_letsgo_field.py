@@ -41,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas  # noqa: E402
 
 SCALE = 0.01
+PAIR_REACH = 8.0  # SF-4b
 
 
 def world():
@@ -329,7 +330,9 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
     for md in md_list:
         rec = md['rec']
-        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'])
+        # SF-4b: each FireRed entry takes the Let's Go building nearest to it (its door within PAIR_REACH cells),
+        # whatever its door node is called; only an entry with none that near gets a stand-in of its kind.
+        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH)
         md['fit'] = fit
         md['shift'] = {}
         for p in rec['wparts']:
@@ -371,7 +374,8 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
         mine = own is not None and rec is own[0] and d is own[1]
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info))
-        b = dict(tile=list(e['at']), kind=e['kind'], model=rec['name'], door=d['node'], scale=k, own=mine,
+        moved = round(math.hypot(pl['dst'][0] - pl['src'][0], pl['dst'][1] - pl['src'][1]), 2) if rec['name'] in {m2['row']['model'] for m2 in md_list} else None
+        b = dict(tile=list(e['at']), kind=e['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
                  shrunk=pl['shrunk'], walls_on_walkable=[list(c) for c in pl['cells']])
         report['buildings'].append(b)
         if not mine:
@@ -391,7 +395,12 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
         aparts = area_rules.model_parts(m, root, md['cave'], gf2glb.decode_vertices)
         aparts = [p for p in aparts if p['key'] not in gone]
-        culled, kept, n_culled = area_rules.cull(aparts, fm, ground, keep=placed, log=log)
+        # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it.
+        if firered:
+            up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
+        else:
+            up = lambda x, z, o=md['offset']: o
+        culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=placed, log=log, lift=up)
         culled_total += n_culled
         log(f'{mid} {md["row"]["model"]}: {n_culled} thing(s) standing on cells one walks on taken away (SF-5); '
             f'{len(gone)} part(s) with no FireRed place (SF-4)')

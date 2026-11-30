@@ -125,14 +125,14 @@ def beyond(seam, x, z):
             ('up' in seam and z < seam['up']) or ('down' in seam and z > seam['down']))
 
 
-def standing_samples(p, ground):
+def standing_samples(p, ground, dy=0.0):
     """The 4 x 4-per-cell samples a part covers with triangles standing more than HIGH above the ground and not wholly
     overhead (WR-4)."""
     out = set()
     for _, tri in p['tris']:
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
         g = ground(cx, cz)
-        lo, hi = min(v[1] for v in tri) - g, max(v[1] for v in tri) - g
+        lo, hi = min(v[1] for v in tri) + dy - g, max(v[1] for v in tri) + dy - g
         if hi > world_fit.HIGH and lo < world_fit.OVERHEAD:
             out |= world_fit.tri_samples(tri)
     return out
@@ -195,7 +195,7 @@ def things(parts):
     for i, p in enumerate(trees):
         out.setdefault(('tree', find(i)), []).append(p)
     for p in parts:
-        if p['kind'] in ('prop', 'fence', 'sign'):
+        if p['kind'] in ('prop', 'fence', 'sign', 'building', 'door'):
             out[(p['kind'], p['key'])] = [p]
     res = []
     for (kind, _), ps in out.items():
@@ -210,10 +210,11 @@ def things(parts):
     return res
 
 
-def cull(parts, fm, ground, keep=(), log=print, shifts=None):
+def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None):
     """SF-5: every thing standing on a cell one walks on is taken away: a tree or prop whose middle stands on such a
     cell; then (WR-4) the things whose triangles cover half or more of such a cell, the worst first, until none does;
-    a fence with no FireRed fence run to be fitted onto (world_fit.best_run) is a fence FireRed does not have.
+    a fence with no FireRed fence run to be fitted onto (world_fit.best_run) is a fence FireRed does not have; a
+    building part that belongs to no placed building and stands on a cell one walks on goes the same way (SF-4b).
     `keep`: part keys never taken (buildings placed on their entries). Returns (dropped part keys, kept things)."""
     runs = world_fit.fence_runs(fm)
     keep = set(keep)
@@ -227,11 +228,13 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None):
             along_x = x1 - x0 >= z1 - z0
             line = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
             (gone if world_fit.best_run(line, runs) is None and inside(fm, t) else rest).append(t)
-        elif t['kind'] in ('tree', 'prop') and walkable(fm, x, z):
+        elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
+            gone.append(t)
+        elif t['kind'] in ('building', 'door') and orphan_on_walkable(t, fm):
             gone.append(t)
         else:
             rest.append(t)
-    samples = [standing_samples_of(t, ground) for t in rest]
+    samples = [standing_samples_of(t, ground, lift) for t in rest]
     alive = [True] * len(rest)
     while True:
         share = {}
@@ -280,16 +283,29 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=()):
     return cells, dy
 
 
+def orphan_on_walkable(t, fm):
+    """SF-4b: a building part that belongs to no placed building stands on a cell one walks on when it covers half
+    of it, at any height (the ground under it may still change: FireRed's own ground, SF-13)."""
+    samples = {}
+    for p in t['parts']:
+        for _, tri in p['tris']:
+            for sx, sz in world_fit.tri_samples(tri):
+                samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    return any(walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2 for c, ss in samples.items())
+
+
 def inside(fm, t):
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     x, z = t['centre']
     return -0.5 <= x <= w - 0.5 and -0.5 <= z <= h - 0.5
 
 
-def standing_samples_of(t, ground):
+def standing_samples_of(t, ground, lift=None):
+    """lift(x, z): how far the importer moves a part up whose middle is there (FireRed's ground, a seam's offset),
+    so standing is measured where the part will be drawn."""
     out = set()
     for p in t['parts']:
-        out |= standing_samples(p, ground)
+        out |= standing_samples(p, ground, lift(*p['centre']) if lift else 0.0)
     return out
 
 

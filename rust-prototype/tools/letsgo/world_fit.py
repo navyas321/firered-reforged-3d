@@ -202,7 +202,7 @@ def is_sign(p):
     return any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None):
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
@@ -215,7 +215,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None):
     for t, (x, z, opening) in fixed.items():
         found = [d for d in found if math.hypot(d['centre'][0] - x, d['centre'][1] - z) > 0.5]
         found.append(dict(centre=(x, z), bbox=(x - 0.5, x + 0.5, z - 0.5, z + 0.5), opening=opening, found=False, tile=t))
-    pairs = _match([d['centre'] for d in found], tiles, 3.0)
+    pairs = _match([d['centre'] for d in found], tiles, limit)
     moves = []  # (door index, dx, dz)
     report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
                   gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[])
@@ -224,7 +224,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None):
             report['unmatched_doors'].append([round(c, 2) for c in d['centre']])
             report['unmatched_door_list'].append(d)
             report['gone_parts'].extend(d.get('parts', []))
-            log(f'{map_id}: drawn door at {d["centre"][0]:.2f},{d["centre"][1]:.2f} has no FireRed entry tile within 3 tiles')
+            log(f'{map_id}: drawn door at {d["centre"][0]:.2f},{d["centre"][1]:.2f} has no FireRed entry tile within {limit} tiles')
             continue
         tile = tiles[pairs[i]]
         fx, fz = door_face(d)

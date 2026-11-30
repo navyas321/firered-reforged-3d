@@ -16,7 +16,8 @@ The rule, at 100 Let's Go units to a FireRed cell:
    released root (the table's `released`) as its anchor; the tool's own answer for it is printed beside it as a check.
    Otherwise the anchor is the model whose registration is sharpest. Every other model of the frame whose map is
    joined to an already placed one by FireRed's connections gets its root by that chain (as Route 1 from Pallet
-   Town); a model the chain does not reach keeps its own registration.
+   Town), then settles on its own best registration within SETTLE cells of that start (SF-2b); a model the chain
+   does not reach keeps its own registration. A released root never moves.
 4. Bands: a map drawn by several models is cut in strips of 10 cells along its length; each strip goes to the model
    that scores best on it, and a model also reaches into a neighbouring strip of another's where it scores at least
    BAND_REACH there. The seam is the middle of the overlap (SF-3).
@@ -40,6 +41,7 @@ HIGH = 25.0           # standing: more than a quarter cell above the ground (wor
 STRIP = 10
 BAND_REACH = 0.2
 TOLERANCE = 0.25      # a quarter cell
+SETTLE = 3.0          # SF-2b: a chained model settles on its own best registration within 3 cells
 
 
 def world():
@@ -237,6 +239,29 @@ def search(r, fm, cave):
     return best
 
 
+def settle(r, fm, start, cave, reach=SETTLE):
+    """SF-2b: the best registration within each cells of a chained starting place: at 1 cell, then at a quarter
+    cell round the best, never further than each from the start."""
+    sx, sz = start
+    best = (score(r, fm, start, cave), sx, sz)
+    steps = np.arange(-reach, reach + 1e-9, 1.0)
+    for dx in steps:
+        for dz in steps:
+            s = score(r, fm, (sx + dx, sz + dz), cave)
+            if s > best[0] + 1e-12:
+                best = (s, sx + dx, sz + dz)
+    for _ in range(2):
+        _, bx, bz = best
+        for dx in np.arange(-1.0, 1.0 + 1e-9, 0.25):
+            for dz in np.arange(-1.0, 1.0 + 1e-9, 0.25):
+                x, z = bx + dx, bz + dz
+                if abs(x - sx) <= reach + 1e-9 and abs(z - sz) <= reach + 1e-9:
+                    s = score(r, fm, (x, z), cave)
+                    if s > best[0] + 1e-12:
+                        best = (s, x, z)
+    return (float(best[1]), float(best[2]))
+
+
 def sharpness(r, fm, root, cave):
     """How much the score at a root stands above the mean of the scores one cell round it."""
     s = score(r, fm, root, cave)
@@ -316,7 +341,7 @@ def register(romfs, rows, log=print, released=None):
         kept = [mdl for mdl in frame if mdl['model'] in released]
         if kept:
             anchor = kept[0]
-            anchor['root'] = tuple(released[anchor['model']])
+            anchor['root'] = tuple(float(v) for v in released[anchor['model']])
             anchor['how'] = 'released'
             d = math.hypot(anchor['reg'][0] - anchor['root'][0], anchor['reg'][1] - anchor['root'][1])
             log(f"{anchor['map']} {anchor['model']}: released root {anchor['root']} kept; the tool's own answer "
@@ -331,8 +356,13 @@ def register(romfs, rows, log=print, released=None):
                 to = next((mdl for mdl in frame if mdl['map'] == c['map'] and mdl['map'] not in placed), None)
                 if to is None:
                     continue
-                to['root'] = chain(maps, placed[frm]['root'], frm, to['map'])
-                to['how'] = 'chain from ' + frm
+                start = chain(maps, placed[frm]['root'], frm, to['map'])
+                to['chain'] = start
+                if to['model'] in released:
+                    to['root'], to['how'] = tuple(float(v) for v in released[to['model']]), 'released'
+                else:
+                    to['root'] = settle(to['_raster'], maps[to['map']], start, to['_cave'])
+                    to['how'] = 'chain from ' + frm + ', settled'
                 placed[to['map']] = to
                 queue.append(to['map'])
     for mid in dict.fromkeys(mdl['map'] for mdl in models):
@@ -346,6 +376,8 @@ def register(romfs, rows, log=print, released=None):
                  root=[round(mdl['root'][0], 2), round(mdl['root'][1], 2)], how=mdl['how'], band=mdl['band'],
                  cave=cave, score=round(score(mdl['_raster'], maps[mdl['map']], mdl['root'], cave), 3),
                  registration=[round(mdl['reg'][0], 2), round(mdl['reg'][1], 2)], sharpness=round(mdl['sharp'], 3))
+        if 'chain' in mdl:
+            o['chain_start'] = [round(mdl['chain'][0], 2), round(mdl['chain'][1], 2)]
         if mdl['how'] == 'released':
             o['released_check'] = round(math.hypot(mdl['reg'][0] - mdl['root'][0], mdl['reg'][1] - mdl['root'][1]), 2)
         if 'strip_scores' in mdl:

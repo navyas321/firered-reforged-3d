@@ -58,10 +58,15 @@ def test_pallet_keeps_its_released_root():
     maps of its frame chain from it; the tool's own answer is a check written beside it, not used."""
     t = table()
     rows = {r['model']: r for r in t['models']}
-    assert t['released'] == {'town001_00': [-8.86, 0.09]}
+    assert t['released'] == {'town001_00': [-8.86, 0.09], 'road001_00': [-8.86, 40.09]}
     assert rows['town001_00']['root'] == [-8.86, 0.09] and rows['town001_00']['how'] == 'released'
     assert 'released_check' in rows['town001_00']
-    assert rows['road001_00']['root'] == [-8.86, 40.09] and rows['road001_00']['how'] == 'chain from pallet'
+    r1 = rows['road001_00']
+    assert r1['root'] == [-8.86, 40.09] and r1['how'] == 'released' and r1['chain_start'] == [-8.86, 40.09]
+    # SF-2b: a chained model settles within three cells of its start.
+    for r in t['models']:
+        if 'chain_start' in r and r['how'] != 'released':
+            assert max(abs(r['root'][0] - r['chain_start'][0]), abs(r['root'][1] - r['chain_start'][1])) <= 3.0, r
 
 def test_the_tool_gives_the_table():
     world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')

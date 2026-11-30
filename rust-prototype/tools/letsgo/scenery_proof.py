@@ -40,7 +40,9 @@ def counts(out, mid, entry, maps):
                     w_ = what.setdefault(c, {})
                     key = (os.path.basename(s['path']), scenery_kinds.kind(mat), path.rsplit('/', 1)[-1])
                     w_[key] = w_.get(key, 0) + 1
-    standing = sorted(c for c, ss in samples.items() if area_rules.walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
+    # An entry's own cells are where its door stands (SF-4a), not a walkable cell anything stands on.
+    door_cells = {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
+    standing = sorted(c for c, ss in samples.items() if area_rules.walkable(fm, *c) and c not in door_cells and len(ss) >= world_fit.SUB ** 2 / 2)
     entries = world_fit.entries(fm, maps)
     fit = entry.get('fit', {})
     doored = {tuple(d['tile']) for d in fit.get('buildings', [])}

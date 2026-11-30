@@ -5,6 +5,10 @@
   "town001_00": [
    -8.86,
    0.09
+  ],
+  "road001_00": [
+   -8.86,
+   40.09
   ]
  },
  "models": [
@@ -40,7 +44,7 @@
     -8.86,
     40.09
    ],
-   "how": "chain from pallet",
+   "how": "released",
    "band": [
     0,
     24,
@@ -53,17 +57,22 @@
     -10.5,
     39.25
    ],
-   "sharpness": 0.064
+   "sharpness": 0.064,
+   "chain_start": [
+    -8.86,
+    40.09
+   ],
+   "released_check": 1.84
   },
   {
    "map": "viridian",
    "area": "area02",
    "model": "town002_00",
    "root": [
-    3.14,
-    80.09
+    2.39,
+    79.09
    ],
-   "how": "chain from route1",
+   "how": "chain from route1, settled",
    "band": [
     0,
     48,
@@ -71,22 +80,26 @@
     40
    ],
    "cave": false,
-   "score": 1.213,
+   "score": 1.491,
    "registration": [
     2.5,
     79.0
    ],
-   "sharpness": 0.263
+   "sharpness": 0.263,
+   "chain_start": [
+    3.14,
+    80.09
+   ]
   },
   {
    "map": "route22",
    "area": "area02",
    "model": "road022_00",
    "root": [
-    51.14,
-    70.09
+    50.89,
+    68.59
    ],
-   "how": "chain from viridian",
+   "how": "chain from viridian, settled",
    "band": [
     0,
     48,
@@ -94,22 +107,26 @@
     24
    ],
    "cave": false,
-   "score": 1.276,
+   "score": 1.521,
    "registration": [
     51.0,
     68.5
    ],
-   "sharpness": 0.2
+   "sharpness": 0.2,
+   "chain_start": [
+    50.39,
+    69.09
+   ]
   },
   {
    "map": "route2",
    "area": "area02",
    "model": "road002_1_00",
    "root": [
-    -8.86,
-    160.09
+    -9.61,
+    160.34
    ],
-   "how": "chain from viridian",
+   "how": "chain from viridian, settled",
    "band": [
     0,
     24,
@@ -117,21 +134,25 @@
     80
    ],
    "cave": false,
-   "score": 0.252,
+   "score": 0.262,
    "registration": [
     -29.75,
     143.25
    ],
    "sharpness": 0.017,
+   "chain_start": [
+    -9.61,
+    159.09
+   ],
    "strip_scores": [
     0.0,
     0.0,
-    -0.052,
-    -0.167,
-    0.451,
-    0.239,
-    0.341,
-    0.311
+    -0.014,
+    -0.136,
+    0.433,
+    0.254,
+    0.307,
+    0.353
    ]
   },
   {
@@ -162,29 +183,33 @@
    "area": "area03",
    "model": "road002_2_00",
    "root": [
-    -13.0,
-    -43.0
+    -12.75,
+    -41.25
    ],
-   "how": "chain from pewter",
+   "how": "chain from pewter, settled",
    "band": [
     0,
     24,
     0,
-    40
+    50
    ],
    "cave": false,
-   "score": 0.29,
+   "score": 0.335,
    "registration": [
     -12.75,
     -41.25
    ],
    "sharpness": 0.017,
+   "chain_start": [
+    -11.25,
+    -40.25
+   ],
    "strip_scores": [
-    0.321,
-    0.174,
-    0.594,
-    0.55,
-    0.158,
+    0.653,
+    0.229,
+    0.535,
+    0.506,
+    0.247,
     0.0,
     0.0,
     0.0
@@ -195,10 +220,10 @@
    "area": "area03",
    "model": "town003_00",
    "root": [
-    -1.0,
-    -3.0
+    0.75,
+    -0.25
    ],
-   "how": "chain from route3",
+   "how": "chain from route3, settled",
    "band": [
     0,
     48,
@@ -206,12 +231,16 @@
     40
    ],
    "cave": false,
-   "score": 0.349,
+   "score": 0.486,
    "registration": [
     0.75,
     -0.25
    ],
-   "sharpness": 0.035
+   "sharpness": 0.035,
+   "chain_start": [
+    -1.0,
+    -3.0
+   ]
   },
   {
    "map": "route3",
@@ -310,10 +339,10 @@
    "area": "area03",
    "model": "road004_1_00",
    "root": [
-    -109.0,
-    7.0
+    -107.75,
+    9.75
    ],
-   "how": "chain from route3",
+   "how": "chain from route3, settled",
    "band": [
     0,
     30,
@@ -321,17 +350,21 @@
     20
    ],
    "cave": false,
-   "score": 0.294,
+   "score": 0.337,
    "registration": [
     -103.75,
     13.0
    ],
    "sharpness": 0.007,
+   "chain_start": [
+    -109.0,
+    7.0
+   ],
    "strip_scores": [
-    0.544,
-    0.239,
-    0.592,
-    0.048,
+    0.817,
+    0.483,
+    0.818,
+    0.029,
     0.0,
     0.0,
     0.0,
