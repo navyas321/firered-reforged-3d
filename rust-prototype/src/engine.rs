@@ -528,6 +528,12 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (15, "INSOMNIA: battle_script_commands.c 2170 (SetMoveEffect's sleep), 6554-6560 (jumpifcantmakeasleep: sleep moves, REST, YAWN), battle_scripts_1.s 2451 (YAWN), battle_util.c 1038 (ENDTURN_YAWN), 2113-2120 (cured at moveend); 3219 (a disobedient nap) comes with disobedience"),
     (17, "IMMUNITY: battle_script_commands.c 2177-2194, 2213, 2303-2319, 2336 (SetMoveEffect's poison and toxic), battle_scripts_1.s 691, 988 (TOXIC's and the poisoning moves' jumpifability), battle_util.c 2092-2097 (cured at moveend)"),
     (4, "BATTLE ARMOR: battle_script_commands.c 1196 (critcalc, with SHELL ARMOR)"),
+    // D-376, batch 5: the last of Kanto's 27.
+    (13, "CLOUD NINE: WEATHER_HAS_EFFECT (battle_util.h 49: battle_main.c 3409; battle_script_commands.c 993, 1063, 1071, 2258, 7225, 8484, 9347; battle_util.c 1823) and WEATHER_HAS_EFFECT2 (50: pokemon.c 2608), battle_scripts_1.s 1900 (SOLAR BEAM); its switch-in step and battle_util.c 1616, 1621 are CASTFORM's, which comes with that kind; battle_controllers.c 757 is the move animation's weather"),
+    (64, "LIQUID OOZE: battle_scripts_1.s 347 (the draining moves), 3229 (LEECH SEED)"),
+    (32, "SERENE GRACE: battle_script_commands.c 2778-2794 (seteffectwithchance: the chance doubled, 100 or more sure)"),
+    (36, "TRACE: battle_util.c 1791-1797 (marked as it comes in), 2231-2287 (ABILITYEFFECT_TRACE), battle_main.c 2890 (the battle's start), battle_util.c 1210 (after each action); 1698-1700 (no switch-in abilities in a GHOST battle without the SILPH SCOPE) comes with that battle"),
+    (53, "PICKUP: no battle read; battle_script_commands.c 9261-9287 (pickup, after a won battle: core State::pickup)"),
     (41, "WATER VEIL: battle_script_commands.c 2219, 2250 (SetMoveEffect), battle_util.c 2122 (moveend's cure), battle_scripts_1.s 2177 (WILL-O-WISP)"),
 ];
 
@@ -5751,6 +5757,7 @@ pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         on_switch_in(b, side);
     }
     intimidate(b, data)?;
+    trace(b, data)?;
     // Then ITEMEFFECT_ON_SWITCH_IN for each battler in the same order (battle_main.c 2893-2898, D-275).
     for side in order {
         items_switch_in(b, data, side)?;
@@ -5801,6 +5808,7 @@ pub fn switch_in_effects(b: &mut Battle, data: &BattleData, side: usize) -> Resu
     }
     on_switch_in(b, side);
     intimidate(b, data)?;
+    trace(b, data)?;
     // Cmd_switchineffects: then ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN) for the one switched in (D-275).
     items_switch_in(b, data, side)
 }
@@ -5821,6 +5829,36 @@ fn on_switch_in(b: &mut Battle, side: usize) {
     if b.mons[side].ability == 22 {
         b.mons[side].status3 |= STATUS3_INTIMIDATE_POKES;
     }
+    // TRACE (battle_util.c 1791-1797): marked once as it comes in (gSpecialStatuses' traced; status3 is new then).
+    if b.mons[side].ability == 36 {
+        b.mons[side].status3 |= STATUS3_TRACE;
+    }
+}
+
+/// STATUS3_TRACE (include/constants/battle.h 153).
+const STATUS3_TRACE: u32 = 1 << 20;
+
+/// ABILITYEFFECT_TRACE (battle_util.c 2231-2287): a marked TRACE holder takes the foe's ability when the foe has one and
+/// HP left ("X TRACED Y's Z!", BattleScript_TraceActivates); else it stays marked and tries again. Run after
+/// INTIMIDATE1 at the battle's start (battle_main.c 2890) and after each action (HandleFaintedMonActions, battle_util.c
+/// 1210), which is how one sent in acts; again while one takes.
+fn trace(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    while let Some(i) = (0..2).find(|&i| {
+        let t = i ^ 1;
+        b.mons[i].ability == 36 && b.mons[i].status3 & STATUS3_TRACE != 0 && b.mons[t].ability != 0 && b.mons[t].hp != 0
+    }) {
+        let t = i ^ 1;
+        let ability = b.mons[t].ability;
+        b.mons[i].ability = ability;
+        b.mons[i].status3 &= !STATUS3_TRACE;
+        let mut r = script_run(data, "BattleScript_TraceActivates", i, 0)?;
+        r.scr = i;
+        let name = b.mons[t].name.to_uppercase();
+        r.buff1 = if t == 0 { name } else if b.is_wild { format!("Wild {name}") } else { format!("Foe {name}") };
+        r.buff2 = data.abilities.get(usize::from(ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "));
+        interpret(b, data, r, 0)?;
+    }
+    Ok(())
 }
 
 /// ABILITYEFFECT_INTIMIDATE1 (battle_util.c 2219-2232; at the battle's start, and after each action in
@@ -8109,6 +8147,30 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
         assert!(b.fled, "{:?}", b.log);
+    }
+
+    /// D-376, abilities batch 5: TRACE takes the foe's ability at the battle's start ("TRACED Wild BULBASAUR's
+    /// OVERGROW!"); against a foe with none it stays marked (battle_util.c 1791-1797, 2231-2287).
+    #[test]
+    fn abilities_batch_5_trace() {
+        let (d, fire) = data();
+        let start = |foe_ability: u8| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Pidgey", 30, &["MOVE_TACKLE"], &fire);
+            b.mons[0].ability = 36;
+            b.mons[1] = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &fire);
+            b.mons[1].ability = foe_ability;
+            battle::tell(serde_json::Map::from_iter([("turnnumber".to_string(), serde_json::json!(0))]));
+            battle_start(&mut b, &fire).unwrap();
+            let _ = battle::untell();
+            b
+        };
+        let b = start(65);
+        assert_eq!(b.mons[0].ability, 65, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("TRACED") && l.contains("OVERGROW")), "{:?}", b.log);
+        let b = start(0);
+        assert!(b.mons[0].ability == 36 && b.mons[0].status3 & STATUS3_TRACE != 0, "{:?}", b.log);
     }
 
     /// D-376, abilities batch 3: THICK FAT halves the SP. ATK of a FIRE or ICE move against it (pokemon.c 2480-2481),
