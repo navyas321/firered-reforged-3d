@@ -620,6 +620,8 @@ mod tests {
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Up, Confirm, Confirm]);
         assert_eq!(say(&shop, &shops, &data), "Here you are!\nThank you!");
         assert_eq!((st.money, bag_count(&data, &st, "ITEM_POTION")), (2100, 3));
+        // shop.c 999: SE_SHOP once, when the purchase completed; the NO before it, and everything else here, were silent.
+        assert_eq!(crate::sound::asked_here(), ["shop"]);
         // A reads the line and the list is back, the cursor where it was.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
         assert_eq!((shop.mode.clone(), shop.buy_cursor), (Mode::Buy, 1));
@@ -723,6 +725,8 @@ mod tests {
         // YES.
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Up, Confirm, Confirm]);
         assert_eq!(say(&shop, &shops, &data), "Turned over the POTION(S)\nworth ¥300.");
+        // item_menu.c 1931: SE_SHOP once, for the completed sale only.
+        assert_eq!(crate::sound::asked_here(), ["shop"]);
         assert_eq!((st.money, in_bag(&data, &st, potion)), (400, 3));
         keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
         assert_eq!(shop.mode, Mode::Sell);
