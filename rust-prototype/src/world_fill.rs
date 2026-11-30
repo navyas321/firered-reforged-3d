@@ -158,46 +158,151 @@ pub fn box_gap(x: f32, z: f32, b: &[f32; 4]) -> f32 {
     dx.max(dz)
 }
 
-/// A run of ledge cells along a row: its lip runs along the run's south edge (the side one jumps down to).
+/// A run of ledge cells side by side that drop the same way (the cut's section 3, BL-3121): its lip runs along the
+/// run's edge on the drop side. For a ledge dropping south or north the run lies along a row: `row` is its z and
+/// `from`..=`to` its x; for one dropping east or west it lies along a column: `row` is its x and `from`..=`to` its z.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LedgeRun {
     pub row: i32,
     pub from: i32,
     pub to: i32,
+    /// The way one jumps over it (one cell step).
+    pub drop: Cell,
+}
+impl LedgeRun {
+    /// The axis the run lies along (unit, x or z).
+    pub fn along(&self) -> Cell {
+        if self.drop.1 != 0 { Cell(1, 0) } else { Cell(0, 1) }
+    }
+    /// The cell of the run at `i` (from..=to).
+    pub fn cell(&self, i: i32) -> Cell {
+        if self.drop.1 != 0 { Cell(i, self.row) } else { Cell(self.row, i) }
+    }
 }
 
 /// FireRed's behaviour of a ledge jumped southward (MB_JUMP_SOUTH, include/constants/metatile_behaviors.h; 0x38 to
 /// 0x3a are the east, west and north ledges).
 pub const MB_JUMP_SOUTH: u16 = 0x3b;
 
-/// Every run of FireRed's south ledges (an 'L' cell whose behaviour is MB_JUMP_SOUTH), row by row. A ledge jumped
-/// east or west has no lip yet: a lip runs along a row's south edge only (route 4, 7, 14, 24 and Fuchsia City have
-/// side ledges).
+/// The way a ledge cell is jumped over, read from its own behaviour code (MB_JUMP_EAST 0x38, MB_JUMP_WEST 0x39,
+/// MB_JUMP_NORTH 0x3a, MB_JUMP_SOUTH 0x3b; FireRed's maps have no north ledge). None for any other cell.
+pub fn ledge_drop(m: &Map, x: i32, z: i32) -> Option<Cell> {
+    if tile(m, x, z) != b'L' {
+        return None;
+    }
+    match m.behaviors.get(z as usize * m.width() + x as usize).copied()? {
+        0x38 => Some(Cell(1, 0)),
+        0x39 => Some(Cell(-1, 0)),
+        0x3a => Some(Cell(0, -1)),
+        MB_JUMP_SOUTH => Some(Cell(0, 1)),
+        _ => None,
+    }
+}
+
+/// Every run of FireRed's ledges, whatever their drop: south and north ones row by row, east and west ones column by
+/// column; a run is cells side by side across the drop that drop the same way.
 pub fn ledge_runs(m: &Map) -> Vec<LedgeRun> {
     let mut out = Vec::new();
-    let w = m.width();
-    let south = |x: usize, z: usize| m.tiles[z].as_bytes()[x] == b'L' && m.behaviors.get(z * w + x).copied() == Some(MB_JUMP_SOUTH);
-    for (z, row) in m.tiles.iter().enumerate() {
-        let b = row.as_bytes();
-        let mut x = 0;
-        while x < b.len() {
-            if south(x, z) {
-                let start = x;
-                while x + 1 < b.len() && south(x + 1, z) {
-                    x += 1;
+    let (w, h) = (m.width() as i32, m.height() as i32);
+    for drop in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+        let rows = if drop.1 != 0 { 0..h } else { 0..w };
+        for row in rows {
+            let len = if drop.1 != 0 { w } else { h };
+            let mut i = 0;
+            while i < len {
+                let at = |i: i32| if drop.1 != 0 { (i, row) } else { (row, i) };
+                if ledge_drop(m, at(i).0, at(i).1) == Some(drop) {
+                    let start = i;
+                    while i + 1 < len && ledge_drop(m, at(i + 1).0, at(i + 1).1) == Some(drop) {
+                        i += 1;
+                    }
+                    out.push(LedgeRun { row, from: start, to: i, drop });
                 }
-                out.push(LedgeRun { row: z as i32, from: start as i32, to: x as i32 });
+                i += 1;
             }
-            x += 1;
         }
     }
     out
 }
 
-/// A ledge on a map dressed with the kit alone is a raised block of cliff (presentation.rs spawn_map_blocks): its
-/// top this high over the ground, its south face this far from the cell's centre. Its lip runs along that edge.
-pub const KIT_LEDGE_TOP: f32 = 0.24;
+/// D-360 (the cut's section 3): on a map with no ground heights of its own (dressed with the kit), the ground is not
+/// raised; the ledge cell itself is a ridge. It rises over its own depth from the ground on the upper side to this
+/// height at the edge one jumps over (Route 1's own step is about this much: world_gaps_report.py's 0.45), shows a
+/// drop face of that height on the jump side this far from the cell's centre, and its lip runs along that edge.
+pub const KIT_LEDGE_TOP: f32 = 0.5;
 pub const KIT_LEDGE_FRONT: f32 = 0.4;
+/// How far along its run a ridge slopes down to the ground at a run's open end (the end face of a ledge one can walk
+/// round reads as a low bank).
+pub const KIT_RIDGE_END: f32 = 0.35;
+
+/// A ledge cell's ridge (D-360), in the cell's own frame (its centre at the origin, y up, on the ground): positions,
+/// normals and triangles. The top rises from the upper side to `KIT_LEDGE_TOP` at the jump edge, the drop face stands
+/// there, and where the run ends on a side the top slopes down to the ground over `KIT_RIDGE_END`.
+pub fn kit_ridge(m: &Map, x: i32, z: i32) -> Option<(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>)> {
+    let d = ledge_drop(m, x, z)?;
+    let a = if d.1 != 0 { Cell(1, 0) } else { Cell(0, 1) };
+    let open_lo = ledge_drop(m, x - a.0, z - a.1) != Some(d);
+    let open_hi = ledge_drop(m, x + a.0, z + a.1) != Some(d);
+    let (back, front) = (-0.5f32, KIT_LEDGE_FRONT);
+    let height = |u: f32, v: f32| {
+        let rise = (v - back) / (front - back);
+        let lo = if open_lo { ((u + 0.5) / KIT_RIDGE_END).min(1.) } else { 1. };
+        let hi = if open_hi { ((0.5 - u) / KIT_RIDGE_END).min(1.) } else { 1. };
+        KIT_LEDGE_TOP * rise * lo.min(hi).max(0.)
+    };
+    // (u along the run, v toward the drop, y) to the cell's frame; a mirrored frame turns the triangles round.
+    let world = |u: f32, y: f32, v: f32| [u * a.0 as f32 + v * d.0 as f32, y, u * a.1 as f32 + v * d.1 as f32];
+    let mirrored = a.0 * d.1 - a.1 * d.0 < 0;
+    let (mut pos, mut nrm, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    let mut quad = |p: [[f32; 3]; 4]| {
+        // p: four corners (0,1 one edge; 2,3 the other), triangles (0,2,1) and (1,2,3) face out in the (u, y, v) frame.
+        let w: Vec<[f32; 3]> = p.iter().map(|q| world(q[0], q[1], q[2])).collect();
+        let e1 = Vec3Like::sub(w[2], w[0]);
+        let e2 = Vec3Like::sub(w[1], w[0]);
+        let mut n = Vec3Like::cross(e1, e2);
+        if mirrored {
+            n = [-n[0], -n[1], -n[2]];
+        }
+        let n = Vec3Like::unit(n);
+        let first = pos.len() as u32;
+        for q in &w {
+            pos.push(*q);
+            nrm.push(n);
+        }
+        if mirrored {
+            idx.extend([first, first + 1, first + 2, first + 1, first + 3, first + 2]);
+        } else {
+            idx.extend([first, first + 2, first + 1, first + 1, first + 2, first + 3]);
+        }
+    };
+    const N: usize = 8;
+    for k in 0..N {
+        let (u0, u1) = (-0.5 + k as f32 / N as f32, -0.5 + (k + 1) as f32 / N as f32);
+        // The sloped top: from the upper side (v = back) to the jump edge (v = front).
+        quad([[u0, height(u0, back), back], [u1, height(u1, back), back], [u0, height(u0, front), front], [u1, height(u1, front), front]]);
+        // The drop face on the jump side, from the top's edge down to the ground.
+        let (h0, h1) = (height(u0, front), height(u1, front));
+        if h0 > 0. || h1 > 0. {
+            quad([[u1, 0., front], [u0, 0., front], [u1, h1, front], [u0, h0, front]]);
+        }
+    }
+    Some((pos, nrm, idx))
+}
+
+/// Small vector helpers for the ridge (world_fill stays free of the renderer's types).
+struct Vec3Like;
+impl Vec3Like {
+    fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+    }
+    fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    }
+    fn unit(a: [f32; 3]) -> [f32; 3] {
+        let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-6);
+        [a[0] / l, a[1] / l, a[2] / l]
+    }
+}
 
 /// FireRed's arrow warps (MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP, metatile_behaviors.h): the way one walks onto them.
 const ARROWS: [(u16, Cell); 4] = [(0x62, Cell(1, 0)), (0x63, Cell(-1, 0)), (0x64, Cell(0, -1)), (0x65, Cell(0, 1))];
@@ -441,21 +546,41 @@ mod tests {
 
     /// Every map's lips: one lip cell for every south ledge cell, none for a side ledge (the world data has 49).
     #[test]
-    fn lips_run_along_south_ledges_only() {
+    fn every_ledge_cell_has_its_lip_on_its_drop_side() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let (mut lips, mut south, mut side) = (0, 0, 0);
-        for m in &world.maps {
-            lips += ledge_runs(m).iter().map(|r| (r.to - r.from + 1) as usize).sum::<usize>();
-            for (z, row) in m.tiles.iter().enumerate() {
-                for (x, ch) in row.bytes().enumerate() {
-                    if ch == b'L' {
-                        if m.behaviors[z * m.width() + x] == MB_JUMP_SOUTH { south += 1 } else { side += 1 }
+        let (mut lips, mut ledges, mut side, mut ridges) = (0, 0, 0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let mut covered = std::collections::HashSet::new();
+            for r in ledge_runs(m) {
+                for i in r.from..=r.to {
+                    let c = r.cell(i);
+                    // The lip's cell drops the run's way, read from its own behaviour code.
+                    assert_eq!(ledge_drop(m, c.0, c.1), Some(r.drop), "{} {c:?}", m.id);
+                    assert!(covered.insert((c.0, c.1)), "{} {c:?}: two lips", m.id);
+                    lips += 1;
+                }
+            }
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    if let Some(d) = ledge_drop(m, x, z) {
+                        ledges += 1;
+                        side += usize::from(d.0 != 0);
+                        assert!(covered.contains(&(x, z)), "{} {x},{z}: a ledge with no lip", m.id);
+                        // D-360: its ridge reaches the ledge's height at the jump edge and has a drop face there.
+                        let (pos, nrm, idx) = kit_ridge(m, x, z).unwrap();
+                        assert!(idx.len() % 3 == 0 && !idx.is_empty() && pos.len() == nrm.len(), "{} {x},{z}", m.id);
+                        let along = |p: &[f32; 3]| p[0] * d.0 as f32 + p[2] * d.1 as f32;
+                        let top = pos.iter().filter(|p| (along(p) - KIT_LEDGE_FRONT).abs() < 1e-4).map(|p| p[1]).fold(0f32, f32::max);
+                        assert!((top - KIT_LEDGE_TOP).abs() < 1e-4, "{} {x},{z}: ridge top {top}", m.id);
+                        assert!(pos.iter().all(|p| along(p) <= KIT_LEDGE_FRONT + 1e-4 && p[1] >= 0.), "{} {x},{z}: ridge leaves its cell", m.id);
+                        ridges += 1;
                     }
                 }
             }
         }
-        assert_eq!(lips, south, "a lip cell for each south ledge cell");
-        assert!(south > 0 && side > 0, "south {south}, side {side}");
+        eprintln!("{ledges} ledge cells on outdoor maps ({side} east or west), {lips} lips, {ridges} ridges");
+        assert_eq!(lips, ledges, "a lip on the drop side of every ledge cell");
+        assert!(side > 0, "the world data has side ledges");
     }
 
     /// W2 over every outdoor map of the world data: every blocked cell of a map dressed with the kit alone is shown,
@@ -839,10 +964,11 @@ mod tests {
     fn ledge_runs_and_hole_fill() {
         let mut m = map(&["XLLX.L"], vec![1; 6]);
         m.behaviors = vec![0, MB_JUMP_SOUTH, MB_JUMP_SOUTH, 0, 0, MB_JUMP_SOUTH];
-        assert_eq!(ledge_runs(&m), vec![LedgeRun { row: 0, from: 1, to: 2 }, LedgeRun { row: 0, from: 5, to: 5 }]);
-        // A ledge jumped east is no south run.
+        let south = Cell(0, 1);
+        assert_eq!(ledge_runs(&m), vec![LedgeRun { row: 0, from: 1, to: 2, drop: south }, LedgeRun { row: 0, from: 5, to: 5, drop: south }]);
+        // A ledge jumped east is a run of its own, along its column.
         m.behaviors[5] = MB_JUMP_SOUTH - 3;
-        assert_eq!(ledge_runs(&m), vec![LedgeRun { row: 0, from: 1, to: 2 }]);
+        assert_eq!(ledge_runs(&m), vec![LedgeRun { row: 0, from: 1, to: 2, drop: south }, LedgeRun { row: 5, from: 0, to: 0, drop: Cell(1, 0) }]);
         // One hole in a 3x3 grid fills itself and every sample round it.
         let mut holes = vec![false; 9];
         holes[0] = true;
