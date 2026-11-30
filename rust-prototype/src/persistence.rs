@@ -276,10 +276,20 @@ impl Session {
     /// differ (a save loaded, a new game, the row or the preset changed), the data takes the rules' numbers
     /// (core::Data::use_modern_numbers), every team Pokemon's stats are worked out again from the rules' base stats, as
     /// FireRed's CalculateMonStats does (its HP keeps the damage it had taken). A Pokemon in a box has no stats until
-    /// it is taken out, and is worked out then (BoxPokemon::into_pokemon). PP is untouched (MP-1 is 0.8.1's).
+    /// it is taken out, and is worked out then (BoxPokemon::into_pokemon). MP-1: a move's PP is the rules' too; the PP
+    /// each Pokemon holds (team and boxes) were counted under `pp_modern`'s numbers, and when those are not the rules'
+    /// each Pokemon keeps the PP it has spent (State::keep_pp_spent).
     pub(super) fn follow_rules(&mut self) {
         let modern = self.state.rules().split;
-        if modern == self.data.modern_numbers {
+        let numbers_change = modern != self.data.modern_numbers;
+        if self.state.pp_modern != modern {
+            self.data.use_modern_numbers(self.state.pp_modern);
+            let spent = self.state.pp_spent(&self.data);
+            self.data.use_modern_numbers(modern);
+            self.state.keep_pp_spent(&self.data, &spent);
+            self.state.pp_modern = modern;
+        }
+        if !numbers_change {
             return;
         }
         self.data.use_modern_numbers(modern);
@@ -1117,7 +1127,8 @@ mod tests {
 
 /// Each frame: the session's base stats follow its rules (Session::follow_rules); nothing is touched while they agree.
 pub(super) fn follow_rules(mut session: ResMut<Session>) {
-    if session.state.rules().split != session.data.modern_numbers {
+    let modern = session.state.rules().split;
+    if modern != session.data.modern_numbers || modern != session.state.pp_modern {
         session.follow_rules();
     }
 }

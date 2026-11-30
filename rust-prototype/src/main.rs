@@ -15,6 +15,8 @@ mod bag_screen;
 mod battle_director;
 mod battle_flow_smoke;
 mod battle_screen;
+mod hand_back;
+mod item_flow;
 mod gpu_watch;
 mod battle_stage;
 mod display;
@@ -1114,6 +1116,7 @@ fn main() {
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
         .init_resource::<pokemon_screen::PokemonScreen>()
+        .init_resource::<hand_back::HandBack>()
         .init_resource::<bag_screen::BagScreen>()
         .init_resource::<bag_draw::BagDraw>()
         .init_resource::<trainer_card::TrainerCard>()
@@ -1122,7 +1125,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw, bag_draw::draw, shop_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
@@ -1197,7 +1200,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                (hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, shop_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
                 (advance, sound_device::advance).chain(),

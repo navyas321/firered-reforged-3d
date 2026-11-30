@@ -98,6 +98,7 @@ pub(super) fn update(
     director: Res<super::battle_director::Director>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Real>>,
+    mut hand: ResMut<super::hand_back::HandBack>,
 ) {
     let evo = &mut *evo;
     evo.just_closed = false;
@@ -144,6 +145,7 @@ pub(super) fn update(
         Phase::Done | Phase::Stopped if ok => {
             evo.run = None;
             evo.just_closed = true;
+            hand.by_key();
         }
         Phase::Done | Phase::Stopped => {}
     }

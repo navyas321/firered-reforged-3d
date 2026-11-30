@@ -101,6 +101,9 @@ pub(super) struct Field {
     /// The trainer's party order (ROAR and WHIRLWIND draw over it): each benched Pokemon's party index, in step with
     /// trainer_bench; the party index of the one in battle; the party's size (the fainted ones keep their places).
     trainer_bench_index: std::collections::VecDeque<usize>,
+    /// BL-3150: the one of trainer_bench the trainer chose to send next, chosen before BATTLE STYLE SHIFT's question
+    /// names it (FireRed chooses first, then asks).
+    next_foe_pick: Option<usize>,
     trainer_active_index: usize,
     trainer_party_len: usize,
     /// The trainer's fainted Pokemon with their party indexes (ASSIST draws from their moves too).
@@ -150,6 +153,7 @@ impl Field {
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
             trainer_bench_index: Default::default(),
+            next_foe_pick: None,
             trainer_active_index: 0,
             trainer_party_len: 0,
             trainer_fainted: Vec::new(),
@@ -167,6 +171,10 @@ impl Field {
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
+    }
+    /// The trainer of a sighting under way, and whether it is walking up yet (TS-4's camera follows it).
+    pub fn sighting_focus(&self) -> Option<(u16, bool)> {
+        self.sighting.as_ref().map(|s| (s.id, s.walking))
     }
     /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
     /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
@@ -512,6 +520,7 @@ fn start_trainer_battle(
     field.trainer_party_len = foes.len() + 1;
     field.trainer_active_index = 0;
     field.trainer_bench_index = (1..field.trainer_party_len).collect();
+    field.next_foe_pick = None;
     field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label(session.state.rival_name());
@@ -676,25 +685,42 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if battle.battle.winner != Some(0) || field.trainer_bench.is_empty() || !battle.learn.is_empty() {
         return;
     }
-    let b = &mut battle.battle;
     let current = field.wild_party_slot;
     let healthy = session.state.party.iter().enumerate().find(|(i, m)| *i != current && m.hp > 0).map(|(i, _)| i);
-    if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.front()) {
+    let pick = foe_pick(field, battle);
+    field.next_foe_pick = Some(pick);
+    let b = &mut battle.battle;
+    if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
         b.log.push(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
         b.log.push("Will RED change POKéMON?".into());
         b.winner = None;
         field.shift_pending = true;
-        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None });
+        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None, item: None });
         return;
     }
     bring_next_foe(field, battle, session);
 }
 
-/// The trainer's next Pokémon comes in.
+/// BL-3150: which of the trainer's Pokémon still to come it sends in: FireRed's choice (engine::most_suitable_switch_in,
+/// the one in battle leaving); the first in party order when the engine's data is not there.
+fn foe_pick(field: &Field, battle: &super::battle_screen::Screen) -> usize {
+    let Some(all) = firered_native_prototype::engine::active() else { return 0 };
+    let mons: Vec<&firered_native_prototype::battle::Mon> = field.trainer_bench.iter().collect();
+    match firered_native_prototype::engine::most_suitable_switch_in(&battle.battle, all, 1, &mons) {
+        Ok(pick) => pick.unwrap_or(0),
+        Err(e) => {
+            eprintln!("[battle] the trainer's choice: {e}");
+            0
+        }
+    }
+}
+
+/// The trainer's next Pokémon comes in: the one it chose (foe_pick).
 fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
-    let Some(next) = field.trainer_bench.pop_front() else { return };
+    let pick = field.next_foe_pick.take().unwrap_or_else(|| foe_pick(field, battle));
+    let Some(next) = field.trainer_bench.remove(pick) else { return };
     field.trainer_fainted.push((field.trainer_active_index, battle.battle.mons[1].clone()));
-    if let Some(index) = field.trainer_bench_index.pop_front() {
+    if let Some(index) = field.trainer_bench_index.remove(pick) {
         field.trainer_active_index = index;
     }
     let b = &mut battle.battle;
@@ -900,7 +926,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 // Sent in at once, below, in this same frame.
                 return send_now(field, screen, state, data);
             }
-            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None });
+            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None, item: None });
         }
     }
     // The foe fainted: the one in battle is offered its level-up moves (BL-2967), then the benched

@@ -376,6 +376,7 @@ pub(super) fn controls(
     mut card: ResMut<super::trainer_card::TrainerCard>,
     mut dex: ResMut<super::pokedex_screen::PokedexScreen>,
     (boxes, mut title): (Res<super::boxes_screen::BoxesScreen>, ResMut<super::launcher::Launcher>),
+    hand: Res<super::hand_back::HandBack>,
 ) {
     let menu = &mut *menu;
     menu.just_changed = false;
@@ -422,6 +423,10 @@ pub(super) fn controls(
         }
         Some(_) => return,
         None => {}
+    }
+    // A screen that handed back to the menu this frame spent the key (hand_back.rs).
+    if hand.keys_used() {
+        return;
     }
     let list = menu_entries(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     if !menu.open {

@@ -56,6 +56,8 @@ pub(super) struct BagScreen {
     pub mode: Mode,
     /// Closed this frame: the key that closed it must not also act on the field or the menu.
     pub just_closed: bool,
+    /// An item is being used on the POKéMON screen (item_flow.rs): the BAG waits, not drawn, and comes back.
+    pub hidden: bool,
 }
 
 /// One press on the open screen.
@@ -77,6 +79,8 @@ pub(super) enum Effect {
     None,
     /// Remove this many of the highlighted item.
     Toss(u16),
+    /// USE on an item that goes to a Pokemon: the chooser opens (item_flow.rs).
+    Choose,
 }
 
 /// An item's name as FireRed writes it.
@@ -124,6 +128,10 @@ pub(super) const NOT_YET: &str = "This can't be used yet.";
 /// What USE says for an item (D-98): FireRed's own refusal where FireRed refuses it in the field (no field
 /// use, or FieldUseFunc_OakStopsYou); "This can't be used yet." where FireRed has a field use.
 pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
+    // An item for a Pokemon (medicine, PP, RARE CANDY, stones, SACRED ASH) opens the chooser: no line (item_flow.rs).
+    if firered_native_prototype::item_use::field_use(data, id) == firered_native_prototype::item_use::FieldUse::Party {
+        return String::new();
+    }
     match data.items.get(&id).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()) {
         None | Some("NULL") | Some("FieldUseFunc_OakStopsYou") => cant_use_line(player),
         Some(_) => NOT_YET.to_string(),
@@ -165,6 +173,11 @@ impl BagScreen {
             (Mode::Actions(i), Press::Up) => *i = (*i + actions(pocket).len() - 1) % actions(pocket).len(),
             (Mode::Actions(i), Press::Down) => *i = (*i + 1) % actions(pocket).len(),
             (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
+                // An item for a Pokemon says nothing here: the POKéMON screen opens to choose one (0.10.0 S-7).
+                Action::Use if use_says.is_empty() => {
+                    self.mode = Mode::List;
+                    return Effect::Choose;
+                }
                 Action::Use => self.mode = Mode::Message(use_says.to_string()),
                 Action::Toss => self.mode = Mode::TossCount(1),
                 Action::Cancel => self.mode = Mode::List,
@@ -211,9 +224,20 @@ impl BagScreen {
 }
 
 /// Before the input system: moves the cursor, changes the pocket, and tosses.
-pub(super) fn controls(mut bag: ResMut<BagScreen>, keys: Res<ButtonInput<KeyCode>>, mut session: ResMut<persistence::Session>) {
+pub(super) fn controls(
+    mut bag: ResMut<BagScreen>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut session: ResMut<persistence::Session>,
+    mut team: ResMut<super::team_screen::Team>,
+    evolution: Res<super::evolution_screen::Evolution>,
+    mut hand: ResMut<super::hand_back::HandBack>,
+) {
     bag.just_closed = false;
-    if !bag.open {
+    if !bag.open || bag.hidden || evolution.run.is_some() {
+        return;
+    }
+    // The screen that gave the BAG back spent this frame's key (hand_back.rs).
+    if hand.keys_used() {
         return;
     }
     let presses = [
@@ -243,9 +267,22 @@ pub(super) fn controls(mut bag: ResMut<BagScreen>, keys: Res<ButtonInput<KeyCode
         let name = current.map(|(id, _)| item_name(&session.data, id)).unwrap_or_default();
         let says = current.map(|(id, _)| use_line(&session.data, id, "RED")).unwrap_or_default();
         let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
-        if let (Effect::Toss(n), Some((id, _))) = (effect, current) {
+        if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
             let persistence::Session { data, state, .. } = &mut *session;
             state.bag.remove(data, id, n);
+        }
+        if let (Effect::Choose, Some((id, _))) = (effect, current) {
+            // The POKéMON screen opens as the chooser; the BAG waits behind it (item_flow.rs).
+            if session.state.party.is_empty() {
+                bag.mode = Mode::Message(cant_use_line("RED"));
+            } else {
+                let persistence::Session { data, state, .. } = &mut *session;
+                super::item_flow::begin(&mut team, state, data, id);
+                bag.hidden = true;
+            }
+        }
+        if bag.just_closed {
+            hand.by_key();
         }
         // The list may have shrunk: keep the cursor on an item.
         let len = items(&session, bag.pocket).len();
@@ -301,7 +338,8 @@ mod tests {
         // D-98: FireRed refuses a POKé BALL in the field (its line); it would use a POTION (not built yet).
         let data = Data::source();
         assert_eq!(use_line(&data, data.ids["ITEM_POKE_BALL"], "RED"), "OAK: RED! This isn't the time to use that!");
-        assert_eq!(use_line(&data, data.ids["ITEM_POTION"], "RED"), NOT_YET);
+        assert_eq!(use_line(&data, data.ids["ITEM_POTION"], "RED"), "", "a POTION opens the POKéMON screen to choose who");
+        assert_eq!(use_line(&data, data.ids["ITEM_REPEL"], "RED"), NOT_YET);
         let mut b = BagScreen::default();
         b.open_bag();
         let ball = Some(("POKé BALL", 5));

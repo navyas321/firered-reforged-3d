@@ -300,6 +300,32 @@ fn events(lines: &[String]) -> Vec<String> {
     out
 }
 
+/// BL-3150: `side`'s Pokemon fainted and another of its party (a case's bench) is able: it comes in (SwitchInClearSetData,
+/// the slot, the switch-in effects), the battle going on (Battle::after_replacement). p2, a trainer, sends FireRed's
+/// choice (engine::most_suitable_switch_in, the fainted one leaving); p1 the case's next "sends" place, else the first
+/// able one. Nothing when none is able.
+fn replace_fainted(b: &mut Battle, data: &battle::Data, all: &BattleData, side: usize, sends: &mut std::collections::VecDeque<usize>) -> Result<(), String> {
+    if b.mons[side].hp != 0 || b.party_order[side].len() < 2 {
+        return Ok(());
+    }
+    let active = b.party_active[side];
+    b.party_order[side][active] = b.mons[side].clone();
+    let able: Vec<usize> = (0..b.party_order[side].len()).filter(|&i| i != active && b.party_order[side][i].hp != 0).collect();
+    let Some(&first) = able.first() else { return Ok(()) };
+    let slot = if side == 1 {
+        let mons: Vec<&battle::Mon> = able.iter().map(|&i| &b.party_order[1][i]).collect();
+        crate::engine::most_suitable_switch_in(b, all, 1, &mons)?.map_or(first, |k| able[k])
+    } else {
+        sends.pop_front().and_then(|n| n.checked_sub(1)).filter(|i| able.contains(i)).unwrap_or(first)
+    };
+    b.winner = None;
+    let mon = b.party_order[side][slot].clone();
+    b.enter(side, mon);
+    b.set_active(side, slot);
+    crate::engine::switch_in_effects(b, all, side)?;
+    b.after_replacement(data)
+}
+
 /// Whether a run is under Modern's rules: the case's "rules" field, else MA0_RULES, says "modern".
 pub fn rules_modern(case: &Value) -> bool {
     let rules = case["rules"].as_str().map(str::to_string).or_else(|| std::env::var("MA0_RULES").ok()).unwrap_or_default();
@@ -371,6 +397,10 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
     if let Some(e) = t.unnamed {
         return Err(format!("battle start: {e}"));
     }
+    // BL-3150: a side's "sends" (the simulator's "switch N", N the place in the team from 1) answer its switch
+    // requests in order; with none, the first able one (the simulator's "switch 2").
+    let mut sends: [std::collections::VecDeque<usize>; 2] = ["p1", "p2"]
+        .map(|k| case[k]["sends"].as_array().map(|v| v.iter().filter_map(Value::as_u64).map(|n| n as usize).collect()).unwrap_or_default());
     let mut turns = Vec::new();
     for (i, turn) in case["turns"].as_array().ok_or("no turns")?.iter().enumerate() {
         let slot = |k: &str| turn[k].as_str().and_then(|c| c.strip_prefix("move ")).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1) - 1;
@@ -392,6 +422,11 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
             return Err(format!("turn {}: {e}", i + 1));
         }
         played?;
+        // BL-3150: a fainted Pokemon with another able to come in is replaced in its turn, as the simulator answers its
+        // switch request: p2 by FireRed's choice (engine::most_suitable_switch_in), p1 by the case's "sends".
+        for s in 0..2 {
+            replace_fainted(&mut b, data, all, s, &mut sends[s])?;
+        }
         if let Some(sink) = sink.as_deref_mut() {
             let trace = b.show_trace.as_mut().map(std::mem::take).unwrap_or_default();
             sink.push((trace, b.show_events(), b.log.clone()));
@@ -411,7 +446,7 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
                 if other_first { order.push(tag) } else { order.insert(0, tag) }
             }
         }
-        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else { Value::Null };
+        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else if b.weather & (1 << 7) != 0 { json!("hail") } else { Value::Null };
         turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "log": lines, "rolls_used": t.used,
             "p1": side(&b, 0, &name(&b, 0)), "p2": side(&b, 1, &name(&b, 1)),
             "field": { "weather": weather, "weather_turns": if weather.is_null() { Value::Null } else { json!(b.weather_turns) },

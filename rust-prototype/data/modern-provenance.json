@@ -1,6 +1,7 @@
 {
  "commit": "51d66c4096cbc62343fd76d075810e5bf269a8d1",
  "counts": {
+  "added_abilities": 18,
   "added_moves": 182,
   "added_with_code": 79,
   "class_a_left": 78,
@@ -11,6 +12,7 @@
   "type_chart_rows": 120
  },
  "files": {
+  "data/abilities.ts": "e942ef6a75cdd50095f6b68c27e772ea91f2202714a30b04539ff17b7b93c065",
   "data/mods/gen7/moves.ts": "d043fc23b4a812ba8734d3520c8f4d7ee629b42b24d005382a447b050db9f8bc",
   "data/mods/gen7letsgo/learnsets.ts": "ef2965eb8838794deb230c025323c8de4429f5ef5cd333e8cde07a7da4dcf8fc",
   "data/mods/gen7letsgo/moves.ts": "b3355fc0c36ae170d37cfde9b81d5208b4647220637c9d98fd3f3f7debe3a3cc",

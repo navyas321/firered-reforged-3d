@@ -126,7 +126,10 @@ def decode(primary,secondary,mid):
                     if v:image.putpixel((quad%2*8+x,quad//2*8+y),palette[v]+(255,))
     return image
 def save(name,image):
-    path=OUT/name;image.convert('RGB').save(path);outputs[name]=hashlib.sha256(path.read_bytes()).hexdigest()
+    # BL-3157: the record is the picture's own pixels (mode, size and bytes), not the PNG file's bytes, which change with
+    # the encoder's version (CI installs the newest Pillow): the same picture gives the same record on every machine.
+    rgb=image.convert('RGB');path=OUT/name;rgb.save(path)
+    outputs[name]=hashlib.sha256(f'{rgb.mode} {rgb.width}x{rgb.height};'.encode()+rgb.tobytes()).hexdigest()
 for m in world['maps']:
     original=json.loads(read(pathlib.Path('data/maps')/m['source']/'map.json'))
     layout=layouts[original['layout']];primary=layout['primary_tileset'];secondary=layout['secondary_tileset']
@@ -172,5 +175,8 @@ else:
     red=[rgb555((r>>3)|((g>>3)<<5)|((b>>3)<<10)) for r,g,b in (map(int,l.split()) for l in pal)]
 # Sprite palette and General greenery colour the solid abstract character and trees.
 (ROOT/'data/art.json').write_text(json.dumps({'red_palette':red,'tree_palette':tileset('gTileset_General')[1][0]},indent=2))
-(ROOT/'data/art-provenance.json').write_text(json.dumps({'repository':'https://github.com/pret/pokefirered','revision':REV,'rom_sha1':hashlib.sha1(rom).hexdigest() if rom else None,'rom_verified_tilesets':list(cache) if rom else [],'source_hashes':hashes,'textures':outputs},indent=2))
+# BL-3157: the tracked provenance holds the pinned sources' part only; the player's own file's check is untracked.
+if rom:
+    (ROOT/'data/rom-check-art.json').write_text(json.dumps({'rom_sha1':hashlib.sha1(rom).hexdigest(),'rom_verified_tilesets':list(cache)},indent=2))
+(ROOT/'data/art-provenance.json').write_text(json.dumps({'repository':'https://github.com/pret/pokefirered','revision':REV,'source_hashes':hashes,'textures':outputs},indent=2))
 print('Baked',len(outputs),'source textures;','ROM-verified tiles, palettes and metatile definitions' if rom else 'no ROM check (pret graphics only)')

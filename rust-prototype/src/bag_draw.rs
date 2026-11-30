@@ -70,7 +70,7 @@ pub(super) fn draw(
     pad: Res<super::gamepad::Pad>,
 ) {
     let draw = &mut *draw;
-    if !bag.open {
+    if !bag.open || bag.hidden {
         if let Some(root) = draw.root.take() {
             c.entity(root).despawn();
         }

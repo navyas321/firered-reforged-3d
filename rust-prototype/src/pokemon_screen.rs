@@ -53,9 +53,7 @@ pub(super) fn move_name(data: &Data, id: u16) -> String {
 
 /// A move's full PP with the bonuses it has had (FireRed's CalculatePPWithBonus).
 fn max_pp(data: &Data, m: &Pokemon, slot: usize) -> u8 {
-    let base = data.moves.get(&m.moves[slot]).map_or(0, |mv| mv.pp);
-    let ups = (m.pp_bonuses >> (2 * slot)) & 3;
-    base.saturating_add(base / 5 * ups)
+    data.max_pp(m.moves[slot], m.pp_bonuses, slot)
 }
 
 /// A move's power and accuracy as FireRed's summary shows them: "---" for none.
@@ -139,6 +137,9 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
         Mode::Name(_) => vec![p("Type", "NAME"), p("Backspace", "DELETE"), p("Enter", "OK"), p("Esc", "CANCEL")],
         Mode::Summary(2) if rules.remember_moves => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(a, "REMEMBER MOVES"), p(b, "BACK")],
         Mode::Summary(_) => vec![p(if pad_ui { "D-pad" } else { "Left / Right" }, "PAGE"), p(lb, "PREVIOUS"), p(rb, "NEXT"), p(b, "BACK")],
+        Mode::UseItem => vec![p(a, "USE"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
+        Mode::UseMove(_) => vec![p(a, "OK"), p(b, "BACK")],
+        Mode::Teach(..) => vec![p(a, "FORGET"), p(b, "DO NOT LEARN")],
         Mode::Remember(_) => vec![p(a, "REMEMBER"), p(b, "BACK")],
         Mode::RememberForget(..) => vec![p(a, "FORGET"), p(b, "BACK")],
         Mode::Actions(_) => vec![p(a, "OK"), p(b, "BACK"), p(lb, "PREVIOUS"), p(rb, "NEXT")],
@@ -152,7 +153,15 @@ fn prompts(team: &Team, pad_ui: bool, pad: &super::gamepad::Pad, rules: firered_
 /// FireRed's help line for the mode (party_menu.c gText_ChoosePokemon and friends).
 fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
     let name = party.get(team.cursor).map(|m| super::battle_screen::party_name_of(data, m)).unwrap_or_default();
+    let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(data, w), "", "");
     match &team.mode {
+        Mode::UseItem => words("gText_UseOnWhichPokemon"),
+        Mode::UseMove(_) => {
+            // ItemUseCB_PPUp asks "Boost PP of which?"; the PP restoring items "Restore which move?" (party_menu.c 4620, 4709).
+            let boost = team.item.and_then(|i| firered_native_prototype::item_use::row(data, i)).is_some_and(|r| firered_native_prototype::item_use::kind(r) != firered_native_prototype::item_use::Kind::HealPp);
+            words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" })
+        }
+        Mode::Teach(..) => "Which move should be forgotten?".into(),
         Mode::List if team.picked.is_some() => "Move to where?".into(),
         Mode::List => "Choose a POKéMON.".into(),
         Mode::Actions(_) => format!("Do what with {name}?"),
@@ -376,7 +385,7 @@ pub(super) fn draw(
                             let lines = &shown.panel[2..];
                             match team.mode {
                                 // Moves: a type chip and the move's name; on the MOVES page its numbers and FireRed's line.
-                                Mode::Summary(2) | Mode::List | Mode::Actions(_) => {
+                                Mode::Summary(2) | Mode::List | Mode::Actions(_) | Mode::UseItem => {
                                     let summary = team.mode == Mode::Summary(2);
                                     let slots: Vec<usize> = (0..4).filter(|s| m.moves[*s] != 0).collect();
                                     for (k, slot) in slots.iter().enumerate() {
@@ -419,7 +428,7 @@ pub(super) fn draw(
                                         low.spawn(kit.text(t::BODY_SMALL, data.text.move_description(*id).unwrap_or_default().to_string(), t::INK_SOFT));
                                     }
                                 }
-                                Mode::RememberForget(_, cursor) => {
+                                Mode::UseMove(cursor) | Mode::Teach(_, cursor) | Mode::RememberForget(_, cursor) => {
                                     for slot in 0..4 {
                                         let id = m.moves[slot];
                                         if id != 0 {
@@ -452,7 +461,7 @@ pub(super) fn draw(
                                 }
                             }
                         });
-                        if !matches!(team.mode, Mode::Summary(_) | Mode::Remember(_) | Mode::RememberForget(..)) {
+                        if !matches!(team.mode, Mode::Summary(_) | Mode::Remember(_) | Mode::RememberForget(..) | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..)) {
                             p.spawn(Node { column_gap: px(t::GAP_PANEL_BUTTONS), ..default() }).with_children(|r| {
                                 for (i, a) in ACTIONS.iter().enumerate() {
                                     parts::panel_button(r, &kit, a.label(), team.mode == Mode::Actions(i), accent);
@@ -499,7 +508,7 @@ mod tests {
         assert_eq!(category_chip(&data, bite, true).map(|c| c.0), Some("PHYSICAL"), "BITE is physical under the split");
         assert_eq!(category_chip(&data, thunderbolt, true).map(|c| c.0), Some("SPECIAL"));
         assert_eq!(category_chip(&data, charm, true).map(|c| c.0), Some("STATUS"));
-        assert_eq!(data.moves[&future].pp, 15, "PP stays FireRed's");
+        assert_eq!(data.moves[&future].pp, 10, "MP-1: Modern's PP");
         data.use_modern_numbers(false);
         firered(&data);
     }
