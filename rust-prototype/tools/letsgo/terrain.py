@@ -8,13 +8,15 @@
 import math, json
 import numpy as np
 from gf2glb import decode_vertices
+import scenery_kinds
 
-NOT_GROUND = ('tree', 'miki', 'shadow', 'grass_s', 'flower', 'signboard', 'sky', 'fence', 'house', 'window', 'door', 'rooftile', 'wave')
 
-def is_ground(name):
-    return not any(k in name for k in NOT_GROUND)
+def is_ground(name, cave=False):
+    """Ground one walks on, by the one table of material kinds (letsgo_kinds.json, SF-7): ground and paving, and
+    rock outside a cave (SF-10: in a cave walls and cliffs are never ground)."""
+    return scenery_kinds.is_ground(name, cave)
 
-def heightmap(m, root, width, height, res=4, holes=False):
+def heightmap(m, root, width, height, res=4, holes=False, cave=False):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
     there for a map drawn by its own model)."""
@@ -27,7 +29,7 @@ def heightmap(m, root, width, height, res=4, holes=False):
         pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
         for poly in mesh['polys']:
             name = m['materials'][poly['material']]['name'] or ''
-            if not is_ground(name):
+            if not is_ground(name, cave):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
@@ -87,7 +89,7 @@ def water_mask(models, root, width, height, res=4):
             pts = [(p[0] * s + tx, p[2] * s + tz) for p in cols[0]]
             for poly in mesh['polys']:
                 name = (m['materials'][poly['material']]['name'] or '').lower()
-                if not any(k in name for k in WATER):
+                if not scenery_kinds.is_water(name):
                     continue
                 f = poly['faces']
                 for t in range(0, len(f) - 2, 3):

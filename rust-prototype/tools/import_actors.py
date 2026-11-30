@@ -20,6 +20,36 @@ for m in world['maps']:
         symbols.update([obj['flag'],obj['movement'],obj['trainer_type']])
     for event in m['coords']:
         if event['type']=='trigger': symbols.update([event['var'],event['var_value']])
+# RC-10 (BL-3140): what a map's own entering script (MAP_SCRIPT_ON_TRANSITION, with the labels of the same file it
+# calls or jumps to) does to its people: the flags it sets or clears and the objects it places, retypes, adds or
+# removes. Such a person is not drawn from a neighbouring map, since entering may change it.
+TOUCH_FLAG = re.compile(r'^\s*(?:setflag|clearflag)\s+(\w+)', re.M)
+TOUCH_OBJECT = re.compile(r'^\s*(?:setobjectxyperm|setobjectmovementtype|addobject|removeobject|setobjectxy)\s+(\w+)', re.M)
+JUMP = re.compile(r'^\s*(?:call|goto|call_if_\w+|goto_if_\w+)\b[^\n]*?(\w+)\s*$', re.M)
+def entry_touches(source):
+    path = 'data/maps/'+source+'/scripts.inc'
+    if not (REF/path).exists(): return [], []
+    text = read(path)
+    bodies = {}
+    for part in re.split(r'^(?=\w+::)', text, flags=re.M):
+        head = re.match(r'(\w+)::', part)
+        if head: bodies[head.group(1)] = part
+    first = re.search(r'map_script\s+MAP_SCRIPT_ON_TRANSITION\s*,\s*(\w+)', text)
+    if not first: return [], []
+    seen, todo, flags, objects = set(), [first.group(1)], [], []
+    while todo:
+        label = todo.pop()
+        if label in seen or label not in bodies: continue
+        seen.add(label)
+        body = bodies[label]
+        flags += TOUCH_FLAG.findall(body)
+        objects += TOUCH_OBJECT.findall(body)
+        todo += JUMP.findall(body)
+    alias = dict(re.findall(r'^\s*\.equ\s+(\w+)\s*,\s*(\w+)', text, re.M))
+    flags = [alias.get(f, f) for f in flags]
+    return sorted({f for f in flags if f.startswith('FLAG_')}), sorted({alias.get(o, o) for o in objects})
+entry = {m['id']: entry_touches(m['source']) for m in world['maps']}
+for flags, _ in entry.values(): symbols.update(flags)
 symbols = sorted(s for s in symbols if re.fullmatch(r'[A-Z][A-Z0-9_]*',s))
 headers = ['constants/flags.h','constants/vars.h','constants/event_object_movement.h', 'constants/trainer_types.h']
 source = '\n'.join('#include "'+h+'"' for h in headers)+'\n'
@@ -36,12 +66,22 @@ def value(s): return values[s] if s in values else int(s,0)
 maps = {}
 for m in world['maps']:
     # The world's own list (SO-1): the same objects, by the same local ids, with FireRed's numbers for the runner.
+    # Each object's movement range (#87) is not in it: that alone is read from the original object, by its local id.
+    orig = dict(enumerate(originals[m['id']]['object_events'], 1))
     objects = [dict(local_id=obj['local_id'],at=obj['at'],elevation=obj['elevation'],
             flag=value(obj['flag']),movement=value(obj['movement']),graphics=obj['graphics'],script=obj['script'],
-            trainer_type=value(obj['trainer_type']), trainer_sight=value(obj['trainer_sight'])) for obj in m['npcs']]
+            trainer_type=value(obj['trainer_type']), trainer_sight=value(obj['trainer_sight']),
+            # event_object_movement.c IsCoordOutsideObjectEventMovementRange: 0 means no limit on that axis.
+            range=[value(str(orig[obj['local_id']].get('movement_range_x', 0))),value(str(orig[obj['local_id']].get('movement_range_y', 0)))])
+        for obj in m['npcs']]
     coords = [dict(at=e['at'],elevation=e['elevation'],variable=value(e['var']),
         value=value(e['var_value']),script=e['script']) for e in m['coords'] if e['type']=='trigger']
-    maps[m['id']] = dict(number=numbers[m['source']],script=m['source']+'_MapScripts',objects=objects,coords=coords)
+    # The map's entry scripts' flags and objects (#87), the objects by the world's local names.
+    names = {obj['local_name']: obj['local_id'] for obj in m['npcs'] if obj.get('local_name')}
+    flags, touched = entry[m['id']]
+    entry_objects = sorted({names[t] if t in names else int(t,0) for t in touched if t in names or re.fullmatch(r'\d+|0x[0-9a-fA-F]+',t)})
+    maps[m['id']] = dict(number=numbers[m['source']],script=m['source']+'_MapScripts',objects=objects,coords=coords,
+        entry_flags=sorted({value(f) for f in flags}),entry_objects=entry_objects)
 for path in ['src/script_movement.c','src/event_object_movement.c','src/script.c','src/scrcmd.c','src/field_control_avatar.c']:
     read(path)
 (ROOT/'data/actors.json').write_text(json.dumps(dict(revision=REV,maps=maps),indent=2)+'\n')

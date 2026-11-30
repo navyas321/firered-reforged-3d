@@ -451,6 +451,9 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// FLASH FIRE's flag (gBattleResources->flags RESOURCE_FLAG_FLASH_FIRE, include/battle.h 137): set when it took a
+    /// FIRE move; cleared at the battle's start, every coming in (SwitchInClearSetData, BATON PASS too) and a faint.
+    pub flash_fire: bool,
 }
 impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
@@ -541,6 +544,7 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            flash_fire: false,
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -687,6 +691,7 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            flash_fire: false,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }
@@ -883,6 +888,11 @@ fn base_damage_core(
     // GUTS (pokemon.c 2488-2489), the new engine's: half again the ATTACK with any status, on the stat before
     // its stage. Today's rules are not patched (D-221).
     let mut attack = attacker.stats[attack_stat];
+    // THICK FAT (pokemon.c 2480-2481): a FIRE or ICE move against it has the SP. ATK halved, on the stat before its
+    // stage (FireRed's FIRE and ICE are special).
+    if engine && !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
+        attack /= 2;
+    }
     if engine && physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -924,6 +934,10 @@ fn base_damage_core(
                 _ => {}
             }
         }
+        // FLASH FIRE (pokemon.c 2643-2645): after the weather, a FIRE move of a battler whose flag is set.
+        if attacker.flash_fire && move_type == 10 {
+            damage = 15 * damage / 10;
+        }
     }
     if physical || min_one_always {
         damage = damage.max(1);
@@ -952,6 +966,10 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
     }
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if physical { (1, 2, 0, 1) } else { (4, 5, 3, 4) };
     let mut attack = attacker.stats[attack_stat];
+    // THICK FAT, FireRed's rule under both rule sets (D-380): the SP. ATK of a special FIRE or ICE move halved.
+    if !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
+        attack /= 2;
+    }
     if physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -974,6 +992,11 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
         (11, true, _) | (10, _, true) => damage = modern_modify(damage, 3, 2),
         (10, true, _) | (11, _, true) => damage = modern_modify(damage, 1, 2),
         _ => {}
+    }
+    // FLASH FIRE, FireRed's rule under both rule sets (D-380): after the weather, x1.5 (the simulator's gen3 and gen4
+    // onModifyDamagePhase1, mods/gen4/abilities.ts 143-152).
+    if attacker.flash_fire && move_type == 10 {
+        damage = modern_modify(damage, 3, 2);
     }
     if critical {
         damage = damage * crit.0 / crit.1;
@@ -2081,6 +2104,9 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
+    /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
+    pub not_first_strike: [bool; 2],
     /// gPaydayMoney: PAY DAY's coins the player's side scattered (a u16, full at 0xFFFF), given at the battle's end by
     /// the field (Cmd_givepaydaymoney, times the AMULET COIN's two).
     #[serde(default)]
@@ -2385,6 +2411,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
@@ -2510,6 +2537,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
@@ -2622,6 +2650,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
@@ -3068,6 +3097,7 @@ impl Battle {
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
         let new = &mut self.mons[side];
+        new.flash_fire = false;
         new.stages = [6; 7];
         new.status2 = 0;
         new.status3 = 0;
