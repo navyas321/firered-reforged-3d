@@ -93,6 +93,85 @@ def load(d):
             visible[name] = bool(inner.scalar(0, 'B')) if kind == 1 and inner else True
     return dict(frames=frames, fps=fps or 30, bones=bones, visible=visible)
 
+# Root field 2: the material tracks (D-310, E1). One table per material of the model: field 0 its name, field 1 its
+# switch tracks, field 2 its value tracks, field 3 its colour tracks. A track: field 0 the parameter's name, field 1
+# its kind, field 2 its data: kind 1 one fixed value (field 0); kind 2 one value per frame (field 0, a vector); kind 3
+# frames as 16-bit numbers (field 0) with their values (field 1); kind 4 the same with 8-bit frames. Every clip lists
+# every parameter of every material; almost all are fixed. Read off the files themselves over all 209 Pokemon packs
+# (no switch or colour track is ever anything but fixed there).
+
+def _keys(t, kind, fmt, size):
+    """[(frame, value)] of one track's data table `t` (fmt: 'B' switch, 'f' value, 'fff' colour)."""
+    if t is None:
+        return []
+    def vals(slot):
+        n, b = t._vec(slot)
+        if fmt == 'fff':
+            return [struct.unpack_from('<fff', t.d, b + 12 * i) for i in range(n)]
+        if fmt == 'B':
+            return list(t.d[b:b + n])
+        return list(struct.unpack_from('<%df' % n, t.d, b)) if n else []
+    if kind == 1:
+        if fmt == 'fff':
+            return [(0, t.struct_(0, 'fff') or (0.0, 0.0, 0.0))]
+        return [(0, t.scalar(0, fmt))]
+    if kind == 2:
+        return list(enumerate(vals(0)))
+    if kind in (3, 4):
+        n, fb = t._vec(0)
+        frames = struct.unpack_from('<%d%s' % (n, 'H' if kind == 3 else 'B'), t.d, fb) if n else ()
+        return list(zip(frames, vals(1)))
+    return []
+
+def material_tracks(d):
+    """{material: {parameter: (kind, [(frame, value)])}} of the clip's value tracks (field 2 of each material)."""
+    root = T(d, struct.unpack_from('<I', d, 0)[0])
+    out = {}
+    ma = root.table(2)
+    if ma is None:
+        return out
+    for m in ma.tables(0):
+        tr = {}
+        if m.off(2):
+            for t in m.tables(2):
+                kind = t.scalar(1, 'B')
+                tr[t.string(0)] = (kind, _keys(t.table(2), kind, 'f', 4))
+        out[m.string(0)] = tr
+    return out
+
+def visibility_tracks(d):
+    """{mesh: (kind, [(frame, byte)])}, every visibility track as stored (kind 1 a fixed flag; the other kinds' bytes are
+    given as stored, their packing not read)."""
+    root = T(d, struct.unpack_from('<I', d, 0)[0])
+    out = {}
+    vl = root.table(3)
+    if vl is None:
+        return out
+    for e in vl.tables(0):
+        kind = e.scalar(1, 'B')
+        out[e.string(0)] = (kind, _keys(e.table(2), kind, 'B', 1))
+    return out
+
+def triggers(d):
+    """[(name, start frame, end frame, {parameter: value})] of the clip's triggers (root field 4). A parameter's field 1
+    is its kind: 4 a string (System/SetBoolParameter's Parameter), else a 32-bit integer (its Value: the low byte the
+    flag)."""
+    root = T(d, struct.unpack_from('<I', d, 0)[0])
+    if not root.off(4) or root.table(4) is None:
+        return []
+    out = []
+    for e in root.table(4).tables(0):
+        ps = {}
+        if e.off(3):
+            for p in e.tables(3):
+                t = p.table(2)
+                v = None
+                if t is not None and t.off(0):
+                    v = t.string(0) if p.scalar(1, 'B') == 4 else t.scalar(0, 'i')
+                ps[p.string(0)] = v
+        out.append((e.string(0), e.scalar(1, 'I'), e.scalar(2, 'I'), ps))
+    return out
+
 def is_gfbanm(d):
     try:
         a = load(d)
