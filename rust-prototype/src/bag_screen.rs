@@ -165,7 +165,11 @@ impl BagScreen {
             (Mode::Actions(i), Press::Up) => *i = (*i + actions(pocket).len() - 1) % actions(pocket).len(),
             (Mode::Actions(i), Press::Down) => *i = (*i + 1) % actions(pocket).len(),
             (Mode::Actions(i), Press::Confirm) => match actions(pocket)[*i] {
-                Action::Use => self.mode = Mode::Message(use_says.to_string()),
+                Action::Use => {
+                    // FireRed's refusal in the field (Oak's line) or "can't be used yet": the refusal sound.
+                    super::sound_device::ask("menu.refuse");
+                    self.mode = Mode::Message(use_says.to_string());
+                }
                 Action::Toss => self.mode = Mode::TossCount(1),
                 Action::Cancel => self.mode = Mode::List,
             },
@@ -310,6 +314,8 @@ mod tests {
         // USE never asks the bag to remove anything.
         assert_eq!(b.press(Press::Confirm, 1, ball, &says), Effect::None);
         assert_eq!(b.mode, Mode::Message("OAK: RED! This isn't the time to use that!".into()));
+        // The refusal has FireRed's refusal sound (the hook table's SE_FAILURE).
+        assert!(crate::sound_device::take_asked().contains(&"menu.refuse"));
         b.press(Press::Back, 1, ball, "RED");
         // LB from ITEMS wraps to POKé BALLS; RB back; left and right too in the list.
         b.press(Press::PrevTab, 1, ball, "RED");

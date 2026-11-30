@@ -156,6 +156,7 @@ fn put_down(screen: &mut BoxesScreen, session: &mut Session) -> Result<(), Strin
         }
     };
     if let Some(r) = refused {
+        super::sound_device::ask("menu.refuse");
         screen.line = Some(refusal_line(r).to_string());
     }
     Ok(())
@@ -199,7 +200,10 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
                 _ => Ok(None),
             };
             match result {
-                Ok(Some(r)) => screen.line = Some(refusal_line(r).to_string()),
+                Ok(Some(r)) => {
+                    super::sound_device::ask("menu.refuse");
+                    screen.line = Some(refusal_line(r).to_string());
+                }
                 Ok(None) => {}
                 Err(e) => session.error = e,
             }

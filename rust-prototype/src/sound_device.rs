@@ -151,11 +151,28 @@ impl SoundPlayer {
     }
 }
 
+/// Hooks asked for by code that has no resources at hand (a refusal decided deep inside a screen's own logic). They wait
+/// here, in order, and `advance` hands them to the sound player on the next frame. Asking opens nothing.
+static ASKED: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+pub(super) fn ask(hook: &'static str) {
+    if let Ok(mut q) = ASKED.lock() {
+        if q.len() < 64 {
+            q.push(hook);
+        }
+    }
+}
+pub(super) fn take_asked() -> Vec<&'static str> {
+    ASKED.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+}
+
 /// The game's clock reaches the sound player: its timers, the duplicate rule's frame and the OPTION rows.
 pub(super) fn advance(time: Res<Time>, p: Res<Preferences>, mut sound: ResMut<SoundPlayer>) {
     sound.sounds.music_volume = p.music_volume;
     sound.sounds.sound_volume = p.sound_volume;
     sound.sounds.advance(f64::from(time.delta_secs()));
+    for hook in take_asked() {
+        sound.sounds.hook(hook);
+    }
 }
 
 /// Makes the sound device follow the window: open (behind the gate) while it is shown and in front, closed
