@@ -1046,6 +1046,9 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 if mon.status2 & 7 == 0 {
                     return Some(Then::CursorCall("BattleScript_MoveUsedIsConfusedNoMore"));
                 }
+                // MA-0: a told value is what the simulator's chance call returns. Its generation 3 confusion (gen4
+                // conditions.ts 74, inherited) is `if (this.randomChance(1, 2)) return;`: true moves, false hits itself,
+                // as FireRed's odd roll moves (CANCELLER_CONFUSED, Random() & 1). So true -> 1 here (review F1).
                 if b.rng.told("onBeforeMove:1/2", |v| u16::from(v.as_bool().unwrap_or(true))) & 1 != 0 {
                     r.chooser = 0;
                     return Some(Then::CursorCall("BattleScript_MoveUsedIsConfused"));

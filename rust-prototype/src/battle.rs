@@ -2800,6 +2800,10 @@ impl Battle {
             if slot < self.mons[1].moves.len() {
                 return Ok(slot);
             }
+            // A told slot the foe does not have would be drawn the same forever (review F2): the case is wrong.
+            if TELLING.with(std::cell::Cell::get) {
+                return Err(format!("the case's foe_slot {slot} is not one of the foe's {} moves", self.mons[1].moves.len()));
+            }
         }
     }
     /// CheckMoveLimitations' answer (battle_util.c 361-404): every move out of PP, DISABLEd, (TORMENT) the last
