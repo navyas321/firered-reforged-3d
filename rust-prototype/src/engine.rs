@@ -554,6 +554,7 @@ fn status3_bits(arg: &str) -> Option<u32> {
         "STATUS3_UNDERGROUND" => Some(1 << 7),
         "STATUS3_MINIMIZED" => Some(1 << 8),
         "STATUS3_UNDERWATER" => Some(1 << 18),
+        "STATUS3_ROOTED" => Some(STATUS3_ROOTED),
         _ => None,
     }
 }
@@ -603,7 +604,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER" | "gBattlerTarget"),
         "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
         "setword" => a(0) == "gBattleMoveDamage" && a(1).parse::<i64>().is_ok(),
-        "jumpifnostatus3" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status3_bits(a(1)).is_some(),
+        "jumpifnostatus3" | "jumpifstatus3" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status3_bits(a(1)).is_some(),
         // NO_ACC_CALC, NO_ACC_CALC_CHECK_LOCK_ON and FUTURE SIGHT's own moves take other paths (not built).
         // FUTURE SIGHT and DOOM DESIRE name their own move here (not built).
         "accuracycheck" => matches!(a(1), "ACC_CURR_MOVE" | "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON"),
@@ -1921,7 +1922,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 Some(pc) => r.pc = pc,
                 None => break,
             },
-            "end" | "end2" | "end3" => break,
+            // Cmd_finishaction (the wild success of a forced switch: the battle is over): the script ends here.
+            "end" | "end2" | "end3" | "finishaction" => break,
             // Cmd_moveend through its macros: each sets the state (setbyte sMOVEEND_STATE), then runs cases in
             // mode 0 (to the end), 1 (one case) or 2 (up to a case). A case that shows something pushes this
             // command and runs its script; on return the command goes on from the next case.
@@ -2087,6 +2089,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_jumpifnostatus3: jump when the battler has none of the bits (GUST and TWISTER at FLY and
             // BOUNCE, EARTHQUAKE at DIG, SURF and WHIRLPOOL at DIVE, STOMP at MINIMIZE).
+            "jumpifstatus3" => {
+                let side = who(&r, arg(0));
+                let bits = status3_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus3 {}", r.move_id, arg(1)))?;
+                if b.mons[side].status3 & bits != 0 {
+                    jump(&mut r, arg(2))?;
+                }
+            }
             "jumpifnostatus3" => {
                 let side = who(&r, arg(0));
                 let bits = status3_bits(arg(1)).ok_or_else(|| format!("{}: jumpifnostatus3 {}", r.move_id, arg(1)))?;
@@ -3018,6 +3027,60 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 };
                 r.effect = effect_byte(name).ok_or_else(|| format!("{}: the move effect {name} is not built yet", r.move_id))?;
             }
+            // Cmd_forcerandomswitch (battle_script_commands.c 6905-7000, ROAR and WHIRLWIND), one battler a side. A
+            // trainer battle: the target's party able to battle (species, not an egg, HP above 0) counted over the party
+            // order; under 2 it fails; else TryDoForceSwitchOut (6882-6901: a user of a lower level passes only when
+            // (Random() & 0xFF) * (both levels) >> 8, plus 1, is above the target's level / 4), then Random() % 6 until
+            // a slot other than the one in battle that can battle (a draw per try), marked for the switch, and on to
+            // BattleScript_SuccessForceOut. A wild battle: TryDoForceSwitchOut alone, and the success script ends the
+            // battle (B_OUTCOME_PLAYER_TELEPORTED).
+            "forcerandomswitch" => {
+                let t = r.foe;
+                let party_ok = |b: &Battle, i: usize| if i == b.party_active[t] { b.mons[t].hp != 0 } else { b.party_order[t].get(i).is_some_and(|m| m.hp != 0) };
+                let valid = if b.party_order[t].is_empty() { usize::from(b.mons[t].hp != 0) } else { (0..b.party_order[t].len()).filter(|&i| party_ok(b, i)).count() };
+                if !b.is_wild && valid < 2 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    let (user, target) = (u32::from(b.mons[actor].level), u32::from(b.mons[t].level));
+                    let out = user >= target || {
+                        let roll = u32::from(b.rng.told("TryDoForceSwitchOut:0-255", |v| v.as_u64().unwrap_or(255) as u16) & 0xff);
+                        ((roll * (user + target)) >> 8) + 1 > target / 4
+                    };
+                    if !out {
+                        jump(&mut r, arg(0))?;
+                    } else {
+                        if !b.is_wild {
+                            let slot = loop {
+                                let i = usize::from(b.rng.told("forcerandomswitch:0-5", |v| v.as_u64().unwrap_or(0) as u16) % 6);
+                                if i != b.party_active[t] && party_ok(b, i) {
+                                    break i;
+                                }
+                            };
+                            b.forced_switch[t] = Some(slot);
+                        }
+                        jump(&mut r, "BattleScript_SuccessForceOut")?;
+                    }
+                }
+            }
+            // BattleScript_SuccessForceOut's switch (3283-3300): switchoutabilities (NATURAL CURE), the dragged-out
+            // Mon's data (getswitchedmondata, switchindataupdate: SwitchInClearSetData), its line, then its switch-in
+            // effects; the one that left goes back into the party order for the field to write back.
+            "switchoutabilities" => b.switch_out_abilities(who(&r, arg(0))),
+            "returntoball" | "getswitchedmondata" | "switchinanim" => {}
+            "switchindataupdate" => {
+                let side = who(&r, arg(0));
+                let slot = b.forced_switch[side].ok_or_else(|| format!("{}: switchindataupdate with no switch drawn", r.move_id))?;
+                let old = b.party_active[side];
+                let incoming = b.party_order[side].get(slot).cloned().ok_or_else(|| format!("{}: no party slot {slot}", r.move_id))?;
+                if let Some(o) = b.party_order[side].get_mut(old) {
+                    *o = b.mons[side].clone();
+                }
+                b.enter(side, incoming);
+                // A switch in the middle of the turn, as a chosen one (Battle::switch_in's note).
+                b.first_turn[side] = 3;
+                b.party_active[side] = slot;
+            }
+            "switchineffects" => switch_in_effects(b, data, who(&r, arg(0)))?,
             // Cmd_stockpiletohpheal (6612-6641, SWALLOW): with none stockpiled it fails (B_MSG_SWALLOW_FAILED); at full
             // HP the count is spent and it fails with B_MSG_SWALLOW_FULL_HP; else the user gets back most HP / 2^(3 -
             // count) (at least 1: a quarter, a half, all of it) and the count is spent. The user is the target.
@@ -3892,6 +3955,8 @@ const BUILT: &[&str] = &[
     "tryrecycleitem", "trywish",
     // Engine tail: STOCKPILE, SPIT UP.
     "stockpile", "stockpiletobasedamage", "stockpiletohpheal",
+    // Engine tail: ROAR and WHIRLWIND (the forced switch, the planning ruling of 2026-11-30).
+    "forcerandomswitch", "switchoutabilities", "returntoball", "getswitchedmondata", "switchindataupdate", "switchinanim", "switchineffects", "jumpifstatus3", "finishaction",
     // Engine tail: CAMOUFLAGE (the battle's rule ground).
     "settypetoterrain",
     // Engine tail: SECRET POWER (the same ground).
@@ -8434,6 +8499,71 @@ old {:?}", new.log, old.log);
             let log = lines(&nature(g));
             assert!(log.iter().any(|l| *l == format!("NATURE POWER turned into {called}!")), "{called}: {log:?}");
         }
+    }
+
+    /// Engine tail: ROAR (Cmd_forcerandomswitch 6905-7000, TryDoForceSwitchOut 6882-6901). In a trainer battle: with
+    /// fewer than two able to battle it fails; with a bench the slot draw (told) picks the one that comes in, it says
+    /// "was dragged out!", the one that left is kept in the party order and the switch is marked; a draw that lands on
+    /// the one in battle or a fainted slot is drawn again. A user of a lower level can fail on the level roll. In a
+    /// wild battle it ends the battle. SUCTION CUPS and roots refuse with FireRed's lines.
+    #[test]
+    fn roar_drags_out_the_drawn_party_slot() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_ROAR"), "{:?}", missing(&all, "MOVE_ROAR", BUILT));
+        let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let tell = |rolls: &[(&str, serde_json::Value)]| battle::tell(serde_json::Map::from_iter(rolls.iter().map(|(k, v)| (k.to_string(), v.clone()))));
+        let fresh = |wild: bool, user_level: u16, bench: usize| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.is_wild = wild;
+            b.mons[0] = mon(&d, "Rattata", user_level, &["MOVE_ROAR"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            let foe = |kind: &str| mon(&d, kind, 30, &["MOVE_GROWL"], &all);
+            let mut order = vec![b.mons[1].clone()];
+            order.extend(["Bulbasaur", "Charmander"].into_iter().take(bench).map(foe));
+            b.party_order = [vec![b.mons[0].clone()], order];
+            b
+        };
+        // One each: fewer than two able, it fails.
+        let mut b = fresh(false, 30, 0);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(lines(&b).iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        assert_eq!(b.forced_switch[1], None);
+        // A bench of two, the slot draw told 2 -> CHARMANDER is dragged out.
+        let mut b = fresh(false, 30, 2);
+        tell(&[("hit", serde_json::json!(true)), ("forcerandomswitch:0-5", serde_json::json!(2))]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!((b.mons[1].species.as_str(), b.party_active[1], b.forced_switch[1]), ("Charmander", 2, Some(2)), "{:?}", b.log);
+        assert_eq!(b.party_order[1][0].species, "Pidgey", "the one that left is kept in its place");
+        assert!(lines(&b).iter().any(|l| l == "Foe CHARMANDER was dragged out!"), "{:?}", lines(&b));
+        // A fainted slot is never drawn: with BULBASAUR down, the draw of 1 is drawn again (here: told 1 forever would
+        // loop, so the untold generator draws until CHARMANDER).
+        let mut b = fresh(false, 30, 2);
+        b.party_order[1][1].hp = 0;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.forced_switch[1], Some(2), "{:?}", b.log);
+        // The level roll: a user of a lower level, the roll told 0 -> ((0 * 60) >> 8) + 1 = 1 is not above 30 / 4: fails.
+        let mut b = fresh(false, 10, 2);
+        b.mons[1].level = 50;
+        tell(&[("hit", serde_json::json!(true)), ("TryDoForceSwitchOut:0-255", serde_json::json!(0))]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(lines(&b).iter().any(|l| l == "But it failed!") && b.forced_switch[1].is_none(), "{:?}", b.log);
+        // Wild: the battle ends (B_OUTCOME_PLAYER_TELEPORTED).
+        let mut b = fresh(true, 30, 0);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.fled && b.winner == Some(2), "{:?}", b.log);
+        // SUCTION CUPS (21) and roots refuse with their lines.
+        let mut b = fresh(false, 30, 2);
+        b.mons[1].ability = 21;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(lines(&b).iter().any(|l| l.ends_with("anchors itself with SUCTION CUPS!")), "{:?}", lines(&b));
+        let mut b = fresh(false, 30, 2);
+        b.mons[1].status3 |= STATUS3_ROOTED;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(lines(&b).iter().any(|l| l.ends_with("anchored itself with its roots!")), "{:?}", lines(&b));
+        assert_eq!(b.forced_switch[1], None);
     }
 
     /// F4 (engine-tail review): SWALLOW (Cmd_stockpiletohpheal 6612-6641) heals most HP / 2^(3 - count): a quarter

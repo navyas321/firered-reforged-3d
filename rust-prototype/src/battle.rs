@@ -1874,6 +1874,17 @@ pub struct Battle {
     /// type (Map::battle_ground); CAMOUFLAGE, NATURE POWER and SECRET POWER read it. PLAIN until the field says.
     #[serde(default = "plain_ground")]
     pub ground: u8,
+    /// Each side's party in party order as battle-ready Mons, and the index of the one in battle (its entry is stale
+    /// while it battles): the field fills them where it fills party_others. ROAR and WHIRLWIND draw over this order
+    /// (Cmd_forcerandomswitch); empty in a battle the field does not run (the rival practice), where they fail.
+    #[serde(skip)]
+    pub party_order: [Vec<Mon>; 2],
+    #[serde(skip)]
+    pub party_active: [usize; 2],
+    /// A forced switch made this turn (ROAR, WHIRLWIND): the party index that came in on each side. The field writes
+    /// the one that left back to its party slot with the same function a chosen switch uses, then clears this.
+    #[serde(skip)]
+    pub forced_switch: [Option<usize>; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2218,6 +2229,9 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
+            party_order: Default::default(),
+            party_active: [0; 2],
+            forced_switch: [None; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2316,6 +2330,9 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
+            party_order: Default::default(),
+            party_active: [0; 2],
+            forced_switch: [None; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2402,6 +2419,9 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
+            party_order: Default::default(),
+            party_active: [0; 2],
+            forced_switch: [None; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2975,6 +2995,17 @@ impl Battle {
         }
     }
     pub fn send_in(&mut self, side: usize, mon: Mon) {
+        self.enter(side, mon);
+        // Cmd_switchineffects' abilities (INTIMIDATE) on the new engine (D-222); today's rules have none (D-221).
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+            if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
+                eprintln!("[engine] {e}; no switch-in abilities");
+            }
+        }
+    }
+    /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
+    /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
+    pub fn enter(&mut self, side: usize, mon: Mon) {
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
@@ -3016,12 +3047,6 @@ impl Battle {
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
-        // Cmd_switchineffects' abilities (INTIMIDATE) on the new engine (D-222); today's rules have none (D-221).
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
-            if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
-                eprintln!("[engine] {e}; no switch-in abilities");
-            }
-        }
     }
     /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed sets it to 2 at
     /// every send-in and counts it down at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the
