@@ -14,6 +14,7 @@ pub mod encounter;
 pub mod field;
 pub mod free;
 pub mod game_flags;
+pub mod intro;
 pub mod learn;
 pub mod people_models;
 pub mod ma0;
