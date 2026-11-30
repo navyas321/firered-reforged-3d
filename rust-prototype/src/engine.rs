@@ -3592,7 +3592,7 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     }
     // ENDTURN_WISH (battle_util.c 603-622), in the end of the turn's order: a pending wish counts down, and at 0 comes
     // true for whoever stands in that place with HP left (BattleScript_WishComesTrue).
-    for side in end_turn_order(b, data) {
+    for side in order {
         if b.wish_counter[side] != 0 {
             b.wish_counter[side] -= 1;
             if b.wish_counter[side] == 0 && b.mons[side].hp != 0 {
