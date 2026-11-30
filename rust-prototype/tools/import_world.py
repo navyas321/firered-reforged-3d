@@ -631,7 +631,11 @@ report={m['id']:dict(objects=len(m['npcs']),flagged=sum(n['flag']!='0' for n in 
 (ROOT/'data/world-report.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
 print('Kept',sum(r['objects'] for r in report.values()),'objects (',sum(r['flagged'] for r in report.values()),'flagged),',
       sum(r['hidden_items'] for r in report.values()),'hidden items and',sum(r['coords'] for r in report.values()),'coord events')
+# BL-3157: the tracked provenance is what this import computes from the pinned sources alone (CI compares it); the
+# player's own file's check goes to an untracked file beside it.
+if rom:
+    (ROOT/'data/rom-check-world.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),rom_verified_maps=[m['id'] for m in maps]),indent=2))
 (ROOT/'data/provenance.json').write_text(json.dumps(dict(repository='https://github.com/pret/pokefirered',revision=REV,
-    rom_sha1=hashlib.sha1(rom).hexdigest() if rom else None,rom_verified_maps=[m['id'] for m in maps] if rom else [],source_hashes=source_hashes,
+    source_hashes=source_hashes,
     checkpoint='Post-intro exploration; running shoes granted; sign-lady scene complete. Static NPC snapshots; scripted progression and battles not yet ported.'),indent=2))
 print('Imported and ROM-verified' if rom else 'Imported (no ROM check)',len(maps),'maps;',sum(len(m['cells']) for m in maps),'original cells')
