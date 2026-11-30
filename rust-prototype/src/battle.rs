@@ -2127,6 +2127,15 @@ pub struct Battle {
     /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
     #[serde(skip)]
     pub baton_target: [Option<usize>; 2],
+    /// gCurrentMove as the last move's run left it (BL-3150): GetMostSuitableMonToSwitchInto's AI_CalcDmg reads it.
+    #[serde(skip)]
+    pub current_move: String,
+    /// BL-3150: the player chooses at Cmd_openpartyscreen, in the middle of the move (BATON PASS, U-TURN): with this set
+    /// and no choice yet, the run stops there (`awaiting_pick`) and the screen asks, then plays the turn again with it.
+    #[serde(skip)]
+    pub ask_mid_move: bool,
+    #[serde(skip)]
+    pub awaiting_pick: bool,
     /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
@@ -2423,6 +2432,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             came_in: [None, None],
             bounce_move: [false; 2],
@@ -2549,6 +2561,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2662,6 +2677,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
