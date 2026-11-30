@@ -3041,7 +3041,9 @@ impl Battle {
         }
     }
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
-        if !self.is_wild {
+        // A trainer's Pokemon chooses by FireRed's decision scripts; while a comparison case is told (MA-0), the case
+        // names the choice for a trainer too ("foe_slot"), as the simulator's battles have no decision scripts.
+        if !self.is_wild && !TELLING.with(std::cell::Cell::get) {
             let view = self.ai_view();
             let ai = choose_in(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view)?;
             let slot = ai.slot;

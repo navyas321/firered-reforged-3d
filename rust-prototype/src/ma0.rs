@@ -242,7 +242,9 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     let modern = rules_modern(case);
     b.mons = [mon(data, all, &case["p1"], modern)?, mon(data, all, &case["p2"], modern)?];
     b.flags = 3;
-    b.is_wild = true;
+    // A wild battle unless the case says "trainer": true (the simulator's battles are one against one and
+    // trainer-style: ROAR, WHIRLWIND and TELEPORT fail there, as FireRed's do against a trainer with no other Pokemon).
+    b.is_wild = !case["trainer"].as_bool().unwrap_or(false);
     // The rules the case is compared under (D-303, EM-9: each rule a named switch). "modern" turns on Modern's rows
     // that reach the engine today: the physical / special split (MB-1) here, and Modern's numbers (MB-2) in the data
     // the runner loads (run_one_case). Anything else is FireRed's rules.
@@ -316,6 +318,29 @@ mod tests {
         let lines = ["Wild PIDGEY
 fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         assert_eq!(super::events(&lines), ["cant"]);
+    }
+
+    /// A case is a wild battle unless it says "trainer": true: TELEPORT leaves a wild battle and fails against a trainer,
+    /// in FireRed as in the simulator's trainer-style battles.
+    #[test]
+    fn a_trainer_case_is_a_trainer_battle() {
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        crate::engine::load_for_tests(all.clone());
+        crate::engine::set_on(true);
+        let run = |trainer: bool| {
+            let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+            let mut case = serde_json::json!({ "name": "teleport", "rules": "firered", "p1": { "species": "Abra", "level": 50, "moves": ["teleport", "splash"] },
+                "p2": { "species": "Pidgey", "level": 5, "moves": ["splash"] }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+            if trainer {
+                case["trainer"] = serde_json::json!(true);
+            }
+            super::run_case(&case, &crate::battle::Data::source(), &all).map(|v| v["turns"][0]["events"].clone())
+        };
+        let (wild, trainer) = (run(false), run(true));
+        crate::engine::set_on(false);
+        assert_eq!(trainer, Ok(serde_json::json!(["-fail"])), "wild {wild:?}");
+        // In a wild battle TELEPORT goes on to leave (its escape draws a roll no case names yet): no "-fail".
+        assert_ne!(wild, trainer);
     }
 
     /// MB-3 on the engine's path: a case under Modern's rules plays the newest games' damage order. EMBER from
