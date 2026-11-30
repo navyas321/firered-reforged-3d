@@ -423,6 +423,8 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (69, "ROCK HEAD: battle_scripts_1.s 3901 (the recoil script's jumpifability)"),
     (75, "SHELL ARMOR: battle_script_commands.c 1196 (critcalc)"),
     (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
+    (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
+    (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
     (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE)"),
     (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
     (38, "POISON POINT: battle_util.c 2020 (ABILITYEFFECT_ON_DAMAGE)"),
@@ -3798,6 +3800,49 @@ old {:?}", new.log, old.log);
             assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
             assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
         }
+    }
+
+    /// COMPOUND EYES multiplies the move's accuracy after the stages by 130 / 100 (a 70 becomes 91); GUTS gives
+    /// half again the ATTACK (before its stage) with any status, and a burn does not halve it; neither changes
+    /// today's rules (D-221).
+    #[test]
+    fn compound_eyes_and_guts() {
+        let (d, all) = data();
+        let user = mon(&d, "Butterfree", 30, &["MOVE_STUN_SPORE"], &all);
+        let foe = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        let stun = move_of(&all, "MOVE_STUN_SPORE").unwrap();
+        let hits = |ability: u8, engine: bool| {
+            let mut a = user.clone();
+            a.ability = ability;
+            let mut rng = battle::Rng { state: 7, calls: 0 };
+            (0..10_000)
+                .filter(|_| if engine { battle::accuracy_roll_in(&stun, 1, 3, &a, &foe, &mut rng, 0) } else { battle::accuracy_roll(&stun, 1, 3, &a, &foe, &mut rng) })
+                .count()
+        };
+        // STUN SPORE: accuracy 75; 75 x 1.3 = 97.
+        let (plain, eyes, today) = (hits(0, true), hits(14, true), hits(14, false));
+        assert!((7300..7700).contains(&plain) && (9550..9850).contains(&eyes), "{plain} {eyes}");
+        assert!((7300..7700).contains(&today), "today's rules unchanged: {today}");
+        let mut a = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        let mut t = foe.clone();
+        t.types = [0, 0];
+        let dmg = |a: &battle::Mon, engine: bool| if engine { battle::base_damage_in(a, &t, 35, 0, false, true, 0, false) } else { battle::base_damage_as(a, &t, 35, 0, false, true) };
+        a.ability = 62;
+        let healthy = dmg(&a, true);
+        a.status = 1 << 3; // poisoned
+        let poisoned = dmg(&a, true);
+        a.status = 1 << 4; // burned: boosted and not halved
+        let burned = dmg(&a, true);
+        assert!(poisoned > healthy * 13 / 10 && burned == poisoned, "{healthy} {poisoned} {burned}");
+        a.stages[0] = 8; // the boost is on the stat before its stage
+        let staged = dmg(&a, true);
+        let mut plain_a = a.clone();
+        plain_a.status = 0;
+        assert!(staged > dmg(&plain_a, true) * 13 / 10, "{staged}");
+        a.stages[0] = 6;
+        assert_eq!(dmg(&a, false), healthy, "today's rules: burned, no boost, no halving");
+        a.ability = 0;
+        assert!(dmg(&a, true) < healthy, "a burn halves without GUTS");
     }
 
     /// M3: MOVEEND_IMMUNITY_ABILITIES. At a move's end each battler, in order, whose ability cures what it has is

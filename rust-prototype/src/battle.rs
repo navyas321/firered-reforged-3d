@@ -503,7 +503,7 @@ pub fn base_damage_as(
     critical: bool,
     physical: bool,
 ) -> u32 {
-    base_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true)
+    base_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true, false)
 }
 /// `base_damage_as` in weather (the new engine's; today's rules know none): `weather` is gBattleWeather, or 0
 /// when CLOUD NINE or AIR LOCK is on the field (WEATHER_HAS_EFFECT2), and `solar_beam` says the move is SOLAR
@@ -522,7 +522,7 @@ pub fn base_damage_in(
     weather: u16,
     solar_beam: bool,
 ) -> u32 {
-    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false)
+    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true)
 }
 /// `min_one_always`: today's rules make every move's damage at least 1 (BL-3084 point 4, fixed at M4).
 #[allow(clippy::too_many_arguments)]
@@ -536,6 +536,7 @@ fn base_damage_core(
     weather: u16,
     solar_beam: bool,
     min_one_always: bool,
+    engine: bool,
 ) -> u32 {
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if move_type == 9 {
         return 2;
@@ -544,10 +545,16 @@ fn base_damage_core(
     } else {
         (4, 5, 3, 4)
     };
+    // GUTS (pokemon.c 2488-2489), the new engine's: half again the ATTACK with any status, on the stat before
+    // its stage. Today's rules are not patched (D-221).
+    let mut attack = attacker.stats[attack_stat];
+    if engine && physical && attacker.ability == 62 && attacker.status != 0 {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
+    }
     let atk = if critical && attacker.stages[attack_stage] <= 6 {
-        attacker.stats[attack_stat] as u32
+        attack as u32
     } else {
-        stage(attacker.stats[attack_stat], attacker.stages[attack_stage])
+        stage(attack, attacker.stages[attack_stage])
     };
     let def = if critical && defender.stages[defense_stage] >= 6 {
         defender.stats[defense_stat] as u32
@@ -733,7 +740,7 @@ fn typed_damage_core(
     solar_beam: bool,
     min_one_always: bool,
 ) -> (u32, u32) {
-    let mut damage = base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, min_one_always);
+    let mut damage = base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, min_one_always, !min_one_always);
     if attacker.types.contains(&move_type) {
         damage = damage * 15 / 10;
     }
@@ -791,7 +798,7 @@ pub fn accuracy_roll(
     // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
     // list, in accuracy_roll_in).
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false)
 }
 /// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
 /// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
@@ -808,7 +815,7 @@ pub fn accuracy_roll_in(
 ) -> bool {
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
         || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true)
 }
 #[allow(clippy::too_many_arguments)]
 fn accuracy_roll_with(
@@ -820,6 +827,7 @@ fn accuracy_roll_with(
     rng: &mut Rng,
     weather: u16,
     script_skips_accuracy: bool,
+    engine: bool,
 ) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
@@ -845,6 +853,10 @@ fn accuracy_roll_with(
         let (numerator, denominator) = RATIOS[combined];
         let move_accuracy = if thunder && weather & (0b11 << 5) != 0 { 50 } else { u32::from(mv.accuracy) };
         let mut accuracy = move_accuracy * numerator / denominator;
+        // COMPOUND EYES (battle_script_commands.c 1069-1070), the new engine's: today's rules are not patched.
+        if engine && attacker.ability == 14 {
+            accuracy = accuracy * 130 / 100;
+        }
         if defender.ability == 8 && weather & (0b11 << 3) != 0 {
             accuracy = accuracy * 80 / 100;
         }
