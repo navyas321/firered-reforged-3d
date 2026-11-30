@@ -517,7 +517,7 @@ pub fn base_damage_as(
     critical: bool,
     physical: bool,
 ) -> u32 {
-    base_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true, false)
+    base_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true, false, false)
 }
 /// `base_damage_as` in weather (the new engine's; today's rules know none): `weather` is gBattleWeather, or 0
 /// when CLOUD NINE or AIR LOCK is on the field (WEATHER_HAS_EFFECT2), and `solar_beam` says the move is SOLAR
@@ -536,7 +536,24 @@ pub fn base_damage_in(
     weather: u16,
     solar_beam: bool,
 ) -> u32 {
-    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true)
+    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true, false)
+}
+/// `base_damage_in` with REFLECT (physical branch) or LIGHT SCREEN (special branch) up on the defender's side,
+/// not for a critical hit: the damage halved after the burn's halving, before the weather (pokemon.c 2541-2548,
+/// 2591-2598; doubles' two thirds not built). `screen` says the matching screen is up.
+#[allow(clippy::too_many_arguments)]
+pub fn base_damage_screened(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+    screen: bool,
+) -> u32 {
+    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false, true, screen)
 }
 /// `min_one_always`: today's rules make every move's damage at least 1 (BL-3084 point 4, fixed at M4).
 #[allow(clippy::too_many_arguments)]
@@ -551,6 +568,7 @@ fn base_damage_core(
     solar_beam: bool,
     min_one_always: bool,
     engine: bool,
+    screen: bool,
 ) -> u32 {
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if move_type == 9 {
         return 2;
@@ -578,6 +596,9 @@ fn base_damage_core(
     let mut damage = atk * power as u32 * (2 * attacker.level as u32 / 5 + 2) / def / 50;
     // CalculateBaseDamage halves only the physical branch, before its final +2.
     if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
+        damage /= 2;
+    }
+    if screen && !critical {
         damage /= 2;
     }
     if move_type > 9 {
@@ -754,7 +775,7 @@ fn typed_damage_core(
     solar_beam: bool,
     min_one_always: bool,
 ) -> (u32, u32) {
-    let mut damage = base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, min_one_always, !min_one_always);
+    let mut damage = base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, min_one_always, !min_one_always, false);
     if attacker.types.contains(&move_type) {
         damage = damage * 15 / 10;
     }
@@ -1209,7 +1230,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // considered one's (D-241).
                     "get_how_powerful_move_is" if view.engine => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
-                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.weather)?.into();
+                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.weather, view.side_status[1])?.into();
                     }
                     "get_how_powerful_move_is" => {
                         result = if mv.power <= 1 {
@@ -1290,8 +1311,8 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         jump = ai_effectiveness_value(&a[0]).ok_or_else(|| format!("Unsupported AI effectiveness {}", a[0]))? == mine;
                     }
                     "if_type_effectiveness" => jump = a[0] == "AI_EFFECTIVENESS_x1",
-                    // Cmd_if_side_affecting (703-720): the side's gSideStatuses. Only SAFEGUARD can be set yet;
-                    // REFLECT, LIGHT SCREEN, MIST, SPIKES and FUTURE SIGHT come with their moves.
+                    // Cmd_if_side_affecting (703-720): the side's gSideStatuses (REFLECT, LIGHT SCREEN, SAFEGUARD, MIST;
+                    // SPIKES and FUTURE SIGHT come with their moves).
                     "if_side_affecting" => {
                         jump = view.side_status[usize::from(a[0] != "AI_USER")] & side_status_bits(&a[1])? != 0;
                     }
@@ -1609,6 +1630,14 @@ pub struct Battle {
     pub special_dmg: [u16; 2],
     #[serde(default)]
     pub special_by: [usize; 2],
+    /// gSideTimers[].reflectTimer, lightscreenTimer, mistTimer: REFLECT, LIGHT SCREEN and MIST on each side and
+    /// their turns left (five from the move; the end of the turn counts them down).
+    #[serde(default)]
+    pub reflect_turns: [u8; 2],
+    #[serde(default)]
+    pub light_screen_turns: [u8; 2],
+    #[serde(default)]
+    pub mist_turns: [u8; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1776,6 +1805,9 @@ impl Battle {
             physical_by: [1, 0],
             special_dmg: [0; 2],
             special_by: [1, 0],
+            reflect_turns: [0; 2],
+            light_screen_turns: [0; 2],
+            mist_turns: [0; 2],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1833,6 +1865,9 @@ impl Battle {
             physical_by: [1, 0],
             special_dmg: [0; 2],
             special_by: [1, 0],
+            reflect_turns: [0; 2],
+            light_screen_turns: [0; 2],
+            mist_turns: [0; 2],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1886,6 +1921,9 @@ impl Battle {
             physical_by: [1, 0],
             special_dmg: [0; 2],
             special_by: [1, 0],
+            reflect_turns: [0; 2],
+            light_screen_turns: [0; 2],
+            mist_turns: [0; 2],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -2470,7 +2508,12 @@ impl Battle {
             let view = AiView {
                 engine: all.is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self),
                 recorded_ability: self.ability_record,
-                side_status: [u32::from(self.safeguard_turns[1] != 0) << 5, u32::from(self.safeguard_turns[0] != 0) << 5],
+                side_status: [1, 0].map(|side| {
+                    u32::from(self.reflect_turns[side] != 0)
+                        | u32::from(self.light_screen_turns[side] != 0) << 1
+                        | u32::from(self.safeguard_turns[side] != 0) << 5
+                        | u32::from(self.mist_turns[side] != 0) << 8
+                }),
                 turn: self.turn,
                 alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
                 party_status: [1, 0].map(|side| {

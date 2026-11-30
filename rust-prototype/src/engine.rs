@@ -1074,6 +1074,9 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
         (false, Then::PushGoto(ptr.into(), script))
     };
     if change < 0 {
+        if b.mist_turns[active] != 0 && !certain && !curse {
+            return stopped_by(r, "BattleScript_MistProtected", true); // MIST
+        }
         // Each records the ability when its line is shown (6721, 6736, 6749).
         let shown = |b: &mut Battle, out: (bool, Then)| {
             if matches!(out.1, Then::PushGoto(..)) {
@@ -2000,7 +2003,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if user.hp <= user.stats[0] / 3 && matches!((user.ability, r.mv.move_type), (65, 12) | (66, 10) | (67, 11) | (68, 6)) {
                     power = (150 * u32::from(power) / 100) as u16;
                 }
-                let base = battle::base_damage_in(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM");
+                // REFLECT halves the physical branch, LIGHT SCREEN the special (by the split's branch, RULES s3).
+                let screen = if physical { b.reflect_turns[r.foe] != 0 } else { b.light_screen_turns[r.foe] != 0 };
+                let base = battle::base_damage_screened(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen);
                 r.damage = i64::from(base) * i64::from(r.multiplier);
             }
             // Cmd_adjustnormaldamage: ApplyRandomDmgMultiplier (a draw every time; 85 to 100 percent of a damage that
@@ -2586,6 +2591,29 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // getifcantrunfrombattle (VARIOUS_IS_RUNNING_IMPOSSIBLE): gBattleCommunication[0] =
             // IsRunningFromBattleImpossible() for the user (battle_main.c 3002-3059).
             "getifcantrunfrombattle" => r.comm0 = running_impossible(b, &mut r, actor),
+            // Cmd_setreflect, setlightscreen (battle_script_commands.c): five turns on the user's side, or MISSED
+            // with B_MSG_SIDE_STATUS_FAILED; set, B_MSG_SET_REFLECT_SINGLE (1) or LIGHTSCREEN_SINGLE (3).
+            "setreflect" | "setlightscreen" => {
+                let reflect = op == "setreflect";
+                let turns = if reflect { &mut b.reflect_turns[actor] } else { &mut b.light_screen_turns[actor] };
+                if *turns != 0 {
+                    r.out.result |= MISSED;
+                    r.chooser = 0;
+                } else {
+                    *turns = 5;
+                    r.chooser = if reflect { 1 } else { 3 };
+                }
+            }
+            // Cmd_setmist: five turns of MIST on the user's side, or FAILED with B_MSG_MIST_FAILED.
+            "setmist" => {
+                if b.mist_turns[actor] != 0 {
+                    r.out.result |= FAILED;
+                    r.chooser = 1;
+                } else {
+                    b.mist_turns[actor] = 5;
+                    r.chooser = 0;
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2735,6 +2763,8 @@ const BUILT: &[&str] = &[
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
     // M3 (D-225, the released moves): LOW KICK, RAPID SPIN, TELEPORT.
     "weightdamagecalculation", "rapidspinfree", "jumpifbattletype", "getifcantrunfrombattle",
+    // M3: REFLECT, LIGHT SCREEN, MIST.
+    "setreflect", "setlightscreen", "setmist",
     // M3: PSYWAVE, PRESENT (with ATK_DEF_DOWN, SUPERPOWER, in BUILT_EFFECTS).
     "psywavedamageeffect", "presentdamagecalculation",
     // M3: COUNTER, MIRROR COAT, REVENGE.
@@ -2824,7 +2854,26 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         }
     }
     let order = end_turn_order(b, data);
-    // DoFieldEndTurnEffects: REFLECT, LIGHT SCREEN and MIST cannot be up yet; SAFEGUARD, side 0 then 1.
+    // DoFieldEndTurnEffects (battle_util.c 505-578): REFLECT, then LIGHT SCREEN, then MIST, side 0 then 1: a turn
+    // less, at 0 "<side>'s <move> wore off!" (BattleScript_SideStatusWoreOff, the setter's side). Then SAFEGUARD.
+    for (which, name) in [(0, "MOVE_REFLECT"), (1, "MOVE_LIGHT_SCREEN"), (2, "MOVE_MIST")] {
+        for side in 0..2 {
+            let turns = match which {
+                0 => &mut b.reflect_turns[side],
+                1 => &mut b.light_screen_turns[side],
+                _ => &mut b.mist_turns[side],
+            };
+            if *turns != 0 {
+                *turns -= 1;
+                if *turns == 0 {
+                    let mut r = script_run(data, "BattleScript_SideStatusWoreOff", side, 0)?;
+                    r.buff1 = data.move_names.get(name).cloned().unwrap_or_default();
+                    interpret(b, data, r, 0)?;
+                }
+            }
+        }
+    }
+    // SAFEGUARD, side 0 then 1.
     for side in 0..2 {
         if b.safeguard_turns[side] != 0 {
             b.safeguard_turns[side] -= 1;
@@ -3048,7 +3097,7 @@ const AI_DISCOURAGED: [&str; 12] = [
 /// AI_CalcDmg then TypeCalc (battle_script_commands.c 1225-1238, 1455-1511): what the decisions weigh for `id`:
 /// CalculateBaseDamage with no dynamic power, no critical hit and no random roll (the sports and the pinch
 /// abilities in it), then STAB and the type chart. `weather` is gBattleWeather.
-fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str, split: bool, weather: u16) -> Result<i64, String> {
+fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str, split: bool, weather: u16, foe_side: u32) -> Result<i64, String> {
     let mv = move_of(data, id)?;
     let mut power = mv.power;
     if (mv.move_type == 13 && (user.status3 | foe.status3) & STATUS3_MUDSPORT != 0) || (mv.move_type == 10 && (user.status3 | foe.status3) & STATUS3_WATERSPORT != 0) {
@@ -3057,7 +3106,10 @@ fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str,
     if user.hp <= user.stats[0] / 3 && matches!((user.ability, mv.move_type), (65, 12) | (66, 10) | (67, 11) | (68, 6)) {
         power = (150 * u32::from(power) / 100) as u16;
     }
-    let mut damage = i64::from(battle::base_damage_in(user, foe, power, mv.move_type, false, battle::is_physical(split, &mv), weather, id == "MOVE_SOLAR_BEAM"));
+    // CalculateBaseDamage reads the target side's REFLECT and LIGHT SCREEN (sideStatus, AI_CalcDmg 1227).
+    let physical = battle::is_physical(split, &mv);
+    let screen = foe_side & if physical { 1 } else { 1 << 1 } != 0;
+    let mut damage = i64::from(battle::base_damage_screened(user, foe, power, mv.move_type, false, physical, weather, id == "MOVE_SOLAR_BEAM", screen));
     if user.types.contains(&mv.move_type) {
         damage = damage * 15 / 10;
     }
@@ -3072,7 +3124,8 @@ fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str,
 /// power 1 or less or of a discouraged effect; else each of the user's moves that is neither has its AI_CalcDmg
 /// and TypeCalc times its simulated roll / 100 (at least 1), the rest 0, and the considered move is
 /// MOVE_MOST_POWERFUL unless one does more.
-pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, considered: usize, simulated: &[u16; 4], split: bool, weather: u16) -> Result<&'static str, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, considered: usize, simulated: &[u16; 4], split: bool, weather: u16, foe_side: u32) -> Result<&'static str, String> {
     let counts = |id: &str| data.moves.get(id).is_some_and(|m| m.power > 1 && !AI_DISCOURAGED.contains(&m.effect.as_str()));
     if !user.moves.get(considered).is_some_and(|id| counts(id)) {
         return Ok("MOVE_POWER_DISCOURAGED");
@@ -3080,7 +3133,7 @@ pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon,
     let mut damage = [0i64; 4];
     for (i, id) in user.moves.iter().enumerate().take(4) {
         if counts(id) {
-            damage[i] = (ai_damage(data, user, foe, id, split, weather)? * i64::from(simulated[i]) / 100).max(1);
+            damage[i] = (ai_damage(data, user, foe, id, split, weather, foe_side)? * i64::from(simulated[i]) / 100).max(1);
         }
     }
     Ok(if damage.iter().any(|d| *d > damage[considered]) { "MOVE_NOT_MOST_POWERFUL" } else { "MOVE_MOST_POWERFUL" })
@@ -4070,6 +4123,67 @@ old {:?}", new.log, old.log);
         assert!((70..130).contains(&given[1]), "{given:?}: one in three with it");
     }
 
+    /// M3: REFLECT, LIGHT SCREEN and MIST. Five turns on the user's side with their lines ("But it failed!" when
+    /// up); REFLECT halves a physical hit and LIGHT SCREEN a special one (not a critical one), before the +2;
+    /// MIST stops the foe's stat drops with its line; each wears off with "<side>'s <move> wore off!".
+    #[test]
+    fn reflect_light_screen_and_mist() {
+        let (d, all) = data();
+        for m in ["MOVE_REFLECT", "MOVE_LIGHT_SCREEN", "MOVE_MIST"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let use_it = |m: &str| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.chosen_move = [Some(m.into()), Some("MOVE_GROWL".into())];
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let mut b = use_it("MOVE_REFLECT");
+        assert_eq!((b.reflect_turns[0], b.log.last().map(|l| l.replace('\n', " "))), (5, Some("Ally's REFLECT raised DEFENSE!".to_string())));
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(String::as_str), Some("But it failed!"));
+        for _ in 0..4 {
+            b.log.clear();
+            end_of_turn(&mut b, &all).unwrap();
+            assert!(b.log.is_empty(), "{:?}", b.log);
+        }
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>(), vec!["Ally's REFLECT wore off!"]);
+        let b = use_it("MOVE_LIGHT_SCREEN");
+        assert_eq!((b.light_screen_turns[0], b.log.last().map(|l| l.replace('\n', " "))), (5, Some("Ally's LIGHT SCREEN raised SP. DEF!".to_string())));
+        // MIST: the foe's GROWL does nothing, with MIST's line.
+        let mut b = use_it("MOVE_MIST");
+        assert_eq!(b.mist_turns[0], 5);
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[0].stages[0], 6);
+        assert!(b.log.iter().any(|l| l.contains("MIST")), "{:?}", b.log);
+        // The halving, by the branch: same draws with and without the screen; a critical hit ignores it.
+        let hit = |m: &str, reflect: bool, light: bool| {
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 50, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 50, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[1].ability = 4; // BATTLE ARMOR: no critical hit
+            b.reflect_turns[1] = if reflect { 5 } else { 0 };
+            b.light_screen_turns[1] = if light { 5 } else { 0 };
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        let (tackle, tackle_r, tackle_l) = (hit("MOVE_TACKLE", false, false), hit("MOVE_TACKLE", true, false), hit("MOVE_TACKLE", false, true));
+        assert!(tackle_r < tackle && tackle_r * 2 <= tackle + 3 && tackle_l == tackle, "{tackle} {tackle_r} {tackle_l}");
+        let (ember, ember_l, ember_r) = (hit("MOVE_EMBER", false, false), hit("MOVE_EMBER", false, true), hit("MOVE_EMBER", true, false));
+        assert!(ember_l < ember && ember_l * 2 <= ember + 3 && ember_r == ember, "{ember} {ember_l} {ember_r}");
+    }
+
     /// BL-3091: STRUGGLE turn by turn, the same on both engines: a player out of PP STRUGGLES into a wild foe,
     /// typeless, with a quarter of the damage back (ROCK HEAD does not stop it), until the battle ends; the
     /// engine claims STRUGGLE.
@@ -4120,10 +4234,16 @@ old {:?}", new.log, old.log);
         // EMBER (40, STAB, x2 on GRASS) does more than SCRATCH (40): SCRATCH is not the most powerful.
         foe.types = [12, 12];
         let rolls = [100u16; 4];
-        assert_eq!(ai_how_powerful(&all, &user, &foe, 0, &rolls, false, 0).unwrap(), "MOVE_NOT_MOST_POWERFUL");
-        assert_eq!(ai_how_powerful(&all, &user, &foe, 1, &rolls, false, 0).unwrap(), "MOVE_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &foe, 0, &rolls, false, 0, 0).unwrap(), "MOVE_NOT_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &foe, 1, &rolls, false, 0, 0).unwrap(), "MOVE_MOST_POWERFUL");
+        // The target side's LIGHT SCREEN halves EMBER in AI_CalcDmg (sideStatus): SCRATCH becomes the most powerful.
+        let mut plain = foe.clone();
+        plain.types = [0, 0];
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 0).unwrap(), "MOVE_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 1 << 1).unwrap(), "MOVE_NOT_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 0, &rolls, false, 0, 1 << 1).unwrap(), "MOVE_MOST_POWERFUL");
         let growl = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
-        assert_eq!(ai_how_powerful(&all, &growl, &foe, 0, &rolls, false, 0).unwrap(), "MOVE_POWER_DISCOURAGED");
+        assert_eq!(ai_how_powerful(&all, &growl, &foe, 0, &rolls, false, 0, 0).unwrap(), "MOVE_POWER_DISCOURAGED");
         // The decision against a GHOST.
         foe.types = [7, 7];
         let picks = |engine: bool| {
