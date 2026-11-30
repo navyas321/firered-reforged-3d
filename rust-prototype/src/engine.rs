@@ -2124,7 +2124,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let stat = stat_id(arg(0)).ok_or_else(|| format!("{}: setstatchanger {}", r.move_id, arg(0)))?;
                 let n: i8 = arg(1).parse().map_err(|_| format!("{}: setstatchanger {}", r.move_id, arg(1)))?;
                 // MB-8: the newest games' MINIMIZE raises evasion two stages (Showdown minimize boosts evasion 2).
-                let n = if b.modern_details && r.move_id == "MOVE_MINIMIZE" { 2 } else { n };
+                // TAIL GLOW raises SP. ATK three stages in the newest games (Showdown tailglow boosts spa 3).
+                let n = match r.move_id.as_str() {
+                    "MOVE_MINIMIZE" if b.modern_details => 2,
+                    "MOVE_TAIL_GLOW" if b.modern_details => 3,
+                    _ => n,
+                };
                 r.stat = (stat, if arg(2) == "TRUE" { -n } else { n });
             }
             "statbuffchange" => {

@@ -127,9 +127,12 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
         x if x & (1 << 6) != 0 => Some("par"),
         _ => None,
     };
+    // A fainted Pokemon's stages and volatiles are cleared in the simulator's report (Showdown resets them when it
+    // faints); the engine keeps them until it is replaced (MB-8: ROCK TOMB's case).
+    let fainted = m.hp == 0;
     let mut boosts = Map::new();
     for (i, k) in STAGES.iter().enumerate() {
-        boosts.insert((*k).into(), json!(i64::from(m.stages[i]) - 6));
+        boosts.insert((*k).into(), json!(if fainted { 0 } else { i64::from(m.stages[i]) - 6 }));
     }
     let mut vol = Map::new();
     if m.status2 & 7 != 0 {
@@ -387,6 +390,7 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         };
         assert_eq!((boosts("modern", "growth")["atk"].clone(), boosts("firered", "growth")["atk"].clone()), (serde_json::json!(1), serde_json::json!(0)));
         assert_eq!((boosts("modern", "minimize")["evasion"].clone(), boosts("firered", "minimize")["evasion"].clone()), (serde_json::json!(2), serde_json::json!(1)));
+        assert_eq!((boosts("modern", "tailglow")["spa"].clone(), boosts("firered", "tailglow")["spa"].clone()), (serde_json::json!(3), serde_json::json!(2)));
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines
