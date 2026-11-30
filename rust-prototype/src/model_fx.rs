@@ -378,6 +378,8 @@ struct Part {
     /// The material's name in the pack.
     name: String,
     kind: PartKind,
+    /// The first values set are logged once (what the pictures were made with).
+    logged: std::sync::atomic::AtomicBool,
 }
 
 /// A model whose eyes, gas or flames the game moves.
@@ -522,7 +524,7 @@ pub(super) fn attach(
             };
             let Some((kind, set)) = part else { continue };
             let Some(h) = crate::letsgo_material::instance(&mut field, &mut owners, &handle.0, set) else { continue };
-            parts.push(Part { handle: h.clone(), name, kind });
+            parts.push(Part { handle: h.clone(), name, kind, logged: std::sync::atomic::AtomicBool::new(false) });
             c.entity(*e).insert(MeshMaterial3d(h));
         }
         let mut joints = Vec::new();
@@ -613,6 +615,9 @@ pub(super) fn drive(
             let changed = want_cur.is_some_and(|v| v != p.eye_cur) || want_a.is_some_and(|v| v != p.fx_a) || want_b.is_some_and(|v| v != p.fx_b);
             if !changed {
                 continue;
+            }
+            if !part.logged.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                eprintln!("[model-fx] {} first values at {:.2} s: eye {:?} a {:?} b {:?}", part.name, now, want_cur, want_a, want_b);
             }
             if let Some(m) = field.get_mut(&part.handle) {
                 let p = &mut m.extension.p;
