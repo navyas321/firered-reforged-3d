@@ -1258,6 +1258,22 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
     None
 }
 
+/// S-9 (Y-12): the story of this release ends at the BOULDERBADGE; the first step onto Route 3 after it (the road
+/// on from Pewter City) says so, once, in a Story game.
+const STORY_END_PLACE: &str = "route3";
+const STORY_END_SAID: &str = "FLAG_GAME_STORY_END_SAID_BOULDER";
+pub(super) const STORY_END_LINE: &str =
+    "This is as far as the story goes for now. It continues in a later version, and the world beyond is yours to walk.";
+
+/// Whether arriving on `map` is the moment for the story's end-for-now line: a Story game, the BOULDERBADGE won, the
+/// line not said before.
+fn story_ends_here(map: &str, state: &firered_native_prototype::core::State) -> bool {
+    map == STORY_END_PLACE
+        && state.play() == firered_native_prototype::core::Play::Story
+        && state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG)
+        && !state.events.flag_get(firered_native_prototype::game_flags::id(STORY_END_SAID))
+}
+
 /// The line a player reads when a script ends early (Y-11).
 pub(super) const ENDS_EARLY: &str = "This part of the story is not in the game yet, so it ends here.";
 
@@ -1547,6 +1563,11 @@ pub(super) fn update(
         let map_changed = previous.as_ref().is_none_or(|(map, _)| map != &cur_cell.0);
         if map_changed {
             field.encounters.reset_modifiers();
+            // S-9 (Y-12): where this release's story ends, the game says so, once.
+            if simulation.game.dialogue.is_none() && story_ends_here(&cur_cell.0, &session.state) {
+                session.state.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
+                simulation.game.dialogue = Some((String::new(), vec![STORY_END_LINE.into()], 0));
+            }
         }
         let walked = previous.is_some_and(|(map, cell)| {
             map == cur_cell.0
@@ -3120,6 +3141,25 @@ mod text_tests {
 #[cfg(test)]
 mod trainer_battle_tests {
     use super::*;
+
+    /// S-9 (Y-12): the end-for-now line is due on Route 3 in a Story game with the BOULDERBADGE, once; not before the
+    /// badge, not elsewhere, not in Free play.
+    #[test]
+    fn the_story_says_where_it_ends_for_now_once() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pewter");
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, firered_native_prototype::core::Play::Story);
+        let st = &mut session.state;
+        assert!(!story_ends_here("route3", st), "not before the badge");
+        st.events.flag_set(super::super::trainer_card::FIRST_BADGE_FLAG);
+        assert!(story_ends_here("route3", st));
+        assert!(!story_ends_here("pewter", st), "only on Route 3");
+        st.events.flag_set(firered_native_prototype::game_flags::id(STORY_END_SAID));
+        assert!(!story_ends_here("route3", st), "once");
+        st.play = Some(firered_native_prototype::core::Play::Free);
+        st.events.flag_clear(firered_native_prototype::game_flags::id(STORY_END_SAID));
+        assert!(!story_ends_here("route3", st), "not in Free play");
+    }
 
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
