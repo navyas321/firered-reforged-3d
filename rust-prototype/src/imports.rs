@@ -50,7 +50,7 @@ mod tests {
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":3}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":4}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // Older music: one gain (recipe 4, the repeat without a gap, BL-3051).
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
@@ -60,7 +60,7 @@ mod tests {
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
-        assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon and Bulbasaur's eyes"), "{:?}", still_missing(&dir));
+        assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon, Bulbasaur's eyes and the other Pokémon's eyes"), "{:?}", still_missing(&dir));
         // A newer version's import: no line for it.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
         assert!(!still_missing(&dir).unwrap().contains("music"));

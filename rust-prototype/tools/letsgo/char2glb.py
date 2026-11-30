@@ -145,63 +145,186 @@ def layered(texdir, base, top):
         Image.alpha_composite(b, l).save(path)
     return name
 
-def iris_baked(texdir, base, iris, mat, raw_uv, flip_v):
-    """Pokemon eyes (owner, 0.7.0: "why doesn't bulbasaur have eyes"): Let's Go multiplies the iris layer
-    (LyCol0Tex, opaque on white) over the eye's colour map, at its own UV transform of the same UVs
-    (Layer1UVScale / Layer1UVTranslate). Baked here into this material's own copy of the colour map, over
-    the texels its eye triangles use, so the eye is drawn with its iris without a second texture layer."""
+# A few texels round what an eye's triangles use: filtering at the eye's edge reads them too.
+EYE_MARGIN = 4
+
+
+def _unwrap(t, mode, lo, hi):
+    """For every texel coordinate t (an array in [0, 1)), the first coordinate c in [lo, hi] that the sampler's
+    wrap mode (0 repeat, 1 clamp, 2 mirror) brings to t; NaN where there is none."""
+    import numpy as np
+    out = np.full(t.shape, np.nan)
+    if mode == 1:
+        ok = (t >= lo) & (t <= hi)
+        out[ok] = t[ok]
+        return out
+    for k in range(int(np.floor(lo)) - 1, int(np.ceil(hi)) + 1):
+        c = (k + 1 - t) if (mode == 2 and k % 2) else (k + t)
+        ok = np.isnan(out) & (c >= lo - 1e-6) & (c <= hi + 1e-6)
+        out[ok] = c[ok]
+    return out
+
+
+def _wrap(c, mode):
+    import numpy as np
+    if mode == 1:
+        return np.clip(c, 0.0, 0.999999)
+    if mode == 2:
+        f = np.mod(c, 2.0)
+        return np.where(f > 1.0, 2.0 - f, f) * 0.999999
+    return np.mod(c, 1.0)
+
+
+# The pack being converted (its file name without .gfpak), for the fine-tune table's rows (D-278).
+CURRENT_PACK = None
+
+
+def eye_rest_translate(mat, raw_uv):
+    """The colour translate an eye rests at (EY-4, MODELS-import-faults-and-fixes.md section 3): per axis, the
+    material's ColorUVTranslate, or that plus ColorBase, whichever puts the eye's raw UV range inside one frame of
+    its sheet (no frame boundary and no mirror edge crossed); the translate itself when both or neither do.
+    Layer1Base is not used at rest. An inference from the files over all 122 iris eyes (the eye inside one frame
+    for 115, the iris shown for 85, against 85/61 without the base and 113/84 always with it), not the shader read.
+    A row of the fine-tune table (model_tuning.json, FT-7) for this pack's eye replaces the rule's choice."""
+    import model_tuning
+    row = model_tuning.find(CURRENT_PACK, mat['name'], 'eye_rest_translate') if CURRENT_PACK else None
+    if row is not None:
+        return tuple(row)
+    return eye_rest_translate_by_rule(mat, raw_uv)
+
+
+def eye_rest_translate_by_rule(mat, raw_uv):
+    """EY-4's rule alone, without the fine-tune table."""
+    v = mat['values']
+    out = []
+    for k, (sk, tk, bk) in enumerate((('ColorUVScaleU', 'ColorUVTranslateU', 'ColorBaseU'), ('ColorUVScaleV', 'ColorUVTranslateV', 'ColorBaseV'))):
+        s, t, b = v.get(sk, 1.0), v.get(tk, 0.0), v.get(bk, 0.0)
+        cells = max(1, int(round(s)))
+        lo, hi = min(uv[k] for uv in raw_uv), max(uv[k] for uv in raw_uv)
+        inside = lambda tt: math.floor((lo * s + tt) * cells + 1e-6) == math.floor((hi * s + tt) * cells - 1e-6)
+        out.append(t + b if (b and inside(t + b) and not inside(t)) else t)
+    return tuple(out)
+
+
+def alpha_in_use(texpath, mat, poly, cols, flip_v, ct=None):
+    """D-284: how clear the texels are that this material's triangles read (every corner, centre and edge middle,
+    through its colour UV transform and wrap mode; ct, when given, is the translate the model is written at): (share
+    clear, alpha under a half; share partly clear)."""
+    import numpy as np
     from PIL import Image
+    if not texpath or not os.path.exists(texpath) or 3 not in cols:
+        return 0.0, 0.0
+    img = np.asarray(Image.open(texpath).convert('RGBA'))
+    if img[..., 3].min() >= 250:
+        return 0.0, 0.0
+    H, W = img.shape[:2]
     v = mat['values']
     cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
-    ct = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    if ct is None:
+        ct = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    w = mat.get('wraps', {})
+    cw = w.get('L0ColTex') or w.get('Col0Tex') or (0, 0)
+    f = poly['faces']
+    pts = []
+    for t in range(0, len(f) - 2, 3):
+        a, b, c = (np.array(cols[3][f[t + k]][:2]) for k in range(3))
+        pts += [a, b, c, (a + b + c) / 3, (a + b) / 2, (b + c) / 2, (a + c) / 2]
+    if not pts:
+        return 0.0, 0.0
+    pts = np.array(pts)
+    u = _wrap(pts[:, 0] * cs[0] + ct[0], cw[0])
+    vv = _wrap(pts[:, 1] * cs[1] + ct[1], cw[1])
+    if flip_v:
+        vv = 1.0 - vv
+    al = img[np.clip((vv * H).astype(int), 0, H - 1), np.clip((u * W).astype(int), 0, W - 1), 3] / 255.0
+    return float((al < 0.5).mean()), float(((al > 0.02) & (al < 0.98)).mean())
+
+
+def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
+    """A Pokemon's eye with its second picture (LyCol0Tex), by the files' own switches (BL-2947, D-259; rules EY-1 to
+    EY-7 of MODELS-import-faults-and-fixes.md section 3), baked into this material's own copy of the eye sheet:
+    - Layer1Enable off: no layer (EY-3); the caller does not ask.
+    - Layer1Enable with SwitchPriority: the layer lies under the eye picture, which shows it through its clear
+      texels and covers it where solid, mixed by the eye picture's alpha; the result is solid (EY-1). This is the
+      iris case (Bulbasaur, Koffing, Meowth, Gastly...).
+    - Layer1Enable without it: the layer over the eye picture by the layer's alpha times Layer1OverLerpValue (EY-2).
+    - Where the layer is read: the eye's raw UV through the layer's own transform (Layer1UVScale, Layer1UVTranslate)
+      and the layer sampler's wrap mode, as the eye picture is read through its own (EY-4). The two base values
+      (ColorBase, Layer1Base) are the eye animations' resting offsets and are not used: without them the iris
+      sits centred in the eye for Bulbasaur, Koffing, Meowth and Gastly alike, with them two of the four lose it.
+    - The tints L1ConstantColor0 (times) and L1AddColor0 (plus) apply where they are not plain (EY-5).
+    - Every frame of the sheet gets the layer at the same place in its frame (EY-6): a texel is mapped back to the
+      eye's raw UV through every step of the colour translate by whole frames.
+    - Nothing is searched for or centred by guess (EY-7)."""
+    import numpy as np
+    from PIL import Image
+    v, sw = mat['values'], mat['switches']
+    name = '%s__%s__%s' % (base, layer, mat['name'])
+    path = os.path.join(texdir, name + '.png')
+    col = np.asarray(Image.open(os.path.join(texdir, base + '.png')).convert('RGBA'), dtype=np.float32) / 255.0
+    lay = np.asarray(Image.open(os.path.join(texdir, layer + '.png')).convert('RGBA'), dtype=np.float32) / 255.0
+    H, W = col.shape[:2]
+    lh, lw = lay.shape[:2]
+    cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
+    ct = eye_rest_translate(mat, raw_uv)
     ls = (v.get('Layer1UVScaleU', 1.0), v.get('Layer1UVScaleV', 1.0))
     lt = (v.get('Layer1UVTranslateU', 0.0), v.get('Layer1UVTranslateV', 0.0))
-    name = '%s__%s__%s' % (base, iris, mat['name'])
-    path = os.path.join(texdir, name + '.png')
-    col = Image.open(os.path.join(texdir, base + '.png')).convert('RGBA')
-    lay = Image.open(os.path.join(texdir, iris + '.png')).convert('RGBA')
-    W, H = col.size
-    lw, lh = lay.size
+    wraps = mat.get('wraps', {})
+    cw = wraps.get('L0ColTex') or wraps.get('Col0Tex') or (0, 0)
+    lwr = wraps.get('LyCol0Tex') or (0, 0)
     lo = [min(uv[k] for uv in raw_uv) for k in (0, 1)]
     hi = [max(uv[k] for uv in raw_uv) for k in (0, 1)]
-    cpx, lpx = col.load(), lay.load()
-
-    def raws(a, k):
-        # Every raw coordinate inside this eye's range that the colour map's repeat brings to `a`.
-        out = []
-        for i in range(-16, 17):
-            r = (a + i - ct[k]) / cs[k]
-            if lo[k] - 1e-3 <= r <= hi[k] + 1e-3:
-                out.append(r)
-        return out[:1]
-    # The iris itself in its layer: what is not white there.
-    ink = [(x, y) for y in range(lh) for x in range(lw) if min(lpx[x, y][:3]) < 230]
-    if ink:
-        ix0, ix1 = min(x for x, _ in ink), max(x for x, _ in ink)
-        iy0, iy1 = min(y for _, y in ink), max(y for _, y in ink)
-        icx, icy = (ix0 + ix1) / 2, (iy0 + iy1) / 2
-        # Every frame of the eye atlas (square cells, as many across as the colour transform repeats): Let's Go
-        # moves the iris by an animated offset and picks the frame by animation, so each frame with an open
-        # eye gets the iris in the middle of its white, as tall as the white, multiplied over the white only.
-        side = max(1, int(round(W / max(1.0, cs[0]))))
-        for cy0 in range(0, H, side):
-            for cx0 in range(0, W, side):
-                white = [(x, y) for y in range(cy0, min(H, cy0 + side)) for x in range(cx0, min(W, cx0 + side))
-                         if min(cpx[x, y][:3]) > 215]
-                if len(white) < 20:
-                    continue
-                wx0, wx1 = min(x for x, _ in white), max(x for x, _ in white)
-                wy0, wy1 = min(y for _, y in white), max(y for _, y in white)
-                k = (wy1 - wy0 + 1) / (iy1 - iy0 + 1)
-                cx, cy = (wx0 + wx1) / 2, (wy0 + wy1) / 2
-                for x, y in white:
-                    lx, ly = int(icx + (x - cx) / k), int(icy + (y - cy) / k)
-                    if 0 <= lx < lw and 0 <= ly < lh:
-                        ir, ig, ib, _ = lpx[lx, ly]
-                        r, g_, b_, a_ = cpx[x, y]
-                        cpx[x, y] = (r * ir // 255, g_ * ig // 255, b_ * ib // 255, a_)
-    col.save(path)
+    # The sheet's frames: square cells as wide as one colour repeat (W / cells across).
+    cells_u = max(1, int(round(cs[0])))
+    side = max(1, W // cells_u)
+    cells_v = max(1, H // side)
+    tu = (np.arange(W) + 0.5) / W
+    tv = (np.arange(H) + 0.5) / H
+    if flip_v:
+        tv = 1.0 - tv
+    mu, mv = EYE_MARGIN / W, EYE_MARGIN / H
+    raw_u = np.full(W, np.nan)
+    raw_v = np.full(H, np.nan)
+    # U and V are independent: the texel's raw U from any frame step across, its raw V from any step down. The
+    # eye's own frame first, then the nearest steps: through a mirror wrap a texel of the eye's own frame can also
+    # be reached through a neighbouring step, which would put it at the wrong place in the eye.
+    for fu in sorted(range(-cells_u + 1, cells_u), key=abs):
+        du = fu / cells_u
+        c = _unwrap(tu, cw[0], lo[0] * cs[0] + ct[0] + du - mu, hi[0] * cs[0] + ct[0] + du + mu)
+        r = (c - ct[0] - du) / cs[0]
+        raw_u = np.where(np.isnan(raw_u), r, raw_u)
+    for fv in sorted(range(-cells_v + 1, cells_v), key=abs):
+        dv = fv / cells_v
+        c = _unwrap(tv, cw[1], lo[1] * cs[1] + ct[1] + dv - mv, hi[1] * cs[1] + ct[1] + dv + mv)
+        r = (c - ct[1] - dv) / cs[1]
+        raw_v = np.where(np.isnan(raw_v), r, raw_v)
+    hit = ~np.isnan(raw_v)[:, None] & ~np.isnan(raw_u)[None, :]
+    lu = _wrap(np.nan_to_num(raw_u) * ls[0] + lt[0], lwr[0])
+    lv = _wrap(np.nan_to_num(raw_v) * ls[1] + lt[1], lwr[1])
+    # The layer is read in the same V direction as the eye picture: flipped when the model's V runs bottom-up.
+    if flip_v:
+        lv = 0.999999 - lv
+    L = lay[(lv * lh).astype(int)[:, None], (lu * lw).astype(int)[None, :]].copy()
+    cc = mat['colors']
+    tint = cc.get('L1ConstantColor0')
+    if tint and tuple(round(x, 3) for x in tint) != (1.0, 1.0, 1.0):
+        L[..., :3] *= np.array(tint, dtype=np.float32)
+    add = cc.get('L1AddColor0')
+    if add and tuple(round(x, 3) for x in add) not in ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0)):
+        L[..., :3] = np.clip(L[..., :3] + np.array(add, dtype=np.float32), 0, 1)
+    out = col.copy()
+    a = col[..., 3:4]
+    if sw.get('SwitchPriority'):
+        mixed = col[..., :3] * a + L[..., :3] * (1 - a)
+        out[..., :3] = np.where(hit[..., None], mixed, col[..., :3])
+        out[..., 3] = np.where(hit, 1.0, col[..., 3])
+    else:
+        k = L[..., 3:4] * v.get('Layer1OverLerpValue', 1.0)
+        over = col[..., :3] * (1 - k) + L[..., :3] * k
+        out[..., :3] = np.where(hit[..., None], over, col[..., :3])
+    Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA').save(path)
     return name
+
 
 def travel_speed(a):
     tr = (a['bones'].get('Origin') or {}).get('trans')
@@ -216,6 +339,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     body) to the height to draw; overrides target_height (decision D-33).
     walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
     for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking)."""
+    global CURRENT_PACK
+    CURRENT_PACK = os.path.basename(pack)[:-6]
     files = gfpak.read(pack)
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
     if not os.path.isdir(texdir):
@@ -300,9 +425,14 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             mat = m['materials'][poly['material']]
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
             layer = tex_name(m, mat, 'LyCol0Tex')
-            # The iris layer has its own UV transform: baked into this eye's own copy of the colour map.
-            if tn and layer and not layer.startswith('dummy') and os.path.exists(os.path.join(texdir, layer + '.png')) and 3 in cols:
-                tn = iris_baked(texdir, tn, layer, mat, [cols[3][vx] for vx in set(poly['faces'])], flip_v)
+            # The eye's second picture by its own switches and UV transform (EY-1 to EY-7): baked into this eye's own
+            # copy of the colour map. Without Layer1Enable there is no layer, whatever the sampler names (EY-3).
+            if (tn and layer and not layer.startswith('dummy') and mat['switches'].get('Layer1Enable')
+                    and os.path.exists(os.path.join(texdir, layer + '.png')) and 3 in cols):
+                tn = eye_layered(texdir, tn, layer, mat, [cols[3][vx] for vx in set(poly['faces'])], flip_v)
+            # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for.
+            tu, tv = (eye_rest_translate(mat, [cols[3][vx] for vx in set(poly['faces'])]) if 3 in cols and mat['switches'].get('Layer1Enable')
+                      else (mat['values'].get('ColorUVTranslateU', 0.0), mat['values'].get('ColorUVTranslateV', 0.0)))
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
@@ -319,7 +449,17 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # Cut-out surfaces (Grimer's and Muk's slime, Muk's eyes): Let's Go alpha-tests them. Drawn
                 # opaque, the slime layer's clear texels covered the body almost black (look report, D-34).
                 cut = mat['switches'].get('TextureAlphaTestEnable', False) or mat['switches'].get('DiscardEnable', False)
-                mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, cut, cut, None, ex)
+                # D-284: a material no switch marks is drawn with the clearness of the texels it reads: blended where
+                # they are mostly partly clear (SCYTHER's wings), cut out where some are clear (PARAS's eye cover, all
+                # clear), never solid over clear texels. Read after the eye bake, so a baked eye is solid.
+                blend = False
+                if not cut:
+                    clear, partly = alpha_in_use(os.path.join(texdir, tn + '.png') if tn else None, mat, poly, cols, flip_v, (tu, tv))
+                    blend = partly >= 0.5
+                    cut = not blend and clear > 0
+                mid = g.material(mat['name'] + ('__blend' if blend else ''), os.path.join(texdir, tn + '.png') if tn else None, cut, cut, None, ex)
+                if blend:
+                    g.j['materials'][mid]['alphaMode'] = 'BLEND'
                 # The colour map's own wrap mode: Pokemon bodies mirror it across U (BL-2920).
                 pbr = g.j['materials'][mid]['pbrMetallicRoughness']
                 if 'baseColorTexture' in pbr:
@@ -327,7 +467,6 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                     pbr['baseColorTexture']['index'] = g.wrapped(pbr['baseColorTexture']['index'], wrap)
             pa = attrs
             su, sv = mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0)
-            tu, tv = mat['values'].get('ColorUVTranslateU', 0.0), mat['values'].get('ColorUVTranslateV', 0.0)
             if (su, sv, tu, tv) != (1.0, 1.0, 0.0, 0.0):
                 # Pokemon eyes select an atlas cell with a per-material UV transform (uv * scale + translate)
                 raw = cols.get(3, [(0, 0)] * n)
