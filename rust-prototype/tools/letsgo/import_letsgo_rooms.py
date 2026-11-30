@@ -860,7 +860,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 gx = [c[0] for c in boxed] or [0]
                 gz = [c[1] for c in boxed] or [0]
                 gw, gd = max(gx) - min(gx) + 1, max(gz) - min(gz) + 1
-                if info["class"] == "piece" and not stairs and group and len(group) < gw * gd:
+                own_w = max(c[0] for c in group) - min(c[0] for c in group) + 1 if group else 0
+                own_d = max(c[1] for c in group) - min(c[1] for c in group) + 1 if group else 0
+                if info["class"] == "piece" and not stairs and group and len(group) < own_w * own_d:
                     near = [(x, z) for x in range(min(gx) - 1, max(gx) + 2) for z in range(min(gz) - 1, max(gz) + 2) if (x, z) in room_kinds.walkable]
                     for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
                         for key in keys:
@@ -879,9 +881,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 tris = turned(mdl.triangles([bone]), q, ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2))
                                 pts = [t[2][0][v] for t in tris for v in t[1]]
                                 raster_cover.centre = ((min(p[0] for p in pts) + max(p[0] for p in pts)) / 2, (min(p[2] for p in pts) + max(p[2] for p in pts)) / 2)
-                                cov = raster_cover(tris, (min(gx) + max(gx)) / 2, (min(gz) + max(gz)) / 2, sq[0], sq[1], near)
-                                worst = max(cov.values(), default=0.0)
-                                if worst <= 0.1:
+                                cov = raster_cover(tris, (min(gx) + max(gx)) / 2, (min(gz) + max(gz)) / 2, sq[0], sq[1], near + sorted(group))
+                                worst = max((cov[c] for c in near), default=0.0)
+                                # ...and it is a piece of those cells: it covers at least half of the group's own cells.
+                                held = sum(cov[c] for c in group) / len(group)
+                                if worst <= 0.1 and held >= 0.5:
                                     found = (mdl, bone, e, None, None, min(sq[:2]), place + f", one piece over the {gw} x {gd} group ({sq[2]}), open cells covered at most {worst:.2f}")
                                     whole[(name, kind)] = sq
                                     break
