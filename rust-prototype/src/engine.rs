@@ -426,6 +426,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
     (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (YAWN not built: nobody can be drowsy; build both with it), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
+    (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (not built)"),
     (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463)"),
     (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386"),
     (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
@@ -559,7 +560,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
             compare(a(0), 0, 0).is_some()
                 && ((a(1) == "gHitMarker" && bits_of(a(2), hit_marker_bit).is_some()) || (a(1) == "gBattleMoveDamage" && (a(2) == "NULL" || a(2).parse::<i64>().is_ok())))
         }
-        "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER"),
+        "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER" | "gBattlerTarget"),
         "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
         "setword" => a(0) == "gBattleMoveDamage" && a(1).parse::<i64>().is_ok(),
         "jumpifnostatus3" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status3_bits(a(1)).is_some(),
@@ -1599,6 +1600,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "setbyte" => match arg(0) {
                 "sDMG_MULTIPLIER" => r.multiplier = arg(1).parse().unwrap_or(1),
+                // INTIMIDATE's walk over the targets starts at battler 0.
+                "gBattlerTarget" => r.foe = arg(1).parse().unwrap_or(0),
                 "cMULTISTRING_CHOOSER" => r.chooser = chooser_value(arg(1)).ok_or_else(|| format!("{}: setbyte cMULTISTRING_CHOOSER {}", r.move_id, arg(1)))?,
                 "sTWOTURN_STRINGID" => r.twoturn = twoturn_value(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))?,
                 // The animation's turn and whether the stats' animation has played: the director's (M4).
@@ -1720,6 +1723,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "initmultihitstring" => r.hits = 0,
             "addbyte" => match arg(0) {
                 "sMULTIHIT_STRING + 4" => r.hits += 1,
+                "gBattlerTarget" => r.foe += 1,
                 "gBattleCommunication" => r.comm0 += 1,
                 "sBATTLER" => r.scr_counter += 1,
                 other => return Err(format!("{}: addbyte {other} is not built yet", r.move_id)),
@@ -1776,6 +1780,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "setgraphicalstatchangevalues" => {}
+            // Cmd_trygetintimidatetarget (battle_script_commands.c 9174-9195): the scripting battler is the
+            // intimidating one (the run's actor), its ability in the buffer; the target moves on past its own side;
+            // past the last battler, to the label.
+            "trygetintimidatetarget" => {
+                r.scr = r.actor;
+                r.buff1 = data.abilities.get(usize::from(b.mons[r.actor].ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "));
+                while r.foe < b.mons.len() && r.foe == r.actor {
+                    r.foe += 1;
+                }
+                if r.foe >= b.mons.len() {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             // The move's turn.
             // Cmd_attackcanceler: AtkCanceller_UnableToUseMove, the steps that stop a Pokémon before its move.
             "attackcanceler" => {
@@ -2966,6 +2983,49 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     Ok(())
 }
 
+/// STATUS3_INTIMIDATE_POKES (include/constants/battle.h 152).
+const STATUS3_INTIMIDATE_POKES: u32 = 1 << 19;
+
+/// TryDoEventsBeforeFirstTurn's abilities (battle_main.c 2862-2892), on the new engine: the battlers in
+/// GetWhoStrikesFirst(i, j, TRUE) order (speed, no move; a draw on a tie), each one's ABILITYEFFECT_ON_SWITCHIN in
+/// that order, then ABILITYEFFECT_INTIMIDATE1 for each marked holder. Of the abilities built only INTIMIDATE acts
+/// on coming in; the weather abilities, TRACE and FORECAST come with theirs.
+pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    let weather = if weather_has_effect(b) { b.weather } else { 0 };
+    let (s0, s1) = (battle::weather_speed(&b.mons[0], weather), battle::weather_speed(&b.mons[1], weather));
+    let second_first = if s0 == s1 { b.rng.next() & 1 != 0 } else { s0 < s1 };
+    for side in if second_first { [1, 0] } else { [0, 1] } {
+        on_switch_in(b, side);
+    }
+    intimidate(b, data)
+}
+
+/// Cmd_switchineffects's abilities for a Pokémon just sent in (battle_script_commands.c, AbilityBattleEffects
+/// ABILITYEFFECT_ON_SWITCHIN then ABILITYEFFECT_INTIMIDATE2), on the new engine.
+pub fn switch_in_effects(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
+    on_switch_in(b, side);
+    intimidate(b, data)
+}
+
+/// ABILITYEFFECT_ON_SWITCHIN (battle_util.c 1775-1781): INTIMIDATE marks its holder.
+fn on_switch_in(b: &mut Battle, side: usize) {
+    if b.mons[side].ability == 22 {
+        b.mons[side].status3 |= STATUS3_INTIMIDATE_POKES;
+    }
+}
+
+/// ABILITYEFFECT_INTIMIDATE1 / 2 (battle_util.c 2219-2232, 2288-2301): the first marked INTIMIDATE holder in
+/// battler order loses its mark and runs BattleScript_IntimidateActivates (each foe's ATTACK one down, with
+/// "X's INTIMIDATE cuts Y's ATTACK!"; a SUBSTITUTE, CLEAR BODY, HYPER CUTTER or WHITE SMOKE stops it); again
+/// while one is marked.
+fn intimidate(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    while let Some(holder) = (0..b.mons.len()).find(|&i| b.mons[i].ability == 22 && b.mons[i].status3 & STATUS3_INTIMIDATE_POKES != 0) {
+        b.mons[holder].status3 &= !STATUS3_INTIMIDATE_POKES;
+        run_script(b, data, "BattleScript_IntimidateActivatesEnd3", holder, 0)?;
+    }
+    Ok(())
+}
+
 /// ENDTURN_ORDER: GetWhoStrikesFirst(0, 1) with this turn's chosen moves (their priority), speed with SWIFT SWIM
 /// or CHLOROPHYLL in their weather, its stage and paralysis, and a draw on a tie. No held items (QUICK CLAW,
 /// MACHO BRACE) or badge boost yet.
@@ -3908,6 +3968,59 @@ old {:?}", new.log, old.log);
             assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
             assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
         }
+    }
+
+    /// INTIMIDATE: at the battle's start the holder cuts the foe's ATTACK one stage with its line, after a
+    /// speed-ordered pass (a draw only on a tie); a Pokémon sent in with it does the same; not at -6.
+    #[test]
+    fn intimidate_at_the_start_and_on_coming_in() {
+        let (d, all) = data();
+        let fresh = |speed_tie: bool| {
+            let mut b = Battle::new(&d, 8);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Ekans", 12, &["MOVE_WRAP"], &all);
+            b.mons[0].ability = 22;
+            b.mons[1] = mon(&d, "Pidgey", 12, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 51;
+            if speed_tie {
+                b.mons[1].stats[3] = b.mons[0].stats[3];
+            } else {
+                b.mons[1].stats[3] = b.mons[0].stats[3] + 1;
+            }
+            b.log.clear();
+            b
+        };
+        let mut b = fresh(false);
+        let calls = b.rng.calls;
+        battle_start(&mut b, &all).unwrap();
+        assert_eq!(b.rng.calls - calls, 0, "no draw without a tie");
+        assert_eq!(b.mons[1].stages[0], 5);
+        assert_eq!(b.mons[0].status3 & STATUS3_INTIMIDATE_POKES, 0);
+        assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>(), vec!["EKANS's INTIMIDATE cuts Wild PIDGEY's ATTACK!".to_string()]);
+        let mut b = fresh(true);
+        let calls = b.rng.calls;
+        battle_start(&mut b, &all).unwrap();
+        assert_eq!(b.rng.calls - calls, 1, "a tie draws once");
+        // Coming in with it.
+        let mut b = fresh(false);
+        b.mons[0].ability = 0;
+        let mut ekans = mon(&d, "Ekans", 12, &["MOVE_WRAP"], &all);
+        ekans.ability = 22;
+        b.send_in(0, ekans);
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert_eq!(b.mons[1].stages[0], 5);
+        // At -6 it says so instead.
+        let mut b = fresh(false);
+        b.mons[1].stages[0] = 0;
+        battle_start(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].stages[0], 0);
+        assert!(b.log.iter().all(|l| !l.contains("cuts")), "{:?}", b.log);
+        // No holder, nothing.
+        let mut b = fresh(false);
+        b.mons[0].ability = 0;
+        battle_start(&mut b, &all).unwrap();
+        assert!(b.log.is_empty() && b.mons[1].stages[0] == 6);
     }
 
     /// CUTE CHARM: a contact hit on it makes a user of the other gender fall in love one time in three, with the
@@ -6154,7 +6267,7 @@ old {:?}", new.log, old.log);
         b.mons[0].ability = 65;
         b.mons[1].ability = 51;
         assert!(abilities_whole(&b));
-        b.mons[1].ability = 22; // INTIMIDATE, not built
+        b.mons[1].ability = 23; // SHADOW TAG, not built
         assert!(!abilities_whole(&b));
         let hit = |m: &str, ability: u8, hp: u16| {
             let mut b = Battle::new(&d, 9);

@@ -2121,6 +2121,15 @@ impl Battle {
     /// Also cleared by the function, each to get its line here when its move or ability comes: the substitute's
     /// HP; the DISABLE, ENCORE, TAUNT and CHARGE timers; FLASH FIRE's flag (gBattleResources->flags); the choiced
     /// move.
+    /// The battle's start on the new engine (the switch on and the battle its, D-222): TryDoEventsBeforeFirstTurn's
+    /// abilities (INTIMIDATE). Called once both leads are in. Today's rules have none (D-221).
+    pub fn begin(&mut self) {
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self)) {
+            if let Err(e) = crate::engine::battle_start(self, all) {
+                eprintln!("[engine] {e}; no start-of-battle abilities");
+            }
+        }
+    }
     pub fn send_in(&mut self, side: usize, mon: Mon) {
         self.mons[side] = mon;
         let new = &mut self.mons[side];
@@ -2148,6 +2157,12 @@ impl Battle {
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
+        // Cmd_switchineffects' abilities (INTIMIDATE) on the new engine (D-222); today's rules have none (D-221).
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self)) {
+            if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
+                eprintln!("[engine] {e}; no switch-in abilities");
+            }
+        }
     }
     /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed sets it to 2 at
     /// every send-in and counts it down at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the

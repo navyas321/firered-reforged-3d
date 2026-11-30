@@ -388,6 +388,7 @@ fn start_trainer_battle(
     if matches!(trainer, 326..=328) {
         battle.battle.flags = 0;
     }
+    battle.battle.begin();
     battle.active = true;
     battle.integrated = true;
     battle.party_slot = party_slot;
@@ -792,6 +793,7 @@ pub(super) fn begin_wild_battle(
     );
     battle.battle.set_catch_context(catch_context);
     battle.battle.split = state.rules().split;
+    battle.battle.begin();
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.
