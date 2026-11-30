@@ -1167,21 +1167,6 @@ mod tests {
         s.state.rules = Some(Rules::firered());
         s.follow_rules();
         assert_eq!(s.state.party[1].stats, firered_stats);
-        // MP-1 (D-360): PP follows the rules. FUTURE SIGHT has 15 under FireRed's numbers and 10 under Modern's: turned on,
-        // the team's and a box's are capped at 10; turned off, never raised; a heal fills to the rules' most.
-        let future = s.data.ids["MOVE_FUTURE_SIGHT"];
-        (s.state.party[1].moves[0], s.state.party[1].pp[0]) = (future, 15);
-        let mut boxed: firered_native_prototype::core::BoxPokemon = s.state.party[1].clone().into();
-        boxed.pp[0] = 15;
-        s.state.boxes[0][0] = Some(boxed);
-        s.state.rules = Some(Rules::modern());
-        s.follow_rules();
-        assert_eq!((s.state.party[1].pp[0], s.state.boxes[0][0].as_ref().unwrap().pp[0]), (10, 10));
-        s.state.rules = Some(Rules::firered());
-        s.follow_rules();
-        assert_eq!((s.state.party[1].pp[0], s.state.boxes[0][0].as_ref().unwrap().pp[0]), (10, 10), "never raised");
-        s.state.heal_party(&s.data).unwrap();
-        assert_eq!(s.state.party[1].pp[0], 15, "a heal fills to the rules' most");
         screen.follow_rules(false);
         assert!(!screen.modern && !screen.data.modern_numbers);
         assert_eq!(screen.data.moves["MOVE_THUNDER_WAVE"].accuracy, 100);
