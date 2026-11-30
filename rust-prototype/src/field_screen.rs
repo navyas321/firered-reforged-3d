@@ -2213,14 +2213,21 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
                 assert!(!session.state.pokedex.caught(4));
                 (session.state.rng.state, session.state.rng.calls)
             };
-            assert_eq!(
-                app.world()
-                    .resource::<super::battle_screen::Screen>()
-                    .battle
-                    .rng
-                    .state,
-                world_rng_state
-            );
+            // The battle continues the world's stream (seeded with its state), then its start draws as FireRed's
+            // TryDoEventsBeforeFirstTurn does on the engine (E-1d): gRandomTurnNumber, and the speed tie's draw first
+            // when there is one; nothing else.
+            let start = app.world().resource::<super::battle_screen::Screen>().battle.rng;
+            let draws = start.calls; // seeded with the world's state, its own count from 0
+            let mut replay = firered_native_prototype::battle::Rng { state: world_rng_state, calls: 0 };
+            for _ in 0..draws.min(8) {
+                replay.next();
+            }
+            if !(1..=2).contains(&draws) || replay.state != start.state {
+                return Err(format!(
+                    "the wild battle's random stream does not continue the world's: {draws} draws at its start, state {} not {}",
+                    start.state, replay.state
+                ));
+            }
             {
                 let mut session = app.world_mut().resource_mut::<Session>();
                 let template = session.state.party[0].clone();
