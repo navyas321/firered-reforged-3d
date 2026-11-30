@@ -28,12 +28,15 @@ def gas_extras(g, m, mat, texdir, tex_of):
         return None
     c, v = core['colors'], core['values']
     col = lambda k, d: list(c.get(k, d))
-    return dict(kind=KIND_GAS, shader=mat['shader'], tex=[-1, -1, tex_of(mat, 'Mask0Texture'), -1, tex_of(core, 'Blend0Tex'), tex_of(core, 'Blend1Tex')],
+    return dict(kind=KIND_GAS, shader=mat['shader'], fill=core['name'], tex=[-1, -1, tex_of(mat, 'Mask0Texture'), -1, tex_of(core, 'Blend0Tex'), tex_of(core, 'Blend1Tex')],
                 cloud=-1, discard=0.0, blend5=False, side_uv=0, rim=[0, 0, 0],
                 # base/deep: the first colour pair (BaseColor0, LayerColor0); shadow/rim_color carry the second.
                 base_color=col('BaseColor0', (0.2, 0.1, 0.25)), deep_color=col('LayerColor0', (0.3, 0.2, 0.35)),
                 shadow=col('BaseColor1', (0.2, 0.1, 0.25)), rim_color=col('LayerColor1', (0.3, 0.2, 0.35)),
-                scroll=[v.get('Blend0UVScaleU', 2.0), v.get('Blend0UVScaleV', 1.0), v.get('Blend1UVScaleU', 4.0), v.get('Blend1UVScaleV', 2.0), 0, 0, 0, 0])
+                scroll=[v.get('Blend0UVScaleU', 2.0), v.get('Blend0UVScaleV', 1.0), v.get('Blend1UVScaleU', 4.0), v.get('Blend1UVScaleV', 2.0),
+                        # the values the model rests at (what the loop01 clip replaces, D-310): the fill's two translates, and the mask's
+                        v.get('Blend0UVTranslateU', 0.0), v.get('Blend0UVTranslateV', 0.0), v.get('Blend1UVTranslateU', 0.0), v.get('Blend1UVTranslateV', 0.0)],
+                mask_rest=[mat['values'].get('transU', 0.0), mat['values'].get('transV', 0.0)])
 
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""

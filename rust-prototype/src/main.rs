@@ -19,6 +19,7 @@ mod gpu_watch;
 mod battle_stage;
 mod display;
 mod letsgo_material;
+mod model_fx;
 mod evolution_screen;
 mod field_hud;
 mod field_screen;
@@ -1064,6 +1065,8 @@ fn main() {
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
         .init_resource::<letsgo_material::LgImages>()
+        .init_resource::<model_fx::FxCache>()
+        .insert_resource(model_fx::FxTest::from_args(&args))
         .insert_resource(letsgo_material::CharShading::from_args(&args))
         .init_resource::<letsgo_material::LookOnly>()
         .init_resource::<letsgo_material::LgOwners>()
@@ -1148,6 +1151,8 @@ fn main() {
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky).chain())
+        .add_systems(Update, (model_fx::attach, model_fx::drive).chain().after(letsgo_material::swap))
+        .add_systems(PostUpdate, model_fx::joints.after(bevy::app::AnimationSystems).before(bevy::transform::TransformSystems::Propagate))
         .add_systems(
             Update,
             (

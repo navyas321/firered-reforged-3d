@@ -32,16 +32,20 @@ const F_CLASSIC_COLOUR: u32 = 32768;
 /// Foliage (Let's Go's tree and tall-grass shaders, BL-3047 LS-14a): shaded as one soft mass the Let's Go
 /// way, the shaded side in the material's own shadow colour, rather than leaf card by leaf card.
 const F_FOLIAGE: u32 = 65536;
+/// An eye drawn in its two parts at run time (EB-1): set by model_fx on the instance's own material.
+pub(super) const F_EYE: u32 = 131072;
+/// A flame whose picture moves with the pack's own loop (BL-2931 E4): set by model_fx.
+pub(super) const F_FLAME_MOVES: u32 = 262144;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
 const KIND_WAVE: u32 = 6;
 const KIND_SKY: u32 = 7;
-const KIND_CHAR: u32 = 8;
-const KIND_FIRE: u32 = 9;
+pub(super) const KIND_CHAR: u32 = 8;
+pub(super) const KIND_FIRE: u32 = 9;
 /// The gas of Gastly, Koffing and Weezing (BL-2931 E2, D-82): the smoke-mask mesh drawn see-through, its
 /// mask atlas as soft edges, the fill's smoke texture in two sliding layers, the kind's own colours.
-const KIND_GAS: u32 = 10;
+pub(super) const KIND_GAS: u32 = 10;
 /// Brightness of a fully sun-lit white surface after exposure (see shader `L`).
 const LIGHT_REF: f32 = 1.2;
 /// x: shadow colour gain, y: rim gain, z: overall gain, w: vertex colour on plain objects.
@@ -58,14 +62,11 @@ const CHAR_TUNE: Vec4 = Vec4::new(0.95, 0.8, 0.93, 1.0);
 pub(super) struct CharShading {
     pub letsgo: bool,
     pub classic_colour: bool,
-    /// The model effects the import keeps (BL-2931: the gas of Gastly, Koffing and Weezing), drawn only with
-    /// the hidden `--model-effects` until the owner has seen the before and after sheet (D-82 X-5).
-    pub effects: bool,
 }
 
 impl Default for CharShading {
     fn default() -> Self {
-        Self { letsgo: false, classic_colour: true, effects: false }
+        Self { letsgo: false, classic_colour: true }
     }
 }
 
@@ -73,13 +74,11 @@ impl CharShading {
     /// From `--char-shading <classic | classic-colour | letsgo>`; without it (or with any other value),
     /// the default.
     pub(super) fn from_args(args: &[String]) -> Self {
-        let effects = args.iter().any(|a| a == "--model-effects");
-        let shading = match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
-            Some("classic") => Self { letsgo: false, classic_colour: false, effects },
-            Some("letsgo") => Self { letsgo: true, classic_colour: false, effects },
+        match args.iter().position(|a| a == "--char-shading").and_then(|i| args.get(i + 1)).map(String::as_str) {
+            Some("classic") => Self { letsgo: false, classic_colour: false },
+            Some("letsgo") => Self { letsgo: true, classic_colour: false },
             _ => Self::default(),
-        };
-        Self { effects, ..shading }
+        }
     }
 
     /// The switch's name, as the pictures and reports record it.
@@ -109,8 +108,8 @@ pub(super) struct LookPass {
 
 #[derive(Clone, Copy, ShaderType, Debug, Default, Reflect)]
 pub(super) struct LgParams {
-    kind: u32,
-    flags: u32,
+    pub(super) kind: u32,
+    pub(super) flags: u32,
     discard: f32,
     light_ref: f32,
     shadow: Vec4,
@@ -121,12 +120,24 @@ pub(super) struct LgParams {
     scroll_a: Vec4,
     scroll_b: Vec4,
     tune: Vec4,
+    /// The eye's two parts (EB-1). `eye_cur`: the frame's translate (u, v) and the iris's (u, v) at this moment, as the
+    /// pack's own values (model_fx sets them); `eye_scale`: the frame's UV scale and the iris's; `eye_origin`: where the
+    /// glb's UVs were written and the frame's rest translate; `eye_tint`: the iris's tint and over-lerp; `eye_add`: its
+    /// added colour and 1 when it lies under the picture.
+    pub(super) eye_cur: Vec4,
+    eye_scale: Vec4,
+    pub(super) eye_origin: Vec4,
+    eye_tint: Vec4,
+    eye_add: Vec4,
+    /// Gas and flame: the pack's own loop01 values at this moment (model_fx sets them).
+    pub(super) fx_a: Vec4,
+    pub(super) fx_b: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub(super) struct LgExt {
     #[uniform(100)]
-    p: LgParams,
+    pub(super) p: LgParams,
     #[texture(101)]
     #[sampler(102)]
     t0: Option<Handle<Image>>,
@@ -193,7 +204,7 @@ pub(super) fn swap(
                 c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
             if *kind == KIND_GAS {
-                gas_entity(&mut c, entity, shading.effects);
+                gas_entity(&mut c, entity);
             }
             continue;
         }
@@ -225,7 +236,19 @@ pub(super) fn swap(
         let load = |i: i64| -> Option<Handle<Image>> {
             (i >= 0).then(|| server.load(GltfAssetLabel::Texture(i as usize).from_asset(path.clone())))
         };
-        let tex: Vec<Option<Handle<Image>>> = (0..6).map(|i| load(*slots.get(i).unwrap_or(&-1))).collect();
+        let mut tex: Vec<Option<Handle<Image>>> = (0..6).map(|i| load(*slots.get(i).unwrap_or(&-1))).collect();
+        // An eye's two parts (EB-1): the eye picture in t4 and, with its layer switched on, the iris picture in t5.
+        let eye = &json["lg_eye"];
+        let mut eye_p = EyeParams::default();
+        if kind == KIND_CHAR && eye.is_object() {
+            if let Some(p) = eye_params(eye) {
+                tex[4] = load(eye["eye_picture"]["texture"].as_i64().unwrap_or(-1));
+                if p.layered {
+                    tex[5] = load(eye["layer_picture"]["texture"].as_i64().unwrap_or(-1));
+                }
+                eye_p = p;
+            }
+        }
         let cloud = load(lg["cloud"].as_i64().unwrap_or(-1));
         if kind == KIND_TREE || kind == KIND_CHAR {
             for t in [&tex[1], &tex[3], &tex[4]].into_iter().flatten().filter(|_| kind == KIND_TREE).chain(tex[3].iter().filter(|_| kind == KIND_CHAR)) {
@@ -272,6 +295,14 @@ pub(super) fn swap(
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
+                    eye_cur: eye_p.cur,
+                    eye_scale: eye_p.scale,
+                    eye_origin: eye_p.origin,
+                    eye_tint: eye_p.tint,
+                    eye_add: eye_p.add,
+                    // Gas: where the model rests (mask translate; the fill's two translates); the loop replaces them.
+                    fx_a: if kind == KIND_GAS { Vec4::new(v4(&lg["mask_rest"], 0.).x, v4(&lg["mask_rest"], 0.).y, 0., 0.) } else { Vec4::ZERO },
+                    fx_b: if kind == KIND_GAS { Vec4::new(sc(4), sc(5), sc(6), sc(7)) } else { Vec4::ZERO },
                 },
                 t0: tex[0].clone(),
                 t1: tex[1].clone(),
@@ -291,17 +322,64 @@ pub(super) fn swap(
             c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
         if kind == KIND_GAS {
-            gas_entity(&mut c, entity, shading.effects);
+            gas_entity(&mut c, entity);
         }
     }
 }
 
-/// A gas mesh casts and takes no shadow (D-82 X-3) and is drawn only with `--model-effects` (X-5).
-fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
-    c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
-    if !effects {
-        c.entity(entity).insert(Visibility::Hidden);
+/// A copy of a character, gas or flame material for one model instance (model_fx): the values the loop and the blink set are
+/// the instance's own. `flags` are switched on in the copy.
+pub(super) fn instance(field: &mut Assets<FieldMaterial>, owners: &mut LgOwners, h: &Handle<FieldMaterial>, flags: u32) -> Option<Handle<FieldMaterial>> {
+    let mut m = field.get(h)?.clone();
+    m.extension.p.flags |= flags;
+    let new = field.add(m);
+    if let Some(path) = owners.0.get(&h.id()).cloned() {
+        owners.0.insert(new.id(), path);
     }
+    Some(new)
+}
+
+/// An eye material's numbers as the shader wants them (EB-1).
+#[derive(Default)]
+struct EyeParams {
+    cur: Vec4,
+    scale: Vec4,
+    origin: Vec4,
+    tint: Vec4,
+    add: Vec4,
+    layered: bool,
+}
+
+/// Reads `lg_eye` (the importer's record of one eye material: tools/letsgo/lg_motion.py). None when it lacks the eye picture.
+fn eye_params(eye: &serde_json::Value) -> Option<EyeParams> {
+    eye["eye_picture"]["texture"].as_i64().filter(|t| *t >= 0)?;
+    let n = &eye["numbers"];
+    let f = |k: &str, d: f32| n[k].as_f64().map_or(d, |x| x as f32);
+    let w = |i: usize| eye["rest"]["written"][i].as_f64().unwrap_or(0.) as f32;
+    let layered = eye["switches"]["Layer1Enable"].as_bool().unwrap_or(false) && eye["layer_picture"]["texture"].as_i64().is_some_and(|t| t >= 0);
+    let col = |k: &str| -> Option<[f32; 3]> {
+        let a: Vec<f32> = eye["colours"][k].as_array()?.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
+        (a.len() == 3).then(|| [a[0], a[1], a[2]])
+    };
+    let round3 = |c: [f32; 3]| c.map(|x| (x * 1000.0).round() / 1000.0);
+    // As the bake does (char2glb.eye_layered): the constant colour multiplies unless it is plain white; the added colour
+    // adds unless it is plain white or black.
+    let tint = col("L1ConstantColor0").filter(|c| round3(*c) != [1., 1., 1.]).unwrap_or([1., 1., 1.]);
+    let add = col("L1AddColor0").filter(|c| !matches!(round3(*c), [1., 1., 1.] | [0., 0., 0.])).unwrap_or([0., 0., 0.]);
+    let priority = eye["switches"]["SwitchPriority"].as_bool().unwrap_or(false);
+    Some(EyeParams {
+        cur: Vec4::new(f("ColorUVTranslateU", 0.), f("ColorUVTranslateV", 0.), f("Layer1UVTranslateU", 0.), f("Layer1UVTranslateV", 0.)),
+        scale: Vec4::new(f("ColorUVScaleU", 1.), f("ColorUVScaleV", 1.), f("Layer1UVScaleU", 1.), f("Layer1UVScaleV", 1.)),
+        origin: Vec4::new(w(0), w(1), f("ColorUVTranslateU", 0.), f("ColorUVTranslateV", 0.)),
+        tint: Vec4::new(tint[0], tint[1], tint[2], f("Layer1OverLerpValue", 1.)),
+        add: Vec4::new(add[0], add[1], add[2], if priority { 1. } else { 0. }),
+        layered,
+    })
+}
+
+/// A gas mesh casts and takes no shadow (D-82 X-3). It is drawn wherever its Pokemon is (BL-2931 E4: on by default).
+fn gas_entity(c: &mut Commands, entity: Entity) {
+    c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
 }
 
 /// Settings toggle: flip the shading flag on every field material.
@@ -485,10 +563,8 @@ mod tests {
         assert_eq!(of(&["game.exe"]), CharShading::default());
         assert_eq!(of(&["game.exe"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading", "classic-colour"]).name(), "classic-colour");
-        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: false });
-        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false, effects: false });
-        assert!(!of(&["game.exe"]).effects, "the gas stays hidden by default (D-82 X-5)");
-        assert_eq!(of(&["game.exe", "--model-effects", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false, effects: true });
+        assert_eq!(of(&["game.exe", "--char-shading", "classic"]), CharShading { letsgo: false, classic_colour: false });
+        assert_eq!(of(&["game.exe", "--char-shading", "letsgo"]), CharShading { letsgo: true, classic_colour: false });
         // A misspelt or missing value keeps the default.
         assert_eq!(of(&["game.exe", "--char-shading", "clasic"]).name(), "classic-colour");
         assert_eq!(of(&["game.exe", "--char-shading"]).name(), "classic-colour");

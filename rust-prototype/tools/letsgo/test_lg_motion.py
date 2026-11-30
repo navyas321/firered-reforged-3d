@@ -88,6 +88,44 @@ NO_EYE_LAYER = [10, 12, 14, 15, 41, 47, 48, 49, 63, 120, 121, 140]
 LOOPS = [4, 5, 6, 15, 77, 78, 88, 89, 92, 109, 110, 116, 126, 146]
 
 
+MODELS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets', 'models')
+GAS = ('gastly', 'koffing', 'weezing')
+FLAMES = ('charmander', 'charmeleon', 'charizard', 'ponyta', 'rapidash', 'magmar', 'moltres')
+
+
+def _glb(key):
+    import json, struct
+    p = os.path.join(MODELS, key, key + '.glb')
+    if not os.path.exists(p):
+        return None
+    d = open(p, 'rb').read()
+    return json.loads(d[20:20 + struct.unpack_from('<I', d, 12)[0]])
+
+
+def test_imported_gas_and_flames_name_what_the_game_reads():
+    """The game draws the gas from the mask material and moves it by the loop: the mask material says its fill material
+    and where the model rests, and the loop holds a track set for both; a flame's material has its loop tracks (skipped
+    without an import)."""
+    for key in GAS:
+        j = _glb(key)
+        if j is None:
+            return
+        loop = j['scenes'][0]['extras']['lg_motion']['loop']
+        gas = [m for m in j['materials'] if (m.get('extras') or {}).get('lg', {}).get('kind') == 10]
+        assert gas, key
+        for m in gas:
+            lg = m['extras']['lg']
+            assert lg['fill'] in loop['materials'] and m['name'] in loop['materials'], (key, m['name'], lg.get('fill'))
+            assert 'transU' in loop['materials'][m['name']] and len(lg['mask_rest']) == 2 and len(lg['scroll']) == 8
+    for key in FLAMES:
+        j = _glb(key)
+        if j is None:
+            return
+        loop = j['scenes'][0]['extras']['lg_motion']['loop']
+        fire = [m['name'] for m in j['materials'] if (m.get('extras') or {}).get('lg', {}).get('kind') == 9]
+        assert fire and all(n in loop['materials'] for n in fire), (key, fire)
+
+
 if __name__ == '__main__':
     for k, v in list(globals().items()):
         if k.startswith('test_'):

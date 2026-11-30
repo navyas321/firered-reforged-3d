@@ -42,7 +42,6 @@
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::PbrInput,
     mesh_view_bindings as view_bindings,
-    mesh_view_bindings::globals,
     mesh_view_types,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
     shadows,
@@ -63,6 +62,15 @@ struct LgParams {
     scroll_a: vec4<f32>,
     scroll_b: vec4<f32>,
     tune: vec4<f32>,
+    // The eye's two parts (EB-1): its numbers and the values the game sets (src/model_fx.rs).
+    eye_cur: vec4<f32>,    // the frame's translate (u, v) and the iris's translate (u, v), as the pack's own values
+    eye_scale: vec4<f32>,  // the frame's UV scale (u, v) and the iris's (u, v)
+    eye_origin: vec4<f32>, // where the glb's UVs were written (u, v) and the frame's rest translate (u, v)
+    eye_tint: vec4<f32>,   // the iris's colour tint (rgb) and its over-lerp
+    eye_add: vec4<f32>,    // the iris's added colour (rgb) and 1 when the iris lies under the picture (SwitchPriority)
+    // Gas and flame: the pack's own loop01 values at this moment (src/model_fx.rs).
+    fx_a: vec4<f32>,
+    fx_b: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> lg: LgParams;
@@ -79,6 +87,10 @@ struct LgParams {
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var t5_tex: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var t5_smp: sampler;
 
+// t0 is the importer's first picture: a flame's mask (KIND_FIRE).
+@group(#{MATERIAL_BIND_GROUP}) @binding(101) var t0_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var t0_smp: sampler;
+
 // Texture-present bits (1 << slot) and switches; must match src/letsgo_material.rs.
 const F_T1: u32 = 2u;
 const F_T3: u32 = 8u;
@@ -92,17 +104,21 @@ const KIND_TREE: u32 = 3u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
 const KIND_GAS: u32 = 10u;
+const F_T0: u32 = 1u;
 const F_T2: u32 = 4u;
+const F_EYE: u32 = 131072u;
+const F_FLAME_MOVES: u32 = 262144u;
+const KIND_FIRE: u32 = 9u;
+// A moving flame is lit as the baked one is: its colour shines (the importer's emissiveFactor).
+const FIRE_SHINE: vec3<f32> = vec3<f32>(1.0, 0.85, 0.6);
 const F_T4: u32 = 16u;
 const F_T5: u32 = 32u;
-// Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
-// speeds in texture widths per second (slow, in different directions).
+// Gas: how see-through at most and its colours' gain against the sun-lit white level; how the smoke moves is the pack's
+// own loop01 clip (fx_a, fx_b), never a speed written here.
 const GAS_ALPHA: f32 = 0.95;
 const GAS_GAIN: f32 = 1.6;
 // The near side of the gas shell: this see-through against its far side.
 const GAS_NEAR_SIDE: f32 = 0.2;
-const GAS_SPEED_A: vec2<f32> = vec2<f32>(0.035, -0.06);
-const GAS_SPEED_B: vec2<f32> = vec2<f32>(-0.05, -0.1);
 const PI: f32 = 3.141592653589793;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 // In a cast shadow a surface reads at most this far round the light table (the shadow-colour band).
@@ -249,6 +265,55 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 }
 #endif
 
+fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((max(c, vec3<f32>(0.0)) + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+#ifndef PREPASS_PIPELINE
+// An eye drawn in its two parts (EB-1, EB-2): the eye picture at its frame, the iris layer at its place, mixed as the
+// importer's bake mixes them (char2glb.eye_layered: EY-1 and EY-2, the tints of EY-5), in the picture's own colour
+// encoding, so at rest the result is the baked picture's texel. The mesh's UVs are written as
+// raw * ColorUVScale + origin (V flipped); the frame's translate moves by (cur - rest), the iris reads raw * its
+// scale + its translate.
+fn eye_color(uv: vec2<f32>) -> vec4<f32> {
+    let ruv = vec2<f32>((uv.x - lg.eye_origin.x) / lg.eye_scale.x, ((1.0 - uv.y) - lg.eye_origin.y) / lg.eye_scale.y);
+    let fuv = vec2<f32>(uv.x + (lg.eye_cur.x - lg.eye_origin.z), uv.y - (lg.eye_cur.y - lg.eye_origin.w));
+    let c = textureSample(t4_tex, t4_smp, fuv);
+    if ((lg.flags & F_T5) == 0u) {
+        return c;
+    }
+    let luv = vec2<f32>(ruv.x * lg.eye_scale.z + lg.eye_cur.z, 1.0 - (ruv.y * lg.eye_scale.w + lg.eye_cur.w));
+    let l = textureSample(t5_tex, t5_smp, luv);
+    let ce = srgb_encode(c.rgb);
+    let le = clamp(srgb_encode(l.rgb) * lg.eye_tint.rgb + lg.eye_add.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (lg.eye_add.w > 0.5) {
+        return vec4<f32>(srgb_decode(ce * c.a + le * (1.0 - c.a)), 1.0);
+    }
+    let k = l.a * lg.eye_tint.w;
+    return vec4<f32>(srgb_decode(ce * (1.0 - k) + le * k), c.a);
+}
+
+// A flame that moves (BL-2931 E4): the baked flame is the mask picture (the first of the fill's pictures) as
+// transparency between the material's outer and inner colour (char2glb.flame_texture); here the same mask is read
+// through the loop01 clip's own scroll of that picture (fx_a: the translate's change since the clip's first frame).
+fn flame_color(uv: vec2<f32>) -> vec4<f32> {
+    var m = vec4<f32>(0.0);
+    var shift = vec2<f32>(0.0);
+    if ((lg.flags & F_T0) != 0u) {
+        m = textureSample(t0_tex, t0_smp, uv + fx_a.xy);
+    } else if ((lg.flags & F_T1) != 0u) {
+        m = textureSample(t1_tex, t1_smp, uv + fx_a.zw);
+    } else if ((lg.flags & F_T2) != 0u) {
+        m = textureSample(t2_tex, t2_smp, uv);
+    }
+    let a = srgb_encode(m.rgb).r;
+    let rgb = lg.base.rgb * (1.0 - a) + lg.deep.rgb * a;
+    return vec4<f32>(srgb_decode(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0))), clamp(a * 1.15, 0.0, 1.0));
+}
+#endif
+
 #ifndef PREPASS_PIPELINE
 // The gas (BL-2931 E2, D-82 X-3): soft, see-through and slowly moving. The mask atlas gives the wisps' or
 // puffs' shape with soft edges; two layers of the fill's smoke texture, at its two UV scales, slide at
@@ -260,18 +325,20 @@ fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
 #else
     let uv = vec2<f32>(0.0);
 #endif
-    let t = globals.time;
+    // The mask atlas is read through the loop's own step (FireMask.transU: one cell of the eight at a time, wrapping).
+    let muv = fract(uv + fx_a.xy);
     var mask = 1.0;
     if ((lg.flags & F_T2) != 0u) {
-        mask = smoothstep(0.1, 0.9, textureSample(t2_tex, t2_smp, uv).r);
+        mask = smoothstep(0.1, 0.9, textureSample(t2_tex, t2_smp, muv).r);
     }
+    // The fill's two smoke layers: the pack's UV scales, and its own translate at this moment of the loop.
     var a = 0.6;
     var b = 0.6;
     if ((lg.flags & F_T4) != 0u) {
-        a = textureSample(t4_tex, t4_smp, uv * lg.scroll_a.xy + GAS_SPEED_A * t).r;
+        a = textureSample(t4_tex, t4_smp, uv * lg.scroll_a.xy + fx_b.xy).r;
     }
     if ((lg.flags & F_T5) != 0u) {
-        b = textureSample(t5_tex, t5_smp, uv * lg.scroll_a.zw + GAS_SPEED_B * t).r;
+        b = textureSample(t5_tex, t5_smp, uv * lg.scroll_a.zw + fx_b.zw).r;
     }
     let smoke = saturate(0.5 * (a + b));
     let first = mix(lg.base.rgb, lg.deep.rgb, a);
@@ -295,6 +362,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The importer's threshold is tested on the original alpha: alpha_discard below makes masked
     // survivors opaque. swap() also sets the material's own Mask cutoff to it, so the shadow and
     // depth passes (which use the base material's shaders) cut the same pixels.
+#ifndef PREPASS_PIPELINE
+    if ((lg.flags & F_EYE) != 0u) {
+#ifdef VERTEX_UVS_A
+        pbr_input.material.base_color = eye_color(in.uv);
+#endif
+    }
+    if (lg.kind == KIND_FIRE && (lg.flags & F_FLAME_MOVES) != 0u) {
+#ifdef VERTEX_UVS_A
+        let f = flame_color(in.uv);
+        pbr_input.material.base_color = f;
+        pbr_input.material.emissive = vec4<f32>(f.rgb * FIRE_SHINE, 1.0);
+#endif
+    }
+#endif
     if (lg.alpha_cut > 0.0 && pbr_input.material.base_color.a < lg.alpha_cut) {
         discard;
     }

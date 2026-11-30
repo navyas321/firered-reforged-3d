@@ -674,7 +674,13 @@ pub(super) struct Playback {
     clips: [AnimationNodeIndex; 6],
     current: usize,
 }
-const MOTIONS: [&str; 6] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint"];
+impl Playback {
+    /// The model root this player animates, the clip playing (an index into MOTIONS) and how many seconds into it (model_fx).
+    pub(super) fn playing(&self, player: &AnimationPlayer) -> (Entity, usize, f32) {
+        (self.owner, self.current, player.animation(self.clips[self.current]).map_or(0., |a| a.seek_time()))
+    }
+}
+pub(super) const MOTIONS: [&str; 6] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint"];
 #[derive(Resource)]
 pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
