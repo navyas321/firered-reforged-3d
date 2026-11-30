@@ -1969,6 +1969,18 @@ pub struct Battle {
     /// the engine cured; the field writes them to the team and clears this.
     #[serde(skip)]
     pub party_healed: [u8; 2],
+    /// E-1b: gSideTimers[].spikesAmount, each side's SPIKES layers (0-3).
+    #[serde(default)]
+    pub spikes: [u8; 2],
+    /// E-1b: gDisableStructs[].substituteHP, each side's SUBSTITUTE HP.
+    #[serde(default)]
+    pub substitute_hp: [u16; 2],
+    /// E-1b: gDisableStructs[].perishSongTimer (STATUS3_PERISH_SONG, bit 5, says it counts).
+    #[serde(default)]
+    pub perish_timer: [u8; 2],
+    /// The end of this turn's battler order (end_turn_order), which HandleWishPerishSongOnTurnEnd walks again.
+    #[serde(skip)]
+    pub end_order: [usize; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2359,6 +2371,10 @@ impl Battle {
             party_active: [0; 2],
             forced_switch: [None; 2],
             party_healed: [0; 2],
+            spikes: [0; 2],
+            substitute_hp: [0; 2],
+            perish_timer: [0; 2],
+            end_order: [0, 1],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2473,6 +2489,10 @@ impl Battle {
             party_active: [0; 2],
             forced_switch: [None; 2],
             party_healed: [0; 2],
+            spikes: [0; 2],
+            substitute_hp: [0; 2],
+            perish_timer: [0; 2],
+            end_order: [0, 1],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2574,6 +2594,10 @@ impl Battle {
             party_active: [0; 2],
             forced_switch: [None; 2],
             party_healed: [0; 2],
+            spikes: [0; 2],
+            substitute_hp: [0; 2],
+            perish_timer: [0; 2],
+            end_order: [0, 1],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3310,6 +3334,10 @@ impl Battle {
         self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
         self.last_resulting_move[side] = None;
+        // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (no BATON PASS yet).
+        (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
+        self.mons[side].status2 &= !(1 << 24);
+        self.mons[side].status3 &= !(1 << 5);
         self.locked_move[side] = None;
         self.protected[side] = false;
         self.endured[side] = false;

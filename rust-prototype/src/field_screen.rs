@@ -1199,6 +1199,8 @@ pub(super) fn update(
             // many calls it made so the persistent field stream can resume exactly
             // where the resolved battle left it.
             state.rng.state = battle.battle.rng.state;
+            // E-1b (#97's read): a HEAL BELL on the battle's last turn still reaches the team.
+            party_heal_back(&mut field, &mut battle.battle, state);
             state.rng.calls = state
                 .rng
                 .calls
@@ -1480,6 +1482,8 @@ pub(super) fn update(
                     }
                     if let Some(winner) = battle.battle.winner {
                         session.state.rng.state = battle.battle.rng.state;
+                        // E-1b (#97's read): a HEAL BELL on the battle's last turn still reaches the team.
+                        party_heal_back(&mut field, &mut battle.battle, &mut session.state);
                         session.state.rng.calls = session
                             .state
                             .rng
@@ -2644,6 +2648,26 @@ mod trainer_battle_tests {
 
     /// A two-Pokémon trainer (Bug Catcher Rick: Weedle, Caterpie; BL-2951) sends in the second when the
     /// first faints, and only the last one fainting wins the battle.
+    /// E-1b HEAL BELL and AROMATHERAPY (#97's read): the slots the engine cured lose their status in the team, the one
+    /// in battle goes back with the battle's own state; the record is cleared, so the battle's end may run it again.
+    #[test]
+    fn a_party_cure_reaches_the_team() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        for _ in 0..2 {
+            let mut mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            mon.status = 1 << 3;
+            session.state.party.push(mon);
+        }
+        let mut field = Field::new(0);
+        field.wild_party_slot = 0;
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        screen.battle.party_healed = [0b11, 0];
+        party_heal_back(&mut field, &mut screen.battle, &mut session.state);
+        assert_eq!((session.state.party[0].status, session.state.party[1].status, screen.battle.party_healed), (1 << 3, 0, [0, 0]));
+    }
+
     #[test]
     fn a_trainer_sends_in_the_next_pokemon_and_only_the_last_faint_wins() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
