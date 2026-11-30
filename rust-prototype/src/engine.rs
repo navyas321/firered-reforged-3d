@@ -142,6 +142,9 @@ fn sure_hit(b: &Battle, r: &Run) -> bool {
 
 /// STATUS3_ROOTED (include/constants/battle.h).
 const STATUS3_ROOTED: u32 = 1 << 10;
+/// STATUS3_YAWN (bits 11-12: the turns left before the drowsy one falls asleep) and STATUS3_YAWN_TURN(1).
+const STATUS3_YAWN: u32 = 0b11 << 11;
+const STATUS3_YAWN_TURN: u32 = 1 << 11;
 /// STATUS3_MUDSPORT and STATUS3_WATERSPORT (include/constants/battle.h).
 const STATUS3_MUDSPORT: u32 = 1 << 16;
 const STATUS3_WATERSPORT: u32 = 1 << 17;
@@ -445,7 +448,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
-    (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (YAWN not built: nobody can be drowsy; build both with it), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
+    (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (both built with YAWN, engine tail), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
     (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (not built)"),
     (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463)"),
     (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386"),
@@ -609,6 +612,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
                 || (a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT")
                 || (a(0) == "gEffectBattler" && a(1) == "gBattlerTarget")
                 || (a(0) == "cMULTISTRING_CHOOSER" && a(1) == "sTWOTURN_STRINGID")
+                || (a(0) == "sBATTLER" && a(1) == "sBATTLER_WITH_ABILITY")
         }
 
         "copyarray" => a(0) == "gBattleTextBuff1" && a(1) == "sMULTIHIT_STRING",
@@ -693,6 +697,8 @@ struct Run {
     bide_damage: i64,
     /// gBattleScripting.painSplitHp: what PAIN SPLIT takes from (or gives to) the target (Cmd_painsplitdmgcalc).
     painsplit_hp: i64,
+    /// gBattleScripting.battlerWithAbility: the battler whose ability the last jumpifability jumped on.
+    with_ability: usize,
     /// HITMARKER_OBEYS: set where Cmd_attackcanceler has passed its stops (battle_script_commands.c 864); the
     /// move counts as the one used (MOVEEND_UPDATE_LAST_MOVES) only then.
     obeys: bool,
@@ -1640,6 +1646,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         twoturn: 0,
         bide_damage: 0,
         painsplit_hp: 0,
+        with_ability: 0,
         dynamic_power: 0,
         obeys: false,
         miss_type: 0,
@@ -1996,6 +2003,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if usize::from(b.mons[side].ability) == ability {
                     // Cmd_jumpifability records the ability it jumped on (battle_script_commands.c 3008).
                     record_ability(b, side, ability as u8);
+                    r.with_ability = side;
                     jump(&mut r, arg(2))?;
                 }
             }
@@ -2098,6 +2106,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.chooser = r.twoturn;
                 } else if arg(0) == "gEffectBattler" {
                     r.eff = r.foe;
+                } else if arg(0) == "sBATTLER" {
+                    // BattleScript_PrintBankAbilityMadeIneffective: the line names the battler with the ability.
+                    r.scr = r.with_ability;
                 } else {
                     r.effect = r.multihit_effect;
                 }
@@ -2429,7 +2440,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 hang_on(b, data, &mut r, true);
             }
             // What is shown: the director plays these as beats (M4); the lines come from FireRed's strings.
-            "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" => {}
+            "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" | "makevisible" => {}
             // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
             // below zero (RECOVER), never past the most.
             "datahpupdate" => {
@@ -2760,6 +2771,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_dmgtolevel: the damage is the user's level (SEISMIC TOSS, NIGHT SHADE).
             "dmgtolevel" => r.damage = i64::from(b.mons[actor].level),
+            // Cmd_setyawn (YAWN): fails on a target already drowsy or with any status; else drowsy, asleep at the end of
+            // the next turn (STATUS3_YAWN_TURN(2), counted down at ENDTURN_YAWN).
+            "setyawn" => {
+                let t = &mut b.mons[r.foe];
+                if t.status3 & STATUS3_YAWN != 0 || t.status & 0xff != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    t.status3 |= 2 * STATUS3_YAWN_TURN;
+                }
+            }
             // Cmd_setdamagetohealthdifference (ENDEAVOR): fails when the target has no more HP than the user; else the
             // damage is the difference.
             "setdamagetohealthdifference" => {
@@ -3433,6 +3454,8 @@ const BUILT: &[&str] = &[
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
     "setdamagetohealthdifference", "painsplitdmgcalc",
+    // Engine tail: YAWN (with its end of the turn).
+    "setyawn", "makevisible",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -3766,7 +3789,23 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         }
         // ENDTURN_TAUNT (1027-1031): a turn less, silently.
         b.taunt_timer[side] = b.taunt_timer[side].saturating_sub(1);
-        // ENDTURN_ITEMS2 (battle_util.c 784-788; YAWN is not built): ITEMEFFECT_NORMAL again with moveTurn TRUE, so
+        // ENDTURN_YAWN (battle_util.c 1032-1049): a turn less; at none left, a battler with no status, not VITAL SPIRIT or
+        // INSOMNIA, and no uproar to keep it up (UproarWakeUpCheck: any battler in an uproar, unless it has SOUNDPROOF)
+        // falls asleep for 2 to 5 turns, its locked move cancelled (BattleScript_YawnMakesAsleep).
+        if b.mons[side].status3 & STATUS3_YAWN != 0 {
+            b.mons[side].status3 -= STATUS3_YAWN_TURN;
+            let m = &b.mons[side];
+            let uproar = m.ability != 43 && b.mons.iter().any(|x| x.status2 & 0x70 != 0);
+            if m.status3 & STATUS3_YAWN == 0 && m.status & 0xff == 0 && !matches!(m.ability, 72 | 15) && !uproar {
+                cancel_multi(b, side);
+                let turns = (b.rng.told("onStart:2-5", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2)) & 3) + 2;
+                b.mons[side].status |= u32::from(turns);
+                let mut r = script_run(data, "BattleScript_YawnMakesAsleep", side, 0)?;
+                (r.foe, r.eff) = (side, side);
+                interpret(b, data, r, 0)?;
+            }
+        }
+        // ENDTURN_ITEMS2 (battle_util.c 784-788): ITEMEFFECT_NORMAL again with moveTurn TRUE, so
         // only what acts on a move's turn too acts here (a status berry for a status taken this turn; not LEFTOVERS).
         items_normal(b, data, side, true)?;
     }
@@ -7517,6 +7556,54 @@ old {:?}", new.log, old.log);
     /// REFRESH clears a poison, burn or paralysis with its line, and fails with none. PSYCH UP copies the
     /// target's stages. OVERHEAT always lowers the user's SP. ATK by two after its hit. ANCIENT POWER raises
     /// all five of the user's stats one in ten times.
+    /// Engine tail: YAWN makes the target drowsy (its line); at the end of the next turn, not this one, it falls asleep
+    /// for 2 to 5 turns with FireRed's line. It fails on a target already drowsy or with a status, and does not work
+    /// on INSOMNIA or VITAL SPIRIT; a target that took a status meanwhile does not fall asleep.
+    #[test]
+    fn yawn_puts_the_target_to_sleep_at_the_end_of_the_next_turn() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_YAWN"), "{:?}", missing(&all, "MOVE_YAWN", BUILT));
+        let setup = |prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_YAWN"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let mut b = setup(&|_| {});
+        assert_eq!(lines(&b).last().map(String::as_str), Some("BULBASAUR made Foe PIDGEY drowsy!"), "{:?}", lines(&b));
+        assert_eq!(b.mons[1].status3 & STATUS3_YAWN, 2 * STATUS3_YAWN_TURN);
+        // The end of this turn: still awake, a turn left.
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!((b.mons[1].status & 7, b.mons[1].status3 & STATUS3_YAWN), (0, STATUS3_YAWN_TURN));
+        // The end of the next: asleep for 2 to 5 turns, with the line.
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert!((2..=5).contains(&(b.mons[1].status & 7)), "{}", b.mons[1].status);
+        assert_eq!(b.mons[1].status3 & STATUS3_YAWN, 0);
+        assert!(lines(&b).iter().any(|l| l == "Foe PIDGEY fell asleep!"), "{:?}", lines(&b));
+        // Already drowsy, or with a status: it fails.
+        let b = setup(&|b| b.mons[1].status3 |= STATUS3_YAWN_TURN);
+        assert_eq!(lines(&b).last().map(String::as_str), Some("But it failed!"));
+        let b = setup(&|b| b.mons[1].status = 1 << 3);
+        assert_eq!(lines(&b).last().map(String::as_str), Some("But it failed!"));
+        // INSOMNIA (15) and VITAL SPIRIT (72): its ability makes it ineffective, and it never becomes drowsy.
+        for ability in [15, 72] {
+            let b = setup(&|b| b.mons[1].ability = ability);
+            assert_eq!(b.mons[1].status3 & STATUS3_YAWN, 0, "{:?}", lines(&b));
+        }
+        // Drowsy, then poisoned before it would sleep: it stays awake.
+        let mut b = setup(&|_| {});
+        end_of_turn(&mut b, &all).unwrap();
+        b.mons[1].status = 1 << 3;
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].status & 7, 0);
+    }
+
     /// Engine tail (D-308 4): ENDEAVOR brings the target down to the user's HP (a hit: GHOST is immune, and it fails
     /// when the target has no more HP than the user); PAIN SPLIT sets both to the mean of their HP, rounded down,
     /// with FireRed's line, and fails against a substitute.
