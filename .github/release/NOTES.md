@@ -11,10 +11,11 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Pokémon have their eyes.** Sixteen had blank or wrong eyes, among them KOFFING, MEOWTH, PSYDUCK, JIGGLYPUFF, POLIWAG, GEODUDE and PARAS; BEEDRILL's and SCYTHER's wings are see-through as they should be. Setup adds the models again by itself when you update.
 - **Portraits show the whole Pokémon.** CATERPIE's head was cut off in the start menu and on the POKéMON screen.
 - **Pallet Town and Route 1 look the way they play.** Where the ground looked open and stopped you, something now stands in the way; ledges can be seen from above and from every side; the strip of sky and the step between the two areas are gone; and each house and the lab stand with their door where you walk in.
-
 - **SAVE opens its own menu.** It shows your three saves with their facts; choose the one to write. F5 still writes the save your game last used, in one press.
 - **Deleting a save is for good, and the SAVE RECYCLE BIN is gone.** LOAD GAME asks once, "Delete SAVE 2? It cannot be brought back.", and saving over another game's save asks the same way. Copies that earlier versions kept are not deleted: the first time you start this version they are moved into a folder called `old saves` beside your saves, and the game tells you once.
 - **The game waits for Setup.** If you start it while Setup is still updating it, it says so and closes; start it again when Setup has finished.
+
+**Updating:** open the new setup and click **Update**. This works from every earlier version. Your saves and settings are kept. Setup makes the Pokémon models and the scenery again from your Let's Go files, which takes a few minutes. If those files are no longer where they were, Setup says so: open it again, click **Add or change game files** and choose them.
 
 ### In 0.7.3: STRUGGLE, and a setting for the start fault
 
@@ -23,8 +24,6 @@ This is a new 0.7.3. The first one was withdrawn because it only worked around a
 - **A Pokémon with no moves left uses STRUGGLE, as in FireRed.** Before, a trainer's Pokémon that ran out of PP stopped the battle, and yours could not attack. Now it STRUGGLES without being asked, with FireRed's line "... has no moves left!", and is hurt by a quarter of the damage it deals. If STRUGGLE makes both sides' last Pokémon faint, the battle is lost, as in FireRed.
 - **GPU PREPROCESSING is a setting now**, under OPTION, DISPLAY. It is ON, as it always was. It is there for the fault below, and a change takes effect the next time you start the game.
 - **A fault we know of and have not fixed:** when the graphics card is busy with other programs, the game can close with an error just as it starts (4 of 130 starts in our own tests with the card under load, never on an idle card). Starting it again works. If it keeps happening to you, turn GPU PREPROCESSING to OFF. In our tests the game never closed with it off (0 of 100 starts under the same load), but that is too few starts to be sure. Turning it off cost no speed on our test PC: Route 1 with eight Pokémon in view drew a frame in 4.3 ms with it off and 5.6 ms with it on, and battles were the same either way. Other graphics cards may differ. We have not found a fix for the cause; it stays on our list.
-
-**Updating:** open the new setup and click **Update**. This works from every earlier version, the first 0.7.3 included. Your saves and settings are kept, and nothing has to be added again.
 
 ### In 0.7.2: report a problem, and three battle fixes
 

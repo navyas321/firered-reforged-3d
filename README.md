@@ -76,8 +76,8 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 ## What's coming
 
 - **Every move:** all of FireRed's moves, with today's battle rules under Modern.
-- **Battles worth watching:** move animations, the real Poké Ball, sound effects, Mega Evolution and Alolan forms.
 - **A real world:** rooms with their own doors and stairs, real people everywhere, and Let's Go scenery beyond Route 1.
+- **Battles worth watching:** move animations, the real Poké Ball, sound effects, Mega Evolution and Alolan forms.
 - **The story:** from Professor Oak's welcome to the first badge.
 
 ## Install
