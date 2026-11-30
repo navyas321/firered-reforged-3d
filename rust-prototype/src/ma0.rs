@@ -154,6 +154,13 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if b.protect_uses[s] != 0 {
         vol.insert("stall".into(), json!(1));
     }
+    // A two-turn move between its turns (MB-8): the simulator's twoturnmove, and the move's own volatile (1 while
+    // out of reach: DIG, DIVE, FLY, BOUNCE; none otherwise: SKULL BASH...).
+    if let Some(id) = charging(b, s) {
+        vol.insert("twoturnmove".into(), json!(1));
+        let hidden = m.status3 & battle::SEMI_INVULNERABLE != 0;
+        vol.insert(norm(id.trim_start_matches("MOVE_")), if hidden { json!(1) } else { Value::Null });
+    }
     // LOCK-ON / MIND READER: the simulator keeps it on the user, the engine on the target (its turns left).
     let aim = (b.mons[1 - s].status3 >> 3) & 3;
     if b.sure_hit_by[1 - s] == Some(s) && aim != 0 {
@@ -162,6 +169,13 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
             "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
             "boosts": boosts, "volatiles": vol, "side": {}, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
+}
+
+/// The two-turn move a side is charging (MB-8): locked into one of FireRed's two-turn moves between its turns.
+fn charging(b: &Battle, s: usize) -> Option<&str> {
+    const TWO_TURN: [&str; 8] = ["MOVE_RAZOR_WIND", "MOVE_SKULL_BASH", "MOVE_SKY_ATTACK", "MOVE_SOLAR_BEAM", "MOVE_DIG", "MOVE_FLY", "MOVE_DIVE", "MOVE_BOUNCE"];
+    let id = b.locked_move[s].as_deref()?;
+    (b.mons[s].status2 & (1 << 12) != 0 && TWO_TURN.contains(&id)).then_some(id)
 }
 
 /// The turn's events by kind and side, as run-case.js reports them: a miss, a move that failed or did not affect, a
@@ -249,7 +263,17 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
         // the last turn's is what follows. Reading `from` on a cleared log lost a later turn's lines (D-308 4).
         let from = if b.log_starts != starts { 0 } else { from.min(b.log.len()) };
         let lines: Vec<String> = b.log.iter().skip(from).cloned().collect();
-        let order: Vec<&str> = b.used.iter().skip(used_from).map(|(_, s)| if *s == 0 { "p1" } else { "p2" }).collect();
+        let mut order: Vec<&str> = b.used.iter().skip(used_from).map(|(_, s)| if *s == 0 { "p1" } else { "p2" }).collect();
+        // A side that charged a two-turn move this turn moved too in the simulator's report ("|move|...|[still]"):
+        // before the other side if the turn's first line is not the other side's move (MB-8).
+        for side in 0..2 {
+            let tag = if side == 0 { "p1" } else { "p2" };
+            if charging(&b, side).is_some() && !order.contains(&tag) {
+                let other = b.mons[1 - side].name.to_uppercase();
+                let other_first = lines.first().is_some_and(|l| l.to_uppercase().contains(&format!("{other} USED")));
+                if other_first { order.push(tag) } else { order.insert(0, tag) }
+            }
+        }
         let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else { Value::Null };
         turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "log": lines, "rolls_used": t.used,
             "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]),
@@ -391,6 +415,14 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         assert_eq!((boosts("modern", "growth")["atk"].clone(), boosts("firered", "growth")["atk"].clone()), (serde_json::json!(1), serde_json::json!(0)));
         assert_eq!((boosts("modern", "minimize")["evasion"].clone(), boosts("firered", "minimize")["evasion"].clone()), (serde_json::json!(2), serde_json::json!(1)));
         assert_eq!((boosts("modern", "tailglow")["spa"].clone(), boosts("firered", "tailglow")["spa"].clone()), (serde_json::json!(3), serde_json::json!(2)));
+        // MB-8 part 2e: DIG's charging turn is reported as the simulator reports it (harness mb2-dig, both
+        // generations): RATTATA in the turn's order before PIDGEY, with twoturnmove and dig (out of reach).
+        let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+        let case = serde_json::json!({ "name": "dig", "p1": { "species": "Rattata", "level": 50, "moves": ["dig"], "ability": "No Ability" },
+            "p2": { "species": "Pidgey", "level": 50, "moves": ["splash"], "ability": "No Ability" }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+        let t = super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][0].clone();
+        assert_eq!(t["order"], serde_json::json!(["p1", "p2"]));
+        assert_eq!(t["p1"]["volatiles"], serde_json::json!({ "twoturnmove": 1, "dig": 1 }));
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines
