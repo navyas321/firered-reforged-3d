@@ -59,7 +59,7 @@ pub(super) fn update(
     catalog: Option<Res<Catalog>>,
     mut images: ResMut<Assets<Image>>,
     time: Res<Time<Real>>,
-    (roots, children, meshes): (Query<(&Character, &InheritedVisibility)>, Query<&Children>, Query<(&Aabb, &GlobalTransform)>),
+    (mut roots, children, meshes): (Query<(&mut Character, &InheritedVisibility)>, Query<&Children>, Query<(&Aabb, &GlobalTransform)>),
     mut transforms: Query<(&mut Transform, Option<&mut Projection>)>,
 ) {
     let want = dex.open.then(|| dex.model_key.clone()).flatten().filter(|k| catalog.as_ref().is_some_and(|cat| cat.has(k)));
@@ -96,6 +96,11 @@ pub(super) fn update(
     }
     let (Some(model), Some(camera)) = (m.model, m.camera) else { return };
     // Framed once, from the resting bounds, when the model has appeared.
+    // One pose, as every portrait (BL-3106): the idle held at its start, so the framing from the model's bounds
+    // holds for what is drawn while it turns.
+    if let Ok((mut r, _)) = roots.get_mut(model) {
+        r.hold_at(0.);
+    }
     if !m.ready && roots.get(model).is_ok_and(|(r, v)| r.animated() && v.get()) {
         if let Some((lo, hi)) = bounds(model, &children, &meshes) {
             let centre = (lo + hi) / 2.;

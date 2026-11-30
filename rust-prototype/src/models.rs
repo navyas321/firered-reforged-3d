@@ -1087,6 +1087,11 @@ pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) 
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
 }
 impl Character {
+    /// Holds the model's idle at `t` seconds, posed and paused every frame (the portraits draw one pose through
+    /// both framing passes and the copy, BL-3106).
+    pub(super) fn hold_at(&mut self, t: f32) {
+        self.hold = Some(t);
+    }
     /// Holds the Idle pose at `t` seconds (None plays it again).
     pub(super) fn hold(&mut self, t: Option<f32>) {
         self.hold = t;
