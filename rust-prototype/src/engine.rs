@@ -2771,6 +2771,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_dmgtolevel: the damage is the user's level (SEISMIC TOSS, NIGHT SHADE).
             "dmgtolevel" => r.damage = i64::from(b.mons[actor].level),
+            // Cmd_tryrecycleitem (RECYCLE, battle_script_commands.c 9366-9387): the item the user used up comes back
+            // when it holds none now (gLastUsedItem names it in the line); else it fails.
+            "tryrecycleitem" => {
+                if b.used_held_item[actor].is_some() && b.mons[actor].held_item.is_none() {
+                    b.mons[actor].held_item = b.used_held_item[actor].take();
+                    r.last_item = b.mons[actor].held_item_name.clone();
+                } else {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             // Cmd_setyawn (YAWN): fails on a target already drowsy or with any status; else drowsy, asleep at the end of
             // the next turn (STATUS3_YAWN_TURN(2), counted down at ENDTURN_YAWN).
             "setyawn" => {
@@ -3456,6 +3466,8 @@ const BUILT: &[&str] = &[
     "setdamagetohealthdifference", "painsplitdmgcalc",
     // Engine tail: YAWN (with its end of the turn).
     "setyawn", "makevisible",
+    // Engine tail: RECYCLE.
+    "tryrecycleitem",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -7556,6 +7568,36 @@ old {:?}", new.log, old.log);
     /// REFRESH clears a poison, burn or paralysis with its line, and fails with none. PSYCH UP copies the
     /// target's stages. OVERHEAT always lowers the user's SP. ATK by two after its hit. ANCIENT POWER raises
     /// all five of the user's stats one in ten times.
+    /// Engine tail: RECYCLE gives back the item the user used up, with FireRed's line, only while it holds none; with
+    /// nothing used up, or holding an item again, it fails.
+    #[test]
+    fn recycle_gives_back_the_item_used_up() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_RECYCLE"), "{:?}", missing(&all, "MOVE_RECYCLE", BUILT));
+        let go = |prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_RECYCLE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[0].held_item_name = "ORAN BERRY".into();
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+            (b, log)
+        };
+        let (b, log) = go(&|b| b.used_held_item[0] = Some("ITEM_ORAN_BERRY".into()));
+        assert_eq!((b.mons[0].held_item.as_deref(), b.used_held_item[0].clone()), (Some("ITEM_ORAN_BERRY"), None));
+        assert_eq!(log.last().map(String::as_str), Some("BULBASAUR found one ORAN BERRY!"));
+        let (b, log) = go(&|_| {});
+        assert_eq!((b.mons[0].held_item.clone(), log.last().map(String::as_str)), (None, Some("But it failed!")));
+        let (b, log) = go(&|b| {
+            b.used_held_item[0] = Some("ITEM_ORAN_BERRY".into());
+            b.mons[0].held_item = Some("ITEM_LEFTOVERS".into());
+        });
+        assert_eq!((b.mons[0].held_item.as_deref(), log.last().map(String::as_str)), (Some("ITEM_LEFTOVERS"), Some("But it failed!")));
+    }
+
     /// Engine tail: YAWN makes the target drowsy (its line); at the end of the next turn, not this one, it falls asleep
     /// for 2 to 5 turns with FireRed's line. It fails on a target already drowsy or with a status, and does not work
     /// on INSOMNIA or VITAL SPIRIT; a target that took a status meanwhile does not fall asleep.
