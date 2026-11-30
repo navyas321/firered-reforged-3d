@@ -15,6 +15,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **SAVE opens its own menu.** It shows your three saves with their facts; choose the one to write. F5 still writes the save your game last used, in one press.
 - **Deleting a save is for good, and the SAVE RECYCLE BIN is gone.** LOAD GAME asks once, "Delete SAVE 2? It cannot be brought back.", and saving over another game's save asks the same way. Copies that earlier versions kept are not deleted: the first time you start this version they are moved into a folder called `old saves` beside your saves, and the game tells you once.
 - **The game waits for Setup.** If you start it while Setup is still updating it, it says so and closes; start it again when Setup has finished.
+- **Two faults we know of and have not fixed:** GASTLY still shows no face, in battle and in its pictures, and MAGNEMITE's picture in the menus is missing, so its card shows its other picture. Both were so before this version, and both are next.
 
 **Updating:** open the new setup and click **Update**. This works from every earlier version. Your saves and settings are kept. Setup makes the Pokémon models and the scenery again from your Let's Go files, which takes a few minutes. If those files are no longer where they were, Setup says so: open it again, click **Add or change game files** and choose them.
 
