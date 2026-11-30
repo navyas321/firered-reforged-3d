@@ -9,7 +9,7 @@ use super::models::{self, Catalog, Character, Role};
 use super::ui_parts::Portrait;
 use std::collections::HashSet;
 use bevy::camera::primitives::Aabb;
-use bevy::camera::{RenderTarget, ScalingMode, visibility::RenderLayers};
+use bevy::camera::{RenderTarget, ScalingMode, visibility::{NoFrustumCulling, RenderLayers}};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use bevy::render::render_resource::{TextureDimension, TextureFormat};
@@ -308,6 +308,12 @@ pub(super) fn update(
                     if let Ok((mut r, _)) = roots.get_mut(*e) {
                         r.hold_at(0.);
                     }
+                    // A skinned mesh is culled by its rest pose's box, not its posed one. MAGNEMITE rests on the
+                    // ground but floats in its idle, so the close second view left the rest box outside and drew
+                    // nothing. A portrait's one model is never culled.
+                    for part in children.iter_descendants(*e) {
+                        c.entity(part).insert(NoFrustumCulling);
+                    }
                 }
                 // Generously framed from the resting bounds, so the posed model is not cut in pass one.
                 for i in 0..portraits.models.len() {
@@ -386,7 +392,11 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
                 let small = if share < FILL * 0.8 { " TOO SMALL" } else { "" };
                 portraits.framing.push(format!("{key}: final drawn box {b:?} of {SIZE}, clear of the edge, fills {share:.2}{small}"));
             }
-            None => {}
+            // Nothing in the final picture: said, and the card shows its other picture rather than an empty disc.
+            None => {
+                portraits.framing.push(format!("{key}: final picture EMPTY, nothing drawn; the card shows its other picture"));
+                portraits.blank[slot] = true;
+            }
         }
         // A fresh picture from the copied pixels (the copy's own texture settings are for reading back,
         // not for drawing), kept on the CPU side too so the style sheet can save it.
