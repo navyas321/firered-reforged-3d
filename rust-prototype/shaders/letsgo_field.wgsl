@@ -99,6 +99,8 @@ const F_T5: u32 = 32u;
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
 const GAS_GAIN: f32 = 1.6;
+// The near side of the gas shell: this see-through against its far side.
+const GAS_NEAR_SIDE: f32 = 0.2;
 const GAS_SPEED_A: vec2<f32> = vec2<f32>(0.035, -0.06);
 const GAS_SPEED_B: vec2<f32> = vec2<f32>(-0.05, -0.1);
 const PI: f32 = 3.141592653589793;
@@ -252,7 +254,7 @@ fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 // puffs' shape with soft edges; two layers of the fill's smoke texture, at its two UV scales, slide at
 // different speeds; the colour runs from the base to the layer colour of each pair by the smoke; it fades
 // where the surface turns edge-on to the eye, so the face behind shows through.
-fn gas(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
+fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
 #ifdef VERTEX_UVS_A
     let uv = in.uv;
 #else
@@ -279,7 +281,10 @@ fn gas(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
     let ndv = abs(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
     // Edge-on parts fade but never vanish (Koffing's and Weezing's puffs are thin cards).
     let edge = mix(0.4, 1.0, smoothstep(0.0, 0.5, ndv));
-    let alpha = GAS_ALPHA * mask * edge * (0.45 + 0.55 * smoke);
+    // The mask mesh is a shell round the body: its far side, behind the body, is the haze round the
+    // silhouette; its near side, between the eye and the face, only a faint veil, so the face shows (X-3).
+    let side = select(1.0, GAS_NEAR_SIDE, is_front);
+    let alpha = GAS_ALPHA * mask * edge * side * (0.45 + 0.55 * smoke);
     return vec4<f32>(col * lg.light_ref * GAS_GAIN, alpha);
 }
 #endif
@@ -299,7 +304,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #else
     var out: FragmentOutput;
     if (lg.kind == KIND_GAS) {
-        out.color = main_pass_post_lighting_processing(pbr_input, gas(in, pbr_input));
+        out.color = main_pass_post_lighting_processing(pbr_input, gas(in, pbr_input, is_front));
         return out;
     }
     let on = (lg.flags & F_ON) != 0u;
