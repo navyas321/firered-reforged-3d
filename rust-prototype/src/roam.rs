@@ -985,6 +985,17 @@ mod tests {
         }
     }
 
+    /// D-371, part 4: Vermilion City's and the S.S. ANNE's trainers' kinds (GROWLITHE, PONYTA, RAICHU), with
+    /// RAPIDASH, are battle-ready at the levels they are met.
+    #[test]
+    fn vermilion_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Growlithe", "Ponyta", "Rapidash", "Raichu"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {
