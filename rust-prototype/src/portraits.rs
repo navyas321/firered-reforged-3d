@@ -380,7 +380,12 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
             Some(b) if b[0] == 0 || b[1] == 0 || b[2] + 1 >= SIZE || b[3] + 1 >= SIZE => {
                 portraits.framing.push(format!("{key}: final drawn box {b:?} of {SIZE} TOUCHES THE EDGE"));
             }
-            Some(b) => portraits.framing.push(format!("{key}: final drawn box {b:?} of {SIZE}, clear of the edge")),
+            Some(b) => {
+                // The model fills its share of the picture (FILL), so no kind is framed tiny either.
+                let share = (b[2] - b[0] + 1).max(b[3] - b[1] + 1) as f32 / SIZE as f32;
+                let small = if share < FILL * 0.8 { " TOO SMALL" } else { "" };
+                portraits.framing.push(format!("{key}: final drawn box {b:?} of {SIZE}, clear of the edge, fills {share:.2}{small}"));
+            }
             None => {}
         }
         // A fresh picture from the copied pixels (the copy's own texture settings are for reading back,
