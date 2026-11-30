@@ -2704,7 +2704,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "disablelastusedattack" => {
                 let t = r.foe;
                 let last = b.mons[t].last_move.clone();
-                let slot = last.as_ref().and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
+                // STRUGGLE is never one of the four moves (its slot here lasts one turn): never found, so it fails.
+                let slot = last.as_ref().filter(|m| m.as_str() != battle::STRUGGLE).and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
                 match slot {
                     Some(i) if b.disabled_move[t].is_none() && b.mons[t].pp[i] != 0 => {
                         let m = b.mons[t].moves[i].clone();
@@ -2757,7 +2758,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // draw; not below 0), "Reduced X's MOVE by N!"; at 0 its locked move ends; else to the label.
             "tryspiteppreduce" => {
                 let t = r.foe;
-                let slot = b.mons[t].last_move.as_ref().and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
+                // As DISABLE: STRUGGLE is never found among the four moves.
+                let slot = b.mons[t].last_move.as_ref().filter(|m| m.as_str() != battle::STRUGGLE).and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
                 match slot {
                     Some(i) if b.mons[t].pp[i] > 1 => {
                         let cut = (b.rng.next() & 3) as u8 + 2;
@@ -4571,6 +4573,27 @@ old {:?}", new.log, old.log);
         c.taunt_timer[0] = 2;
         assert_eq!(says(&mut c), "RATTATA can't use GROWL after the TAUNT!");
         set_on(false);
+    }
+
+    /// DISABLE and SPITE look for the last move among the four (battle_script_commands.c 7617-7640, 7943-7993):
+    /// STRUGGLE never is one, so both fail on a Pokemon that STRUGGLED, even while its STRUGGLE slot is there.
+    #[test]
+    fn disable_and_spite_fail_on_struggle() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for m in ["MOVE_DISABLE", "MOVE_SPITE"] {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            b.mons[1].moves.push(battle::STRUGGLE.into());
+            b.mons[1].pp.push(1);
+            b.mons[1].last_move = Some(battle::STRUGGLE.into());
+            b.last_resulting_move[1] = Some(battle::STRUGGLE.into());
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.disabled_move[1].is_none(), "{m}: {:?}", b.log);
+            assert!(b.log.iter().any(|l| l == "But it failed!" || l.contains("missed")), "{m}: {:?}", b.log);
+        }
     }
 
     /// M3: ENCORE: the target's last move for 3 to 6 turns; its other moves are limited (the AI's view and
