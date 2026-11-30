@@ -223,10 +223,11 @@ fn events(lines: &[String]) -> Vec<String> {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
             "-immune"
-        // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep).
+        // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
+        // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).
         // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too, and so is a
         // recharging turn (CANCELLER_RECHARGE: "... must recharge!", MA-2).
-        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
+        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("is frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
             // A move IMPRISON sealed (CANCELLER_IMPRISONED: "... can't use the sealed ...!") is a turn lost too.
             || l.contains("can't use the sealed") {
             "cant"
