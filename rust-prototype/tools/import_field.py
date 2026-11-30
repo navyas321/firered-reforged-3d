@@ -72,9 +72,12 @@ with tempfile.TemporaryDirectory(dir=ROOT/'tools',prefix='field-import-') as tem
     processed = subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-E','-P','-H','-x','assembler-with-cpp',
         '-I',str(temp),'-I',str(REF/'include'),'-'],input=flat,text=True,env=env,capture_output=True,check=True)
     pre = processed.stdout
+    # Every header the preprocessor read (gcc -H) is hashed. Both paths are resolved first, so a reference reached
+    # through a link (a junction on a developer's PC) records the same headers as a plain checkout (BL-3157).
+    real_ref = REF.resolve()
     for header in re.findall(r'^\.+ (.*)$',processed.stderr,re.M):
-        path = Path(header)
-        if path.is_relative_to(REF): read(path.relative_to(REF).as_posix())
+        path = Path(header).resolve()
+        if path.is_relative_to(real_ref): read(path.relative_to(real_ref).as_posix())
     pre = re.sub(r'\benum\s*\{.*?\};', '', pre, flags=re.S)
     pre = re.sub(r'[ \t]*([+*/|&<>-])[ \t]*',r'\1',pre)
     # GAS accepts .2byte/.4byte with identical little-endian data widths.

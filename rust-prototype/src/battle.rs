@@ -964,8 +964,9 @@ pub fn modern_modify(value: u32, num: u32, den: u32) -> u32 {
 /// denominator: FireRed's 2/1, the newest games' 3/2 with MB-4, rounded down). Still FireRed's until its step: the
 /// burn's halving inside the formula (MB-6). The screens
 /// come at the end (`modern_final`), not here; the same-type bonus and the type after the random factor.
+/// `defense_x2`: FUR COAT's doubling of the defending stat, after its stage (the simulator's ModifyDef).
 #[allow(clippy::too_many_arguments)]
-pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool) -> u32 {
+pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool) -> u32 {
     if move_type == 9 {
         return 2;
     }
@@ -984,6 +985,7 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
     } else {
         stage(defender.stats[defense_stat], defender.stages[defense_stage])
     };
+    let def = if defense_x2 { def * 2 } else { def };
     let rain = weather & 1 != 0;
     let sun = weather & (0b11 << 5) != 0;
     let power = if solar_beam && weather & (0b111 | 0b11 << 3 | 1 << 7) != 0 && !sun { modern_modify(u32::from(power), 1, 2) } else { u32::from(power) };
@@ -1317,6 +1319,11 @@ fn accuracy_roll_with(
         }
         if defender.ability == 8 && weather & (0b11 << 3) != 0 {
             accuracy = accuracy * 80 / 100;
+        }
+        // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
+        // move at it in hail has its accuracy 3277/4096.
+        if defender.ability == 81 && weather & (1 << 7) != 0 {
+            accuracy = modern_modify(accuracy, 3277, 4096);
         }
         accuracy = crate::engine_items::evasion_up(target_item, accuracy);
         if u32::from(rng.told("hit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 + 1) > accuracy {
@@ -2133,6 +2140,15 @@ pub struct Battle {
     /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
     #[serde(skip)]
     pub baton_target: [Option<usize>; 2],
+    /// gCurrentMove as the last move's run left it (BL-3150): GetMostSuitableMonToSwitchInto's AI_CalcDmg reads it.
+    #[serde(skip)]
+    pub current_move: String,
+    /// BL-3150: the player chooses at Cmd_openpartyscreen, in the middle of the move (BATON PASS, U-TURN): with this set
+    /// and no choice yet, the run stops there (`awaiting_pick`) and the screen asks, then plays the turn again with it.
+    #[serde(skip)]
+    pub ask_mid_move: bool,
+    #[serde(skip)]
+    pub awaiting_pick: bool,
     /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
@@ -2430,6 +2446,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             came_in: [None, None],
             bounce_move: [false; 2],
@@ -2557,6 +2576,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2671,6 +2693,9 @@ impl Battle {
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -4381,7 +4406,7 @@ mod tests {
         for (a, d, id, random, stab, steps, want) in cases {
             let mv = &data.moves[id];
             let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
-            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false);
+            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false, false);
             assert_eq!(modern_final(base * random / 100, stab, steps, false, false), want, "{a} -> {d} {id}");
             // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
             let mut fr = if stab { base * 15 / 10 } else { base };
@@ -4412,7 +4437,7 @@ mod tests {
             ("Squirtle", "Charmander", "MOVE_WATER_GUN", true, 1, 84),
         ] {
             let mv = &data.moves[id];
-            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false), stab, steps, false, false);
+            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, false);
             assert_eq!(hit((3, 2)), want, "{id}");
             assert!(hit((2, 1)) > want, "{id}: FireRed's two times");
         }
@@ -4433,8 +4458,8 @@ mod tests {
         assert_eq!(modern_final(41, false, 0, false, false), 41);
         let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0);
         m.status = 1 << 4;
-        let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false);
-        let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true);
+        let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false, false);
+        let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true, false);
         assert!(modern > fire, "the newest games leave the burn's cut to the end: {modern} {fire}");
     }
 
