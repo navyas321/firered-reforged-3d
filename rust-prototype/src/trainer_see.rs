@@ -413,25 +413,25 @@ mod tests {
     }
 
     /// T-b: the limited forms (event_object_movement.c 2823-2990), worked by hand from the source: a player to the
-    /// south-east (dx 1, dy 3: plain direction south), to the east (3, 1: east), to the north-west (-3, -1: west).
+    /// south-east (dx 1, dy 3: plain direction south), to the east (3, 1: east), to the north-west (-3, -1: west), to the north (1, -3: north).
     #[test]
     fn the_limited_forms_fold_left_out_facings() {
         use Dir::*;
-        let cases: [(RunFollow, [Dir; 3]); 11] = [
-            (RunFollow::Any, [South, East, West]),
-            (RunFollow::NorthSouth, [South, South, North]),
-            (RunFollow::EastWest, [East, East, West]),
-            (RunFollow::NorthWest, [North, North, West]),
-            (RunFollow::NorthEast, [East, East, North]),
-            (RunFollow::SouthWest, [South, South, West]),
-            (RunFollow::SouthEast, [South, East, South]),
-            (RunFollow::NorthSouthWest, [South, South, West]),
-            (RunFollow::NorthSouthEast, [South, East, North]),
-            (RunFollow::NorthEastWest, [East, East, West]),
-            (RunFollow::SouthEastWest, [South, East, West]),
+        let cases: [(RunFollow, [Dir; 4]); 11] = [
+            (RunFollow::Any, [South, East, West, North]),
+            (RunFollow::NorthSouth, [South, South, North, North]),
+            (RunFollow::EastWest, [East, East, West, East]),
+            (RunFollow::NorthWest, [North, North, West, North]),
+            (RunFollow::NorthEast, [East, East, North, North]),
+            (RunFollow::SouthWest, [South, South, West, South]),
+            (RunFollow::SouthEast, [South, East, South, East]),
+            (RunFollow::NorthSouthWest, [South, South, West, North]),
+            (RunFollow::NorthSouthEast, [South, East, North, North]),
+            (RunFollow::NorthEastWest, [East, East, West, North]),
+            (RunFollow::SouthEastWest, [South, East, West, East]),
         ];
         for (f, want) in cases {
-            let got = [vector_direction(f, 1, 3), vector_direction(f, 3, 1), vector_direction(f, -3, -1)];
+            let got = [vector_direction(f, 1, 3), vector_direction(f, 3, 1), vector_direction(f, -3, -1), vector_direction(f, 1, -3)];
             assert_eq!(got, want, "{f:?}");
         }
         let t = normal((10, 10), Dir::South, 3);
