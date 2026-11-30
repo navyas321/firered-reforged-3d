@@ -191,7 +191,7 @@ def stage_import_tools():
     # The people importer takes who is drawn by which Let's Go pack from the people table (BL-3109, PM-2).
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
     # The room importer reads the rooms built and the kind table (design 0.9.0 C-1, FA-5).
-    for name in ('rooms.json', 'room-kinds.json'):
+    for name in ('rooms.json', 'room-kinds.json', 'room-plans.json'):
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'
     data.mkdir(parents=True)

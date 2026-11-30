@@ -121,6 +121,16 @@ class Rules(unittest.TestCase):
             self.assertLess(w, whole[0][1] - whole[0][0], "never the whole cluster")
         self.assertGreater(m.extent([ids[0]])[1][1], 50, "the fullest is a rock, not flat rubble")
 
+    def test_height_is_never_scaled_and_each_floor_axis_is_squeezed_alone(self):
+        counter = ([0, 685], [0, 69], [0, 420])
+        sx, sz, fits = self.R.squeeze(counter, 0, (7, 3))
+        self.assertEqual((sx, round(sz, 3), fits), (1.0, round(3 / 4.2, 3), True))
+        tv = ([0, 205], [0, 119], [0, 96])  # a TV on its stand, facing south
+        sx, sz, fits = self.R.squeeze(tv, 0, (0.92, 0.92))
+        self.assertLess(sx, 0.5)
+        self.assertFalse(fits, "squeezed past a half: not a fit, never turned to fit")
+        self.assertEqual(self.R.squeeze(tv, 1, (0.92, 0.92))[:2], (min(1.0, 0.92 / 0.96), min(1.0, 0.92 / 2.05)))
+
     def test_mirrored_keeps_faces_out(self):
         cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
         out = self.R.mirrored([(0, (0, 1, 2), cols, [(1.0, 0.0, 0.0)] * 3)], 0.0)

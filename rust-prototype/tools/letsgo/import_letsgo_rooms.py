@@ -192,25 +192,16 @@ def neighbours(groups, a, b):
 
 
 def squeeze(e, quarter, want):
-    """RC-11j: how a part fits `want` cells, height kept: (sx, sz) on the part's own width and depth, or None.
-    One scale within a quarter (never up past a quarter); else its depth alone, or its width alone, squeezed down to
-    a half with the other side as it is. The better of the part's two quarter turns (RC-12)."""
+    """RC-11j made whole, RC-11n: a part turned `quarter` quarter turns (so its front looks south, as the game lays
+    it, never turned to fit) on `want` cells (width, depth in the side's frame): (sx, sz, fits). Height is never
+    scaled; width and depth are each squeezed as far as each must be, never stretched. It fits when neither is
+    squeezed past a half and it covers at least half of the cells."""
     w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
-    best = None
-    for a, b in ((w, d), (d, w)) if quarter is None else (((d, w) if quarter % 2 else (w, d)),):
-        sw, sd = want[0] / max(a, 0.01), want[1] / max(b, 0.01)
-        if min(sw, sd) >= 0.75:
-            k = min(sw, sd, 1.25)
-            got = (k, k, "one scale")
-        elif sw >= 1.0 and sd >= 0.5:
-            got = (1.0, sd, "depth squeezed")
-        elif sd >= 1.0 and sw >= 0.5:
-            got = (sw, 1.0, "width squeezed")
-        else:
-            continue
-        if best is None or got[2] == "one scale":
-            best = got
-    return best
+    if (quarter or 0) % 2:
+        w, d = d, w
+    sx, sz = min(1.0, want[0] / max(w, 0.01)), min(1.0, want[1] / max(d, 0.01))
+    fits = min(sx, sz) >= 0.5 and (w * sx) * (d * sz) >= 0.5 * want[0] * want[1]
+    return sx, sz, fits
 
 
 def raster_cover(tris, cx, cz, sx, sz, cells, n=10):
@@ -769,6 +760,7 @@ def room_box(model):
 
 def import_rooms(romfs, out, proto=PROTO, log=print):
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
+    plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
     table = load_json(os.path.join(proto, "room-kinds.json"))
     world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
     work = os.path.join(HERE, "work")
@@ -797,6 +789,15 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             log(f"rooms: {name}: not in the game's world import; not built")
             continue
         kinds, missing = room_kinds(fr, table, rooms_data["corrections"])
+        # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
+        # side the piece faces, the largest piece of the kind; and a cut group's whole box.
+        laid = plans.get(name, [])
+        for kind in list(kinds):
+            mine = [p for p in laid if p["kind"] == kind]
+            if mine:
+                big = max(mine, key=lambda p: p["size"][0] * p["size"][1])
+                kinds[kind] = (big["size"][0], big["size"][1], kinds[kind][2])
+        boxes = {p["kind"]: (p["group"], p["side"]) for p in laid if p.get("group")}
         if missing:
             log(f"rooms: {name}: not built, fixtures with no named kind: {missing}")
             continue
@@ -837,9 +838,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 e = mdl.extent([bone])
                 under = support(mdl, bone, e)
                 ext = mdl.extent([bone] + ([under] if under is not None else []))
-                sc = fit(ext, 0, want)
-                if info["class"] == "piece" and sc < 0.75:
-                    scaled.append((name, kind, round(sc, 2)))  # a piece named by hand is counted like any other
+                sqh = squeeze(ext, front_of(mdl, ext, room_box(mdl)), want)
+                sc = min(sqh[0], sqh[1])
+                if info["class"] == "piece" and sc < 0.5:
+                    scaled.append((name, kind, round(sqh[0], 2), round(sqh[1], 2)))  # named by hand: counted like any other
                 found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
             else:
                 # RC-3: the room's own model, the same kind of building, then every room.
@@ -860,6 +862,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 gx = [c[0] for c in boxed] or [0]
                 gz = [c[1] for c in boxed] or [0]
                 gw, gd = max(gx) - min(gx) + 1, max(gz) - min(gz) + 1
+                gbox, gside = boxes.get(kind, ((gw, gd), "south"))
                 own_w = max(c[0] for c in group) - min(c[0] for c in group) + 1 if group else 0
                 own_d = max(c[1] for c in group) - min(c[1] for c in group) + 1 if group else 0
                 if info["class"] == "piece" and not stairs and group and len(group) < own_w * own_d:
@@ -875,19 +878,21 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 if e[1][0] > 150:
                                     continue
                                 q = front_of(mdl, e, box)
-                                sq = squeeze(e, q, (gw, gd))
-                                if not sq:
+                                sq = squeeze(e, q, gbox)
+                                if not sq[2]:
                                     continue
                                 tris = turned(mdl.triangles([bone]), q, ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2))
                                 pts = [t[2][0][v] for t in tris for v in t[1]]
                                 raster_cover.centre = ((min(p[0] for p in pts) + max(p[0] for p in pts)) / 2, (min(p[2] for p in pts) + max(p[2] for p in pts)) / 2)
-                                cov = raster_cover(tris, (min(gx) + max(gx)) / 2, (min(gz) + max(gz)) / 2, sq[0], sq[1], near + sorted(group))
+                                # The box's own frame is the plan's side; the game lays the piece facing that side.
+                                bx, bz = (sq[0], sq[1]) if gside in ("south", "north") else (sq[1], sq[0])
+                                cov = raster_cover(tris, (min(gx) + max(gx)) / 2, (min(gz) + max(gz)) / 2, bx, bz, near + sorted(group))
                                 worst = max((cov[c] for c in near), default=0.0)
                                 # ...and it is a piece of those cells: it covers at least half of the group's own cells.
                                 held = sum(cov[c] for c in group) / len(group)
                                 if worst <= 0.1 and held >= 0.5:
-                                    found = (mdl, bone, e, None, None, min(sq[:2]), place + f", one piece over the {gw} x {gd} group ({sq[2]}), open cells covered at most {worst:.2f}")
-                                    whole[(name, kind)] = sq
+                                    found = (mdl, bone, e, None, None, min(sq[:2]), place + f", one piece over the {gw} x {gd} group (width {sq[0]:.2f}, depth {sq[1]:.2f}), open cells covered at most {worst:.2f}")
+                                    whole[(name, kind)] = sq[:2]
                                     break
                             if found:
                                 break
@@ -931,7 +936,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             if info["class"] == "piece" and ext[1][0] >= 20:
                                 continue  # RC-13b: a top whose base is the room's own shell is no piece alone
                             q = front_of(mdl, ext, box)
-                            scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else fit(ext, q, cells)
+                            sq = squeeze(ext, q, cells)
+                            scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
                             if nearest is None or (nearest[1] == place and cost < nearest[0][0]):
@@ -941,19 +947,21 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             flat = info["class"] in ("wall", "cover", "cushion")
                             # A small piece may be scaled up by a quarter at most, never more (RC-11i); RC-11j: or
                             # its depth alone or its width alone squeezed to a half, height kept.
-                            sq = None if flat else squeeze(ext, None, cells)
-                            if (flat or (sq and covers_half(ext, min(sq[0], sq[1], 1.25) if sq[2] == "one scale" else 1.0, cells))) and (best is None or cost < best[0]):
+                            if (flat or sq[2]) and (best is None or cost < best[0]):
                                 best = item
                     if best:
                         found = best[1:] + (place,)
                         break
                 if not found and nearest:
                     item, place = nearest
-                    if item[6] < 0.75:
-                        found = item[1:] + (place + f", none fits: scaled down to {item[6]:.2f}, counted",)
-                        scaled.append((name, kind, round(item[6], 2)))
+                    if item[6] < 0.5:
+                        e_ = item[3]
+                        q_ = front_of(item[1], e_, room_box(item[1]))
+                        sx_, sz_, _ = squeeze(e_, q_, want)
+                        found = item[1:] + (place + f", none fits: squeezed to width {sx_:.2f}, depth {sz_:.2f}, height kept, counted",)
+                        scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
                     else:
-                        found = item[1:] + (place + f", none fits: at most 1.25 up, covers under half its cells",)
+                        found = item[1:] + (place + ", none fits: covers under half its cells",)
             if not found:
                 log(f"rooms: {name}: no Let's Go piece of kind {kind}; FA-9 wants a corrections row")
                 continue
@@ -1033,7 +1041,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
-    log(f"rooms: pieces scaled down beyond a quarter (RC-11d): {len(scaled)} {scaled}")
+    log(f"rooms: pieces squeezed past a half on an axis (width, depth; height kept): {len(scaled)} {scaled}")
     changed = [(n, before, t) for n, t, before in walls if before and before != t]
     log(f"rooms: wall pictures by shape: {len(walls)} rooms; differing from the part called wall: {len(changed)} {changed}; "
         f"rooms with no part called wall: {[n for n, t, before in walls if not before]}")
