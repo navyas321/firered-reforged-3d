@@ -644,6 +644,8 @@ struct Run {
     buff2: String,
     /// gBattleScripting.battler.
     scr: usize,
+    /// gLastUsedItem's name (B_LAST_ITEM): the held item whose script runs (D-275).
+    last_item: String,
     /// gSpecialStatuses[].statLowered: an ability's "prevents stat loss" said once a move.
     stat_lowered: [bool; 2],
     /// gMultiHitCounter, the hits shown in "Hit N time(s)!" and sMULTIHIT_EFFECT.
@@ -896,6 +898,7 @@ fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
         .replace("{B_DEF_PREFIX3}", if foe == 0 { "Ally" } else { "Foe" })
         .replace("{B_SCR_ACTIVE_NAME_WITH_PREFIX}", &name(r.scr))
         .replace("{B_SCR_ACTIVE_ABILITY}", &ability(r.scr))
+        .replace("{B_LAST_ITEM}", &r.last_item)
         .replace("{B_CURRENT_MOVE}", &move_name)
         .replace("{B_ACTIVE_NAME_WITH_PREFIX}", &name(actor))
         .replace("{B_BUFF1}", status_word(&r.buff1).unwrap_or(&r.buff1))
@@ -1503,6 +1506,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         buff1: String::new(),
         buff2: String::new(),
         scr: actor,
+        last_item: String::new(),
         stat_lowered: [false; 2],
         hits_left: 0,
         hits: 0,
@@ -1535,6 +1539,31 @@ fn script_run(data: &BattleData, label: &str, attacker: usize, damage: i64) -> R
     // not count for BIDE (the first datahpupdate clears it).
     r.hit_marker |= hit_marker_bit("HITMARKER_SKIP_DMG_TRACK").unwrap_or(0);
     Ok(r)
+}
+
+/// A battler argument: BS_ATTACKER the attacker, BS_SCRIPTING gBattleScripting.battler, anything else the target.
+fn who(r: &Run, arg: &str) -> usize {
+    match arg {
+        "BS_ATTACKER" => r.actor,
+        "BS_SCRIPTING" => r.scr,
+        _ => r.foe,
+    }
+}
+
+/// D-275: what a held item did (engine_items: `normal`, `move_end`, `white_herb`, ...) said and done by its own script for
+/// its holder, as BattleScriptExecute runs it from ItemBattleEffects: the holder is the attacker and gBattleScripting.battler,
+/// gLastUsedItem its item. engine_items has already given a heal; FireRed gives it at the script's datahpupdate
+/// (gBattleMoveDamage negative), so it is taken back first and the script gives it, in its place among the lines. A
+/// stat berry's raise is SET_STATCHANGER(stat, n, FALSE) for the script's statbuffchange.
+pub(crate) fn apply_item(b: &mut Battle, data: &BattleData, holder: usize, used: &crate::engine_items::Used) -> Result<(), String> {
+    b.mons[holder].hp -= used.healed;
+    let mut r = script_run(data, used.script, holder, -i64::from(used.healed))?;
+    r.scr = holder;
+    r.last_item = b.mons[holder].held_item_name.clone();
+    if let Some((stage, n)) = used.raise {
+        r.stat = ((stage + 1) as _, n as i8);
+    }
+    interpret(b, data, r, 0).map(|_| ())
 }
 
 /// Runs a script that is not a move's, to its end.
@@ -1681,7 +1710,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_jumpifnostatus3: jump when the battler has none of the bits (GUST and TWISTER at FLY and
             // BOUNCE, EARTHQUAKE at DIG, SURF and WHIRLPOOL at DIVE, STOMP at MINIMIZE).
             "jumpifnostatus3" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let bits = status3_bits(arg(1)).ok_or_else(|| format!("{}: jumpifnostatus3 {}", r.move_id, arg(1)))?;
                 if b.mons[side].status3 & bits == 0 {
                     jump(&mut r, arg(2))?;
@@ -1729,14 +1758,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "jumpifstatus" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let bits = status1_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus {} is not built yet", r.move_id, arg(1)))?;
                 if b.mons[side].status & bits != 0 {
                     jump(&mut r, arg(2))?;
                 }
             }
             "jumpifability" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let ability = data.abilities.iter().position(|a| a == arg(1)).ok_or_else(|| format!("{}: no ability {}", r.move_id, arg(1)))?;
                 if usize::from(b.mons[side].ability) == ability {
                     // Cmd_jumpifability records the ability it jumped on (battle_script_commands.c 3008).
@@ -1745,14 +1774,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "jumpiftype" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 if b.mons[side].types.contains(&battle::type_value(arg(1))?) {
                     jump(&mut r, arg(2))?;
                 }
             }
             // Only SAFEGUARD is a side status so far.
             "jumpifsideaffecting" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 if arg(1) != "SIDE_STATUS_SAFEGUARD" {
                     return Err(format!("{}: jumpifsideaffecting {} is not built yet", r.move_id, arg(1)));
                 }
@@ -1785,7 +1814,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 then(&mut r, t)?;
             }
             "jumpifhasnohp" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 if b.mons[side].hp == 0 {
                     jump(&mut r, arg(1))?;
                 }
@@ -1857,7 +1886,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.effect = 0;
             }
             "jumpifstatus2" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let bits = status2_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus2 {} is not built yet", r.move_id, arg(1)))?;
                 if b.mons[side].status2 & bits != 0 {
                     jump(&mut r, arg(2))?;
@@ -1922,7 +1951,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "cancelmultiturnmoves" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 cancel_multi(b, side);
             }
             // ApplyRandomDmgMultiplier (85 to 100 percent, drawn even for no damage); FOCUS BAND and ENDURE wait
@@ -1939,7 +1968,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "playstatchangeanimation" => {}
             // Cmd_jumpifstat: a stat stage against a value (MIN_STAT_STAGE 0 to MAX_STAT_STAGE 12).
             "jumpifstat" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let stat = stat_id(arg(2)).filter(|s| *s > 0).ok_or_else(|| format!("{}: jumpifstat {}", r.move_id, arg(2)))?;
                 let value = stage_value(arg(3)).ok_or_else(|| format!("{}: jumpifstat {}", r.move_id, arg(3)))?;
                 let stage = usize::from(b.mons[side].stages[usize::from(stat) - 1]);
@@ -2101,7 +2130,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // below zero (RECOVER), never past the most.
             "datahpupdate" => {
                 if r.out.result & NO_EFFECT == 0 {
-                    let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                    let side = who(&r, arg(0));
                     let ignore = hit_marker_bit("HITMARKER_IGNORE_SUBSTITUTE").unwrap_or(0);
                     if b.mons[side].status2 & (1 << 24) != 0 && r.hit_marker & ignore == 0 {
                         return Err(format!("{}: damage to a substitute is not built yet", r.move_id));
@@ -2156,7 +2185,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // worked out after the script (M4 note 10).
             "checkteamslost" => {}
             "clearstatusfromeffect" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let (s1, s2) = status_flags(r.effect).ok_or_else(|| format!("{}: clearstatusfromeffect for effect {} is not built yet", r.move_id, r.effect))?;
                 b.mons[side].status &= !s1;
                 b.mons[side].status2 &= !s2;
@@ -2267,6 +2296,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_setdefensecurlbit (DEFENSE CURL; ROLLOUT reads it).
             "setdefensecurlbit" => b.mons[actor].status2 |= 1 << 30,
+            // Cmd_removeitem (battle_script_commands.c 5642-5655): the item is used up; usedHeldItems keeps which.
+            "removeitem" => {
+                let side = who(&r, arg(0));
+                b.used_held_item[side] = b.mons[side].held_item.take();
+            }
             // Cmd_setrain, setsunny, setsandstorm, sethail (battle_script_commands.c): five turns of the weather, or
             // "But it failed!" (MISSED, B_MSG_WEATHER_FAILED) when it is already that weather.
             "setrain" | "setsunny" | "setsandstorm" | "sethail" => {
@@ -2952,6 +2986,8 @@ const BUILT: &[&str] = &[
     "setbide", "adjustsetdamage",
     // M3: ROLLOUT, ICE BALL, FURY CUTTER, DEFENSE CURL.
     "typecalc2", "rolloutdamagecalculation", "furycuttercalc", "setdefensecurlbit",
+    // D-275: held items.
+    "removeitem",
     // M3: UPROAR.
     "nop",
     // M3: moves that change two stats (BULK UP, CALM MIND, COSMIC POWER, DRAGON DANCE, TICKLE).
@@ -3015,7 +3051,13 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
 /// What keeps a move off the engine: each command (with its first argument) its script can reach that is not built
 /// yet; empty when the move runs. "no script" for a move without one.
 pub fn missing(data: &BattleData, move_id: &str, built: &[&str]) -> Vec<String> {
-    let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return vec!["no script".into()] };
+    let Some(label) = data.script_of(move_id) else { return vec!["no script".into()] };
+    missing_from(data, label, built)
+}
+
+/// The same for any script by its label (an item's or an ability's, D-275): what it can reach that is not built.
+pub fn missing_from(data: &BattleData, label: &str, built: &[&str]) -> Vec<String> {
+    let Some(start) = data.labels.get(label) else { return vec!["no script".into()] };
     let mut out = Vec::new();
     // Follow the script and every label it can reach.
     let mut seen = std::collections::HashSet::new();
@@ -3494,6 +3536,63 @@ mod tests {
 
     fn data() -> (battle::Data, BattleData) {
         (battle::Data::source(), BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap())
+    }
+
+    /// D-275 hooks: an ORAN BERRY at half HP and a LIECHI BERRY at a quarter, through apply_item: each item's own
+    /// script says its line with the item's FireRed name, the heal is given once (at the script's datahpupdate), the
+    /// raise by the script's statbuffchange, and the item is gone and kept in usedHeldItems.
+    #[test]
+    fn a_held_berry_runs_its_own_script() {
+        let (d, all) = data();
+        let core = crate::core::Data::source();
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        b.mons[0].hp = b.mons[0].stats[0] / 2;
+        b.mons[0].held_item = Some("ITEM_ORAN_BERRY".into());
+        b.mons[0].held_item_name = "ORAN BERRY".into();
+        let before = b.mons[0].hp;
+        let oran = crate::engine_items::held(&core, "ITEM_ORAN_BERRY").unwrap();
+        let used = crate::engine_items::normal(&mut b.mons[0], &oran, false, |_| 35, |_| false).unwrap();
+        apply_item(&mut b, &all, 0, &used).unwrap();
+        assert_eq!(b.mons[0].hp, before + 10, "healed once: {:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("ORAN BERRY") && !l.contains('{')), "{:?}", b.log);
+        assert_eq!((b.mons[0].held_item.clone(), b.used_held_item[0].clone()), (None, Some("ITEM_ORAN_BERRY".into())));
+        // LIECHI: ATTACK +1 at a quarter HP (its script raises it).
+        b.mons[1].hp = b.mons[1].stats[0] / 4;
+        b.mons[1].held_item = Some("ITEM_LIECHI_BERRY".into());
+        b.mons[1].held_item_name = "LIECHI BERRY".into();
+        let liechi = crate::engine_items::held(&core, "ITEM_LIECHI_BERRY").unwrap();
+        let used = crate::engine_items::normal(&mut b.mons[1], &liechi, false, |_| 35, |_| false).unwrap();
+        assert_eq!(b.mons[1].stages[0], 6, "engine_items leaves the stage to the script");
+        apply_item(&mut b, &all, 1, &used).unwrap();
+        assert_eq!(b.mons[1].stages[0], 7, "{:?}", b.log);
+        assert_eq!(b.used_held_item[1].as_deref(), Some("ITEM_LIECHI_BERRY"));
+        assert!(!b.log.iter().any(|l| l.contains('{')), "every buffer filled: {:?}", b.log);
+    }
+
+    /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the
+    /// engine has not built. Run with --nocapture to read the list; it fails only on a script name not in the data.
+    #[test]
+    fn what_the_item_scripts_need() {
+        let (_, all) = data();
+        let src = include_str!("engine_items.rs");
+        let mut labels: Vec<&str> = src.match_indices("BattleScript_").map(|(i, _)| &src[i..]).map(|s| &s[..s.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(s.len())]).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        let mut gaps = std::collections::BTreeMap::<String, Vec<&str>>::new();
+        for l in &labels {
+            let m = missing_from(&all, l, BUILT);
+            assert!(m != ["no script"], "{l}: not in battle_all.json");
+            for what in m {
+                gaps.entry(what).or_default().push(l);
+            }
+        }
+        println!("{} item scripts; not built:", labels.len());
+        for (what, by) in &gaps {
+            println!("  {what}: {}", by.len());
+        }
     }
 
     /// M2: TACKLE runs BattleScript_EffectHit: FireRed's lines, one PP spent, and the damage the checked rules

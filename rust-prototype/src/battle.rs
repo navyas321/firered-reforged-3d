@@ -236,6 +236,9 @@ pub struct Mon {
     /// engine_items::held (D-275, held items part 1).
     #[serde(default)]
     pub held_item: Option<String>,
+    /// The held item's name as FireRed writes it (gItems[].name, "KING'S ROCK"), for B_LAST_ITEM; empty when unknown.
+    #[serde(default)]
+    pub held_item_name: String,
 }
 impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
@@ -318,6 +321,7 @@ impl Mon {
             last_move: None,
             friendship: None,
             held_item: None,
+            held_item_name: String::new(),
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -453,6 +457,7 @@ impl Mon {
                 .then(|| core_data.ids.iter().find(|(k, v)| **v == pokemon.held_item && k.starts_with("ITEM_")))
                 .flatten()
                 .map(|(k, _)| k.clone()),
+            held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }
     pub fn sync_to_pokemon(&self, pokemon: &mut crate::core::Pokemon) {
@@ -1623,6 +1628,10 @@ pub struct Battle {
     pub rollout_timer: [u8; 2],
     #[serde(default)]
     pub fury_cutter: [u8; 2],
+    /// gBattleStruct->usedHeldItems: the item each side used up (Cmd_removeitem), for the AI's get_used_held_item
+    /// and RECYCLE (D-275).
+    #[serde(default)]
+    pub used_held_item: [Option<String>; 2],
     /// gBattleWeather (B_WEATHER_* bits) and gWishFutureKnock.weatherDuration: the weather the new engine's moves
     /// set (RAIN DANCE, SUNNY DAY, SANDSTORM, HAIL) and its turns left. Today's rules know no weather.
     #[serde(default)]
@@ -1848,6 +1857,7 @@ impl Battle {
             taken_by: [1, 0],
             rollout_timer: [0; 2],
             fury_cutter: [0; 2],
+            used_held_item: [None, None],
             weather: 0,
             weather_turns: 0,
             protected: [false; 2],
@@ -1915,6 +1925,7 @@ impl Battle {
             taken_by: [1, 0],
             rollout_timer: [0; 2],
             fury_cutter: [0; 2],
+            used_held_item: [None, None],
             weather: 0,
             weather_turns: 0,
             protected: [false; 2],
@@ -1978,6 +1989,7 @@ impl Battle {
             taken_by: [1, 0],
             rollout_timer: [0; 2],
             fury_cutter: [0; 2],
+            used_held_item: [None, None],
             weather: 0,
             weather_turns: 0,
             protected: [false; 2],
