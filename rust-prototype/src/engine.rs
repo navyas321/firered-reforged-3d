@@ -3221,6 +3221,34 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // what moved (B_MSG_ITEM_SWAP_TAKEN 0, GIVEN 1, BOTH 2). Each is the Pokemon's own from now on (REQUEST_HELD-
             // ITEM_BATTLE): the write-back gives the player's Pokemon the item it took. The user's takes effect at once
             // here (FireRed's changedItems waits for MOVEEND_CHANGED_ITEMS, after this move's own steps, which read none).
+            // Cmd_transformdataexecution (7398-7440, TRANSFORM): gChosenMove MOVE_UNAVAILABLE; a target already TRANSFORMED
+            // or out of reach (DIG, FLY...) and it fails (B_MSG_TRANSFORM_FAILED); else the user is TRANSFORMED, its DISABLE
+            // and MIMIC slots end, and it takes the target's kind, its five stats (not HP), moves, IVs, stat stages,
+            // ability and types, each move's PP at most 5 (B_MSG_TRANSFORMED, gBattleTextBuff1 the kind). Nothing of it
+            // reaches the party: its own PP as it was are kept (Mon::transform_pp), and a switch ends it (left_field).
+            "transformdataexecution" => {
+                r.chosen_unavailable = true;
+                let t = r.foe;
+                if b.mons[t].status2 & (1 << 21) != 0 || b.mons[t].status3 & battle::SEMI_INVULNERABLE != 0 {
+                    r.out.result |= FAILED;
+                    r.chooser = 1;
+                } else {
+                    let target = b.mons[t].clone();
+                    let pp = target.moves.iter().map(|m| move_of(data, m).map(|mv| mv.pp.min(5))).collect::<Result<Vec<_>, _>>()?;
+                    (b.disabled_move[actor], b.disable_timer[actor]) = (None, 0);
+                    r.buff1 = target.species.to_uppercase();
+                    let user = &mut b.mons[actor];
+                    if user.status2 & (1 << 21) == 0 {
+                        user.transform_pp = Some(user.pp.clone());
+                    }
+                    user.status2 |= 1 << 21;
+                    user.mimicked = 0;
+                    user.species = target.species;
+                    user.stats[1..].copy_from_slice(&target.stats[1..]);
+                    (user.moves, user.ivs, user.stages, user.ability, user.types, user.pp) = (target.moves, target.ivs, target.stages, target.ability, target.types, pp);
+                    r.chooser = 0;
+                }
+            }
             // Cmd_copymovepermanently (7768-7819, SKETCH): gChosenMove MOVE_UNAVAILABLE; a TRANSFORMED user, or a target
             // whose last printed move is none, STRUGGLE, SKETCH or MOVE_UNAVAILABLE, or one the user already knows in
             // another slot, and it fails; else SKETCH's slot becomes that move with its full PP, for good: the party
@@ -3239,6 +3267,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             *p = pp;
                         }
                         user.sketched |= 1 << slot;
+                        user.sketched_moves[slot] = Some(user.moves[slot].clone());
                         user.mimicked &= !(1 << slot);
                     }
                     _ => jump(&mut r, arg(0))?,
@@ -4323,7 +4352,7 @@ const BUILT: &[&str] = &[
     "stockpile", "stockpiletobasedamage", "stockpiletohpheal",
     // Engine tail: ROAR and WHIRLWIND (the forced switch, the planning ruling of 2026-11-30).
     "trydobeatup", "trysetfutureattack", "assistattackselect", "jumptocalledmove", "setforcedtarget", "trysethelpinghand",
-    "tryswapitems", "copymovepermanently",
+    "tryswapitems", "copymovepermanently", "transformdataexecution",
     "forcerandomswitch", "switchoutabilities", "returntoball", "getswitchedmondata", "switchindataupdate", "switchinanim", "switchineffects", "jumpifstatus3", "finishaction",
     // Engine tail: CAMOUFLAGE (the battle's rule ground).
     "settypetoterrain",
@@ -9593,6 +9622,42 @@ old {:?}", new.log, old.log);
         assert_eq!((b.mons[0].status3 & STATUS3_GRUDGE, b.last_landed[0].clone(), b.last_hit_type[0]), (0, None, 0));
     }
 
+    /// E-1b, TRANSFORM (Cmd_transformdataexecution 7398-7440): the user takes the target's kind, five stats (not HP),
+    /// moves (PP at most 5), stages, ability and types; nothing of it reaches the party Pokemon (its own stats, moves and
+    /// PP stay); a TRANSFORMED target fails it.
+    #[test]
+    fn transform_copies_the_target_for_the_battle_only() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_TRANSFORM"), "{:?}", missing(&all, "MOVE_TRANSFORM", BUILT));
+        let mut b = Battle::new(&d, 4);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TRANSFORM", "MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 25, &["MOVE_GUST", "MOVE_GROWL"], &all);
+        b.mons[1].stages[0] = 8;
+        let (own_hp, own_pp) = (b.mons[0].stats[0], b.mons[0].pp.clone());
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let (u, t) = (&b.mons[0], &b.mons[1]);
+        assert!(u.status2 & (1 << 21) != 0, "{:?}", b.log);
+        assert_eq!((u.species.as_str(), u.types, u.ability, u.stages[0]), (t.species.as_str(), t.types, t.ability, 8));
+        assert_eq!((u.moves.clone(), u.pp.clone()), (t.moves.clone(), vec![5, 5]));
+        assert_eq!((u.stats[0], &u.stats[1..]), (own_hp, &t.stats[1..]));
+        let core = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 1, calls: 0 };
+        let mut party = crate::core::Pokemon::create(&core, &mut rng, core.ids["SPECIES_RATTATA"], 20, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        let (moves, stats) = (party.moves, party.stats);
+        b.mons[0].sync_to_pokemon(&mut party);
+        assert_eq!((party.moves, party.stats), (moves, stats), "the party keeps its own");
+        // ppreduce comes before transformdataexecution, so TRANSFORM's own PP is spent first and kept.
+        assert_eq!((party.pp[0], party.pp[1]), (own_pp[0] - 1, own_pp[1]), "its own PP as it was when it transformed");
+        let mut b2 = Battle::new(&d, 4);
+        b2.flags = 3;
+        b2.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TRANSFORM"], &all);
+        b2.mons[1] = mon(&d, "Pidgey", 25, &["MOVE_GUST"], &all);
+        b2.mons[1].status2 |= 1 << 21;
+        run_move(&mut b2, &all, 0, 0).unwrap();
+        assert!(b2.mons[0].status2 & (1 << 21) == 0, "a TRANSFORMED target: {:?}", b2.log);
+    }
+
     /// E-1b, SKETCH (Cmd_copymovepermanently 7768-7819): SKETCH's slot becomes the target's last printed move with its
     /// full PP for good: the write-back gives the party Pokemon the move, and a switch keeps it; STRUGGLE or nothing
     /// printed fails it.
@@ -10897,12 +10962,12 @@ old {:?}", new.log, old.log);
     fn a_command_not_built_yet_is_named_not_guessed() {
         let (d, all) = data();
         assert!(runs_today(&all, "MOVE_TACKLE") && runs_today(&all, "MOVE_POUND"));
-        assert!(!runs_today(&all, "MOVE_TRANSFORM"));
+        assert!(!runs_today(&all, "MOVE_METRONOME"));
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
-        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_TRANSFORM"], &all);
+        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_METRONOME"], &all);
         let err = run_move(&mut b, &all, 0, 0).unwrap_err();
-        assert!(err.contains("MOVE_TRANSFORM") && err.contains("not built yet"), "{err}");
+        assert!(err.contains("MOVE_METRONOME") && err.contains("not built yet"), "{err}");
         let count = all.moves.keys().filter(|m| runs_today(&all, m)).count();
         println!("M3: {count} of 354 moves run on the new engine");
         assert!(count >= 150, "{count} moves run on the new engine");

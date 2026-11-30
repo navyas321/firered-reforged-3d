@@ -419,6 +419,13 @@ pub struct Mon {
     /// sends REQUEST_MOVES_PP_BATTLE), so the write-back and a switch keep them.
     #[serde(default)]
     pub sketched: u8,
+    /// The moves SKETCH wrote to those slots, by slot (kept apart from `moves`, which a TRANSFORM replaces).
+    #[serde(default)]
+    pub sketched_moves: [Option<String>; 4],
+    /// A TRANSFORMED Pokemon's own PP as it was when it transformed: the party keeps that, never the copied five
+    /// (ppreduce writes no PP of a TRANSFORMED Pokemon, battle_script_commands.c 1135-1150).
+    #[serde(skip)]
+    pub transform_pp: Option<Vec<u8>>,
     /// SetMoveEffect: Poison/Steel typing or Immunity blocks poison status.
     pub poison_immune: bool,
     pub last_move: Option<String>,
@@ -522,6 +529,8 @@ impl Mon {
             double_prize: false,
             mimicked: 0,
             sketched: 0,
+            sketched_moves: [None, None, None, None],
+            transform_pp: None,
             poison_immune: ability == 17
                 || species.types.contains(&3)
                 || species.types.contains(&8),
@@ -664,6 +673,8 @@ impl Mon {
             double_prize,
             mimicked: 0,
             sketched: 0,
+            sketched_moves: [None, None, None, None],
+            transform_pp: None,
             poison_immune,
             last_move: None,
             friendship: Some(pokemon.friendship),
@@ -691,25 +702,22 @@ impl Mon {
         (m.experience, m.evs) = (self.experience, self.evs);
         if !transformed {
             (m.level, m.stats) = (self.level, self.stats);
-            for (i, pp) in m.pp.iter_mut().enumerate() {
-                if self.mimicked & (1 << i) == 0 {
-                    *pp = self.pp.get(i).copied().unwrap_or(*pp);
-                }
+        }
+        // Its own PP: now, or as it was when it transformed (a TRANSFORMED Pokemon's PP never reach the party).
+        let own_pp = if transformed { self.transform_pp.clone().unwrap_or_else(|| m.pp.clone()) } else { self.pp.clone() };
+        for (i, pp) in m.pp.iter_mut().enumerate() {
+            if self.mimicked & (1 << i) == 0 {
+                *pp = own_pp.get(i).copied().unwrap_or(*pp);
             }
         }
         m.mimicked = 0;
         // A sketched move is the party Pokemon's already (SKETCH writes it to the party at once).
-        for i in 0..4 {
-            if self.sketched & (1 << i) != 0 {
-                if let (Some(mv), Some(slot)) = (self.moves.get(i), m.moves.get_mut(i)) {
-                    *slot = mv.clone();
-                }
-                if let (Some(p), Some(q)) = (self.pp.get(i), m.pp.get_mut(i)) {
-                    *q = *p;
-                }
+        for (i, sketched) in self.sketched_moves.iter().enumerate() {
+            if let (Some(mv), Some(slot)) = (sketched, m.moves.get_mut(i)) {
+                *slot = mv.clone();
             }
         }
-        m.sketched = self.sketched;
+        (m.sketched, m.sketched_moves, m.transform_pp) = (self.sketched, self.sketched_moves.clone(), None);
         m.last_move = None;
         m
     }
@@ -717,23 +725,26 @@ impl Mon {
         pokemon.experience = self.experience;
         pokemon.level = self.level as u8;
         pokemon.hp = self.hp;
-        pokemon.stats = self.stats;
+        // A TRANSFORMED Pokemon's stats and PP are the copy's: the party keeps its own.
+        let transformed = self.status2 & (1 << 21) != 0;
+        if !transformed {
+            pokemon.stats = self.stats;
+        }
         pokemon.status = self.status;
         pokemon.poke_ball = self.poke_ball;
         for i in 0..6 {
             pokemon.evs[i] = self.evs[i] as u8;
         }
-        for (i, &p) in self.pp.iter().enumerate() {
+        let own_pp = if transformed { self.transform_pp.as_deref() } else { Some(self.pp.as_slice()) };
+        for (i, &p) in own_pp.unwrap_or(&[]).iter().enumerate() {
             if i < 4 && self.mimicked & (1 << i) == 0 {
                 pokemon.pp[i] = p;
             }
         }
         // A sketched slot's move is the party Pokemon's from now on (SKETCH, REQUEST_MOVES_PP_BATTLE).
-        for (i, m) in self.moves.iter().enumerate().take(4) {
-            if self.sketched & (1 << i) != 0 {
-                if let Some(id) = core_move_id(m) {
-                    pokemon.moves[i] = id;
-                }
+        for (i, m) in self.sketched_moves.iter().enumerate() {
+            if let Some(id) = m.as_deref().and_then(core_move_id) {
+                pokemon.moves[i] = id;
             }
         }
         // An item used up in battle is gone from the party Pokemon too: removeitem sends REQUEST_HELDITEM_BATTLE
