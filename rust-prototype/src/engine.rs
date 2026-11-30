@@ -884,11 +884,15 @@ fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
         .replace("{B_SCR_ACTIVE_NAME_WITH_PREFIX}", &name(r.scr))
         .replace("{B_SCR_ACTIVE_ABILITY}", &ability(r.scr))
         .replace("{B_CURRENT_MOVE}", &move_name)
+        .replace("{B_ACTIVE_NAME_WITH_PREFIX}", &name(actor))
         .replace("{B_BUFF1}", status_word(&r.buff1).unwrap_or(&r.buff1))
         .replace("{B_BUFF2}", &r.buff2)
         .replace("\\n", " ")
         .replace("\\l", " ")
         .replace("\\p", " ")
+        // A line ending in a page break ("is disabled!\p") ends there.
+        .trim_end()
+        .to_string()
 }
 
 /// Shows a FireRed line. One with a placeholder the engine does not fill yet stops the move, named.
@@ -974,6 +978,13 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 b.unable[a] = true;
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedFlinched"));
+            }
+            // CANCELLER_DISABLED (battle_util.c 1373-1384): the disabled move stops with "is disabled!".
+            6 if b.disabled_move[a].as_deref() == Some(r.move_id.as_str()) => {
+                r.scr = a;
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::Goto("BattleScript_MoveUsedIsDisabled"));
             }
             // CANCELLER_CONFUSED: one turn less; still confused, half the time it hits itself (POUND's power 40 at
             // itself, the random multiplier in the script).
@@ -2606,6 +2617,22 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // getifcantrunfrombattle (VARIOUS_IS_RUNNING_IMPOSSIBLE): gBattleCommunication[0] =
             // IsRunningFromBattleImpossible() for the user (battle_main.c 3002-3059).
             "getifcantrunfrombattle" => r.comm0 = running_impossible(b, &mut r, actor),
+            // Cmd_disablelastusedattack (battle_script_commands.c 7617-7640): the target's last move, while it has
+            // PP and nothing is disabled yet, is shut off for 2 to 5 turns (one draw); else to the label.
+            "disablelastusedattack" => {
+                let t = r.foe;
+                let last = b.mons[t].last_move.clone();
+                let slot = last.as_ref().and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
+                match slot {
+                    Some(i) if b.disabled_move[t].is_none() && b.mons[t].pp[i] != 0 => {
+                        let m = b.mons[t].moves[i].clone();
+                        r.buff1 = data.move_names.get(&m).cloned().unwrap_or_else(|| m.trim_start_matches("MOVE_").replace('_', " "));
+                        b.disabled_move[t] = Some(m);
+                        b.disable_timer[t] = (b.rng.next() & 3) as u8 + 2;
+                    }
+                    _ => jump(&mut r, arg(0))?,
+                }
+            }
             // Cmd_setcharge (battle_script_commands.c 8709-8715): CHARGED_UP for two of the user's turns' ends.
             "setcharge" => {
                 b.mons[actor].status3 |= STATUS3_CHARGED_UP;
@@ -2807,8 +2834,8 @@ const BUILT: &[&str] = &[
     "setforesight",
     // M3: LOCK-ON, MIND READER.
     "setalwayshitflag",
-    // M3: MINIMIZE, CHARGE.
-    "setminimize", "setcharge",
+    // M3: MINIMIZE, CHARGE, DISABLE.
+    "setminimize", "setcharge", "disablelastusedattack",
     // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
     "damagetohalftargethp", "cureifburnedparalysedorpoisoned", "copyfoestats",
     // M3: SWAGGER, FLATTER.
@@ -3081,6 +3108,21 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                     if b.mons[side].status2 & 7 != 0 {
                         interpret(b, data, r, 0)?;
                     }
+                }
+            }
+        }
+        // ENDTURN_DISABLE (battle_util.c 975-995): a turn less; a move no longer known lifts it silently; at 0 "is
+        // disabled no more!".
+        if b.disable_timer[side] != 0 {
+            let known = b.disabled_move[side].as_ref().is_some_and(|m| b.mons[side].moves.contains(m));
+            if !known {
+                b.disabled_move[side] = None;
+                b.disable_timer[side] = 0;
+            } else {
+                b.disable_timer[side] -= 1;
+                if b.disable_timer[side] == 0 {
+                    b.disabled_move[side] = None;
+                    run_script(b, data, "BattleScript_DisabledNoMore", side, 0)?;
                 }
             }
         }
@@ -4223,6 +4265,38 @@ old {:?}", new.log, old.log);
         assert!(tackle_r < tackle && tackle_r * 2 <= tackle + 3 && tackle_l == tackle, "{tackle} {tackle_r} {tackle_l}");
         let (ember, ember_l, ember_r) = (hit("MOVE_EMBER", false, false), hit("MOVE_EMBER", false, true), hit("MOVE_EMBER", true, false));
         assert!(ember_l < ember && ember_l * 2 <= ember + 3 && ember_r == ember, "{ember} {ember_l} {ember_r}");
+    }
+
+    /// M3: DISABLE shuts off the target's last move for 2 to 5 turns (one draw) with its line, or fails without
+    /// one; the disabled move stops at the canceller ("is disabled!"); the end of the turn counts it down to "is
+    /// disabled no more!"; a Pokemon whose only move is disabled STRUGGLES.
+    #[test]
+    fn disable_and_its_turns() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_DISABLE"), "{:?}", missing(&all, "MOVE_DISABLE", BUILT));
+        let flat = |log: &[String]| log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let mut b = Battle::new(&d, 11);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_DISABLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(flat(&b.log).last().map(String::as_str), Some("But it failed!"), "no last move yet");
+        b.mons[1].last_move = Some("MOVE_TACKLE".into());
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(flat(&b.log).last().map(String::as_str), Some("Foe PIDGEY's TACKLE was disabled!"), "{:?}", b.log);
+        assert!(b.disabled_move[1].as_deref() == Some("MOVE_TACKLE") && (2..=5).contains(&b.disable_timer[1]));
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(flat(&b.log), vec!["Foe PIDGEY's TACKLE is disabled!"]);
+        let turns = b.disable_timer[1];
+        for _ in 1..turns {
+            end_of_turn(&mut b, &all).unwrap();
+            assert!(b.disabled_move[1].is_some());
+        }
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(b.disabled_move[1].is_none() && flat(&b.log).contains(&"Foe PIDGEY is disabled no more!".to_string()), "{:?}", b.log);
     }
 
     /// M3: CHARGE doubles its user's next ELECTRIC hit, said with its line; the charge lasts to the end of the

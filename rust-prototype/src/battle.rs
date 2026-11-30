@@ -961,6 +961,9 @@ pub struct AiView {
     /// statuses of every Pokémon standing in the trainer's party and in the player's (if_status_in_party; a
     /// slot with none standing is u32::MAX, which no status equals).
     pub alive_others: [u8; 2],
+    /// The user's slot DISABLE shut off, and whether each of user and target has a disabled move.
+    pub user_disabled_slot: Option<usize>,
+    pub disabled: [bool; 2],
     pub party_status: [[u32; 6]; 2],
     pub weather: u16,
     pub protect_uses: [u8; 2],
@@ -1185,7 +1188,9 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
     let mut scores = [0; 4];
     let simulated = std::array::from_fn(|_| 100 - rng.next() % 16);
     for i in 0..user.moves.len() {
-        if user.pp[i] != 0 {
+        // BattleAI_SetupAIData (battle_ai_script_commands.c 302-308): a move CheckMoveLimitations rules out (no PP,
+        // DISABLE) starts at 0.
+        if user.pp[i] != 0 && view.user_disabled_slot != Some(i) {
             scores[i] = 100;
         }
     }
@@ -1350,8 +1355,9 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // Cmd_get_hold_effect (1743-1762) and Cmd_get_used_held_item (1813-1824): no item is held or
                     // used in a battle yet (items in battle come after M4), so HOLD_EFFECT_NONE and ITEM_NONE.
                     "get_hold_effect" | "get_used_held_item" => result = "0".into(),
-                    // Cmd_if_any_move_disabled_or_encored (1657-1684): DISABLE and ENCORE are not built.
-                    "if_any_move_disabled" | "if_any_move_encored" => jump = false,
+                    // Cmd_if_any_move_disabled_or_encored (1657-1684): DISABLE from the battle; ENCORE is not built.
+                    "if_any_move_disabled" => jump = view.disabled[usize::from(a[0] != "AI_USER")],
+                    "if_any_move_encored" => jump = false,
                     // Cmd_get_weather (1385-1397): the last of rain, sandstorm, sun and hail that is on; with none
                     // the result is left as it was.
                     "get_weather" => {
@@ -1621,6 +1627,11 @@ pub struct Battle {
     /// gDisableStructs[].chargeTimer: CHARGE's turns (2 from the move; at 0 STATUS3_CHARGED_UP goes).
     #[serde(default)]
     pub charge_timer: [u8; 2],
+    /// gDisableStructs[].disabledMove and disableTimer: the move DISABLE shut off and its turns left.
+    #[serde(default)]
+    pub disabled_move: [Option<String>; 2],
+    #[serde(default)]
+    pub disable_timer: [u8; 2],
     /// gProtectStructs[].physicalDmg / specialDmg and who dealt them (physicalBattlerId, specialBattlerId): the HP
     /// the last physical and special hit of this turn took from each side (COUNTER, MIRROR COAT, REVENGE). Today's
     /// rules record them at their damage too. Physical or special by the move's type (IS_TYPE_PHYSICAL), or by
@@ -1803,6 +1814,8 @@ impl Battle {
             ability_record: 0,
             party_others: Default::default(),
             charge_timer: [0; 2],
+            disabled_move: [None, None],
+            disable_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1864,6 +1877,8 @@ impl Battle {
             ability_record: 0,
             party_others: Default::default(),
             charge_timer: [0; 2],
+            disabled_move: [None, None],
+            disable_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1921,6 +1936,8 @@ impl Battle {
             ability_record: 0,
             party_others: Default::default(),
             charge_timer: [0; 2],
+            disabled_move: [None, None],
+            disable_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -2456,6 +2473,8 @@ impl Battle {
         self.recharge_timer[side] = 0;
         self.sure_hit_by[side] = None;
         self.charge_timer[side] = 0;
+        self.disabled_move[side] = None;
+        self.disable_timer[side] = 0;
         self.first_turn[side] = 2;
         self.last_resulting_move[side] = None;
         self.locked_move[side] = None;
@@ -2522,6 +2541,8 @@ impl Battle {
                         | u32::from(self.mist_turns[side] != 0) << 8
                 }),
                 turn: self.turn,
+                user_disabled_slot: (0..self.mons[1].moves.len()).find(|i| self.is_disabled(1, *i)),
+                disabled: [self.disabled_move[1].is_some(), self.disabled_move[0].is_some()],
                 alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
                 party_status: [1, 0].map(|side| {
                     let mut all = [u32::MAX; 6];
@@ -2557,7 +2578,11 @@ impl Battle {
     /// CheckMoveLimitations' answer for today's battles (battle_util.c 361-404): every move out of PP (DISABLE,
     /// TORMENT, TAUNT, IMPRISON and CHOICE BAND, its other limits, are not built).
     fn no_usable_move(&self, side: usize) -> bool {
-        self.mons[side].pp.iter().all(|pp| *pp == 0)
+        (0..self.mons[side].moves.len()).all(|i| self.mons[side].pp[i] == 0 || self.is_disabled(side, i))
+    }
+    /// Whether slot `i` of `side` is the move DISABLE shut off.
+    fn is_disabled(&self, side: usize, i: usize) -> bool {
+        self.disabled_move[side].as_deref().is_some_and(|m| self.mons[side].moves.get(i).map(String::as_str) == Some(m))
     }
     /// STRUGGLE for `side` this turn (BL-3091): a slot of its own, gone at the turn's end (drop_struggle). The
     /// player's "has no moves left!" is said once the turn's lines start (play).
@@ -3044,6 +3069,10 @@ impl Battle {
         };
         if player_slot >= self.mons[0].moves.len() || (player_locked.is_none() && self.mons[0].pp[player_slot] == 0) {
             return Err("That move has no PP".into());
+        }
+        if player_locked.is_none() && self.is_disabled(0, player_slot) {
+            let m = self.mons[0].moves[player_slot].trim_start_matches("MOVE_").replace('_', " ");
+            return Err(format!("{}'s {m} is disabled!", self.mons[0].name.to_uppercase()));
         }
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
@@ -5214,6 +5243,24 @@ mod tests {
         crate::engine::set_on(false);
         assert_eq!(alone_vs_none - alone_vs_two, 9, "-1 against -10: {alone_vs_none} {alone_vs_two}");
         assert_eq!(with_others - alone_vs_none, 1, "with others standing, no penalty: {with_others} {alone_vs_none}");
+    }
+
+    /// DISABLE at the turn: the player cannot choose the disabled move (BattleScript_SelectingDisabledMove), and a
+    /// side whose only usable move is disabled STRUGGLES (CheckMoveLimitations).
+    #[test]
+    fn a_disabled_move_cannot_be_chosen() {
+        let data = Data::source();
+        let mut b = Battle::new(&data, 2);
+        b.flags = 3;
+        b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_TACKLE", "MOVE_TAIL_WHIP"]);
+        b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
+        b.disabled_move[0] = Some("MOVE_TACKLE".into());
+        b.disable_timer[0] = 3;
+        assert_eq!(b.play(&data, 0).unwrap_err(), "RATTATA's TACKLE is disabled!");
+        assert!(b.play(&data, 1).is_ok());
+        b.mons[0].pp[1] = 0;
+        assert!(b.play(&data, 0).is_ok());
+        assert!(b.log.iter().any(|l| l.contains("used STRUGGLE!")), "{:?}", b.log);
     }
 
     /// AI_CV_Heal5 (battle_ai_scripts.s 1417-1423): `if_doesnt_have_move_with_effect AI_TARGET, EFFECT_SNATCH`
