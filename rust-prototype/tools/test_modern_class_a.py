@@ -193,7 +193,7 @@ def test_the_rule_set_s_chain_is_read_whole():
 def test_drain_and_its_row():
     rows, _ = run()
     r = rows['MOVE_SAPPY']
-    assert r['effect'] == 'EFFECT_ABSORB' and r['power'] == 75 and r['type'] == 'TYPE_FIGHTING'
+    assert r['effect'] == 'EFFECT_ABSORB' and r['power'] == 75 and r['type'] == 'TYPE_FIGHTING' and r['name'] == 'SAPPY'
     # FireRed's ABSORB moves are mostly without KING'S ROCK: the row too.
     assert r['flags'] == ['FLAG_MAKES_CONTACT', 'FLAG_MIRROR_MOVE_AFFECTED', 'FLAG_PROTECT_AFFECTED']
 

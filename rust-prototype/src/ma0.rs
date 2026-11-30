@@ -76,11 +76,11 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
     for id in p["moves"].as_array().ok_or("no moves")? {
         let id = id.as_str().unwrap_or("");
         // By Modern's table's Showdown id first (a move renamed later: HI JUMP KICK is highjumpkick), else the name.
-        let table = &battle::modern_table()["moves"];
+        let (table, added) = (&battle::modern_table()["moves"], &battle::modern_table()["added_moves"]);
         let name = all
             .moves
             .keys()
-            .find(|k| table[k.as_str()]["showdown"].as_str() == Some(id))
+            .find(|k| table[k.as_str()]["showdown"].as_str() == Some(id) || added[k.as_str()]["showdown"].as_str() == Some(id))
             .or_else(|| all.moves.keys().find(|k| norm(k.trim_start_matches("MOVE_")) == norm(id)))
             .ok_or_else(|| format!("no move {id}"))?;
         moves.push(name.clone());

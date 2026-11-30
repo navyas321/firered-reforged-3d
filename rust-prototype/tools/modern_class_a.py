@@ -108,7 +108,9 @@ def effect_of(m, raw_keys=()):
     if selfv:
         return ('EFFECT_RECHARGE', None) if selfv == 'mustrecharge' else (None, f'self {selfv}')
     if vol:
-        return ('EFFECT_TRAP', None) if vol == 'partiallytrapped' else (None, f'volatile {vol}')
+        # FireRed's trap picks its line by the move (gTrappingMoves: BIND, WRAP, FIRE SPIN, CLAMP, WHIRLPOOL, SAND
+        # TOMB); an added trapping move needs a line of its own (MM-11): Class B.
+        return None, 'a trap: FireRed chooses its line by the move (gTrappingMoves); it needs its own line'
     if sec:
         if len(set(sec) - {'chance'}) != 1:
             return None, f'a secondary FireRed has no effect for ({sorted(sec)})'
@@ -165,6 +167,8 @@ def row(m, effect, sid, source, kings_rock=frozenset()):
         'secondaryEffectChance': sec.get('chance', 0),
         'target': TARGET[m.get('target')], 'priority': m.get('priority') or 0,
         'flags': fire, 'showdown': sid, 'from': source,
+        # The name in the battle's lines, in capitals as FireRed writes its moves' (MM-11: the English name).
+        'name': m['name'].upper(),
     }
 
 

@@ -120,6 +120,16 @@ impl BattleData {
         rows.push(["TYPE_FORESIGHT".into(), "TYPE_FORESIGHT".into(), "TYPE_MUL_NO_EFFECT".into()]);
         rows.extend(lifted);
         out.type_effectiveness = rows;
+        // MA-2 (MM-1, MM-4): the added moves that are FireRed effects with numbers join the table under Modern only,
+        // each with its name for the battle's lines.
+        let class_a = crate::battle::modern_class_a()["rows"].as_object().ok_or("no rows in Modern's Class A table")?;
+        for (id, row) in class_a {
+            let mv: Move = serde_json::from_value(row.clone()).map_err(|e| format!("{id}: {e}"))?;
+            if out.moves.insert(id.clone(), mv).is_some() {
+                return Err(format!("{id}: a Class A row with a FireRed move's name"));
+            }
+            out.move_names.insert(id.clone(), row["name"].as_str().ok_or_else(|| format!("{id}: no name"))?.to_string());
+        }
         Ok(out)
     }
     /// The script a move runs: its effect's.
