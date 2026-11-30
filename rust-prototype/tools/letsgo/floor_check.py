@@ -9,7 +9,9 @@ moment of the clip the game plays there, against the origin, is where it stands 
 - a Pokemon in the world: its world idle (FieldIdle when the manifest says field_idle, else Idle), Walk and Run;
 - a Pokemon in battle: Idle.
 Meshes the glb marks lg_hidden are not drawn by the game and not measured. Per clip: the usual lowest point (median
-over the clip) and the deepest moment, metres, negative under the floor.
+over the clip) and the deepest moment, metres, negative under the floor; for a Pokemon's walk and run, the usual lowest
+point of its standing parts (the vertices within 3 cm of its lowest point in the world idle's median moment); and
+every deepest moment more than 3 cm under, with the joint that carries the lowest vertex.
 """
 import json, math, os, struct, sys
 import numpy as np
@@ -118,9 +120,23 @@ class Model:
             return world[i]
         return [w(i) for i in range(len(nodes))]
 
-    def lowest(self, clip, t):
+    def joint_names(self):
+        """The name of the joint that carries most of each drawn vertex (the mesh's own node for a rigid mesh), in the
+        order ys() gives the vertices."""
+        names = [nd.get('name', '') for nd in self.j['nodes']]
+        out = []
+        for ni, hp, skin in self.prims:
+            if skin is not None:
+                joints, _, J, W = skin
+                out += [names[joints[J[v, int(np.argmax(W[v]))]]] for v in range(len(hp))]
+            else:
+                out += [names[ni]] * len(hp)
+        return out
+
+    def ys(self, clip, t):
+        """The height of every drawn vertex at moment t of the clip (the bind pose when the model has no such clip)."""
         world = self.world(clip, t)
-        low = math.inf
+        parts = []
         for ni, hp, skin in self.prims:
             if skin is not None:
                 joints, ibm, J, W = skin
@@ -130,23 +146,37 @@ class Model:
                     y += W[:, k] * np.einsum('nj,nj->n', jm[J[:, k]][:, 1, :], hp)
             else:
                 y = hp @ world[ni][1, :]
-            if len(y):
-                low = min(low, float(y.min()))
-        return low
+            parts.append(y)
+        return np.concatenate(parts) if parts else np.zeros(0)
+
+    def clip_ys(self, clip, samples=60):
+        """Every drawn vertex's height at evenly spaced moments of the clip: an array (moments, vertices)."""
+        length = self.length(clip)
+        if length is None:
+            return self.ys(None, 0.0)[None, :]
+        times = np.linspace(0.0, length, max(2, min(samples, int(round(length * 30)) + 1)))
+        return np.stack([self.ys(clip, float(t)) for t in times])
+
+    def lowest(self, clip, t):
+        y = self.ys(clip, t)
+        return float(y.min()) if len(y) else math.inf
 
     def clip_lows(self, clip, samples=60):
         """(usual lowest, deepest moment) over the clip, or over the bind pose when the model has no such clip."""
-        length = self.length(clip)
-        if length is None:
-            low = self.lowest(None, 0.0)
-            return low, low
-        times = np.linspace(0.0, length, max(2, min(samples, int(round(length * 30)) + 1)))
-        lows = [self.lowest(clip, float(t)) for t in times]
-        return float(np.median(lows)), float(min(lows))
+        lows = self.clip_ys(clip, samples).min(axis=1)
+        return float(np.median(lows)), float(lows.min())
+
+
+# D-318: a kind's standing parts are the vertices within this of its lowest point in its world idle's median moment
+# (what it stands on); the floor allows this much under.
+STANDING_BAND_M = 0.03
+OFF_M = 0.03
 
 
 def check(assets):
-    """Every manifest entry with a model file: {key: {kind, scale, float_m, clips: {place/clip: [usual, deepest]}}}."""
+    """Every manifest entry with a model file: {key: {kind, scale, float_m, clips: {place clip: [usual, deepest]},
+    standing: {place clip: usual lowest of the standing parts} (Pokemon walk and run), under: [[place clip, deepest,
+    joint of the lowest vertex]] for every clip whose deepest moment is more than OFF_M under the floor}}."""
     manifest = json.load(open(os.path.join(assets, 'models', 'slice-models.json'), encoding='utf8'))
     out = {}
     for e in manifest:
@@ -161,13 +191,26 @@ def check(assets):
             places = [('world ' + world_idle, world_idle)] + [('world ' + c, c) for c in ('Walk', 'Run') if c in m.anims] + [('battle Idle', 'Idle')]
         else:
             places = [('world ' + ('Idle' if 'Idle' in m.anims else 'bind pose'), 'Idle')]
-        clips = {}
+        names = m.joint_names()
+        clips, standing, under = {}, {}, []
+        stand = None
         for label, clip in places:
-            usual, deepest = m.clip_lows(clip)
-            clips[label] = [round(usual * scale, 4), round(deepest * scale, 4)]
+            ys = m.clip_ys(clip) * scale
+            lows = ys.min(axis=1)
+            usual, deepest = float(np.median(lows)), float(lows.min())
+            clips[label] = [round(usual, 4), round(deepest, 4)]
+            if stand is None:
+                # The world idle's median moment: the one whose lowest point is nearest the usual lowest point.
+                f = int(np.argmin(np.abs(lows - usual)))
+                stand = ys[f] <= ys[f].min() + STANDING_BAND_M
+            elif pokemon and label.split()[-1] in ('Walk', 'Run'):
+                standing[label] = round(float(np.median(ys[:, stand].min(axis=1))), 4)
+            if deepest < -OFF_M:
+                f = int(np.argmin(lows))
+                under.append([label, round(deepest, 4), names[int(np.argmin(ys[f]))]])
         out[e['key']] = dict(kind='pokemon' if pokemon else ('kit' if e['file'].startswith('letsgo/kit/') else
                              ('object' if (e.get('letsgo_pack') or '').split('/')[-1].startswith('ob') else 'person')),
-                             scale=scale, float_m=e.get('float_m', 0.0), clips=clips)
+                             scale=scale, float_m=e.get('float_m', 0.0), clips=clips, standing=standing, under=under)
     return out
 
 
@@ -178,6 +221,8 @@ if __name__ == '__main__':
     assets = a[0] if a else os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets')
     res = check(assets)
     for k, r in res.items():
-        print('%-42s %-7s %s' % (k, r['kind'], '  '.join('%s %+.3f/%+.3f' % (c, u, d) for c, (u, d) in r['clips'].items())))
+        print('%-42s %-7s %s%s%s' % (k, r['kind'], '  '.join('%s %+.3f/%+.3f' % (c, u, d) for c, (u, d) in r['clips'].items()),
+                                   ''.join('  standing %s %+.3f' % kv for kv in r['standing'].items()),
+                                   ''.join('  UNDER %s %+.3f %s' % tuple(x) for x in r['under'])))
     if js:
         json.dump(res, open(js, 'w'), indent=1)

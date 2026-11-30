@@ -9,7 +9,7 @@ import numpy as np
 import char2glb, floor_check
 
 ASSETS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'assets')
-OFF_M = 0.03
+OFF_M = floor_check.OFF_M
 
 
 def imported():
@@ -41,32 +41,38 @@ def test_a_pokemon_is_never_stood_by_the_people_rule():
     assert 'stand=' not in inspect.getsource(import_letsgo_pokemon)
 
 
-def off(res, kinds):
-    bad = []
-    for key, r in sorted(res.items()):
-        if r['kind'] not in kinds:
-            continue
-        for clip, (usual, deepest) in r['clips'].items():
-            if deepest < -OFF_M or (r['kind'] != 'pokemon' and abs(usual) > OFF_M):
-                bad.append('%s %s: usual %+.3f, deepest %+.3f' % (key, clip, usual, deepest))
-    return bad
-
-
 def test_every_person_thing_and_kit_piece_stands_on_the_floor():
+    """A person, a thing and a kit piece: the usual lowest point of its standing clip within 3 cm of the floor, and no
+    moment of it more than 3 cm under."""
     res = imported()
     if not res or not any(r['kind'] != 'pokemon' for r in res.values()):
         return skip('no people imported in rust-prototype/assets')
-    bad = off(res, ('person', 'object', 'kit'))
+    bad = ['%s %s: usual %+.3f, deepest %+.3f' % (k, c, u, d) for k, r in sorted(res.items()) if r['kind'] != 'pokemon'
+           for c, (u, d) in r['clips'].items() if abs(u) > OFF_M or d < -OFF_M]
     assert not bad, 'off the floor by more than %d cm:\n' % (OFF_M * 100) + '\n'.join(bad)
 
 
-def test_no_pokemon_goes_into_the_floor():
-    """A flyer or a floater stands where its own clips hold it (above the floor is allowed); no part of any Pokemon may
-    go under the floor at any moment of its world idle, walk, run or battle idle."""
+def test_no_pokemon_stands_in_the_floor():
+    """D-318 for Pokemon, no kind named:
+    (a) at rest (world idle and battle idle) the usual lowest point is not more than 3 cm under the floor; a kind that
+        floats or flies is above it by its own files, with no upper bound;
+    (b) walking and running, the usual lowest point of its standing parts (the vertices within 3 cm of its lowest
+        point in the world idle's median moment) is not more than 3 cm under;
+    (c) anything else under the floor (a deepest moment; a tail, a drip, a feeler) is listed by floor_check, not failed:
+        the ground hides it, as Let's Go's ground does."""
     res = imported()
     if not res or not any(r['kind'] == 'pokemon' for r in res.values()):
         return skip('no Pokemon imported in rust-prototype/assets')
-    bad = off(res, ('pokemon',))
+    bad = []
+    for k, r in sorted(res.items()):
+        if r['kind'] != 'pokemon':
+            continue
+        for c, (u, d) in r['clips'].items():
+            if c.split()[-1] not in ('Walk', 'Run') and u < -OFF_M:
+                bad.append('%s %s at rest: usual %+.3f' % (k, c, u))
+        for c, u in r['standing'].items():
+            if u < -OFF_M:
+                bad.append('%s %s, standing parts: usual %+.3f' % (k, c, u))
     assert not bad, 'into the floor by more than %d cm:\n' % (OFF_M * 100) + '\n'.join(bad)
 
 
