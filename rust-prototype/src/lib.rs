@@ -5,6 +5,7 @@ pub mod actors;
 pub mod battle;
 pub mod battle_data;
 pub mod engine;
+pub mod engine_items;
 #[cfg(test)]
 mod engine_sweep;
 pub mod core;

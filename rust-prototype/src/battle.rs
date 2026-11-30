@@ -232,6 +232,10 @@ pub struct Mon {
     /// which has its kind's base friendship, as CreateMon gives it (the engine reads it from FireRed's data).
     #[serde(default)]
     pub friendship: Option<u8>,
+    /// The held item (an ITEM_ id; gBattleMons[].item), None for none. Its hold effect is read by
+    /// engine_items::held (D-275, held items part 1).
+    #[serde(default)]
+    pub held_item: Option<String>,
 }
 impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
@@ -313,6 +317,7 @@ impl Mon {
                 || species.types.contains(&8),
             last_move: None,
             friendship: None,
+            held_item: None,
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -444,6 +449,10 @@ impl Mon {
             poison_immune,
             last_move: None,
             friendship: Some(pokemon.friendship),
+            held_item: (pokemon.held_item != 0)
+                .then(|| core_data.ids.iter().find(|(k, v)| **v == pokemon.held_item && k.starts_with("ITEM_")))
+                .flatten()
+                .map(|(k, _)| k.clone()),
         })
     }
     pub fn sync_to_pokemon(&self, pokemon: &mut crate::core::Pokemon) {

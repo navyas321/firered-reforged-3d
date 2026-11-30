@@ -348,7 +348,7 @@ fn start_trainer_battle(
     // The Oak's-lab rivals keep the battle data's rival personality (their first-battle tutorial).
     let personalities: Vec<u32> = if matches!(trainer, 326..=328) { vec![battle.data.rival_personality; t.party.len()] } else { t.personalities(names) };
     let mut foes = std::collections::VecDeque::new();
-    for ((kind, level, iv, _item, moves), personality) in t.party.iter().zip(personalities) {
+    for ((kind, level, iv, item, moves), personality) in t.party.iter().zip(personalities) {
         let key = kind_key(*kind);
         let index = battle.data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&key)).ok_or_else(|| format!("Trainer {trainer}'s {key} is not battle-ready"))?;
         let fixed = u16::from(*iv) * 31 / 255;
@@ -361,6 +361,10 @@ fn start_trainer_battle(
             mon.pp = names.iter().map(|m| battle.data.moves[m].pp).collect();
             mon.moves = names;
         }
+        // The trainer's own held item (CreateNPCTrainerParty: MON_DATA_HELD_ITEM from the party's heldItem).
+        mon.held_item = (*item != 0)
+            .then(|| session.data.ids.iter().find(|(k, v)| **v == *item && k.starts_with("ITEM_")).map(|(k, _)| k.clone()))
+            .flatten();
         foes.push_back(mon);
     }
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
@@ -2423,6 +2427,24 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, Some(0), "the last one fainting wins");
+    }
+
+    /// D-275 held items: a trainer's Pokemon comes into battle holding the item its party gives it
+    /// (CreateNPCTrainerParty, trainer_parties.h heldItem). RICK's WEEDLE is given a BLACK BELT here for the test.
+    #[test]
+    fn a_trainer_s_pokemon_holds_its_item() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let belt = session.data.ids["ITEM_BLACK_BELT"];
+        session.data.trainers.get_mut("102").unwrap().party[0].3 = belt;
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        assert_eq!(screen.battle.mons[1].held_item.as_deref(), Some("ITEM_BLACK_BELT"));
+        assert_eq!(field.trainer_bench[0].held_item, None, "CATERPIE holds nothing");
     }
 
     /// BATTLE STYLE SHIFT (N-7): with another healthy Pokémon, FireRed's question and the chooser come
