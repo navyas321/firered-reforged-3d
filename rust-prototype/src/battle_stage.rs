@@ -464,7 +464,7 @@ pub(super) fn camera(
         eye += Vec3::new((since * 90.).sin() * a, (since * 70.).cos() * a, 0.);
     }
     *camera.0 = Transform::from_translation(eye).looking_at(look, Vec3::Y);
-    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 42_f32.to_radians(), near: 0.05, far: 600., ..default() });
+    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
 }
 
 /// Battle HUD over the 3D stage: compact translucent cards at the top, the latest log
