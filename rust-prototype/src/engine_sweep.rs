@@ -346,6 +346,9 @@ fn sweep_one_move_at_a_time() {
                             entry.0 += 1;
                             let mut base = Battle::new(&data, seed);
                             base.flags = 3;
+                            // A wild foe: its one move drawn the same on both engines. A trainer's decisions differ
+                            // between the two by design (D-241), which would part every battle after it.
+                            base.is_wild = true;
                             let mut a = fighter(&data, attacker, level, 0);
                             a.moves = vec![mv.clone()];
                             a.pp = vec![data.moves[mv].pp];

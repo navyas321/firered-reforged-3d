@@ -800,6 +800,10 @@ const MOVEEND_COUNT: u8 = 17;
 
 /// The status1 bits jumpifstatus can test.
 fn status1_bits(arg: &str) -> Option<u32> {
+    // A mask of several, "A | B" (FACADE's).
+    if arg.contains('|') {
+        return arg.split('|').map(str::trim).try_fold(0, |all, one| Some(all | status1_bits(one)?));
+    }
     Some(match arg {
         "STATUS1_SLEEP" => 7,
         "STATUS1_POISON" => 1 << 3,
@@ -1425,7 +1429,11 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     let script = data.script_of(&move_id).ok_or_else(|| format!("{move_id} has no script"))?;
     let pc = *data.labels.get(script).ok_or_else(|| format!("no label {script}"))?;
     let mv = move_of(data, &move_id)?;
-    let r = new_run(pc, actor, move_id, mv, foe_moves_later);
+    let mut r = new_run(pc, actor, move_id, mv, foe_moves_later);
+    // GetMoveTarget (battle_util.c): a MOVE_TARGET_USER move's target is its user (REST's sleep check reads it).
+    if data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER") {
+        r.foe = actor;
+    }
     run_and_finish(b, data, r, script, slot)
 }
 
@@ -2633,6 +2641,54 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     _ => jump(&mut r, arg(0))?,
                 }
             }
+            // Cmd_trysetrest (battle_script_commands.c 6480-6502): at full HP to the label; else asleep for 3 turns
+            // (B_MSG_REST_STATUSED when it had another status) and all its HP back (the heal script that follows).
+            "trysetrest" => {
+                r.foe = actor;
+                r.damage = -i64::from(b.mons[actor].stats[0]);
+                if b.mons[actor].hp == b.mons[actor].stats[0] {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    r.chooser = usize::from(b.mons[actor].status & !7 & 0xff != 0);
+                    b.mons[actor].status = 3;
+                }
+            }
+            // Cmd_tryinfatuating (7275-7318): OBLIVIOUS says so; the same gender, a genderless one or one in love
+            // already go to the label; else the target falls in love with the user.
+            "tryinfatuating" => {
+                let t = r.foe;
+                if b.mons[t].ability == 12 {
+                    record_ability(b, t, 12);
+                    jump(&mut r, "BattleScript_ObliviousPreventsAttraction")?;
+                } else {
+                    let (ga, gt) = (gender(data, &b.mons[actor]), gender(data, &b.mons[t]));
+                    if ga == gt || b.mons[t].status2 & 0xf_0000 != 0 || ga == 255 || gt == 255 {
+                        jump(&mut r, arg(0))?;
+                    } else {
+                        b.mons[t].status2 |= 1 << (16 + actor);
+                    }
+                }
+            }
+            // Cmd_tryspiteppreduce (7943-7993): the target's last move, with more than 1 PP, loses 2 to 5 (one
+            // draw; not below 0), "Reduced X's MOVE by N!"; at 0 its locked move ends; else to the label.
+            "tryspiteppreduce" => {
+                let t = r.foe;
+                let slot = b.mons[t].last_move.as_ref().and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
+                match slot {
+                    Some(i) if b.mons[t].pp[i] > 1 => {
+                        let cut = (b.rng.next() & 3) as u8 + 2;
+                        let cut = cut.min(b.mons[t].pp[i]);
+                        let m = b.mons[t].moves[i].clone();
+                        r.buff1 = data.move_names.get(&m).cloned().unwrap_or_else(|| m.trim_start_matches("MOVE_").replace('_', " "));
+                        r.buff2 = cut.to_string();
+                        b.mons[t].pp[i] -= cut;
+                        if b.mons[t].pp[i] == 0 {
+                            cancel_multi(b, t);
+                        }
+                    }
+                    _ => jump(&mut r, arg(0))?,
+                }
+            }
             // Cmd_setcharge (battle_script_commands.c 8709-8715): CHARGED_UP for two of the user's turns' ends.
             "setcharge" => {
                 b.mons[actor].status3 |= STATUS3_CHARGED_UP;
@@ -2834,8 +2890,8 @@ const BUILT: &[&str] = &[
     "setforesight",
     // M3: LOCK-ON, MIND READER.
     "setalwayshitflag",
-    // M3: MINIMIZE, CHARGE, DISABLE.
-    "setminimize", "setcharge", "disablelastusedattack",
+    // M3: MINIMIZE, CHARGE, DISABLE, REST, ATTRACT, SPITE.
+    "setminimize", "setcharge", "disablelastusedattack", "trysetrest", "tryinfatuating", "tryspiteppreduce",
     // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
     "damagetohalftargethp", "cureifburnedparalysedorpoisoned", "copyfoestats",
     // M3: SWAGGER, FLATTER.
@@ -4299,6 +4355,68 @@ old {:?}", new.log, old.log);
         assert!(b.disabled_move[1].is_none() && flat(&b.log).contains(&"Foe PIDGEY is disabled no more!".to_string()), "{:?}", b.log);
     }
 
+    /// M3: REST (full HP back, asleep for 3 turns; fails at full HP), ATTRACT (love of the other gender;
+    /// OBLIVIOUS says so), SPITE (2 to 5 PP off the target's last move), FACADE (twice the power with a status).
+    #[test]
+    fn rest_attract_spite_and_facade() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for m in ["MOVE_REST", "MOVE_ATTRACT", "MOVE_SPITE", "MOVE_FACADE"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let fight = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log: Vec<String> = b.log.clone();
+            (b, log)
+        };
+        let (b, log) = fight("MOVE_REST", &|b| {
+            b.mons[0].hp = 5;
+            b.mons[0].status = 1 << 3;
+        });
+        assert_eq!((b.mons[0].hp, b.mons[0].status), (b.mons[0].stats[0], 3), "{log:?}");
+        let (b, log) = fight("MOVE_REST", &|_| {});
+        assert!(b.mons[0].status == 0 && log.iter().any(|l| l.contains("HP is full")), "{log:?}");
+        // ATTRACT: RATTATA's low byte 200 is male, PIDGEY's 0 female (both 50%).
+        let (b, log) = fight("MOVE_ATTRACT", &|b| {
+            b.mons[0].personality = (b.mons[0].personality & !0xff) | 200;
+            b.mons[1].personality &= !0xff;
+        });
+        if !log.iter().any(|l| l.contains("missed")) {
+            assert_eq!(b.mons[1].status2 & 0xf_0000, 1 << 16, "in love with side 0: {log:?}");
+            assert!(log.iter().any(|l| l == "Foe PIDGEY fell in love!"), "{log:?}");
+        }
+        let (b, _) = fight("MOVE_ATTRACT", &|b| {
+            b.mons[0].personality &= !0xff;
+            b.mons[1].personality &= !0xff;
+        });
+        assert_eq!(b.mons[1].status2 & 0xf_0000, 0, "same gender");
+        // SPITE.
+        let (b, log) = fight("MOVE_SPITE", &|b| b.mons[1].last_move = Some("MOVE_TACKLE".into()));
+        if !log.iter().any(|l| l.contains("missed")) {
+            let cut = 35 - b.mons[1].pp[0];
+            assert!((2..=5).contains(&cut), "{cut}");
+            assert_eq!(log.last().map(String::as_str), Some(format!("Reduced Foe PIDGEY's TACKLE by {cut}!").as_str()), "{log:?}");
+        }
+        // FACADE: twice the power with a status.
+        let hit = |status: u32| {
+            let (b, _) = fight("MOVE_FACADE", &|b| {
+                b.mons[0].status = status;
+                b.mons[1].ability = 4;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+            });
+            999 - b.mons[1].hp
+        };
+        let (plain, poisoned) = (hit(0), hit(1 << 3));
+        assert!(poisoned >= plain * 2 - 2 && poisoned <= plain * 2 + 2, "{plain} {poisoned}");
+    }
+
     /// M3: CHARGE doubles its user's next ELECTRIC hit, said with its line; the charge lasts to the end of the
     /// next turn (two ends of turn) and then is gone.
     #[test]
@@ -5280,6 +5398,14 @@ old {:?}", new.log, old.log);
         }
         let on = all.moves.keys().filter(|m| *m != "MOVE_NONE" && runs_today(&all, m)).count();
         println!("{on} moves on the engine, {} still off", all.moves.len() - 1 - on);
+        // SWEEP_DETAIL=1: each move still off with everything it lacks.
+        if std::env::var("SWEEP_DETAIL").is_ok() {
+            let mut off: Vec<_> = all.moves.keys().filter(|m| *m != "MOVE_NONE").map(|m| (m.clone(), missing(&all, m, BUILT))).filter(|(_, x)| !x.is_empty()).collect();
+            off.sort_by_key(|(m, x)| (x.len(), m.clone()));
+            for (m, x) in off {
+                println!("  {m}: {}", x.join("; "));
+            }
+        }
         let mut v: Vec<_> = count.into_iter().collect();
         v.sort_by(|a, b| (b.1 .0, b.1 .1).cmp(&(a.1 .0, a.1 .1)));
         for (what, (all_n, alone)) in v.iter().take(30) {
