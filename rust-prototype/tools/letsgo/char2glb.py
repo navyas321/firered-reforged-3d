@@ -206,6 +206,38 @@ def eye_rest_translate_by_rule(mat, raw_uv):
     return tuple(out)
 
 
+def alpha_in_use(texpath, mat, poly, cols, flip_v):
+    """D-284: how clear the texels are that this material's triangles read (every corner, centre and edge middle,
+    through its colour UV transform and wrap mode): (share clear, alpha under a half; share partly clear)."""
+    import numpy as np
+    from PIL import Image
+    if not texpath or not os.path.exists(texpath) or 3 not in cols:
+        return 0.0, 0.0
+    img = np.asarray(Image.open(texpath).convert('RGBA'))
+    if img[..., 3].min() >= 250:
+        return 0.0, 0.0
+    H, W = img.shape[:2]
+    v = mat['values']
+    cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
+    ct = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    w = mat.get('wraps', {})
+    cw = w.get('L0ColTex') or w.get('Col0Tex') or (0, 0)
+    f = poly['faces']
+    pts = []
+    for t in range(0, len(f) - 2, 3):
+        a, b, c = (np.array(cols[3][f[t + k]][:2]) for k in range(3))
+        pts += [a, b, c, (a + b + c) / 3, (a + b) / 2, (b + c) / 2, (a + c) / 2]
+    if not pts:
+        return 0.0, 0.0
+    pts = np.array(pts)
+    u = _wrap(pts[:, 0] * cs[0] + ct[0], cw[0])
+    vv = _wrap(pts[:, 1] * cs[1] + ct[1], cw[1])
+    if flip_v:
+        vv = 1.0 - vv
+    al = img[np.clip((vv * H).astype(int), 0, H - 1), np.clip((u * W).astype(int), 0, W - 1), 3] / 255.0
+    return float((al < 0.5).mean()), float(((al > 0.02) & (al < 0.98)).mean())
+
+
 def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     """A Pokemon's eye with its second picture (LyCol0Tex), by the files' own switches (BL-2947, D-259; rules EY-1 to
     EY-7 of MODELS-import-faults-and-fixes.md section 3), baked into this material's own copy of the eye sheet:
@@ -412,7 +444,17 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 # Cut-out surfaces (Grimer's and Muk's slime, Muk's eyes): Let's Go alpha-tests them. Drawn
                 # opaque, the slime layer's clear texels covered the body almost black (look report, D-34).
                 cut = mat['switches'].get('TextureAlphaTestEnable', False) or mat['switches'].get('DiscardEnable', False)
-                mid = g.material(mat['name'], os.path.join(texdir, tn + '.png') if tn else None, cut, cut, None, ex)
+                # D-284: a material no switch marks is drawn with the clearness of the texels it reads: blended where
+                # they are mostly partly clear (SCYTHER's wings), cut out where some are clear (PARAS's eye cover, all
+                # clear), never solid over clear texels. Read after the eye bake, so a baked eye is solid.
+                blend = False
+                if not cut:
+                    clear, partly = alpha_in_use(os.path.join(texdir, tn + '.png') if tn else None, mat, poly, cols, flip_v)
+                    blend = partly >= 0.5
+                    cut = not blend and clear > 0
+                mid = g.material(mat['name'] + ('__blend' if blend else ''), os.path.join(texdir, tn + '.png') if tn else None, cut, cut, None, ex)
+                if blend:
+                    g.j['materials'][mid]['alphaMode'] = 'BLEND'
                 # The colour map's own wrap mode: Pokemon bodies mirror it across U (BL-2920).
                 pbr = g.j['materials'][mid]['pbrMetallicRoughness']
                 if 'baseColorTexture' in pbr:
