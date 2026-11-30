@@ -68,6 +68,20 @@ class Rules(unittest.TestCase):
         self.assertTrue(math.isclose(p[0], 0.0, abs_tol=1e-9) and math.isclose(p[2], 1.0), p)
         self.assertEqual(out[0][3][0], (0.0, 0.0, 1.0))
 
+    def test_a_base_is_drawn_once(self):
+        class M:
+            key = "t001r01/t001r0102_00"
+        m = M()
+        chosen = {
+            "PC": dict(mdl=m, bone=1, under=9, area=1, height=130),
+            "desk": dict(mdl=m, bone=9, under=None, area=1, height=65),
+            "TV": dict(mdl=m, bone=2, under=7, area=1, height=119),
+            "game console": dict(mdl=m, bone=3, under=7, area=1, height=59),
+        }
+        self.assertEqual(self.R.bases_once(chosen), {"PC": None, "game console": None})
+        manifest = {"rooms": {"r": {"pieces": {"a": {"source": "x/y:p+base"}, "b": {"source": "x/y:q+base"}}}}}
+        self.assertEqual(len(self.R.doubled_bases(manifest)), 1)
+
     def test_size_cost_prefers_the_nearer_size_and_a_tall_piece_for_a_tall_one(self):
         small = ([0, 100], [0, 60], [0, 50])
         tall = ([0, 100], [0, 180], [0, 50])

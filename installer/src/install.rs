@@ -295,6 +295,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             let written = crate::notes::write(&plan.dir, &[
                 crate::notes::note("letsgo_scenery", sources.clone(), ""),
                 crate::notes::note("letsgo_people", sources.clone(), ""),
+                crate::notes::note("letsgo_rooms", sources.clone(), ""),
                 crate::notes::note("letsgo_pokemon", sources, added.trim_end_matches('.')),
             ]);
             if let Err(e) = written {
@@ -711,19 +712,19 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
             return Err("Setup couldn't open your Let's Go game. Check that the keys file comes from a Switch whose system version is at least as new as the game and its update, and that the game files are complete.".into());
         }
 
-        cx.activity("Building Let's Go models: scenery (1 of 5)", Some(0.0));
+        cx.activity("Building Let's Go models: scenery (1 of 6)", Some(0.0));
         let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
         cmd.arg(&romfs);
-        // import_all.py prints "== <script>" as it starts each of its five stages.
+        // import_all.py prints "== <script>" as it starts each of its stages.
         let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
             if let Some((i, name)) = letsgo_stage(seen) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind.
-                match pokemon_progress(seen).filter(|_| i == 5) {
+                match pokemon_progress(seen).filter(|_| i == STAGES.len()) {
                     Some((n, total)) => cx.activity(
-                        &format!("Building Let's Go models: Pokémon {n} of {total} (5 of 5)"),
-                        Some((4.0 + n as f32 / total as f32) / 5.0),
+                        &format!("Building Let's Go models: Pokémon {n} of {total} ({i} of {i})"),
+                        Some((i as f32 - 1.0 + n as f32 / total as f32) / STAGES.len() as f32),
                     ),
-                    None => cx.activity(&format!("Building Let's Go models: {name} ({i} of 5)"), Some((i - 1) as f32 / 5.0)),
+                    None => cx.activity(&format!("Building Let's Go models: {name} ({i} of {})", STAGES.len()), Some((i - 1) as f32 / STAGES.len() as f32)),
                 }
             }
         })
@@ -781,15 +782,18 @@ fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
     (total > 0).then_some((n, total))
 }
 
+/// The Let's Go import's stages in import_all.py's order, the Pokémon last.
+const STAGES: [(&str, &str); 6] = [
+    ("import_letsgo_field.py", "scenery"),
+    ("import_letsgo_kit.py", "trees, fences and props"),
+    ("import_letsgo_rooms.py", "rooms"),
+    ("import_letsgo_battle.py", "battle arenas"),
+    ("import_letsgo_trainers.py", "people"),
+    ("import_letsgo_pokemon.py", "Pokémon"),
+];
+
 /// The Let's Go import stage the output has reached: (1-based index, plain name).
 fn letsgo_stage(output: &str) -> Option<(usize, &'static str)> {
-    const STAGES: [(&str, &str); 5] = [
-        ("import_letsgo_field.py", "scenery"),
-        ("import_letsgo_kit.py", "trees, fences and props"),
-        ("import_letsgo_battle.py", "battle arenas"),
-        ("import_letsgo_trainers.py", "people"),
-        ("import_letsgo_pokemon.py", "Pokémon"),
-    ];
     let last = output.lines().rev().find(|l| l.starts_with("== "))?;
     STAGES.iter().position(|(script, _)| last.contains(script)).map(|i| (i + 1, STAGES[i].1))
 }
@@ -991,8 +995,9 @@ mod tests {
         assert_eq!(letsgo_stage(""), None);
         assert_eq!(letsgo_stage("model manifest: 16 keys\n== import_letsgo_field.py C:/romfs out\nPAL...\n"), Some((1, "scenery")));
         let later = "== import_letsgo_field.py r o\n...\n== import_letsgo_kit.py r o\n== import_letsgo_battle.py r o\nbattle ok\n";
-        assert_eq!(letsgo_stage(later), Some((3, "battle arenas")));
-        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n"), Some((5, "Pokémon")));
+        assert_eq!(letsgo_stage(later), Some((4, "battle arenas")));
+        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n"), Some((6, "Pokémon")));
+        assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n"), Some((3, "rooms")));
     }
 
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see

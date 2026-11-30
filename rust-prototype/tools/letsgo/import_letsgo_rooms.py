@@ -352,6 +352,39 @@ def support(model, bone, e):
     return best[0] if best else None
 
 
+def bases_once(chosen):
+    """Each base drawn once in a room (the planning session's ruling on point 7): a part that stands on another is
+    cut with it only when no other piece of the room has it. A base that is itself a kind's own piece stays that
+    kind's; a base two raised parts share goes with the one whose FireRed piece covers more cells (then the taller
+    part). Returns {kind: base bone or None} for every kind whose base changed."""
+    own = {(ch["mdl"].key, ch["bone"]) for ch in chosen.values()}
+    sharing = {}
+    for kind, ch in chosen.items():
+        if ch["under"] is not None:
+            sharing.setdefault((ch["mdl"].key, ch["under"]), []).append(kind)
+    out = {}
+    for key, kinds in sharing.items():
+        keep = None if key in own else max(kinds, key=lambda k: (chosen[k]["area"], chosen[k]["height"], k))
+        for k in kinds:
+            if k != keep:
+                out[k] = None
+    return out
+
+
+def doubled_bases(manifest):
+    """Parts cut into more than one piece of a room (each room's pieces' sources): wants none."""
+    out = []
+    for name, room in manifest["rooms"].items():
+        seen = {}
+        for kind, item in room["pieces"].items():
+            model, bones = item["source"].split(":")
+            for b in bones.split("+"):
+                if (model, b) in seen:
+                    out.append((name, model, b, seen[(model, b)], kind))
+                seen[(model, b)] = kind
+    return out
+
+
 def room_box(model):
     f = model.surface("floor") or model.surface("wall")
     e = model.extent([f]) if f is not None else None
@@ -399,6 +432,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
                 entry[key] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{own.name(bone)}"}
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
+        chosen = {}
         for kind, want in sorted(kinds.items()):
             info = table["kinds"][kind]
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down"):
@@ -440,11 +474,15 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 log(f"rooms: {name}: no Let's Go piece of kind {kind}; FA-9 wants a corrections row")
                 continue
             mdl, bone, e, place = found
-            bones = [bone]
             under = support(mdl, bone, e) if info["class"] == "piece" else None
-            if under is not None:
-                bones.append(under)
-                e = mdl.extent(bones)
+            chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info,
+                                area=want[0] * want[1], height=e[1][1])
+        for kind, base in bases_once(chosen).items():
+            chosen[kind]["under"] = base
+        for kind, ch in sorted(chosen.items()):
+            mdl, bone, e, place, stairs, info = ch["mdl"], ch["bone"], ch["e"], ch["place"], ch["stairs"], ch["info"]
+            bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
+            e = mdl.extent(bones)
             tris = mdl.triangles(bones)
             q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
@@ -455,8 +493,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for f in os.listdir(texdir):
                 if not os.path.exists(os.path.join(ptex, f)):
                     shutil.copy2(os.path.join(texdir, f), ptex)
-            piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], 0.0, centre[1]))
-            pts = [t[2][0][v] for t in tris for v in t[1]]
+            # A raised part taken without its base stands on the floor (it would float otherwise).
+            floor = e[1][0] if info["class"] == "piece" and ch["under"] is None and e[1][0] >= 20 else 0.0
+            piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
+            pts = [(p[0], p[1] - floor, p[2]) for t in tris for v in t[1] for p in (t[2][0][v],)]
             xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
             item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
                     "size": [round((max(xs) - min(xs)) / UNIT, 3), round((max(ys) - min(ys)) / UNIT, 3), round((max(zs) - min(zs)) / UNIT, 3)],
@@ -472,6 +512,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         manifest["rooms"][name] = entry
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
+    doubled = doubled_bases(manifest)
+    log(f"rooms: parts drawn twice in one room: {len(doubled)} {doubled}")
+    if doubled:
+        raise SystemExit("rooms: a part is drawn twice in one room")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
     return manifest

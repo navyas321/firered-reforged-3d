@@ -260,6 +260,9 @@ pub struct Piece {
     pub front: Side,
     /// FA-8: one stands on it.
     pub stand: bool,
+    /// It stands against a wall (its front then looks away from it); a free-standing piece may be turned a quarter
+    /// so its long side lies along its cells' (presentation.rs).
+    pub against_wall: bool,
     /// For stairs: up or down, and the side one steps on from (the landing's side).
     pub stairs: Option<(bool, Side)>,
 }
@@ -318,10 +321,13 @@ pub fn plan(map: &Map) -> Plan {
     };
     // FireRed draws a tall piece's top in the wall row above it (finding 1); in three dimensions that cell is
     // wall and the piece stands on its own cell (FA-6).
+    // (A cell under the wall's foot row is in the room, not a top: its north is that foot.)
+    let base_foot = |c: Cell| base_band(c) && map.in_bounds(Cell(c.0, c.1 - 1)) && base_band(Cell(c.0, c.1 - 1)) && !base_band(Cell(c.0, c.1 + 1));
     let top = |c: Cell| {
         let below = Cell(c.0, c.1 + 1);
         name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
             && base_band(Cell(c.0, c.1 - 1))
+            && !base_foot(Cell(c.0, c.1 - 1))
     };
     let band = |c: Cell| base_band(c) || top(c);
     // The back wall's face lies in the middle of its foot row: a wall cell with wall above it and the room below
@@ -341,6 +347,20 @@ pub fn plan(map: &Map) -> Plan {
             r.hi[1] = c.1 as f32;
         }
         out.walls.push(WallBox { rect: r, height: height(c) });
+    }
+    // The room's edge where the map ends without a wall cell: a wall just outside it.
+    let mut ring: Vec<Cell> = Vec::new();
+    for &c in &cells {
+        if band(c) {
+            continue;
+        }
+        for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+            let o = c.offset(d);
+            if !map.in_bounds(o) && !ring.contains(&o) {
+                ring.push(o);
+                out.walls.push(WallBox { rect: Rect::of_cell(o), height: height(o) });
+            }
+        }
     }
     // A piece cell in the back wall's foot row: the wall's back half behind it.
     let back_row = |c: Cell| {
@@ -413,7 +433,8 @@ pub fn plan(map: &Map) -> Plan {
                 .unwrap_or(front);
             (up, entry)
         });
-        out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, stairs });
+        let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
+        out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, stairs });
     }
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c)).collect();
@@ -445,7 +466,7 @@ fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot:
     } else {
         (Side::North, Rect { lo: [x0 as f32 - 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z0 as f32 - 0.5] })
     };
-    Piece { kind: kind.to_string(), class: Class::Wall, cells, rect, front, stand: false, stairs: None }
+    Piece { kind: kind.to_string(), class: Class::Wall, cells, rect, front, stand: false, against_wall: true, stairs: None }
 }
 
 /// The released stretch (FA-15): the indoor maps of these places.
@@ -465,10 +486,12 @@ mod tests {
         World::load(std::path::Path::new("data/world.json")).unwrap()
     }
 
-    /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall.
+    /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. 20 of the
+    /// 25 released rooms are in the game's import; the other five (Pewter Museum 2F, the Pokemon Centers' upper
+    /// floors, the Route 22 gate) come with the map import and are not counted here.
     const RELEASED_NOT_BUILT: usize = 18;
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet.
-    const FIXTURE_CELLS_NOT_BUILT: usize = 13_316;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_913;
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -515,7 +538,7 @@ mod tests {
             .filter(|m| m.indoor && !built(m))
             .map(|m| (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).filter(|&c| is_fixture(m, c)).count())
             .sum();
-        println!("rooms: {} of {} released rooms in the import built; {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len());
+        println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
         assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
         assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");
     }
@@ -587,6 +610,17 @@ mod tests {
             let m = w.maps.iter().find(|m| m.source == row.map).unwrap_or_else(|| panic!("correction for {}: no such map", row.map));
             assert!(built(m) && is_fixture(m, row.at), "correction {} {:?} ({}) matches nothing", row.map, row.at, row.why);
         }
+    }
+
+    /// V-8 (C-2): a new game starts where FireRed's does: Red's room, tile (6, 6), facing south, on an open cell.
+    #[test]
+    fn a_new_game_starts_in_reds_room() {
+        let w = world();
+        let g = crate::Game::new_game(&w);
+        let m = w.map(&g.map);
+        assert_eq!((m.source.as_str(), g.position, g.facing), (crate::NEW_GAME_MAP, Cell(6, 6), crate::SOUTH));
+        assert!(m.terrain_walkable(g.position));
+        assert!(built(m), "the first room a player sees is a built room");
     }
 
     /// Red's room, read against FireRed's own picture (research/furniture-work/rooms/PalletTown_PlayersHouse_2F.png).

@@ -1181,7 +1181,8 @@ fn input(
                 // H-7: overwrites nothing now. The new game's first autosave replaces the AUTOSAVE; where that
                 // held a game no SAVE has, the launcher asked first (V3-4). SAVE proposes the first empty save.
                 let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
-                s.game = firered_native_prototype::Game::new(&world, "pallet");
+                // V-8 (0.9.0 C-2): a new game starts in Red's room, on FireRed's start tile and facing.
+                s.game = firered_native_prototype::Game::new_game(&world);
                 *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);
             }
         }

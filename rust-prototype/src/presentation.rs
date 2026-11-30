@@ -1695,6 +1695,126 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
         }
     }
 }
+/// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
+#[derive(Default)]
+struct Quads {
+    pos: Vec<[f32; 3]>,
+    nrm: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    idx: Vec<u32>,
+}
+impl Quads {
+    /// Four corners in turn and the side the face looks to; the winding is made to match it.
+    fn quad(&mut self, p: [Vec3; 4], n: Vec3, uv: [[f32; 2]; 4]) {
+        let first = self.pos.len() as u32;
+        for i in 0..4 {
+            self.pos.push(p[i].to_array());
+            self.nrm.push(n.to_array());
+            self.uv.push(uv[i]);
+        }
+        let ccw = (p[1] - p[0]).cross(p[2] - p[0]).dot(n) > 0.;
+        if ccw {
+            self.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        } else {
+            self.idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+        }
+    }
+    fn floor(&mut self, r: firered_native_prototype::rooms::Rect, y: f32, per: f32) {
+        let p = [Vec3::new(r.lo[0], y, r.lo[1]), Vec3::new(r.hi[0], y, r.lo[1]), Vec3::new(r.hi[0], y, r.hi[1]), Vec3::new(r.lo[0], y, r.hi[1])];
+        self.quad(p, Vec3::Y, p.map(|v| [v.x / per, v.z / per]));
+    }
+    /// A wall block: its four sides and its top, the picture running along each side.
+    fn block(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
+        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
+        let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
+        let uv = |along0: f32, along1: f32| [[along0 / per, 0.], [along1 / per, 0.], [along1 / per, -h / per], [along0 / per, -h / per]];
+        self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
+        self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
+        self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
+        self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
+        self.floor(r, h, per);
+    }
+    fn spawn(self, c: &mut Commands, meshes: &mut Assets<Mesh>, material: Handle<StandardMaterial>) {
+        if self.idx.is_empty() {
+            return;
+        }
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nrm)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
+            .with_inserted_indices(Indices::U32(self.idx));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
+    }
+}
+/// How much a piece is stretched along one side to fill its cells: by at most a quarter either way; past that it
+/// keeps its own size (the planning session's ruling on point 2). Height is always Let's Go's own.
+pub(super) fn fit_scale(want: f32, own: f32) -> f32 {
+    let k = want / own.max(0.01);
+    if (0.75..=1.25).contains(&k) { k } else { 1. }
+}
+/// A room built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1; firered_native_prototype::rooms):
+/// Let's Go's floor and wall laid on FireRed's floor and walls, a dark threshold in each way-out opening, and each
+/// piece standing on its cells, facing its side, at Let's Go's height.
+fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
+    use firered_native_prototype::rooms::{Class, Rect, Side};
+    let mut floor = Quads::default();
+    for cell in &plan.floor {
+        floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
+    }
+    floor.spawn(c, meshes, look.floor.0.clone());
+    let mut walls = Quads::default();
+    for b in &plan.walls {
+        walls.block(b.rect, b.height, look.wall.1);
+    }
+    walls.spawn(c, meshes, look.wall.0.clone());
+    for o in &plan.openings {
+        block(c, a, Vec3::new(o.0 as f32, -0.01, o.1 as f32), Vec3::new(1., 0.02, 1.), DARK);
+    }
+    for p in &plan.pieces {
+        let Some(art) = look.pieces.get(&p.kind) else { continue };
+        let [w, d] = p.rect.size();
+        let mut side = p.stairs.map_or(p.front, |(_, entry)| entry);
+        // A free-standing piece whose long side lies across its cells' is turned a quarter (a bed along its cells).
+        if !p.against_wall && p.stairs.is_none() && p.class == Class::Piece && (w > d) != (art.size.x > art.size.z) && (w - d).abs() > 0.01 {
+            side = Side::East;
+        }
+        // Along the piece's own width and depth.
+        let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
+        let sx = fit_scale(want_w, art.size.x);
+        let sz = if p.class == Class::Wall { 1. } else { fit_scale(want_d, art.size.z) };
+        let [cx, cz] = p.rect.centre();
+        let mut at = Vec3::new(cx, 0., cz);
+        let back = -Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
+        if p.class == Class::Wall {
+            // On the wall's face, its back against it.
+            at -= back * art.size.z / 2.;
+        } else if sz == 1. && p.stairs.is_none() {
+            // Its own depth, its back against the side of its cells that is toward the wall.
+            at += back * (want_d - art.size.z) / 2.;
+        }
+        if (p.class != Class::Wall && (sx == 1. && (want_w / art.size.x - 1.).abs() > 0.01)) || (sz == 1. && p.class != Class::Wall && (want_d / art.size.z - 1.).abs() > 0.01) {
+            eprintln!("[rooms] {} {} at {:?}: keeps its own size ({:.2} x {:.2} on {:.2} x {:.2} cells)", m.source, p.kind, p.cells[0], art.size.x, art.size.z, want_w, want_d);
+        }
+        if p.stairs.is_some_and(|(up, _)| !up) {
+            // A stairwell: its shaft's sides and bottom dark, the floor below.
+            let (x0, z0, x1, z1) = (p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]);
+            block(c, a, Vec3::new(cx, -1.35, cz), Vec3::new(w, 0.1, d), DARK);
+            for (at, size) in [
+                (Vec3::new(cx, -0.65, z0), Vec3::new(w, 1.3, 0.02)),
+                (Vec3::new(cx, -0.65, z1), Vec3::new(w, 1.3, 0.02)),
+                (Vec3::new(x0, -0.65, cz), Vec3::new(0.02, 1.3, d)),
+                (Vec3::new(x1, -0.65, cz), Vec3::new(0.02, 1.3, d)),
+            ] {
+                block(c, a, at, size, DARK);
+            }
+        }
+        c.spawn((
+            geo(),
+            SceneRoot(art.scene.clone()),
+            Transform::from_translation(at + origin()).with_rotation(Quat::from_rotation_y(side.yaw())).with_scale(Vec3::new(sx, 1., sz)),
+        ));
+    }
+}
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
     // Small deterministic yaw / scale jitter so repeated pieces read as natural.
     let yaw = (seed % 12) as f32 * 0.52;
@@ -1850,6 +1970,7 @@ pub(super) fn rebuild(
     mut scenes: Query<(Entity, &LetsGoScene, &mut Transform)>,
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
+    rooms: Res<models::RoomArt>,
 ) {
     if !s.dirty {
         return;
@@ -1920,7 +2041,11 @@ pub(super) fn rebuild(
                 if let (true, Some(g)) = (own, ground) {
                     spawn_own_ground(&mut c, &a, &mut meshes, map, g, &tint);
                 }
-                spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own);
+                // A room built to FireRed's plan in Let's Go's things (0.9.0 C-1); any other keeps today's look.
+                match rooms.look(map).filter(|_| preferences.letsgo_scenery && map.indoor) {
+                    Some((look, plan)) => spawn_room(&mut c, &a, &mut meshes, map, look, &plan),
+                    None => spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own),
+                }
             }
             let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
             // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
@@ -2171,6 +2296,16 @@ mod tests {
         assert_eq!(m.id, "viridian", "one row north of Route 1");
         assert_eq!(cell, Cell((10. - o.x).round() as i32, m.height() as i32 - 1));
         assert!(cell_anywhere(&world, &near, 500., 500.).is_none());
+    }
+
+    /// The planning session's ruling on point 2: a piece is stretched by at most a quarter either way to fill its
+    /// cells; past that it keeps its own size.
+    #[test]
+    fn a_piece_stretches_by_at_most_a_quarter() {
+        assert_eq!(fit_scale(1.2, 1.), 1.2);
+        assert_eq!(fit_scale(0.8, 1.), 0.8);
+        assert_eq!(fit_scale(2., 1.), 1.);
+        assert_eq!(fit_scale(0.5, 1.), 1.);
     }
 
     #[test]
