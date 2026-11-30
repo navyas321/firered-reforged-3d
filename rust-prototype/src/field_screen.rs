@@ -516,9 +516,18 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
 }
 
 /// The team in a world battle, wild or trainer (see `send_in`).
+/// The rest of each side's party for the trainers' decisions (Battle::party_others): the player's party but the
+/// one in battle, the trainer's bench (empty for a wild Pokémon).
+fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Battle, party: &[firered_native_prototype::core::Pokemon]) {
+    let current = field.wild_party_slot;
+    battle.party_others[0] = party.iter().enumerate().filter(|(i, p)| *i != current && p.species != 0).map(|(_, p)| (p.hp, p.status)).collect();
+    battle.party_others[1] = if battle.is_wild { Vec::new() } else { field.trainer_bench.iter().map(|m| (m.hp, m.status)).collect() };
+}
+
 fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
     let screen = &mut *battle;
     let Session { data, state, .. } = &mut *session;
+    keep_parties(field, &mut screen.battle, &state.party);
     let current = field.wild_party_slot;
     if let Some((next, forced)) = screen.switch_to.take() {
         if let Some(incoming) = state
@@ -552,6 +561,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // A switch by choice costs the turn: the foe moves, against the newcomer. Not from BATTLE STYLE
             // SHIFT's question: the foe's next Pokémon is not in yet.
             if !forced && !field.shift_pending {
+                keep_parties(field, &mut screen.battle, &state.party);
                 if let Err(e) = screen.battle.enemy_turn(&screen.data) {
                     screen.error = e;
                 }

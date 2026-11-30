@@ -912,7 +912,7 @@ const AI_COMMANDS: &[&str] = &[
     "get_weather", "get_protect_count", "is_first_turn_for", "get_curr_move_type", "if_user_faster", "if_level_cond",
     "if_more_than", "if_less_than", "if_side_affecting", "get_move_effect_from_result", "get_turn_count", "if_not_double_battle",
     "if_in_hwords", "if_not_in_hwords", "if_target_not_taunted", "get_gender", "get_stockpile_count", "get_hold_effect",
-    "get_used_held_item", "if_any_move_disabled", "if_any_move_encored",
+    "get_used_held_item", "if_any_move_disabled", "if_any_move_encored", "count_alive_pokemon", "if_status_in_party",
 ];
 /// Commands `choose_as` runs only as a shortcut of the source under today's rules (D-221, D-241); `AI_FAITHFUL`
 /// says which of them follow the source on the new engine's path.
@@ -936,6 +936,11 @@ pub struct AiView {
     /// battleTurnCounter.
     pub side_status: [u32; 2],
     pub turn: u32,
+    /// The other Pokémon still standing on the user's side and the target's (count_alive_pokemon), and the
+    /// statuses of every Pokémon standing in the trainer's party and in the player's (if_status_in_party; a
+    /// slot with none standing is u32::MAX, which no status equals).
+    pub alive_others: [u8; 2],
+    pub party_status: [[u32; 6]; 2],
     pub weather: u16,
     pub protect_uses: [u8; 2],
     pub first_turn: [u8; 2],
@@ -970,6 +975,12 @@ fn ai_same(result: &str, value: &str) -> bool {
         _ => result == value,
     }
 }
+/// A move the decisions read: today's data, else (a move not in today's battles yet) the new engine's.
+fn ai_move(data: &Data, id: &str) -> Option<Move> {
+    // STRUGGLE through move_data (BL-3091), then a move outside today's battles from the engine's data.
+    data.move_data(id).or_else(|| crate::engine::active().and_then(|all| crate::engine::move_of(all, id).ok()))
+}
+
 /// SIDE_STATUS_* (include/constants/battle.h 185-192).
 fn side_status_bits(name: &str) -> Result<u32, String> {
     Ok(match name {
@@ -1163,7 +1174,8 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                 scores[slot] = 0;
                 continue;
             }
-            let mv = &data.moves[&user.moves[slot]];
+            let considered = ai_move(data, &user.moves[slot]).ok_or_else(|| format!("AI: no move {}", user.moves[slot]))?;
+            let mv = &considered;
             let mut pc = data.labels[root];
             let mut result = String::new();
             let mut ended = false;
@@ -1247,10 +1259,10 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         result = if result == "MOVE_NONE" {
                             "0".into()
                         } else {
-                            // Through move_data: the target's last move may be STRUGGLE (power 50, NORMAL,
+                            // Through ai_move (move_data first): the target's last move may be STRUGGLE (power 50, NORMAL,
                             // battle_moves.h 2148-2152), which AI_CV_DefenseUp4, AI_CV_SpDefUp4, AI_CV_Disable and
                             // AI_CV_MirrorCoat3 read (battle_ai_scripts.s 943-946, 1023-1026, 1711-1714, 2257-2260).
-                            data.move_data(&result)
+                            ai_move(data, &result)
                                 .ok_or("AI result references an unsupported move")?
                                 .power
                                 .to_string()
@@ -1260,7 +1272,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         result = if result == "MOVE_NONE" {
                             "0".into()
                         } else {
-                            data.move_data(&result)
+                            ai_move(data, &result)
                                 .ok_or("AI result references an unsupported move")?
                                 .move_type
                                 .to_string()
@@ -1285,10 +1297,17 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     }
                     // Cmd_get_move_effect_from_result (1840-1845): the effect of the move in the result.
                     "get_move_effect_from_result" => {
-                        result = match data.moves.get(&result) {
-                            Some(m) => m.effect.clone(),
-                            None => crate::engine::active().and_then(|all| all.moves.get(&result)).map_or_else(|| "EFFECT_HIT".into(), |m| m.effect.clone()),
-                        };
+                        result = ai_move(data, &result).map_or_else(|| "EFFECT_HIT".into(), |m| m.effect);
+                    }
+                    // Cmd_count_alive_pokemon (1080-1124): the side's other party Pokémon with HP (not an egg).
+                    "count_alive_pokemon" => result = view.alive_others[usize::from(a[0] != "AI_USER")].to_string(),
+                    // Cmd_if_status_in_party (1284-1334): the party by the argument as FireRed reads it (1, AI_USER:
+                    // the trainer's; anything else, AI_TARGET's 0 among them: the player's), and a standing
+                    // Pokémon whose status EQUALS the mask (STATUS1_ANY never does).
+                    "if_status_in_party" => {
+                        let mask = status_mask(&a[1])?;
+                        let party = &view.party_status[usize::from(a[0] != "AI_USER")];
+                        jump = party.contains(&mask);
                     }
                     // Cmd_get_turn_count (931-935): gBattleResults.battleTurnCounter.
                     "get_turn_count" => result = view.turn.to_string(),
@@ -1386,14 +1405,14 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // Cmd_if_user_has_no_attacking_moves (battle_ai_script_commands.c 914-929): jump when none
                     // of the user's moves has power.
                     "if_user_has_no_attacking_moves" => {
-                        jump = !user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.power != 0));
+                        jump = !user.moves.iter().any(|m| ai_move(data, m).is_some_and(|m| m.power != 0));
                     }
                     // Cmd_if_has_move_with_effect (1599-1626): for the user, jump when one of its moves has
                     // the effect; for the target the original jumps whatever the moves it has seen (its
                     // loop's result is not used), and so does this.
                     "if_has_move_with_effect" => {
                         jump = match a[0].as_str() {
-                            "AI_USER" | "AI_USER_PARTNER" => user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.effect == a[1])),
+                            "AI_USER" | "AI_USER_PARTNER" => user.moves.iter().any(|m| ai_move(data, m).is_some_and(|m| m.effect == a[1])),
                             _ => true,
                         };
                     }
@@ -1402,7 +1421,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // used: `sAIScriptPtr += 7`), and neither does this.
                     "if_doesnt_have_move_with_effect" => {
                         jump = match a[0].as_str() {
-                            "AI_USER" | "AI_USER_PARTNER" => !user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.effect == a[1])),
+                            "AI_USER" | "AI_USER_PARTNER" => !user.moves.iter().any(|m| ai_move(data, m).is_some_and(|m| m.effect == a[1])),
                             _ => false,
                         };
                     }
@@ -1566,6 +1585,10 @@ pub struct Battle {
     /// get_ability reads on the new engine. It is kept through switches, as FireRed keeps it.
     #[serde(default)]
     pub ability_record: u8,
+    /// The rest of each side's party, HP and status (side 0 the player's, side 1 the trainer's bench; empty in a
+    /// wild battle), kept by the field screen: what count_alive_pokemon and if_status_in_party read.
+    #[serde(default)]
+    pub party_others: [Vec<(u16, u32)>; 2],
     /// gLastResultingMoves: the move each side last used (MOVEEND_UPDATE_LAST_MOVES); None for MOVE_NONE and for
     /// MOVE_UNAVAILABLE (a turn stopped before the move), which PROTECT's count reads alike.
     #[serde(default)]
@@ -1746,6 +1769,7 @@ impl Battle {
             endured: [false; 2],
             protect_uses: [0; 2],
             ability_record: 0,
+            party_others: Default::default(),
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1802,6 +1826,7 @@ impl Battle {
             endured: [false; 2],
             protect_uses: [0; 2],
             ability_record: 0,
+            party_others: Default::default(),
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1854,6 +1879,7 @@ impl Battle {
             endured: [false; 2],
             protect_uses: [0; 2],
             ability_record: 0,
+            party_others: Default::default(),
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -2446,6 +2472,17 @@ impl Battle {
                 recorded_ability: self.ability_record,
                 side_status: [u32::from(self.safeguard_turns[1] != 0) << 5, u32::from(self.safeguard_turns[0] != 0) << 5],
                 turn: self.turn,
+                alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
+                party_status: [1, 0].map(|side| {
+                    let mut all = [u32::MAX; 6];
+                    let standing = std::iter::once((self.mons[side].hp, self.mons[side].status)).chain(self.party_others[side].iter().copied());
+                    for (slot, (hp, status)) in standing.take(6).enumerate() {
+                        if hp != 0 {
+                            all[slot] = status;
+                        }
+                    }
+                    all
+                }),
                 target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[0])),
                 weather: self.weather,
                 protect_uses: [self.protect_uses[1], self.protect_uses[0]],
@@ -5097,6 +5134,36 @@ mod tests {
         assert!(!result_in_hword_list(&data, list, "MOVE_TACKLE").unwrap());
         assert_eq!(side_status_bits("SIDE_STATUS_SAFEGUARD").unwrap(), 1 << 5);
         assert!(side_status_bits("SIDE_STATUS_X4").is_err());
+    }
+
+    /// M3 AI on the new engine: a trainer's decisions run for moves outside today's data (EXPLOSION here) and
+    /// read the parties: CheckBadMove gives EXPLOSION -10 when the trainer has no one else standing and the
+    /// player has (count_alive_pokemon), -1 when neither has (AI_CBM_Explosion, battle_ai_scripts.s 225-232).
+    #[test]
+    fn a_trainer_s_decisions_read_the_parties() {
+        let data = Data::source();
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        crate::engine::load_for_tests(all.clone());
+        crate::engine::set_on(true);
+        let explosion_score = |player_others: Vec<(u16, u32)>, trainer_others: Vec<(u16, u32)>| {
+            let mut b = Battle::new(&data, 6);
+            b.flags = 3;
+            b.is_wild = false;
+            b.mons[1] = kind(&data, "Pidgey", 20, &["MOVE_GROWL"]);
+            b.mons[1].moves = vec!["MOVE_EXPLOSION".into(), "MOVE_GROWL".into()];
+            b.mons[1].pp = vec![5, 40];
+            b.mons[1].ability = 51;
+            b.mons[0].ability = 65;
+            b.party_others = [player_others, trainer_others];
+            b.foe_choice(&data).unwrap();
+            b.last_ai.clone().unwrap().scores[0] as i32
+        };
+        let alone_vs_two = explosion_score(vec![(20, 0), (15, 0)], vec![]);
+        let alone_vs_none = explosion_score(vec![(0, 0)], vec![]);
+        let with_others = explosion_score(vec![(20, 0)], vec![(30, 0)]);
+        crate::engine::set_on(false);
+        assert_eq!(alone_vs_none - alone_vs_two, 9, "-1 against -10: {alone_vs_none} {alone_vs_two}");
+        assert_eq!(with_others - alone_vs_none, 1, "with others standing, no penalty: {with_others} {alone_vs_none}");
     }
 
     /// AI_CV_Heal5 (battle_ai_scripts.s 1417-1423): `if_doesnt_have_move_with_effect AI_TARGET, EFFECT_SNATCH`

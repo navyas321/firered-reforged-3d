@@ -28,6 +28,12 @@ pub fn enable(data: BattleData) {
     let _ = DATA.set(data);
     ON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
+/// Tests only: the data loaded and the global switch left alone (each test turns the engine on for its own
+/// thread with `set_on`, so tests running side by side never see it on).
+#[cfg(test)]
+pub fn load_for_tests(data: BattleData) {
+    let _ = DATA.set(data);
+}
 /// The engine's data while it is on.
 pub fn active() -> Option<&'static BattleData> {
     let on = TEST_ON.with(|t| t.get()).unwrap_or_else(|| ON.load(std::sync::atomic::Ordering::Relaxed));
