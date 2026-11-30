@@ -3343,8 +3343,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let incoming = b.party_order[side].get(slot).cloned().ok_or_else(|| format!("{}: no party slot {slot}", r.move_id))?;
                 // The one leaving goes back as FireRed keeps it (Mon::left_field: no copied ability, changed types or
                 // MIMIC slot), to be dragged in again or put back on the bench by the field.
+                // The one leaving as it came in (Battle::came_in), not the party order's copy of it, which the field may
+                // have taken from it in battle on an earlier turn (#88 read, fix 2).
+                let came = b.came_in[side].clone();
                 if let Some(o) = b.party_order[side].get_mut(old) {
-                    *o = b.mons[side].left_field(o);
+                    *o = b.mons[side].left_field(came.as_ref().unwrap_or(&*o));
                 }
                 b.enter(side, incoming);
                 // A switch in the middle of the turn, as a chosen one (Battle::switch_in's note).
@@ -4963,7 +4966,7 @@ mod tests {
                 b.party_others[1] = vec![(30, 0)];
             }
             (b.future_counter[1], b.future_damage[1], b.future_attacker[1], b.future_move[1]) = (1, 20, 0, Some("MOVE_FUTURE_SIGHT".into()));
-            battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high")), ("secondary".to_string(), serde_json::json!(false)), ("turnnumber".to_string(), serde_json::json!(0))]));
+            battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high")), ("secondary".to_string(), serde_json::json!(false)), ("turnnumber".to_string(), serde_json::json!(0)), ("foe_slot".to_string(), serde_json::json!(0))]));
             set_on(true);
             b.play(&d, 0).unwrap();
             set_on(false);
@@ -9002,6 +9005,29 @@ old {:?}", new.log, old.log);
     /// "was dragged out!", the one that left is kept in the party order and the switch is marked; a draw that lands on
     /// the one in battle or a fainted slot is drawn again. A user of a lower level can fail on the level roll. In a
     /// wild battle it ends the battle. SUCTION CUPS and roots refuse with FireRed's lines.
+    #[test]
+    fn a_dragged_out_pokemon_goes_back_as_it_came_in() {
+        // #88 read, fix 2: the trainer's party order may hold a copy of the one in battle taken on an earlier turn (the
+        // field's keep_parties); what goes back when it is dragged out is what came in (Battle::came_in), with this
+        // battle's HP, so a SKILL SWAP ability or CONVERSION 2 type changed since is not kept.
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 4);
+        b.flags = 3;
+        b.is_wild = false;
+        b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_ROAR"], &all);
+        let came = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        b.mons[1] = came.clone();
+        b.came_in[1] = Some(came.clone());
+        (b.mons[1].ability, b.mons[1].types, b.mons[1].hp) = (came.ability.wrapping_add(1), [10, 10], 5);
+        b.party_order = [vec![b.mons[0].clone()], vec![b.mons[1].clone(), mon(&d, "Bulbasaur", 30, &["MOVE_GROWL"], &all)]];
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("forcerandomswitch:0-5".to_string(), serde_json::json!(1))]));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        let back = &b.party_order[1][0];
+        assert_eq!((back.ability, back.types, back.hp), (came.ability, came.types, 5), "{:?}", b.log);
+        assert_eq!(b.came_in[1].as_ref().map(|m| m.species.as_str()), Some("Bulbasaur"), "the one dragged in is now the one as it came");
+    }
+
     #[test]
     fn roar_drags_out_the_drawn_party_slot() {
         let (d, all) = data();

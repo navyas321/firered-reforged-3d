@@ -1998,6 +1998,11 @@ pub struct Battle {
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
     pub end_turn_owed: bool,
+    /// Each side's Pokemon as it came into battle (its party data, before any change the battle makes to it): what
+    /// Mon::left_field takes back when it leaves (#88 read, fix 2). Set where a battle is made and at every switch-in
+    /// (Battle::enter); None in a battle made bare (tests), which falls back on the party order.
+    #[serde(skip)]
+    pub came_in: [Option<Mon>; 2],
     /// gProtectStructs[i].bounceMove: MAGIC COAT is up for side i this turn (the next move it is the target of with
     /// FLAG_MAGIC_COAT_AFFECTED comes back at its user).
     #[serde(default)]
@@ -2355,6 +2360,7 @@ impl Battle {
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
             end_turn_owed: false,
+            came_in: [None, None],
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -2412,7 +2418,9 @@ impl Battle {
         let p_name = player_mon.name.to_uppercase();
         let r_name = rival_mon.name.to_uppercase();
         let _ = data;
+        let came_in = [Some(player_mon.clone()), Some(rival_mon.clone())];
         Self {
+            came_in,
             mons: [player_mon, rival_mon],
             rng: Rng {
                 state: seed,
@@ -2514,7 +2522,9 @@ impl Battle {
         let p_name = player_mon.name.to_uppercase();
         let w_name = wild_mon.name.to_uppercase();
         let _ = data;
+        let came_in = [Some(player_mon.clone()), Some(wild_mon.clone())];
         Self {
+            came_in,
             mons: [player_mon, wild_mon],
             rng: Rng {
                 state: seed,
@@ -3245,6 +3255,7 @@ impl Battle {
     /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
     /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
     pub fn enter(&mut self, side: usize, mon: Mon) {
+        self.came_in[side] = Some(mon.clone());
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;

@@ -627,7 +627,8 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
         battle.party_order[1] = (0..field.trainer_party_len)
             .map(|i| match field.trainer_bench_index.iter().position(|&x| x == i) {
                 Some(p) => field.trainer_bench[p].clone(),
-                None if i == field.trainer_active_index => battle.mons[1].clone(),
+                // The one in battle as it came in (Battle::came_in): the order never holds what the battle changed.
+                None if i == field.trainer_active_index => battle.came_in[1].clone().unwrap_or_else(|| battle.mons[1].clone()),
                 None => field.trainer_fainted.iter().find(|(x, _)| *x == i).map_or_else(|| fainted_copy(battle, 1), |(_, m)| m.clone()),
             })
             .collect();
