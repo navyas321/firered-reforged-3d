@@ -351,8 +351,12 @@ impl Session {
         match found {
             // The autosave's game saves to its own manual save (H-9); one from before 0.7.0 is SAVE 1's.
             Ok(saved) => {
+                // Review F1: that SAVE is this game's own only while it is empty or holds this same game (its
+                // trainer ID); another game saved there since is asked about first (V3-3), not overwritten.
+                let own = !session.path.exists()
+                    || read_save(&session.path, &session.data, world).is_ok_and(|s| s.state.trainer_id == saved.state.trainer_id);
                 session.apply(saved, game, world);
-                session.loaded_from = Some(session.path.clone());
+                session.loaded_from = own.then(|| session.path.clone());
             }
             Err(e) => session.error = format!("The autosave could not be read ({e})."),
         }

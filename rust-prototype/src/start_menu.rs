@@ -219,6 +219,14 @@ pub(super) fn pick(n: usize, card: &super::files::Card, own: bool) -> Pick {
     }
 }
 
+/// Whether SAVE `n` holds this game (review N1): the save it came from or last saved to, or another save of the
+/// same playthrough (its trainer ID), such as an older one; saving there asks FireRed's own questions, not V3-3's
+/// "holds another game", which would be untrue.
+pub(super) fn holds_this_game(session: &persistence::Session, n: usize, card: &super::files::Card) -> bool {
+    use super::files::Card;
+    session.is_own(n) || matches!(card, Card::Game(s) | Card::Damaged(s) if s.trainer_id == session.state.trainer_id)
+}
+
 /// V3-8: F5 writes this game's own current save at once, with no menu and no question; with no save of its own
 /// yet it opens SAVE's menu instead (false). A save that is none of SAVE 1 to 3 (a test run's) is written at once.
 pub(super) fn quick_save_direct(session: &persistence::Session) -> bool {
@@ -520,7 +528,7 @@ pub(super) fn controls(
         match answer {
             Some(true) => {
                 let card = super::files::card(&session.folder(), super::files::Slot::Manual(n), &s.world);
-                match pick(n, &card, session.is_own(n)) {
+                match pick(n, &card, holds_this_game(&session, n, &card)) {
                     Pick::SaveNow => {
                         session.choose_manual(n);
                         let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
@@ -1025,6 +1033,43 @@ mod tests {
         assert!(quick_save_direct(&session), "its own save now: at once");
         menu.open_save(&session);
         assert_eq!(menu.picking, Some(1), "CURRENT is highlighted");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Review F1: a game loaded from the AUTOSAVE does not own the SAVE the autosave names once another game has been
+    /// saved there: SAVE's menu asks V3-3's question and F5 opens the menu. Review N1: a SAVE holding an older save of
+    /// this same game is this game's (FireRed's questions).
+    #[test]
+    fn the_autosave_s_save_is_its_own_only_while_it_holds_that_game() {
+        use super::super::files::{Card, Slot, card, path};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("fr3d-autosave-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        // Game A: saved in SAVE 1 and SAVE 2 (one playthrough), then an autosave that remembers SAVE 1.
+        let mut a = firered_native_prototype::Game::new(&world, "pallet");
+        let mut game_a = persistence::Session::open_with_seed(path(&base, Slot::Manual(2)), true, &mut a, &world, 11);
+        game_a.save_now(&a).unwrap();
+        game_a.choose_manual(1);
+        game_a.save_now(&a).unwrap();
+        game_a.autosave = true;
+        game_a.save_recovery(&a).unwrap();
+        // Loaded from the AUTOSAVE: SAVE 1 is its own; SAVE 2, an older save of the same game, is this game's too.
+        let mut g = firered_native_prototype::Game::new(&world, "pallet");
+        let loaded = persistence::Session::open_from_autosave(&path(&base, Slot::Manual(1)), &mut g, &world);
+        assert!(loaded.is_own(1) && quick_save_direct(&loaded));
+        let two = card(&base, Slot::Manual(2), &world);
+        assert_eq!(pick(2, &two, holds_this_game(&loaded, 2, &two)), Pick::Ask(SaveAsk::Firered(2)), "N1: not \"another game\"");
+        // Game B (a new game) saved over SAVE 1 since: loading A's AUTOSAVE again owns nothing.
+        let mut b = firered_native_prototype::Game::new(&world, "pallet");
+        let mut game_b = persistence::Session::new_game(path(&base, Slot::Manual(1)), &mut b, &world);
+        game_b.save_now(&b).unwrap();
+        let mut g = firered_native_prototype::Game::new(&world, "pallet");
+        let loaded = persistence::Session::open_from_autosave(&path(&base, Slot::Manual(1)), &mut g, &world);
+        assert!(!loaded.is_own(1) && !quick_save_direct(&loaded), "F1: F5 opens SAVE's menu");
+        let one = card(&base, Slot::Manual(1), &world);
+        assert!(matches!(&one, Card::Game(_)));
+        assert!(matches!(pick(1, &one, holds_this_game(&loaded, 1, &one)), Pick::Ask(SaveAsk::Other(1, _))), "F1: V3-3's question");
         let _ = std::fs::remove_dir_all(&base);
     }
 
