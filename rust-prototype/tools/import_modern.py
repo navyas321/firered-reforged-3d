@@ -135,13 +135,19 @@ def added_moves(src, dex, species):
         out['MOVE_' + re.sub(r'[^A-Z0-9]+', '_', name.upper()).strip('_')] = {
             'showdown': mid, 'num': int(vals['num']), 'from': frm,
             'power': int(vals['basePower']), 'accuracy': None if acc == 'true' else int(acc), 'pp': int(vals['pp']),
-            # FireRed has no FAIRY type: -1 and the name, for the planning session's rule (A-111 covers FireRed's moves).
-            'type': TYPES.index(tname) if tname in TYPES else -1, 'type_name': tname,
+            # The type by its name is what the game reads (FAIRY is Modern's, A-32, A-111, EM-15); the number is a
+            # placeholder -1 until EM-15's type list gives FAIRY one (untyped() names those rows).
+            'type': TYPES.index(tname) if tname in TYPES else -1, 'type_name': tname.upper(),
             'category': vals['category'].strip('"'), 'priority': int(vals['priority']),
             'code': bool(CODE.search(base[mid])),
             'learned_by': sorted(who, key=lambda w: (w['game'], w['kind'], w['partner'])),
         }
     return out
+
+
+def untyped(added):
+    """The added moves whose type has no number in TYPES yet (FAIRY's ten until EM-15 adds the type)."""
+    return sorted(name for name, row in added.items() if row['type'] == -1)
 
 
 def write(path, text):
@@ -229,6 +235,8 @@ def main():
                    'added_with_code': sum(1 for a in added.values() if a['code'])},
     }, indent=1, sort_keys=True))
     print(f'{len(moves)} moves, {len(species)} kinds, {len(chart)} type-chart rows, {len(added)} added moves')
+    if untyped(added):
+        print(f'type with no number yet (EM-15): {", ".join(untyped(added))}')
 
 
 if __name__ == '__main__':

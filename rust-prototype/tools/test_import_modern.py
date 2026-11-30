@@ -52,6 +52,16 @@ MOVES = """export const Moves = {
 \t\tpriority: 2,
 \t\tisNonstandard: "LGPE",
 \t},
+\tmoonblast: {
+\t\tnum: 585,
+\t\tname: "Moonblast",
+\t\tbasePower: 95,
+\t\taccuracy: 100,
+\t\tpp: 15,
+\t\ttype: "Fairy",
+\t\tcategory: "Special",
+\t\tpriority: 0,
+\t},
 \tdoubleironbash: {
 \t\tnum: 742,
 \t\tname: "Double Iron Bash",
@@ -136,6 +146,7 @@ BD_LEARN = """export const Learnsets = {
 \tskarmory: {
 \t\tlearnset: {
 \t\t\troost: ["8L28"],
+\t\t\tmoonblast: ["8M"],
 \t\t\tdoubleironbash: ["8L40", "7L1"],
 \t\t\tmeteormash: ["8M"],
 \t\t},
@@ -162,7 +173,7 @@ def test_which_moves_and_whose():
     added = run()
     # TACKLE and METEOR MASH are FireRed's own (33, 309); RAICHU's Alolan form is not a FireRed kind; MELMETAL is not
     # 1 to 151 or 152 to 386.
-    assert sorted(added) == ['MOVE_DOUBLE_IRON_BASH', 'MOVE_ROOST', 'MOVE_ZIPPY_ZAP'], sorted(added)
+    assert sorted(added) == ['MOVE_DOUBLE_IRON_BASH', 'MOVE_MOONBLAST', 'MOVE_ROOST', 'MOVE_ZIPPY_ZAP'], sorted(added)
     roost = added['MOVE_ROOST']
     # A way of another game does not count ("6M" for Let's Go's kind).
     assert roost['learned_by'] == [{'kind': 'SPECIES_SKARMORY', 'partner': False, 'game': 'bdsp', 'ways': ['8L28']},
@@ -182,6 +193,17 @@ def test_newest_numbers_else_the_rule_set_that_last_had_it():
 def test_code_of_its_own():
     added = run()
     assert added['MOVE_ROOST']['code'] and not added['MOVE_ZIPPY_ZAP']['code']
+
+
+def test_no_row_ships_without_a_type_number():
+    """D-301 (A-32, A-111, EM-15): the type is read by its name; a row whose type has no number is named, and once the
+    type list has FAIRY (the build that adds the type) no row may be left without one."""
+    added = run()
+    assert added['MOVE_MOONBLAST']['type_name'] == 'FAIRY'
+    if 'Fairy' in im.TYPES:
+        assert im.untyped(added) == [], f'rows with no type number: {im.untyped(added)}'
+    else:
+        assert im.untyped(added) == ['MOVE_MOONBLAST'], im.untyped(added)
 
 
 if __name__ == '__main__':
