@@ -807,12 +807,12 @@ pub(super) fn drive(
         }
         // 0.10.0 S-7: a POTION from the Bag. The chooser asks who; on the fainted lead it "won't have any effect" and is kept;
         // on a hurt one it heals 20 HP, is used up, says FireRed's line, and the Bag comes back.
-        90 => {
+        300 => {
             keys.press(KeyCode::KeyE);
-            sm.step = 91;
+            sm.step = 301;
             sm.wait = 10;
         }
-        91 => {
+        301 => {
             let b = &bag_shown.shown;
             sm.check("RB from the balls: back to the ITEMS pocket", b.pocket == "ITEMS", b.pocket.clone());
             if let Some(m) = session.state.party.get_mut(0) {
@@ -822,55 +822,55 @@ pub(super) fn drive(
                 m.hp = 1;
             }
             keys.press(KeyCode::Space);
-            sm.step = 92;
+            sm.step = 302;
             sm.wait = 10;
         }
-        92 => {
+        302 => {
             keys.press(KeyCode::Space);
-            sm.step = 93;
+            sm.step = 303;
             sm.wait = 20;
         }
-        93 => {
+        303 => {
             sm.check("USE on a POTION opens the POKéMON screen as the chooser", team.open && team.item.is_some() && !bag_shown.shown.pocket.is_empty() && shown.help == "Use on which POKéMON?", format!("open {}, help {:?}", team.open, shown.help));
             shot(sm, &mut c, "team-use-chooser");
-            sm.step = 94;
+            sm.step = 304;
             sm.wait = 10;
         }
-        94 => {
+        304 => {
             keys.press(KeyCode::Space);
-            sm.step = 95;
+            sm.step = 305;
             sm.wait = 10;
         }
-        95 => {
+        305 => {
             sm.check("a POTION on the fainted lead: it won't have any effect", shown.help == "It won't have any effect.", shown.help.clone());
             shot(sm, &mut c, "team-use-no-effect");
             keys.press(KeyCode::Space);
-            sm.step = 96;
+            sm.step = 306;
             sm.wait = 20;
         }
-        96 => {
+        306 => {
             let left = bag_shown.shown.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
             sm.check("A closes it: the Bag is back and the POTION was kept", !team.open && bag.open && !bag.hidden && left == Some(1), format!("team {}, bag {}, potions {left:?}", team.open, bag.open));
             keys.press(KeyCode::Space);
-            sm.step = 97;
+            sm.step = 307;
             sm.wait = 10;
         }
-        97 => {
+        307 => {
             keys.press(KeyCode::Space);
-            sm.step = 98;
+            sm.step = 308;
             sm.wait = 20;
         }
-        98 => {
+        308 => {
             keys.press(KeyCode::ArrowDown);
-            sm.step = 99;
+            sm.step = 309;
             sm.wait = 10;
         }
-        99 => {
+        309 => {
             keys.press(KeyCode::Space);
-            sm.step = 100;
+            sm.step = 310;
             sm.wait = 10;
         }
-        100 => {
+        310 => {
             let hp = session.state.party.get(1).map(|m| (m.hp, m.stats[0]));
             let left = bag_shown.shown.rows.iter().find(|r| r.0 == "POTION").map(|r| r.1);
             let want = hp.map(|(_, max)| 21.min(max));
@@ -890,7 +890,7 @@ pub(super) fn drive(
         // After each Bag picture: the press that follows it, a few frames later.
         81..=85 => {
             keys.press(KeyCode::Space);
-            sm.step = [62, 66, 67, 71, 90][(sm.step - 81) as usize];
+            sm.step = [62, 66, 67, 71, 300][(sm.step - 81) as usize];
             sm.wait = 10;
         }
         74 => {
