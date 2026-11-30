@@ -449,14 +449,22 @@ pub struct Shown {
 /// their places (presentation.rs in_view). The current map's people, and the people of every drawn neighbouring
 /// outdoor map standing at their places, so a place shows the same people from either side of a border. Only the
 /// current map's people move, look and can be talked to; the others stand until the player is in their map.
-pub fn people_in_view(world: &firered_native_prototype::World, current: &str, maps: &[(String, bevy::math::Vec3)]) -> Vec<Shown> {
+///
+/// `seen(map, person)`: whether a neighbouring map's person is drawn from outside
+/// (firered_native_prototype::actors::Data::seen_from_outside: by its hide flag as it stands).
+pub fn people_in_view(
+    world: &firered_native_prototype::World,
+    current: &str,
+    maps: &[(String, bevy::math::Vec3)],
+    seen: &dyn Fn(&str, &firered_native_prototype::Npc) -> bool,
+) -> Vec<Shown> {
     let mut out = Vec::new();
     for (id, o) in maps {
         let m = world.map(id);
         if id != current && (m.indoor || world.map(current).indoor) {
             continue;
         }
-        for n in m.npcs.iter().filter(|n| !n.invisible) {
+        for n in m.npcs.iter().filter(|n| !n.invisible && (id == current || seen(id, n))) {
             out.push(Shown { map: id.clone(), at: (o.x.round() as i32 + n.at.0, o.z.round() as i32 + n.at.1), local_id: n.local_id, graphics: n.graphics.clone() });
         }
     }
@@ -778,6 +786,7 @@ mod tests {
     fn every_border_shows_the_same_people_from_either_side() {
         use crate::presentation::{in_view, neighbourhood};
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let data = firered_native_prototype::actors::Data::source();
         let mut pairs: Vec<(String, String)> = Vec::new();
         for m in world.maps.iter().filter(|m| !m.indoor) {
             for c in &m.connections {
@@ -788,23 +797,40 @@ mod tests {
             }
         }
         assert!(pairs.len() > 20, "the world data has its outdoor connections ({})", pairs.len());
+        // The people an entering script may change are not drawn from outside with MAP SCENES on: counted.
+        let changed: usize = world
+            .maps
+            .iter()
+            .filter(|m| !m.indoor)
+            .map(|m| m.npcs.iter().filter(|n| data.maps[&m.id].object_of(n).is_some_and(|o| data.maps[&m.id].changed_on_entry(o))).count())
+            .sum();
+        eprintln!("{changed} people of outdoor maps are not drawn from outside with MAP SCENES on (their map's entering script may change them)");
+        // MAP SCENES off (the fixture, everyone), and on (no hide flag set).
+        let all = |_: &str, _: &firered_native_prototype::Npc| true;
+        let no_flags = |_: u16| false;
+        let scenes = |map: &str, n: &firered_native_prototype::Npc| data.seen_from_outside(map, n, Some(&no_flags));
+        for seen in [&all as &dyn Fn(&str, &firered_native_prototype::Npc) -> bool, &scenes] {
         let (mut differing, mut people) = (Vec::new(), 0);
         for (a, b) in &pairs {
             let (_, bo) = neighbourhood(&world, a, 1).into_iter().find(|(id, _)| id == b).unwrap();
             let (bx, bz) = (bo.x.round() as i32, bo.z.round() as i32);
             let of = |current: &str, shift: (i32, i32)| {
                 let (maps, _) = in_view(&world, current);
-                let mut v: Vec<Shown> = people_in_view(&world, current, &maps)
+                // The current map's own people that are not drawn from outside are left out of the comparison
+                // (they appear on entering); the current map stands at the frame's corner.
+                let mut v: Vec<Shown> = people_in_view(&world, current, &maps, seen)
                     .into_iter()
                     .filter(|p| p.map == *a || p.map == *b)
+                    .filter(|p| p.map != current || world.map(current).npcs.iter().any(|n| (n.at.0, n.at.1) == p.at && n.graphics == p.graphics && seen(current, n)))
                     .map(|p| Shown { at: (p.at.0 + shift.0, p.at.1 + shift.1), ..p })
                     .collect();
                 v.sort();
                 v
             };
             let (from_a, from_b) = (of(a, (0, 0)), of(b, (bx, bz)));
-            let own = world.map(a).npcs.iter().chain(&world.map(b).npcs).filter(|n| !n.invisible).count();
-            assert_eq!(from_a.len(), own, "{a} | {b}: from {a} not every person of the two maps is drawn");
+            let own = world.map(a).npcs.iter().filter(|n| !n.invisible && seen(a, n)).count()
+                + world.map(b).npcs.iter().filter(|n| !n.invisible && seen(b, n)).count();
+            assert_eq!(from_a.len(), own, "{a} | {b}: from {a} not every person of the two maps that should be is drawn");
             people += own;
             if from_a != from_b {
                 differing.push(format!("{a} | {b}: {:?} against {:?}", from_a, from_b));
@@ -812,6 +838,7 @@ mod tests {
         }
         eprintln!("{} joined pairs, {people} people listed, {} pairs differ", pairs.len(), differing.len());
         assert!(differing.is_empty(), "{}", differing.join("\n"));
+        }
     }
 
     #[test]

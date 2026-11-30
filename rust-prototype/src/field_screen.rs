@@ -54,7 +54,7 @@ pub(super) struct Field {
     last_page: String,
     comparison: u8,
     pub actors: Actors,
-    actor_data: ActorData,
+    pub(super) actor_data: ActorData,
     fixture: Option<firered_native_prototype::World>,
     entry: std::collections::VecDeque<u8>,
     /// FireRed's after-whiteout script, started once the whiteout's lines are read (BL-2959).

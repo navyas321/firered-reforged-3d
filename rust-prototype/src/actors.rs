@@ -35,6 +35,22 @@ pub struct Map {
     pub script: String,
     pub objects: Vec<Object>,
     pub coords: Vec<Coord>,
+    /// What the map's own entering script (MAP_SCRIPT_ON_TRANSITION) changes of its people: the flags it sets
+    /// or clears and the local ids it places, retypes, adds or removes (tools/import_actors.py; RC-10).
+    #[serde(default)]
+    pub entry_flags: Vec<u16>,
+    #[serde(default)]
+    pub entry_objects: Vec<u16>,
+}
+impl Map {
+    /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
+    pub fn object_of(&self, n: &Npc) -> Option<&Object> {
+        self.objects.iter().find(|o| if n.local_id != 0 { o.local_id == n.local_id } else { o.at == n.at && o.script == n.script })
+    }
+    /// A person the map's entering script may change (RC-10): not drawn from a neighbouring map.
+    pub fn changed_on_entry(&self, o: &Object) -> bool {
+        self.entry_objects.contains(&o.local_id) || (o.flag != 0 && self.entry_flags.contains(&o.flag))
+    }
 }
 #[derive(Deserialize)]
 pub struct Data {
@@ -42,6 +58,16 @@ pub struct Data {
     pub maps: HashMap<String, Map>,
 }
 impl Data {
+    /// RC-10 (BL-3140): whether a person of `map` is drawn from a neighbouring map, standing. `flag`: the flags as
+    /// they stand, with MAP SCENES on; None with it off, where the exploration fixture shows everyone on entering
+    /// too. With the scenes on, a person whose hide flag is set is not drawn, nor one the map's entering script
+    /// may change (it appears on entering, as before).
+    pub fn seen_from_outside(&self, map: &str, n: &Npc, flag: Option<&dyn Fn(u16) -> bool>) -> bool {
+        let Some(flag) = flag else { return true };
+        let Some(m) = self.maps.get(map) else { return true };
+        let Some(o) = m.object_of(n) else { return true };
+        !m.changed_on_entry(o) && (o.flag == 0 || !flag(o.flag))
+    }
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/actors.json")).expect("Original actor data")
     }
@@ -360,6 +386,14 @@ impl Actor {
         self.facing = self.original;
         self.walk = Walk::default();
     }
+    /// While stepping, the other cell this person covers: the one its own movement leaves, or the one a script
+    /// walks it to (`at` changes at the end of a script's step).
+    pub fn also(&self) -> Option<Cell> {
+        if let Some(t) = self.task.as_ref().filter(|t| t.remaining > 0) {
+            return [t.from, t.to].into_iter().find(|c| *c != self.at);
+        }
+        self.walk.step.as_ref().map(|s| s.from).filter(|c| *c != self.at)
+    }
     /// The cells this person stands on: its own, and while stepping the one it comes from.
     pub fn covers(&self, c: Cell) -> bool {
         self.at == c
@@ -451,6 +485,7 @@ impl Actors {
         for n in &mut map.npcs {
             if let Some(a) = self.actors.iter().find(|a| n.local_id != 0 && a.object.local_id == n.local_id) {
                 n.at = a.at;
+                n.leaving = a.also();
             }
         }
     }
@@ -463,6 +498,7 @@ impl Actors {
         for n in &mut map.npcs {
             if let Some(a) = self.actors.iter().find(|a| n.local_id != 0 && a.object.local_id == n.local_id) {
                 n.at = a.object.at;
+                n.leaving = None;
             }
         }
     }
@@ -581,6 +617,7 @@ impl Actors {
                 movement: format!("{}", a.object.movement),
                 graphics: crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok()),
                 local_id: a.object.local_id,
+                leaving: a.also(),
                 invisible: !a.visible,
             })
             .collect();
@@ -887,11 +924,11 @@ mod tests {
                         let [rx, ry] = a.object.range;
                         assert!(rx == 0 || (a.at.0 - a.home.0).abs() <= i32::from(rx), "{map} {id}: out of range {:?} from {:?}", a.at, a.home);
                         assert!(ry == 0 || (a.at.1 - a.home.1).abs() <= i32::from(ry), "{map} {id}: out of range {:?} from {:?}", a.at, a.home);
-                        assert_ne!(a.at, game.position, "{map} {id}: on the player's cell");
+                        let cells: Vec<Cell> = std::iter::once(a.at).chain(a.also()).collect();
+                        assert!(!cells.contains(&game.position), "{map} {id}: on the player's cell");
                         assert!(
-                            !actors.actors.iter().enumerate().any(|(j, b)| j != i && b.present && b.at == a.at),
-                            "{map} {id}: on another person's cell {:?}",
-                            a.at
+                            !actors.actors.iter().enumerate().any(|(j, b)| j != i && b.present && cells.iter().any(|c| b.covers(*c))),
+                            "{map} {id}: shares a cell with another person {cells:?}"
                         );
                         let before = last.insert(id, a.at).unwrap_or(a.home);
                         if before != a.at {
@@ -974,6 +1011,25 @@ mod tests {
             }
         }
         assert!(moved, "she never moved again after the talk");
+    }
+
+    /// Point 6 of the review: the player's collision sees the cell a person is leaving as well as the one it stands
+    /// on, until its step ends.
+    #[test]
+    fn the_cell_a_person_leaves_stays_taken_until_its_step_ends() {
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let game = Game::new(&world, "pallet");
+        let p = game.position;
+        let d = [SOUTH, NORTH, WEST, EAST]
+            .into_iter()
+            .find(|d| crate::collision(&world, "pallet", p, game.elevation, *d) == Collision::None)
+            .expect("an open way from the spawn");
+        let m = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        m.npcs[0].leaving = Some(p.offset(d));
+        assert_eq!(crate::collision(&world, "pallet", p, game.elevation, d), Collision::Npc);
+        let m = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        m.npcs[0].leaving = None;
+        assert_eq!(crate::collision(&world, "pallet", p, game.elevation, d), Collision::None);
     }
 
     /// The initial facings follow gInitialMovementTypeFacingDirections, and the types' kinds are FireRed's.
