@@ -1597,7 +1597,9 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                             .unwrap_or_else(|| "MOVE_NONE".into());
                     }
                     "get_move_power_from_result" => {
-                        result = if ai_same(&result, "MOVE_NONE") {
+                        // MOVE_UNAVAILABLE (gLastMoves after a stopped turn or MIMIC): FireRed indexes gBattleMoves with
+                        // 0xFFFF, past the table's end; read here as MOVE_NONE (power and type 0).
+                        result = if ai_same(&result, "MOVE_NONE") || result == crate::engine::MOVE_UNAVAILABLE {
                             "0".into()
                         } else {
                             // Through ai_move (move_data first): the target's last move may be STRUGGLE (power 50, NORMAL,
@@ -1610,7 +1612,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         };
                     }
                     "get_move_type_from_result" => {
-                        result = if ai_same(&result, "MOVE_NONE") {
+                        result = if ai_same(&result, "MOVE_NONE") || result == crate::engine::MOVE_UNAVAILABLE {
                             "0".into()
                         } else {
                             ai_move(data, &result)

@@ -61,6 +61,8 @@ pub struct Outcome {
 }
 
 /// FireRed's move result flags (include/constants/battle.h).
+/// MOVE_UNAVAILABLE (0xFFFF): a gLastMoves / gLastLandedMoves entry for a turn that did not count as a move.
+pub const MOVE_UNAVAILABLE: &str = "MOVE_UNAVAILABLE";
 pub const MISSED: u8 = 1 << 0;
 pub const SUPER_EFFECTIVE: u8 = 1 << 1;
 pub const NOT_VERY_EFFECTIVE: u8 = 1 << 2;
@@ -706,6 +708,9 @@ struct Run {
     /// HITMARKER_OBEYS: set where Cmd_attackcanceler has passed its stops (battle_script_commands.c 864); the
     /// move counts as the one used (MOVEEND_UPDATE_LAST_MOVES) only then.
     obeys: bool,
+    /// gChosenMove == MOVE_UNAVAILABLE: Cmd_mimicattackcopy sets it on entry (battle_script_commands.c 7480), so
+    /// the move end records MOVE_UNAVAILABLE as the user's gLastMoves and the target's gLastLandedMoves.
+    chosen_unavailable: bool,
     /// gBattleCommunication[MISS_TYPE]: which line a miss gets (gMissStringIds: B_MSG_MISSED 0, PROTECTED 1,
     /// AVOIDED_ATK 2, AVOIDED_DMG 3, GROUND_MISS 4).
     miss_type: usize,
@@ -1706,6 +1711,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         with_ability: 0,
         dynamic_power: 0,
         obeys: false,
+        chosen_unavailable: false,
         miss_type: 0,
         comm0: 0,
         scr_counter: 0,
@@ -1945,10 +1951,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                     // MOVEEND_UPDATE_LAST_MOVES (battle_script_commands.c 4247-4259): gLastResultingMoves is the move
                     // when it obeyed, MOVE_UNAVAILABLE (None) when the canceller stopped it (sleep, freeze, flinch,
-                    // confusion, paralysis, recharge, TRUANT); the user still in, not BATON PASS. gLastMoves (today's
-                    // last_move, set at attackstring) takes the same mark at M4 (note 17).
+                    // confusion, paralysis, recharge, TRUANT); the user still in, not BATON PASS. gLastMoves (last_move)
+                    // the same (4251-4260, M4 note 17): gChosenMove when it obeyed, else MOVE_UNAVAILABLE; after MIMIC
+                    // gChosenMove is MOVE_UNAVAILABLE itself. MIMIC, DISABLE, SPITE, TORMENT and the AI read it, so a
+                    // turn the canceller stopped leaves nothing for them to take.
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
+                        b.mons[r.actor].last_move =
+                            Some(if r.obeys && !r.chosen_unavailable { r.move_id.clone() } else { MOVE_UNAVAILABLE.into() });
                         // The same step (4262-4280): the target's gLastHitBy (unless it fainted), and its
                         // gLastLandedMoves and gLastHitByType when the move obeyed and had effect, else
                         // MOVE_UNAVAILABLE. A move at its own user lands on the user, whose record its own
@@ -1960,8 +1970,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 b.last_hit_by[t] = Some(r.actor);
                             }
                             if r.obeys && r.out.result & NO_EFFECT == 0 {
-                                b.last_landed[t] = Some(r.move_id.clone());
-                                b.last_hit_type[t] = r.mv.move_type;
+                                // gChosenMove MOVE_UNAVAILABLE (after MIMIC) lands as itself, with no type (4267-4270).
+                                if r.chosen_unavailable {
+                                    b.last_landed[t] = Some(MOVE_UNAVAILABLE.into());
+                                } else {
+                                    b.last_landed[t] = Some(r.move_id.clone());
+                                    b.last_hit_type[t] = r.mv.move_type;
+                                }
                             } else {
                                 b.last_landed[t] = Some("MOVE_UNAVAILABLE".into());
                             }
@@ -2470,7 +2485,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 b.used.push((b.log.len(), actor));
                 let l = line(b, data, "{B_ATK_NAME_WITH_PREFIX} used\\n{B_CURRENT_MOVE}!", &r);
                 b.log.push(l);
-                b.mons[actor].last_move = Some(r.move_id.clone());
+                // gLastMoves is written at the move's end (MOVEEND_UPDATE_LAST_MOVES), not here.
             }
             "ppreduce" => {
                 if r.hit_marker & hit_marker_bit("HITMARKER_NO_PPDEDUCT").unwrap_or(0) != 0 {
@@ -3070,7 +3085,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // else to the label.
             "trysetencore" => {
                 let t = r.foe;
-                let last = b.last_resulting_move[t].clone();
+                // gLastMoves (7648): MOVE_UNAVAILABLE (a stopped turn, or MIMIC's) is never among the four, so it fails.
+                let last = b.mons[t].last_move.clone();
                 let slot = last.as_ref().filter(|m| !matches!(m.as_str(), "MOVE_STRUGGLE" | "MOVE_ENCORE" | "MOVE_MIRROR_MOVE")).and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
                 match slot {
                     Some(i) if b.encored_move[t].is_none() && b.mons[t].pp[i] != 0 => {
@@ -3609,7 +3625,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // TRANSFORMed, there is none, or the user knows it already: then it jumps (fails). Else it takes MIMIC's
             // slot with at most 5 PP (the move's own if fewer), its name in gBattleTextBuff1, the slot marked mimicked.
             "mimicattackcopy" => {
-                const FORBIDDEN: [&str; 4] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC"];
+                const FORBIDDEN: [&str; 5] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC", MOVE_UNAVAILABLE];
+                r.chosen_unavailable = true;
                 let last = b.mons[r.foe].last_move.clone().filter(|m| !FORBIDDEN.contains(&m.as_str()));
                 let copied = last.filter(|m| b.mons[actor].status2 & (1 << 21) == 0 && !b.mons[actor].moves.contains(m));
                 match copied {
@@ -6086,6 +6103,44 @@ old {:?}", new.log, old.log);
         run_move(&mut knows, &all, 0, 0).unwrap();
         assert!(knows.log.iter().any(|l| l == "But it failed!"), "{:?}", knows.log);
         assert_eq!(knows.mons[0].mimicked, 0);
+    }
+
+    /// F1 (engine-tail review): gLastMoves is written at the move's end (MOVEEND_UPDATE_LAST_MOVES 4251-4260), not
+    /// when the move is announced. (a) A turn the canceller stopped (asleep) leaves MOVE_UNAVAILABLE, so MIMIC after
+    /// it fails rather than copying the older TACKLE. (c) MIMIC sets gChosenMove to MOVE_UNAVAILABLE (7480): its
+    /// user's gLastMoves and the target's gLastLandedMoves are MOVE_UNAVAILABLE, so an ENCORE at the mimic user fails.
+    #[test]
+    fn last_moves_are_written_at_the_move_end() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let fresh = |foe: &[&str]| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_MIMIC", "MOVE_GROWL"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, foe, &all);
+            b
+        };
+        // (a) TACKLE last turn, then a turn asleep: the record is MOVE_UNAVAILABLE and MIMIC fails.
+        let mut b = fresh(&["MOVE_TACKLE", "MOVE_GROWL"]);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[1].last_move.as_deref(), Some("MOVE_TACKLE"));
+        b.mons[1].status = 5;
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[1].last_move.as_deref(), Some(MOVE_UNAVAILABLE), "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        assert_eq!((b.mons[0].moves[0].as_str(), b.mons[0].mimicked), ("MOVE_MIMIC", 0));
+        // (c) MIMIC copies TACKLE; its own record and what landed on the foe are MOVE_UNAVAILABLE; ENCORE at it fails.
+        let mut c = fresh(&["MOVE_TACKLE", "MOVE_ENCORE"]);
+        run_move(&mut c, &all, 1, 0).unwrap();
+        run_move(&mut c, &all, 0, 0).unwrap();
+        assert_eq!(c.mons[0].moves[0].as_str(), "MOVE_TACKLE", "{:?}", c.log);
+        assert_eq!((c.mons[0].last_move.as_deref(), c.last_landed[1].as_deref()), (Some(MOVE_UNAVAILABLE), Some(MOVE_UNAVAILABLE)));
+        c.log.clear();
+        run_move(&mut c, &all, 1, 1).unwrap();
+        assert!(c.log.iter().any(|l| l == "But it failed!"), "{:?}", c.log);
+        assert!(c.encored_move[0].is_none());
     }
 
     /// Engine tail: CONVERSION 2 (Cmd_settypetorandomresistance, gLastLandedMoves): with nothing landed it fails;
