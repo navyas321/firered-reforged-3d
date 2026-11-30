@@ -184,6 +184,49 @@ pub fn first_to_see(
 /// it): a NORMAL or BURIED trainer turns at once toward a RUNNING player whose destination is inside the square of
 /// its sight; the larger of the two distances decides, a tie going north or south. None otherwise.
 pub fn turn_to_runner(t: &Trainer, player: (i16, i16), running: bool) -> Option<Dir> {
+    turn_to_runner_limited(t, player, running, RunFollow::Any)
+}
+
+/// RUNFOLLOW_* (event_object_movement.h 28-38): the facings a moving trainer may turn to, by its movement type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunFollow {
+    Any,
+    NorthSouth,
+    EastWest,
+    NorthWest,
+    NorthEast,
+    SouthWest,
+    SouthEast,
+    NorthSouthWest,
+    NorthSouthEast,
+    NorthEastWest,
+    SouthEastWest,
+}
+
+/// gGetVectorDirectionFuncs (movement_type_func_tables.h 185-197; event_object_movement.c 2801-2990): the plain
+/// direction (GetVectorDirection), with the facings a form leaves out folded onto the ones it keeps.
+pub fn vector_direction(follow: RunFollow, dx: i16, dy: i16) -> Dir {
+    let any = if dx.abs() > dy.abs() { if dx < 0 { Dir::West } else { Dir::East } } else if dy < 0 { Dir::North } else { Dir::South };
+    let south_north = if dy < 0 { Dir::North } else { Dir::South };
+    let west_east = if dx < 0 { Dir::West } else { Dir::East };
+    use Dir::*;
+    match follow {
+        RunFollow::Any => any,
+        RunFollow::NorthSouth => south_north,
+        RunFollow::EastWest => west_east,
+        RunFollow::NorthWest => match any { South => if west_east == East { North } else { West }, East => North, d => d },
+        RunFollow::NorthEast => match any { South => if west_east == West { North } else { East }, West => North, d => d },
+        RunFollow::SouthWest => match any { North => if west_east == East { South } else { West }, East => South, d => d },
+        RunFollow::SouthEast => match any { North => if west_east == West { South } else { East }, West => South, d => d },
+        RunFollow::NorthSouthWest => if any == East { south_north } else { any },
+        RunFollow::NorthSouthEast => if any == West { south_north } else { any },
+        RunFollow::NorthEastWest => if any == South { west_east } else { any },
+        RunFollow::SouthEastWest => if any == North { west_east } else { any },
+    }
+}
+
+/// TryGetTrainerEncounterDirection with a movement type's limited form (event_object_movement.c 2992-3015).
+pub fn turn_to_runner_limited(t: &Trainer, player: (i16, i16), running: bool, follow: RunFollow) -> Option<Dir> {
     if !running || !matches!(t.kind, TrainerType::Normal | TrainerType::Buried) {
         return None;
     }
@@ -191,14 +234,7 @@ pub fn turn_to_runner(t: &Trainer, player: (i16, i16), running: bool) -> Option<
     if tx - r > x || tx + r < x || ty - r > y || ty + r < y {
         return None;
     }
-    let (dx, dy) = (x - tx, y - ty);
-    Some(if dx.abs() > dy.abs() {
-        if dx < 0 { Dir::West } else { Dir::East }
-    } else if dy < 0 {
-        Dir::North
-    } else {
-        Dir::South
-    })
+    Some(vector_direction(follow, x - tx, y - ty))
 }
 
 #[cfg(test)]
@@ -374,6 +410,33 @@ mod tests {
         let pair = Candidate { double: true, ..a };
         assert_eq!(first_to_see(&[pair, b], player, false, false, &flags), Some((1, 3)));
         assert_eq!(first_to_see(&[pair, b], player, true, false, &flags), Some((0, 3)));
+    }
+
+    /// T-b: the limited forms (event_object_movement.c 2823-2990), worked by hand from the source: a player to the
+    /// south-east (dx 1, dy 3: plain direction south), to the east (3, 1: east), to the north-west (-3, -1: west).
+    #[test]
+    fn the_limited_forms_fold_left_out_facings() {
+        use Dir::*;
+        let cases: [(RunFollow, [Dir; 3]); 11] = [
+            (RunFollow::Any, [South, East, West]),
+            (RunFollow::NorthSouth, [South, South, North]),
+            (RunFollow::EastWest, [East, East, West]),
+            (RunFollow::NorthWest, [North, North, West]),
+            (RunFollow::NorthEast, [East, East, North]),
+            (RunFollow::SouthWest, [South, South, West]),
+            (RunFollow::SouthEast, [South, East, South]),
+            (RunFollow::NorthSouthWest, [South, South, West]),
+            (RunFollow::NorthSouthEast, [South, East, North]),
+            (RunFollow::NorthEastWest, [East, East, West]),
+            (RunFollow::SouthEastWest, [South, East, West]),
+        ];
+        for (f, want) in cases {
+            let got = [vector_direction(f, 1, 3), vector_direction(f, 3, 1), vector_direction(f, -3, -1)];
+            assert_eq!(got, want, "{f:?}");
+        }
+        let t = normal((10, 10), Dir::South, 3);
+        assert_eq!(turn_to_runner_limited(&t, (13, 11), true, RunFollow::NorthSouth), Some(Dir::South));
+        assert_eq!(turn_to_runner_limited(&t, (13, 11), false, RunFollow::NorthSouth), None);
     }
 
     /// Test 7: a trainer turns to a RUNNING player inside the square of its sight, the larger distance deciding
