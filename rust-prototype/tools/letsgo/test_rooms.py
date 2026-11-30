@@ -16,6 +16,22 @@ def load(name):
         return json.load(f)
 
 
+def squeeze_mismatches(rooms):
+    """Pieces whose counted squeeze is not what their made size (width, depth, facing south as made) needs on the
+    plan's size in the plan's frame: min(1, want / made) on each floor axis."""
+    bad, checked = [], 0
+    for name, room in rooms.items():
+        for kind, item in room["pieces"].items():
+            if "counted" not in item or "whole" in item or "joins" in item or not item.get("want") or not any(item["want"]):
+                continue
+            w, d = item["size"][0], item["size"][2]
+            need = [min(1.0, item["want"][0] / max(w, 0.01)), min(1.0, item["want"][1] / max(d, 0.01))]
+            if any(abs(a - b) > 0.02 for a, b in zip(need, item["counted"])):
+                bad.append((name, kind, item["counted"], [round(v, 3) for v in need]))
+            checked += 1
+    return bad, checked
+
+
 class KindTable(unittest.TestCase):
     def test_every_row_exists_and_has_a_class(self):
         t = load("room-kinds.json")
@@ -132,22 +148,24 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.R.squeeze(tv, 1, (0.92, 0.92))[:2], (min(1.0, 0.92 / 0.96), min(1.0, 0.92 / 2.05)))
 
     def test_every_piece_is_made_for_the_side_the_plan_lays_it(self):
-        # RC-11n: over the last room import (if there is one here), every piece's side is the plan's side for its kind.
+        # RC-11n: over the last room import (if there is one here), the squeeze each piece was counted with is the
+        # squeeze its made size needs on the plan's size in the plan's frame; a width and depth swapped turns it red.
         manifest = os.environ.get("ROOMS_MANIFEST", os.path.join(PROTO, "..", "..", "rooms-target", "import-all", "letsgo", "rooms", "rooms.json"))
         if not os.path.exists(manifest):
             self.skipTest("no room import here")
-        made = load("room-plans.json")["rooms"]
         with open(manifest, encoding="utf-8") as f:
             rooms = json.load(f)["rooms"]
-        checked = 0
-        for name, room in rooms.items():
-            for kind, item in room["pieces"].items():
-                if "joined_into" in item or kind not in [p["kind"] for p in made.get(name, [])]:
-                    continue
-                biggest = sorted((p for p in made[name] if p["kind"] == kind), key=lambda p: p["size"][0] * p["size"][1])[-1]
-                self.assertEqual(item.get("side"), biggest["side"], (name, kind))
-                checked += 1
-        self.assertGreater(checked, 100)
+        bad, checked = squeeze_mismatches(rooms)
+        self.assertEqual(bad, [])
+        self.assertGreater(checked, 50)  # 90 pieces and stairs over the 20 rooms
+
+    def test_a_swapped_squeeze_is_caught(self):
+        # The proof that the test above can fail: one piece whose counted squeeze has width and depth swapped.
+        rooms = {"r": {"pieces": {"escalator up": {"size": [2.84, 1.78, 1.94], "want": [1.0, 1.0], "counted": [1.0 / 1.94, 1.0 / 2.84]}}}}
+        bad, checked = squeeze_mismatches(rooms)
+        self.assertEqual((len(bad), checked), (1, 1))
+        rooms["r"]["pieces"]["escalator up"]["counted"] = [1.0 / 2.84, 1.0 / 1.94]
+        self.assertEqual(squeeze_mismatches(rooms), ([], 1))
 
     def test_mirrored_keeps_faces_out(self):
         cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}

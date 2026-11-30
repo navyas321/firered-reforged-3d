@@ -825,9 +825,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 kinds[kind] = (big["size"][0], big["size"][1], kinds[kind][2])
         boxes = {p["kind"]: (p["group"], p["side"]) for p in laid if p.get("group")}
         # The side each kind's largest piece faces, as the plan lays it (written to the manifest for the test).
-        sides = {}
+        sides, want_of = {}, {}
         for p in sorted(laid, key=lambda p: p["size"][0] * p["size"][1]):
             sides[p["kind"]] = p["side"]
+            want_of[p["kind"]] = (p["size"][0], p["size"][1])
         if missing:
             log(f"rooms: {name}: not built, fixtures with no named kind: {missing}")
             continue
@@ -1000,7 +1001,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 continue
             mdl, bone, e, under, joins_kind, scale, place = found
             own_e = mdl.extent([bone])
-            chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind,
+            # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
+            _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs)
+            counted = squeeze(e_c, q_c, want)[:2] if e_c else (1.0, 1.0)
+            chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=0.0)
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
@@ -1050,6 +1054,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
             item["side"] = sides.get(kind, "south")
+            # The plan's size for the piece in its side's frame, and the squeeze the selection counted on it.
+            if info["class"] in ("piece", "structure"):
+                item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
+                item["counted"] = [round(v, 3) for v in ch["counted"]]
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True
