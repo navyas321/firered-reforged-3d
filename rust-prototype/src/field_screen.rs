@@ -32,9 +32,15 @@ pub(super) fn white_out(
     // BL-2959: after the two lines, the nurse (or Mom at home) plays FireRed's own scene
     // (white_out.inc), run by the same script engine as talking to her.
     field.after_whiteout = Some(if home { "EventScript_AfterWhiteOutMomHeal" } else { "EventScript_AfterWhiteOutHeal" }.into());
+    // The player's own name, as every line says it (#114): the save's, RED only by default.
+    let player = state.player_name().to_string();
     let pages = vec![
-        format!("RED paid {} as prize money… RED whited out!", firered_native_prototype::money(loss)),
-        if home { "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…" } else { "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…" }.into(),
+        format!("{player} paid {} as prize money… {player} whited out!", firered_native_prototype::money(loss)),
+        if home {
+            format!("{player} scurried back home, protecting the exhausted and fainted Pokémon from further harm…")
+        } else {
+            format!("{player} scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…")
+        },
     ];
     (pages, problem)
 }
@@ -68,6 +74,9 @@ pub(super) struct Field {
     script_label: String,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
+    /// The Pokémon a script shows (FireRed's showmonpic, S-4's choosing scene, mon_pic.rs), until hidemonpic or the
+    /// script's end.
+    pub(super) mon_pic: Option<u16>,
     pub encounter_data: firered_native_prototype::encounter::Data,
     pub last_step_cell: Option<(String, firered_native_prototype::Cell)>,
     encounters: firered_native_prototype::encounter::EncounterState,
@@ -124,6 +133,7 @@ impl Field {
             actor_time: 0.,
             script_label: String::new(),
             money_box: false,
+            mon_pic: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
@@ -171,6 +181,7 @@ impl Field {
     fn stop(&mut self) {
         self.vm = None;
         self.money_box = false;
+        self.mon_pic = None;
         self.waiting = None;
         self.before = None;
         self.before_game = None;
@@ -1947,7 +1958,9 @@ pub(super) fn update(
                         });
                         return Ok(());
                     }
-                    Host::Door { .. } | Host::ShowMonPic { .. } | Host::HideMonPic => {}
+                    Host::Door { .. } => {}
+                    Host::ShowMonPic { species, .. } => field.mon_pic = Some(species),
+                    Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
