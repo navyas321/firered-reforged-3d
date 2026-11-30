@@ -650,7 +650,9 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
 /// left goes back to its party slot by the write-back a chosen switch uses (Mon::sync_to_pokemon: HP, status, PP, the
 /// held item as it is now, experience and EVs; nothing FireRed resets on a switch), and the one dragged in is the one in
 /// battle and a participant. The trainer's side: the one that left goes back on the bench in its party place, the one
-/// dragged in leaves it (and is seen). The rival practice battle has no party order, so no forced switch happens there.
+/// dragged in leaves it (and is seen). Not called for the rival practice battle: it has both parties in order
+/// (practice_rival), so ROAR and WHIRLWIND switch there inside the battle (the engine's switchindataupdate), and nothing
+/// is written back (RB-3); its battle has no team chooser, and the next battle starts with no switch drawn.
 fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::battle::Battle, state: &mut firered_native_prototype::core::State, data: &firered_native_prototype::core::Data) {
     if let Some(slot) = battle.forced_switch[0].take() {
         let old = field.wild_party_slot;

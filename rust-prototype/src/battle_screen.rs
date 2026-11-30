@@ -1111,6 +1111,24 @@ pub(super) fn replay(
 mod tests {
     use super::{button_exists, Action};
 
+    /// The practice battle holds both parties in party order, the one in battle at its own place, so ROAR and
+    /// WHIRLWIND can switch there inside the battle (the engine's switch: roar_drags_out_the_drawn_party_slot).
+    #[test]
+    fn the_practice_battle_holds_both_parties_in_order() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng};
+        let mut s = session(Some(0));
+        let pikachu = s.data.ids["SPECIES_PIKACHU"];
+        let mut rng = Rng { state: 1, calls: 0 };
+        s.state.party.push(Pokemon::create(&s.data, &mut rng, pikachu, 10, 31, Some(0), OtId::Player, 1).unwrap());
+        let screen = super::Screen::practice(&s).unwrap();
+        let b = &screen.battle;
+        assert_eq!(b.party_order[0].len(), 2);
+        assert_eq!(b.party_order[0][1].species.to_ascii_uppercase(), "PIKACHU");
+        assert_eq!(b.party_active, [0, 0]);
+        assert!(!b.party_order[1].is_empty(), "the rival's party");
+        assert_eq!(b.forced_switch, [None, None]);
+    }
+
     /// E-2 (D-308 point 2): with MODERN BATTLES on, a battle is Modern's whole: its data's numbers and types, every
     /// rule switch, and the team's stats from Modern's base stats; off again, all FireRed's, the HP keeping the damage.
     #[test]
