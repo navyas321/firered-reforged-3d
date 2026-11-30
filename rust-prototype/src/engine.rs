@@ -73,6 +73,7 @@ pub const NO_EFFECT: u8 = MISSED | DOESNT_AFFECT_FOE | FAILED;
 
 /// FireRed's move effects a hit can carry (include/constants/battle.h), as far as M3 has built them.
 const BUILT_EFFECTS: &[(&str, u8)] = &[
+    ("MOVE_EFFECT_REMOVE_PARALYSIS", 36),
     ("MOVE_EFFECT_SLEEP", 1),
     ("MOVE_EFFECT_POISON", 2),
     ("MOVE_EFFECT_BURN", 3),
@@ -1351,6 +1352,16 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         34 => return Ok(Then::Call("BattleScript_AllStatsUp")),
         // RAPIDSPIN (2686): its script, rapidspinfree.
         35 => return Ok(Then::Call("BattleScript_RapidSpinAway")),
+        // REMOVE_PARALYSIS (SMELLING SALT, battle_script_commands.c 2690-2706): the target's paralysis healed, with
+        // its line; nothing without one.
+        36 => {
+            let t = r.foe;
+            if b.mons[t].status & (1 << 6) == 0 {
+                return Ok(Then::Next);
+            }
+            b.mons[t].status &= !(1 << 6);
+            return Ok(Then::Call("BattleScript_TargetPRLZHeal"));
+        }
         // ATK_DEF_DOWN (SUPERPOWER, 2707): its script, the user's ATTACK and DEFENSE one each.
         37 => return Ok(Then::Call("BattleScript_AtkDefDown")),
         59 => return Ok(Then::Call("BattleScript_SAtkDown2")),
@@ -2591,6 +2602,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // getifcantrunfrombattle (VARIOUS_IS_RUNNING_IMPOSSIBLE): gBattleCommunication[0] =
             // IsRunningFromBattleImpossible() for the user (battle_main.c 3002-3059).
             "getifcantrunfrombattle" => r.comm0 = running_impossible(b, &mut r, actor),
+            // Cmd_setminimize (battle_script_commands.c 8656-8662): MINIMIZED when the move obeyed (STOMP doubles).
+            "setminimize" => {
+                if r.obeys {
+                    b.mons[actor].status3 |= 1 << 8;
+                }
+            }
             // Cmd_setreflect, setlightscreen (battle_script_commands.c): five turns on the user's side, or MISSED
             // with B_MSG_SIDE_STATUS_FAILED; set, B_MSG_SET_REFLECT_SINGLE (1) or LIGHTSCREEN_SINGLE (3).
             "setreflect" | "setlightscreen" => {
@@ -2781,6 +2798,8 @@ const BUILT: &[&str] = &[
     "setforesight",
     // M3: LOCK-ON, MIND READER.
     "setalwayshitflag",
+    // M3: MINIMIZE.
+    "setminimize",
     // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
     "damagetohalftargethp", "cureifburnedparalysedorpoisoned", "copyfoestats",
     // M3: SWAGGER, FLATTER.
@@ -4182,6 +4201,40 @@ old {:?}", new.log, old.log);
         assert!(tackle_r < tackle && tackle_r * 2 <= tackle + 3 && tackle_l == tackle, "{tackle} {tackle_r} {tackle_l}");
         let (ember, ember_l, ember_r) = (hit("MOVE_EMBER", false, false), hit("MOVE_EMBER", false, true), hit("MOVE_EMBER", true, false));
         assert!(ember_l < ember && ember_l * 2 <= ember + 3 && ember_r == ember, "{ember} {ember_l} {ember_r}");
+    }
+
+    /// M3: MINIMIZE raises evasion and leaves its user MINIMIZED (STOMP's double); SMELLING SALT doubles against a
+    /// paralysed target and heals it with its line, and is a plain hit otherwise.
+    #[test]
+    fn minimize_and_smelling_salt() {
+        let (d, all) = data();
+        for m in ["MOVE_MINIMIZE", "MOVE_SMELLING_SALT"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_MINIMIZE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stages[6], b.mons[0].status3 & (1 << 8)), (7, 1 << 8), "{:?}", b.log);
+        let salt = |status: u32, seed: u32| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_SMELLING_SALT"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 4; // no critical hit
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[1].status = status;
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (999 - b.mons[1].hp, b.mons[1].status, b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>())
+        };
+        let (plain, status, _) = salt(0, 5);
+        let (doubled, healed, log) = salt(1 << 6, 5);
+        assert_eq!((status, healed), (0, 0));
+        assert!(doubled >= plain * 2 - 2 && doubled <= plain * 2 + 2, "{plain} {doubled}");
+        assert_eq!(log.last().map(String::as_str), Some("Foe PIDGEY was healed of paralysis!"), "{log:?}");
     }
 
     /// BL-3091: STRUGGLE turn by turn, the same on both engines: a player out of PP STRUGGLES into a wild foe,
