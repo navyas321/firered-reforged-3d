@@ -604,6 +604,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "accuracycheck" => matches!(a(1), "ACC_CURR_MOVE" | "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON"),
         "copyarraywithindex" => a(0) == "gBattlerAttacker" && a(1) == "gBattlerByTurnOrder" && a(2) == "gBattleCommunication",
         "jumpifabilitypresent" => a(0).starts_with("ABILITY_"),
+        "trywish" => matches!(a(0), "0" | "1"),
         "copyword" => (a(0) == "gBattleMoveDamage" && matches!(a(1), "gHpDealt" | "sBIDE_DMG" | "sPAINSPLIT_HP"))
             || (a(0) == "gHpDealt" && a(1) == "gBattleMoveDamage"),
         "manipulatedamage" => matches!(a(0), "0" | "1" | "2" | "DMG_CHANGE_SIGN" | "DMG_RECOIL_FROM_MISS" | "DMG_DOUBLED"),
@@ -2771,6 +2772,27 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_dmgtolevel: the damage is the user's level (SEISMIC TOSS, NIGHT SHADE).
             "dmgtolevel" => r.damage = i64::from(b.mons[actor].level),
+            // Cmd_trywish (battle_script_commands.c 8899-8929). 0, WISH: fails while a wish is pending; else it comes true
+            // at the end of the next turn (wishCounter 2), naming who wished. 1, BattleScript_WishComesTrue: half the
+            // most HP back to the battler in that place (at least 1), or only the line when its HP is full.
+            "trywish" => {
+                if arg(0) == "0" {
+                    if b.wish_counter[actor] == 0 {
+                        b.wish_counter[actor] = 2;
+                        let n = b.mons[actor].name.to_uppercase();
+                        b.wish_name[actor] = if actor == 0 { n } else if b.is_wild { format!("Wild {n}") } else { format!("Foe {n}") };
+                    } else {
+                        jump(&mut r, arg(1))?;
+                    }
+                } else {
+                    let t = r.foe;
+                    r.buff1 = b.wish_name[t].clone();
+                    r.damage = -i64::from((b.mons[t].stats[0] / 2).max(1));
+                    if b.mons[t].hp == b.mons[t].stats[0] {
+                        jump(&mut r, arg(1))?;
+                    }
+                }
+            }
             // Cmd_tryrecycleitem (RECYCLE, battle_script_commands.c 9366-9387): the item the user used up comes back
             // when it holds none now (gLastUsedItem names it in the line); else it fails.
             "tryrecycleitem" => {
@@ -3466,8 +3488,8 @@ const BUILT: &[&str] = &[
     "setdamagetohealthdifference", "painsplitdmgcalc",
     // Engine tail: YAWN (with its end of the turn).
     "setyawn", "makevisible",
-    // Engine tail: RECYCLE.
-    "tryrecycleitem",
+    // Engine tail: RECYCLE, WISH.
+    "tryrecycleitem", "trywish",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -3568,8 +3590,19 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     for t in b.modern_sports.iter_mut() {
         *t = t.saturating_sub(1);
     }
-    // ENDTURN_RAIN, SANDSTORM, SUN, HAIL (DoFieldEndTurnEffects, battle_util.c 624-711; after SAFEGUARD, and WISH
-    // is not built yet): a turn less unless the weather is permanent, then its line; a sandstorm or hail also
+    // ENDTURN_WISH (battle_util.c 603-622), in the end of the turn's order: a pending wish counts down, and at 0 comes
+    // true for whoever stands in that place with HP left (BattleScript_WishComesTrue).
+    for side in end_turn_order(b, data) {
+        if b.wish_counter[side] != 0 {
+            b.wish_counter[side] -= 1;
+            if b.wish_counter[side] == 0 && b.mons[side].hp != 0 {
+                let mut r = script_run(data, "BattleScript_WishComesTrue", side, 0)?;
+                r.foe = side;
+                interpret(b, data, r, 0)?;
+            }
+        }
+    }
+    // ENDTURN_RAIN, SANDSTORM, SUN, HAIL (DoFieldEndTurnEffects, battle_util.c 624-711; after SAFEGUARD and WISH): a turn less unless the weather is permanent, then its line; a sandstorm or hail also
     // hits each battler in the end of the turn's order (BattleScript_DamagingWeatherLoop).
     let tick = |b: &mut Battle, permanent: u16| {
         if b.weather & permanent == 0 {
@@ -7568,6 +7601,44 @@ old {:?}", new.log, old.log);
     /// REFRESH clears a poison, burn or paralysis with its line, and fails with none. PSYCH UP copies the
     /// target's stages. OVERHEAT always lowers the user's SP. ATK by two after its hit. ANCIENT POWER raises
     /// all five of the user's stats one in ten times.
+    /// Engine tail: WISH comes true at the end of the next turn, not this one: half the most HP back with FireRed's two
+    /// lines naming who wished; only the first line at full HP; a second WISH while one is pending fails.
+    #[test]
+    fn wish_comes_true_at_the_end_of_the_next_turn() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_WISH"), "{:?}", missing(&all, "MOVE_WISH", BUILT));
+        let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_WISH"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        (b.mons[0].stats[0], b.mons[0].hp) = (101, 10);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.wish_counter[0], 2);
+        // A second wish while one is pending fails.
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(lines(&b).last().map(String::as_str), Some("But it failed!"));
+        // The end of this turn: nothing yet.
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!((b.mons[0].hp, b.wish_counter[0]), (10, 1));
+        // The end of the next: half of 101 (50) back, with both lines.
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!((b.mons[0].hp, b.wish_counter[0]), (60, 0));
+        let l = lines(&b);
+        assert!(l.iter().any(|x| x == "BULBASAUR's WISH came true!") && l.iter().any(|x| x == "BULBASAUR regained health!"), "{l:?}");
+        // At full HP: only the first line.
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        b.mons[0].hp = 101;
+        end_of_turn(&mut b, &all).unwrap();
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        let l = lines(&b);
+        assert!(l.iter().any(|x| x == "BULBASAUR's WISH came true!") && !l.iter().any(|x| x.contains("regained")), "{l:?}");
+    }
+
     /// Engine tail: RECYCLE gives back the item the user used up, with FireRed's line, only while it holds none; with
     /// nothing used up, or holding an item again, it fails.
     #[test]

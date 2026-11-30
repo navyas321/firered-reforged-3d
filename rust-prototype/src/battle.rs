@@ -1884,6 +1884,12 @@ pub struct Battle {
     /// FireRed side timers: zero is inactive; Safeguard is initialized to five.
     #[serde(default)]
     pub safeguard_turns: [u8; 2],
+    /// gWishFutureKnock.wishCounter: the turns until a WISH comes true (2 when made, ENDTURN_WISH counts down).
+    #[serde(default)]
+    pub wish_counter: [u8; 2],
+    /// The name the line gives the one who wished (PREPARE_MON_NICK_WITH_PREFIX_BUFFER of wishMonId).
+    #[serde(default)]
+    pub wish_name: [String; 2],
     /// gLockedMoves: the move a side is locked into while STATUS2_MULTIPLETURNS or STATUS2_RECHARGE is on (the new
     /// engine's two-turn and recharge moves, M3); and gDisableStructs[].rechargeTimer.
     #[serde(default)]
@@ -2185,6 +2191,8 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            wish_counter: [0; 2],
+            wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
@@ -2274,6 +2282,8 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            wish_counter: [0; 2],
+            wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
@@ -2351,6 +2361,8 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            wish_counter: [0; 2],
+            wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
