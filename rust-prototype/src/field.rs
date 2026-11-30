@@ -54,7 +54,15 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, the party's count, the Mystery Gift card's check. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 5] = ["GetProfOaksRatingMessage", "HasAllMons", "ShouldTryRematchBattle", "CalculatePlayerPartyCount", "ValidateSavedWonderCard"];
+pub const VM_SPECIALS: [&str; 7] = [
+    "GetProfOaksRatingMessage",
+    "HasAllMons",
+    "ShouldTryRematchBattle",
+    "CalculatePlayerPartyCount",
+    "ValidateSavedWonderCard",
+    "GetPCBoxToSendMon",
+    "ShouldShowBoxWasFullMessage",
+];
 impl Data {
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/field.json"))
@@ -785,6 +793,23 @@ impl Vm {
                         state.events.var_set(result, 0)?;
                         return Ok(None);
                     }
+                    // GetPCBoxToSendMon (field_specials.c 1980-1983): the box last sent to before this send.
+                    "GetPCBoxToSendMon" => {
+                        state.events.var_set(result, u16::from(state.pc_box_to_send_mon))?;
+                        return Ok(None);
+                    }
+                    // ShouldShowBoxWasFullMessage (field_specials.c 1985-1993): once per destination box, and only when it
+                    // is not the box the player has open.
+                    "ShouldShowBoxWasFullMessage" => {
+                        use crate::core::{FLAG_SHOWN_BOX_WAS_FULL_MESSAGE, VAR_PC_BOX_TO_SEND_MON};
+                        let show = !state.events.flag_get(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE)
+                            && u16::from(state.storage.current_box) != state.events.var_get(VAR_PC_BOX_TO_SEND_MON)?;
+                        if show {
+                            state.events.flag_set(FLAG_SHOWN_BOX_WAS_FULL_MESSAGE);
+                        }
+                        state.events.var_set(result, u16::from(show))?;
+                        return Ok(None);
+                    }
                     // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
                     "CalculatePlayerPartyCount" => {
                         state.events.var_set(result, state.party.len() as u16)?;
@@ -972,6 +997,13 @@ impl Vm {
                     trainer: self.battle_trainer,
                     flags: self.battle_flags,
                 }));
+            }
+            // ScrCmd_bufferboxname (scrcmd.c 1725-1732): the box's name (a variable's box) into a string.
+            "bufferboxname" => {
+                let i = self.byte(data)? as usize;
+                let box_id = usize::from(self.value(data, state)?);
+                let name = state.storage.names.get(box_id).cloned().unwrap_or_default();
+                *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
             }
             // ScrCmd_erasebox (scrcmd.c 1494-1503): its four bytes read, nothing else; FireRed's own body is commented
             // out.
@@ -1701,5 +1733,83 @@ mod tests {
         let shown = talk_to_oak(&field, &core, &mut state);
         assert!(shown.contains(&field.labels["PalletTown_ProfessorOaksLab_Text_ReceivedFivePokeBalls"]), "{shown:?}");
         assert_eq!(held(&state), 5);
+    }
+
+
+    /// Buys MAGIKARP from Route 4 Center's seller as the field runs the script: YES to buying, NO to a nickname, the
+    /// player a boy. The texts shown (by address) and the strings at the end.
+    fn buy_magikarp(field: &Data, core: &crate::core::Data, state: &mut State) -> (Vec<u32>, [String; 3]) {
+        let mut vm = Vm::start(field, "Route4_PokemonCenter_1F_EventScript_MagikarpSalesman").unwrap();
+        let (mut shown, mut answers) = (Vec::new(), 0);
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return (shown, vm.strings.clone()),
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::PlayerGender) => {
+                    state.events.var_set(0x800d, 0).unwrap();
+                }
+                Step::Host(Host::YesNo(..)) => {
+                    state.events.var_set(0x800d, u16::from(answers == 0)).unwrap();
+                    answers += 1;
+                }
+                Step::Host(Host::Special { destination, .. }) => {
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("the seller's script did not end");
+    }
+
+    /// MAGIKARP's seller with the team full: the MAGIKARP goes to the PC as SendMonToPC sends it, and FireRed's line says
+    /// where (bufferboxname). With the open box's room: "sent to BOX1". With the open box full: it goes to the next box
+    /// and FireRed says the box was full, naming the box it was last sent to (GetPCBoxToSendMon) and the one it went to,
+    /// once (ShouldShowBoxWasFullMessage). Money goes down by 500 each time.
+    #[test]
+    fn magikarp_s_seller_sends_to_the_pc_when_the_team_is_full() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let (magikarp, rattata) = (core.ids["SPECIES_MAGIKARP"], core.ids["SPECIES_RATTATA"]);
+        let fresh = || {
+            let mut state = State::new(&core, 42, 1234);
+            state.money = 1000;
+            while state.party.len() < 6 {
+                let mon = crate::core::Pokemon::create(&core, &mut state.rng, rattata, 5, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+                state.party.push(mon);
+            }
+            state
+        };
+        let in_box = |state: &State, b: usize| state.storage.boxes[b].iter().flatten().filter(|m| m.species == magikarp).count();
+        // The open box has room.
+        let mut state = fresh();
+        assert_eq!(state.storage.names[0], "BOX1", "FireRed's box name");
+        let (shown, strings) = buy_magikarp(&field, &core, &mut state);
+        assert_eq!((in_box(&state, 0), state.money), (1, 500));
+        assert_eq!(strings[0], "BOX1");
+        assert!(shown.contains(&field.labels["Text_MonSentToBoxInSomeonesPC"]), "{shown:?}");
+        // The open box is full: the next one, and the line that the box was full.
+        let mut state = fresh();
+        let filler = state.party[0].clone();
+        for slot in state.storage.boxes[0].iter_mut() {
+            *slot = Some(filler.clone().into());
+        }
+        let (shown, strings) = buy_magikarp(&field, &core, &mut state);
+        assert_eq!((in_box(&state, 1), state.money), (1, 500));
+        assert_eq!((strings[0].as_str(), strings[2].as_str()), ("BOX2", "BOX1"), "sent to BOX2, BOX1 was full");
+        assert!(shown.contains(&field.labels["Text_MonSentToBoxSomeonesBoxFull"]), "{shown:?}");
+        assert!(state.events.flag_get(crate::core::FLAG_SHOWN_BOX_WAS_FULL_MESSAGE), "said once");
+    }
+
+    /// A box never renamed is FireRed's BOX1 to BOX14; a save from before held "Box n" for it and gets FireRed's, a name
+    /// the player gave is kept.
+    #[test]
+    fn a_box_never_renamed_has_firered_s_name() {
+        let mut storage = crate::core::PokemonStorage::default();
+        assert_eq!((storage.names[0].as_str(), storage.names[13].as_str()), ("BOX1", "BOX14"));
+        storage.names[2] = "Box 3".into();
+        storage.names[3] = "FISH".into();
+        storage.names[4] = "Box 9".into();
+        storage.firered_box_names();
+        assert_eq!((storage.names[2].as_str(), storage.names[3].as_str(), storage.names[4].as_str()), ("BOX3", "FISH", "Box 9"));
     }
 }
