@@ -131,11 +131,11 @@ impl Catalog {
     pub(super) fn float_height(&self, key: &str) -> f32 {
         self.0.get(key).map_or(0., |m| m.float_m)
     }
-    /// FT-8: the moment of the kind's Idle clip a portrait holds, in seconds (0 when the import did not say).
     /// FT-9: the kind's turning envelope (radius, lowest, highest; metres, at the size it is drawn), when the import wrote it.
     pub(super) fn turn_envelope(&self, key: &str) -> Option<(f32, f32, f32)> {
         self.0.get(key).and_then(|m| m.turn.map(|(r, lo, hi)| (r * m.scale, lo * m.scale, hi * m.scale)))
     }
+    /// FT-8: the moment of the kind's Idle clip a portrait holds, in seconds (0 when the import did not say).
     pub(super) fn portrait_s(&self, key: &str) -> f32 {
         self.0.get(key).map_or(0., |m| m.portrait_s)
     }
@@ -785,7 +785,7 @@ pub(super) fn setup(
     c.insert_resource(Kit { ready: kit.exists() });
 }
 /// FT-9: the manifest's `turn_radius_m`, `turn_low_m`, `turn_high_m`, when all three are there and make a cylinder.
-fn turn_envelope(entry: &serde_json::Value) -> Option<(f32, f32, f32)> {
+pub(super) fn turn_envelope(entry: &serde_json::Value) -> Option<(f32, f32, f32)> {
     let get = |k: &str| entry[k].as_f64().map(|v| v as f32).filter(|v| v.is_finite());
     let (r, lo, hi) = (get("turn_radius_m")?, get("turn_low_m")?, get("turn_high_m")?);
     (r > 0. && hi > lo).then_some((r, lo, hi))

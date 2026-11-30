@@ -161,6 +161,10 @@ pub(super) fn update(
     let boxes = |c: &mut Commands| portraits::unbox(c, children.iter_descendants(model).filter(|p| meshes.contains(*p)));
     match m.phase {
         Phase::Waiting => {
+            // An import from before FT-9 holds the start of its idle, as before FT-9 (its framing comes from that pose).
+            if let (Some(t), Ok((mut r, _))) = (held_at(m.framed_by_envelope), roots.get_mut(model)) {
+                r.hold_at(t);
+            }
             // Shown the frame the model has appeared, as before FT-9.
             if !roots.get(model).is_ok_and(|(r, v)| r.animated() && v.get()) {
                 return;
@@ -185,6 +189,9 @@ pub(super) fn update(
         }
         Phase::Shown => {
             m.frames += 1;
+            if let (Some(t), Ok((mut r, _))) = (held_at(m.framed_by_envelope), roots.get_mut(model)) {
+                r.hold_at(t);
+            }
             if m.frames == REBOX_FRAMES {
                 boxes(&mut c);
             }
@@ -208,7 +215,7 @@ pub(super) fn update(
             }
             if m.sample >= IDLE_MOMENTS * ANGLES {
                 if let Ok((mut r, _)) = roots.get_mut(model) {
-                    r.hold(None);
+                    r.hold(held_at(m.framed_by_envelope));
                 }
                 if let Ok((mut t, _)) = transforms.get_mut(model) {
                     t.rotation = Quat::IDENTITY;
@@ -237,6 +244,13 @@ pub(super) fn update(
     }
 }
 
+/// The pose a shown model holds: none for a model framed by its import's turning envelope (it plays its idle: the
+/// envelope holds every moment of it); the start of its idle for one from an import before FT-9, as before FT-9, since
+/// its framing comes from that one pose's boxes.
+pub(super) fn held_at(framed_by_envelope: bool) -> Option<f32> {
+    (!framed_by_envelope).then_some(0.)
+}
+
 /// A check moment's copy: its box of drawn pixels.
 fn copied(event: On<ScreenshotCaptured>, mut m: ResMut<DexModel>) {
     if m.asked != Some(event.entity) {
@@ -251,6 +265,17 @@ fn copied(event: On<ScreenshotCaptured>, mut m: ResMut<DexModel>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An import without the envelope (a player whose Let's Go files were not found at update) is held at the start of
+    /// its idle, as before FT-9; one with it plays its idle.
+    #[test]
+    fn a_model_without_its_envelope_is_held_as_before_ft9() {
+        let row = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let old = row(r#"{"key": "magnemite", "idle_s": 2.0}"#);
+        let new = row(r#"{"key": "magnemite", "idle_s": 2.0, "turn_radius_m": 0.5, "turn_low_m": 0.8, "turn_high_m": 1.4}"#);
+        assert_eq!(held_at(super::super::models::turn_envelope(&old).is_some()), Some(0.), "no envelope: held");
+        assert_eq!(held_at(super::super::models::turn_envelope(&new).is_some()), None, "with it: playing");
+    }
 
     #[test]
     fn the_check_moments_cover_the_idle_and_the_whole_turn() {
