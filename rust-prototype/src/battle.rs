@@ -1692,6 +1692,10 @@ pub struct Battle {
     /// gDisableStructs[].disabledMove and disableTimer: the move DISABLE shut off and its turns left.
     #[serde(default)]
     pub disabled_move: [Option<String>; 2],
+    /// gBattleStruct->choicedMove: the move a CHOICE BAND holds its holder to (MOVEEND_CHOICE_MOVE sets it, a send-in
+    /// clears it, battle_main.c 2426-2427 and 2490-2491). Set only by the engine (D-275).
+    #[serde(default)]
+    pub choiced_move: [Option<String>; 2],
     #[serde(default)]
     pub disable_timer: [u8; 2],
     /// gDisableStructs[].tauntTimer: TAUNT's turns left (no move without power while it runs).
@@ -1889,6 +1893,7 @@ impl Battle {
             party_others: Default::default(),
             charge_timer: [0; 2],
             disabled_move: [None, None],
+            choiced_move: [None, None],
             disable_timer: [0; 2],
             taunt_timer: [0; 2],
             encored_move: [None, None],
@@ -1957,6 +1962,7 @@ impl Battle {
             party_others: Default::default(),
             charge_timer: [0; 2],
             disabled_move: [None, None],
+            choiced_move: [None, None],
             disable_timer: [0; 2],
             taunt_timer: [0; 2],
             encored_move: [None, None],
@@ -2021,6 +2027,7 @@ impl Battle {
             party_others: Default::default(),
             charge_timer: [0; 2],
             disabled_move: [None, None],
+            choiced_move: [None, None],
             disable_timer: [0; 2],
             taunt_timer: [0; 2],
             encored_move: [None, None],
@@ -2571,6 +2578,7 @@ impl Battle {
         self.charge_timer[side] = 0;
         self.disabled_move[side] = None;
         self.disable_timer[side] = 0;
+        self.choiced_move[side] = None;
         self.taunt_timer[side] = 0;
         self.encored_move[side] = None;
         self.encore_pos[side] = 0;
@@ -2683,13 +2691,32 @@ impl Battle {
         }
     }
     /// CheckMoveLimitations' answer (battle_util.c 361-404): every move out of PP, DISABLEd, (TORMENT) the last
-    /// one used or (TAUNT) without power (IMPRISON and CHOICE BAND, its other limits, are not built).
+    /// one used, (TAUNT) without power or (CHOICE BAND) not the move it holds to (IMPRISON, its other limit, is not
+    /// built).
     fn no_usable_move(&self, side: usize) -> bool {
         (0..self.mons[side].moves.len()).all(|i| self.mons[side].pp[i] == 0 || self.is_limited(side, i))
     }
-    /// Whether DISABLE, TORMENT, TAUNT or ENCORE rules out slot `i` of `side` (CheckMoveLimitations without PP).
+    /// Whether DISABLE, TORMENT, TAUNT, ENCORE or a CHOICE BAND rules out slot `i` of `side` (CheckMoveLimitations
+    /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
+            || self.is_choiced_out(side, i)
+    }
+    /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
+    /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
+    pub(crate) fn is_choiced_out(&self, side: usize, i: usize) -> bool {
+        self.choiced_move[side].as_ref().is_some_and(|c| self.mons[side].moves.get(i) != Some(c))
+            && crate::engine::active()
+                .filter(|_| self.flags & 3 == 3)
+                .and_then(|all| crate::engine::mon_held(all, &self.mons[side]))
+                .is_some_and(|h| h.effect == "HOLD_EFFECT_CHOICE_BAND")
+    }
+    /// VARIOUS_UPDATE_CHOICE_MOVE_ON_LVL_UP (battle_script_commands.c 6098-6117): after a move is forgotten for a new
+    /// one in battle, the hold ends if the move it held to is gone.
+    pub fn update_choice_after_learning(&mut self, side: usize) {
+        if self.choiced_move[side].as_ref().is_some_and(|c| !self.mons[side].moves.contains(c)) {
+            self.choiced_move[side] = None;
+        }
     }
     /// ENCORE in CheckMoveLimitations (battle_util.c 394-396): while it runs, every move but the encored one.
     fn is_encored_out(&self, side: usize, i: usize) -> bool {
@@ -3245,6 +3272,12 @@ impl Battle {
             }
             if self.is_taunted_out(0, player_slot) {
                 refusal = Some(format!("{name} can't use {m} after the TAUNT!"));
+            }
+            // CHOICE BAND (345-351), after IMPRISON (not built): sText_ItemAllowsOnlyYMove with gCurrentMove the move
+            // it holds to.
+            if self.is_choiced_out(0, player_slot) {
+                let held = self.choiced_move[0].as_deref().unwrap_or("").trim_start_matches("MOVE_").replace('_', " ");
+                refusal = Some(format!("{}'s effect allows only {held} to be used!", self.mons[0].held_item_name.to_uppercase()));
             }
             if let Some(refusal) = refusal {
                 return Err(refusal);

@@ -1733,6 +1733,20 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     if matches!(r.moveend_state, 2 | 5) && synchronize(b, &mut r, at_attacker) {
                         (shown, synced) = (true, true);
                     }
+                    // MOVEEND_CHOICE_MOVE (4142-4163): an obeying CHOICE BAND holder not yet held to a move is held to the
+                    // one chosen (no called move is built, so gChosenMove is the move), never STRUGGLE, and not a BATON
+                    // PASS that worked; then the hold ends if the move is no longer its own.
+                    if r.moveend_state == 6 {
+                        let band = built_held(b, data, actor).is_some_and(|h| h.effect == "HOLD_EFFECT_CHOICE_BAND");
+                        if r.obeys && band && r.move_id != battle::STRUGGLE && b.choiced_move[actor].is_none()
+                            && !(r.mv.effect == "EFFECT_BATON_PASS" && r.out.result & FAILED == 0)
+                        {
+                            b.choiced_move[actor] = Some(r.move_id.clone());
+                        }
+                        if b.choiced_move[actor].as_ref().is_some_and(|c| !b.mons[actor].moves.contains(c)) {
+                            b.choiced_move[actor] = None;
+                        }
+                    }
                     // MOVEEND_ON_DAMAGE_ABILITIES (4126-4130): the target's contact ability, the state going on.
                     if r.moveend_state == 3 {
                         if let Some(label) = on_damage_ability(b, data, &mut r) {
@@ -3891,7 +3905,7 @@ mod tests {
         assert!(plain > 0);
         assert_eq!(egg, plain * 150 / 100);
         // A battle today's rules play (an unbuilt item in it) gets no egg (review F1, D-221).
-        assert_eq!(gained(true, Some("ITEM_CHOICE_BAND")), plain);
+        assert_eq!(gained(true, Some("ITEM_UP_GRADE")), plain);
     }
 
     /// D-275 hooks at MOVEEND_KINGSROCK_SHELLBELL: a faster PIKACHU's KING'S ROCK (10) flinches the slower foe about
@@ -3926,7 +3940,7 @@ mod tests {
     }
 
     /// The battle gate with held items (D-275): no item or a built one keeps a battle on the engine; one whose effect is
-    /// not built yet (CHOICE BAND: its lock) gives it to today's rules.
+    /// not built yet (UP-GRADE: trading is not built) gives it to today's rules.
     #[test]
     fn a_held_item_not_built_keeps_the_battle_off_the_engine() {
         let (d, all) = data();
@@ -3937,8 +3951,56 @@ mod tests {
         assert!(battle_whole(&b), "no items");
         b.mons[1].held_item = Some("ITEM_LEFTOVERS".into());
         assert!(battle_whole(&b), "a built item");
+        b.mons[0].held_item = Some("ITEM_UP_GRADE".into());
+        assert!(!battle_whole(&b), "UP-GRADE is not built");
         b.mons[0].held_item = Some("ITEM_CHOICE_BAND".into());
-        assert!(!battle_whole(&b), "CHOICE BAND's lock is not built");
+        assert!(battle_whole(&b), "CHOICE BAND, its lock built (part 5)");
+    }
+
+    /// Held items part 5 (D-275), CHOICE BAND's lock: the move its holder uses first is the only one it may choose
+    /// (MOVEEND_CHOICE_MOVE), the others refused with sText_ItemAllowsOnlyYMove (TrySetCantSelectMoveBattleScript) and
+    /// ruled out for STRUGGLE's question (CheckMoveLimitations); a send-in ends it, and so does forgetting the move.
+    /// Without the band, nothing is held.
+    #[test]
+    fn choice_band_holds_its_holder_to_one_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let fight = |item: Option<(&str, &str)>| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 40, &["MOVE_QUICK_ATTACK", "MOVE_TAIL_WHIP"], &all);
+            b.mons[1] = mon(&d, "Rattata", 10, &["MOVE_TAIL_WHIP"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            if let Some((id, name)) = item {
+                b.mons[0].held_item = Some(id.into());
+                b.mons[0].held_item_name = name.into();
+            }
+            set_on(true);
+            assert!(battle_whole(&b));
+            b.play(&d, 0).unwrap();
+            let refused = b.play(&d, 1).err();
+            set_on(false);
+            (b, refused)
+        };
+        let (mut b, refused) = fight(Some(("ITEM_CHOICE_BAND", "CHOICE BAND")));
+        assert_eq!(b.choiced_move[0].as_deref(), Some("MOVE_QUICK_ATTACK"));
+        assert_eq!(refused.as_deref(), Some("CHOICE BAND's effect allows only QUICK ATTACK to be used!"));
+        set_on(true);
+        assert!(b.is_limited(0, 1) && !b.is_limited(0, 0));
+        set_on(false);
+        // Forgetting the move it is held to ends the hold (VARIOUS_UPDATE_CHOICE_MOVE_ON_LVL_UP).
+        let mut learned = b.clone();
+        learned.mons[0].moves[0] = "MOVE_THUNDER_SHOCK".into();
+        learned.update_choice_after_learning(0);
+        assert_eq!(learned.choiced_move[0], None);
+        // A send-in ends it.
+        let again = b.mons[0].clone();
+        b.send_in(0, again);
+        assert_eq!(b.choiced_move[0], None);
+        // No band: both moves, nothing held.
+        let (b, refused) = fight(None);
+        assert_eq!((b.choiced_move[0].as_deref(), refused), (None, None));
     }
 
     /// D-275 hooks on switching in: a WHITE HERB holder that comes in with a lowered stage (as BATON PASS will pass

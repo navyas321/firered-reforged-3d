@@ -152,6 +152,8 @@ impl Screen {
             if let Ok(fresh) = firered_native_prototype::battle::Mon::from_pokemon(&self.data, data, mon) {
                 self.battle.mons[0].moves = fresh.moves;
                 self.battle.mons[0].pp = fresh.pp;
+                // VARIOUS_UPDATE_CHOICE_MOVE_ON_LVL_UP: a CHOICE BAND's hold ends with the move it held to.
+                self.battle.update_choice_after_learning(0);
             }
         }
         if let Some(next) = self.learn.front() {

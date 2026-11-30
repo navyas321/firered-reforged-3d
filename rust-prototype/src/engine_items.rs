@@ -41,7 +41,7 @@ pub const BUILT: &[&str] = &[
     "HOLD_EFFECT_RESTORE_HP", "HOLD_EFFECT_RESTORE_PP", "HOLD_EFFECT_CURE_PAR", "HOLD_EFFECT_CURE_PSN",
     "HOLD_EFFECT_CURE_BRN", "HOLD_EFFECT_CURE_FRZ", "HOLD_EFFECT_CURE_SLP", "HOLD_EFFECT_CURE_CONFUSION",
     "HOLD_EFFECT_CURE_STATUS", "HOLD_EFFECT_CURE_ATTRACT",
-    // Part 2. CHOICE_BAND is not here: its Attack is (stat_items) but its move lock is not.
+    // Part 2 (CHOICE_BAND's Attack is in stat_items; it is listed with its lock, part 5).
     "HOLD_EFFECT_THICK_CLUB", "HOLD_EFFECT_METAL_POWDER", "HOLD_EFFECT_LIGHT_BALL", "HOLD_EFFECT_DEEP_SEA_TOOTH",
     "HOLD_EFFECT_DEEP_SEA_SCALE", "HOLD_EFFECT_SOUL_DEW", "HOLD_EFFECT_FOCUS_BAND", "HOLD_EFFECT_LUCKY_EGG",
     "HOLD_EFFECT_LEFTOVERS",
@@ -53,6 +53,8 @@ pub const BUILT: &[&str] = &[
     // Part 4: turn order, accuracy, critical hits, KING'S ROCK, SHELL BELL.
     "HOLD_EFFECT_QUICK_CLAW", "HOLD_EFFECT_EVASION_UP", "HOLD_EFFECT_SCOPE_LENS", "HOLD_EFFECT_LUCKY_PUNCH",
     "HOLD_EFFECT_STICK", "HOLD_EFFECT_FLINCH", "HOLD_EFFECT_SHELL_BELL",
+    // Part 5: CHOICE_BAND's move lock (its Attack was part 2's).
+    "HOLD_EFFECT_CHOICE_BAND",
 ];
 
 /// Whether a held item's effect is built (the gate's question); no item or HOLD_EFFECT_NONE is.
@@ -497,10 +499,10 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), BUILT.len());
-        assert_eq!(BUILT.len(), 56);
-        assert!(!BUILT.contains(&"HOLD_EFFECT_CHOICE_BAND"), "its move lock is not built");
+        assert_eq!(BUILT.len(), 57);
+        assert!(BUILT.contains(&"HOLD_EFFECT_CHOICE_BAND"), "its move lock is built (part 5)");
         assert!(built(None) && built(Some(&h("HOLD_EFFECT_FIGHTING_POWER", 10))));
-        assert!(!built(Some(&h("HOLD_EFFECT_EXP_SHARE", 0))), "not built yet");
+        assert!(!built(Some(&h("HOLD_EFFECT_UP_GRADE", 0))), "not built: trading is not");
     }
 
     /// pokemon.c 2450-2461: BLACK BELT (10) raises Attack by a tenth for a FIGHTING move only, rounding down; a
