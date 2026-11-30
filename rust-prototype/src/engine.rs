@@ -7050,6 +7050,39 @@ old {:?}", new.log, old.log);
         assert_eq!(battle::weather_speed(&m, 1 << 5, false), battle::stage(m.stats[3] * 2, m.stages[2]));
     }
 
+    /// MA-2 (MM-1, MM-4): an added move that is one of FireRed's effects with numbers is a row of the table under
+    /// Modern only, with its name, and runs FireRed's script: DRAIN PUNCH is ABSORB's at 75 power (FIGHTING,
+    /// physical under the split), and gives back half the HP the hit took with FireRed's line. FireRed original
+    /// has no such row and claims none of them; every Class A row is claimed under Modern.
+    #[test]
+    fn an_added_class_a_move_is_a_firered_effect_under_modern_only() {
+        let (d, fire) = data();
+        assert!(!fire.moves.contains_key("MOVE_DRAIN_PUNCH") && !claims(&fire, "MOVE_DRAIN_PUNCH", false));
+        let (d, all) = (d.with_modern_numbers().unwrap(), fire.with_modern_numbers().unwrap());
+        let rows = battle::modern_class_a()["rows"].as_object().unwrap();
+        assert!(rows.len() > 60, "{}", rows.len());
+        for id in rows.keys() {
+            assert!(claims(&all, id, true), "{id}: not claimed under Modern: {:?}", missing(&all, id, BUILT));
+        }
+        let m = &all.moves["MOVE_DRAIN_PUNCH"];
+        assert_eq!((m.effect.as_str(), m.power, m.kind.as_str()), ("EFFECT_ABSORB", 75, "TYPE_FIGHTING"));
+        assert_eq!(battle::category("MOVE_DRAIN_PUNCH"), Some(battle::Category::Physical));
+        assert_eq!(all.move_names["MOVE_DRAIN_PUNCH"], "DRAIN PUNCH");
+        let mut b = Battle::new(&d, 6);
+        (b.flags, b.split) = (3, true);
+        b.mons[0] = mon(&d, "Bulbasaur", 40, &["MOVE_DRAIN_PUNCH"], &all);
+        b.mons[1] = mon(&d, "Charmander", 30, &["MOVE_GROWL"], &all);
+        (b.mons[1].stats[0], b.mons[1].hp, b.mons[0].hp) = (999, 999, 1);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let dealt = 999 - b.mons[1].hp;
+        assert!(dealt > 2, "{:?}", b.log);
+        assert_eq!(b.mons[0].hp, 1 + dealt / 2);
+        let flat: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+        assert!(flat.iter().any(|l| l == "BULBASAUR used DRAIN PUNCH!"), "{flat:?}");
+        assert_eq!(flat.last().map(String::as_str), Some("Foe CHARMANDER had its energy drained!"), "{flat:?}");
+    }
+
     /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)
     /// with "had its energy drained!"; against LIQUID OOZE the user loses that much instead ("It sucked up the
     /// LIQUID OOZE!"). DREAM EATER works only on a sleeping foe ("wasn't affected!" otherwise, one PP spent).
