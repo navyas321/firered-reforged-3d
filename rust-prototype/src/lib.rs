@@ -716,19 +716,16 @@ pub struct Game {
     continuous: bool,
     pending_potion: bool,
 }
-/// Where FireRed starts a new game (design BL-2859 V-8, 0.9.0 C-2): Red's room, new_game.c WarpToPlayersRoom's tile,
-/// facing south (overworld.c GetAdjustedInitialDirection: a warp with no direction onto plain floor).
-pub const NEW_GAME_MAP: &str = "PalletTown_PlayersHouse_2F";
-pub const NEW_GAME_CELL: Cell = Cell(6, 6);
-
 impl Game {
-    /// A new game where FireRed starts one: Red's room, its tile and facing; Pallet Town in an import without it.
-    pub fn new_game(world: &World) -> Self {
-        match world.maps.iter().find(|m| m.source == NEW_GAME_MAP) {
-            Some(m) => {
-                let mut g = Self::new(world, &m.id);
-                g.position = NEW_GAME_CELL;
-                g.elevation = m.elevation(NEW_GAME_CELL);
+    /// A new game, Story or Free play, where FireRed starts one (design BL-2859 V-8, 0.9.0 C-2): the map and tile of
+    /// new_game.c WarpToPlayersRoom as the intro import holds them (the one source), facing south (overworld.c
+    /// GetAdjustedInitialDirection: a warp with no direction onto plain floor); Pallet Town in a world without it.
+    pub fn new_game(world: &World, intro: &intro::Intro) -> Self {
+        match intro.start_in(world) {
+            Some((map, cell)) => {
+                let mut g = Self::new(world, &map);
+                g.position = cell;
+                g.elevation = world.map(&map).elevation(cell);
                 g.facing = SOUTH;
                 g
             }
