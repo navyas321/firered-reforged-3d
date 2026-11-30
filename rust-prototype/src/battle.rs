@@ -2926,6 +2926,14 @@ impl Battle {
         a = a * low * status / 100;
         Ok(a)
     }
+    /// The player's use of a BAG item takes the turn (B_ACTION_USE_ITEM): HandleAction_UseItem (battle_main.c 4150-4172),
+    /// which ends the FURY CUTTER count and DESTINY BOND, then the item's script on the engine, BattleScript_PlayerUseItem.
+    /// The item's own effect was worked out by the bag (item_use), as FireRed's menus do; the foe's turn follows
+    /// (`enemy_turn`).
+    pub fn use_item(&mut self, _data: &Data) -> Result<(), String> {
+        self.end_action_by_player();
+        crate::engine::player_uses_item(self, engine_data()?)
+    }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.

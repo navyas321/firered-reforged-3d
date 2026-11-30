@@ -61,14 +61,15 @@ pub(super) fn shown(session: &persistence::Session) -> Shown {
 }
 
 /// A or B (Space, Enter, Shift, Backspace, Esc) closes the card.
-pub(super) fn controls(mut card: ResMut<TrainerCard>, keys: Res<ButtonInput<KeyCode>>) {
+pub(super) fn controls(mut card: ResMut<TrainerCard>, keys: Res<ButtonInput<KeyCode>>, mut hand: ResMut<super::hand_back::HandBack>) {
     card.just_closed = false;
-    if !card.open {
+    if !card.open || hand.keys_used() {
         return;
     }
     if [KeyCode::Space, KeyCode::Enter, KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape].iter().any(|k| keys.just_pressed(*k)) {
         card.open = false;
         card.just_closed = true;
+        hand.by_key();
     }
 }
 
