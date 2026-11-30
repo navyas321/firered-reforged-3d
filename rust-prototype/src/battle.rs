@@ -451,6 +451,9 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET) on the player's own Pokemon in battle, 0 on the foe's: what
+    /// FireRed's badge boosts read (ShouldGetStatBadgeBoost, pokemon.c 2381-2382: the player's side only).
+    pub badges: u8,
     /// FLASH FIRE's flag (gBattleResources->flags RESOURCE_FLAG_FLASH_FIRE, include/battle.h 137): set when it took a
     /// FIRE move; cleared at the battle's start, every coming in (SwitchInClearSetData, BATON PASS too) and a faint.
     pub flash_fire: bool,
@@ -544,6 +547,7 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            badges: 0,
             flash_fire: false,
         }
     }
@@ -691,6 +695,7 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            badges: 0,
             flash_fire: false,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
@@ -1623,6 +1628,12 @@ pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
     let doubled = (mon.ability == 33 && weather & 0b111 != 0) || (mon.ability == 34 && weather & (0b11 << 5) != 0);
     let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
     let mut speed = stage(base, mon.stages[2]);
+    // THUNDERBADGE (GetWhoStrikesFirst, battle_main.c 3442-3446, 3467-3471): the player's Pokemon's speed times 1.1,
+    // after its stage and before MACHO BRACE and paralysis; under FireRed's rules only (today's games have no badge
+    // boosts, S-8).
+    if !modern_status && mon.badges & (1 << 2) != 0 {
+        speed = speed * 110 / 100;
+    }
     if mon.status & (1 << 6) != 0 {
         speed /= if modern_status { 2 } else { 4 };
     }
@@ -2104,6 +2115,9 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// The player's badges (bit n: FLAG_BADGE0{n+1}_GET), given by the field (Battle::set_badges); every Pokemon of
+    /// the player's that comes in carries them (Mon::badges).
+    pub badges: u8,
     /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
     /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
     pub not_first_strike: [bool; 2],
@@ -2411,6 +2425,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -2537,6 +2552,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -2650,6 +2666,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            badges: 0,
             not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
@@ -3090,13 +3107,24 @@ impl Battle {
             self.sure_hit_by[side ^ 1] = Some(side);
         }
     }
+    /// The player's badges for this battle (bit n: FLAG_BADGE0{n+1}_GET), on the battle and on the player's Pokemon in
+    /// it and in its party (S-8). The field gives them as a battle starts.
+    pub fn set_badges(&mut self, badges: u8) {
+        self.badges = badges;
+        self.mons[0].badges = badges;
+        for m in &mut self.party_order[0] {
+            m.badges = badges;
+        }
+    }
     pub fn enter(&mut self, side: usize, mon: Mon) {
         self.came_in[side] = Some(mon.clone());
         self.last_printed[side] = None;
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
+        let badges = if side == 0 { self.badges } else { 0 };
         let new = &mut self.mons[side];
+        new.badges = badges;
         new.flash_fire = false;
         new.stages = [6; 7];
         new.status2 = 0;
