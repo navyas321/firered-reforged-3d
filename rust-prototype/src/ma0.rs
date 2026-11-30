@@ -264,7 +264,10 @@ fn events(lines: &[String]) -> Vec<String> {
             // MIRROR MOVE with nothing to copy (STRINGID_MIRRORMOVEFAILED, E-1b).
             || l.contains("MIRROR MOVE failed")
             // OBLIVIOUS against ATTRACT ("prevents romance", STRINGID_PKMNPREVENTSROMANCEWITH): the simulator's gen3 "-fail".
-            || l.contains("prevents romance") {
+            || l.contains("prevents romance")
+            // Batch 4: CLEAR BODY ("prevents stat loss!") and HYPER CUTTER ("prevents ATTACK loss!"): the simulator's
+            // "-fail ... unboost [from] ability".
+            || (l.contains("prevents") && l.contains(" loss!")) {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect")
             // An ability that stops the move (D-376): LEVITATE's "makes GROUND moves miss" (B_MSG_GROUND_MISS) and
@@ -274,7 +277,9 @@ fn events(lines: &[String]) -> Vec<String> {
             // ineffective!"): the simulator's "-immune".
             || l.contains(" useless!") || l.contains(" ineffective!")
             // Batch 3: LIMBER and OWN TEMPO ("prevents paralysis", "prevents confusion").
-            || l.contains("prevents paralysis") || l.contains("prevents confusion") {
+            || l.contains("prevents paralysis") || l.contains("prevents confusion")
+            // Batch 4: INSOMNIA ("stayed awake using") and IMMUNITY ("prevents poisoning").
+            || l.contains("stayed awake using") || l.contains("prevents poisoning") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
         // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).
@@ -387,7 +392,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
                 if other_first { order.push(tag) } else { order.insert(0, tag) }
             }
         }
-        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else { Value::Null };
+        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else if b.weather & (1 << 7) != 0 { json!("hail") } else { Value::Null };
         turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "log": lines, "rolls_used": t.used,
             "p1": side(&b, 0, &name(&b, 0)), "p2": side(&b, 1, &name(&b, 1)),
             "field": { "weather": weather, "weather_turns": if weather.is_null() { Value::Null } else { json!(b.weather_turns) },
