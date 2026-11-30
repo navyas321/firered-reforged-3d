@@ -1,0 +1,79 @@
+"""Tests of the room importer's rules (import_letsgo_rooms.py) and the kind table's data (room-kinds.json, rooms.json).
+No game files needed. usage: python tools/letsgo/test_rooms.py"""
+import json
+import math
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROTO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+
+
+def load(name):
+    with open(os.path.join(PROTO, name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+class KindTable(unittest.TestCase):
+    def test_every_row_exists_and_has_a_class(self):
+        t = load("room-kinds.json")
+        for row in t["rows"]:
+            ts = t["tilesets"][row["tileset"]]
+            for i in row["ids"]:
+                n = int(i, 16)
+                self.assertTrue(ts["first"] <= n < ts["first"] + ts["count"], (row, i))
+            self.assertIn(row["kind"], t["kinds"])
+
+    def test_rc5_oaks_lab_chart_is_a_picture(self):
+        t = load("room-kinds.json")
+        rows = [r for r in t["rows"] if r["tileset"] == "secondary/lab" and "29f" in r["ids"]]
+        self.assertEqual([r["kind"] for r in rows], ["picture"])
+
+    def test_no_metatile_has_two_kinds(self):
+        seen = {}
+        for r in load("room-kinds.json")["rows"]:
+            for i in r["ids"]:
+                self.assertEqual(seen.setdefault((r["tileset"], i), r["kind"]), r["kind"])
+
+    def test_rooms_name_their_lets_go_room(self):
+        for r in load("rooms.json")["rooms"]:
+            self.assertRegex(r["letsgo"], r"^[a-z0-9]+/[a-z0-9_]+$")
+            self.assertIn(r["building"], ("house", "center", "mart", "gym", "gate", "other"))
+
+
+class Rules(unittest.TestCase):
+    def setUp(self):
+        try:
+            import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        except ImportError as e:
+            self.skipTest(f"importer packages missing: {e}")
+        self.R = R
+
+    def test_tokens(self):
+        self.assertEqual(self.R.tokens("bm_tv011"), {"bm", "tv"})
+        self.assertIn("spaceshuttle", self.R.tokens("object02_SpaceShuttle"))
+
+    def test_building_of(self):
+        b = self.R.building_of
+        self.assertEqual([b("t002pc01"), b("t002fs01"), b("t003gym"), b("r002g01"), b("t001r01")],
+                         ["center", "mart", "gym", "gate", "house"])
+
+    def test_a_quarter_turn_makes_east_face_south(self):
+        cols = {0: [(1.0, 0.0, 0.0), (0.0, 5.0, 0.0)]}
+        tris = [(0, (0, 1, 1), cols, [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)])]
+        out = self.R.turned(tris, 1, (0.0, 0.0))
+        p = out[0][2][0][0]
+        self.assertTrue(math.isclose(p[0], 0.0, abs_tol=1e-9) and math.isclose(p[2], 1.0), p)
+        self.assertEqual(out[0][3][0], (0.0, 0.0, 1.0))
+
+    def test_size_cost_prefers_the_nearer_size_and_a_tall_piece_for_a_tall_one(self):
+        small = ([0, 100], [0, 60], [0, 50])
+        tall = ([0, 100], [0, 180], [0, 50])
+        self.assertLess(self.R.size_cost(tall, 0, (1, 0.5, True)), self.R.size_cost(small, 0, (1, 0.5, True)))
+        self.assertEqual(self.R.size_cost(small, 0, (1, 0.5, False)), self.R.size_cost(small, 0, (1, 0.5)))
+
+
+if __name__ == "__main__":
+    unittest.main()

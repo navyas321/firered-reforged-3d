@@ -1,0 +1,2464 @@
+{
+ "_comment": "FA-5: what each FireRed room metatile is (kind; a piece is the touching cells of one kind on a map; its front is toward the cell it is used from, the room builder's rule). Made by tools/make_room_kinds.py from the planning session's names (research/furniture-work/names.txt) for the tilesets of the released stretch; do not edit by hand, change names.txt and make it again. 'unclear' rows stop their room's import.",
+ "tilesets": {
+  "primary/building": {
+   "first": 0,
+   "count": 640
+  },
+  "secondary/generic_building_1": {
+   "first": 640,
+   "count": 24
+  },
+  "secondary/generic_building_2": {
+   "first": 640,
+   "count": 184
+  },
+  "secondary/lab": {
+   "first": 640,
+   "count": 175
+  },
+  "secondary/mart": {
+   "first": 640,
+   "count": 67
+  },
+  "secondary/museum": {
+   "first": 640,
+   "count": 135
+  },
+  "secondary/pewter_gym": {
+   "first": 640,
+   "count": 101
+  },
+  "secondary/pokemon_center": {
+   "first": 640,
+   "count": 255
+  },
+  "secondary/school": {
+   "first": 640,
+   "count": 46
+  },
+  "secondary/viridian_gym": {
+   "first": 640,
+   "count": 84
+  }
+ },
+ "kinds": {
+  "void": {
+   "class": "structure"
+  },
+  "wall": {
+   "class": "structure"
+  },
+  "floor": {
+   "class": "structure"
+  },
+  "exit mat": {
+   "class": "structure"
+  },
+  "exit opening": {
+   "class": "structure"
+  },
+  "doorway": {
+   "class": "structure"
+  },
+  "stairs": {
+   "class": "structure"
+  },
+  "stairs up": {
+   "class": "structure"
+  },
+  "stairs down": {
+   "class": "structure"
+  },
+  "escalator up": {
+   "class": "structure"
+  },
+  "escalator down": {
+   "class": "structure"
+  },
+  "elevator door": {
+   "class": "structure"
+  },
+  "sea": {
+   "class": "structure"
+  },
+  "pool": {
+   "class": "structure"
+  },
+  "pier": {
+   "class": "structure"
+  },
+  "ship hull": {
+   "class": "structure"
+  },
+  "spin arrow": {
+   "class": "structure"
+  },
+  "stop pad": {
+   "class": "structure"
+  },
+  "warp pad": {
+   "class": "structure"
+  },
+  "hole": {
+   "class": "structure"
+  },
+  "gate": {
+   "class": "structure"
+  },
+  "electric barrier": {
+   "class": "structure"
+  },
+  "railing": {
+   "class": "structure"
+  },
+  "window": {
+   "class": "wall",
+   "letsgo": [
+    "window"
+   ]
+  },
+  "picture": {
+   "class": "wall",
+   "letsgo": [
+    "picture"
+   ]
+  },
+  "town map": {
+   "class": "wall",
+   "letsgo": [
+    "map",
+    "picture",
+    "board"
+   ]
+  },
+  "notice": {
+   "class": "wall",
+   "letsgo": [
+    "calendar",
+    "board",
+    "pamphlet",
+    "picture"
+   ]
+  },
+  "poster": {
+   "class": "wall",
+   "letsgo": [
+    "picture",
+    "board",
+    "poster"
+   ]
+  },
+  "blackboard": {
+   "class": "wall",
+   "letsgo": [
+    "board",
+    "blackboard"
+   ]
+  },
+  "monitor": {
+   "class": "wall",
+   "letsgo": [
+    "tv",
+    "monitor"
+   ]
+  },
+  "porthole": {
+   "class": "wall",
+   "letsgo": [
+    "window"
+   ]
+  },
+  "blueprints": {
+   "class": "wall",
+   "letsgo": [
+    "picture",
+    "board"
+   ]
+  },
+  "plant": {
+   "class": "piece",
+   "letsgo": [
+    "plant",
+    "plant01",
+    "flower"
+   ]
+  },
+  "counter": {
+   "class": "piece",
+   "letsgo": [
+    "counter"
+   ]
+  },
+  "table": {
+   "class": "piece",
+   "letsgo": [
+    "table",
+    "desk"
+   ]
+  },
+  "rock": {
+   "class": "piece",
+   "letsgo": [
+    "rock"
+   ]
+  },
+  "bookshelf": {
+   "class": "piece",
+   "letsgo": [
+    "bookshelf",
+    "shelf",
+    "books",
+    "book"
+   ]
+  },
+  "PC": {
+   "class": "piece",
+   "letsgo": [
+    "pc"
+   ]
+  },
+  "TV": {
+   "class": "piece",
+   "letsgo": [
+    "tv"
+   ]
+  },
+  "cupboard": {
+   "class": "piece",
+   "letsgo": [
+    "shelf"
+   ]
+  },
+  "kitchen": {
+   "class": "piece",
+   "letsgo": [
+    "kitchen",
+    "kitchenset"
+   ]
+  },
+  "shelf": {
+   "class": "piece",
+   "letsgo": [
+    "shelf",
+    "showcase"
+   ]
+  },
+  "statue": {
+   "class": "piece",
+   "letsgo": [
+    "statue"
+   ]
+  },
+  "wireless monitor": {
+   "class": "piece",
+   "letsgo": [
+    "machine",
+    "pc"
+   ]
+  },
+  "display case": {
+   "class": "piece",
+   "letsgo": [
+    "showcase",
+    "shelf"
+   ]
+  },
+  "gym statue": {
+   "class": "piece",
+   "letsgo": [
+    "statue"
+   ]
+  },
+  "computer": {
+   "class": "piece",
+   "letsgo": [
+    "pc",
+    "machine"
+   ]
+  },
+  "desk": {
+   "class": "piece",
+   "letsgo": [
+    "desk",
+    "table"
+   ]
+  },
+  "first-aid box": {
+   "class": "piece",
+   "letsgo": [
+    "box"
+   ]
+  },
+  "healing machine": {
+   "class": "piece",
+   "letsgo": [
+    "machine"
+   ]
+  },
+  "records machine": {
+   "class": "piece",
+   "letsgo": [
+    "machine",
+    "pc"
+   ]
+  },
+  "drinks fridge": {
+   "class": "piece",
+   "letsgo": [
+    "vendingmachine",
+    "icebox"
+   ]
+  },
+  "bed": {
+   "class": "piece",
+   "letsgo": [
+    "bed",
+    "pokebed"
+   ],
+   "stand": true
+  },
+  "chair": {
+   "class": "piece",
+   "letsgo": [
+    "chair",
+    "sofa"
+   ]
+  },
+  "dresser": {
+   "class": "piece",
+   "letsgo": [
+    "shelf",
+    "box"
+   ]
+  },
+  "game console": {
+   "class": "piece",
+   "letsgo": [
+    "switch"
+   ]
+  },
+  "lab machine": {
+   "class": "piece",
+   "letsgo": [
+    "machine",
+    "machinery"
+   ]
+  },
+  "space shuttle": {
+   "class": "piece",
+   "letsgo": [
+    "spaceshuttle",
+    "shuttle"
+   ]
+  },
+  "fridge": {
+   "class": "piece",
+   "letsgo": [
+    "icebox"
+   ]
+  },
+  "sofa": {
+   "class": "piece",
+   "letsgo": [
+    "sofa"
+   ]
+  },
+  "bin": {
+   "class": "piece",
+   "letsgo": [
+    "dustbox"
+   ]
+  },
+  "lamp": {
+   "class": "piece",
+   "letsgo": [
+    "lamp"
+   ]
+  },
+  "vending machine": {
+   "class": "piece",
+   "letsgo": [
+    "vendingmachine"
+   ]
+  },
+  "telephone": {
+   "class": "piece",
+   "letsgo": [
+    "telephone",
+    "phone"
+   ]
+  },
+  "boxes": {
+   "class": "piece",
+   "letsgo": [
+    "box",
+    "container"
+   ]
+  },
+  "crates": {
+   "class": "piece",
+   "letsgo": [
+    "box",
+    "container"
+   ]
+  },
+  "barrel": {
+   "class": "piece",
+   "letsgo": [
+    "container"
+   ]
+  },
+  "food": {
+   "class": "piece",
+   "letsgo": [
+    "plate",
+    "dish",
+    "fruitbasket",
+    "teaset",
+    "cup"
+   ]
+  },
+  "diary": {
+   "class": "piece",
+   "letsgo": [
+    "book"
+   ]
+  },
+  "sign": {
+   "class": "piece",
+   "letsgo": [
+    "board"
+   ]
+  },
+  "planter": {
+   "class": "piece",
+   "letsgo": [
+    "plant",
+    "flower"
+   ]
+  },
+  "binoculars": {
+   "class": "piece",
+   "letsgo": [
+    "binoculars"
+   ]
+  },
+  "gravestone": {
+   "class": "piece",
+   "letsgo": [
+    "tomb"
+   ]
+  },
+  "fountain": {
+   "class": "piece",
+   "letsgo": [
+    "fountain"
+   ]
+  },
+  "bicycle": {
+   "class": "piece",
+   "letsgo": [
+    "bike"
+   ]
+  },
+  "tree": {
+   "class": "piece",
+   "letsgo": [
+    "tree",
+    "plant"
+   ]
+  },
+  "machine": {
+   "class": "piece",
+   "letsgo": [
+    "machine",
+    "machinery"
+   ]
+  },
+  "network machine": {
+   "class": "piece",
+   "letsgo": [
+    "machine",
+    "machinery"
+   ]
+  },
+  "generator": {
+   "class": "piece",
+   "letsgo": [
+    "machine",
+    "machinery"
+   ]
+  },
+  "quiz machine": {
+   "class": "piece",
+   "letsgo": [
+    "machine"
+   ]
+  },
+  "record machine": {
+   "class": "piece",
+   "letsgo": [
+    "machine"
+   ]
+  },
+  "slot machine": {
+   "class": "piece",
+   "letsgo": [
+    "machine"
+   ]
+  },
+  "teleporter": {
+   "class": "piece",
+   "letsgo": [
+    "machine"
+   ]
+  },
+  "lamp post": {
+   "class": "piece",
+   "letsgo": [
+    "lamp"
+   ]
+  },
+  "rubble": {
+   "class": "piece",
+   "letsgo": [
+    "rock"
+   ]
+  },
+  "truck": {
+   "class": "piece",
+   "letsgo": [
+    "truck"
+   ]
+  },
+  "unclear": {
+   "class": "unclear"
+  }
+ },
+ "rows": [
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "008"
+   ],
+   "kind": "void",
+   "note": "black outside the room"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "005",
+    "006",
+    "00d",
+    "00e",
+    "015"
+   ],
+   "kind": "stairs down",
+   "note": "3x3 with banister (Red's room); 007 is its mat"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "007"
+   ],
+   "kind": "stairs down",
+   "note": "mat cell at the top of the stairs (warp, walkable)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "016",
+    "017",
+    "01e",
+    "01f"
+   ],
+   "kind": "stairs up",
+   "note": "3x2 wooden, banister"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "01d"
+   ],
+   "kind": "stairs up",
+   "note": "mat at the foot (warp, walkable)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "013",
+    "089",
+    "0e7",
+    "147"
+   ],
+   "kind": "exit mat",
+   "note": "red mat at the bottom exit (warp, walkable)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "01a",
+    "01b",
+    "01c",
+    "090",
+    "091",
+    "092",
+    "174",
+    "175",
+    "176"
+   ],
+   "kind": "exit opening",
+   "note": "black gap below the exit mat, 3 cells"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "020",
+    "028",
+    "069",
+    "0a8",
+    "0aa",
+    "0b0",
+    "09b",
+    "0a3",
+    "108",
+    "110",
+    "06a",
+    "072",
+    "068",
+    "070"
+   ],
+   "kind": "wall",
+   "note": "back wall and its foot, lab wall edges"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "021",
+    "022",
+    "029",
+    "02a"
+   ],
+   "kind": "window",
+   "note": "2x2, curtains"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "118",
+    "160",
+    "120",
+    "168"
+   ],
+   "kind": "window",
+   "note": "2x2, curtains (another colour)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "098",
+    "0a0",
+    "0b8",
+    "0c0",
+    "161",
+    "169"
+   ],
+   "kind": "window",
+   "note": "small, 1x2"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "02b",
+    "02c",
+    "033",
+    "034"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2 low, green, books (top in wall row)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0dd",
+    "0de",
+    "0e5",
+    "0e6",
+    "13d",
+    "13e",
+    "145",
+    "146"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2 green, books"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "06b",
+    "06c",
+    "073",
+    "074"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2 tall lab shelf, coloured files"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0ae",
+    "0b6"
+   ],
+   "kind": "bookshelf",
+   "note": "1x2 small blue"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "10e",
+    "116"
+   ],
+   "kind": "bookshelf",
+   "note": "1x2 blue (beside a cupboard)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "02d",
+    "035"
+   ],
+   "kind": "TV",
+   "note": "1x2 TV on a stand (02d top in wall row)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "02e",
+    "02f",
+    "036",
+    "037"
+   ],
+   "kind": "cupboard",
+   "note": "2x2 yellow cupboard with glass doors; a small white vase in 037's corner"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0ac",
+    "0ad",
+    "0b4",
+    "0b5",
+    "10c",
+    "10d",
+    "114",
+    "115"
+   ],
+   "kind": "cupboard",
+   "note": "2x2 yellow glass-front cupboard, teal wall"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0ab",
+    "0b3",
+    "10b",
+    "113"
+   ],
+   "kind": "dresser",
+   "note": "1x2 yellow chest of drawers"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "030"
+   ],
+   "kind": "dresser",
+   "note": "1x1 chest of drawers (Red's room)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "099"
+   ],
+   "kind": "cupboard",
+   "note": "1x1 yellow box cupboard"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "172",
+    "17a"
+   ],
+   "kind": "cupboard",
+   "note": "1x2 tall yellow wardrobe with blue panel"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "031",
+    "032",
+    "0d8",
+    "0d9",
+    "0e0",
+    "0e1",
+    "138",
+    "139",
+    "140",
+    "141"
+   ],
+   "kind": "kitchen",
+   "note": "2-wide counter: sink and stove (top in wall row)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0af",
+    "0b7",
+    "10f",
+    "117"
+   ],
+   "kind": "fridge",
+   "note": "1x2 orange fridge"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "04c",
+    "04d",
+    "054",
+    "055"
+   ],
+   "kind": "table",
+   "note": "2x2 yellow table, blue checked cloth"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0c8",
+    "0c9",
+    "0d0",
+    "0d1",
+    "128",
+    "129",
+    "130",
+    "131",
+    "165",
+    "166",
+    "16d",
+    "16e"
+   ],
+   "kind": "table",
+   "note": "2x2 yellow-framed, blue top"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "085",
+    "086"
+   ],
+   "kind": "desk",
+   "note": "yellow checked top, 1 cell each (lab, Red's room)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "04f",
+    "05f",
+    "094",
+    "0fd",
+    "0fe",
+    "103",
+    "136",
+    "15d",
+    "15e"
+   ],
+   "kind": "plant",
+   "note": "potted plant, 1 cell"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0c2",
+    "0ca",
+    "122",
+    "12a"
+   ],
+   "kind": "plant",
+   "note": "tall palm 1x2"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "062"
+   ],
+   "kind": "PC",
+   "note": "Pokemon storage PC (Pokemon Centers)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "06d",
+    "06e",
+    "075",
+    "076"
+   ],
+   "kind": "computer",
+   "note": "lab computer on a desk (075 screen, 06d/06e tops)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "06f",
+    "08f",
+    "077",
+    "07f"
+   ],
+   "kind": "lab machine",
+   "note": "grey lab apparatus with screen and tanks (Cinnabar lab)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "09c",
+    "09d",
+    "0a4",
+    "0a5",
+    "170",
+    "171",
+    "178",
+    "179"
+   ],
+   "kind": "town map",
+   "note": "2x2 framed map on the wall"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0b9",
+    "0c1",
+    "119",
+    "121",
+    "184",
+    "185"
+   ],
+   "kind": "picture",
+   "note": "1x2 framed picture"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0f0",
+    "0f1",
+    "0f8",
+    "0f9",
+    "150",
+    "151",
+    "158",
+    "159"
+   ],
+   "kind": "picture",
+   "note": "2x2 framed landscape"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "096",
+    "09e",
+    "0a6",
+    "0ce",
+    "0d6",
+    "104",
+    "105"
+   ],
+   "kind": "notice",
+   "note": "paper or calendar pinned on the wall"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0ea",
+    "0da",
+    "0db",
+    "0dc",
+    "0e2",
+    "0e3"
+   ],
+   "kind": "stairs down",
+   "note": "3x3 wooden with banister (0dc mat)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "0eb",
+    "0ec",
+    "0f2",
+    "0f3",
+    "0f4"
+   ],
+   "kind": "stairs up",
+   "note": "3x2 wooden (0f2 mat)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "162",
+    "163",
+    "164",
+    "16a",
+    "16b",
+    "16c",
+    "17b",
+    "17c",
+    "17d",
+    "17e",
+    "17f",
+    "177"
+   ],
+   "kind": "doorway",
+   "note": "3x2 door in the back wall to another room (16b/17f walkable)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "181"
+   ],
+   "kind": "boxes",
+   "note": "cardboard boxes"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "249"
+   ],
+   "kind": "unclear",
+   "note": "grey box with a small screen: a machine or radio"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "100",
+    "101"
+   ],
+   "kind": "unclear",
+   "note": "white shape on the wall, perhaps a sink or shelf"
+  },
+  {
+   "tileset": "secondary/generic_building_1",
+   "ids": [
+    "289"
+   ],
+   "kind": "desk",
+   "note": "yellow checked top (secondary cell joined to 100/101)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "251",
+    "268",
+    "258",
+    "259",
+    "270",
+    "261",
+    "278",
+    "252",
+    "253",
+    "254",
+    "25a",
+    "25b",
+    "25c",
+    "262",
+    "263",
+    "26c",
+    "255",
+    "256",
+    "257",
+    "25d",
+    "25e",
+    "25f",
+    "266",
+    "267",
+    "269",
+    "271"
+   ],
+   "kind": "stairs",
+   "note": "purple-carpet stairs with white rails (Rocket Hideout, Silph Co), 3x3; walkable cells are their warps"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "26a",
+    "26b",
+    "272",
+    "273",
+    "274",
+    "27a",
+    "27b",
+    "26e",
+    "26f",
+    "275",
+    "276",
+    "277",
+    "27e",
+    "27f"
+   ],
+   "kind": "stairs",
+   "note": "white and grey stairs (Silph Co, Rocket Hideout), 3x3"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "300",
+    "308"
+   ],
+   "kind": "lab machine",
+   "note": "joined to the Cinnabar lab apparatus"
+  },
+  {
+   "tileset": "secondary/generic_building_1",
+   "ids": [
+    "284",
+    "28c",
+    "294"
+   ],
+   "kind": "bed",
+   "note": "1x3: 284 head (walkable), 28c middle (walkable), 294 foot (blocking)"
+  },
+  {
+   "tileset": "secondary/generic_building_1",
+   "ids": [
+    "287",
+    "28f"
+   ],
+   "kind": "PC",
+   "note": "1x2 Red's PC on a desk"
+  },
+  {
+   "tileset": "secondary/generic_building_1",
+   "ids": [
+    "28e"
+   ],
+   "kind": "game console",
+   "note": "console on the floor in front of the TV (walkable)"
+  },
+  {
+   "tileset": "secondary/generic_building_1",
+   "ids": [
+    "281"
+   ],
+   "kind": "unclear",
+   "note": "white and blue object on orange: a sink or a console"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "287",
+    "28d",
+    "28f",
+    "294",
+    "296",
+    "297",
+    "29c",
+    "29e",
+    "2a4",
+    "2a6",
+    "303",
+    "304",
+    "30c",
+    "305",
+    "30b",
+    "30d"
+   ],
+   "kind": "wall",
+   "note": "gatehouse walls, pillars, wall foot"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "288",
+    "289",
+    "28a",
+    "290",
+    "292"
+   ],
+   "kind": "doorway",
+   "note": "3x2 north door of a gatehouse"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "291"
+   ],
+   "kind": "doorway",
+   "note": "its walkable warp cell"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "295"
+   ],
+   "kind": "counter",
+   "note": "end of the guard's counter"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2a5"
+   ],
+   "kind": "counter",
+   "note": "guard's counter, long"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "298",
+    "299",
+    "2a0",
+    "2a1",
+    "2fe",
+    "2ff",
+    "306",
+    "307"
+   ],
+   "kind": "window",
+   "note": "2x2"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2a8",
+    "2a9"
+   ],
+   "kind": "unclear",
+   "note": "glass panel, 2x1: a glass counter top or a window"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2aa",
+    "2ab",
+    "2b2",
+    "2b3",
+    "2b4",
+    "2ba",
+    "2bb"
+   ],
+   "kind": "stairs down",
+   "note": "3x3 (2b4 warp)"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2ae",
+    "2af",
+    "2b5",
+    "2b6",
+    "2b7",
+    "2be",
+    "2bf"
+   ],
+   "kind": "stairs up",
+   "note": "3x3 (2b5 warp)"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2b0",
+    "2c1",
+    "2c0",
+    "2b1"
+   ],
+   "kind": "binoculars",
+   "note": "2x1 binoculars at a window (gatehouse upper floor)"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2c6",
+    "2d9",
+    "2da"
+   ],
+   "kind": "exit mat",
+   "note": "red mat at an exit (south, east, west)"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2cd",
+    "2ce",
+    "2cf",
+    "2d0",
+    "2d8",
+    "2e0",
+    "2d3",
+    "2db",
+    "2e3"
+   ],
+   "kind": "exit opening",
+   "note": "black gap beyond an exit mat"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2d6",
+    "2d7",
+    "2de",
+    "2df"
+   ],
+   "kind": "table",
+   "note": "2x2 glass-top table"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "2ea",
+    "2f0",
+    "2f1",
+    "2f7"
+   ],
+   "kind": "plant",
+   "note": "potted plant (2ea leaves in the wall row)"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "32f"
+   ],
+   "kind": "statue",
+   "note": "Pokemon statue on a plinth: the plinth cell blocks, the statue's top is drawn on the walkable cell above (Route 22 gate)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "071"
+   ],
+   "kind": "unclear",
+   "note": "wall foot with brown slats: a railing or low wall (Cinnabar lab)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "284",
+    "285",
+    "28c",
+    "2d7",
+    "2df",
+    "2a0",
+    "2a8",
+    "2a6",
+    "2ae",
+    "336",
+    "33e",
+    "337",
+    "33f",
+    "335"
+   ],
+   "kind": "wall",
+   "note": "back wall, pillars, slanted corners"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "296",
+    "297",
+    "29e",
+    "29f"
+   ],
+   "kind": "town map",
+   "note": "2x2 map on the wall"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "286",
+    "287",
+    "28e",
+    "28f"
+   ],
+   "kind": "monitor",
+   "note": "2x2 big screen on the wall behind the nurse"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2aa",
+    "2ab",
+    "2b2",
+    "2b3"
+   ],
+   "kind": "healing machine",
+   "note": "2x2 on the counter"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2ac"
+   ],
+   "kind": "first-aid box",
+   "note": "red-cross box on the counter"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2a9",
+    "2ad",
+    "2b1",
+    "2b4",
+    "2b5",
+    "2b9",
+    "2bd",
+    "2bc",
+    "298",
+    "2e9",
+    "2f8",
+    "2f9",
+    "303",
+    "2e7",
+    "2ef",
+    "37e"
+   ],
+   "kind": "counter",
+   "note": "nurse's and Cable Club counters, ends and flaps (2b1 2b5 carry flowers)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2c9",
+    "2ca",
+    "2cb",
+    "2cc"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2 green"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "28d",
+    "301"
+   ],
+   "kind": "plant",
+   "note": "potted palm"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "29c",
+    "29d",
+    "2a4",
+    "2a5"
+   ],
+   "kind": "table",
+   "note": "2x2 glass-top table"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2c3"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2a7",
+    "2af"
+   ],
+   "kind": "doorway",
+   "note": "side doorway in the right wall (upper floor, walkable)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2d6",
+    "2de"
+   ],
+   "kind": "doorway",
+   "note": "blue door in the back wall (upper floor: Union Room, Trade Center)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2d8",
+    "2d9"
+   ],
+   "kind": "escalator up",
+   "note": "2x1 (2d9 warp)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2e3",
+    "2e4"
+   ],
+   "kind": "escalator down",
+   "note": "2x1 (2e4 warp)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "367"
+   ],
+   "kind": "records machine",
+   "note": "battle records terminal on the counter"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "366"
+   ],
+   "kind": "wireless monitor",
+   "note": "terminal on the counter"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2fe",
+    "365"
+   ],
+   "kind": "wireless monitor",
+   "note": "the terminal's pole and top"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "326"
+   ],
+   "kind": "PC",
+   "note": "top of the PC (062)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "348",
+    "349",
+    "34a",
+    "34b",
+    "350",
+    "351",
+    "352",
+    "353",
+    "34c",
+    "34d",
+    "34e",
+    "34f",
+    "354",
+    "35c",
+    "358",
+    "359",
+    "35e",
+    "357",
+    "341",
+    "342",
+    "346",
+    "347",
+    "343",
+    "344",
+    "320"
+   ],
+   "kind": "network machine",
+   "note": "One Island's big machine, 7x5"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "360",
+    "355",
+    "356"
+   ],
+   "kind": "unclear",
+   "note": "light blue panels beside the One Island machine: glass wall or floor"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "36e"
+   ],
+   "kind": "unclear",
+   "note": "grey vertical bars: rails or cables (One Island)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "332",
+    "333",
+    "334",
+    "33a",
+    "33b",
+    "33c"
+   ],
+   "kind": "doorway",
+   "note": "3x2 door in the back wall (Indigo Plateau, to the League)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "338",
+    "331"
+   ],
+   "kind": "doorway",
+   "note": "1x2 red door panel (Indigo Plateau)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "32f",
+    "362"
+   ],
+   "kind": "sign",
+   "note": "screen terminal (Indigo Plateau signs)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "33d"
+   ],
+   "kind": "statue",
+   "note": "grey statue (Indigo Plateau)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "28d",
+    "295"
+   ],
+   "kind": "notice",
+   "note": "2x2 framed notices on the wall (Oak's lab)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "291"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "298",
+    "299",
+    "29a"
+   ],
+   "kind": "exit opening",
+   "note": "black gap below the exit mat"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "29b",
+    "29c",
+    "2bf",
+    "2c7",
+    "2e7"
+   ],
+   "kind": "plant",
+   "note": "potted palm"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "29d",
+    "2ad",
+    "2a6"
+   ],
+   "kind": "computer",
+   "note": "lab computers with blinking lights (Oak's lab, back wall)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "29f"
+   ],
+   "kind": "picture",
+   "note": "RC-5: a chart pinned to the left wall of Oak's lab, seen edge-on (was unclear: blue and red box with a green tick on the side wall: a machine or a cabinet)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "312"
+   ],
+   "kind": "unclear",
+   "note": "blue and red box with a green tick on the side wall: a machine or a cabinet"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2a8",
+    "2a9",
+    "2aa"
+   ],
+   "kind": "table",
+   "note": "3x1 green-top table (where Oak's Poke Balls lie)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2ab",
+    "2ac",
+    "2b3",
+    "2b4",
+    "313",
+    "2b8",
+    "2b9",
+    "31b",
+    "2c0",
+    "2c1",
+    "2dc",
+    "2dd"
+   ],
+   "kind": "lab machine",
+   "note": "2x2 white machine with a red dome (31b small computer beside it)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "316",
+    "2bd",
+    "2be",
+    "2c5",
+    "2c6"
+   ],
+   "kind": "doorway",
+   "note": "3x2 door in the back wall (Cinnabar lab)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "31e"
+   ],
+   "kind": "sign",
+   "note": "yellow plate beside the door"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2c8",
+    "2c9",
+    "2d0",
+    "2d1"
+   ],
+   "kind": "table",
+   "note": "2x2 glass-top table"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2d4",
+    "2d5",
+    "2d3",
+    "2cf",
+    "2d6",
+    "2d7"
+   ],
+   "kind": "counter",
+   "note": "reception counter (Cinnabar lab)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2de",
+    "2e6",
+    "2e3",
+    "2eb"
+   ],
+   "kind": "doorway",
+   "note": "blue side doorway (walkable)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2e0",
+    "2e1",
+    "2e2",
+    "2e8",
+    "2e9",
+    "2f0",
+    "2f1",
+    "2f2",
+    "2ea"
+   ],
+   "kind": "unclear",
+   "note": "yellow slatted panels: blinds, benches or crates (Cinnabar lab lounge and experiment room)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2f9",
+    "2fa",
+    "301",
+    "302"
+   ],
+   "kind": "shelf",
+   "note": "2x2 glass shelf with goods (lounge)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2fb",
+    "2fc"
+   ],
+   "kind": "cupboard",
+   "note": "yellow cabinets in a row"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "304"
+   ],
+   "kind": "unclear",
+   "note": "white rounded shape on the wall"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "30d",
+    "30e",
+    "30f"
+   ],
+   "kind": "computer",
+   "note": "3x1 desk with computers"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "311"
+   ],
+   "kind": "unclear",
+   "note": "orange book or box on a yellow top"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "314",
+    "31c"
+   ],
+   "kind": "window",
+   "note": "small 1x2"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "315",
+    "31d",
+    "324",
+    "325"
+   ],
+   "kind": "picture",
+   "note": "1x2 framed picture"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "318",
+    "319",
+    "320",
+    "321"
+   ],
+   "kind": "lab machine",
+   "note": "2x2 orange machine with drawers and dials"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "31a",
+    "322"
+   ],
+   "kind": "lab machine",
+   "note": "1x2 machine (window-like top)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "31f",
+    "326"
+   ],
+   "kind": "unclear",
+   "note": "brown box with a grey object on it: a fossil or a bowl on a stand"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "285",
+    "290",
+    "298",
+    "2a0",
+    "291",
+    "299",
+    "2a1"
+   ],
+   "kind": "wall",
+   "note": "back wall and slanted corners"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "2b5",
+    "2b6"
+   ],
+   "kind": "plant",
+   "note": "potted palm"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "286",
+    "28e"
+   ],
+   "kind": "poster",
+   "note": "1x2 poster on the wall"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "295",
+    "29d",
+    "2a5",
+    "2ad",
+    "2b0",
+    "2b1",
+    "2b2"
+   ],
+   "kind": "counter",
+   "note": "clerk's counter with till and questionnaire"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "2c1",
+    "2c2"
+   ],
+   "kind": "display case",
+   "note": "2x1 glass case"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "287",
+    "28f"
+   ],
+   "kind": "drinks fridge",
+   "note": "glass-door fridge, 1x2 each (row of 3)"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "292",
+    "293",
+    "294",
+    "29a",
+    "29b",
+    "29c"
+   ],
+   "kind": "shelf",
+   "note": "low shop shelf with goods, 3x2"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "29e",
+    "2a6",
+    "2ae",
+    "29f",
+    "2a7",
+    "2af"
+   ],
+   "kind": "shelf",
+   "note": "tall shop shelf, 1x3"
+  },
+  {
+   "tileset": "secondary/mart",
+   "ids": [
+    "2b9"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "287",
+    "28f",
+    "297",
+    "2a5",
+    "2af",
+    "2b7",
+    "2bd",
+    "2c5"
+   ],
+   "kind": "wall",
+   "note": "wall and yellow pillars"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "28b",
+    "28c",
+    "28d",
+    "28e",
+    "2d0",
+    "2d1",
+    "2d2",
+    "2d3",
+    "2e0",
+    "2e1",
+    "2e2",
+    "2e3",
+    "2ea",
+    "2eb",
+    "2f4",
+    "2f5"
+   ],
+   "kind": "display case",
+   "note": "glass case with fossils and a label"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "290",
+    "291",
+    "292",
+    "298",
+    "299",
+    "29a"
+   ],
+   "kind": "space shuttle",
+   "note": "3x2 model on a roped stand"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "293",
+    "29e",
+    "2a7",
+    "29f",
+    "2a4",
+    "2ac",
+    "29c",
+    "29b",
+    "2ef",
+    "2f1",
+    "2f0"
+   ],
+   "kind": "counter",
+   "note": "yellow counter and railing"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2a1"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2b0"
+   ],
+   "kind": "chair",
+   "note": "yellow armchair"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2b2",
+    "2b3",
+    "2ba",
+    "2bb",
+    "2c2",
+    "2c3",
+    "2e5"
+   ],
+   "kind": "stairs down",
+   "note": "3x3 (2e5 warp)"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2b8",
+    "2b9",
+    "2c0",
+    "2c1",
+    "2c8",
+    "2c9",
+    "2e4"
+   ],
+   "kind": "stairs up",
+   "note": "3x3 (2e4 warp)"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2b6",
+    "2cb",
+    "2ad"
+   ],
+   "kind": "plant",
+   "note": "potted palm"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2bf",
+    "2c7"
+   ],
+   "kind": "window",
+   "note": "1x2"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2cc",
+    "2d4"
+   ],
+   "kind": "computer",
+   "note": "1x2 computer on a desk"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2cd",
+    "2ce",
+    "2d5",
+    "2d6"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2cf",
+    "2d7"
+   ],
+   "kind": "notice",
+   "note": "small framed plaque on the wall"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2f9",
+    "2fa",
+    "2fb",
+    "2fc"
+   ],
+   "kind": "table",
+   "note": "2x2 glass-top table"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2fd",
+    "2fe",
+    "305",
+    "306"
+   ],
+   "kind": "picture",
+   "note": "2x2"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "300",
+    "301"
+   ],
+   "kind": "unclear",
+   "note": "green bar at the wall foot: a bench or a low shelf"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "280",
+    "281",
+    "282",
+    "289",
+    "291",
+    "286",
+    "287",
+    "28e",
+    "296",
+    "288",
+    "28a",
+    "28f",
+    "290",
+    "298",
+    "2a0",
+    "292",
+    "297",
+    "29f",
+    "2a7"
+   ],
+   "kind": "wall",
+   "note": "gym walls and their rocky edges"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "295"
+   ],
+   "kind": "wall",
+   "note": "back wall with the gym's emblem"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "284"
+   ],
+   "kind": "exit mat",
+   "note": "blue mat (walkable)"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "29b",
+    "2a2",
+    "2a3",
+    "2a4"
+   ],
+   "kind": "rock",
+   "note": "boulder"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2b2"
+   ],
+   "kind": "gym statue",
+   "note": "statue on a plinth at the entrance"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2c1",
+    "2c5",
+    "2c9",
+    "2cd",
+    "2d5",
+    "2dd"
+   ],
+   "kind": "wall",
+   "note": "Fighting Dojo wall, pillars and wall foot"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2c6",
+    "2ce"
+   ],
+   "kind": "unclear",
+   "note": "blue round emblem on a stand (Fighting Dojo): a gong or a banner"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2c7",
+    "2cf"
+   ],
+   "kind": "unclear",
+   "note": "grey scroll or plaque on a stand (Fighting Dojo)"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2de"
+   ],
+   "kind": "gym statue",
+   "note": "statue (Fighting Dojo, signpost)"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2e1"
+   ],
+   "kind": "exit mat",
+   "note": "red mat (Fighting Dojo)"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2e3"
+   ],
+   "kind": "plant",
+   "note": "small flowers (Fighting Dojo)"
+  },
+  {
+   "tileset": "secondary/viridian_gym",
+   "ids": [
+    "289",
+    "28a",
+    "28b",
+    "28c",
+    "2bb",
+    "2bc"
+   ],
+   "kind": "spin arrow",
+   "note": "floor arrow that slides the player (walkable)"
+  },
+  {
+   "tileset": "secondary/viridian_gym",
+   "ids": [
+    "28d",
+    "2ba"
+   ],
+   "kind": "stop pad",
+   "note": "floor pad that ends the slide (walkable)"
+  },
+  {
+   "tileset": "secondary/viridian_gym",
+   "ids": [
+    "290",
+    "291",
+    "298",
+    "299",
+    "29a",
+    "29b",
+    "29c",
+    "29d",
+    "29f",
+    "2a0",
+    "2a3",
+    "2a4",
+    "2b8",
+    "2a8",
+    "2a2",
+    "2a5",
+    "2a6",
+    "2ad",
+    "2ae",
+    "2b0",
+    "2b1",
+    "2b9",
+    "2cc",
+    "2d1"
+   ],
+   "kind": "wall",
+   "note": "gym walls and the maze's barriers"
+  },
+  {
+   "tileset": "secondary/viridian_gym",
+   "ids": [
+    "2a9"
+   ],
+   "kind": "gym statue",
+   "note": "statue at the entrance"
+  },
+  {
+   "tileset": "secondary/viridian_gym",
+   "ids": [
+    "2ab"
+   ],
+   "kind": "exit mat",
+   "note": "blue mat"
+  },
+  {
+   "tileset": "secondary/viridian_gym",
+   "ids": [
+    "2b2",
+    "2b3",
+    "2b4"
+   ],
+   "kind": "exit opening",
+   "note": "black gap below the mat"
+  },
+  {
+   "tileset": "secondary/viridian_gym",
+   "ids": [
+    "2d3",
+    "2b5",
+    "2b6",
+    "2b7"
+   ],
+   "kind": "wall",
+   "note": "back wall with the gym's emblem, 3x2"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "287",
+    "283",
+    "284",
+    "2a0",
+    "28f",
+    "2a8",
+    "285",
+    "28d",
+    "286",
+    "2a1"
+   ],
+   "kind": "wall",
+   "note": "back wall and its edges"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "28e"
+   ],
+   "kind": "window",
+   "note": "row of windows"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "28b",
+    "28c"
+   ],
+   "kind": "blackboard",
+   "note": "2x1 green blackboard"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "2a9"
+   ],
+   "kind": "town map",
+   "note": "map on the wall"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "29b",
+    "29c",
+    "2a3",
+    "2a4"
+   ],
+   "kind": "bookshelf",
+   "note": "2x2"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "289",
+    "28a"
+   ],
+   "kind": "plant",
+   "note": "potted palm"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "299",
+    "29a"
+   ],
+   "kind": "desk",
+   "note": "2x1 desk with an open notebook"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "2ac"
+   ],
+   "kind": "desk",
+   "note": "single yellow desk"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "2a6"
+   ],
+   "kind": "exit mat",
+   "note": "red mat"
+  }
+ ]
+}

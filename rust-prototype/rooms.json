@@ -1,0 +1,8 @@
+{
+ "_comment": "The rooms built by the room builder (design 0.9.0 C-1, RC-1 to RC-9): each FireRed map (by its pret name) built to FireRed's plan and dressed in Let's Go's things, with the Let's Go room of the same place (folder/model under bin/field/model) whose materials and pieces come first (RC-2, RC-3), and the kind of building for RC-3's second place to look. A released room not listed keeps today's look and is counted (RC-9). 'corrections' is FA-13's table: each row names a map and a cell of a piece, what is done by hand there and why; a row that matches nothing fails the tests.",
+ "rooms": [
+  {"map": "PalletTown_PlayersHouse_2F", "letsgo": "t001r01/t001r0102_00", "building": "house"},
+  {"map": "PalletTown_PlayersHouse_1F", "letsgo": "t001r01/t001r0101_00", "building": "house"}
+ ],
+ "corrections": []
+}

@@ -1,0 +1,494 @@
+"""Let's Go's pieces and materials for the rooms built to FireRed's plan (design 0.9.0 C-1, rulings RC-1 to RC-4;
+ROOMS-furniture-analysis.md FA-3, FA-5, FA-9).
+
+usage: python import_letsgo_rooms.py <Let's Go RomFS root> <out assets dir>
+Writes <out>/rooms/<room>_<kind>.glb (one piece per kind of each room, made facing south, centred on x and z, Let's
+Go's floor at y=0, 0.01 scale), the floor and wall pictures, and <out>/rooms/rooms.json.
+
+What is a room's and what a kind's comes from the repository's data only: rooms.json (the rooms built, each with
+its Let's Go room, and the corrections table) and room-kinds.json (the kind table, FA-5); world.json says which
+kinds stand in each room. A fixture with no row, or one not named yet, stops that room's import (FA-5, FA-11).
+
+By rule, nothing named:
+- RC-2: the floor and the wall are the Let's Go room's own: its largest "floor" part's and "wall" part's picture,
+  and how many cells one picture covers there, so the game lays it on FireRed's plan at Let's Go's own size.
+- RC-3: each kind's piece is the Let's Go piece or named part whose name has one of the kind's words, found in
+  this order: the room's own model, the rooms of the same kind of building, every room; of those found first, the
+  one whose size is nearest the FireRed piece. A part standing on another (a PC on a desk, a TV on its stand) is
+  cut with what it stands on. A corrections row may name the piece by hand.
+- A part's front is away from the wall it stands against in its own room (none near: south); stairs face the
+  side one steps on from. Each piece is turned so its front looks south (+z).
+
+This is a new kind of import (MR-8): it reads room models only and changes nothing the other importers make.
+Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
+"""
+import json
+import math
+import os
+import re
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bntx  # noqa: E402
+import gf2glb  # noqa: E402
+import gfbmdl  # noqa: E402
+import gfpak  # noqa: E402
+from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROTO = os.path.dirname(os.path.dirname(HERE))
+RECIPE = 1
+UNIT = 100.0          # Let's Go units to a cell
+HASH = re.compile(r"^[0-9a-f]{16,32}$")
+SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
+STAIR_WORDS = ["stairs", "stair", "kaidan", "steps"]
+NEAR_WALL = 80.0      # a part this close to the room's edge stands against that wall
+PRIMARY_COUNT = 0x280
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def tokens(name):
+    """A part's name as words: 'bm_tv011' -> {'bm', 'tv'}, 'object02_SpaceShuttle' -> {'object', 'spaceshuttle'}."""
+    return {t for t in re.split(r"[_\d]+", name.lower()) if t}
+
+
+def building_of(folder):
+    """The kind of building a Let's Go room folder is, from Let's Go's own naming: Pokemon Centers (pc), Marts (fs),
+    gyms, gates (g), houses and other rooms (r)."""
+    if "pc" in folder:
+        return "center"
+    if "fs" in folder:
+        return "mart"
+    if "gym" in folder:
+        return "gym"
+    if re.match(r"^[rt]\d{3}g\d{2}$", folder):
+        return "gate"
+    if re.match(r"^[rt]\d{3}r\d{2}$", folder):
+        return "house"
+    return "other"
+
+
+# ---- FireRed side: the kinds in each room, as the game's room builder reads them -------------------------------
+
+def room_kinds(world_map, table, corrections):
+    """{kind: (largest piece's width, depth in cells, tall)} of the fixture kinds of one map, and the cells with no row
+    or not named. Pieces are counted as touching cells of one kind (the room builder's rule); a piece is tall when
+    FireRed draws it over two rows or more (its top in the row above, finding 1)."""
+    by = {}
+    for row in table["rows"]:
+        for i in row["ids"]:
+            by[(row["tileset"], int(i, 16))] = row["kind"]
+    w, h = len(world_map["tiles"][0]), len(world_map["tiles"])
+    fixed = {tuple(c["at"]): c.get("kind") for c in corrections if c["map"] == world_map["source"] and c.get("kind")}
+    kinds, missing = {}, []
+    for z in range(h):
+        for x in range(w):
+            i = z * w + x
+            v = world_map["cells"][i]
+            if world_map["behaviors"][i] == 0 and (v >> 10) & 3 == 0:
+                continue
+            mid = v & 0x3FF
+            ts = world_map["tilesets"][1 if mid >= PRIMARY_COUNT else 0]
+            k = fixed.get((x, z)) or by.get((ts, mid))
+            if k is None or table["kinds"].get(k, {}).get("class") in (None, "unclear"):
+                missing.append((x, z, "%03x" % mid, k))
+                continue
+            kinds.setdefault(k, set()).add((x, z))
+    out = {}
+    for k, cells in kinds.items():
+        best = (0, 0, False)
+        left = set(cells)
+        while left:
+            group, todo = set(), [left.pop()]
+            while todo:
+                c = todo.pop()
+                group.add(c)
+                for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    o = (c[0] + d[0], c[1] + d[1])
+                    if o in left:
+                        left.discard(o)
+                        todo.append(o)
+            xs, zs = [c[0] for c in group], [c[1] for c in group]
+            size = (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1, max(zs) > min(zs))
+            if size[0] * size[1] > best[0] * best[1]:
+                best = size
+        out[k] = best
+    return out, missing
+
+
+# ---- Let's Go side ---------------------------------------------------------------------------------------------
+
+class Model:
+    """A Let's Go room model: its parts (named bones) with the vertices under each."""
+
+    def __init__(self, romfs, key):
+        folder, name = key.split("/")
+        self.key, self.folder = key, folder
+        self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
+        bones = self.m["bones"]
+        self.children = {}
+        for i, b in enumerate(bones):
+            self.children.setdefault(b["parent"], []).append(i)
+        self.meshes = {}   # bone -> [(group's mesh index)]
+        for g in self.m["groups"]:
+            self.meshes.setdefault(g["bone"], []).append(g["mesh"])
+        self.decoded = {}
+
+    def name(self, i):
+        return self.m["bones"][i]["name"]
+
+    def under(self, i):
+        out = [i]
+        for c in self.children.get(i, []):
+            out += self.under(c)
+        return out
+
+    def mesh(self, mi):
+        if mi not in self.decoded:
+            mesh = self.m["meshes"][mi]
+            n, cols = gf2glb.decode_vertices(mesh)
+            self.decoded[mi] = (n, cols, norms(cols, n))
+        return self.decoded[mi]
+
+    def triangles(self, bones):
+        """[(material, (a, b, c), cols, normals)] of every mesh under these bones."""
+        out = []
+        for b in bones:
+            for j in self.under(b):
+                for mi in self.meshes.get(j, []):
+                    mesh = self.m["meshes"][mi]
+                    n, cols, nr = self.mesh(mi)
+                    for poly in mesh["polys"]:
+                        if (self.m["materials"][poly["material"]]["shader"] or "") in gf2glb.SKIP_SHADERS:
+                            continue
+                        f = poly["faces"]
+                        for t in range(0, len(f) - 2, 3):
+                            out.append((poly["material"], (f[t], f[t + 1], f[t + 2]), cols, nr))
+        return out
+
+    def extent(self, bones):
+        pts = [t[2][0][v] for t in self.triangles(bones) for v in t[1]]
+        if not pts:
+            return None
+        xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
+        return [min(xs), max(xs)], [min(ys), max(ys)], [min(zs), max(zs)]
+
+    def surface(self, word):
+        """The largest part with `word` in its name (the room's floor or wall)."""
+        best, area = None, 0
+        for i, b in enumerate(self.m["bones"]):
+            if word in tokens(b["name"]) and not (set(STAIR_WORDS) & tokens(b["name"])):
+                e = self.extent([i])
+                if e and (e[0][1] - e[0][0]) * (e[2][1] - e[2][0]) > area:
+                    best, area = i, (e[0][1] - e[0][0]) * (e[2][1] - e[2][0])
+        return best
+
+    def candidates(self, words, stairs):
+        """Parts whose name has one of the words (the topmost bone of each match), with their extents."""
+        out = []
+        bones = self.m["bones"]
+        for i, b in enumerate(bones):
+            name = b["name"]
+            if HASH.match(name) or b["parent"] < 0:
+                continue
+            tk = tokens(name)
+            joined = name.lower().replace("_", "")
+            hit = [w for w in words if w in tk or (len(w) >= 6 and w in joined)]
+            if not hit:
+                continue
+            if not stairs and tk & SURFACE - {"base"} and not (tk & set(words)):
+                continue
+            p, dup = b["parent"], False
+            while p >= 0:
+                if [w for w in words if w in tokens(bones[p]["name"])]:
+                    dup = True
+                p = bones[p]["parent"]
+            if dup:
+                continue
+            e = self.extent([i])
+            if e:
+                out.append((words.index(hit[0]), i, e))
+        return out
+
+
+def front_of(model, e, room_box, stairs=None):
+    """The side a part faces in its own room (as a turn to apply so it faces south, in quarter turns): away from the
+    wall it stands against; stairs: toward the side one steps on from."""
+    (x0, x1), (y0, y1), (z0, z1) = e
+    if stairs is not None:
+        return stairs
+    (rx0, rx1), (rz0, rz1) = room_box
+    gaps = {"south": z0 - rz0, "west": rx1 - x1, "east": x0 - rx0, "north": rz1 - z1}
+    side, gap = min(gaps.items(), key=lambda kv: kv[1])
+    if gap > NEAR_WALL:
+        return 0
+    # Against the back wall (low z) it faces +z already; against the left wall (low x) it faces +x, and so on.
+    return {"south": 0, "east": 1, "west": 3, "north": 2}[side]
+
+
+def stairs_entry(model, tris, e):
+    """Quarter turns so the side one steps on from faces south: for stairs going up the lowest edge, for stairs
+    going down (below the floor) the highest."""
+    (x0, x1), (y0, y1), (z0, z1) = e
+    down = y1 <= 5.0
+    strips = {0: [], 1: [], 2: [], 3: []}
+    for t in tris:
+        for v in t[1]:
+            p = t[2][0][v]
+            if p[2] > z1 - (z1 - z0) * 0.25:
+                strips[0].append(p[1])     # +z edge
+            if p[0] > x1 - (x1 - x0) * 0.25:
+                strips[1].append(p[1])     # +x edge
+            if p[2] < z0 + (z1 - z0) * 0.25:
+                strips[2].append(p[1])     # -z edge
+            if p[0] < x0 + (x1 - x0) * 0.25:
+                strips[3].append(p[1])     # -x edge
+    mean = {k: (sum(v) / len(v) if v else 0.0) for k, v in strips.items()}
+    edge = max(mean, key=mean.get) if down else min(mean, key=mean.get)
+    # edge 0 (+z) already faces south; +x needs a quarter turn one way, -x the other, -z a half turn.
+    return {0: 0, 1: 1, 2: 2, 3: 3}[edge]
+
+
+def turned(tris, quarter, centre):
+    """Triangles with positions and normals turned about y by `quarter` quarter turns (+x -> +z for 1) about the
+    centre, with fresh columns per source mesh."""
+    if quarter % 4 == 0:
+        return tris
+    a = quarter * math.pi / 2
+    ca, sa = round(math.cos(a)), round(math.sin(a))
+    cx, cz = centre
+    memo, out = {}, []
+    for mi, f, cols, nr in tris:
+        key = id(cols)
+        if key not in memo:
+            pos = []
+            for p in cols[0]:
+                x, z = p[0] - cx, p[2] - cz
+                pos.append((x * ca - z * sa + cx, p[1], x * sa + z * ca + cz) + tuple(p[3:]))
+            nn = [(n[0] * ca - n[2] * sa, n[1], n[0] * sa + n[2] * ca) for n in nr]
+            c2 = dict(cols)
+            c2[0] = pos
+            memo[key] = (c2, nn)
+        c2, nn = memo[key]
+        out.append((mi, f, c2, nn))
+    return out
+
+
+def base_texture(model, texdir, bone):
+    """The picture most of a surface's triangles use, and how many cells one repeat of it covers."""
+    count = {}
+    span = {}
+    for mi, f, cols, nr in model.triangles([bone]):
+        mat = model.m["materials"][mi]
+        s, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        t = gf2glb.tex_name(model.m, mat, s) if s else None
+        if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
+            continue
+        count[t] = count.get(t, 0) + 1
+        uv = cols.get(3)
+        if not uv:
+            continue
+        for a, b in ((f[0], f[1]), (f[1], f[2])):
+            pa, pb = cols[0][a], cols[0][b]
+            d = math.dist(pa[:3], pb[:3])
+            du = math.dist(uv[a][:2], uv[b][:2])
+            if d > 1 and du > 1e-4:
+                span.setdefault(t, []).append(du / d)
+    if not count:
+        return None, None
+    t = max(count, key=count.get)
+    rates = sorted(span.get(t, [0.01]))
+    per_unit = rates[len(rates) // 2]
+    return t, round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
+
+
+def textures_for(romfs, folder, work):
+    texdir = os.path.join(work, "tex", "rooms_" + folder)
+    if not os.path.isdir(texdir):
+        pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
+        for _, d in gfpak.read(pack) if os.path.exists(pack) else []:
+            if d[:4] == b"BNTX":
+                bntx.export(d, texdir)
+        os.makedirs(texdir, exist_ok=True)
+    return texdir
+
+
+def size_cost(e, quarter, want):
+    """How far a part's floor size (turned) is from the FireRed piece's, in cells, and one more when FireRed's is tall
+    and the part is not (its top under a metre)."""
+    w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
+    tall = e[1][1] >= UNIT
+    miss = 1.0 if len(want) > 2 and want[2] and not tall else 0.0
+    if quarter % 2:
+        w, d = d, w
+    return miss + abs(math.log(max(w, 0.05) / max(want[0], 0.05))) + abs(math.log(max(d, 0.05) / max(want[1], 0.05)))
+
+
+def support(model, bone, e):
+    """The part a raised part stands on (a PC on its desk, a TV on its stand): the named part under its middle
+    whose top is just below its bottom."""
+    (x0, x1), (y0, y1), (z0, z1) = e
+    if y0 < 20:
+        return None
+    mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
+    best = None
+    for i, b in enumerate(model.m["bones"]):
+        if i == bone or HASH.match(b["name"]) or b["parent"] < 0 or tokens(b["name"]) & SURFACE:
+            continue
+        if bone in model.under(i) or i in model.under(bone):
+            continue
+        f = model.extent([i])
+        if not f:
+            continue
+        if f[0][0] <= mx <= f[0][1] and f[2][0] <= mz <= f[2][1] and abs(f[1][1] - y0) < 15 and f[1][0] < 5:
+            tall = f[1][1] - f[1][0]
+            if best is None or tall > best[1]:
+                best = (i, tall)
+    return best[0] if best else None
+
+
+def room_box(model):
+    f = model.surface("floor") or model.surface("wall")
+    e = model.extent([f]) if f is not None else None
+    return ((e[0][0], e[0][1]), (e[2][0], e[2][1])) if e else ((-1e9, 1e9), (-1e9, 1e9))
+
+
+def import_rooms(romfs, out, proto=PROTO, log=print):
+    rooms_data = load_json(os.path.join(proto, "rooms.json"))
+    table = load_json(os.path.join(proto, "room-kinds.json"))
+    world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
+    work = os.path.join(HERE, "work")
+    dest = os.path.join(out, "rooms")
+    os.makedirs(dest, exist_ok=True)
+    folders = sorted(d for d in os.listdir(os.path.join(romfs, "bin", "field", "model")))
+    cache = {}
+
+    def model(key):
+        if key not in cache:
+            cache[key] = Model(romfs, key)
+        return cache[key]
+
+    def models_of(folder):
+        base = os.path.join(romfs, "bin", "field", "model", folder)
+        return [folder + "/" + f[:-len(".gfbmdl")] for f in sorted(os.listdir(base)) if f.endswith(".gfbmdl")]
+
+    manifest = {"recipe": RECIPE, "rooms": {}}
+    for room in rooms_data["rooms"]:
+        name = room["map"]
+        fr = world.get(name)
+        if fr is None:
+            log(f"rooms: {name}: not in the game's world import; not built")
+            continue
+        kinds, missing = room_kinds(fr, table, rooms_data["corrections"])
+        if missing:
+            log(f"rooms: {name}: not built, fixtures with no named kind: {missing}")
+            continue
+        own = model(room["letsgo"])
+        texdir = textures_for(romfs, own.folder, work)
+        entry = {"letsgo": room["letsgo"], "pieces": {}}
+        for word, key in (("floor", "floor"), ("wall", "wall")):
+            bone = own.surface(word)
+            t, cells = base_texture(own, texdir, bone) if bone is not None else (None, None)
+            if t:
+                file = f"{own.folder}_{t}.png"
+                shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
+                entry[key] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{own.name(bone)}"}
+        stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
+        for kind, want in sorted(kinds.items()):
+            info = table["kinds"][kind]
+            if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down"):
+                continue
+            stairs = info["class"] == "structure"
+            words = list(STAIR_WORDS) if stairs else info["letsgo"]
+            hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"]) == kind]
+            found = None
+            if hand:
+                key, bone_name = hand[0]["piece"].split(":")
+                mdl = model(key)
+                bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
+                found = (mdl, bone, mdl.extent([bone]), "by hand: " + hand[0]["why"])
+            else:
+                # RC-3: the room's own model, the same kind of building, then every room.
+                places = [[room["letsgo"]],
+                          [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
+                          [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]
+                for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
+                    best = None
+                    for key in keys:
+                        try:
+                            mdl = model(key)
+                        except Exception as ex:  # a model this reader cannot open is skipped, said once
+                            log(f"rooms: {key} skipped ({ex})")
+                            continue
+                        box = room_box(mdl)
+                        for rank, bone, e in mdl.candidates(words, stairs):
+                            if info["class"] == "piece" and e[1][0] > 150:
+                                continue  # on the wall, not standing
+                            q = front_of(mdl, e, box)
+                            cost = rank + size_cost(e, q, want)
+                            if best is None or cost < best[0]:
+                                best = (cost, mdl, bone, e)
+                    if best:
+                        found = (best[1], best[2], best[3], place)
+                        break
+            if not found:
+                log(f"rooms: {name}: no Let's Go piece of kind {kind}; FA-9 wants a corrections row")
+                continue
+            mdl, bone, e, place = found
+            bones = [bone]
+            under = support(mdl, bone, e) if info["class"] == "piece" else None
+            if under is not None:
+                bones.append(under)
+                e = mdl.extent(bones)
+            tris = mdl.triangles(bones)
+            q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
+            centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+            tris = turned(tris, q, centre)
+            file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
+            ptex = textures_for(romfs, mdl.folder, work)
+            # A piece from another room may use pictures of the own room's pack too.
+            for f in os.listdir(texdir):
+                if not os.path.exists(os.path.join(ptex, f)):
+                    shutil.copy2(os.path.join(texdir, f), ptex)
+            piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], 0.0, centre[1]))
+            pts = [t[2][0][v] for t in tris for v in t[1]]
+            xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
+            item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
+                    "size": [round((max(xs) - min(xs)) / UNIT, 3), round((max(ys) - min(ys)) / UNIT, 3), round((max(zs) - min(zs)) / UNIT, 3)],
+                    "y": [round(min(ys) / UNIT, 3), round(max(ys) / UNIT, 3)]}
+            if info.get("stand"):
+                # FA-8: the height one stands at on it: its highest point over its middle.
+                mx, mz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+                hw, hd = (max(xs) - min(xs)) * 0.2, (max(zs) - min(zs)) * 0.2
+                mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
+                item["stand"] = round(max(mid or ys) / UNIT, 3)
+            entry["pieces"][kind] = item
+            log(f"rooms: {name}: {kind} <- {item['source']} ({place}), {item['size']}")
+        manifest["rooms"][name] = entry
+    with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(manifest, f, indent=1)
+    built = len(manifest["rooms"])
+    log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
+    return manifest
+
+
+def fr_kind_at(fr, table, at):
+    w = len(fr["tiles"][0])
+    v = fr["cells"][at[1] * w + at[0]]
+    mid = v & 0x3FF
+    ts = fr["tilesets"][1 if mid >= PRIMARY_COUNT else 0]
+    for row in table["rows"]:
+        if row["tileset"] == ts and "%03x" % mid in row["ids"]:
+            return row["kind"]
+    return None
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    import_rooms(sys.argv[1], sys.argv[2])

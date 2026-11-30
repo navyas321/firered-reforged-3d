@@ -459,6 +459,9 @@ pub(super) struct Scenery {
     /// north edge is). Filled once the world is loaded (`spread`).
     pub bases: HashMap<String, f32>,
     bases_done: bool,
+    /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
+    /// x1, z1) and the height one stands at. Filled with the bases.
+    pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
 }
 /// Let's Go ground height (tiles) sampled on a FireRed tile grid, plus kept Let's Go tree trunks.
 pub(super) struct Heights {
@@ -522,8 +525,88 @@ impl Scenery {
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
-        self.heights.get(map).map_or_else(|| self.bases.get(map).copied().unwrap_or(0.), |h| h.at(x, z))
+        let stand = self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1);
+        stand + self.heights.get(map).map_or_else(|| self.bases.get(map).copied().unwrap_or(0.), |h| h.at(x, z))
     }
+}
+
+/// The rooms built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1, RC-2, RC-3): per FireRed
+/// map (pret's name), the Let's Go room's floor and wall and the piece of each kind, from
+/// assets/letsgo/rooms/rooms.json (tools/letsgo/import_letsgo_rooms.py, Setup's rooms recipe). Empty without it.
+#[derive(Resource, Default)]
+pub(super) struct RoomArt {
+    pub rooms: HashMap<String, RoomLook>,
+}
+pub(super) struct RoomLook {
+    /// A material and how many cells one repeat of its picture covers.
+    pub floor: (Handle<StandardMaterial>, f32),
+    pub wall: (Handle<StandardMaterial>, f32),
+    pub pieces: HashMap<String, RoomPiece>,
+}
+pub(super) struct RoomPiece {
+    pub scene: Handle<Scene>,
+    /// Width, height, depth in cells, made facing south.
+    pub size: Vec3,
+    /// FA-8: the height one stands at on it.
+    pub stand: Option<f32>,
+}
+impl RoomArt {
+    /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
+    /// its floor, its wall and a piece for every kind its plan holds; otherwise None, and the room keeps today's
+    /// look (RC-9).
+    pub fn look(&self, map: &firered_native_prototype::Map) -> Option<(&RoomLook, firered_native_prototype::rooms::Plan)> {
+        use firered_native_prototype::rooms;
+        let look = self.rooms.get(&map.source)?;
+        if !map.indoor || rooms::room(map).is_none() {
+            return None;
+        }
+        let plan = rooms::plan(map);
+        (plan.complete() && plan.pieces.iter().all(|p| look.pieces.contains_key(&p.kind))).then_some((look, plan))
+    }
+}
+fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
+    let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+    let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/rooms/rooms.json");
+    let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
+        return RoomArt::default();
+    };
+    let repeat = |s: &mut bevy::image::ImageLoaderSettings| {
+        s.sampler = bevy::image::ImageSampler::Descriptor(bevy::image::ImageSamplerDescriptor {
+            address_mode_u: bevy::image::ImageAddressMode::Repeat,
+            address_mode_v: bevy::image::ImageAddressMode::Repeat,
+            ..bevy::image::ImageSamplerDescriptor::linear()
+        })
+    };
+    let mut out = RoomArt::default();
+    for (map, r) in v["rooms"].as_object().into_iter().flatten() {
+        let mut surface = |key: &str| {
+            let t = r[key]["texture"].as_str()?;
+            let cells = r[key]["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
+            Some((materials.add(StandardMaterial {
+                base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
+                perceptual_roughness: 1.,
+                reflectance: 0.,
+                ..default()
+            }), cells))
+        };
+        let (Some(floor), Some(wall)) = (surface("floor"), surface("wall")) else { continue };
+        let pieces = r["pieces"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(kind, p)| {
+                let size = p["size"].as_array()?;
+                let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
+                Some((kind.clone(), RoomPiece {
+                    scene: server.load(GltfAssetLabel::Scene(0).from_asset(p["path"].as_str()?.to_owned())),
+                    size: Vec3::new(f(0), f(1), f(2)),
+                    stand: p["stand"].as_f64().map(|s| s as f32),
+                }))
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, pieces });
+    }
+    out
 }
 
 /// The base heights of S2a: each map with a height map gives the maps beside it the mean height of the edge
@@ -593,11 +676,28 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
 }
 
 /// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>) {
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
     if scenery.bases_done {
         return;
     }
     scenery.bases = spread_bases(&s.world, &scenery.heights);
+    // FA-8: the pieces one stands on in the built rooms.
+    let mut built = 0;
+    for m in s.world.maps.iter().filter(|m| m.indoor) {
+        let Some((look, plan)) = rooms.look(m) else { continue };
+        built += 1;
+        let stands: Vec<([f32; 4], f32)> = plan
+            .pieces
+            .iter()
+            .filter(|p| p.stand)
+            .filter_map(|p| Some(([p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]], look.pieces.get(&p.kind)?.stand?)))
+            .collect();
+        if !stands.is_empty() {
+            scenery.stands.insert(m.id.clone(), stands);
+        }
+    }
+    let indoor = s.world.maps.iter().filter(|m| m.indoor).count();
+    eprintln!("rooms: {built} of {indoor} indoor maps built to FireRed's plan with Let's Go's pieces; the rest keep today's look");
     scenery.bases_done = true;
 }
 /// Let's Go kit pieces (tree, grass, flowers, ground textures) present in assets/letsgo/kit.
@@ -780,6 +880,7 @@ pub(super) fn setup(
     c.insert_resource(previews);
     c.insert_resource(catalog);
     c.insert_resource(load_scenery(&server));
+    c.insert_resource(load_rooms(&server, &mut materials));
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
