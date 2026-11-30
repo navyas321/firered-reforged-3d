@@ -50,6 +50,9 @@ pub const BUILT: &[&str] = &[
     "HOLD_EFFECT_CONFUSE_SOUR", "HOLD_EFFECT_ATTACK_UP", "HOLD_EFFECT_DEFENSE_UP", "HOLD_EFFECT_SPEED_UP",
     "HOLD_EFFECT_SP_ATTACK_UP", "HOLD_EFFECT_SP_DEFENSE_UP", "HOLD_EFFECT_CRITICAL_UP", "HOLD_EFFECT_RANDOM_STAT_UP",
     "HOLD_EFFECT_RESTORE_STATS",
+    // Part 4: turn order, accuracy, critical hits, KING'S ROCK, SHELL BELL.
+    "HOLD_EFFECT_QUICK_CLAW", "HOLD_EFFECT_EVASION_UP", "HOLD_EFFECT_SCOPE_LENS", "HOLD_EFFECT_LUCKY_PUNCH",
+    "HOLD_EFFECT_STICK", "HOLD_EFFECT_FLINCH", "HOLD_EFFECT_SHELL_BELL",
 ];
 
 /// Whether a held item's effect is built (the gate's question); no item or HOLD_EFFECT_NONE is.
@@ -170,6 +173,54 @@ pub fn focus_band(held: &Held, roll: u16) -> bool {
 /// part is added and before the trainer battle's own x1.5.
 pub fn lucky_egg(held: Option<&Held>, exp: u32) -> u32 {
     if held.is_some_and(|h| h.effect == "HOLD_EFFECT_LUCKY_EGG") { exp * 150 / 100 } else { exp }
+}
+
+/// QUICK CLAW (GetWhoStrikesFirst, battle_main.c 3451, 3476): the holder's speed counts as the highest when the
+/// turn's one random number (gRandomTurnNumber, drawn once per turn for both) is below 0xFFFF * param / 100.
+pub fn quick_claw(held: Option<&Held>, random_turn_number: u16) -> bool {
+    held.is_some_and(|h| h.effect == "HOLD_EFFECT_QUICK_CLAW" && u32::from(random_turn_number) < 0xFFFF * u32::from(h.param) / 100)
+}
+
+/// BRIGHT POWDER (EVASION_UP; Cmd_accuracycheck, battle_script_commands.c 1089-1090): the TARGET's item makes the hit
+/// chance calc * (100 - param) / 100, rounded down, before the final roll.
+pub fn evasion_up(target: Option<&Held>, calc: u32) -> u32 {
+    match target {
+        Some(h) if h.effect == "HOLD_EFFECT_EVASION_UP" => calc * (100 - u32::from(h.param.min(100))) / 100,
+        _ => calc,
+    }
+}
+
+/// The attacker's item in Cmd_critcalc's stage sum (battle_script_commands.c 1189-1191): SCOPE LENS +1; LUCKY PUNCH
+/// +2 for a CHANSEY; STICK +2 for a FARFETCH'D (the in-battle species).
+pub fn crit_stages(attacker: Option<&Held>, species: &str) -> u8 {
+    let Some(h) = attacker else { return 0 };
+    match h.effect.as_str() {
+        "HOLD_EFFECT_SCOPE_LENS" => 1,
+        "HOLD_EFFECT_LUCKY_PUNCH" if species.eq_ignore_ascii_case("CHANSEY") => 2,
+        "HOLD_EFFECT_STICK" if species.eq_ignore_ascii_case("FARFETCHD") || species.eq_ignore_ascii_case("FARFETCH'D") => 2,
+        _ => 0,
+    }
+}
+
+/// KING'S ROCK (FLINCH; ItemBattleEffects ITEMEFFECT_KINGSROCK_SHELLBELL, battle_util.c 3000-3012): after a damaging
+/// move. The conditions before the roll short-circuit: the roll (Random() % 100) is drawn only when the move had an
+/// effect, the target was damaged this turn, and the holder holds KING'S ROCK; then the roll below param, the move's
+/// FLAG_KINGS_ROCK_AFFECTED and a target still standing give MOVE_EFFECT_FLINCH. `kings_rock_draws` says whether to
+/// draw; `kings_rock` decides with the roll.
+pub fn kings_rock_draws(attacker: Option<&Held>, had_effect: bool, target_damaged: bool) -> bool {
+    attacker.is_some_and(|h| h.effect == "HOLD_EFFECT_FLINCH") && had_effect && target_damaged
+}
+pub fn kings_rock(held: &Held, roll: u16, move_kings_rock_affected: bool, target_hp: u16) -> bool {
+    roll < u16::from(held.param) && move_kings_rock_affected && target_hp != 0
+}
+
+/// SHELL BELL (same case, 3013-3031): the attacker heals the damage it dealt this move / param (at least 1; the
+/// heal's datahpupdate caps it at the most HP), not when the move had no effect, dealt nothing, hit itself, or the
+/// holder is at full HP or fainted. Returns the heal; the caller clears the target's dmg and runs
+/// BattleScript_ItemHealHP_Ret (the item is kept).
+pub fn shell_bell(attacker: Option<&Held>, had_effect: bool, dealt: u16, hit_itself: bool, hp: u16, max_hp: u16) -> Option<u16> {
+    let h = attacker.filter(|h| h.effect == "HOLD_EFFECT_SHELL_BELL" && h.param != 0)?;
+    (had_effect && dealt != 0 && dealt != 0xFFFF && !hit_itself && hp != max_hp && hp != 0).then(|| (dealt / u16::from(h.param)).max(1))
 }
 
 // The status bits (include/constants/battle.h 91-127).
@@ -444,10 +495,10 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), BUILT.len());
-        assert_eq!(BUILT.len(), 49);
+        assert_eq!(BUILT.len(), 56);
         assert!(!BUILT.contains(&"HOLD_EFFECT_CHOICE_BAND"), "its move lock is not built");
         assert!(built(None) && built(Some(&h("HOLD_EFFECT_FIGHTING_POWER", 10))));
-        assert!(!built(Some(&h("HOLD_EFFECT_SHELL_BELL", 0))));
+        assert!(!built(Some(&h("HOLD_EFFECT_EXP_SHARE", 0))), "not built yet");
     }
 
     /// pokemon.c 2450-2461: BLACK BELT (10) raises Attack by a tenth for a FIGHTING move only, rounding down; a
@@ -566,6 +617,29 @@ mod tests {
         m.stages[1] = 2;
         assert_eq!(move_end(&mut m, &herb).unwrap().script, "BattleScript_WhiteHerbRet");
         assert_eq!(m.stages[1], 6);
+    }
+
+    /// Part 4 against the source: QUICK CLAW (20) below 0xFFFF*20/100 = 13107; BRIGHT POWDER (10) takes a tenth of the
+    /// hit chance; the crit stages; KING'S ROCK draws only after its conditions; SHELL BELL (8) heals dealt/8.
+    #[test]
+    fn turn_order_accuracy_crits_and_after_a_hit() {
+        let claw = h("HOLD_EFFECT_QUICK_CLAW", 20);
+        assert!(quick_claw(Some(&claw), 13106) && !quick_claw(Some(&claw), 13107) && !quick_claw(None, 0));
+        let powder = h("HOLD_EFFECT_EVASION_UP", 10);
+        assert_eq!((evasion_up(Some(&powder), 95), evasion_up(None, 95)), (85, 95), "95*90/100 = 85");
+        assert_eq!(crit_stages(Some(&h("HOLD_EFFECT_SCOPE_LENS", 0)), "PIDGEY"), 1);
+        assert_eq!(crit_stages(Some(&h("HOLD_EFFECT_STICK", 0)), "FARFETCHD"), 2);
+        assert_eq!(crit_stages(Some(&h("HOLD_EFFECT_STICK", 0)), "PIDGEY"), 0, "the kind's own item");
+        assert_eq!(crit_stages(Some(&h("HOLD_EFFECT_LUCKY_PUNCH", 0)), "Chansey"), 2);
+        let rock = h("HOLD_EFFECT_FLINCH", 10);
+        assert!(kings_rock_draws(Some(&rock), true, true) && !kings_rock_draws(Some(&rock), false, true) && !kings_rock_draws(Some(&rock), true, false));
+        assert!(kings_rock(&rock, 9, true, 5) && !kings_rock(&rock, 10, true, 5) && !kings_rock(&rock, 0, false, 5) && !kings_rock(&rock, 0, true, 0));
+        let bell = h("HOLD_EFFECT_SHELL_BELL", 8);
+        assert_eq!(shell_bell(Some(&bell), true, 50, false, 10, 40), Some(6));
+        assert_eq!(shell_bell(Some(&bell), true, 5, false, 10, 40), Some(1), "at least 1");
+        assert_eq!(shell_bell(Some(&bell), true, 50, false, 40, 40), None, "full HP");
+        assert_eq!(shell_bell(Some(&bell), true, 50, true, 10, 40), None, "hit itself");
+        assert_eq!(shell_bell(Some(&bell), true, 0xFFFF, false, 10, 40), None);
     }
 
     /// battle_util.c 2620-2631: LEFTOVERS heals a sixteenth (at least 1) below full HP, not on a move's turn, no
