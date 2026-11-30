@@ -844,8 +844,18 @@ pub(super) fn drive(
         305 => {
             sm.check("a POTION on the fainted lead: it won't have any effect", shown.help == "It won't have any effect.", shown.help.clone());
             shot(sm, &mut c, "team-use-no-effect");
+            sm.step = 313;
+            sm.wait = 15;
+        }
+        // The key goes in a step of its own: the picture is of the line, not of what A does next.
+        313 => {
             keys.press(KeyCode::Space);
             sm.step = 306;
+            sm.wait = 20;
+        }
+        314 => {
+            keys.press(KeyCode::Space);
+            sm.step = 73;
             sm.wait = 20;
         }
         306 => {
@@ -893,9 +903,8 @@ pub(super) fn drive(
             sm.check("FireRed's line: HP restored by 20 point(s)", shown.help.ends_with("HP was restored by 20 point(s).") || shown.help.contains("HP was restored by"), shown.help.clone());
             sm.check("the POTION is used up", session.state.bag.has(&session.data, session.data.ids["ITEM_POTION"], 1) == false && left.is_none(), format!("{left:?}"));
             shot(sm, &mut c, "team-use-healed");
-            keys.press(KeyCode::Space);
-            sm.step = 73;
-            sm.wait = 20;
+            sm.step = 314;
+            sm.wait = 15;
         }
         73 => {
             keys.press(KeyCode::ShiftLeft);
