@@ -826,7 +826,13 @@ pub(super) fn drive(
         75 => {
             keys.press(KeyCode::Space);
             sm.step = 76;
+            sm.step_frames = 0;
             sm.wait = 20;
+        }
+        // BL-3132: RED's picture is drawn when his portrait is ready (portraits.rs, on its own time): wait for it
+        // (capped, as step 89 waits for the POKeDEX's model), never a fixed frame count.
+        76 if !card.shown.picture && !sm.no_models && sm.step_frames < 600 => {
+            sm.step_frames += 1;
         }
         76 => {
             let rows = &card.shown.rows;
