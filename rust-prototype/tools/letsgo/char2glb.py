@@ -175,6 +175,23 @@ def _wrap(c, mode):
     return np.mod(c, 1.0)
 
 
+def eye_rest_translate(mat, raw_uv):
+    """The colour translate an eye rests at (EY-4, MODELS-import-faults-and-fixes.md section 3): per axis, the
+    material's ColorUVTranslate, or that plus ColorBase, whichever puts the eye's raw UV range inside one frame of
+    its sheet (no frame boundary and no mirror edge crossed); the translate itself when both or neither do.
+    Layer1Base is not used at rest. An inference from the files over all 122 iris eyes (the eye inside one frame
+    for 115, the iris shown for 85, against 85/61 without the base and 113/84 always with it), not the shader read."""
+    v = mat['values']
+    out = []
+    for k, (sk, tk, bk) in enumerate((('ColorUVScaleU', 'ColorUVTranslateU', 'ColorBaseU'), ('ColorUVScaleV', 'ColorUVTranslateV', 'ColorBaseV'))):
+        s, t, b = v.get(sk, 1.0), v.get(tk, 0.0), v.get(bk, 0.0)
+        cells = max(1, int(round(s)))
+        lo, hi = min(uv[k] for uv in raw_uv), max(uv[k] for uv in raw_uv)
+        inside = lambda tt: math.floor((lo * s + tt) * cells + 1e-6) == math.floor((hi * s + tt) * cells - 1e-6)
+        out.append(t + b if (b and inside(t + b) and not inside(t)) else t)
+    return tuple(out)
+
+
 def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     """A Pokemon's eye with its second picture (LyCol0Tex), by the files' own switches (BL-2947, D-259; rules EY-1 to
     EY-7 of MODELS-import-faults-and-fixes.md section 3), baked into this material's own copy of the eye sheet:
@@ -201,7 +218,7 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     H, W = col.shape[:2]
     lh, lw = lay.shape[:2]
     cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
-    ct = (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+    ct = eye_rest_translate(mat, raw_uv)
     ls = (v.get('Layer1UVScaleU', 1.0), v.get('Layer1UVScaleV', 1.0))
     lt = (v.get('Layer1UVTranslateU', 0.0), v.get('Layer1UVTranslateV', 0.0))
     wraps = mat.get('wraps', {})
@@ -387,7 +404,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                     pbr['baseColorTexture']['index'] = g.wrapped(pbr['baseColorTexture']['index'], wrap)
             pa = attrs
             su, sv = mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0)
-            tu, tv = mat['values'].get('ColorUVTranslateU', 0.0), mat['values'].get('ColorUVTranslateV', 0.0)
+            # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for.
+            tu, tv = (eye_rest_translate(mat, [cols[3][vx] for vx in set(poly['faces'])]) if 3 in cols and mat['switches'].get('Layer1Enable')
+                      else (mat['values'].get('ColorUVTranslateU', 0.0), mat['values'].get('ColorUVTranslateV', 0.0)))
             if (su, sv, tu, tv) != (1.0, 1.0, 0.0, 0.0):
                 # Pokemon eyes select an atlas cell with a per-material UV transform (uv * scale + translate)
                 raw = cols.get(3, [(0, 0)] * n)
