@@ -1326,6 +1326,11 @@ fn input(
             r.autosave = Some(!r.autosave());
             session.state.rules = Some(r);
         }
+        if pick == Some(KeyCode::F25) {
+            let mut r = session.state.rules();
+            r.exp_share = Some(!r.exp_share());
+            session.state.rules = Some(r);
+        }
         // AUTOSAVE is a rule (H-16): the preset row and its own row both change it.
         session.autosave = session.state.rules().autosave();
         if pick == Some(KeyCode::KeyJ) {

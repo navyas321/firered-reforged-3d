@@ -12,6 +12,7 @@ pub mod core;
 pub mod encounter;
 pub mod field;
 pub mod free;
+pub mod game_flags;
 pub mod learn;
 pub mod roam;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
