@@ -1774,11 +1774,50 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
         modern_stockpile(b, actor, pile);
         modern_extra_boosts(b, actor, &move_id, before, &r.out);
     }
+    row_stat_changes(b, data, &r)?;
     // HandleAction_ActionFinished (battle_main.c 4468-4469): the user's own record of what landed on it ends with
     // its action (the user as the run left it: MAGIC COAT and SNATCH change it).
     b.last_landed[r.actor] = None;
     b.last_hit_type[r.actor] = 0;
     Ok(r.out)
+}
+
+/// MA-3 part 2 (MM-4): an added move's extra stat changes (its row's extra_stat_changes; Modern's rows only), after
+/// its script, when the move worked (a damaging move hit; a status move had effect). A chance is one roll for all of
+/// them, as one secondary ("secondary"). Each goes through ChangeStatBuffs: the user's own changes are certain
+/// (AFFECTS_USER | CERTAIN), the target's are a move's effect on it (SHIELD DUST, CLEAR BODY and MIST stop them), and
+/// FireRed's line follows from gStatUpStringIds or gStatDownStringIds, "won't go higher" included.
+fn row_stat_changes(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
+    let Some(row) = data.moves.get(&r.move_id).filter(|m| !m.extra_stat_changes.is_empty()) else {
+        return Ok(());
+    };
+    let worked = r.out.result & NO_EFFECT == 0 && (row.power == 0 || r.out.hit);
+    if !worked {
+        return Ok(());
+    }
+    let mut rolled: Option<bool> = None;
+    for c in &row.extra_stat_changes {
+        if c.chance != 0 {
+            let on = *rolled.get_or_insert_with(|| b.rng.told("secondary", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 < u16::from(c.chance));
+            if !on {
+                continue;
+            }
+        }
+        let side = if c.user { r.actor } else { r.foe };
+        if b.mons[side].hp == 0 {
+            continue;
+        }
+        let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+        (s.foe, s.move_id) = (r.foe, r.move_id.clone());
+        let flags = if c.user { AFFECTS_USER | CERTAIN } else { 0 };
+        let (changed, _) = change_stat_buffs(b, &mut s, c.stages, c.stat, flags, "");
+        if changed || s.chooser == 2 {
+            let table = if c.stages > 0 { "gStatUpStringIds" } else { "gStatDownStringIds" };
+            let id = data.string_tables.get(table).and_then(|t| t.get(s.chooser)).cloned().ok_or_else(|| format!("no line {} in {table}", s.chooser))?;
+            say(b, data, &id, &s)?;
+        }
+    }
+    Ok(())
 }
 
 /// MB-8: the stat changes the newest games added to FireRed's moves, after FireRed's own (Showdown moves.ts): GROWTH
@@ -8441,6 +8480,49 @@ old {:?}", new.log, old.log);
         let (b, log) = go("MOVE_INFESTATION", "MOVE_GROWL", &|_| {});
         assert!(log.iter().any(|l| l == "Foe CHARMANDER was infested by BULBASAUR!"), "{log:?}");
         assert_ne!(b.mons[1].status2 & (0b111 << 13), 0);
+    }
+
+    /// MA-3 part 2 (MM-4): an added move's extra stat changes after its script, with FireRed's lines. CLOSE COMBAT's
+    /// own DEFENSE and SP. DEF drops after its hit; CHARGE BEAM's SP. ATK by its 70 in a hundred (told on, then off);
+    /// TEARFUL LOOK lowers ATTACK (its FireRed effect) then SP. ATK (the extra); SHIELD DUST stops ACID SPRAY's drop.
+    #[test]
+    fn extra_stat_changes_run_after_the_script_with_firered_s_lines() {
+        let (d, fire) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), fire.with_modern_numbers().unwrap());
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 6);
+            (b.flags, b.split) = (3, true);
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Charmander", 30, &["MOVE_GROWL"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let flat: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            (b, flat)
+        };
+        let (b, log) = go("MOVE_CLOSE_COMBAT", &|_| {});
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (5, 5), "{log:?}");
+        assert!(log.iter().any(|l| l == "BULBASAUR's DEFENSE fell!"), "{log:?}");
+        assert!(log.iter().any(|l| l == "BULBASAUR's SP. DEF fell!"), "{log:?}");
+        let charge = |on: bool| {
+            battle::tell(serde_json::Map::from_iter([
+                ("secondary".to_string(), serde_json::json!(on)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("hit".to_string(), serde_json::json!(true)),
+                ("damage".to_string(), serde_json::json!("high")),
+            ]));
+            let (b, _) = go("MOVE_CHARGE_BEAM", &|_| {});
+            let _ = battle::untell();
+            b.mons[0].stages[3]
+        };
+        assert_eq!((charge(true), charge(false)), (7, 6));
+        let (b, log) = go("MOVE_TEARFUL_LOOK", &|_| {});
+        assert_eq!((b.mons[1].stages[0], b.mons[1].stages[3]), (5, 5), "{log:?}");
+        let (b, _) = go("MOVE_ACID_SPRAY", &|b| b.mons[1].ability = 19);
+        assert_eq!(b.mons[1].stages[4], 6);
+        let (b, _) = go("MOVE_ACID_SPRAY", &|_| {});
+        assert_eq!(b.mons[1].stages[4], 4);
     }
 
     /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)
