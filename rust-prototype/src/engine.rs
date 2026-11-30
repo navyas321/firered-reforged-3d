@@ -85,6 +85,7 @@ const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_ALL_STATS_UP", 34),
     ("MOVE_EFFECT_SP_ATK_TWO_DOWN", 59),
     ("MOVE_EFFECT_ATK_DEF_DOWN", 37),
+    ("MOVE_EFFECT_RAPIDSPIN", 35),
 ];
 
 /// gBattleWeather's groups (include/constants/battle.h).
@@ -415,6 +416,41 @@ fn physical(b: &Battle, r: &Run) -> Result<bool, String> {
     Ok(battle::is_physical(b.split, &r.mv))
 }
 
+/// sWeightToDamageTable (battle_script_commands.c 756-764): the first limit above the weight gives the power;
+/// 200 kg and over, 120.
+pub fn low_kick_power(weight: u64) -> u16 {
+    const TABLE: [(u64, u16); 5] = [(100, 20), (250, 40), (500, 60), (1000, 80), (2000, 100)];
+    TABLE.iter().find(|(limit, _)| *limit > weight).map_or(120, |(_, power)| *power)
+}
+
+/// FireRed's species data for a battler's kind (SPECIES_ + the name, as the source names it).
+fn species_of<'a>(data: &'a BattleData, m: &battle::Mon) -> Option<&'a std::collections::HashMap<String, serde_json::Value>> {
+    let key = format!("SPECIES_{}", m.species.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"));
+    data.species.get(&key)
+}
+
+/// IsRunningFromBattleImpossible (battle_main.c 3002-3059) for `side`: 0 it can run (RUN AWAY or SMOKE BALL first);
+/// 2 a foe's SHADOW TAG, ARENA TRAP (not on a FLYING or LEVITATE one) or MAGNET PULL (on a STEEL one) stops it
+/// (sBATTLER that foe, for the ability's line); 1 it is wrapped, kept from escaping or rooted, or it is the first
+/// battle.
+fn running_impossible(b: &Battle, r: &mut Run, side: usize) -> usize {
+    let (me, foe) = (&b.mons[side], &b.mons[side ^ 1]);
+    if me.always_run {
+        return 0;
+    }
+    if foe.ability == 23
+        || (foe.ability == 71 && me.ability != 26 && !me.types.contains(&2))
+        || (foe.ability == 42 && me.types.contains(&8))
+    {
+        r.scr = side ^ 1;
+        return 2;
+    }
+    if me.status2 & ((1 << 26) | (0b111 << 13)) != 0 || me.status3 & STATUS3_ROOTED != 0 || b.flags & 2 == 0 {
+        return 1;
+    }
+    0
+}
+
 /// A battler's friendship: the party Pokémon's own, or its kind's base friendship (gBaseStats[].friendship) for
 /// one made for the battle.
 fn friendship(data: &BattleData, m: &battle::Mon) -> Option<u8> {
@@ -452,13 +488,15 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "setmoveeffect" => effect_byte(a(0)).is_some(),
         "orword" | "orbyte" | "bicword" | "bicbyte" => flag_target(op, a(0), a(1)).is_some(),
         "setbyte" if a(0) == "cMULTISTRING_CHOOSER" => chooser_value(a(1)).is_some(),
+        "setbyte" if a(0) == "gBattleOutcome" => a(1) == "B_OUTCOME_PLAYER_TELEPORTED",
         "setbyte" => matches!(a(0), "sDMG_MULTIPLIER" | "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED" | "gBattleCommunication" | "sBATTLER")
             || (a(0) == "sTWOTURN_STRINGID" && twoturn_value(a(1)).is_some()) || (a(0) == "sMULTIHIT_EFFECT" && (a(1) == "0" || effect_byte(a(1)).is_some())),
         "jumpifbyte" => {
             compare(a(0), 0, 0).is_some()
                 && ((a(1) == "cMULTISTRING_CHOOSER" && chooser_value(a(2)).is_some())
                     || (a(1) == "gMoveResultFlags" && result_flag(a(2)).is_some())
-                    || (a(1) == "gBattleOutcome" && a(2).parse::<usize>().is_ok()))
+                    || (a(1) == "gBattleOutcome" && a(2).parse::<usize>().is_ok())
+                    || (a(1) == "gBattleCommunication" && a(2).parse::<usize>().is_ok()))
         }
         "jumpifstatus" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status1_bits(a(1)).is_some(),
         "jumpifstat" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && compare(a(1), 0, 0).is_some() && stat_id(a(2)).is_some_and(|s| s > 0) && stage_value(a(3)).is_some(),
@@ -483,7 +521,8 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "copyword" => a(0) == "gBattleMoveDamage" && matches!(a(1), "gHpDealt" | "sBIDE_DMG"),
         "manipulatedamage" => matches!(a(0), "0" | "1" | "2" | "DMG_CHANGE_SIGN" | "DMG_RECOIL_FROM_MISS" | "DMG_DOUBLED"),
         "copybyte" => {
-            (a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT")
+            (a(0) == "gBattlerTarget" && a(1) == "sBATTLER")
+                || (a(0) == "cEFFECT_CHOOSER" && a(1) == "sMULTIHIT_EFFECT")
                 || (a(0) == "gEffectBattler" && a(1) == "gBattlerTarget")
                 || (a(0) == "cMULTISTRING_CHOOSER" && a(1) == "sTWOTURN_STRINGID")
         }
@@ -1063,6 +1102,8 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         // ALL_STATS_UP (ANCIENT POWER, SILVER WIND) and SP_ATK_TWO_DOWN (OVERHEAT, PSYCHO BOOST): their scripts
         // (battle_script_commands.c 2682, 2765), no status flag to test first.
         34 => return Ok(Then::Call("BattleScript_AllStatsUp")),
+        // RAPIDSPIN (2686): its script, rapidspinfree.
+        35 => return Ok(Then::Call("BattleScript_RapidSpinAway")),
         // ATK_DEF_DOWN (SUPERPOWER, 2707): its script, the user's ATTACK and DEFENSE one each.
         37 => return Ok(Then::Call("BattleScript_AtkDefDown")),
         59 => return Ok(Then::Call("BattleScript_SAtkDown2")),
@@ -1303,6 +1344,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // The animation's turn and whether the stats' animation has played: the director's (M4).
                 "sB_ANIM_TURN" | "sSTAT_ANIM_PLAYED" => {}
                 "gBattleCommunication" => r.comm0 = arg(1).parse().unwrap_or(0),
+                // B_OUTCOME_PLAYER_TELEPORTED: the battle ends, fled (as today's TELEPORT ends it).
+                "gBattleOutcome" if arg(1) == "B_OUTCOME_PLAYER_TELEPORTED" => {
+                    b.fled = true;
+                    b.winner = Some(2);
+                }
                 "sBATTLER" => r.scr_counter = arg(1).parse().unwrap_or(0),
                 "sMULTIHIT_EFFECT" => r.multihit_effect = if arg(1) == "0" { 0 } else { effect_byte(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))? },
                 other => return Err(format!("{}: setbyte {other} is not built yet", r.move_id)),
@@ -1313,6 +1359,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     "gMoveResultFlags" => (usize::from(r.out.result), result_flag(arg(2)).map(usize::from)),
                     // gBattleOutcome stays 0 in a script: the battle's result is worked out after (M4 note 10).
                     "gBattleOutcome" => (0, arg(2).parse().ok()),
+                    "gBattleCommunication" => (r.comm0, arg(2).parse().ok()),
                     other => return Err(format!("{}: jumpifbyte on {other} is not built yet", r.move_id)),
                 };
                 let y = y.ok_or_else(|| format!("{}: jumpifbyte value {}", r.move_id, arg(2)))?;
@@ -1414,7 +1461,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             },
             "copyarray" => r.buff1 = r.hits.to_string(),
             "copybyte" => {
-                if arg(0) == "cMULTISTRING_CHOOSER" {
+                if arg(0) == "gBattlerTarget" {
+                    r.foe = r.scr; // BattleScript_WrapFree: the target back from sBATTLER
+                } else if arg(0) == "cMULTISTRING_CHOOSER" {
                     r.chooser = r.twoturn;
                 } else if arg(0) == "gEffectBattler" {
                     r.eff = r.foe;
@@ -2182,6 +2231,39 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
             }
+            // Cmd_weightdamagecalculation: LOW KICK's power from the target kind's Pokédex weight (sWeightToDamageTable,
+            // battle_script_commands.c 756: under 10 kg 20, 25 kg 40, 50 kg 60, 100 kg 80, 200 kg 100, else 120).
+            "weightdamagecalculation" => {
+                let weight = species_of(data, &b.mons[r.foe]).and_then(|s| s.get("weight")?.as_u64()).ok_or_else(|| format!("{}: no weight for {}", r.move_id, b.mons[r.foe].species))?;
+                r.dynamic_power = low_kick_power(weight);
+            }
+            // Cmd_rapidspinfree (8435-8470): RAPID SPIN frees its user from a wrap (its line with the wrapping move),
+            // else from LEECH SEED (its line); SPIKES are not built (nothing can set them).
+            "rapidspinfree" => {
+                if b.mons[actor].status2 & (0b111 << 13) != 0 {
+                    r.scr = r.foe;
+                    b.mons[actor].status2 &= !(0b111 << 13);
+                    r.buff1 = b.wrapped_move[actor].as_ref().and_then(|m| data.move_names.get(m)).cloned().unwrap_or_default();
+                    r.stack.push(r.pc);
+                    jump(&mut r, "BattleScript_WrapFree")?;
+                } else if b.mons[actor].status3 & (1 << 2) != 0 {
+                    b.mons[actor].status3 &= !0b111;
+                    r.stack.push(r.pc);
+                    jump(&mut r, "BattleScript_LeechSeedFree")?;
+                }
+            }
+            // jumpifbattletype BATTLE_TYPE_TRAINER (jumpifword CMP_COMMON_BITS, gBattleTypeFlags): a trainer battle.
+            "jumpifbattletype" => {
+                if arg(0) != "BATTLE_TYPE_TRAINER" {
+                    return Err(format!("{}: jumpifbattletype {} is not built yet", r.move_id, arg(0)));
+                }
+                if !b.is_wild {
+                    jump(&mut r, arg(1))?;
+                }
+            }
+            // getifcantrunfrombattle (VARIOUS_IS_RUNNING_IMPOSSIBLE): gBattleCommunication[0] =
+            // IsRunningFromBattleImpossible() for the user (battle_main.c 3002-3059).
+            "getifcantrunfrombattle" => r.comm0 = running_impossible(b, &mut r, actor),
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2329,6 +2411,8 @@ const BUILT: &[&str] = &[
     "setprotectlike",
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
+    // M3 (D-225, the released moves): LOW KICK, RAPID SPIN, TELEPORT.
+    "weightdamagecalculation", "rapidspinfree", "jumpifbattletype", "getifcantrunfrombattle",
     // M3: PSYWAVE, PRESENT (with ATK_DEF_DOWN, SUPERPOWER, in BUILT_EFFECTS).
     "psywavedamageeffect", "presentdamagecalculation",
     // M3: COUNTER, MIRROR COAT, REVENGE.
@@ -5320,6 +5404,66 @@ old {:?}", new.log, old.log);
         b.split = false;
         b.mons[1].hp = b.mons[1].stats[0];
         run_move(&mut b, &all, 0, 0).unwrap();
+    }
+
+    /// M3 (D-225): the last three of the 52 released moves. LOW KICK's power by the target kind's weight (PIDGEY,
+    /// 1.8 kg: 20); RAPID SPIN frees its user from a wrap or LEECH SEED after its hit, with their lines; TELEPORT
+    /// leaves a wild battle ("fled from battle!"), fails in a trainer battle or when the user is held, and names
+    /// the foe's trapping ability.
+    #[test]
+    fn low_kick_rapid_spin_and_teleport() {
+        let (d, all) = data();
+        for m in ["MOVE_LOW_KICK", "MOVE_RAPID_SPIN", "MOVE_TELEPORT"] {
+            assert!(runs_today(&all, m) && claims(&all, m, true), "{m}");
+        }
+        assert_eq!(
+            [0, 99, 100, 249, 250, 499, 500, 999, 1000, 1999, 2000, 4600].map(low_kick_power),
+            [20, 20, 40, 40, 60, 60, 80, 80, 100, 100, 120, 120]
+        );
+        let pidgey = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        assert_eq!(species_of(&all, &pidgey).and_then(|s| s.get("weight")?.as_u64()), Some(18));
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+            (b, log)
+        };
+        let (b, log) = go("MOVE_LOW_KICK", &|_| {});
+        assert!(b.mons[1].hp < 999, "{log:?}");
+        // RAPID SPIN.
+        let (b, log) = go("MOVE_RAPID_SPIN", &|b| {
+            b.mons[0].status2 |= 3 << 13;
+            b.wrapped_move[0] = Some("MOVE_WRAP".into());
+        });
+        assert_eq!(b.mons[0].status2 & (0b111 << 13), 0);
+        assert_eq!(log.last().map(String::as_str), Some("BULBASAUR got free of Wild PIDGEY's WRAP!"), "{log:?}");
+        let (b, log) = go("MOVE_RAPID_SPIN", &|b| b.mons[0].status3 |= (1 << 2) | 1);
+        assert_eq!(b.mons[0].status3 & 0b111, 0);
+        assert_eq!(log.last().map(String::as_str), Some("BULBASAUR shed LEECH SEED!"), "{log:?}");
+        // TELEPORT.
+        let (b, log) = go("MOVE_TELEPORT", &|_| {});
+        assert!(b.fled && b.winner == Some(2), "{log:?}");
+        assert_eq!(log, vec!["BULBASAUR used TELEPORT!", "BULBASAUR fled from battle!"]);
+        let (b, log) = go("MOVE_TELEPORT", &|b| b.is_wild = false);
+        assert!(!b.fled && log.last().map(String::as_str) == Some("But it failed!"), "{log:?}");
+        let (b, log) = go("MOVE_TELEPORT", &|b| b.mons[0].status3 |= STATUS3_ROOTED);
+        assert!(!b.fled && log.last().map(String::as_str) == Some("But it failed!"), "{log:?}");
+        let (b, log) = go("MOVE_TELEPORT", &|b| b.mons[1].ability = 23);
+        assert!(!b.fled && log.last().map(String::as_str) == Some("Wild PIDGEY's SHADOW TAG made it ineffective!"), "{log:?}");
+        let (b, _) = go("MOVE_TELEPORT", &|b| {
+            b.mons[1].ability = 23;
+            b.mons[0].always_run = true;
+        });
+        assert!(b.fled, "RUN AWAY or SMOKE BALL first");
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.
