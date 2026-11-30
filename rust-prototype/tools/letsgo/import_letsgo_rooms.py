@@ -522,10 +522,20 @@ def front_of(model, e, room_box, stairs=None):
     (rx0, rx1), (rz0, rz1) = room_box
     gaps = {"south": z0 - rz0, "west": rx1 - x1, "east": x0 - rx0, "north": rz1 - z1}
     side, gap = min(gaps.items(), key=lambda kv: kv[1])
-    if gap > NEAR_WALL:
-        return 0
+    q = 0 if gap > NEAR_WALL else {"south": 0, "east": 1, "west": 3, "north": 2}[side]
+    # RC-11n: a piece's front is across its thin side (a screen, a shelf, a cupboard face the way they are thin).
+    # Facing along its long side (less than half as wide as deep), it faces across instead: toward the room's middle.
+    w, d = x1 - x0, z1 - z0
+    if q % 2:
+        w, d = d, w
+    if w < 0.5 * d:
+        mx, mz = (rx0 + rx1) / 2, (rz0 + rz1) / 2
+        if q % 2:  # it was turned to face +-x; the thin side is along z
+            q = 0 if mz > (z0 + z1) / 2 else 2
+        else:
+            q = 1 if mx > (x0 + x1) / 2 else 3
     # Against the back wall (low z) it faces +z already; against the left wall (low x) it faces +x, and so on.
-    return {"south": 0, "east": 1, "west": 3, "north": 2}[side]
+    return q
 
 
 def stairs_entry(model, tris, e):
@@ -935,7 +945,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             ext = mdl.extent([bone] + ([under] if under is not None else []))
                             if info["class"] == "piece" and ext[1][0] >= 20:
                                 continue  # RC-13b: a top whose base is the room's own shell is no piece alone
-                            q = front_of(mdl, ext, box)
+                            # The orientation the piece is made in: stairs face their entry, the rest by front_of.
+                            q = stairs_entry(mdl, mdl.triangles([bone]), ext) if stairs else front_of(mdl, ext, box)
                             sq = squeeze(ext, q, cells)
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
