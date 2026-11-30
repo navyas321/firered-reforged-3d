@@ -85,6 +85,9 @@ struct Model {
     field_idle: bool,
     /// How high it usually floats in the field idle, metres.
     field_low_m: f32,
+    /// A factor of the model file's own size (the people table's size, PM-9: the smashable rock is the kit's
+    /// boulder, smaller); 1 for every other entry.
+    scale: f32,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -663,31 +666,16 @@ pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
 pub(super) struct PreviewCamera;
 
+/// The model that draws a person or thing FireRed places, from the people table (people-models.json, BL-3109): the
+/// field draws the stand-in for a kind it has no row for, or whose model was not imported (`Catalog::has`).
 pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
-    Some(match graphics {
-        "OBJ_EVENT_GFX_RIVAL" | "OBJ_EVENT_GFX_BLUE" => "blue",
-        "OBJ_EVENT_GFX_BROCK" => "brock",
-        "OBJ_EVENT_GFX_YOUNGSTER" | "OBJ_EVENT_GFX_BOY" => "youngster",
-        "OBJ_EVENT_GFX_CAMPER" => "camper",
-        "OBJ_EVENT_GFX_WOMAN_1" | "OBJ_EVENT_GFX_WOMAN_2" | "OBJ_EVENT_GFX_WOMAN_3" => "woman",
-        "OBJ_EVENT_GFX_FAT_MAN" => "fat_man",
-        "OBJ_EVENT_GFX_SCIENTIST" => "scientist",
-        "OBJ_EVENT_GFX_CLERK" => "clerk",
-        "OBJ_EVENT_GFX_GIRL" | "OBJ_EVENT_GFX_LASS" => "girl",
-        "OBJ_EVENT_GFX_OLD_MAN_1" | "OBJ_EVENT_GFX_OLD_MAN_2" => "old_man",
-        "OBJ_EVENT_GFX_PIDGEY" => "pidgey",
-        "OBJ_EVENT_GFX_RATTATA" => "rattata",
-        "OBJ_EVENT_GFX_BULBASAUR" => "bulbasaur",
-        "OBJ_EVENT_GFX_CHARMANDER" => "charmander",
-        "OBJ_EVENT_GFX_SQUIRTLE" => "squirtle",
-        _ => return None,
-    })
+    firered_native_prototype::people_models::model_key(graphics)
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
         Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, pending: 0, react_at: None, first_seen: None, grown_from: None, animated: false, hold: None },
         SceneRoot(catalog.scene(key)),
-        Transform::from_translation(at),
+        Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
     ))
     .observe(scene_ready)
@@ -731,6 +719,7 @@ pub(super) fn setup(
             float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
             field_idle: entry["field_idle"].as_bool().unwrap_or(false),
             field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
+            scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {

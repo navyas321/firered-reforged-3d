@@ -256,7 +256,9 @@ impl Actors {
     pub fn busy(&self) -> bool {
         self.player.is_some() || self.actors.iter().any(|a| a.task.is_some())
     }
-    pub fn sync(&self, world: &mut World) {
+    /// The map's people as the field draws them. A picture a script sets through a variable (PM-8, BL-3109) is
+    /// the one the variable holds now, looked up in the people table.
+    pub fn sync(&self, world: &mut World, state: &State) {
         let Some(map) = world.maps.iter_mut().find(|m| m.id == self.map) else {
             return;
         };
@@ -275,7 +277,7 @@ impl Actors {
                 script: a.object.script.clone(),
                 elevation: a.object.elevation,
                 movement: format!("{}", a.object.movement),
-                graphics: a.object.graphics.clone(),
+                graphics: crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok()),
                 local_id: a.object.local_id,
                 invisible: !a.visible,
             })
@@ -475,4 +477,38 @@ pub fn check(world: &World) -> Result<(), String> {
         return Err("Actor template restore failed".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PM-8 (BL-3109, design test 4): Viridian's transition script sets the old man's picture through
+    /// VAR_OBJ_GFX_ID_0, and the field's people list shows the picture it set: lying across the road before the
+    /// parcel (scene 0), standing after it (scene 2). The variable picture itself is never what the field draws.
+    #[test]
+    fn a_picture_a_script_sets_is_the_one_drawn() {
+        let (data, scripts, core) = (Data::source(), Scripts::source(), crate::core::Data::source());
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        for (scene, picture) in [(0, "OBJ_EVENT_GFX_OLD_MAN_LYING_DOWN"), (2, "OBJ_EVENT_GFX_OLD_MAN_1")] {
+            let mut state = State::new(&core, 42, 1234);
+            let scene_var = 0x4051; // VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN (include/constants/vars.h)
+            state.events.var_set(scene_var, scene).unwrap();
+            let mut actors = Actors::default();
+            actors.load(&data, "viridian", &state, &[]).unwrap();
+            assert_eq!(data.table(&scripts, "viridian", 3, &state).unwrap(), Some(scripts.label("ViridianCity_OnTransition").unwrap()));
+            let mut vm = crate::field::Vm::start(&scripts, "ViridianCity_OnTransition").unwrap();
+            // The script hands the old man's place and way of moving to the field (Host steps); only its picture
+            // matters here, so those are passed over until it ends.
+            let mut steps = 0;
+            while vm.run(&scripts, &core, &mut state, 1024).unwrap() != crate::field::Step::End {
+                steps += 1;
+                assert!(steps < 8, "Viridian's transition script did not end");
+            }
+            actors.sync(&mut world, &state);
+            let drawn: Vec<&str> = world.map("viridian").npcs.iter().map(|n| n.graphics.as_str()).collect();
+            assert!(drawn.contains(&picture), "scene {scene}: {drawn:?}");
+            assert!(!drawn.contains(&"OBJ_EVENT_GFX_VAR_0"), "scene {scene}: {drawn:?}");
+        }
+    }
 }
