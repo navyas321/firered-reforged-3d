@@ -129,7 +129,9 @@ money_rows = re.findall(r'\{\s*(TRAINER_CLASS_\w+|0xFF)\s*,\s*(\d+)\s*\}', read(
 money = {c: int(v) for c, v in money_rows}
 money_default = int(money_rows[-1][1])
 parties = {}
-for name, body in re.findall(r'(sParty_\w+)\[\]\s*=\s*\{(.*?)\n\};', read('src/data/trainer_parties.h'), re.S):
+# A party ends at its own "};": a one-line party ("{DUMMY_TRAINER_MON};") ends on its line, so the party after it
+# is never read as part of it (that took YOUNGSTER BEN's and BUG CATCHER ANTHONY's parties, BL-3017 / S-1).
+for name, body in re.findall(r'(sParty_\w+)\[\]\s*=\s*\{(.*?)\};', read('src/data/trainer_parties.h'), re.S):
     mons = []
     for mon in re.findall(r'\{(.*?)\}\s*,?\s*(?=\{|$)', body, re.S):
         f = dict(re.findall(r'\.(\w+)\s*=\s*([^,\n]+?)\s*,?\s*$', mon, re.M))
@@ -140,12 +142,17 @@ for name, body in re.findall(r'(sParty_\w+)\[\]\s*=\s*\{(.*?)\n\};', read('src/d
         mons.append([ids[f['species']], int(f['lvl']), int(f.get('iv', '0')), ids.get(f.get('heldItem', 'ITEM_NONE'), 0), move_ids])
     parties[name] = mons
 trainers = {}
+dropped = {}
 for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read('src/data/trainers.h'), re.S):
     if tname not in trainer_ids or tname == 'TRAINER_NONE':
         continue
     cls = re.search(r'\.trainerClass\s*=\s*(TRAINER_CLASS_\w+)', body)[1]
     party = re.search(r'\.party\s*=\s*\w+\((sParty_\w+)\)', body)
     if not party or party[1] not in parties:
+        raise ValueError(f'{tname}: its party is not read ({party and party[1]})')
+    if not parties[party[1]]:
+        # Ruby and Sapphire's leftovers: FireRed gives them DUMMY_TRAINER_MON and no map battles them.
+        dropped[tname] = 'a party with no Pokemon'
         continue
     trainers[str(trainer_ids[tname])] = dict(
         key=tname, cls=class_names.get(cls, ''), name=re.search(r'\.trainerName\s*=\s*_\("([^"]*)"\)', body)[1],
@@ -153,6 +160,11 @@ for tname, body in re.findall(r'\[(TRAINER_\w+)\]\s*=\s*\{(.*?)\n    \},', read(
         money=money.get(cls, money_default), party=parties[party[1]])
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['party'] == [[ids['SPECIES_WEEDLE'], 6, 0, 0, []], [ids['SPECIES_CATERPIE'], 6, 0, 0, []]]
 assert trainers[str(trainer_ids['TRAINER_BUG_CATCHER_RICK'])]['cls'] == 'BUG CATCHER'
+assert trainers[str(trainer_ids['TRAINER_YOUNGSTER_BEN'])]['party'] == [[ids['SPECIES_RATTATA'], 11, 0, 0, []], [ids['SPECIES_EKANS'], 11, 0, 0, []]]
+assert [m[0] for m in trainers[str(trainer_ids['TRAINER_BUG_CATCHER_ANTHONY'])]['party']] == [ids['SPECIES_CATERPIE'], ids['SPECIES_CATERPIE']]
+# Every trainer FireRed names is imported or dropped for a reason the report gives; no other is left out.
+named = [t for t in trainer_ids if t != 'TRAINER_NONE' and not t.startswith(('TRAINERS_COUNT', 'MAX_TRAINERS'))]
+assert sorted(named) == sorted([t['key'] for t in trainers.values()] + list(dropped)), sorted(set(named) - {t['key'] for t in trainers.values()} - set(dropped))
 experience = [[0]*101 for _ in range(6)]
 for g, n, value in re.findall(r'^EXP (\d+) (\d+) (\d+)$', resolved, re.M):
     experience[int(g)][int(n)] = int(value)
@@ -237,3 +249,4 @@ data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids
     status='Imported tables; new runtime behaviour unverified against original C.',
     counts=dict(species=len(species), moves=len(moves), items=len(item_data))), indent=2)+'\n')
 print(f'Imported {len(species)} species entries, {len(moves)} moves, {len(item_data)} items and six growth tables.')
+print(f'Imported {len(trainers)} trainers; left out {len(dropped)} with no Pokemon (Ruby and Sapphire leftovers)')

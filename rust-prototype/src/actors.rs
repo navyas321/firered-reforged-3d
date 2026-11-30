@@ -280,6 +280,8 @@ impl Actors {
                 graphics: crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok()),
                 local_id: a.object.local_id,
                 invisible: !a.visible,
+                // Its presence is already the flag rule's answer (filter above).
+                flag: String::new(),
             })
             .collect();
     }
