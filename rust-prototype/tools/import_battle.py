@@ -50,7 +50,9 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # Routes 9 and 10 (and ROCK TUNNEL, nothing new): the trainers' CUBONE, LICKITUNG, RHYHORN, VENONAT.
                      'Cubone', 'Marowak', 'Lickitung', 'Rhyhorn', 'Rhydon', 'Venonat', 'Venomoth',
                      # LAVENDER TOWN and the POKeMON TOWER: the wild GASTLY and HAUNTER, the trainers' EXEGGCUTE and GYARADOS.
-                     'Gastly', 'Haunter', 'Exeggcute', 'Gyarados']
+                     'Gastly', 'Haunter', 'Exeggcute', 'Gyarados',
+                     # Routes 8 and 7 (nothing new) and CELADON CITY: the trainers' KANGASKHAN, TANGELA, VICTREEBEL, VILEPLUME.
+                     'Kangaskhan', 'Tangela', 'Victreebel', 'Vileplume']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
