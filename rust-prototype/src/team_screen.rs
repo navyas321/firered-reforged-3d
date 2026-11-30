@@ -452,6 +452,7 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
                 return;
             };
             if !runnable.contains(&mv) {
+                super::sound_device::ask("menu.refuse");
                 team.note = Some(format!("{} can't be used in battle in this version yet.", label(mv)));
             } else if m.moves.contains(&0) {
                 if firered_native_prototype::learn::remember(data, m, mv, None).is_ok() {

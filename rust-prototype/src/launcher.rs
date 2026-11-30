@@ -253,6 +253,10 @@ pub(super) struct Launcher {
 }
 
 impl Launcher {
+    /// What the launcher has selected, for the cursor sound.
+    pub fn selection(&self) -> String {
+        format!("{}/{:?}/{}/{:?}", self.cursor, self.page, self.card_cursor, self.question)
+    }
     /// Opens with every save's card read again; CONTINUE highlighted when it applies (H-1).
     pub fn open_on(&mut self, base: PathBuf, world: &firered_native_prototype::World) {
         self.base = base;

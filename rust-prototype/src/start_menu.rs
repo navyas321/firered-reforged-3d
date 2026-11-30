@@ -65,6 +65,10 @@ impl Entry {
 /// The entries shown: FireRed's order, each once it is earned (POKéDEX once the player has it, POKéMON
 /// with a team).
 impl StartMenu {
+    /// What the menu has selected (the cursor, the save picked, the question's answer), for the cursor sound.
+    pub fn selection(&self) -> String {
+        format!("{}/{:?}/{:?}", self.cursor, self.picking, self.asking)
+    }
     /// The highlighted row (for the smokes).
     pub(super) fn highlighted(&self) -> usize {
         self.cursor

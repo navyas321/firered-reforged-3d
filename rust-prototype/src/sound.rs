@@ -472,6 +472,32 @@ pub enum Request {
     Cry { species: u16, mode: CryMode, pan: i32 },
 }
 
+/// Hooks asked for by code that has no sound player at hand (a refusal decided deep inside a screen's own logic): they
+/// wait here, in order, and the game hands them to the player on its next frame (`Sounds::hook`). Asking plays nothing and
+/// opens nothing.
+static ASKED: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+pub fn ask(hook: &'static str) {
+    #[cfg(test)]
+    ASKED_HERE.with(|q| q.borrow_mut().push(hook));
+    if let Ok(mut q) = ASKED.lock() {
+        if q.len() < 64 {
+            q.push(hook);
+        }
+    }
+}
+#[cfg(test)]
+thread_local! {
+    static ASKED_HERE: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// What this test's own thread has asked for (tests run side by side, so the shared queue is not theirs alone).
+#[cfg(test)]
+pub fn asked_here() -> Vec<&'static str> {
+    ASKED_HERE.with(|q| q.borrow().clone())
+}
+pub fn take_asked() -> Vec<&'static str> {
+    ASKED.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+}
+
 /// The volume rows of OPTION: 0 to 10.
 pub fn volume_gain(row: u8) -> f32 {
     f32::from(row.min(10)) / 10.0

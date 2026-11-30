@@ -151,11 +151,16 @@ impl SoundPlayer {
     }
 }
 
+pub(super) use firered_native_prototype::sound::{ask, take_asked};
+
 /// The game's clock reaches the sound player: its timers, the duplicate rule's frame and the OPTION rows.
 pub(super) fn advance(time: Res<Time>, p: Res<Preferences>, mut sound: ResMut<SoundPlayer>) {
     sound.sounds.music_volume = p.music_volume;
     sound.sounds.sound_volume = p.sound_volume;
     sound.sounds.advance(f64::from(time.delta_secs()));
+    for hook in take_asked() {
+        sound.sounds.hook(hook);
+    }
 }
 
 /// Makes the sound device follow the window: open (behind the gate) while it is shown and in front, closed
