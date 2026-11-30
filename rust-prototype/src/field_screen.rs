@@ -370,12 +370,25 @@ pub(super) fn trainer_foes(
         let index = battle_data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&key)).ok_or_else(|| format!("Trainer {trainer}'s {key} is not battle-ready"))?;
         let fixed = u16::from(*iv) * 31 / 255;
         let mut mon = firered_native_prototype::battle::Mon::create_at_level(battle_data, index, u16::from(*level), [fixed; 6], [0; 6], personality);
-        if !moves.is_empty() {
-            let names: Vec<String> = moves.iter().filter_map(|m| data.ids.iter().find(|(k, v)| **v == *m && k.starts_with("MOVE_")).map(|(k, _)| k.clone())).collect();
-            if names.iter().any(|m| !battle_data.moves.contains_key(m)) {
-                return Err(format!("Trainer {trainer}'s moves are not battle-ready"));
-            }
-            mon.pp = names.iter().map(|m| battle_data.moves[m].pp).collect();
+        // E-1c (D-362 points 1 and 2): the trainer's own moves, else FireRed's for its kind and level
+        // (GiveMonInitialMoveset, core::Data::initial_moves), each through the one gate: a move the engine claims
+        // under the battle's rules. One it does not claim yet stays out (it opens with its script); none at all keeps
+        // the battle data's list.
+        let claimed = |m: &str| battle_data.moves.contains_key(m) || firered_native_prototype::engine::active().is_some_and(|all| firered_native_prototype::engine::claims(all, m, battle_data.modern_numbers));
+        let name = |m: u16| data.ids.iter().find(|(k, v)| **v == m && k.starts_with("MOVE_")).map(|(k, _)| k.clone());
+        // Point 6 (D-364): with no set moves, the last four OPEN moves of its level-up list; a set move not open yet is
+        // left out; STRUGGLE only if none is left. No trainer is ever "cannot be fought".
+        let own: Vec<u16> = if moves.is_empty() {
+            data.initial_moves_where(*kind, *level, |m| name(m).is_some_and(|n| claimed(&n))).into_iter().filter(|&m| m != 0).collect()
+        } else {
+            moves.clone()
+        };
+        let names: Vec<String> = own.iter().filter_map(|&m| name(m)).filter(|m| claimed(m)).collect();
+        if names.is_empty() {
+            mon.moves = vec![firered_native_prototype::battle::STRUGGLE.to_string()];
+            mon.pp = vec![1];
+        } else {
+            mon.pp = names.iter().map(|m| battle_data.move_data(m).map_or(0, |mv| mv.pp)).collect();
             mon.moves = names;
         }
         // The trainer's own held item (CreateNPCTrainerParty: MON_DATA_HELD_ITEM from the party's heldItem).
@@ -593,7 +606,9 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     b.send_in(1, next);
     b.winner = None;
     // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
-    b.after_replacement(&battle.data);
+    if let Err(e) = b.after_replacement(&battle.data) {
+        battle.error = e;
+    }
     b.exp_share = 0;
     let current = field.wild_party_slot;
     field.participants = 1 << current;
@@ -718,7 +733,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             }
             screen.battle.log.push(format!("Go! {name}!"));
             // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
-            screen.battle.after_replacement(&screen.data);
+            if let Err(e) = screen.battle.after_replacement(&screen.data) {
+                screen.error = e;
+            }
             field.wild_party_slot = next;
             screen.party_slot = next;
             field.participants |= 1 << next;
@@ -776,7 +793,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         let (share, share_exp, items) = (screen.battle.exp_share, screen.battle.exp_share_holder, screen.battle.exp_items);
         let trainer = !screen.battle.is_wild;
         let team_share = state.rules().exp_share();
-        let runnable = super::battle_screen::runnable_moves(data, &screen.data);
+        let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
         let mut shared = false;
         for slot in 0..state.party.len() {
             if slot == current || state.party[slot].hp == 0 {
@@ -874,7 +891,7 @@ fn learn_in_battle(
     }
     screen.battle.mons[0].sync_to_pokemon(m);
     screen.evolve_after.push(slot);
-    let runnable = super::battle_screen::runnable_moves(data, &screen.data);
+    let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
     let name = screen.battle.mons[0].name.clone();
     match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
         Ok(steps) => {
@@ -913,7 +930,9 @@ fn send_now(
     let name = incoming.name.to_uppercase();
     screen.battle.send_in(0, incoming);
     screen.battle.log.push(format!("Go! {name}!"));
-    screen.battle.after_replacement(&screen.data);
+    if let Err(e) = screen.battle.after_replacement(&screen.data) {
+        screen.error = e;
+    }
     field.wild_party_slot = next;
     screen.party_slot = next;
     field.participants |= 1 << next;

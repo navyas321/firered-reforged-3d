@@ -591,7 +591,7 @@ pub(super) fn drive(
         }
         // REMEMBER MOVES (BL-3012): a move the Pokemon forgot is listed; A learns it into a free slot.
         150 => {
-            let runnable = battle_screen::runnable_moves(&session.data, &fight.data);
+            let runnable = battle_screen::runnable_moves(&session.data, &fight.data, session.state.rules().split);
             let slot = team.cursor;
             let ids = &session.data.ids;
             let pick = ["MOVE_VINE_WHIP", "MOVE_EMBER", "MOVE_WATER_GUN", "MOVE_GUST"].iter().map(|n| ids[*n]).find(|m| runnable.contains(m) && !session.state.party[slot].moves.contains(m)).unwrap_or(0);
