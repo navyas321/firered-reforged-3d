@@ -425,6 +425,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
+    (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn (YAWN not built: nobody can be drowsy; build it with this read), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
     (50, "RUN AWAY: battle_main.c 3015 (IsRunningFromBattleImpossible), 4246 (TryRunFromBattle)"),
     (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE)"),
     (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
@@ -3369,11 +3370,12 @@ old {:?}", new.log, old.log);
             assert!(b.log.iter().all(|l| !l.contains('{')), "{:?}", b.log);
             (b.log.last().cloned().unwrap_or_default(), b.rng.calls - calls, b)
         };
-        let cases: [(&str, &dyn Fn(&mut Battle), &str); 8] = [
+        let cases: [(&str, &dyn Fn(&mut Battle), &str); 9] = [
             ("MOVE_THUNDER_WAVE", &|b| b.mons[1].status = 1 << 6, " PIDGEY is already paralyzed!"),
             ("MOVE_THUNDER_WAVE", &|b| b.mons[1].types = [4, 4], "It doesn't affect"),
             ("MOVE_THUNDER_WAVE", &|b| b.mons[1].ability = 7, "'s LIMBER prevents paralysis!"),
             ("MOVE_SING", &|b| b.mons[1].ability = 15, " PIDGEY stayed awake using its INSOMNIA!"),
+            ("MOVE_SING", &|b| b.mons[1].ability = 72, " PIDGEY stayed awake using its VITAL SPIRIT!"),
             ("MOVE_SING", &|b| b.mons[1].status = 2, " PIDGEY is already asleep!"),
             ("MOVE_SUPERSONIC", &|b| b.mons[1].ability = 20, "'s OWN TEMPO prevents confusion!"),
             ("MOVE_POISON_POWDER", &|b| b.mons[1].types = [3, 3], "It doesn't affect"),
