@@ -75,14 +75,13 @@ def test_every_real_pack():
         except ImportError:
             print('skipped: FIRERED_LETSGO_ROMFS is not set')
             return
-    import gfpak, gfbanm, import_letsgo_pokemon, import_letsgo_trainers
+    import import_letsgo_pokemon, import_letsgo_trainers
     from test_eyes import normal_model
     wrong = []
     folder = os.path.join(ROMFS, 'bin', 'archive', 'pokemon')
     for dex in range(1, 152):
         pack = os.path.join(folder, 'pm%04d_00.gfpak' % dex)
-        files = gfpak.read(pack)
-        a = import_letsgo_pokemon.clips_for(files)['Idle']
+        a = import_letsgo_pokemon.clips_for(pack)['Idle']
         if a is None:
             continue
         m = normal_model(pack)
@@ -90,10 +89,18 @@ def test_every_real_pack():
         r = char2glb.portrait_moment(m, m['bones'], bind, a)
         if r is None or not (0 <= r['t'] <= (a['frames'] - 1) / float(a['fps']) + 1e-6) or abs(r['pitch']) > abs(r['pitch_t0']) + 1e-6:
             wrong.append('pm%04d %s' % (dex, r))
-    for pack in import_letsgo_trainers.PACKS.values():
-        m = normal_model(os.path.join(ROMFS, 'bin', 'archive', 'chara', 'data', 'tr', pack + '.gfpak'))
+    # Every person's and thing's pack the people table names (as test_model_rules.py lists them).
+    import json
+    tr = import_letsgo_trainers
+    packs = sorted({row['pack'] for row in tr.wanted(json.load(open(tr.TABLE, encoding='utf8'))).values() if row.get('pack')})
+    assert packs, 'the people table names no pack'
+    for pack in packs:
+        path = os.path.join(ROMFS, 'bin', 'archive', 'chara', 'data', 'ob' if pack.startswith('ob') else 'tr', pack + '.gfpak')
+        if not os.path.exists(path):
+            continue
+        m = normal_model(path)
         if char2glb.portrait_moment(m, m['bones'], [], dict(frames=1, fps=30, bones={})) is not None:
-            wrong.append(pack + ' (a person) got a portrait moment')
+            wrong.append(pack + ' (not a Pokemon) got a portrait moment')
     assert not wrong, '\n'.join(wrong)
 
 

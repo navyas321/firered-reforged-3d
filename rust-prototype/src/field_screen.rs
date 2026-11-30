@@ -203,7 +203,7 @@ impl Field {
                 &session.state,
                 session.actors.get(&map).map_or(&[], Vec::as_slice),
             )?;
-            self.actors.sync(&mut simulation.world);
+            self.actors.sync(&mut simulation.world, &session.state);
             simulation.dirty = true;
             self.entry = std::collections::VecDeque::from([3, 1, 4, 5]);
             self.blocked.clear();
@@ -1341,7 +1341,7 @@ pub(super) fn update(
                         session
                             .actors
                             .insert(field.actors.map.clone(), field.actors.templates());
-                        field.actors.sync(&mut simulation.world);
+                        field.actors.sync(&mut simulation.world, &session.state);
                         simulation.free =
                             firered_native_prototype::free::Controller::new(&simulation.game);
                     }
@@ -1516,7 +1516,7 @@ pub(super) fn update(
                                 session.actors.get(&target_map).map_or(&[], Vec::as_slice),
                             )?;
                         }
-                        field.actors.sync(&mut simulation.world);
+                        field.actors.sync(&mut simulation.world, &session.state);
                         field.stop();
                         simulation.game.script_locked = false;
                         simulation.game.dialogue = None;
@@ -1697,15 +1697,15 @@ pub(super) fn update(
             .map(&simulation.game.map)
             .npcs
             .iter()
-            .map(|n| (n.local_id, n.invisible))
+            .map(|n| (n.local_id, n.invisible, n.graphics.clone()))
             .collect();
-        field.actors.sync(&mut simulation.world);
+        field.actors.sync(&mut simulation.world, &session.state);
         let new: Vec<_> = simulation
             .world
             .map(&simulation.game.map)
             .npcs
             .iter()
-            .map(|n| (n.local_id, n.invisible))
+            .map(|n| (n.local_id, n.invisible, n.graphics.clone()))
             .collect();
         if old != new {
             simulation.dirty = true;

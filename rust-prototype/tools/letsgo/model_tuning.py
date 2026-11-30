@@ -7,12 +7,14 @@ A row: {"pack": "pm0092_00", "part": "EyeL", "fix": "eye_rest_translate", "value
         "why": "what was wrong, in a few words", "pictures": "the before and after picture"}
 Kinds of correction (FT-2), each added when a fault needs it:
 - eye_rest_translate: the colour translate an eye rests at, where EY-4's rule cannot reach it.
+- eye_pair_step: for a left and right eye pair (part "<left>/<right>", e.g. "LEye/REye"), the step both eyes move by where EY-10
+  finds two equally small steps and does not choose (value: one of the tied steps, chosen by eye).
 """
 import json, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLE = os.path.join(HERE, 'model_tuning.json')
-KINDS = ('eye_rest_translate',)
+KINDS = ('eye_rest_translate', 'eye_pair_step')
 
 
 def load(path=TABLE):

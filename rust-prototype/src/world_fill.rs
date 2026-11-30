@@ -1,13 +1,26 @@
 //! What fills a blocked cell that nothing drawn shows (BL-3101; design WORLD-reads-as-it-plays WR-2, WR-3), and
 //! where a ledge's lip runs (BL-3102, WR-5, WR-6). Pure rules over a map's cells, for any outdoor map: one drawn
 //! from Let's Go's own area model (the area's cover comes from the import), one dressed with kit pieces on Let's
-//! Go's ground (Route 1), or one dressed with kit pieces alone (`kit_pass`, no area). presentation.rs draws what
-//! these say; tools/world_gaps_report.py follows the same rules.
+//! Go's ground (Route 1), or one dressed with kit pieces alone (`kit_pass`, no area). Also the kit's door table: where
+//! a way into a building is drawn on a map dressed with kit pieces (BL-3104, WR-10 to WR-12). presentation.rs draws
+//! what these say; tools/world_gaps_report.py follows the same rules.
 use bevy::math::Vec2;
 use firered_native_prototype::{Cell, Map};
 
-/// FireRed's tree metatiles (presentation.rs draws a tree on the even cell of each 2x2 block of them).
-pub const TREE_TILES: [u16; 18] = [0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x2aa, 0x2ab, 0x2b2, 0x2ba];
+/// The tree metatile numbers the game used for every map before the import worked them out (W2): read only for a
+/// world.json made before `Map::tree_metatiles`.
+pub const LEGACY_TREE_TILES: [u16; 18] = [0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x2aa, 0x2ab, 0x2b2, 0x2ba];
+
+/// Whether a metatile number of this map draws FireRed's tree: the import's answer from the tile data
+/// (`Map::tree_metatiles`, tools/import_world.py: its tree layer is tile for tile the tree layer of one of FireRed's
+/// own tree metatiles), or the old list for an older import. Whatever it draws, only a blocked cell ever gets a tree
+/// or a filler (`tree_spot`, `fillers`).
+pub fn is_tree(m: &Map, mid: u16) -> bool {
+    match &m.tree_metatiles {
+        Some(ids) => ids.contains(&mid),
+        None => LEGACY_TREE_TILES.contains(&mid),
+    }
+}
 /// A kit tree is not drawn this near a Let's Go tree (tiles): the Let's Go tree stands there.
 pub const LG_TREE_NEAR: f32 = 1.6;
 /// A blocked cell is shown when at least this much of it is covered (WR-2).
@@ -41,22 +54,24 @@ fn prop_at<'a>(m: &'a Map, x: i32, z: i32, kinds: &[&str]) -> Option<&'a firered
 }
 
 /// Where the kit tree of the 2x2 tree block anchored at (x, z) (its even cell) stands, if one does: the anchor
-/// must be a tree tile no house, lab or sign covers. In the middle of the block; with `centred` (a map on Let's Go
-/// ground), in the middle of the block's blocked tree cells, so a tree never stands over FireRed's walkable tree
-/// tops (WR-4), and none when the block has no blocked tree cell.
+/// must be a tree tile no house, lab or sign covers. In the middle of the block; with `centred` (any map dressed with
+/// the kit: on Let's Go's ground since W1, on the kit's own since W2), in the middle of the block's blocked tree
+/// cells, so a tree never stands over FireRed's walkable tree tops (WR-4), and none when the block has no blocked
+/// tree cell.
 pub fn tree_spot(m: &Map, x: i32, z: i32, centred: bool) -> Option<(f32, f32)> {
-    if x.rem_euclid(2) != 0 || z.rem_euclid(2) != 0 || !TREE_TILES.contains(&metatile(m, x, z)) || prop_at(m, x, z, &["house", "lab", "sign"]).is_some() {
+    if x.rem_euclid(2) != 0 || z.rem_euclid(2) != 0 || !is_tree(m, metatile(m, x, z)) || prop_at(m, x, z, &["house", "lab", "sign"]).is_some() {
+        return None;
+    }
+    // A tree stands only where a blocked cell draws one: an open cell never gets a tree, whatever it draws.
+    let cells: Vec<(i32, i32)> = [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
+        .into_iter()
+        .filter(|&(cx, cz)| tile(m, cx, cz) == b'X' && cx < m.width() as i32 && cz < m.height() as i32 && is_tree(m, metatile(m, cx, cz)))
+        .collect();
+    if cells.is_empty() {
         return None;
     }
     if !centred {
         return Some((x as f32 + 0.5, z as f32 + 0.5));
-    }
-    let cells: Vec<(i32, i32)> = [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
-        .into_iter()
-        .filter(|&(cx, cz)| tile(m, cx, cz) == b'X' && cx < m.width() as i32 && cz < m.height() as i32 && TREE_TILES.contains(&metatile(m, cx, cz)))
-        .collect();
-    if cells.is_empty() {
-        return None;
     }
     let n = cells.len() as f32;
     Some((cells.iter().map(|c| c.0 as f32).sum::<f32>() / n, cells.iter().map(|c| c.1 as f32).sum::<f32>() / n))
@@ -69,7 +84,7 @@ pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> 
     if prop_at(m, x, z, &["house", "lab", "sign"]).is_some() {
         return true;
     }
-    if TREE_TILES.contains(&metatile(m, x, z)) {
+    if is_tree(m, metatile(m, x, z)) {
         let (ax, az) = (x - x.rem_euclid(2), z - z.rem_euclid(2));
         return tree_spot(m, ax, az, centred).is_some_and(|(tx, tz)| !lg_trees.iter().any(|t| t.distance(Vec2::new(tx, tz)) < LG_TREE_NEAR));
     }
@@ -179,6 +194,144 @@ pub fn ledge_runs(m: &Map) -> Vec<LedgeRun> {
     out
 }
 
+/// A ledge on a map dressed with the kit alone is a raised block of cliff (presentation.rs spawn_map_blocks): its
+/// top this high over the ground, its south face this far from the cell's centre. Its lip runs along that edge.
+pub const KIT_LEDGE_TOP: f32 = 0.24;
+pub const KIT_LEDGE_FRONT: f32 = 0.4;
+
+/// FireRed's arrow warps (MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP, metatile_behaviors.h): the way one walks onto them.
+const ARROWS: [(u16, Cell); 4] = [(0x62, Cell(1, 0)), (0x63, Cell(-1, 0)), (0x64, Cell(0, -1)), (0x65, Cell(0, 1))];
+/// FireRed's door (MB_WARP_DOOR), walked into northward (lib.rs collision).
+pub const MB_WARP_DOOR: u16 = 0x69;
+
+/// A row of the kit's door table (WR-10 to WR-12): where a way into a building is drawn on a map dressed with kit
+/// pieces.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KitDoor {
+    /// FireRed's entry tile (the warp's cell): the doorway's first tile one walks in by.
+    pub cell: Cell,
+    /// The way the player walks into it.
+    pub into: Cell,
+    /// The middle of the doorway's face the player crosses walking in (x, z): where the door stands.
+    pub face: (f32, f32),
+    /// FireRed draws a door here (MB_WARP_DOOR); otherwise an open doorway (gates, caves, a museum's arch).
+    pub door: bool,
+    /// The entry tiles the drawn doorway spans, side by side along its face (`cell` among them): each is walked into
+    /// the same way across its own part of the face.
+    pub span: Vec<Cell>,
+    /// Every warp of the doorway (WR-17), the tiles one only arrives on coming out included.
+    pub members: Vec<Cell>,
+}
+
+/// The way the player walks into a warp's tile: an arrow warp's own; north for FireRed's door; for another blocked
+/// entry tile, from its open side (south first, as a door is); for an open one, towards the building beside it
+/// (north first). None when the rule finds no way in.
+fn way_in(m: &Map, at: Cell) -> Option<Cell> {
+    let Cell(x, z) = at;
+    let open = |x: i32, z: i32| x >= 0 && z >= 0 && x < m.width() as i32 && z < m.height() as i32 && !matches!(tile(m, x, z), b'X' | b'W');
+    let b = m.behavior(at);
+    if let Some((_, d)) = ARROWS.iter().find(|(k, _)| *k == b) {
+        Some(*d)
+    } else if b == MB_WARP_DOOR {
+        Some(Cell(0, -1))
+    } else if tile(m, x, z) == b'X' {
+        [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().find(|d| open(x + d.0, z + d.1)).map(|d| Cell(-d.0, -d.1))
+    } else {
+        [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].into_iter().find(|d| m.in_bounds(Cell(x + d.0, z + d.1)) && tile(m, x + d.0, z + d.1) == b'X')
+    }
+}
+
+/// The door table of a map dressed with kit pieces: one row for every doorway into a building that no house or lab
+/// prop covers (those draw their own door).
+/// - WR-17: warps into an indoor map that lead to the same place (the same map and arrival tile) and lie within one
+///   tile of each other, diagonals counted (and so on, link by link), are one doorway.
+/// - A member one can enter from is open ground or FireRed's door (MB_WARP_DOOR); a blocked member that is neither is
+///   a tile one only arrives on coming out, and gets no door of its own while the doorway has a member one enters by.
+///   A doorway of one warp is drawn as before, wherever it is.
+/// - The doorway is drawn once: on the face crossed walking into its first member one can enter from (in the map's
+///   warp order), spanning the members beside it walked into the same way (a gate two or three tiles wide is one
+///   doorway as wide). A member one enters by that is walked into another way starts a row of its own.
+/// - A warp the rule finds no way into has no row (and the tests fail for it).
+pub fn kit_doors(m: &Map, indoor: &dyn Fn(&str) -> bool) -> Vec<KitDoor> {
+    let warps: Vec<&firered_native_prototype::Warp> = m.warps.iter()
+        .filter(|w| indoor(&w.map) && prop_at(m, w.at.0, w.at.1, &["house", "lab"]).is_none())
+        .collect();
+    let near = |a: Cell, b: Cell| (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1;
+    let mut grouped = vec![false; warps.len()];
+    let mut out = Vec::new();
+    for i in 0..warps.len() {
+        if grouped[i] {
+            continue;
+        }
+        // The doorway: every warp linked to this one, link by link.
+        let mut group = vec![i];
+        grouped[i] = true;
+        let mut k = 0;
+        while k < group.len() {
+            let a = warps[group[k]];
+            for (j, b) in warps.iter().enumerate() {
+                if !grouped[j] && b.map == a.map && b.to == a.to && near(a.at, b.at) {
+                    grouped[j] = true;
+                    group.push(j);
+                }
+            }
+            k += 1;
+        }
+        group.sort();
+        let members: Vec<Cell> = group.iter().map(|&j| warps[j].at).collect();
+        let enters = |c: Cell| tile(m, c.0, c.1) != b'X' || m.behavior(c) == MB_WARP_DOOR;
+        let mut left: Vec<Cell> = if group.len() > 1 && members.iter().any(|c| enters(*c)) {
+            members.iter().copied().filter(|c| enters(*c)).collect()
+        } else {
+            members.clone()
+        };
+        while !left.is_empty() {
+            let first = left.remove(0);
+            let Some(into) = way_in(m, first) else { continue };
+            // The members beside it along the face, walked into the same way.
+            let side = Cell(into.1.abs(), into.0.abs());
+            let mut span = vec![first];
+            loop {
+                let next = left.iter().position(|c| way_in(m, *c) == Some(into) && span.iter().any(|s| (s.0 + side.0 == c.0 && s.1 + side.1 == c.1) || (s.0 - side.0 == c.0 && s.1 - side.1 == c.1)));
+                let Some(p) = next else { break };
+                span.push(left.remove(p));
+            }
+            span.sort_by_key(|c| (c.0, c.1));
+            let n = span.len() as f32;
+            let face = (
+                span.iter().map(|c| c.0 as f32).sum::<f32>() / n - into.0 as f32 / 2.,
+                span.iter().map(|c| c.1 as f32).sum::<f32>() / n - into.1 as f32 / 2.,
+            );
+            out.push(KitDoor { cell: first, into, face, door: m.behavior(first) == MB_WARP_DOOR, span, members: members.clone() });
+        }
+    }
+    out
+}
+
+/// The kit's stone block on a blocked cell (presentation.rs spawn_map_blocks): the building's own height on a map
+/// dressed with the kit alone.
+pub const KIT_BLOCK_HIGH: f32 = 0.5;
+
+/// WR-16: the walls of the porch an open entry tile makes. For each open entry tile a door row spans, each of the
+/// tile's two faces that are neither the one crossed walking in nor the building's gets a wall (the entry tile and
+/// the side the face is on), unless a blocked cell is already beside it or the tile beside it is a doorway too (a
+/// warp of the same doorway, or a tile any row spans walked into the same way: doorways side by side are one porch).
+pub fn porch_walls(m: &Map, doors: &[KitDoor]) -> Vec<(Cell, Cell)> {
+    let mut out = Vec::new();
+    for d in doors {
+        for &c in d.span.iter().filter(|c| tile(m, c.0, c.1) != b'X') {
+            for side in [Cell(d.into.1, d.into.0), Cell(-d.into.1, -d.into.0)] {
+                let n = Cell(c.0 + side.0, c.1 + side.1);
+                let doorway = d.members.contains(&n) || doors.iter().any(|e| e.into == d.into && e.span.contains(&n));
+                if tile(m, n.0, n.1) != b'X' && !doorway {
+                    out.push((c, side));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The samples of a height grid (`cols` x `rows`, `res` per tile) where ground is drawn for a model's holes: each
 /// hole and the samples beside it (one sample round, so the new ground tucks under the model's own edge).
 pub fn hole_fill(holes: &[bool], cols: usize, rows: usize) -> Vec<bool> {
@@ -222,6 +375,228 @@ mod tests {
         }
         assert_eq!(lips, south, "a lip cell for each south ledge cell");
         assert!(south > 0 && side > 0, "south {south}, side {side}");
+    }
+
+    /// W2 over every outdoor map of the world data: every blocked cell of a map dressed with the kit alone is shown,
+    /// by a kit piece placed from FireRed's cells or by a filler, and no filler stands on a cell one can walk on.
+    #[test]
+    fn every_blocked_cell_of_every_kit_map_shows_something() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut filled = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let f = fillers(m, &|_, _| 0., true, &[], true);
+            filled += f.len();
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let shown = kit_covers(m, x, z, &[], true) || f.iter().any(|(c, _)| *c == Cell(x, z));
+                    assert!(tile(m, x, z) != b'X' || shown, "{} ({x}, {z}) shows nothing", m.id);
+                }
+            }
+            assert!(f.iter().all(|(c, _)| tile(m, c.0, c.1) == b'X'), "{}: a filler on an open cell", m.id);
+        }
+        assert!(filled > 0, "the kit maps have cells only a filler shows (W2 counted 122 bare ones)");
+    }
+
+    /// W2, WR-17 over every outdoor map: every way into a building belongs to exactly one row of the door table; each
+    /// tile a row spans has its part of the face on its own edge, on the side it is walked in from, facing open ground;
+    /// and a blocked tile one only arrives on is never spanned while its doorway has a tile one enters by.
+    #[test]
+    fn every_way_into_a_building_has_its_door_on_its_entry_tile() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let indoor = |id: &str| world.map(id).indoor;
+        let (mut rows, mut warps, mut grouped) = (0, 0, Vec::new());
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let table = kit_doors(m, &indoor);
+            for w in m.warps.iter().filter(|w| indoor(&w.map) && prop_at(m, w.at.0, w.at.1, &["house", "lab"]).is_none()) {
+                warps += 1;
+                let n = table.iter().filter(|d| d.members.contains(&w.at)).map(|d| d.members.clone()).collect::<std::collections::HashSet<_>>().len();
+                assert_eq!(n, 1, "{} {:?}: in {n} doorways", m.id, w.at);
+            }
+            for d in &table {
+                rows += 1;
+                let half = d.span.len() as f32 / 2.;
+                for s in &d.span {
+                    assert!(d.members.contains(s));
+                    // This tile's part of the face: its own edge on the side it is walked in from, within the door.
+                    let own = (s.0 as f32 - d.into.0 as f32 / 2., s.1 as f32 - d.into.1 as f32 / 2.);
+                    let (along, across) = if d.into.0 == 0 { (own.0 - d.face.0, own.1 - d.face.1) } else { (own.1 - d.face.1, own.0 - d.face.0) };
+                    assert!(across.abs() < 0.1 && along.abs() < half, "{} {:?}: door off its face", m.id, s);
+                    let from = Cell(s.0 - d.into.0, s.1 - d.into.1);
+                    assert!(m.in_bounds(from) && !matches!(tile(m, from.0, from.1), b'X' | b'W'), "{} {:?}: the door faces no open tile", m.id, s);
+                }
+                let enters = |c: &Cell| tile(m, c.0, c.1) != b'X' || m.behavior(*c) == MB_WARP_DOOR;
+                if d.members.len() > 1 && d.members.iter().any(enters) {
+                    assert!(d.span.iter().all(enters), "{} {:?}: a door on a tile one only arrives on", m.id, d.cell);
+                }
+                if d.members.len() > d.span.len() {
+                    grouped.push(format!("{} {:?}", m.id, d.members));
+                }
+            }
+        }
+        eprintln!("door table: {warps} warps, {rows} rows; doorways of several warps drawn on fewer tiles: {grouped:?}");
+        assert!(rows > 0 && warps >= rows);
+    }
+
+    /// WR-17's kept walk test, over every outdoor map with the game's own movement and warps: from the tile outside each
+    /// tile a door row spans, walking straight across its part of the face fires a warp of that doorway, into its
+    /// building.
+    #[test]
+    fn walking_into_every_door_enters_its_building() {
+        use firered_native_prototype::{Game, Input};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let indoor = |id: &str| world.map(id).indoor;
+        let (mut walked, mut bad) = (0, Vec::new());
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            for d in kit_doors(m, &indoor) {
+                let want: Vec<&str> = m.warps.iter().filter(|w| d.members.contains(&w.at)).map(|w| w.map.as_str()).collect();
+                for s in &d.span {
+                    walked += 1;
+                    let from = Cell(s.0 - d.into.0, s.1 - d.into.1);
+                    let mut g = Game::new(&world, &m.id);
+                    g.position = from;
+                    g.elevation = m.elevation(from);
+                    g.facing = d.into;
+                    for _ in 0..240 {
+                        g.tick(&world, Input { direction: Some(d.into), ..Default::default() });
+                        if g.map != m.id {
+                            break;
+                        }
+                    }
+                    if !want.contains(&g.map.as_str()) {
+                        bad.push(format!("{} {:?} walked {:?}: at {} {:?}", m.id, s, d.into, g.map, g.position));
+                    }
+                }
+            }
+        }
+        eprintln!("walk test: {walked} door tiles walked into, {} failed", bad.len());
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        assert!(walked > 0);
+    }
+
+    #[test]
+    fn warps_to_one_place_side_by_side_are_one_doorway() {
+        // Celadon City's back door in small: an open arrow tile (1, 0) the player enters by, and the blocked tiles
+        // (0, 1) and (2, 1) one arrives on, all to the same place: one row, on (1, 0) only. A warp elsewhere to the
+        // same place, two tiles off, is a doorway of its own.
+        let mut m = map(&[".....", "XXXXX"], vec![1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
+        m.behaviors[1] = 0x65;
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(2, 1), source_index: 0 };
+        m.warps = vec![warp(0, 1), warp(1, 0), warp(2, 1), warp(4, 1)];
+        let t = kit_doors(&m, &|_| true);
+        assert_eq!(t.len(), 2, "{t:?}");
+        assert_eq!((t[0].cell, t[0].span.clone(), t[0].face), (Cell(1, 0), vec![Cell(1, 0)], (1., -0.5)));
+        assert_eq!(t[0].members, vec![Cell(0, 1), Cell(1, 0), Cell(2, 1)]);
+        // (4, 1): two tiles from (2, 1), a doorway of its own, walked into from its open side as before.
+        assert_eq!((t[1].cell, t[1].into, t[1].span.clone()), (Cell(4, 1), Cell(0, 1), vec![Cell(4, 1)]));
+        // Two open arrow tiles side by side to one place: one row as wide as both.
+        let mut g = map(&["..", "XX"], vec![1, 1, 1 << 10, 1 << 10]);
+        g.behaviors = vec![0x65, 0x65, 0, 0];
+        g.warps = vec![warp(0, 0), warp(1, 0)];
+        let t = kit_doors(&g, &|_| true);
+        assert_eq!((t.len(), t[0].span.clone(), t[0].face), (1, vec![Cell(0, 0), Cell(1, 0)], (0.5, -0.5)));
+    }
+
+    /// WR-16 over every outdoor map: no open entry tile has a side face with nothing beside it and no wall.
+    #[test]
+    fn every_open_entry_tile_is_a_porch() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let indoor = |id: &str| world.map(id).indoor;
+        let (mut open, mut walls) = (0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let table = kit_doors(m, &indoor);
+            let porch = porch_walls(m, &table);
+            walls += porch.len();
+            for d in &table {
+                for &c in d.span.iter().filter(|c| tile(m, c.0, c.1) != b'X') {
+                    open += 1;
+                    for side in [Cell(d.into.1, d.into.0), Cell(-d.into.1, -d.into.0)] {
+                        let n = Cell(c.0 + side.0, c.1 + side.1);
+                        let doorway = d.members.contains(&n) || table.iter().any(|e| e.into == d.into && e.span.contains(&n));
+                        let shut = tile(m, n.0, n.1) == b'X' || doorway || porch.contains(&(c, side));
+                        assert!(shut, "{} {:?}: a free face to {:?} and no wall", m.id, c, side);
+                    }
+                    // Never a wall on the face crossed walking in, nor on the building's.
+                    assert!(!porch.iter().any(|(p, s)| *p == c && (*s == d.into || *s == Cell(-d.into.0, -d.into.1))));
+                }
+            }
+        }
+        assert!(open > 0 && walls > 0, "{open} open entry tiles, {walls} walls");
+    }
+
+    #[test]
+    fn an_open_entry_tile_gets_walls_on_its_free_sides() {
+        // Row 1: open entry tiles (1, 1) and (2, 1), both walked into southward towards the building in row 2; (0, 1)
+        // is open ground, (3, 1) blocked. One wall: (1, 1)'s west face. None between the two (one doorway), none
+        // east of (2, 1) (blocked beside it).
+        let mut m = map(&["....", "...X", "XXXX"], vec![1, 1, 1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
+        m.behaviors[5] = 0x65;
+        m.behaviors[6] = 0x65;
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(0, 0), source_index: 0 };
+        m.warps = vec![warp(1, 1), warp(2, 1)];
+        let t = kit_doors(&m, &|_| true);
+        assert_eq!(porch_walls(&m, &t), vec![(Cell(1, 1), Cell(-1, 0))]);
+    }
+
+    /// The import's tree metatiles against what the tile data shows (pokefirered data/tilesets, metatiles.bin: the
+    /// same tree layer as FireRed's own trees), for every outdoor map's second tileset: these are trees, and of
+    /// 0x2aa, 0x2ab, 0x2b2 and 0x2ba no others are.
+    #[test]
+    fn the_imported_trees_are_the_ones_the_tile_data_draws() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let want: [(&str, &[u16]); 4] = [
+            ("secondary/pallet_town", &[0x2aa, 0x2ab, 0x2b2, 0x2ba]),
+            // 0x2b9, 0x2bb (and 0x2d0 below, 0xb5 in the general tileset): a tree's right half with its top-right
+            // tile left blank (the build session's review, F1).
+            ("secondary/viridian_city", &[0x2b8, 0x2b9, 0x2ba, 0x2bb, 0x2bc]),
+            ("secondary/cerulean_city", &[0x288, 0x289]),
+            ("secondary/lavender_town", &[0x284, 0x2d0, 0x2e8]),
+        ];
+        let mut seen = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            assert!(m.tree_metatiles.is_some(), "{}: the import names its trees", m.id);
+            let own = want.iter().find(|(set, _)| m.tilesets.get(1).map(String::as_str) == Some(*set)).map_or(&[][..], |w| w.1);
+            for id in own {
+                assert!(is_tree(m, *id), "{} {id:#x} draws the tree", m.id);
+            }
+            for id in [0x2aa, 0x2ab, 0x2b2, 0x2ba] {
+                assert_eq!(is_tree(m, id), own.contains(&id), "{} {id:#x}", m.id);
+            }
+            // FireRed's own trees, in every tileset.
+            assert!([0x0e, 0x0f, 0x14, 0x15, 0xb4, 0xb5].iter().all(|id| is_tree(m, *id)), "{}", m.id);
+            seen += usize::from(!own.is_empty());
+        }
+        assert!(seen >= 4);
+    }
+
+    #[test]
+    fn only_a_blocked_cell_gets_a_tree() {
+        // A 2x2 block of tree metatiles all open: no tree; one of them blocked: a tree over it.
+        let mut m = map(&["..", ".."], vec![0x0e; 4]);
+        m.tree_metatiles = Some(vec![0x0e]);
+        assert_eq!(tree_spot(&m, 0, 0, false), None);
+        assert_eq!(tree_spot(&m, 0, 0, true), None);
+        m.tiles[1] = ".X".into();
+        assert_eq!(tree_spot(&m, 0, 0, true), Some((1., 1.)));
+        // An older import without the field reads the old list.
+        m.tree_metatiles = None;
+        assert!(is_tree(&m, 0x2aa) && !is_tree(&m, 0x288));
+    }
+
+    #[test]
+    fn kit_doors_stand_on_the_face_one_walks_through() {
+        // The same made-up map as tools/test_world_gaps_report.py: a building row on top; (1, 0) FireRed's door,
+        // (0, 1) an open tile with a south arrow warp, (2, 1) an open doorway against the building to its north.
+        let mut m = map(&["XXX", "...", "..."], vec![1 << 10, 1 << 10, 1 << 10, 1, 1, 1, 1, 1, 1]);
+        m.behaviors = vec![0, MB_WARP_DOOR, 0, 0x65, 0, 0x60, 0, 0, 0];
+        // Each to its own arrival tile: three doorways, not one (WR-17 links only warps to the same place).
+        let warp = |x, z, map: &str| firered_native_prototype::Warp { at: Cell(x, z), map: map.into(), to: Cell(x, z), source_index: 0 };
+        m.warps = vec![warp(1, 0, "in"), warp(0, 1, "in"), warp(2, 1, "in"), warp(1, 2, "out")];
+        let t = kit_doors(&m, &|id| id == "in");
+        assert_eq!(t.len(), 3, "only ways into buildings");
+        let row = |cell: Cell, into: Cell, face: (f32, f32), door: bool| KitDoor { cell, into, face, door, span: vec![cell], members: vec![cell] };
+        assert_eq!(t[0], row(Cell(1, 0), Cell(0, -1), (1., 0.5), true));
+        assert_eq!(t[1], row(Cell(0, 1), Cell(0, 1), (0., 0.5), false));
+        assert_eq!(t[2], row(Cell(2, 1), Cell(0, -1), (2., 1.5), false));
     }
 
     fn map(tiles: &[&str], cells: Vec<u16>) -> Map {

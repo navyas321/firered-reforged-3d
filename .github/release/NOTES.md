@@ -6,11 +6,17 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.5: your own eyes are back
+### What's new in 0.7.6
 
-- **Fixed: 0.7.4 broke the eyes of your character and of your rival.** Its new rules for Pokémon's eyes also ran on people, and the two of you came out with holes for eyes. People are made as before again; Pokémon keep 0.7.4's eyes. Setup makes the people again by itself when you update.
+- **Every town and route reads the way it plays.** What 0.7.4 did for Pallet Town and Route 1 now holds from Viridian City on: where something stops you, something stands there (a tree, undergrowth or stone, never open-looking ground); every building has its doorway on the tile you walk in by, one opening for one doorway, and gates and cave mouths sit in a porch; ledges show a lip from above.
+- **People look like themselves.** Mom, Professor OAK, the nurses, clerks, trainers and townspeople are drawn with Let's Go's own model of each, and item balls, small trees and boulders with theirs.
+- **Fixed: MAGNEMITE had no picture in the menus.** Every Pokémon's portrait is drawn, and a portrait shows the Pokémon at the moment its face is most level.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the models again from your Let's Go files, which takes a few minutes; if those files are no longer where they were, Setup says so: open it again, click **Add or change game files** and choose them.
+
+### In 0.7.5: your own eyes are back
+
+- **Fixed: 0.7.4 broke the eyes of your character and of your rival.** Its new rules for Pokémon's eyes also ran on people, and the two of you came out with holes for eyes. People are made as before again; Pokémon keep 0.7.4's eyes. Setup makes the people again by itself when you update.
 
 ### In 0.7.4: eyes, Pallet Town and Route 1 put right, and saves
 
