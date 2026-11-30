@@ -1103,6 +1103,17 @@ mod tests {
         }
     }
 
+    /// D-371, part 12: SAFFRON CITY's and SILPH CO.'s trainers' kinds (ALAKAZAM, MR. MIME, NIDOQUEEN) are
+    /// battle-ready, ahead of those maps' import.
+    #[test]
+    fn saffron_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Alakazam", "Mr_Mime", "Nidoqueen"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {
