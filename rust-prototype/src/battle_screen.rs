@@ -32,6 +32,9 @@ pub(super) struct Screen {
     pub bag: Option<BagPick>,
     /// A PP item waits for the move it restores (FireRed's "Restore which move?").
     pub item_move: Option<ItemMove>,
+    /// BL-3150: the battle as the turn began, while the player chooses who BATON PASS (or U-TURN) brings in: the turn was
+    /// played on a copy up to Cmd_openpartyscreen, whose lines are on screen; the pick plays it again from here.
+    baton_turn: Option<Battle>,
 }
 
 /// The open BAG in a battle: the highlighted item, and FireRed's answer to the last refused use.
@@ -186,6 +189,7 @@ impl Screen {
             battle,
             data,
             error: String::new(),
+            baton_turn: None,
             team: None,
             switch_to: None,
             party_slot: 0,
@@ -379,6 +383,11 @@ impl Screen {
         if team.note.is_none() {
             if let Some(move_slot) = team.baton {
                 self.team = None;
+                // BL-3150: the turn again from its start (its rolls are the battle's own, so up to the chooser it is the
+                // same), the pick now known.
+                if let Some(start) = self.baton_turn.take() {
+                    self.battle = start;
+                }
                 self.battle.baton_target[0] = Some(slot);
                 if let Err(e) = self.battle.play(&self.data, move_slot) {
                     self.error = e;
@@ -426,9 +435,12 @@ impl Screen {
             }
             Action::Forget(choice) => self.answer_learn(choice, session),
             Action::Move(slot) => {
-                // E-1b BATON PASS: who it passes to is chosen first (the chooser in a world battle; the practice battle,
-                // with no chooser, passes to the first one able), and the move then takes that one (Battle::baton_target).
-                // D-374 (MM-5): a move after which the user leaves (U-TURN) asks the same way.
+                // BL-3150 BATON PASS: who it passes to is chosen in the middle of the move, as FireRed's openpartyscreen asks
+                // (after "used BATON PASS!", only when the move gets there): in a world battle the turn is played on a copy
+                // that stops there (Battle::ask_mid_move), its lines are shown and the chooser opens; the pick plays the
+                // turn again from its start (pick). A turn that never gets there is the turn. The practice battle, with no
+                // chooser, passes to the first one able. D-374 (MM-5): a move after which the user leaves (U-TURN) asks
+                // the same way.
                 let leaves = self.battle.mons[0].moves.get(slot).is_some_and(|m| {
                     m == "MOVE_BATON_PASS" || firered_native_prototype::engine::active().and_then(|d| d.moves.get(m)).is_some_and(|mv| mv.self_switch)
                 });
@@ -436,7 +448,18 @@ impl Screen {
                     let first = switch_targets(self, session).first().copied();
                     if self.integrated {
                         if let Some(first) = first.filter(|_| self.team.is_none()) {
-                            self.team = Some(TeamPick { forced: false, cursor: first, note: None, baton: Some(slot), item: None });
+                            let start = self.battle.clone();
+                            self.battle.ask_mid_move = true;
+                            let played = self.battle.play(&self.data, slot);
+                            self.battle.ask_mid_move = false;
+                            if self.battle.awaiting_pick {
+                                self.battle.awaiting_pick = false;
+                                self.baton_turn = Some(start);
+                                // FireRed's PARTY_ACTION_SEND_OUT: no backing out.
+                                self.team = Some(TeamPick { forced: true, cursor: first, note: None, baton: Some(slot), item: None });
+                            } else if let Err(e) = played {
+                                self.error = e;
+                            }
                             return;
                         }
                     } else {
@@ -1506,9 +1529,10 @@ mod tests {
         assert_eq!(b.forced_switch, [None, None]);
     }
 
-    /// E-1b BATON PASS on the screen: in a world battle, choosing it opens the team chooser and the move passes to the
-    /// one picked (its stat stages kept); a trapped user may still pick (SWITCH_IGNORE_ESCAPE_PREVENTION). The
-    /// practice battle has no chooser: it passes to the first one able.
+    /// E-1b BATON PASS on the screen: in a world battle the team chooser opens in the middle of the move (BL-3150:
+    /// FireRed's openpartyscreen, after "used BATON PASS!", no backing out) and the move passes to the one picked (its
+    /// stat stages kept); a trapped user may still pick (SWITCH_IGNORE_ESCAPE_PREVENTION). The practice battle has no
+    /// chooser: it passes to the first one able.
     #[test]
     fn baton_pass_asks_who_it_passes_to() {
         use firered_native_prototype::core::{OtId, Pokemon, Rng};
@@ -1527,8 +1551,9 @@ mod tests {
             screen.battle.mons[0].status2 |= 1 << 26;
             screen.act(Action::Move(0), &mut s);
             if integrated {
-                assert_eq!(screen.team.as_ref().map(|t| (t.baton, t.cursor)), Some((Some(0), 1)), "the chooser, not the move: {}", screen.error);
-                assert_eq!(screen.battle.turn, 0, "nothing played yet");
+                assert_eq!(screen.team.as_ref().map(|t| (t.baton, t.cursor, t.forced)), Some((Some(0), 1, true)), "the chooser in the move: {}", screen.error);
+                assert!(screen.battle.log.iter().any(|l| l.contains("BATON PASS")), "after the move is said: {:?}", screen.battle.log);
+                assert_eq!(screen.battle.forced_switch[0], None, "no one chosen yet");
                 screen.act(Action::Slot(1), &mut s);
                 assert!(screen.team.is_none(), "{:?}", screen.team.as_ref().and_then(|t| t.note.clone()));
             }
@@ -1536,6 +1561,73 @@ mod tests {
             let b = &screen.battle;
             assert_eq!((b.mons[0].species.to_ascii_uppercase().as_str(), b.mons[0].stages[0], b.forced_switch[0]), ("PIKACHU", 8, Some(1)), "integrated {integrated}: {:?}", b.log);
         }
+    }
+
+    /// BL-3150: a BATON PASS that never reaches openpartyscreen (its user asleep) opens no chooser: the turn is played
+    /// as it is, nobody passed to.
+    #[test]
+    fn a_baton_pass_that_does_not_get_there_asks_nothing() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng};
+        let mut s = session(Some(0));
+        let pikachu = s.data.ids["SPECIES_PIKACHU"];
+        let mut rng = Rng { state: 1, calls: 0 };
+        s.state.party.push(Pokemon::create(&s.data, &mut rng, pikachu, 10, 31, Some(0), OtId::Player, 1).unwrap());
+        let mut screen = super::Screen::practice(&s).unwrap();
+        screen.integrated = true;
+        screen.battle.flags = 3;
+        screen.battle.mons[0].moves[0] = "MOVE_BATON_PASS".into();
+        screen.battle.mons[0].pp[0] = 40;
+        screen.battle.mons[0].status = 3;
+        screen.act(Action::Move(0), &mut s);
+        assert!(screen.team.is_none() && screen.error.is_empty(), "{}", screen.error);
+        assert!(screen.battle.turn > 0 && !screen.battle.log.iter().any(|l| l.contains("used BATON PASS")), "{:?}", screen.battle.log);
+        assert_eq!(screen.battle.forced_switch[0], None);
+    }
+
+    /// MP-1: under MODERN BATTLES a move's PP is the table's; switching keeps the PP each Pokemon (team and boxes) has
+    /// spent, never above the maximum in force, and switching back gives back at least what it had: exactly, unless
+    /// more was spent than the other maximum holds. A save made before MP-1 under Modern counts FireRed's PP, and its
+    /// Pokemon are brought to Modern's the same way when it is loaded.
+    #[test]
+    fn modern_battles_set_the_pp_keeping_what_was_spent() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng, Rules};
+        let mut s = session(Some(0));
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        let ids = s.data.ids.clone();
+        let id = |k: &str| ids[k];
+        let (future, absorb, drain) = (id("MOVE_FUTURE_SIGHT"), id("MOVE_ABSORB"), id("MOVE_MEGA_DRAIN"));
+        let mut rng = Rng { state: 1, calls: 0 };
+        let mut mon = Pokemon::create(&s.data, &mut rng, id("SPECIES_ODDISH"), 30, 31, Some(0), OtId::Player, 1).unwrap();
+        mon.moves = [future, absorb, drain, 0];
+        mon.pp_bonuses = 0b00_00_01_00; // one PP UP on ABSORB: FireRed 24, Modern 30.
+        mon.pp = [12, 8, 10, 0]; // spent: 3 of 15, 16 of 24, none of 10.
+        let mut tired = mon.clone();
+        tired.pp = [2, 24, 10, 0]; // 13 of FUTURE SIGHT's 15 spent: more than Modern's 10.
+        s.state.party.push(mon);
+        s.state.party.push(tired.clone());
+        s.state.storage.boxes[0][0] = Some(firered_native_prototype::core::BoxPokemon::from(tired.clone()));
+        s.state.rules = Some(Rules::modern());
+        s.follow_rules();
+        assert!(s.state.pp_modern && s.data.modern_numbers);
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0], "Modern's 10, 30, 15 less what was spent");
+        assert_eq!(s.state.party[2].pp, [0, 30, 15, 0], "never below 0");
+        assert_eq!(s.state.storage.boxes[0][0].as_ref().unwrap().pp, [0, 30, 15, 0], "the boxes too");
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [12, 8, 10, 0], "back exactly");
+        assert_eq!(s.state.party[2].pp, [5, 24, 10, 0], "back with nothing lost (5 >= 2)");
+        // A save made before MP-1 under Modern: its PP are FireRed's (pp_modern absent), brought to Modern's on loading.
+        let mut old: firered_native_prototype::core::State = serde_json::from_str(&serde_json::to_string(&s.state).unwrap().replace(",\"pp_modern\":false", "")).unwrap();
+        old.rules = Some(Rules::modern());
+        assert!(!old.pp_modern);
+        s.state = old;
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0]);
+        // Its next load (saved after MP-1): nothing changes.
+        s.state = serde_json::from_str(&serde_json::to_string(&s.state).unwrap()).unwrap();
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0]);
     }
 
     /// E-2 (D-308 point 2): with MODERN BATTLES on, a battle is Modern's whole: its data's numbers and types, every

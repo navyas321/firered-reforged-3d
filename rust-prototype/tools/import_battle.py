@@ -34,7 +34,48 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # BL-2916 / BL-3010: every kind a battle-ready kind evolves into by level (N-11).
                      'Ivysaur', 'Venusaur', 'Charmeleon', 'Charizard', 'Wartortle', 'Blastoise', 'Pidgeot', 'Fearow',
                      'Arbok', 'Sandslash', 'Nidorina', 'Nidorino', 'Golbat', 'Gloom', 'Weepinbell', 'Parasect', 'Primeape',
-                     'Graveler', 'Seadra', 'Seaking']
+                     'Graveler', 'Seadra', 'Seaking',
+                     # D-371/D-376, area by area: Mt. Moon's trainers (JOVAN, MIGUEL, the ROCKETS) and Route 4's water, with
+                     # their level evolutions (N-11); their abilities are whole (D-376's batches).
+                     'Grimer', 'Muk', 'Koffing', 'Weezing', 'Magnemite', 'Magneton', 'Voltorb', 'Electrode',
+                     'Tentacool', 'Tentacruel',
+                     # Cerulean City to Route 25: the trainers' DROWZEE and MACHOP, Route 25's SLOWPOKE.
+                     'Drowzee', 'Hypno', 'Machop', 'Machoke', 'Slowpoke', 'Slowbro',
+                     # Routes 5 and 6: the wild MEOWTH.
+                     'Meowth', 'Persian',
+                     # Vermilion City and the S.S. ANNE: the trainers' GROWLITHE, PONYTA and RAICHU.
+                     'Growlithe', 'Ponyta', 'Rapidash', 'Raichu',
+                     # Route 11 and DIGLETT's CAVE: the wild DIGLETT and DUGTRIO, the trainers' POLIWAG and VULPIX.
+                     'Diglett', 'Dugtrio', 'Poliwag', 'Poliwhirl', 'Vulpix',
+                     # Routes 9 and 10 (and ROCK TUNNEL, nothing new): the trainers' CUBONE, LICKITUNG, RHYHORN, VENONAT.
+                     'Cubone', 'Marowak', 'Lickitung', 'Rhyhorn', 'Rhydon', 'Venonat', 'Venomoth',
+                     # LAVENDER TOWN and the POKeMON TOWER: the wild GASTLY and HAUNTER, the trainers' EXEGGCUTE and GYARADOS.
+                     'Gastly', 'Haunter', 'Exeggcute', 'Gyarados',
+                     # Routes 8 and 7 (nothing new) and CELADON CITY: the trainers' KANGASKHAN, TANGELA, VICTREEBEL, VILEPLUME.
+                     'Kangaskhan', 'Tangela', 'Victreebel', 'Vileplume',
+                     # The CYCLING ROAD (Routes 16 to 18): the wild DODUO and DODRIO, the trainers' MACHAMP and NINETALES.
+                     'Doduo', 'Dodrio', 'Machamp', 'Ninetales',
+                     # Routes 12 to 15 (FUCHSIA CITY: nothing new): the wild DITTO, the trainers' FARFETCH'D, HITMONCHAN,
+                     # HITMONLEE, MAGIKARP and WIGGLYTUFF.
+                     'Ditto', 'Farfetchd', 'Hitmonchan', 'Hitmonlee', 'Magikarp', 'Wigglytuff',
+                     # The SAFARI ZONE: CHANSEY, PINSIR and TAUROS (its other kinds are open already).
+                     'Chansey', 'Pinsir', 'Tauros',
+                     # SAFFRON CITY and SILPH CO. (their maps come with the next world import, BL-3016): the trainers'
+                     # ALAKAZAM, MR. MIME and NIDOQUEEN.
+                     'Alakazam', 'Mr_Mime', 'Nidoqueen',
+                     # Routes 19 and 20 and the SEAFOAM ISLANDS: the wild SEEL, DEWGONG and KRABBY (with KINGLER), the
+                     # trainers' CLOYSTER.
+                     'Seel', 'Dewgong', 'Krabby', 'Kingler', 'Cloyster',
+                     # CINNABAR ISLAND and the POKeMON MANSION, Route 21 and the POWER PLANT: the trainers' ARCANINE.
+                     'Arcanine',
+                     # Routes 22 and 23 and VICTORY ROAD: the trainers' EXEGGUTOR, GOLDUCK, LAPRAS and NIDOKING.
+                     'Exeggutor', 'Golduck', 'Lapras', 'Nidoking',
+                     # The rest of Kanto's 151, tied to no area's tables or trainers: the statics, the gifts and fossils,
+                     # the GAME CORNER's prizes, the in-game trades, the stone and trade evolutions, MEWTWO and MEW.
+                     'Clefable', 'Psyduck', 'Poliwrath', 'Golem', 'Gengar', 'Scyther', 'Jynx', 'Electabuzz', 'Magmar',
+                     'Eevee', 'Vaporeon', 'Jolteon', 'Flareon', 'Porygon', 'Omanyte', 'Omastar', 'Kabuto', 'Kabutops',
+                     'Aerodactyl', 'Snorlax', 'Articuno', 'Zapdos', 'Moltres', 'Dratini', 'Dragonair', 'Dragonite',
+                     'Mewtwo', 'Mew']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in

@@ -124,6 +124,9 @@ pub struct Data {
     firered_species: HashMap<u16, ([u16; 6], Option<String>)>,
     #[serde(skip)]
     firered_moves: HashMap<u16, Vec<(String, Option<String>)>>,
+    /// MP-1: FireRed's base PP of each move whose PP Modern's numbers changed, to go back to.
+    #[serde(skip)]
+    firered_pp: HashMap<u16, u8>,
     /// MA-W (MM-13): Let's Go's level-up lists for the kinds numbered 1 to 151 (added_moves::add_to), read under MODERN
     /// BATTLES only (`level_up_moves`).
     #[serde(skip)]
@@ -169,6 +172,13 @@ impl Data {
         let first = *self.ids.get("ITEM_TM01")?;
         item.checked_sub(first).and_then(|i| self.tm_moves.get(usize::from(i)).copied())
     }
+    /// CalculatePPWithBonus (pokemon.c): the maximum PP of `move_id` in move slot `slot` with its PP UPs, by the base PP
+    /// of these numbers (the rules'); 0 for no move.
+    pub fn max_pp(&self, move_id: u16, pp_bonuses: u8, slot: usize) -> u8 {
+        let base = self.moves.get(&move_id).map_or(0, |m| u16::from(m.pp));
+        let ups = u16::from((pp_bonuses >> (2 * slot)) & 3);
+        (base + base * 20 * ups / 100) as u8
+    }
     pub fn source() -> Self {
         let mut data: Self = serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
@@ -207,13 +217,17 @@ impl Data {
             }
             let moves: HashMap<u16, &str> = self.ids.iter().filter(|(k, _)| k.starts_with("MOVE_")).map(|(k, v)| (*v, k.as_str())).collect();
             for (id, mv) in &mut self.moves {
-                let Some((power, accuracy, _, move_type, _)) = moves.get(id).filter(|k| **k != "MOVE_NONE").and_then(|k| crate::battle::modern_numbers(k)) else { continue };
-                let keys = ["type", "power", "accuracy"];
+                let Some((power, accuracy, pp, move_type, _)) = moves.get(id).filter(|k| **k != "MOVE_NONE").and_then(|k| crate::battle::modern_numbers(k)) else { continue };
+                let keys = ["type", "power", "accuracy", "pp"];
                 self.firered_moves.insert(*id, keys.iter().map(|k| (k.to_string(), mv.fields.get(*k).cloned())).collect());
                 let firered_power = mv.fields.get("power").and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0);
                 let power = if power == 0 && firered_power != 0 { firered_power } else { power };
                 mv.fields.insert("power".into(), power.to_string());
                 mv.fields.insert("accuracy".into(), accuracy.to_string());
+                // MP-1: the move's PP is the rules' (the table's, as Data::with_modern_numbers gives the battle).
+                self.firered_pp.insert(*id, mv.pp);
+                mv.pp = pp;
+                mv.fields.insert("pp".into(), pp.to_string());
                 if let Some(t) = move_type {
                     mv.fields.insert("type".into(), t.to_string());
                 }
@@ -226,6 +240,11 @@ impl Data {
                         Some(t) => species.fields.insert("types".into(), t),
                         None => species.fields.remove("types"),
                     };
+                }
+            }
+            for (id, pp) in self.firered_pp.drain() {
+                if let Some(mv) = self.moves.get_mut(&id) {
+                    mv.pp = pp;
                 }
             }
             for (id, fields) in self.firered_moves.drain() {
@@ -997,6 +1016,10 @@ pub struct State {
     pub player_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rival_name: Option<String>,
+    /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
+    /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
+    #[serde(default)]
+    pub pp_modern: bool,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1228,6 +1251,36 @@ impl State {
         }
         Ok(())
     }
+    /// MP-1: each move set of the team and the boxes, with its PP UPs and its PP now.
+    fn each_move_set(&mut self, mut f: impl FnMut(&[u16; 4], u8, &mut [u8; 4])) {
+        for p in &mut self.party {
+            f(&p.moves, p.pp_bonuses, &mut p.pp);
+        }
+        for b in self.storage.boxes.iter_mut().flatten().flatten() {
+            f(&b.moves, b.pp_bonuses, &mut b.pp);
+        }
+    }
+    /// MP-1: the PP each Pokemon has spent on each move, by `data`'s maxima (team first, then the boxes in order).
+    pub fn pp_spent(&mut self, data: &Data) -> Vec<[u8; 4]> {
+        let mut spent = Vec::new();
+        self.each_move_set(|moves, bonuses, pp| spent.push(std::array::from_fn(|i| data.max_pp(moves[i], bonuses, i).saturating_sub(pp[i]))));
+        spent
+    }
+    /// MP-1: the rules' base PP changed (MODERN BATTLES on or off, or a save whose PP were counted under the other rule
+    /// set): each Pokemon keeps the PP it had spent, as FireRed's PP UP keeps them when a move's maximum changes
+    /// (pokemon.c 4204-4214, PP now raised by the maximum's rise). Its PP now is `data`'s maximum less `spent`, never
+    /// below 0, and so never above the maximum in force; switching back gives back at least what it had.
+    pub fn keep_pp_spent(&mut self, data: &Data, spent: &[[u8; 4]]) {
+        let mut each = spent.iter();
+        self.each_move_set(|moves, bonuses, pp| {
+            let Some(spent) = each.next() else { return };
+            for i in 0..4 {
+                if moves[i] != 0 {
+                    pp[i] = data.max_pp(moves[i], bonuses, i).saturating_sub(spent[i]);
+                }
+            }
+        });
+    }
     /// Partial NewGameInitData foundation: story initialization deferred to VM.
     pub fn new(data: &Data, seed: u32, generated_trainer_id_low: u16) -> Self {
         let mut rng = Rng {
@@ -1256,6 +1309,7 @@ impl State {
             play: None,
             player_name: None,
             rival_name: None,
+            pp_modern: data.modern_numbers,
         }
     }
     /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
@@ -1885,13 +1939,19 @@ mod rules_tests {
         data.use_modern_numbers(true);
         assert_eq!(data.species[&pikachu].base, [35, 55, 40, 90, 50, 50]);
         // E-2b: the kinds' types and the moves' numbers are Modern's too (CLEFAIRY FAIRY; TACKLE 40 / 100; FUTURE SIGHT
-        // 120 / 100; CHARM FAIRY); PP stays FireRed's (MP-1 is 0.8.1's: FUTURE SIGHT keeps 15).
+        // 120 / 100; CHARM FAIRY); MP-1: the PP too (FUTURE SIGHT 15 to 10).
         let (clefairy, tackle, future, charm) = (data.ids["SPECIES_CLEFAIRY"], data.ids["MOVE_TACKLE"], data.ids["MOVE_FUTURE_SIGHT"], data.ids["MOVE_CHARM"]);
         assert_eq!(data.species[&clefairy].fields["types"], "{18, 18}");
         let f = |m: u16, k: &str| data.moves[&m].fields[k].clone();
         assert_eq!((f(tackle, "power"), f(tackle, "accuracy")), ("40".to_string(), "100".to_string()));
-        assert_eq!((f(future, "power"), f(future, "accuracy"), data.moves[&future].pp), ("120".to_string(), "100".to_string(), 15));
-        assert_eq!(f(future, "pp"), firered.moves[&future].fields["pp"]);
+        assert_eq!((f(future, "power"), f(future, "accuracy"), data.moves[&future].pp), ("120".to_string(), "100".to_string(), 10));
+        assert_eq!(f(future, "pp"), "10");
+        // MP-1, every move the table holds: its base PP is the table's; one the table does not hold keeps its own.
+        for (id, mv) in &data.moves {
+            let name = data.ids.iter().find(|(k, v)| **v == *id && k.starts_with("MOVE_")).map(|(k, _)| k.as_str()).unwrap_or("MOVE_NONE");
+            let table = crate::battle::modern_numbers(name).filter(|_| name != "MOVE_NONE");
+            assert_eq!(mv.pp, table.map_or(firered.moves[id].pp, |t| t.2), "{name}");
+        }
         assert_eq!(f(charm, "type"), "18");
         let changed = data.species.iter().filter(|(id, s)| s.base != firered.species[*id].base).count();
         assert!(changed > 20, "kinds whose base stats Modern changes: {changed}");

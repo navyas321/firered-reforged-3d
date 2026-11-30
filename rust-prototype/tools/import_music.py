@@ -107,4 +107,5 @@ for index,name,symbol,shortest in SONGS:
         assert seconds>shortest and peak>100
         provenance['songs'][name]={'song_id':index,'seconds':seconds,'repeat':None if once is None else [once,twice],'sample_rate':w.getframerate(),'peak':peak,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
     print(name,round(seconds,2),'seconds; non-silent stereo WAV rendered')
-(ROOT/'data/music-provenance.json').write_text(json.dumps(provenance,indent=2))
+# BL-3157: the songs are rendered from the player's own file, so the record is untracked (no tracked provenance file).
+(ROOT/'data/rom-check-music.json').write_text(json.dumps(provenance,indent=2))
