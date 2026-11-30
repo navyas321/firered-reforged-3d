@@ -144,8 +144,20 @@ ADDED = {
     'MOVE_GLUM_SPARK': {'showdown': 'glumspark', 'from': 'gen9', 'code': False},
     'MOVE_TWOFOLD': {'showdown': 'twofold', 'from': 'gen9', 'code': False},
 }
-FIRE = {m: {'effect': e} for m, e in [('MOVE_IRON_TAIL', 'EFFECT_DEFENSE_DOWN_HIT'), ('MOVE_CRUNCH', 'EFFECT_SPECIAL_DEFENSE_DOWN_HIT'),
-                                       ('MOVE_ABSORB', 'EFFECT_ABSORB'), ('MOVE_TACKLE', 'EFFECT_HIT')]}
+K = 'FLAG_KINGS_ROCK_AFFECTED'
+# A made-up FireRed table: ABSORB's damaging moves mostly without KING'S ROCK, DEFENSE_DOWN_HIT's mostly with,
+# SPECIAL_DEFENSE_DOWN_HIT's a tie (goes without); a status move's flag never counts.
+FIRE = {m: {'effect': e, 'power': p, 'flags': f} for m, e, p, f in [
+    ('MOVE_IRON_TAIL', 'EFFECT_DEFENSE_DOWN_HIT', 100, [K, 'FLAG_PROTECT_AFFECTED']),
+    ('MOVE_ROCK_SMASH', 'EFFECT_DEFENSE_DOWN_HIT', 20, K),
+    ('MOVE_CRUSH', 'EFFECT_DEFENSE_DOWN_HIT', 60, 'FLAG_PROTECT_AFFECTED'),
+    ('MOVE_CRUNCH', 'EFFECT_SPECIAL_DEFENSE_DOWN_HIT', 80, [K]),
+    ('MOVE_ACID', 'EFFECT_SPECIAL_DEFENSE_DOWN_HIT', 40, []),
+    ('MOVE_ABSORB', 'EFFECT_ABSORB', 20, []),
+    ('MOVE_MEGA_DRAIN', 'EFFECT_ABSORB', 40, ['FLAG_PROTECT_AFFECTED']),
+    ('MOVE_GIGA_DRAIN', 'EFFECT_ABSORB', 60, [K]),
+    ('MOVE_TACKLE', 'EFFECT_HIT', 35, [K]),
+    ('MOVE_GLARE_ISH', 'EFFECT_ABSORB', 0, [K]), ('MOVE_GLARE_ISH2', 'EFFECT_ABSORB', 0, [K])]}
 
 
 def run():
@@ -182,7 +194,15 @@ def test_drain_and_its_row():
     rows, _ = run()
     r = rows['MOVE_SAPPY']
     assert r['effect'] == 'EFFECT_ABSORB' and r['power'] == 75 and r['type'] == 'TYPE_FIGHTING'
-    assert r['flags'] == ['FLAG_MAKES_CONTACT', 'FLAG_MIRROR_MOVE_AFFECTED', 'FLAG_PROTECT_AFFECTED', 'FLAG_KINGS_ROCK_AFFECTED']
+    # FireRed's ABSORB moves are mostly without KING'S ROCK: the row too.
+    assert r['flags'] == ['FLAG_MAKES_CONTACT', 'FLAG_MIRROR_MOVE_AFFECTED', 'FLAG_PROTECT_AFFECTED']
+
+
+def test_kings_rock_as_most_of_firered_s_moves_with_the_effect():
+    rows, _ = run()
+    assert K in rows['MOVE_SPLASHY_DEF']['flags']        # DEFENSE_DOWN_HIT: 2 of 3 flagged
+    assert K not in rows['MOVE_SPLASHY_SPD']['flags']    # SPECIAL_DEFENSE_DOWN_HIT: 1 of 2, a tie goes without
+    assert ca.kings_rock_effects(FIRE) == {'EFFECT_DEFENSE_DOWN_HIT', 'EFFECT_HIT'}
 
 
 def test_an_effect_no_firered_move_uses_is_not_taken():

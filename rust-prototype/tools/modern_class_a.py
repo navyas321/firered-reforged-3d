@@ -132,11 +132,29 @@ def effect_of(m, raw_keys=()):
     return ('EFFECT_QUICK_ATTACK' if (m.get('priority') or 0) > 0 else 'EFFECT_HIT'), None
 
 
-def row(m, effect, sid, source):
+def flag_list(f):
+    """A FireRed move's flags as a list (the table writes one flag as a string)."""
+    return [f] if isinstance(f, str) else list(f or [])
+
+
+def kings_rock_effects(fire_moves):
+    """The effects whose FireRed damaging moves are mostly flagged for KING'S ROCK (a tie goes without): FireRed's
+    own pattern by effect (MM-9), counted from its table. FireRed does not flag every damaging move: its drains, its
+    status and stat-drop hits mostly go without, its recoil, high-critical, trap and plain hits with."""
+    seen = {}
+    for m in fire_moves.values():
+        if not isinstance(m, dict) or not m.get('power'):
+            continue
+        n = seen.setdefault(m.get('effect'), [0, 0])
+        n['FLAG_KINGS_ROCK_AFFECTED' in flag_list(m.get('flags'))] += 1
+    return {e for e, (without, with_) in seen.items() if with_ > without}
+
+
+def row(m, effect, sid, source, kings_rock=frozenset()):
     flags = m.get('flags') or {}
     fire = [FLAG[f] for f in sorted(flags) if f in FLAG]
-    # FireRed gives KING'S ROCK to damaging moves that have no flinch of their own (MM-9: FireRed's items).
-    if m.get('category') != 'Status' and effect != 'EFFECT_FLINCH_HIT':
+    # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
+    if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
     sec = m.get('secondary') or {}
     acc = m.get('accuracy')
@@ -160,6 +178,7 @@ def class_a(src, added, fire_moves):
         for mod in chain:
             files.setdefault(mod, rows((src / f'data/mods/{mod}/moves.ts').read_text(encoding='utf-8')))
     proved = {m.get('effect') for m in fire_moves.values() if isinstance(m, dict)}
+    kings_rock = kings_rock_effects(fire_moves)
     out, left = {}, {}
     for name, a in sorted(added.items()):
         sid, source = a['showdown'], a['from']
@@ -186,7 +205,7 @@ def class_a(src, added, fire_moves):
         if effect and effect not in proved:
             effect, why = None, f'{effect} has no script of its own in FireRed (no FireRed move uses it)'
         if effect:
-            out[name] = row(m, effect, sid, source)
+            out[name] = row(m, effect, sid, source, kings_rock)
         else:
             left[name] = why
     return out, left
