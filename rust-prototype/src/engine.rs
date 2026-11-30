@@ -422,6 +422,8 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (68, "SWARM: pokemon.c 2502 (CalculateBaseDamage)"),
     (69, "ROCK HEAD: battle_scripts_1.s 3901 (the recoil script's jumpifability)"),
     (75, "SHELL ARMOR: battle_script_commands.c 1196 (critcalc)"),
+    (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
+    (41, "WATER VEIL: battle_script_commands.c 2219, 2250 (SetMoveEffect), battle_util.c 2122 (moveend's cure), battle_scripts_1.s 2177 (WILL-O-WISP)"),
 ];
 
 /// D-222: every Pokémon in battle has an ability on ABILITIES_WHOLE.
@@ -684,6 +686,38 @@ fn flag_target(op: &str, target: &str, value: &str) -> Option<u32> {
         ("orword" | "bicword", "gHitMarker") => bits_of(value, hit_marker_bit),
         _ => None,
     }
+}
+
+/// ABILITYEFFECT_IMMUNITY (battle_util.c 2087-2165): the first battler, in order, whose ability cures what it has
+/// (IMMUNITY poison, OWN TEMPO confusion, LIMBER paralysis, INSOMNIA and VITAL SPIRIT sleep with a nightmare,
+/// WATER VEIL a burn, MAGMA ARMOR a freeze, OBLIVIOUS love): cured, with the status word for the line.
+fn immunity_cure(b: &mut Battle) -> Option<(usize, &'static str)> {
+    for side in 0..b.mons.len() {
+        let m = &mut b.mons[side];
+        let (status, status2) = (m.status, m.status2);
+        let cure = match m.ability {
+            17 if status & ((1 << 3) | (1 << 7) | 0xf00) != 0 => Some(("gStatusConditionString_PoisonJpn", 1)),
+            20 if status2 & 7 != 0 => Some(("gStatusConditionString_ConfusionJpn", 2)),
+            7 if status & (1 << 6) != 0 => Some(("gStatusConditionString_ParalysisJpn", 1)),
+            15 | 72 if status & 7 != 0 => {
+                m.status2 &= !(1 << 27); // STATUS2_NIGHTMARE
+                Some(("gStatusConditionString_SleepJpn", 1))
+            }
+            41 if status & (1 << 4) != 0 => Some(("gStatusConditionString_BurnJpn", 1)),
+            40 if status & (1 << 5) != 0 => Some(("gStatusConditionString_IceJpn", 1)),
+            12 if status2 & 0xf_0000 != 0 => Some(("gStatusConditionString_LoveJpn", 3)),
+            _ => None,
+        };
+        if let Some((word, kind)) = cure {
+            match kind {
+                1 => m.status = 0,
+                2 => m.status2 &= !7,
+                _ => m.status2 &= !0xf_0000,
+            }
+            return Some((side, word));
+        }
+    }
+    None
 }
 
 /// Cmd_moveend's cases (include/constants/battle_script_commands.h).
@@ -1310,7 +1344,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !std::mem::take(&mut r.moveend_again) {
                     r.moveend_state = start;
                 }
-                let mut shown = false;
+                let (mut shown, mut cured) = (false, false);
                 while r.moveend_state != MOVEEND_COUNT && !shown {
                     // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
                     let t = r.foe;
@@ -1331,7 +1365,18 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
                     }
-                    r.moveend_state += 1;
+                    // MOVEEND_IMMUNITY_ABILITIES (battle_script_commands.c 4131-4136): a cure shows its line and the
+                    // case runs again (the state stays), until no battler has one.
+                    if r.moveend_state == 4 {
+                        if let Some((side, word)) = immunity_cure(b) {
+                            r.scr = side;
+                            r.buff1 = word.into();
+                            (shown, cured) = (true, true);
+                        }
+                    }
+                    if !cured {
+                        r.moveend_state += 1;
+                    }
                     if (mode == 1 && !shown) || (mode == 2 && stop == r.moveend_state) {
                         r.moveend_state = MOVEEND_COUNT;
                     }
@@ -1339,7 +1384,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if shown {
                     r.moveend_again = true;
                     r.stack.push(r.pc - 1);
-                    jump(&mut r, "BattleScript_DefrostedViaFireMove")?;
+                    jump(&mut r, if cured { "BattleScript_AbilityCuredStatus" } else { "BattleScript_DefrostedViaFireMove" })?;
                     continue;
                 }
             }
@@ -2279,11 +2324,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.scr = r.foe;
                     b.mons[actor].status2 &= !(0b111 << 13);
                     r.buff1 = b.wrapped_move[actor].as_ref().and_then(|m| data.move_names.get(m)).cloned().unwrap_or_default();
-                    r.stack.push(r.pc);
+                    // BattleScriptPushCursor (8449, 8456): the command runs again after the line, so a user both
+                    // wrapped and seeded is freed of both.
+                    r.stack.push(r.pc - 1);
                     jump(&mut r, "BattleScript_WrapFree")?;
                 } else if b.mons[actor].status3 & (1 << 2) != 0 {
                     b.mons[actor].status3 &= !0b111;
-                    r.stack.push(r.pc);
+                    r.stack.push(r.pc - 1);
                     jump(&mut r, "BattleScript_LeechSeedFree")?;
                 }
             }
@@ -3559,6 +3606,39 @@ old {:?}", new.log, old.log);
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!((b.mons[1].hp, b.mons[0].hp), (hp1 - eighth, 30 - eighth));
         assert_eq!(b.log, vec!["It sucked up the LIQUID OOZE!".to_string()]);
+    }
+
+    /// M3: MOVEEND_IMMUNITY_ABILITIES. At a move's end each battler, in order, whose ability cures what it has is
+    /// cured with its line (WATER VEIL a burn; VITAL SPIRIT sleep, and a nightmare with it); the case runs again
+    /// until none has one. Without those abilities nothing is cured.
+    #[test]
+    fn abilities_cure_their_status_at_a_moves_end() {
+        let (d, all) = data();
+        let go = |abilities: [u8; 2]| {
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 20, &["MOVE_GROWL"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[0].ability = abilities[0];
+            b.mons[0].status = 1 << 4;
+            b.mons[1].ability = abilities[1];
+            b.mons[1].status = 3;
+            b.mons[1].status2 |= 1 << 27;
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            (b, log)
+        };
+        let (b, log) = go([41, 72]);
+        assert_eq!((b.mons[0].status, b.mons[1].status, b.mons[1].status2 & (1 << 27)), (0, 0, 0));
+        assert_eq!(
+            log[log.len() - 2..],
+            ["BULBASAUR's WATER VEIL cured its burn problem!", "Foe PIDGEY's VITAL SPIRIT cured its sleep problem!"],
+            "{log:?}"
+        );
+        let (b, log) = go([65, 51]);
+        assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 4, 3));
+        assert!(log.iter().all(|l| !l.contains("cured")), "{log:?}");
     }
 
     /// M3: the end-of-turn abilities. SPEED BOOST raises SPEED at the end of each turn but the one its Pokémon came
@@ -5349,6 +5429,9 @@ old {:?}", new.log, old.log);
         assert!(phys == 0 && spec > 0 && by == 1, "no split: GRASS is special");
     }
 
+    /// M3: PSYWAVE deals level x (50 to 150 in tens) / 100, redrawing above 10; PRESENT hits at 40, 80 or 120 (in
+    /// 102, 76, 26 out of 256) or heals the target a quarter (52 in 256; "HP is full!" at full); SUPERPOWER lowers
+    /// the user's ATTACK and DEFENSE after its hit.
     #[test]
     fn psywave_present_and_superpower() {
         let (d, all) = data();
@@ -5485,6 +5568,14 @@ old {:?}", new.log, old.log);
         let (b, log) = go("MOVE_RAPID_SPIN", &|b| b.mons[0].status3 |= (1 << 2) | 1);
         assert_eq!(b.mons[0].status3 & 0b111, 0);
         assert_eq!(log.last().map(String::as_str), Some("BULBASAUR shed LEECH SEED!"), "{log:?}");
+        // Wrapped and seeded at once: freed of both, the wrap first (the command runs again after each line).
+        let (b, log) = go("MOVE_RAPID_SPIN", &|b| {
+            b.mons[0].status2 |= 3 << 13;
+            b.wrapped_move[0] = Some("MOVE_WRAP".into());
+            b.mons[0].status3 |= (1 << 2) | 1;
+        });
+        assert_eq!((b.mons[0].status2 & (0b111 << 13), b.mons[0].status3 & 0b111), (0, 0));
+        assert_eq!(log[log.len() - 2..], ["BULBASAUR got free of Wild PIDGEY's WRAP!", "BULBASAUR shed LEECH SEED!"], "{log:?}");
         // TELEPORT.
         let (b, log) = go("MOVE_TELEPORT", &|_| {});
         assert!(b.fled && b.winner == Some(2), "{log:?}");
