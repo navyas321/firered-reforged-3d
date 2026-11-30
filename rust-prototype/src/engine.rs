@@ -139,6 +139,7 @@ const STATUS3_WATERSPORT: u32 = 1 << 17;
 /// STATUS2_FORESIGHT (include/constants/battle.h).
 const STATUS2_FORESIGHT: u32 = 1 << 29;
 const STATUS2_DESTINY_BOND: u32 = 1 << 25;
+const STATUS2_TORMENT: u32 = 1 << 31;
 /// TYPE_FORESIGHT in gTypeEffectiveness: the entries after it are skipped for a target under FORESIGHT.
 const FORESIGHT: u8 = 0xFE;
 /// gTypeEffectiveness in its order from FireRed's data (tools/import_battle_all.py reads it from battle_main.c):
@@ -2479,6 +2480,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(0))?;
                 }
             }
+            // Cmd_settorment (battle_script_commands.c 8744-8755): to the label when already tormented.
+            "settorment" => {
+                if b.mons[r.foe].status2 & STATUS2_TORMENT != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    b.mons[r.foe].status2 |= STATUS2_TORMENT;
+                }
+            }
             // Cmd_setdestinybond (7904-7908).
             "setdestinybond" => b.mons[actor].status2 |= STATUS2_DESTINY_BOND,
             // Cmd_selectfirstvalidtarget: the first battler that is not the user and is in (a single battle: the foe).
@@ -2971,8 +2980,8 @@ const BUILT: &[&str] = &[
     "selectfirstvalidtarget", "jumpifnexttargetvalid", "magnitudedamagecalculation",
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
-    // M3: DESTINY BOND, TAUNT.
-    "setdestinybond", "settaunt",
+    // M3: DESTINY BOND, TAUNT, TORMENT.
+    "setdestinybond", "settaunt", "settorment",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // M3: LEECH SEED and the trap's turns.
@@ -4475,6 +4484,34 @@ old {:?}", new.log, old.log);
         b.mons[1].status = 0;
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.mons[1].status2 & (1 << 27), 0, "awake, the nightmare ends");
+    }
+
+    /// M3: TORMENT: the move used last cannot be chosen again (the AI's limited slot), until a switch; a second
+    /// TORMENT fails.
+    #[test]
+    fn torment_rules_out_the_last_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_TORMENT"), "{:?}", missing(&all, "MOVE_TORMENT", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TORMENT"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE", "MOVE_GROWL"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_ne!(b.mons[1].status2 & STATUS2_TORMENT, 0, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY was subjected to TORMENT!"), "{:?}", b.log);
+        assert_eq!(b.ai_view().user_limited, [false; 4], "nothing used yet");
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.ai_view().user_limited, [true, false, false, false]);
+        run_move(&mut b, &all, 1, 1).unwrap();
+        assert_eq!(b.ai_view().user_limited, [false, true, false, false]);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        // A switch ends it.
+        let fresh = b.mons[1].clone();
+        b.switch_in(1, fresh);
+        assert_eq!(b.mons[1].status2 & STATUS2_TORMENT, 0);
     }
 
     /// M3: TAUNT: 2 turns with no move without power ("can't use X after the TAUNT!"), counted down at the turn's

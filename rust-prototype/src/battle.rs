@@ -969,8 +969,8 @@ pub struct AiView {
     /// statuses of every Pokémon standing in the trainer's party and in the player's (if_status_in_party; a
     /// slot with none standing is u32::MAX, which no status equals).
     pub alive_others: [u8; 2],
-    /// The user's slots CheckMoveLimitations rules out (DISABLE, TAUNT), and whether each of user and target has a
-    /// disabled move.
+    /// The user's slots CheckMoveLimitations rules out (DISABLE, TORMENT, TAUNT), and whether each of user and
+    /// target has a disabled move.
     pub user_limited: [bool; 4],
     pub disabled: [bool; 2],
     pub party_status: [[u32; 6]; 2],
@@ -1197,7 +1197,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
     let simulated = std::array::from_fn(|_| 100 - rng.next() % 16);
     for i in 0..user.moves.len() {
         // BattleAI_SetupAIData (battle_ai_script_commands.c 302-308): a move CheckMoveLimitations rules out (no PP,
-        // DISABLE, TAUNT) starts at 0.
+        // DISABLE, TORMENT, TAUNT) starts at 0.
         if user.pp[i] != 0 && !view.user_limited.get(i).copied().unwrap_or(false) {
             scores[i] = 100;
         }
@@ -2566,7 +2566,7 @@ impl Battle {
                     | u32::from(self.mist_turns[side] != 0) << 8
             }),
             turn: self.turn,
-            user_limited: std::array::from_fn(|i| i < self.mons[1].moves.len() && (self.is_disabled(1, i) || self.is_taunted_out(1, i))),
+            user_limited: std::array::from_fn(|i| i < self.mons[1].moves.len() && self.is_limited(1, i)),
             disabled: [self.disabled_move[1].is_some(), self.disabled_move[0].is_some()],
             alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
             party_status: [1, 0].map(|side| {
@@ -2606,10 +2606,20 @@ impl Battle {
             }
         }
     }
-    /// CheckMoveLimitations' answer (battle_util.c 361-404): every move out of PP, DISABLEd or (TAUNT) without
-    /// power (TORMENT, IMPRISON and CHOICE BAND, its other limits, are not built).
+    /// CheckMoveLimitations' answer (battle_util.c 361-404): every move out of PP, DISABLEd, (TORMENT) the last
+    /// one used or (TAUNT) without power (IMPRISON and CHOICE BAND, its other limits, are not built).
     fn no_usable_move(&self, side: usize) -> bool {
-        (0..self.mons[side].moves.len()).all(|i| self.mons[side].pp[i] == 0 || self.is_disabled(side, i) || self.is_taunted_out(side, i))
+        (0..self.mons[side].moves.len()).all(|i| self.mons[side].pp[i] == 0 || self.is_limited(side, i))
+    }
+    /// Whether DISABLE, TORMENT or TAUNT rules out slot `i` of `side` (CheckMoveLimitations without PP).
+    pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
+        self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i)
+    }
+    /// Whether TORMENT keeps slot `i` of `side` from use: the move it used last (gLastMoves, here
+    /// last_resulting_move: no called move is built, so gChosenMove is gCurrentMove), never STRUGGLE.
+    fn is_tormented_out(&self, side: usize, i: usize) -> bool {
+        self.mons[side].status2 & (1 << 31) != 0
+            && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.last_resulting_move[side].as_ref() == Some(m))
     }
     /// Whether TAUNT keeps slot `i` of `side` from use: a move without power while its turns run (only the
     /// engine sets them, so the power is the engine's data).
@@ -3109,14 +3119,23 @@ impl Battle {
         if player_slot >= self.mons[0].moves.len() || (player_locked.is_none() && self.mons[0].pp[player_slot] == 0) {
             return Err("That move has no PP".into());
         }
-        if player_locked.is_none() && self.is_disabled(0, player_slot) {
-            let m = self.mons[0].moves[player_slot].trim_start_matches("MOVE_").replace('_', " ");
-            return Err(format!("{}'s {m} is disabled!", self.mons[0].name.to_uppercase()));
-        }
-        // BattleScript_SelectingNotAllowedMoveTaunt.
-        if player_locked.is_none() && self.is_taunted_out(0, player_slot) {
-            let m = self.mons[0].moves[player_slot].trim_start_matches("MOVE_").replace('_', " ");
-            return Err(format!("{} can't use {m} after the TAUNT!", self.mons[0].name.to_uppercase()));
+        // TrySetCantSelectMoveBattleScript (battle_util.c 297-338): each limit sets the selection script, so the
+        // last that applies is the one said (DISABLE, then TORMENT, then TAUNT).
+        if player_locked.is_none() {
+            let (name, m) = (self.mons[0].name.to_uppercase(), self.mons[0].moves[player_slot].trim_start_matches("MOVE_").replace('_', " "));
+            let mut refusal = None;
+            if self.is_disabled(0, player_slot) {
+                refusal = Some(format!("{name}'s {m} is disabled!"));
+            }
+            if self.is_tormented_out(0, player_slot) {
+                refusal = Some(format!("{name} can't use the same move in a row due to the TORMENT!"));
+            }
+            if self.is_taunted_out(0, player_slot) {
+                refusal = Some(format!("{name} can't use {m} after the TAUNT!"));
+            }
+            if let Some(refusal) = refusal {
+                return Err(refusal);
+            }
         }
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
