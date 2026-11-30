@@ -477,11 +477,22 @@ pub enum Request {
 /// opens nothing.
 static ASKED: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 pub fn ask(hook: &'static str) {
+    #[cfg(test)]
+    ASKED_HERE.with(|q| q.borrow_mut().push(hook));
     if let Ok(mut q) = ASKED.lock() {
         if q.len() < 64 {
             q.push(hook);
         }
     }
+}
+#[cfg(test)]
+thread_local! {
+    static ASKED_HERE: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// What this test's own thread has asked for (tests run side by side, so the shared queue is not theirs alone).
+#[cfg(test)]
+pub fn asked_here() -> Vec<&'static str> {
+    ASKED_HERE.with(|q| q.borrow().clone())
 }
 pub fn take_asked() -> Vec<&'static str> {
     ASKED.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()

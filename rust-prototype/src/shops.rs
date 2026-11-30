@@ -376,7 +376,6 @@ impl Shop {
                     Some(item) => {
                         let each = price(data, item);
                         if state.money < each {
-                            crate::sound::ask("menu.refuse");
                             self.mode = Mode::Message(shops.say("gText_YouDontHaveMoney", &[]), Then::Buy);
                         } else {
                             self.mode = Mode::BuyCount { item, n: 1, max: max_buy(shops, state.money, each) };
@@ -397,14 +396,14 @@ impl Shop {
                     self.mode = match buy(data, state, item, n) {
                         Ok(_) => {
                             self.bought += u32::from(n);
+                            // shop.c 999: the clerk's thanks, when the money has changed hands.
+                            crate::sound::ask("shop");
                             Mode::Message(shops.say("gText_HereYouGoThankYou", &[]), Then::Buy)
                         }
                         Err(BuyError::NoRoom) => {
-                            crate::sound::ask("menu.refuse");
                             Mode::Message(shops.say("gText_NoMoreRoomForThis", &[]), Then::Buy)
                         }
                         Err(BuyError::NoMoney) => {
-                            crate::sound::ask("menu.refuse");
                             Mode::Message(shops.say("gText_YouDontHaveMoney", &[]), Then::Buy)
                         }
                     };
@@ -424,7 +423,6 @@ impl Shop {
                     Press::Confirm => {
                         let Some((item, have)) = self.sell_item(state) else { return };
                         if price(data, item) == 0 {
-                            crate::sound::ask("menu.refuse");
                             self.mode = Mode::Message(shops.say("gText_OhNoICantBuyThat", &[&item_name(data, item)]), Then::Sell);
                         } else if have == 1 {
                             self.mode = Mode::SellConfirm { item, n: 1, yes: true };
@@ -446,10 +444,11 @@ impl Shop {
                     self.mode = match sell(data, shops, state, item, n) {
                         Ok(pay) => {
                             self.sold += u32::from(n);
+                            // item_menu.c 1931: the same sound for a sale.
+                            crate::sound::ask("shop");
                             Mode::Message(shops.say("gText_TurnedOverItemsWorthYen", &[&item_name(data, item), "", &pay.to_string()]), Then::Sell)
                         }
                         Err(SellError::CantBuy) => {
-                            crate::sound::ask("menu.refuse");
                             Mode::Message(shops.say("gText_OhNoICantBuyThat", &[&item_name(data, item)]), Then::Sell)
                         }
                         Err(SellError::NotEnough) => Mode::Sell,
@@ -642,8 +641,8 @@ mod tests {
         keys(&mut shop, &shops, &data, &mut st, &[Confirm, Down, Confirm]);
         // POTION costs 300: not enough.
         assert_eq!(say(&shop, &shops, &data), "You don't have enough money.");
-        // The refusal has FireRed's refusal sound (the hook table's SE_FAILURE), asked for where the shop refuses.
-        assert!(crate::sound::take_asked().contains(&"menu.refuse"));
+        // FireRed's shop.c plays nothing for a refusal: no refusal sound (and no purchase sound: nothing was paid).
+        assert!(crate::sound::asked_here().is_empty());
         keys(&mut shop, &shops, &data, &mut st, &[Confirm]);
         assert_eq!((shop.mode.clone(), st.money), (Mode::Buy, 250));
         // ANTIDOTE (100) at 250: two at most; ten steps stop at two.
