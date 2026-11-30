@@ -1751,7 +1751,29 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             (shown, item) = (true, Some(used.script));
                         }
                     }
-                    if !cured && item.is_none() {
+                    // MOVEEND_KINGSROCK_SHELLBELL (4182-4186; ITEMEFFECT_KINGSROCK_SHELLBELL, battle_util.c 2996-3031), only
+                    // while gBattleMoveDamage is not 0: the attacker's KING'S ROCK draws after its conditions and may
+                    // flinch the target (SetMoveEffect(FALSE, 0), no line); its SHELL BELL gives back dealt / param with
+                    // BattleScript_ItemHealHP_Ret. The state goes on either way.
+                    if r.moveend_state == 12 {
+                        let held = built_held(b, data, actor);
+                        let move_damage = r.damage.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                        let had_effect = r.out.result & NO_EFFECT == 0;
+                        if crate::engine_items::kings_rock_draws(held.as_ref(), move_damage, had_effect, r.out.damage != 0) {
+                            let roll = b.rng.next() % 100;
+                            let affected = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_KINGS_ROCK_AFFECTED"));
+                            if held.as_ref().is_some_and(|h| crate::engine_items::kings_rock(h, roll, affected, b.mons[r.foe].hp)) {
+                                r.effect = 8; // MOVE_EFFECT_FLINCH
+                                set_move_effect(b, &mut r, false, false)?;
+                            }
+                        } else if let Some(heal) = crate::engine_items::shell_bell(held.as_ref(), move_damage, had_effect, r.out.damage, r.foe == actor, b.mons[actor].hp, b.mons[actor].stats[0]) {
+                            r.scr = actor;
+                            r.last_item = b.mons[actor].held_item_name.clone();
+                            r.damage = -i64::from(heal);
+                            (shown, item) = (true, Some("BattleScript_ItemHealHP_Ret"));
+                        }
+                    }
+                    if !cured && (item.is_none() || r.moveend_state == 12) {
                         r.moveend_state += 1;
                     }
                     if (mode == 1 && !shown) || (mode == 2 && stop == r.moveend_state) {
@@ -3841,6 +3863,37 @@ mod tests {
         let (plain, egg) = (gained(false), gained(true));
         assert!(plain > 0);
         assert_eq!(egg, plain * 150 / 100);
+    }
+
+    /// D-275 hooks at MOVEEND_KINGSROCK_SHELLBELL: a faster PIKACHU's KING'S ROCK (10) flinches the slower foe about
+    /// one time in ten; its SHELL BELL (8) gives back an eighth of the damage dealt, with its line, and is kept.
+    #[test]
+    fn kings_rock_and_shell_bell_after_a_hit() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let fight = |seed: u32, item: &str, name: &str| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 40, &["MOVE_QUICK_ATTACK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 10, &["MOVE_TAIL_WHIP"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.mons[0].hp = b.mons[0].stats[0] / 2;
+            b.mons[0].held_item = Some(item.into());
+            b.mons[0].held_item_name = name.into();
+            set_on(true);
+            let _ = b.play(&d, 0);
+            set_on(false);
+            b
+        };
+        let flinched = (1..=300).filter(|&s| fight(s, "ITEM_KINGS_ROCK", "KING'S ROCK").log.iter().any(|l| l.contains("flinched"))).count();
+        assert!((12..60).contains(&flinched), "about a tenth of 300: {flinched}");
+        let b = fight(7, "ITEM_SHELL_BELL", "SHELL BELL");
+        let dealt = 999 - b.mons[1].hp;
+        let half = b.mons[0].stats[0] / 2;
+        assert!(dealt > 0 && b.mons[0].hp == half + (dealt / 8).max(1), "{dealt} {} {:?}", b.mons[0].hp, b.log);
+        assert!(b.log.iter().any(|l| l.contains("SHELL BELL")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
+        assert_eq!(b.mons[0].held_item.as_deref(), Some("ITEM_SHELL_BELL"), "kept");
     }
 
     /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the
