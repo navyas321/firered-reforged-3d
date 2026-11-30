@@ -5,7 +5,7 @@ Clips Idle / Walk / Run are found by motion: Walk/Run are the field loops whose
 Origin travels forward (Run the faster), Idle is the still loop stored just before
 Walk. Forward root travel is removed so the slice moves the character itself.
 """
-import sys, os, math, struct, json
+import sys, os, math, struct, json, re
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, gfbmdl, gfbanm, bntx
@@ -38,6 +38,14 @@ def char_extras(g, m, mat, texdir, base_tex):
                 discard=0.0, blend5=False, side_uv=0, rim=[0.55, 1.0, 0.35], shadow=list(c.get('ShadowColor', (0.5, 0.5, 0.5))),
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
+
+def char_extras_drawn(mat, m):
+    """Whether char_extras draws this material at all (a stencil-only pass and gas are left out)."""
+    shader = mat['shader'] or ''
+    if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
+        return False
+    return not (shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']))
+
 
 def flame_texture(m, mat, texdir):
     """Let's Go draws a Pokemon's flame (Charmander's tail and the like) with a fire shader over a
@@ -240,7 +248,7 @@ def alpha_in_use(texpath, mat, poly, cols, flip_v, ct=None):
     return float((al < 0.5).mean()), float(((al > 0.02) & (al < 0.98)).mean())
 
 
-def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
+def eye_layered(texdir, base, layer, mat, raw_uv, flip_v, ct=None):
     """A Pokemon's eye with its second picture (LyCol0Tex), by the files' own switches (BL-2947, D-259; rules EY-1 to
     EY-7 of MODELS-import-faults-and-fixes.md section 3), baked into this material's own copy of the eye sheet:
     - Layer1Enable off: no layer (EY-3); the caller does not ask.
@@ -255,7 +263,8 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     - The tints L1ConstantColor0 (times) and L1AddColor0 (plus) apply where they are not plain (EY-5).
     - Every frame of the sheet gets the layer at the same place in its frame (EY-6): a texel is mapped back to the
       eye's raw UV through every step of the colour translate by whole frames.
-    - Nothing is searched for or centred by guess (EY-7)."""
+    - Nothing is searched for or centred by guess (EY-7).
+    ct, when given, is the colour translate the eye rests at (EY-10 moves a left and right pair together); else EY-4's."""
     import numpy as np
     from PIL import Image
     v, sw = mat['values'], mat['switches']
@@ -266,7 +275,8 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     H, W = col.shape[:2]
     lh, lw = lay.shape[:2]
     cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
-    ct = eye_rest_translate(mat, raw_uv)
+    if ct is None:
+        ct = eye_rest_translate(mat, raw_uv)
     ls = (v.get('Layer1UVScaleU', 1.0), v.get('Layer1UVScaleV', 1.0))
     lt = (v.get('Layer1UVTranslateU', 0.0), v.get('Layer1UVTranslateV', 0.0))
     wraps = mat.get('wraps', {})
@@ -372,7 +382,8 @@ def iris_baked_073(texdir, base, iris, mat, raw_uv, flip_v):
 # only, so they run only on a Pokemon model; every other model (the player, the rival, every person) is made exactly
 # as v0.7.3 made it until someone counts and looks at it.
 POKEMON_ONLY_RULES = ('eye layer by its switches (EY-1 to EY-7)', 'eye resting translate (EY-4)',
-                      'drawn by the clearness of the texels read (D-284, MF-13)')
+                      'drawn by the clearness of the texels read (D-284, MF-13)',
+                      'eye pair shows one frame, mirrored (EY-10)')
 
 
 def is_pokemon_model(m):
@@ -390,9 +401,262 @@ def rules_for(m):
     return POKEMON_ONLY_RULES if is_pokemon_model(m) else ()
 
 
-def material_rules(m, mat, texdir, tn, poly, cols, flip_v):
+# EY-10 (D-306, MF-14): a left and right eye pair shows one frame, mirrored.
+# Mirror-equal is measured on the region of the shared picture each eye reads: of the points of the right eye's
+# triangles whose mirror image lies in the left eye's triangles, at most PAIR_SHARE may read a texel more than PAIR_TEXELS
+# away (on either axis) from the texel the left eye reads at the mirror image. Measured on where the eyes read, not on
+# the colours there: two eyes reading two different flat parts of a picture are not the same frame (GASTLY: both flat
+# lavender, from different frames).
+PAIR_TEXELS = 1
+PAIR_SHARE = 0.02
+PAIR_RES = 64
+_SIDE = re.compile(r'^(?:(?P<a>[LR])(?P<rest1>.*eye.*)|(?P<rest2>.*eye.*?)(?P<b>[LR]))$', re.I)
+
+
+def _side(name):
+    """('L' or 'R', the name without its side) for a material named as one eye of a pair (EyeL, LEye, ...), else None.
+    Only a capital L or R at the very start or end counts, and the rest must name an eye."""
+    m = _SIDE.match(name or '')
+    if not m:
+        return None
+    s = m.group('a') or m.group('b')
+    if s not in ('L', 'R'):
+        return None
+    return s, (m.group('rest1') if m.group('a') else m.group('rest2')).lower()
+
+
+def eye_pairs(m, decoded):
+    """EY-10's pairs, read from the pack itself: two materials named as the left and the right one of the same eye
+    (EyeL and EyeR, LEye and REye), with the same colour picture and the same colour scale, whose raw UV ranges lie
+    side by side, apart, along an axis the colour picture mirrors across (wrap mode 2), each as wide as the other within
+    a tenth. decoded: {mesh index: (n, cols)}. Returns a list of dicts: left, right (material indices), axis, raw
+    (material index -> list of raw UVs), tris (material index -> (T, 3, 2) raw UV triangles)."""
+    raw, tris = {}, {}
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decoded[grp['mesh']]
+        if 3 not in cols:
+            continue
+        uv = np.array([c[:2] for c in cols[3]], dtype=np.float64)
+        for poly in mesh['polys']:
+            k = poly['material']
+            raw.setdefault(k, []).extend(cols[3][vx] for vx in set(poly['faces']))
+            tris.setdefault(k, []).append(uv[np.array(poly['faces']).reshape(-1, 3)])
+    sides = {}
+    for k, mat in enumerate(m['materials']):
+        s = _side(mat['name'])
+        if s and k in raw:
+            sides.setdefault(s[1], {})[s[0]] = k
+    out = []
+    for key in sorted(sides):
+        if set(sides[key]) != {'L', 'R'}:
+            continue
+        kl, kr = sides[key]['L'], sides[key]['R']
+        ml, mr = m['materials'][kl], m['materials'][kr]
+        pic = lambda x: tex_name(m, x, 'L0ColTex') or tex_name(m, x, 'Col0Tex')
+        if not pic(ml) or pic(ml) != pic(mr):
+            continue
+        scale = lambda x: (x['values'].get('ColorUVScaleU', 1.0), x['values'].get('ColorUVScaleV', 1.0))
+        if scale(ml) != scale(mr):
+            continue
+        wrap = ml['wraps'].get('L0ColTex') or ml['wraps'].get('Col0Tex') or (0, 0)
+        for axis in (0, 1):
+            lo_l, hi_l = min(u[axis] for u in raw[kl]), max(u[axis] for u in raw[kl])
+            lo_r, hi_r = min(u[axis] for u in raw[kr]), max(u[axis] for u in raw[kr])
+            apart = hi_l <= lo_r + 1e-6 or hi_r <= lo_l + 1e-6
+            wl, wr = hi_l - lo_l, hi_r - lo_r
+            if wrap[axis] == 2 and apart and abs(wl - wr) <= 0.1 * max(wl, wr, 1e-9):
+                out.append(dict(left=kl, right=kr, axis=axis, raw=raw, tris={kl: np.vstack(tris[kl]), kr: np.vstack(tris[kr])}))
+                break
+    return out
+
+
+def _inside(tri, pts):
+    """Which points (N, 2) lie in any of the triangles (T, 3, 2)."""
+    ok = np.zeros(len(pts), bool)
+    for a, b, c in tri:
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-12:
+            continue
+        w0 = ((b[1] - c[1]) * (pts[:, 0] - c[0]) + (c[0] - b[0]) * (pts[:, 1] - c[1])) / d
+        w1 = ((c[1] - a[1]) * (pts[:, 0] - c[0]) + (a[0] - c[0]) * (pts[:, 1] - c[1])) / d
+        ok |= (w0 >= -1e-9) & (w1 >= -1e-9) & (1 - w0 - w1 >= -1e-9)
+    return ok
+
+
+def texels_read(mat, pts, ct, flip_v, size):
+    """The texel (column, row) of a picture of `size` (W, H) the eye reads at raw UVs pts: raw * ColorUVScale + ct
+    through the colour sampler's wrap, V flipped as written (the glb's own reading)."""
+    v = mat['values']
+    w = mat['wraps'].get('L0ColTex') or mat['wraps'].get('Col0Tex') or (0, 0)
+    u = _wrap(pts[:, 0] * v.get('ColorUVScaleU', 1.0) + ct[0], w[0])
+    vv = _wrap(pts[:, 1] * v.get('ColorUVScaleV', 1.0) + ct[1], w[1])
+    if flip_v:
+        vv = 1.0 - vv
+    W, H = size
+    return np.stack([np.clip((u * W).astype(int), 0, W - 1), np.clip((vv * H).astype(int), 0, H - 1)], 1)
+
+
+def mirror_mismatch(m, texdir, pair, rests, flip_v):
+    """EY-10's measure: the share of the right eye's points whose mirror image in the left eye reads a texel of the
+    shared picture more than PAIR_TEXELS away from the one the right eye reads, the two eyes resting at rests
+    {material: (tu, tv)}; and how many points were compared. The mirror is across the pair's centre on the pair's
+    axis, in raw UV."""
+    from PIL import Image
+    kl, kr, ax = pair['left'], pair['right'], pair['axis']
+    raw = pair['raw']
+    allu = [u[ax] for u in raw[kl] + raw[kr]]
+    centre = (min(allu) + max(allu)) / 2
+    tri_r, tri_l = pair['tris'][kr], pair['tris'][kl]
+    lo, hi = tri_r.reshape(-1, 2).min(0), tri_r.reshape(-1, 2).max(0)
+    gx, gy = np.meshgrid((np.arange(PAIR_RES) + 0.5) / PAIR_RES, (np.arange(PAIR_RES) + 0.5) / PAIR_RES)
+    pts = np.stack([lo[0] + gx.ravel() * (hi[0] - lo[0]), lo[1] + gy.ravel() * (hi[1] - lo[1])], 1)
+    pts = pts[_inside(tri_r, pts)]
+    mir = pts.copy()
+    mir[:, ax] = 2 * centre - mir[:, ax]
+    keep = _inside(tri_l, mir)
+    pts, mir = pts[keep], mir[keep]
+    if not len(pts):
+        return 1.0, 0
+    mat_r = m['materials'][kr]
+    size = Image.open(os.path.join(texdir, (tex_name(m, mat_r, 'L0ColTex') or tex_name(m, mat_r, 'Col0Tex')) + '.png')).size
+    a = texels_read(mat_r, pts, rests[kr], flip_v, size)
+    b = texels_read(m['materials'][kl], mir, rests[kl], flip_v, size)
+    return float((np.abs(a - b).max(-1) > PAIR_TEXELS).mean()), int(len(pts))
+
+
+def rest_of(mat, raw):
+    """The colour translate an eye rests at before EY-10: EY-4's for an eye with a layer, else its own translate."""
+    v = mat['values']
+    if mat['switches'].get('Layer1Enable'):
+        return tuple(eye_rest_translate(mat, raw))
+    return (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+
+
+def frames_read(m, texdir, pair, k, rest, flip_v):
+    """Which frames of the shared picture, along the pair's axis, eye k reads when it rests at rest: the picture is
+    round(ColorUVScale) frames across that axis; a frame is counted when at least 2% of the eye's points read it."""
+    from PIL import Image
+    mat, ax = m['materials'][k], pair['axis']
+    s = (mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0))[ax]
+    cells = max(1, int(round(s)))
+    size = Image.open(os.path.join(texdir, (tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')) + '.png')).size
+    tri = pair['tris'][k]
+    lo, hi = tri.reshape(-1, 2).min(0), tri.reshape(-1, 2).max(0)
+    gx, gy = np.meshgrid((np.arange(PAIR_RES) + 0.5) / PAIR_RES, (np.arange(PAIR_RES) + 0.5) / PAIR_RES)
+    pts = np.stack([lo[0] + gx.ravel() * (hi[0] - lo[0]), lo[1] + gy.ravel() * (hi[1] - lo[1])], 1)
+    pts = pts[_inside(tri, pts)]
+    if not len(pts):
+        return frozenset()
+    t = texels_read(mat, pts, rest, flip_v, size)[:, ax]
+    f = np.minimum(t * cells // size[ax], cells - 1).astype(int)
+    vals, counts = np.unique(f, return_counts=True)
+    return frozenset(int(x) for x, c in zip(vals, counts) if c >= 0.02 * len(f))
+
+
+# How near (in the colour coordinate, a share of the picture) an eye pair's span must come to the picture's half lines.
+HALF_LINE = 0.03
+
+
+def two_drawn_eyes(m, pair):
+    """EY-10's "one picture, two drawn eyes" (D-313): as the materials' own numbers place them (raw * ColorUVScale +
+    ColorUVTranslate, the same scale and translate for both eyes), the pair spans a stretch of the picture whose two
+    ends lie on the picture's half lines (multiples of half the picture, within HALF_LINE), and each eye lies in its own
+    half of that stretch: the picture holds the two eyes side by side, each drawn in place. KOFFING: [1.0, 2.0], one eye
+    in each half of the picture; JIGGLYPUFF and WIGGLYTUFF: [1.0, 1.5], one eye in each quarter."""
+    kl, kr, ax = pair['left'], pair['right'], pair['axis']
+    ml, mr = m['materials'][kl], m['materials'][kr]
+    keys = (('ColorUVScaleU', 'ColorUVTranslateU'), ('ColorUVScaleV', 'ColorUVTranslateV'))[ax]
+    own = lambda x: (x['values'].get(keys[0], 1.0), x['values'].get(keys[1], 0.0))
+    if own(ml) != own(mr):
+        return False
+    s, t = own(ml)
+    span = {k: (min(u[ax] for u in pair['raw'][k]) * s + t, max(u[ax] for u in pair['raw'][k]) * s + t) for k in (kl, kr)}
+    lo, hi = min(a for a, _ in span.values()), max(b for _, b in span.values())
+    ends = [round(lo * 2) / 2, round(hi * 2) / 2]
+    if abs(lo - ends[0]) > HALF_LINE or abs(hi - ends[1]) > HALF_LINE or ends[1] - ends[0] < 0.5 - 1e-9:
+        return False
+    mid = (ends[0] + ends[1]) / 2
+    first, second = sorted(span.values())
+    return first[1] <= mid + HALF_LINE and second[0] >= mid - HALF_LINE
+
+
+def eye_pair_rests(m, texdir, flip_v, decoded=None, pack=None):
+    """EY-10 over a Pokemon model (D-306, as ruled): {material index: (tu, tv)} for the eyes of every pair the rule
+    moves, and a report (one dict per pair with its numbers and its state):
+    - 'equal': mirror-equal at EY-4's rest; left alone, byte for byte.
+    - 'one picture, two drawn eyes': not mirror-equal, because the picture holds the two eyes side by side, each drawn
+      in place (two_drawn_eyes: JIGGLYPUFF, WIGGLYTUFF, KOFFING, D-313); left alone.
+    - 'one frame': not mirror-equal, but the picture is one frame across the pair's axis (colour scale under 2 there);
+      left alone and listed.
+    - 'same frame': not mirror-equal, yet both eyes read the same frames; left alone and listed.
+    - 'moved': the two eyes read different frames; both move by the one smallest step that puts the pair's written
+      centre on a mirror edge (an integer of the colour coordinate), and the pair is then mirror-equal (GASTLY, MEOWTH).
+    - 'tie': two steps are as small (MEOWTH: centre 2.5); the rule does not choose. A fine-tune row (eye_pair_step,
+      part "<left>/<right>") names the step, which must be one of the tied steps ('moved by row'); without a row the
+      pair is left alone and waits for one.
+    - 'listed': the step does not make the pair mirror-equal; left alone, for the fine-tune table (FT-1)."""
+    import model_tuning
+    if decoded is None:
+        decoded = {grp['mesh']: decode_vertices(m['meshes'][grp['mesh']]) for grp in m['groups']}
+    pack = pack or CURRENT_PACK
+    out, report = {}, []
+    for pair in eye_pairs(m, decoded):
+        kl, kr, ax = pair['left'], pair['right'], pair['axis']
+        ml, mr = m['materials'][kl], m['materials'][kr]
+        rests = {kl: rest_of(ml, pair['raw'][kl]), kr: rest_of(mr, pair['raw'][kr])}
+        s = (ml['values'].get('ColorUVScaleU', 1.0), ml['values'].get('ColorUVScaleV', 1.0))[ax]
+        written = [u[ax] * s + rests[k][ax] for k in (kl, kr) for u in pair['raw'][k]]
+        centre = (min(written) + max(written)) / 2
+        before, n = mirror_mismatch(m, texdir, pair, rests, flip_v)
+        rec = dict(left=ml['name'], right=mr['name'], axis=ax, scale=s, rest=[list(rests[kl]), list(rests[kr])],
+                   written_centre=round(centre, 4), mismatch_before=round(before, 4), compared=n)
+        report.append(rec)
+        if before <= PAIR_SHARE:
+            rec['state'] = 'equal'
+            continue
+        if two_drawn_eyes(m, pair):
+            rec['state'] = 'one picture, two drawn eyes'
+            continue
+        if int(round(s)) < 2:
+            rec['state'] = 'one frame'
+            continue
+        fl, fr = frames_read(m, texdir, pair, kl, rests[kl], flip_v), frames_read(m, texdir, pair, kr, rests[kr], flip_v)
+        rec['frames'] = [sorted(fl), sorted(fr)]
+        if fl == fr:
+            rec['state'] = 'same frame'
+            continue
+        lo_e, hi_e = math.floor(centre), math.ceil(centre)
+        steps = sorted({lo_e - centre, hi_e - centre}, key=lambda d: (abs(d), d))
+        tied = len(steps) == 2 and abs(abs(steps[0]) - abs(steps[1])) < 1e-6
+        rec['steps'] = [round(d, 4) for d in (steps if tied else steps[:1])]
+        if tied:
+            row = model_tuning.find(pack, '%s/%s' % (ml['name'], mr['name']), 'eye_pair_step') if pack else None
+            if row is None:
+                rec['state'] = 'tie'
+                continue
+            match = [d for d in steps if abs(d - float(row)) < 1e-4]
+            if not match:
+                raise ValueError('model_tuning: %s %s/%s eye_pair_step %r is not one of the tied steps %s'
+                                 % (pack, ml['name'], mr['name'], row, rec['steps']))
+            step, state = match[0], 'moved by row'
+        else:
+            step, state = steps[0], 'moved'
+        moved = {k: tuple(r + (step if i == ax else 0.0) for i, r in enumerate(rests[k])) for k in (kl, kr)}
+        after, _ = mirror_mismatch(m, texdir, pair, moved, flip_v)
+        rec.update(step=round(step, 4), mismatch_after=round(after, 4))
+        if after <= PAIR_SHARE:
+            out.update(moved)
+            rec.update(state=state, rest_after=[list(moved[kl]), list(moved[kr])])
+        else:
+            rec['state'] = 'listed'
+    return out, report
+
+
+def material_rules(m, mat, texdir, tn, poly, cols, flip_v, rest=None):
     """The colour map, the colour translate, and whether the material is cut out or blended, by the rules that run on
-    this model (MR-8). Returns (tn, (tu, tv), cut, blend)."""
+    this model (MR-8). rest: the translate EY-10 moved this eye to (a Pokemon's eye pair), else None.
+    Returns (tn, (tu, tv), cut, blend)."""
     sw, v = mat['switches'], mat['values']
     layer = tex_name(m, mat, 'LyCol0Tex')
     has_layer = bool(tn and layer and not layer.startswith('dummy') and os.path.exists(os.path.join(texdir, layer + '.png')) and 3 in cols)
@@ -406,10 +670,14 @@ def material_rules(m, mat, texdir, tn, poly, cols, flip_v):
     # The eye's second picture by its own switches and UV transform (EY-1 to EY-7): baked into this eye's own
     # copy of the colour map. Without Layer1Enable there is no layer, whatever the sampler names (EY-3).
     if has_layer and sw.get('Layer1Enable'):
-        tn = eye_layered(texdir, tn, layer, mat, raw, flip_v)
-    # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for.
-    tu, tv = (eye_rest_translate(mat, raw) if 3 in cols and sw.get('Layer1Enable')
-              else (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0)))
+        tn = eye_layered(texdir, tn, layer, mat, raw, flip_v, rest)
+    # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for; an eye of a pair
+    # EY-10 moved rests where it was moved to (its picture baked there too).
+    if rest is not None:
+        tu, tv = rest
+    else:
+        tu, tv = (eye_rest_translate(mat, raw) if 3 in cols and sw.get('Layer1Enable')
+                  else (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0)))
     # D-284: a material no switch marks is drawn with the clearness of the texels it reads: blended where they are
     # mostly partly clear (SCYTHER's wings), cut out where some are clear (PARAS's eye cover, all clear), never solid
     # over clear texels. Read after the eye bake, so a baked eye is solid.
@@ -421,13 +689,131 @@ def material_rules(m, mat, texdir, tn, poly, cols, flip_v):
     return tn, (tu, tv), cut, blend
 
 
+def face_joint(bones):
+    """The joint FT-8 measures the face by: the head ('Head', else the shortest other name with 'head' in it that is not
+    an effect locator or a mesh bone), else the waist ('Waist'), else the root. Returns (index, 'head' | 'waist' | 'root')."""
+    names = [b['name'] for b in bones]
+    if 'Head' in names:
+        return names.index('Head'), 'head'
+    heads = [n for n in names if 'head' in n.lower() and not n.lower().startswith('eff') and 'Skin' not in n]
+    if heads:
+        return names.index(sorted(heads, key=len)[0]), 'head'
+    if 'Waist' in names:
+        return names.index('Waist'), 'waist'
+    return 0, 'root'
+
+
+def joint_worlds(bones, bind, anim, frame):
+    """Every joint's world matrix at `frame` of `anim` (bones the clip does not move keep their bind transform), as
+    posed() builds them for the vertices."""
+    local = []
+    for i, b in enumerate(bones):
+        t, q, sc = bind[i]
+        tr = anim['bones'].get(b['name']) if anim else None
+        if tr:
+            t, q, sc = sample(tr['trans'], frame) or t, sample(tr['rot'], frame) or q, sample(tr['scale'], frame) or sc
+        local.append(trs_matrix(t, q, sc))
+    world = [None] * len(bones)
+    def w(i):
+        if world[i] is None:
+            par = bones[i]['parent']
+            world[i] = (w(par) @ local[i]) if 0 <= par < len(bones) and par != i else local[i]
+        return world[i]
+    return [w(i) for i in range(len(bones))]
+
+
+# FT-8: a clip whose face turns less than this (degrees, highest against lowest) keeps its first frame.
+LEVEL_STILL_DEG = 0.5
+
+
+def face_pitch(rest, posed_world):
+    """The face's angle off level (degrees, + up, - down): the model's forward (+z) carried by the joint's turn away
+    from its rest pose, so the rest pose counts as level (research/gastly-facts.md section 7 (d))."""
+    def rot(mtx):
+        r = mtx[:3, :3]
+        return r / np.cbrt(abs(np.linalg.det(r)) or 1.0)
+    d = rot(posed_world) @ rot(rest).T @ np.array([0.0, 0.0, 1.0])
+    d /= np.linalg.norm(d) or 1.0
+    return math.degrees(math.asin(max(-1.0, min(1.0, d[1]))))
+
+
+def most_level_moment(bones, bind, idle):
+    """FT-8: the moment of the Idle clip (seconds) at which the face joint is closest to its rest direction, every frame
+    of the clip looked at, the earliest of equals. A clip whose face turns less than LEVEL_STILL_DEG keeps 0.
+    Returns dict(t, joint, joint_kind, pitch_t0, pitch).
+    """
+    ji, kind = face_joint(bones)
+    rest = joint_worlds(bones, bind, None, None)[ji]
+    last = max(0, int(idle['frames']) - 1)
+    fps = float(idle['fps']) or 30.0
+    pitches = [face_pitch(rest, joint_worlds(bones, bind, idle, f)[ji]) for f in range(last + 1)]
+    best = min(range(len(pitches)), key=lambda f: (abs(pitches[f]), f))
+    if max(pitches) - min(pitches) < LEVEL_STILL_DEG:
+        best = 0
+    return dict(t=round(best / fps, 4), joint=bones[ji]['name'], joint_kind=kind, pitch_t0=round(pitches[0], 1), pitch=round(pitches[best], 1))
+
+
+def portrait_moment(m, bones, bind, idle):
+    """FT-8, a Pokemon-only rule (MR-8): the moment of the idle a portrait holds, for a Pokemon model; None for any other
+    (a person's import is unchanged). Nothing in the model file changes; the importer writes it to the manifest."""
+    return most_level_moment(bones, bind, idle) if is_pokemon_model(m) else None
+
+
+def in_place(clip):
+    """A clip as the model file plays it: the Origin joint's travel across the ground taken out (its x and z), as the
+    clips are written into the file."""
+    o = clip['bones'].get('Origin')
+    if not o or not o.get('trans'):
+        return clip
+    trans = [(f, (0.0, v[1], 0.0)) for f, v in o['trans']]
+    return dict(clip, bones=dict(clip['bones'], Origin=dict(o, trans=trans)))
+
+
+def turn_envelope(shapes, scale, lift):
+    """FT-9: the cylinder a model turning about its own vertical axis stays inside over its idle: from every frame's
+    posed vertices (model units, the model's origin on the axis), the largest distance from the axis and the lowest
+    and highest point, in metres as the model is drawn (times `scale`, raised by `lift`)."""
+    if not shapes:
+        return None
+    pts = np.vstack(shapes)
+    return dict(radius_m=round(float(np.hypot(pts[:, 0], pts[:, 2]).max()) * scale, 4),
+                low_m=round(float(pts[:, 1].min()) * scale + lift, 4),
+                high_m=round(float(pts[:, 1].max()) * scale + lift, 4))
+
+
 def travel_speed(a):
     tr = (a['bones'].get('Origin') or {}).get('trans')
     if not tr or len(tr) < 2: return 0.0
     (x0, _, z0), (x1, _, z1) = tr[0][1], tr[-1][1]
     return math.hypot(x1 - x0, z1 - z0) / max(1, a['frames'] - 1) * a['fps']
 
-def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None):
+# A person's or a thing's usual lowest point within this of its origin counts as on the floor: over the 62 people and
+# things of the 0.7.6 people table their feet sit 0 to 4 mm off their origin, which is how far a foot moves in a
+# standing clip; the faults were 4 cm (the item ball, centred on its origin), 10 cm (the old man lying in his sleep
+# clip) and 28 cm (the board).
+STAND_TOLERANCE_M = 0.005
+
+
+def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
+    """The usual lowest point of the drawn meshes (native units): the median over the clip (every frame, or about 60 of
+    a long one) of each moment's lowest vertex; the bind pose's lowest vertex for a model with no clip. groups: [(pos
+    array, cols)] of the meshes the model draws."""
+    if clip is None:
+        return float(min(pos[:, 1].min() for pos, _ in groups))
+    last = max(0, int(clip['frames']) - 1)
+    step = max(1, -(-last // 60))
+    lows = []
+    for f in range(0, last + 1, step):
+        lows.append(min(float((posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (11 in cols and 12 in cols) else pos)[:, 1].min())
+                        for pos, cols in groups))
+    return float(np.median(lows))
+
+
+def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
+            stand=False):
+    """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
+    its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
+    STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
     """clips: optional {glTF clip name: parsed gfbanm}; default finds trainer Idle/Walk/Run.
     target_height: optional height in tiles; overrides scale (used for battle previews).
     size_rule: optional function from the native height (metres at `scale`, first Idle frame, whole
@@ -490,6 +876,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     def kept(grp):
         return bones[grp['bone']]['name'] not in hidden
     mesh_nodes = []
+    # EY-10: a Pokemon's left and right eye pair shows one frame, mirrored (a Pokemon-only rule, MR-8).
+    pair_rests, pair_report = eye_pair_rests(m, texdir, flip_v) if is_pokemon_model(m) else ({}, [])
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
@@ -520,7 +908,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             mat = m['materials'][poly['material']]
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
             # The eye, translate and clearness rules run only on the kinds of model they were counted for (MR-8).
-            tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v)
+            tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v, pair_rests.get(poly['material']))
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
@@ -570,9 +958,12 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     idle_s = None
     float_m = 0.0
     check_m = []
+    portrait = None
+    envelope = None
     if clips.get('Idle') is not None:
         a = clips['Idle'][0]
         idle_s = round(max(1, a['frames'] - 1) / float(a['fps']), 4)
+        portrait = portrait_moment(m, bones, bind, a)
     if target_height or size_rule:
         # One height measure everywhere (D-34): the whole Pokemon (every PokeDefault mesh, not a flame,
         # gas or other effect; the largest mesh alone is not always the body) posed at every frame of
@@ -667,8 +1058,34 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         for i in range(9):
             _, every = pose(i * last / 8 if idle is not None else None)
             check_m.append(round(float(every[:, 1].max() - every[:, 1].min()) * scale, 3))
+        # FT-9, a Pokemon-only rule (MR-8): the turning envelope of the idle the POKeDEX page plays, every frame of it,
+        # posed as the model file plays it (the root's travel across the ground taken out, as the clips are written).
+        if is_pokemon_model(m):
+            clip = in_place(idle[0]) if idle is not None else None
+            shapes = []
+            for f in (range(0, last + 1) if idle is not None else [None]):
+                every = [posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (clip is not None and 11 in cols and 12 in cols) else pos
+                         for pos, cols, _, shown in groups if shown]
+                if every:
+                    shapes.append(np.vstack(every))
+            envelope = turn_envelope(shapes, scale, lift)
+    if stand and not (target_height or size_rule):
+        # D-318: a person or a thing stands its usual lowest point on the floor (the game stands its origin there).
+        drawn_groups = []
+        for grp in m['groups']:
+            if not kept(grp):
+                continue
+            mesh = m['meshes'][grp['mesh']]
+            if not any(char_extras_drawn(m['materials'][q['material']], m) for q in mesh['polys']):
+                continue
+            _, cols = decode_vertices(mesh)
+            drawn_groups.append((np.array([v[:3] for v in cols[0]], dtype=np.float64), cols))
+        if drawn_groups:
+            usual = usual_lowest(drawn_groups, bones, bind, ibm, skin_list, idle_anim)
+            if abs(usual * scale) > STAND_TOLERANCE_M:
+                lift = round(-usual * scale, 4)
     root = dict(name='letsgo_char', scale=[scale] * 3, children=roots + mesh_nodes)
-    if lift > 0:
+    if lift != 0:
         root['translation'] = [0.0, lift, 0.0]
     g.j['nodes'].append(root)
     g.j['scenes'][0]['nodes'] = [len(g.j['nodes']) - 1]
@@ -706,7 +1123,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
-                walk_touch_m=walk_touch, field_low_m=field_low)
+                walk_touch_m=walk_touch, field_low_m=field_low, portrait=portrait, envelope=envelope, eye_pairs=pair_report)
 
 if __name__ == '__main__':
     a = sys.argv[1:]

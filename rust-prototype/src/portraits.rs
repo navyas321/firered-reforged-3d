@@ -18,19 +18,19 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 /// Render layers 24 to 29 hold the six team models, and 30 RED's for the Trainer Card (BL-3025 point 4).
 pub const LAYER_BASE: usize = 24;
 /// Picture size in pixels: a card draws it at 86 px at 720p (172 at 1440p), the big disc at 274 (548).
-const SIZE: u32 = 512;
+pub(super) const SIZE: u32 = 512;
 /// Frames drawn before each copy (textures and the material swap take a few frames after the scene is
 /// ready; a moved camera needs a frame or two).
 const FRAMES: u32 = 30;
 /// How far the camera stands from its aim (orthographic: only the direction matters).
-const STAND_OFF: f32 = 20.;
+pub(super) const STAND_OFF: f32 = 20.;
 const LIGHT_LUX: f32 = 3000.;
 /// The whole drawn model fills this share of the picture (its longer side), centred.
-const FILL: f32 = 0.86;
+pub(super) const FILL: f32 = 0.86;
 /// The first pass draws the resting bounds at this share, leaving room for the pose.
-const FIRST_FILL: f32 = 0.4;
+pub(super) const FIRST_FILL: f32 = 0.4;
 /// The three-quarter view the camera looks from (towards the model's face).
-const VIEW: Vec3 = Vec3::new(0.45, 0.12, 0.89);
+pub(super) const VIEW: Vec3 = Vec3::new(0.45, 0.12, 0.89);
 /// First passes retried at most this often (30 frames each) for a model still not drawn.
 const MAX_RETRIES: u32 = 20;
 /// A pixel counts as drawn above this alpha.
@@ -85,6 +85,8 @@ pub(super) struct Portraits {
     /// Each camera's aim point and the height of its view in metres.
     aim: Vec<(Vec3, f32)>,
     models: Vec<Entity>,
+    /// FT-8: the moment of each model's idle its portrait holds (seconds), where the face is most level.
+    holds: Vec<f32>,
     cameras: Vec<Entity>,
     phase: Phase,
     frames: u32,
@@ -93,6 +95,8 @@ pub(super) struct Portraits {
     pub done: bool,
     /// Each model's framing (for the style sheet's result file).
     pub framing: Vec<String>,
+    /// The first (wide) pass's last copy of each drawn picture, RGBA8 (for the style sheet's checks).
+    first: Vec<Vec<u8>>,
 }
 
 /// The player's model key (the Trainer Card's picture).
@@ -155,6 +159,7 @@ impl Portraits {
             self.drawn.push(None);
             self.aim.push((centre, h * 4.));
             self.models.push(model);
+            self.holds.push(catalog.portrait_s(key));
             self.cameras.push(camera);
         }
         // Nothing to draw (no kind has a model): the fallbacks are the pictures.
@@ -187,6 +192,14 @@ impl Portraits {
         (0..self.team).map(|i| self.picture(i)).collect()
     }
 
+    /// The kind in team slot `i`, its first (wide) pass's picture (RGBA8, `SIZE` square) when it was drawn,
+    /// and whether its final picture came out with nothing drawn (the style sheet's every-kind check, BL-3112).
+    pub fn first_pass(&self, i: usize) -> (Option<&str>, Option<&[u8]>, bool) {
+        let d = self.slots.iter().position(|s| *s == i);
+        let first = d.and_then(|d| self.first.get(d)).filter(|v| !v.is_empty()).map(Vec::as_slice);
+        (self.keys.get(i).map(String::as_str), first, d.is_some_and(|d| self.blank[d]))
+    }
+
     /// RED's picture for the Trainer Card, once his model has been drawn (None without it).
     pub fn trainer(&self) -> Option<Portrait> {
         (self.keys.len() > self.team).then(|| self.picture(self.team)).filter(|p| matches!(p, Portrait::Model(_)))
@@ -215,12 +228,12 @@ fn letter(key: &str) -> Portrait {
 }
 
 /// An orthographic view `span` metres high and wide.
-fn view(span: f32) -> Projection {
+pub(super) fn view(span: f32) -> Projection {
     Projection::Orthographic(OrthographicProjection { scaling_mode: ScalingMode::Fixed { width: span, height: span }, ..OrthographicProjection::default_3d() })
 }
 
 /// The world-space box around every mesh under `root` (its resting pose).
-fn bounds(root: Entity, children: &Query<&Children>, meshes: &Query<(&Aabb, &GlobalTransform)>) -> Option<(Vec3, Vec3)> {
+pub(super) fn bounds(root: Entity, children: &Query<&Children>, meshes: &Query<(&Aabb, &GlobalTransform)>) -> Option<(Vec3, Vec3)> {
     let mut lo = Vec3::splat(f32::MAX);
     let mut hi = Vec3::splat(f32::MIN);
     let mut any = false;
@@ -238,8 +251,36 @@ fn bounds(root: Entity, children: &Query<&Children>, meshes: &Query<(&Aabb, &Glo
     any.then_some((lo, hi))
 }
 
+/// The world-space box around the origins of every part under `root` (its joints and meshes) as posed now.
+pub(super) fn parts_box(root: Entity, children: &Query<&Children>, globals: &Query<&GlobalTransform>) -> Option<(Vec3, Vec3)> {
+    let mut points = children.iter_descendants(root).filter_map(|e| globals.get(e).ok()).map(GlobalTransform::translation).peekable();
+    points.peek()?;
+    Some(points.fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), p| (lo.min(p), hi.max(p))))
+}
+
+/// The first, wide view: aimed at the middle of the meshes' resting boxes and the posed parts together, its
+/// height that box's diagonal over `FIRST_FILL`.
+fn first_view(rest: (Vec3, Vec3), posed: (Vec3, Vec3)) -> (Vec3, f32) {
+    let (lo, hi) = (rest.0.min(posed.0), rest.1.max(posed.1));
+    ((lo + hi) / 2., (hi - lo).length().max(0.1) / FIRST_FILL)
+}
+
+/// Half the size of the box a portrait's part is given (metres): more than any view of it ever holds.
+const EVERYWHERE: f32 = 1.0e5;
+
+/// These parts' boxes made ones that hold every place a view can see (BL-3112), so nothing leaves them out of
+/// a view. Replaced, not removed: the renderer keeps its own copy of a part's box and takes a new one when the
+/// box changes; a removed box is no change to it (measured: removed at the first pass, MAGNEMITE's final
+/// picture was still empty; removed or replaced when the second view is set, it was drawn).
+pub(super) fn unbox(c: &mut Commands, parts: impl Iterator<Item = Entity>) {
+    let everywhere = Aabb { center: bevy::math::Vec3A::ZERO, half_extents: bevy::math::Vec3A::splat(EVERYWHERE) };
+    for part in parts {
+        c.entity(part).insert((NoFrustumCulling, everywhere));
+    }
+}
+
 /// The box of drawn pixels in an RGBA8 picture: left, top, right, bottom (exclusive).
-fn drawn_box(data: &[u8], size: u32) -> Option<[u32; 4]> {
+pub(super) fn drawn_box(data: &[u8], size: u32) -> Option<[u32; 4]> {
     let (mut l, mut t, mut r, mut b) = (size, size, 0, 0);
     for y in 0..size {
         for x in 0..size {
@@ -257,6 +298,37 @@ fn drawn_box(data: &[u8], size: u32) -> Option<[u32; 4]> {
 /// Where the camera should aim and how high its view should be so a drawn box measured at (aim, span)
 /// becomes centred and fills `FILL` of the picture.
 fn reframe(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4]) -> (Vec3, f32) {
+    reframe_to(aim, span, eye_dir, drawn, FILL)
+}
+
+/// The two boxes of drawn pixels together (left, top, right, bottom).
+pub(super) fn merge_box(a: Option<[u32; 4]>, b: Option<[u32; 4]>) -> Option<[u32; 4]> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+        (a, b) => a.or(b),
+    }
+}
+
+/// A box of drawn pixels that touches the picture's edge (the model may run past it).
+pub(super) fn at_edge(b: [u32; 4]) -> bool {
+    b[0] == 0 || b[1] == 0 || b[2] + 1 >= SIZE || b[3] + 1 >= SIZE
+}
+
+/// FT-9: the POKeDEX's view of a model that turns about the vertical axis through `axis` and stays inside the cylinder
+/// of `radius` from `low` to `high` (the import's turning envelope): aimed on the axis at the cylinder's middle height,
+/// the cylinder's outline as the camera sees it (its width 2 x radius; its height the side's, foreshortened by the
+/// camera's tilt, plus the top and bottom circles' depth) filling `fill` of the picture's side.
+pub(super) fn cylinder_view(axis: Vec3, radius: f32, low: f32, high: f32, fill: f32) -> (Vec3, f32) {
+    let forward = -VIEW.normalize();
+    let right = forward.cross(Vec3::Y).normalize();
+    let up = right.cross(forward).normalize();
+    let tall = (high - low) * up.y.abs() + 2. * radius * Vec2::new(up.x, up.z).length();
+    (Vec3::new(axis.x, (low + high) / 2., axis.z), (2. * radius).max(tall).max(0.05) / fill)
+}
+
+/// Where the camera should aim and how high its view should be so a drawn box measured at (aim, span) becomes
+/// centred and its longer side fills `fill` of the picture.
+pub(super) fn reframe_to(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4], fill: f32) -> (Vec3, f32) {
     let size = SIZE as f32;
     let per_px = span / size;
     let forward = -eye_dir;
@@ -266,10 +338,10 @@ fn reframe(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4]) -> (Vec3, f32) 
     let dy = (drawn[1] + drawn[3]) as f32 / 2. - size / 2.;
     let new_aim = aim + right * dx * per_px - up * dy * per_px;
     let extent = (drawn[2] - drawn[0]).max(drawn[3] - drawn[1]) as f32;
-    (new_aim, span * extent / (size * FILL))
+    (new_aim, span * extent / (size * fill))
 }
 
-/// Drives the two passes: frame from the resting bounds, measure the drawn pixels, reframe, copy.
+/// Drives the two passes: frame from the resting and posed bounds, measure the drawn pixels, reframe, copy.
 pub(super) fn update(
     mut c: Commands,
     mut portraits: ResMut<Portraits>,
@@ -277,7 +349,7 @@ pub(super) fn update(
     children: Query<&Children>,
     meshes: Query<(&Aabb, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
-    (server, scenes): (Res<AssetServer>, Query<&SceneRoot>),
+    (server, scenes, globals): (Res<AssetServer>, Query<&SceneRoot>, Query<&GlobalTransform>),
 ) {
     if portraits.done || portraits.models.is_empty() || portraits.redraw {
         return;
@@ -304,25 +376,34 @@ pub(super) fn update(
             if portraits.frames == 0 {
                 // One pose for both passes and the copy (BL-3106): an idle that moves between the measure and the
                 // final picture (CATERPIE, measured crouched, drawn upright) put a head over the edge.
-                for e in &portraits.models {
+                // FT-8: the moment held is where the face is most level, worked out by the import for every kind (0, the
+                // first frame, for an import from before it).
+                for (e, t) in portraits.models.iter().zip(&portraits.holds) {
                     if let Ok((mut r, _)) = roots.get_mut(*e) {
-                        r.hold_at(0.);
-                    }
-                    // A skinned mesh is culled by its rest pose's box, not its posed one. MAGNEMITE rests on the
-                    // ground but floats in its idle, so the close second view left the rest box outside and drew
-                    // nothing. A portrait's one model is never culled.
-                    for part in children.iter_descendants(*e) {
-                        c.entity(part).insert(NoFrustumCulling);
+                        r.hold_at(*t);
                     }
                 }
-                // Generously framed from the resting bounds, so the posed model is not cut in pass one.
+                // Generously framed from where the model's parts are: the meshes' resting boxes and the posed
+                // parts together, so a model its idle lifts off its rest pose (a floater) is in pass one too.
                 for i in 0..portraits.models.len() {
-                    let (Some((lo, hi)), Ok((mut t, mut p))) = (bounds(portraits.models[i], &children, &meshes), cameras.get_mut(portraits.cameras[i])) else { continue };
-                    let centre = (lo + hi) / 2.;
-                    let span = (hi - lo).length().max(0.1) / FIRST_FILL;
+                    let (Some(rest), Ok((mut t, mut p))) = (bounds(portraits.models[i], &children, &meshes), cameras.get_mut(portraits.cameras[i])) else { continue };
+                    let posed = parts_box(portraits.models[i], &children, &globals).unwrap_or(rest);
+                    let (centre, span) = first_view(rest, posed);
                     *t = Transform::from_translation(centre + VIEW.normalize() * STAND_OFF).looking_at(centre, Vec3::Y);
                     *p = view(span);
                     portraits.aim[i] = (centre, span);
+                    let root = globals.get(portraits.models[i]).map_or(Vec3::NAN, |g| g.translation());
+                    let key = portraits.keys[portraits.slots[i]].clone();
+                    let ((lo, hi), (plo, phi)) = (rest, posed);
+                    portraits.framing.push(format!("{key}: first view: mesh boxes lo {lo:.3} hi {hi:.3}, posed parts lo {plo:.3} hi {phi:.3}, aim {centre:.3}, view {span:.3} m; model origin {root:.3}"));
+                }
+                // Then every part's box holds everything (BL-3112). A skinned mesh's box is its rest pose's, in
+                // the space it was bound in, while it is drawn where its joints pose it: a model whose idle lifts
+                // it off its rest pose (MAGNEMITE floats 0.84 m over a 0.51 m rest box) was left out of the close
+                // second view by that box, NoFrustumCulling on every part notwithstanding, and its picture came
+                // out empty. A portrait's camera sees only its one model, so nothing is lost by it.
+                for e in &portraits.models {
+                    unbox(&mut c, children.iter_descendants(*e).filter(|p| meshes.contains(*p)));
                 }
             }
             portraits.frames += 1;
@@ -354,7 +435,20 @@ pub(super) fn update(
                     *t = Transform::from_translation(new_aim + VIEW.normalize() * STAND_OFF).looking_at(new_aim, Vec3::Y);
                     *p = view(new_span);
                 }
-                portraits.framing.push(format!("slot {i}: first pass drawn box {drawn:?} of {SIZE}, view {span:.2} m -> {new_span:.2} m"));
+                // And again as the second view is set, the pose now held (BL-3112): measured, the boxes given at
+                // the first pass alone still left MAGNEMITE out when it was drawn with five others (and not when
+                // drawn with one); given here too, every kind was drawn.
+                unbox(&mut c, children.iter_descendants(portraits.models[i]).filter(|p| meshes.contains(*p)));
+                // Where the posed model's parts (its joints and meshes) are, against the views' aims.
+                let (mut plo, mut phi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+                for e in children.iter_descendants(portraits.models[i]) {
+                    if let Ok(g) = globals.get(e) {
+                        plo = plo.min(g.translation());
+                        phi = phi.max(g.translation());
+                    }
+                }
+                let key = portraits.keys[portraits.slots[i]].clone();
+                portraits.framing.push(format!("{key}: first pass drawn box {drawn:?} of {SIZE}, view {span:.3} m -> {new_span:.3} m, aim {aim:.3} -> {new_aim:.3}; posed parts lo {plo:.3} hi {phi:.3}"));
             }
             portraits.phase = Phase::Reframed;
             portraits.frames = 0;
@@ -378,6 +472,10 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
     let data = copy.data.clone().unwrap_or_default();
     if portraits.phase == Phase::Measuring {
         portraits.drawn[slot] = drawn_box(&data, SIZE);
+        if portraits.first.len() <= slot {
+            portraits.first.resize(slot + 1, Vec::new());
+        }
+        portraits.first[slot] = data;
     } else {
         // The final picture's own drawn box (BL-3106): a drawn pixel on the picture's edge means the model is cut.
         let team = portraits.slots[slot];
@@ -443,6 +541,146 @@ mod tests {
         // No RED after the team: no Trainer Card picture, and the team's pictures are only the team's.
         assert_eq!(p.trainer(), None);
         assert_eq!(p.pictures().len(), 3);
+    }
+
+    /// Where world point `p` falls in the picture of an orthographic view aimed at `aim`, `span` metres high,
+    /// looking from `eye_dir` (pixels from the top left), as the cameras above are set up.
+    fn pixel(aim: Vec3, span: f32, eye_dir: Vec3, p: Vec3) -> Vec2 {
+        let t = Transform::from_translation(aim + eye_dir * STAND_OFF).looking_at(aim, Vec3::Y);
+        let d = p - aim;
+        let size = SIZE as f32;
+        Vec2::new(size / 2. + d.dot(*t.right()) / span * size, size / 2. - d.dot(*t.up()) / span * size)
+    }
+
+    /// The eight corners of a box.
+    fn corners(lo: Vec3, hi: Vec3) -> Vec<Vec3> {
+        (0..8).map(|k| Vec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z })).collect()
+    }
+
+    /// The pixel box `points` cover in a view, and whether all of them are inside the picture with a pixel
+    /// to spare (a point on or past the edge is a cut model).
+    fn drawn_in(points: &[Vec3], aim: Vec3, span: f32) -> ([u32; 4], bool) {
+        let px: Vec<Vec2> = points.iter().map(|p| pixel(aim, span, VIEW.normalize(), *p)).collect();
+        let (lo, hi) = px.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let size = SIZE as f32;
+        let inside = lo.x >= 1. && lo.y >= 1. && hi.x <= size - 1. && hi.y <= size - 1.;
+        let clamp = |v: f32| v.clamp(0., size) as u32;
+        ([clamp(lo.x.floor()), clamp(lo.y.floor()), clamp(hi.x.ceil()), clamp(hi.y.ceil())], inside)
+    }
+
+    /// BL-3112: whatever its shape, and however far its idle lifts it off its rest pose (MAGNEMITE floats
+    /// 1.65 times its rest height), a model is whole in the first view, and the second view framed from it holds
+    /// it whole, centred and filling `FILL`. The rest box is not where the model is drawn: in some of these
+    /// cases it lies wholly outside the second view, which is why a portrait's parts get a box that holds
+    /// everything (`unbox`).
+    #[test]
+    fn every_shape_and_float_is_framed_on_its_model_in_both_views() {
+        let mut rest_outside = 0;
+        let mut cases = 0;
+        for h in [0.2_f32, 0.5, 1., 2.2] {
+            for (w, d) in [(0.3, 0.3), (1., 0.5), (3., 1.), (0.5, 3.)] {
+                for lift in [0., 0.5, 1., 1.65, 3., 5.] {
+                    for side in [0., 0.5] {
+                        cases += 1;
+                        let (w, d) = (w * h, d * h);
+                        let at = origin(3);
+                        let rest = (at + Vec3::new(-w / 2., 0., -d / 2.), at + Vec3::new(w / 2., h, d / 2.));
+                        let shift = Vec3::new(side * w, lift * h, 0.);
+                        let posed = corners(rest.0 + shift, rest.1 + shift);
+                        // The posed parts are bone origins: the model's own (on the ground) and its body's middle,
+                        // never its outer edge.
+                        let middle = (rest.0 + rest.1) / 2. + shift;
+                        let parts = (at.min(middle), at.max(middle));
+                        let (aim, span) = first_view(rest, parts);
+                        let (first, whole) = drawn_in(&posed, aim, span);
+                        let what = format!("height {h}, {w:.2} x {d:.2}, lifted {lift} heights, {side} widths aside");
+                        assert!(whole, "{what}: cut in the first view ({first:?})");
+                        let (aim2, span2) = reframe(aim, span, VIEW.normalize(), first);
+                        let (second, whole) = drawn_in(&posed, aim2, span2);
+                        assert!(whole, "{what}: framed off its model in the second view ({second:?})");
+                        // The share the game itself calls TOO SMALL below (copied), and centred to a twentieth.
+                        let share = (second[2] - second[0]).max(second[3] - second[1]) as f32 / SIZE as f32;
+                        assert!(share >= FILL * 0.8, "{what}: fills {share:.3}, not {FILL}");
+                        let centre = Vec2::new((second[0] + second[2]) as f32, (second[1] + second[3]) as f32) / 2.;
+                        assert!((centre - Vec2::splat(SIZE as f32 / 2.)).length() < SIZE as f32 / 20., "{what}: off centre at {centre}");
+                        let r = drawn_in(&corners(rest.0, rest.1), aim2, span2).0;
+                        rest_outside += usize::from(r[2] == 0 || r[3] == 0 || r[0] >= SIZE || r[1] >= SIZE);
+                    }
+                }
+            }
+        }
+        assert!(rest_outside > 0 && rest_outside < cases, "the sweep holds models whose rest box is wholly outside their second view ({rest_outside} of {cases})");
+    }
+
+    /// FT-9: the POKeDEX's turning, idling model, framed from the import's turning envelope. Whatever its shape, its
+    /// float and how far it sits off the turn axis: at every one of 64 turns x 16 idle moments it is whole, and the box
+    /// of the 8 x 8 moments the style sheet's check measures is centred to a twentieth vertically and fills six to nine
+    /// tenths in its larger dimension.
+    #[test]
+    fn a_turning_idling_model_is_framed_by_its_cylinder() {
+        use super::super::dex_model::{ANGLES, DEX_FILL, IDLE_MOMENTS};
+        let axis = Vec3::new(4000., 0., 4000.);
+        for h in [0.2_f32, 0.5, 1., 2.2] {
+            for (w, d) in [(0.3, 0.3), (1., 0.5), (3., 1.), (0.5, 3.)] {
+                for lift in [0., 0.5, 1.65, 3.] {
+                    for side in [0., 0.5] {
+                        let (w, d) = (w * h, d * h);
+                        let what = format!("height {h}, {w:.2} x {d:.2}, lifted {lift} heights, {side} widths off the axis");
+                        // The idle bobs a quarter height up and down; the model sits `side` widths off the axis.
+                        let posed = |t: f32, turn: f32| -> Vec<Vec3> {
+                            let bob = (t * std::f32::consts::TAU).sin() * 0.25 * h;
+                            let q = Quat::from_rotation_y(turn);
+                            corners(Vec3::new(side * w - w / 2., 0., -d / 2.), Vec3::new(side * w + w / 2., h, d / 2.))
+                                .into_iter().map(|p| axis + q * (p + Vec3::Y * (lift * h + bob))).collect()
+                        };
+                        // The import's measure: every frame of the idle (here 32), unturned.
+                        let pts: Vec<Vec3> = (0..32).flat_map(|i| posed(i as f32 / 32., 0.)).collect();
+                        let radius = pts.iter().map(|p| Vec2::new(p.x - axis.x, p.z - axis.z).length()).fold(0f32, f32::max);
+                        let (low, high) = pts.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+                        let (aim, span) = cylinder_view(axis, radius, low, high, DEX_FILL);
+                        for k in 0..64 * 16 {
+                            let (t, turn) = ((k % 16) as f32 / 16., std::f32::consts::TAU * (k / 16) as f32 / 64.);
+                            let (b, whole) = drawn_in(&posed(t, turn), aim, span);
+                            assert!(whole, "{what}: cut at turn {} of 64, moment {} of 16 ({b:?})", k / 16, k % 16);
+                        }
+                        let mut measured = None;
+                        for k in 0..IDLE_MOMENTS * ANGLES {
+                            let (t, turn) = super::super::dex_model::moment(k, 1.0);
+                            measured = merge_box(measured, Some(drawn_in(&posed(t, turn), aim, span).0));
+                        }
+                        let u = measured.unwrap();
+                        let size = SIZE as f32;
+                        let fill = (u[2] - u[0]).max(u[3] - u[1]) as f32 / size;
+                        assert!((0.6..=0.9).contains(&fill), "{what}: the moments together fill {fill:.3}");
+                        let cy = (u[1] + u[3]) as f32 / 2.;
+                        assert!((cy - size / 2.).abs() <= size / 20., "{what}: off centre vertically at {cy}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// BL-3112: a portrait's parts are given a box (replaced, so the renderer takes it) that holds every place a
+    /// portrait's views look at, wherever the pose puts the model: their rest pose's box can no longer leave
+    /// them out of a view.
+    #[test]
+    fn a_portrait_s_parts_get_a_box_that_holds_every_view() {
+        let mut world = World::new();
+        let rest = Aabb::from_min_max(Vec3::ZERO, Vec3::new(0.9, 0.52, 0.4));
+        let parts: Vec<Entity> = (0..3).map(|_| world.spawn(rest).id()).collect();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut c = Commands::new(&mut queue, &world);
+        unbox(&mut c, parts.iter().copied());
+        queue.apply(&mut world);
+        // The farthest portrait from the world's middle, and a view around it larger than any first view.
+        let far = origin(LAYER_BASE) + Vec3::splat(100.);
+        for p in parts {
+            let b = world.get::<Aabb>(p).copied().expect("a box");
+            assert_ne!(b, rest, "{p} keeps its rest pose's box");
+            let (lo, hi) = (Vec3::from(b.min()), Vec3::from(b.max()));
+            assert!(lo.cmple(-far).all() && hi.cmpge(far).all(), "{p}'s box {lo} .. {hi} does not hold {far}");
+            assert!(world.get::<NoFrustumCulling>(p).is_some(), "{p} may be given its rest box again");
+        }
     }
 
     #[test]

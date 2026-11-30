@@ -59,7 +59,8 @@ def test_which_rules_run_on_which_kind_of_pack():
     pokemon = dict(materials=[dict(shader='PokeDefaultShader'), dict(shader='PokeFireCoreShader1'), dict(shader='PokeSmokeMaskShader1')])
     mixed = dict(materials=[dict(shader='PokeDefaultShader'), dict(shader='CharaEyeShader')])
     assert char2glb.rules_for(pokemon) == ('eye layer by its switches (EY-1 to EY-7)', 'eye resting translate (EY-4)',
-                                           'drawn by the clearness of the texels read (D-284, MF-13)')
+                                           'drawn by the clearness of the texels read (D-284, MF-13)',
+                                           'eye pair shows one frame, mirrored (EY-10)')
     assert char2glb.rules_for(person) == ()
     assert char2glb.rules_for(mixed) == (), 'a model with any non-Pokemon shader is not counted as a Pokemon'
     assert char2glb.rules_for(dict(materials=[])) == ()
@@ -79,6 +80,14 @@ def test_a_person_layer_is_baked_the_v073_way(monkeypatch=None):
     assert called == ['iris_baked_073', 'eye_layered'], called
 
 
+def table_packs():
+    """Every person's and thing's pack the people table names (people-models.json), as paths in ROMFS."""
+    import json, import_letsgo_trainers
+    table = json.load(open(import_letsgo_trainers.TABLE, encoding='utf8'))
+    packs = sorted({r['pack'] for r in import_letsgo_trainers.wanted(table).values() if r.get('pack')})
+    return [os.path.join(ROMFS, 'bin', 'archive', 'chara', 'data', 'ob' if p.startswith('ob') else 'tr', p + '.gfpak') for p in packs]
+
+
 def test_every_real_pack_is_told_apart():
     if not ROMFS or not os.path.isdir(ROMFS):
         try:
@@ -88,10 +97,15 @@ def test_every_real_pack_is_told_apart():
             print('skipped: FIRERED_LETSGO_ROMFS is not set')
             return
     from test_eyes import normal_model
-    import import_letsgo_trainers
+    import json, import_letsgo_trainers as tr
     wrong = []
-    for pack in import_letsgo_trainers.PACKS.values():
-        if char2glb.is_pokemon_model(normal_model(os.path.join(ROMFS, 'bin', 'archive', 'chara', 'data', 'tr', pack + '.gfpak'))):
+    # Every person's and thing's pack the people table names (import_letsgo_trainers, BL-3109).
+    packs = sorted({row['pack'] for row in tr.wanted(json.load(open(tr.TABLE, encoding='utf8'))).values() if row.get('pack')})
+    assert packs, 'the people table names no pack'
+    for pack in packs:
+        folder = 'ob' if pack.startswith('ob') else 'tr'
+        path = os.path.join(ROMFS, 'bin', 'archive', 'chara', 'data', folder, pack + '.gfpak')
+        if os.path.exists(path) and char2glb.is_pokemon_model(normal_model(path)):
             wrong.append(pack + ' taken for a Pokemon')
     folder = os.path.join(ROMFS, 'bin', 'archive', 'pokemon')
     for fn in sorted(os.listdir(folder)):

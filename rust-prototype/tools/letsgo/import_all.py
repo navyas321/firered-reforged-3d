@@ -6,12 +6,11 @@ The RomFS root is the folder that contains bin/archive/ (field, pokemon, chara, 
 extracted from your own copy of Pokemon: Let's Go, Pikachu! or Eevee! (with its update applied).
 Nothing is downloaded. Writes into rust-prototype/assets/:
   letsgo/            Pallet Town + Route 1 scenery, kit pieces, battle arenas and sky
-  models/            Red, Blue, Brock and NPC trainers, five Pokemon, slice-models.json
+  models/            Red, every person and thing of the people table, the Pokemon, slice-models.json
 Then copy those two folders into the assets/ folder next to the game exe (see README).
 
-Order matters: the field importer unpacks the textures the kit importer reuses, and the model
-importers only fill keys that already exist in assets/models/slice-models.json, so it is seeded
-first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
+Order matters: the field importer unpacks the textures the kit importer reuses, the people importer
+lists the kit's pieces, and the manifest assets/models/slice-models.json is seeded first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
 """
 import json, os, subprocess, sys
 
@@ -19,10 +18,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 ASSETS = os.path.join(ROOT, 'assets')
 MODELS = os.path.join(ASSETS, 'models')
+# The player and the first five Pokemon; every other person and thing comes from the people table
+# (people-models.json, BL-3109), added by import_letsgo_trainers.py.
 SEED = [
-    ('red', 1.75), ('blue', 1.8), ('brock', 1.85), ('youngster', 1.35), ('camper', 1.4),
-    ('woman', 1.65), ('fat_man', 1.65), ('scientist', 1.75), ('clerk', 1.7), ('girl', 1.4),
-    ('old_man', 1.65), ('bulbasaur', 0.7), ('charmander', 0.85), ('squirtle', 0.72),
+    ('red', 1.75), ('bulbasaur', 0.7), ('charmander', 0.85), ('squirtle', 0.72),
     ('pidgey', 0.5), ('rattata', 0.45),
 ]
 

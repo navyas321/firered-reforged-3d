@@ -85,6 +85,15 @@ struct Model {
     field_idle: bool,
     /// How high it usually floats in the field idle, metres.
     field_low_m: f32,
+    /// A factor of the model file's own size (the people table's size, PM-9: the smashable rock is the kit's
+    /// boulder, smaller); 1 for every other entry.
+    scale: f32,
+    /// FT-8: the moment of the Idle clip (seconds) a portrait holds, where the face is most level, from the importer
+    /// (0, the first frame, for an import from before it and for a model without it).
+    portrait_s: f32,
+    /// FT-9: the cylinder the model stays inside while it turns and plays its idle on the POKeDEX page, from the importer:
+    /// distance from its turn axis, lowest and highest point, metres (None for an import from before it).
+    turn: Option<(f32, f32, f32)>,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -121,6 +130,14 @@ impl Catalog {
     /// How high the kind usually floats, in metres (0 on the ground).
     pub(super) fn float_height(&self, key: &str) -> f32 {
         self.0.get(key).map_or(0., |m| m.float_m)
+    }
+    /// FT-9: the kind's turning envelope (radius, lowest, highest; metres, at the size it is drawn), when the import wrote it.
+    pub(super) fn turn_envelope(&self, key: &str) -> Option<(f32, f32, f32)> {
+        self.0.get(key).and_then(|m| m.turn.map(|(r, lo, hi)| (r * m.scale, lo * m.scale, hi * m.scale)))
+    }
+    /// FT-8: the moment of the kind's Idle clip a portrait holds, in seconds (0 when the import did not say).
+    pub(super) fn portrait_s(&self, key: &str) -> f32 {
+        self.0.get(key).map_or(0., |m| m.portrait_s)
     }
     /// Roaming, it idles with Let's Go's field idle (not the battle one), and how high it floats in it.
     pub(super) fn field_idle(&self, key: &str) -> Option<f32> {
@@ -663,31 +680,20 @@ pub(super) struct AnimationPreview(Option<usize>);
 #[derive(Component)]
 pub(super) struct PreviewCamera;
 
+/// The model that draws a person or thing FireRed places, from the people table (people-models.json, BL-3109): the
+/// field draws the stand-in for a kind it has no row for, or whose model was not imported (`Catalog::has`).
 pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
-    Some(match graphics {
-        "OBJ_EVENT_GFX_RIVAL" | "OBJ_EVENT_GFX_BLUE" => "blue",
-        "OBJ_EVENT_GFX_BROCK" => "brock",
-        "OBJ_EVENT_GFX_YOUNGSTER" | "OBJ_EVENT_GFX_BOY" => "youngster",
-        "OBJ_EVENT_GFX_CAMPER" => "camper",
-        "OBJ_EVENT_GFX_WOMAN_1" | "OBJ_EVENT_GFX_WOMAN_2" | "OBJ_EVENT_GFX_WOMAN_3" => "woman",
-        "OBJ_EVENT_GFX_FAT_MAN" => "fat_man",
-        "OBJ_EVENT_GFX_SCIENTIST" => "scientist",
-        "OBJ_EVENT_GFX_CLERK" => "clerk",
-        "OBJ_EVENT_GFX_GIRL" | "OBJ_EVENT_GFX_LASS" => "girl",
-        "OBJ_EVENT_GFX_OLD_MAN_1" | "OBJ_EVENT_GFX_OLD_MAN_2" => "old_man",
-        "OBJ_EVENT_GFX_PIDGEY" => "pidgey",
-        "OBJ_EVENT_GFX_RATTATA" => "rattata",
-        "OBJ_EVENT_GFX_BULBASAUR" => "bulbasaur",
-        "OBJ_EVENT_GFX_CHARMANDER" => "charmander",
-        "OBJ_EVENT_GFX_SQUIRTLE" => "squirtle",
-        _ => return None,
-    })
+    let held = HELD_KEYS.get();
+    firered_native_prototype::people_models::model_key_in(graphics, |k| held.is_some_and(|h| h.contains(k)))
 }
+/// The keys the catalog holds, set once when it is made: an install whose models are an older import's draws its
+/// people by their older keys until Setup adds the files again (BL-3109 review N1).
+static HELD_KEYS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
         Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, pending: 0, react_at: None, first_seen: None, grown_from: None, animated: false, hold: None },
         SceneRoot(catalog.scene(key)),
-        Transform::from_translation(at),
+        Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
     ))
     .observe(scene_ready)
@@ -731,6 +737,9 @@ pub(super) fn setup(
             float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
             field_idle: entry["field_idle"].as_bool().unwrap_or(false),
             field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
+            scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
+            portrait_s: portrait_moment(&entry),
+            turn: turn_envelope(&entry),
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
@@ -741,6 +750,7 @@ pub(super) fn setup(
             m.path = MISSING.into();
         }
     }
+    let _ = HELD_KEYS.set(catalog.0.keys().cloned().collect());
     let key = args.iter().position(|a| a == "--model-key").and_then(|i| args.get(i + 1)).map_or("red", String::as_str);
     assert!(catalog.0.contains_key(key), "Unknown preview model {key}");
     spawn(&mut c, &catalog, key, Role::Player, Vec3::ZERO);
@@ -773,6 +783,18 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+}
+/// FT-9: the manifest's `turn_radius_m`, `turn_low_m`, `turn_high_m`, when all three are there and make a cylinder.
+pub(super) fn turn_envelope(entry: &serde_json::Value) -> Option<(f32, f32, f32)> {
+    let get = |k: &str| entry[k].as_f64().map(|v| v as f32).filter(|v| v.is_finite());
+    let (r, lo, hi) = (get("turn_radius_m")?, get("turn_low_m")?, get("turn_high_m")?);
+    (r > 0. && hi > lo).then_some((r, lo, hi))
+}
+/// FT-8: the manifest's `portrait_s`, kept inside the Idle clip (0 when it is missing or not a usable number).
+fn portrait_moment(entry: &serde_json::Value) -> f32 {
+    let t = entry["portrait_s"].as_f64().unwrap_or(0.) as f32;
+    let idle = entry["idle_s"].as_f64().unwrap_or(f64::MAX) as f32;
+    if t.is_finite() && t > 0. { t.min(idle) } else { 0. }
 }
 fn preview_origin(index: usize) -> Vec3 {
     Vec3::new(2000. + index as f32 * 10., 0., 2000.)
@@ -1195,8 +1217,28 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{spread_bases, Heights};
+    use super::{spread_bases, Heights, portrait_moment, turn_envelope};
+    /// FT-9: the turning envelope comes from the import; an older import, or one that is not a cylinder, has none.
+    #[test]
+    fn the_turning_envelope_comes_from_the_import() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.5, "turn_low_m": 0.8, "turn_high_m": 1.4}"#)), Some((0.5, 0.8, 1.4)));
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.5, "turn_low_m": 0.8}"#)), None, "an import from before FT-9");
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.0, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.5, "turn_low_m": 1.0, "turn_high_m": 1.0}"#)), None);
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": null, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
+    }
     use std::collections::HashMap;
+    /// FT-8: the portrait's moment is the importer's, kept inside the idle; an older import holds the first frame.
+    #[test]
+    fn the_portrait_moment_comes_from_the_import_and_stays_in_the_idle() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0, "portrait_s": 0.6}"#)), 0.6);
+        assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0}"#)), 0.0, "an import from before FT-8");
+        assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0, "portrait_s": 9.0}"#)), 2.0);
+        assert_eq!(portrait_moment(&j(r#"{"idle_s": 2.0, "portrait_s": -1.0}"#)), 0.0);
+        assert_eq!(portrait_moment(&j(r#"{"portrait_s": null}"#)), 0.0);
+    }
     /// S2a (SW-15): the maps beside a map with a height map take the height of the edge they meet, and pass
     /// it on: with Route 1's north edge at 3.5, Viridian City and the maps beyond it stand at 3.5.
     #[test]

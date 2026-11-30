@@ -6,11 +6,22 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.5: your own eyes are back
+### What's new in 0.7.6
 
-- **Fixed: 0.7.4 broke the eyes of your character and of your rival.** Its new rules for Pokémon's eyes also ran on people, and the two of you came out with holes for eyes. People are made as before again; Pokémon keep 0.7.4's eyes. Setup makes the people again by itself when you update.
+- **Every town and route reads the way it plays.** What 0.7.4 did for Pallet Town and Route 1 now holds from Viridian City on: where something stops you, something stands there (a tree, undergrowth or stone, never open-looking ground); every building has its doorway on the tile you walk in by, one opening for one doorway, and gates and cave mouths sit in a porch; ledges show a lip from above.
+- **People look like themselves.** Mom, the nurses, clerks, trainers and townspeople are drawn with Let's Go's own model of each.
+- **Everyone stands on the ground.** All 151 Pokémon and every person were measured against the floor they stand on, and none is sunk.
+- **GASTLY and MEOWTH have their eyes.** GASTLY showed no face at all, in battle and in its pictures.
+- **Nineteen Pokémon move as they should.** CATERPIE, BUTTERFREE, WEEDLE, KAKUNA, BEEDRILL, GLOOM, VENONAT, MACHAMP, MUK, GASTLY, VOLTORB, KOFFING, STARYU, STARMIE, KABUTO and KABUTOPS played every animation one off: they stood in their landing pose, attacked when they were hurt and winced when they fainted. METAPOD, MR. MIME and DITTO stood the same way for everything.
+- **Fixed: MAGNEMITE had no picture in the menus.** Every Pokémon's portrait is drawn, and a portrait shows the Pokémon at the moment its face is most level.
+- **The POKéDEX shows each Pokémon whole and in the middle.** The turning model was small and off to one side for many, and MAGNEMITE, BUTTERFREE and BEEDRILL were cut by the edge. Now none is cut at any moment of its turn, and the model moves as it turns.
+- **Fixed: with GPU PREPROCESSING turned OFF the world was empty.** Only the sky was drawn: no ground, no people, no Pokémon, in the field, in battle and in the menus' pictures. It was so ever since the setting came in 0.7.3, and we did not see it. With the setting ON, as it is unless you changed it, nothing was wrong. What 0.7.3's notes said about the setting off (how fast it was, and that the game never closed at start) was measured on that empty world and is withdrawn; we have not counted starts or measured speed again with the setting working.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the models again from your Let's Go files, which takes a few minutes; if those files are no longer where they were, Setup says so: open it again, click **Add or change game files** and choose them.
+
+### In 0.7.5: your own eyes are back
+
+- **Fixed: 0.7.4 broke the eyes of your character and of your rival.** Its new rules for Pokémon's eyes also ran on people, and the two of you came out with holes for eyes. People are made as before again; Pokémon keep 0.7.4's eyes. Setup makes the people again by itself when you update.
 
 ### In 0.7.4: eyes, Pallet Town and Route 1 put right, and saves
 
@@ -29,7 +40,7 @@ This is a new 0.7.3. The first one was withdrawn because it only worked around a
 
 - **A Pokémon with no moves left uses STRUGGLE, as in FireRed.** Before, a trainer's Pokémon that ran out of PP stopped the battle, and yours could not attack. Now it STRUGGLES without being asked, with FireRed's line "... has no moves left!", and is hurt by a quarter of the damage it deals. If STRUGGLE makes both sides' last Pokémon faint, the battle is lost, as in FireRed.
 - **GPU PREPROCESSING is a setting now**, under OPTION, DISPLAY. It is ON, as it always was. It is there for the fault below, and a change takes effect the next time you start the game.
-- **A fault we know of and have not fixed:** when the graphics card is busy with other programs, the game can close with an error just as it starts (4 of 130 starts in our own tests with the card under load, never on an idle card). Starting it again works. If it keeps happening to you, turn GPU PREPROCESSING to OFF. In our tests the game never closed with it off (0 of 100 starts under the same load), but that is too few starts to be sure. Turning it off cost no speed on our test PC: Route 1 with eight Pokémon in view drew a frame in 4.3 ms with it off and 5.6 ms with it on, and battles were the same either way. Other graphics cards may differ. We have not found a fix for the cause; it stays on our list.
+- **A fault we know of and have not fixed:** when the graphics card is busy with other programs, the game can close with an error just as it starts (4 of 130 starts in our own tests with the card under load, never on an idle card). Starting it again works. If it keeps happening to you, try turning GPU PREPROCESSING to OFF. **Corrected in 0.7.6:** until 0.7.6 the game drew an empty world with the setting off, so what we said here about it (the starts we counted and the speed) was measured on that empty world and is taken out. We have not found a fix for the cause; it stays on our list.
 
 ### In 0.7.2: report a problem, and three battle fixes
 

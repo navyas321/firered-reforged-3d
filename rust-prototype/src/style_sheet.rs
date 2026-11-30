@@ -25,8 +25,33 @@ enum Stage {
     /// Wide and long kinds' portraits (whole, never cut by the picture's edge).
     WidePortraits,
     Wide,
+    /// `--style-all-portraits`: every kind's portrait, six at a time (BL-3112), then the run ends.
+    AllPortraits,
+    /// `--style-dex a,b,c`: the POKeDEX's live model of each kind named, as its own picture (BL-3112).
+    Dex,
     Done,
 }
+
+/// The every-kind portrait check (BL-3112): which kinds are left, what came out.
+#[derive(Default)]
+struct AllKinds {
+    kinds: Vec<String>,
+    /// The first kind of the batch being drawn.
+    next: usize,
+    batch: Vec<String>,
+    /// Kinds whose final picture had nothing drawn; whose model never appeared; whose picture touches its edge.
+    empty: Vec<String>,
+    missing: Vec<String>,
+    edge: Vec<String>,
+    /// Every final picture (RGBA8, `portraits::SIZE` square) in Pokedex order, for the contact sheet.
+    pictures: Vec<(String, Vec<u8>)>,
+}
+
+/// Kinds drawn at once (the six team slots).
+const BATCH: usize = 6;
+/// Contact sheet: cells this many pixels square, this many across.
+const CELL: u32 = 128;
+const ACROSS: u32 = 13;
 
 #[derive(Resource, Default)]
 pub(super) struct StyleSheet {
@@ -40,6 +65,15 @@ pub(super) struct StyleSheet {
     mock: bool,
     pictures: Vec<String>,
     notes: Vec<String>,
+    /// `--style-all-portraits` (BL-3112).
+    all: Option<AllKinds>,
+    /// `--style-dex` (BL-3112): the kinds whose POKeDEX live model is pictured, the one being pictured, and what came out.
+    dex: Vec<String>,
+    dex_at: usize,
+    dex_ready: Option<u32>,
+    /// The frame the model's own check of its view was done (FT-9's proof).
+    dex_checked: Option<u32>,
+    dex_notes: Vec<serde_json::Value>,
 }
 
 impl StyleSheet {
@@ -48,7 +82,10 @@ impl StyleSheet {
         self.dir.is_some()
     }
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir, mock: std::env::args().any(|a| a == "--mock-colours"), ..default() }
+        let all = std::env::args().any(|a| a == "--style-all-portraits").then(AllKinds::default);
+        let args: Vec<String> = std::env::args().collect();
+        let dex = args.iter().position(|a| a == "--style-dex").and_then(|i| args.get(i + 1)).map(|v| v.split(',').map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty()).collect()).unwrap_or_default();
+        Self { dir, mock: std::env::args().any(|a| a == "--mock-colours"), all, dex, ..default() }
     }
 }
 
@@ -86,6 +123,80 @@ fn save_picture(images: &Assets<Image>, handle: &Handle<Image>, path: &std::path
             let _ = picture.to_rgba8().save(path);
         }
     }
+}
+
+/// Saves an RGBA8 picture (sRGB) as a PNG.
+fn save_rgba(data: &[u8], width: u32, height: u32, path: &std::path::Path) {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let size = Extent3d { width, height, depth_or_array_layers: 1 };
+    let img = Image::new(size, TextureDimension::D2, data.to_vec(), TextureFormat::Rgba8UnormSrgb, bevy::asset::RenderAssetUsages::MAIN_WORLD);
+    if let Ok(picture) = img.try_into_dynamic() {
+        let _ = picture.to_rgba8().save(path);
+    }
+}
+
+/// Every kind's portrait on one sheet (BL-3112), `CELL` px cells over a dark ground so a clear picture shows
+/// as an empty cell, in Pokedex order, `ACROSS` to a row. Each 512 px picture is averaged down, 4 by 4.
+fn contact_sheet(pictures: &[(String, Vec<u8>)], path: &std::path::Path) {
+    let size = portraits::SIZE;
+    let step = size / CELL;
+    let rows = (pictures.len() as u32).div_ceil(ACROSS).max(1);
+    let (w, h) = (ACROSS * CELL, rows * CELL);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for (n, (_, data)) in pictures.iter().enumerate() {
+        let (cx, cy) = ((n as u32 % ACROSS) * CELL, (n as u32 / ACROSS) * CELL);
+        // A ground that alternates by cell, so neighbouring cells are told apart.
+        let ground: [f32; 3] = if (n as u32 % ACROSS + n as u32 / ACROSS) % 2 == 0 { [40., 48., 58.] } else { [52., 60., 72.] };
+        for y in 0..CELL {
+            for x in 0..CELL {
+                let mut sum = [0f32; 4];
+                if data.len() == (size * size * 4) as usize {
+                    for dy in 0..step {
+                        for dx in 0..step {
+                            let at = (((y * step + dy) * size + x * step + dx) * 4) as usize;
+                            let a = f32::from(data[at + 3]) / 255.;
+                            for k in 0..3 {
+                                sum[k] += f32::from(data[at + k]) * a;
+                            }
+                            sum[3] += a;
+                        }
+                    }
+                }
+                let cover = sum[3] / (step * step) as f32;
+                let at = (((cy + y) * w + cx + x) * 4) as usize;
+                for k in 0..3 {
+                    out[at + k] = (sum[k] / (step * step) as f32 + ground[k] * (1. - cover)).round().clamp(0., 255.) as u8;
+                }
+                out[at + 3] = 255;
+            }
+        }
+    }
+    save_rgba(&out, w, h, path);
+}
+
+/// FT-9's check of one kind's POKeDEX view over its measured motion (dex_model.rs: every moment's box of drawn pixels
+/// in the shown view): how many moments are cut by the edge or empty, how far the motion's box is off centre (share of
+/// the picture), and how much of the picture's side the motion's box and each moment fill.
+fn dex_check(key: &str, file: &str, checked: &[Option<[u32; 4]>]) -> serde_json::Value {
+    let size = portraits::SIZE as f32;
+    let cut = checked.iter().filter(|b| b.is_none_or(portraits::at_edge)).count();
+    let empty_at: Vec<usize> = (0..checked.len()).filter(|k| checked[*k].is_none()).collect();
+    let edge_at: Vec<usize> = (0..checked.len()).filter(|k| checked[*k].is_some_and(portraits::at_edge)).collect();
+    let union = checked.iter().fold(None, |u, b| portraits::merge_box(u, *b));
+    let side = |b: [u32; 4]| (b[2] - b[0]).max(b[3] - b[1]) as f32 / size;
+    let (off, fill) = union.map_or((1., 0.), |u| {
+        let c = Vec2::new((u[0] + u[2]) as f32, (u[1] + u[3]) as f32) / 2.;
+        ((c - Vec2::splat(size / 2.)).length() / size, side(u))
+    });
+    let mut each: Vec<f32> = checked.iter().flatten().map(|b| side(*b)).collect();
+    each.sort_by(f32::total_cmp);
+    let r = |v: f32| (f64::from(v) * 1000.).round() / 1000.;
+    serde_json::json!({
+        "kind": key, "picture": file, "moments": checked.len(), "cut_moments": cut, "empty_at": empty_at, "edge_at": edge_at,
+        "off_centre": r(off), "fill": r(fill),
+        "fill_each_min": each.first().map(|v| r(*v)), "fill_each_median": each.get(each.len() / 2).map(|v| r(*v)),
+        "box": union,
+    })
 }
 
 /// Wide and long kinds, to see once that a portrait holds the whole Pokémon.
@@ -157,6 +268,7 @@ pub(super) fn drive(
     (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
     mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>, Without<SheetRoot>)>,
     server: Res<AssetServer>,
+    (mut dex, mut live): (ResMut<super::pokedex_screen::PokedexScreen>, ResMut<super::dex_model::DexModel>),
 ) {
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
@@ -194,10 +306,152 @@ pub(super) fn drive(
             }
             s.place("route1", Cell(10, 6), Some(Cell(10, 5)));
             let Some(catalog) = catalog else { return };
+            if let Some(all) = sheet.all.as_mut() {
+                all.kinds = catalog.pokemon_keys();
+                all.batch = all.kinds.iter().take(BATCH).cloned().collect();
+                portraits.draw(&mut c, &mut images, &server, &catalog, &all.batch, &parts_q);
+                sheet.stage = Stage::AllPortraits;
+                sheet.frames = 0;
+                return;
+            }
+            if !sheet.dex.is_empty() {
+                sheet.stage = Stage::Dex;
+                sheet.frames = 0;
+                return;
+            }
             let keys: Vec<String> = team_kinds().iter().map(|k| k.to_lowercase()).collect();
             portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
             sheet.stage = Stage::Portraits;
             sheet.frames = 0;
+        }
+        Stage::AllPortraits => {
+            let Some(catalog) = catalog else { return };
+            let Some(all) = sheet.all.as_mut() else { return };
+            // A model that never appeared is given up by portraits.rs: the batch is drawn again without it.
+            if portraits.redraw {
+                portraits.draw(&mut c, &mut images, &server, &catalog, &all.batch, &parts_q);
+                return;
+            }
+            if !portraits.done && sheet.frames < PORTRAIT_WAIT {
+                return;
+            }
+            let lines: Vec<String> = portraits.framing.clone();
+            sheet.notes.extend(lines.iter().map(|f| format!("portrait framing: {f}")));
+            let pics = std::fs::create_dir_all(dir.join("portraits")).is_ok();
+            for (i, key) in all.batch.iter().enumerate() {
+                let (_, first, blank) = portraits.first_pass(i);
+                let whole = (portraits::SIZE * portraits::SIZE * 4) as usize;
+                let picture = portraits.images.get(i).and_then(|h| images.get(h)).filter(|_| portraits.done).and_then(|img| img.data.clone()).filter(|d| d.len() == whole);
+                let n = all.pictures.len() + 1;
+                if pics {
+                    if let Some(first) = first {
+                        save_rgba(first, portraits::SIZE, portraits::SIZE, &dir.join(format!("portraits/{n:03}-{key}-first.png")));
+                    }
+                    if let Some(p) = &picture {
+                        save_rgba(p, portraits::SIZE, portraits::SIZE, &dir.join(format!("portraits/{n:03}-{key}.png")));
+                    }
+                }
+                if picture.is_none() || portraits.failed.contains(key) {
+                    all.missing.push(key.clone());
+                } else if blank {
+                    all.empty.push(key.clone());
+                } else if lines.iter().any(|l| l.starts_with(&format!("{key}: final")) && l.contains("TOUCHES THE EDGE")) {
+                    all.edge.push(key.clone());
+                }
+                all.pictures.push((key.clone(), picture.unwrap_or_default()));
+            }
+            all.next += all.batch.len();
+            sheet.frames = 0;
+            if all.next < all.kinds.len() {
+                all.batch = all.kinds.iter().skip(all.next).take(BATCH).cloned().collect();
+                portraits.draw(&mut c, &mut images, &server, &catalog, &all.batch, &parts_q);
+                return;
+            }
+            contact_sheet(&all.pictures, &dir.join("all-portraits.png"));
+            let passed = all.kinds.len() == all.pictures.len() && all.empty.is_empty() && all.missing.is_empty() && all.edge.is_empty();
+            let json = serde_json::json!({
+                "passed": passed,
+                "kinds": all.kinds.len(),
+                "drawn": all.pictures.len() - all.empty.len() - all.missing.len(),
+                "empty": all.empty,
+                "missing": all.missing,
+                "touching_the_edge": all.edge,
+                "contact_sheet": format!("all-portraits.png: {} cells of {CELL} px, {ACROSS} across, in Pokedex order", all.pictures.len()),
+                "notes": sheet.notes,
+            });
+            let text = serde_json::to_string_pretty(&json).unwrap_or_default();
+            let _ = super::smoke_report::write(dir.join("all-portraits.json"), &text);
+            // The runner's result file (tools/run-smoke.ps1 -Mode style-sheet), beside the exe.
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf)).unwrap_or_default();
+            let _ = super::smoke_report::write(base.join("style-sheet-result.json"), &text);
+            println!("all portraits: {} kinds, {} empty, {} missing, {} touching the edge", all.kinds.len(), all.empty.len(), all.missing.len(), all.edge.len());
+            if !sheet.dex.is_empty() {
+                sheet.stage = Stage::Dex;
+                return;
+            }
+            sheet.stage = Stage::Done;
+            exit.write(AppExit::Success);
+        }
+        // The POKeDEX open on each kind named, caught, until its live model is framed (dex_model.rs); then, 30 frames
+        // on, its picture is saved as dex-<kind>.png and the next kind follows. dex-models.json says what came out.
+        Stage::Dex => {
+            const SETTLE_DEX: u32 = 30;
+            const GIVE_UP: u32 = 2400;
+            let Some(key) = sheet.dex.get(sheet.dex_at).cloned() else {
+                dex.open = false;
+                let json = serde_json::json!({ "kinds": sheet.dex, "notes": sheet.dex_notes });
+                let _ = super::smoke_report::write(dir.join("dex-models.json"), serde_json::to_string_pretty(&json).unwrap_or_default());
+                println!("dex models: {} kinds, {} cut, {} off centre, {} outside 0.6..0.9", sheet.dex_notes.len(), sheet.dex_notes.iter().filter(|n| n["cut_moments"].as_u64().unwrap_or(1) > 0).count(), sheet.dex_notes.iter().filter(|n| n["off_centre"].as_f64().unwrap_or(1.) > 1. / 20.).count(), sheet.dex_notes.iter().filter(|n| { let f = n["fill"].as_f64().unwrap_or(0.); !(0.6..=0.9).contains(&f) }).count());
+                sheet.stage = Stage::Done;
+                exit.write(AppExit::Success);
+                return;
+            };
+            let next = |sheet: &mut StyleSheet| {
+                sheet.dex_at += 1;
+                sheet.dex_ready = None;
+                sheet.dex_checked = None;
+                sheet.frames = 0;
+            };
+            let Some(id) = session.data.ids.get(&format!("SPECIES_{}", key.to_uppercase())).copied() else {
+                sheet.dex_notes.push(serde_json::json!({ "kind": key, "error": "no such kind" }));
+                next(sheet);
+                return;
+            };
+            if sheet.frames == 1 {
+                let number = session.data.species.get(&id).map_or(1, |s| s.dex.max(1));
+                let _ = session.state.pokedex.set_seen(id, 0);
+                let _ = session.state.pokedex.set_caught(id, 0);
+                dex.open = true;
+                dex.cursor = number as usize - 1;
+                // FT-9's proof: the model's own check of the shown view over its motion (dex_model.rs).
+                live.verify = true;
+                return;
+            }
+            let Some(Portrait::Model(handle)) = live.picture(&key) else {
+                if sheet.frames > GIVE_UP {
+                    sheet.dex_notes.push(serde_json::json!({ "kind": key, "error": format!("the live model was not framed in {GIVE_UP} frames") }));
+                    next(sheet);
+                }
+                return;
+            };
+            // Shown: the frames from opening the page to the model being drawn (FT-9: as before it, no wait).
+            let shown_at = *sheet.dex_ready.get_or_insert(sheet.frames);
+            // Then the model's own check over its motion (dex_model.rs), then the picture, after it turns from the front.
+            if !live.checked_done {
+                return;
+            }
+            let checked = *sheet.dex_checked.get_or_insert(sheet.frames);
+            if sheet.frames == checked + SETTLE_DEX {
+                let file = format!("dex-{key}.png");
+                c.spawn(Screenshot::image(handle)).observe(save_to_disk(dir.join(&file)));
+                let mut note = dex_check(&key, &file, &live.checked);
+                note["frames_to_shown"] = serde_json::json!(shown_at.saturating_sub(1));
+                note["framed_by_envelope"] = serde_json::json!(live.framed_by_envelope());
+                sheet.dex_notes.push(note);
+            }
+            if sheet.frames >= checked + SETTLE_DEX + SAVE_WAIT {
+                next(sheet);
+            }
         }
         Stage::Portraits => {
             if !portraits.done && sheet.frames < PORTRAIT_WAIT {
@@ -523,6 +777,18 @@ pub(super) fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_dex_check_counts_cut_moments_centre_and_fill() {
+        let ok = Some([52, 52, 460, 460]);
+        let j = super::dex_check("x", "x.png", &[ok, Some([100, 60, 400, 450]), None, Some([0, 60, 300, 300])]);
+        assert_eq!(j["moments"], 4);
+        assert_eq!(j["cut_moments"], 2, "an empty moment and one on the edge");
+        assert_eq!(j["off_centre"], 0.051, "the moments together: x 0..460, y 52..460");
+        assert_eq!(j["fill"], 0.898);
+        let j = super::dex_check("y", "y.png", &[Some([0, 0, 100, 100])]);
+        assert!(j["off_centre"].as_f64().unwrap() > 0.3);
+    }
+
     #[test]
     fn money_is_grouped_by_thousands() {
         assert_eq!(super::group_thousands(1240), "1,240");

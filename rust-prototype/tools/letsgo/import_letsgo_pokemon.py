@@ -69,8 +69,9 @@ def kinds(root):
     return out
 
 
-def clips_for(files):
-    named = anim_names.resolve(files)
+def clips_for(pack):
+    """The clips the game plays, found by the names the pack's own animation config gives its files (BL-3124)."""
+    named = anim_names.resolve(gfpak.read(pack), gfpak.name_hashes(pack))
     p = lambda *k: anim_names.pick(named, *k)
     return {
         'Idle': p('ba10_waitA', 'ba10_wait', 'fi01_wait'),
@@ -97,9 +98,9 @@ def main(romfs, only=None):
         rel = 'bin/archive/pokemon/pm%04d_00.gfpak' % k['dex']
         pack = os.path.join(romfs, *rel.split('/'))
         try:
-            clips = clips_for(gfpak.read(pack))
-            # A few packs (Metapod, Mr. Mime, Ditto) have no readable animation names: let the
-            # converter find Idle / Walk / Run by their motion instead (battle clips then use Idle).
+            clips = clips_for(pack)
+            # A pack whose config names no battle or field wait: let the converter find Idle / Walk / Run by their
+            # motion instead (battle clips then use Idle).
             by_motion = clips['Idle'] is None
             dst = os.path.join(models, key, key + '.glb')
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -125,6 +126,13 @@ def main(romfs, only=None):
                          # idle for fliers that hover in it, the battle idle for kinds whose field idle sits
                          # on the ground while they float to walk (Gastly, Koffing...).
                          field_idle=field_idle_choice(info),
+                         # FT-8: the moment of the idle a portrait holds (seconds), where the face is most level.
+                         portrait_s=(info['portrait'] or {}).get('t', 0.0),
+                         # FT-9: the cylinder the model stays inside while it turns and plays its idle on the POKeDEX
+                         # page (metres: distance from its turn axis, lowest and highest point).
+                         turn_radius_m=(info['envelope'] or {}).get('radius_m'),
+                         turn_low_m=(info['envelope'] or {}).get('low_m'),
+                         turn_high_m=(info['envelope'] or {}).get('high_m'),
                          letsgo_pack=rel, moves=moves, dex=k['dex'],
                          roam_speed=roam_speed(k['base_speed']),
                          weight_kg=k['weight_kg'], clips=info['clips'],
