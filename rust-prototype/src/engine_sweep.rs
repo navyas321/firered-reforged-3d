@@ -286,6 +286,12 @@ fn sweep_one_move_at_a_time() {
     let seeds: u32 = std::env::var("SWEEP_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(6);
     let turns: usize = std::env::var("SWEEP_TURNS").ok().and_then(|s| s.parse().ok()).unwrap_or(3);
     let only: Option<String> = std::env::var("SWEEP_MOVE").ok();
+    // SWEEP_ABILITIES=none: both Pokémon without an ability, so the abilities gate (D-222) lets every battle
+    // through and the moves themselves are compared. Without it the kinds keep their abilities, and a battle the
+    // gate leaves to today's rules is today's rules against themselves: counted apart below, never as agreement.
+    let no_abilities = std::env::var("SWEEP_ABILITIES").is_ok_and(|v| v == "none");
+    // move -> battles the engine really played (it claims the move and the gate lets the battle through).
+    let mut engine_played: BTreeMap<String, u64> = BTreeMap::new();
     let harden = "MOVE_HARDEN".to_string();
     let harden_pp = data.moves[&harden].pp;
     // move -> (scenarios, partings by what -> (count, example))
@@ -314,7 +320,14 @@ fn sweep_one_move_at_a_time() {
                             d.moves = vec![harden.clone()];
                             d.pp = vec![harden_pp];
                             d.stats[3] = 1;
+                            if no_abilities {
+                                a.ability = 0;
+                                d.ability = 0;
+                            }
                             base.mons = if side == 0 { [a, d] } else { [d, a] };
+                            if crate::engine::claims(&all, mv, base.split) && crate::engine::abilities_whole(&base) {
+                                *engine_played.entry(mv.clone()).or_default() += 1;
+                            }
                             for turn in 0..turns {
                                 if base.winner.is_some() || base.mons.iter().any(|m| m.pp[0] == 0) {
                                     break;
@@ -357,14 +370,20 @@ fn sweep_one_move_at_a_time() {
     let total: u64 = by_move.values().map(|m| m.0).sum();
     let parted: u64 = by_move.values().map(|m| m.1.values().map(|p| p.0).sum::<u64>()).sum();
     println!("\n=== one move at a time: {} moves, {total} battles of up to {turns} turns, {turns_compared} turns compared ===", by_move.len());
-    println!("battles in which the two engines part: {parted}\n");
+    let played: u64 = engine_played.values().sum();
+    println!("battles in which the two engines part: {parted}");
+    println!(
+        "battles the engine really played: {played} of {total} ({}); the rest were left to today's rules by the abilities gate or the move\n",
+        if no_abilities { "abilities taken away" } else { "the kinds' own abilities" }
+    );
     let mut rows: Vec<_> = by_move.iter().collect();
     rows.sort_by_key(|(_, m)| std::cmp::Reverse(m.1.values().map(|p| p.0).sum::<u64>()));
     for (mv, (n, partings)) in &rows {
         let bad: u64 = partings.values().map(|p| p.0).sum();
         // A move the engine does not run yet goes to today's rules on both sides: equal by construction, and said so.
         let mine = if crate::engine::runs_today(&all, mv) { "" } else { "   (NOT ON THE ENGINE: today's rules against themselves)" };
-        println!("{:<22} {n:>6} battles, {bad:>6} part{mine}", mv.trim_start_matches("MOVE_"));
+        let on = engine_played.get(*mv).copied().unwrap_or(0);
+        println!("{:<22} {n:>6} battles, {on:>6} on the engine, {bad:>6} part{mine}", mv.trim_start_matches("MOVE_"));
         let mut kinds: Vec<_> = partings.iter().collect();
         kinds.sort_by_key(|(_, p)| std::cmp::Reverse(p.0));
         for (what, (count, p)) in kinds.iter().take(4) {
