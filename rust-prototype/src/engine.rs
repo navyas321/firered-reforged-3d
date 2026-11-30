@@ -1112,17 +1112,21 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
 
 /// Cmd_critcalc: FOCUS ENERGY counts two, a high-critical move effect one, into sCriticalHitChance (16, 8, 4, 3,
 /// 2); BATTLE ARMOR and SHELL ARMOR are tested before the draw, the first battle's gate after it. No Pokémon holds
-/// an item in a battle yet, so SCOPE LENS, LUCKY PUNCH and STICK add nothing.
+/// an item in a battle yet, so SCOPE LENS, LUCKY PUNCH and STICK add nothing. MB-4 (b.modern_crit): the same stages
+/// into the newest games' chances, 1/24, 1/8, 1/2 and always from stage 3 (Showdown battle-actions.ts critMult
+/// [0, 24, 8, 2, 1], the ratio one above the stage, clamped at 4); the draw is made either way.
 fn critcalc(b: &mut Battle, r: &Run, item: u8) -> bool {
-    const CHANCE: [u16; 5] = [16, 8, 4, 3, 2];
+    const FIRERED: [u16; 5] = [16, 8, 4, 3, 2];
+    const MODERN: [u16; 4] = [24, 8, 2, 1];
+    let table: &[u16] = if b.modern_crit { &MODERN } else { &FIRERED };
     let focus = b.mons[r.actor].status2 & (1 << 20) != 0;
     let high = matches!(r.mv.effect.as_str(), "EFFECT_HIGH_CRITICAL" | "EFFECT_SKY_ATTACK" | "EFFECT_BLAZE_KICK" | "EFFECT_POISON_TAIL");
     // The attacker's held item's stages (SCOPE LENS, LUCKY PUNCH, STICK; battle_script_commands.c 1189-1191, D-275).
-    let chance = (2 * usize::from(focus) + usize::from(high) + usize::from(item)).min(CHANCE.len() - 1);
+    let chance = (2 * usize::from(focus) + usize::from(high) + usize::from(item)).min(table.len() - 1);
     if matches!(b.mons[r.foe].ability, 4 | 75) {
         return false;
     }
-    b.rng.told("crit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % CHANCE[chance] == 0 && b.flags & 1 != 0
+    b.rng.told("crit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % table[chance] == 0 && b.flags & 1 != 0
 }
 
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
@@ -2272,7 +2276,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let base = if b.modern_formula {
                     // MB-3: the newest games' order; the screen waits for the end (adjustnormaldamage).
                     r.modern_screen = screen && !r.out.critical;
-                    battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, 2, physical, weather, r.move_id == "MOVE_SOLAR_BEAM")
+                    // MB-4: one and a half times for a critical hit with Modern's critical hits, else FireRed's two.
+                    let crit = if b.modern_crit { (3, 2) } else { (2, 1) };
+                    battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM")
                 } else {
                     battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen)
                 };
@@ -7985,6 +7991,45 @@ old {:?}", new.log, old.log);
         let none = battle::Move { category: None, ..mv };
         let err = physical(&b, &new_run(0, 0, "MOVE_UNLISTED".into(), none, false)).unwrap_err();
         assert!(err.contains("MOVE_UNLISTED") && err.contains("D-223"), "{err}");
+    }
+
+    /// MB-4 (D-303): a critical hit's chance by stage. With Modern's critical hits the same stages (FOCUS ENERGY two, a
+    /// high-critical move one) take 1/24, 1/8, 1/2 and always (stage 3 and up, FOCUS ENERGY with SLASH); FireRed's
+    /// stay 1/16, 1/8, 1/4, 1/3. For 500 seeds each, critcalc says critical exactly when the draw is a multiple of
+    /// the stage's chance.
+    #[test]
+    fn critical_chances_by_stage() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        // (Modern's critical hits, FOCUS ENERGY, the move, its chance)
+        for (modern, focus, id, chance) in [
+            (false, false, "MOVE_TACKLE", 16),
+            (false, false, "MOVE_SLASH", 8),
+            (false, true, "MOVE_TACKLE", 4),
+            (false, true, "MOVE_SLASH", 3),
+            (true, false, "MOVE_TACKLE", 24),
+            (true, false, "MOVE_SLASH", 8),
+            (true, true, "MOVE_TACKLE", 2),
+            (true, true, "MOVE_SLASH", 1),
+        ] {
+            b.modern_crit = modern;
+            b.mons[0].status2 = if focus { 1 << 20 } else { 0 };
+            let r = new_run(0, 0, id.into(), move_of(&all, id).unwrap(), false);
+            let mut crits = 0;
+            for seed in 0..500 {
+                b.rng = battle::Rng { state: seed, calls: 0 };
+                let drawn = b.rng.clone().next();
+                let crit = critcalc(&mut b, &r, 0);
+                assert_eq!(crit, drawn % chance == 0, "{id} modern {modern} focus {focus} seed {seed}");
+                crits += usize::from(crit);
+            }
+            if chance == 1 {
+                assert_eq!(crits, 500, "always at stage 3");
+            }
+        }
     }
 
     /// MB-2 (D-303) gate: with Modern's table on, the numbers the engine plays every FireRed move with (move_of:

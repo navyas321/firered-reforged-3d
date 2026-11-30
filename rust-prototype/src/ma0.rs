@@ -120,6 +120,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     // the runner loads (run_one_case). Anything else is FireRed's rules.
     b.split = rules_modern(case);
     b.modern_formula = rules_modern(case);
+    b.modern_crit = rules_modern(case);
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
@@ -183,6 +184,16 @@ mod tests {
         };
         assert_eq!(hp("modern"), 76);
         assert_eq!(hp("firered"), 75);
+        // MB-4: a critical QUICK ATTACK from RATTATA into PIDGEY (same numbers and stats in both tables), the highest
+        // roll: the simulator's generation 9 leaves 61 HP (harness quickattack-crit); FireRed's two times leaves less.
+        let crit = |rules: &str| {
+            let rolls = serde_json::json!({ "hit": true, "crit": true, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+            let case = serde_json::json!({ "name": "qa", "rules": rules, "p1": { "species": "Rattata", "level": 50, "moves": ["quickattack", "splash"] },
+                "p2": { "species": "Pidgey", "level": 50, "moves": ["splash"] }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+            super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][0]["p2"]["hp"].as_u64().unwrap()
+        };
+        assert_eq!(crit("modern"), 61);
+        assert!(crit("firered") < 61);
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines

@@ -818,11 +818,12 @@ pub fn modern_modify(value: u32, num: u32, den: u32) -> u32 {
 /// MB-3 (D-303): the damage before the random factor in the newest games' order (Showdown battle-actions.ts
 /// getDamage and modifyDamage): tr(tr(tr(2L/5 + 2) * P * A) / D) / 50 with the stages as FireRed reads them
 /// (critical ignoring, GUTS), + 2, then the weather as a modifier (rain: WATER 1.5, FIRE 0.5; sun the other way;
-/// SOLAR BEAM's half on its power, as a base-power modifier), then the critical hit times `crit`. Still FireRed's
-/// until their steps: the burn's halving inside the formula (MB-6), the critical multiplier (MB-4). The screens
+/// SOLAR BEAM's half on its power, as a base-power modifier), then the critical hit times `crit` (numerator,
+/// denominator: FireRed's 2/1, the newest games' 3/2 with MB-4, rounded down). Still FireRed's until its step: the
+/// burn's halving inside the formula (MB-6). The screens
 /// come at the end (`modern_final`), not here; the same-type bonus and the type after the random factor.
 #[allow(clippy::too_many_arguments)]
-pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: u32, physical: bool, weather: u16, solar_beam: bool) -> u32 {
+pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool) -> u32 {
     if move_type == 9 {
         return 2;
     }
@@ -852,7 +853,7 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
         _ => {}
     }
     if critical {
-        damage *= crit;
+        damage = damage * crit.0 / crit.1;
     }
     damage
 }
@@ -865,7 +866,7 @@ pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, screen: bool) 
         damage = modern_modify(damage, 3, 2);
     }
     for _ in 0..type_steps.max(0) {
-        damage *= 2;
+        damage = damage.saturating_mul(2);
     }
     for _ in type_steps.min(0)..0 {
         damage /= 2;
@@ -1987,6 +1988,10 @@ pub struct Battle {
     /// comparison runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_formula: bool,
+    /// MB-4 (D-303, EM-9): critical hits as the newest games have them: one and a half times, chances 1/24, 1/8,
+    /// 1/2 and always by stage. Only the comparison runner turns it on until 0.8.0 (D-308 2).
+    #[serde(default)]
+    pub modern_crit: bool,
 }
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
@@ -2121,6 +2126,7 @@ impl Battle {
             log_starts: 0,
             split: false,
             modern_formula: false,
+            modern_crit: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2196,6 +2202,7 @@ impl Battle {
             log_starts: 0,
             split: false,
             modern_formula: false,
+            modern_crit: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2267,6 +2274,7 @@ impl Battle {
             log_starts: 0,
             split: false,
             modern_formula: false,
+            modern_crit: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -5136,7 +5144,7 @@ mod tests {
         for (a, d, id, random, stab, steps, want) in cases {
             let mv = &data.moves[id];
             let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
-            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, 2, physical, 0, false);
+            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false);
             assert_eq!(modern_final(base * random / 100, stab, steps, false), want, "{a} -> {d} {id}");
             // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
             let mut fr = if stab { base * 15 / 10 } else { base };
@@ -5148,6 +5156,29 @@ mod tests {
         assert_eq!(modern_modify(100, 3, 2), 150);
         assert_eq!(modern_modify(15, 3, 2), 22, "22.5 rounds half down");
         assert_eq!(modern_modify(17, 1, 2), 8, "8.5 rounds half down");
+    }
+
+    /// MB-4 (D-303): a critical hit is one and a half times (rounded down, before the random factor) in the newest
+    /// games: the six first-run critical cases' damage in the simulator's generation 9 (highest roll), which FireRed's
+    /// two times overshoots in every one.
+    #[test]
+    fn a_modern_critical_hit_is_one_and_a_half_times() {
+        let data = Data::source().with_modern_numbers().unwrap();
+        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0);
+        // (attacker, defender, move, same type, type steps, the simulator's damage)
+        for (a, d, id, stab, steps, want) in [
+            ("Oddish", "Squirtle", "MOVE_ABSORB", true, 1, 48),
+            ("Rattata", "Pidgey", "MOVE_QUICK_ATTACK", true, 0, 54),
+            ("Sandshrew", "Rattata", "MOVE_SLASH", false, 0, 82),
+            ("Rattata", "Pidgey", "MOVE_TACKLE", true, 0, 54),
+            ("Bulbasaur", "Squirtle", "MOVE_VINE_WHIP", true, 1, 80),
+            ("Squirtle", "Charmander", "MOVE_WATER_GUN", true, 1, 84),
+        ] {
+            let mv = &data.moves[id];
+            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false), stab, steps, false);
+            assert_eq!(hit((3, 2)), want, "{id}");
+            assert!(hit((2, 1)) > want, "{id}: FireRed's two times");
+        }
     }
 
     /// D-308 1: a row whose type has no number yet (FAIRY's placeholder -1, as the importer writes CHARM) gives no
