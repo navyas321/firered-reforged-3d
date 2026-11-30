@@ -87,12 +87,13 @@ fn nature(data: &Data, m: &Pokemon) -> String {
 }
 
 /// INFO's facts as label and value (BL-3025 point 1): number, kind, trainer, ID and nature.
-fn info_pairs(data: &Data, m: &Pokemon) -> Vec<(String, String)> {
+/// `player`: the save's name, the original trainer of the player's own Pokémon (all of them today).
+fn info_pairs(data: &Data, m: &Pokemon, player: &str) -> Vec<(String, String)> {
     let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
     vec![
         ("No.".into(), format!("{dex:03}")),
         ("KIND".into(), team_screen::species_name(data, m.species)),
-        ("OT".into(), "RED".into()),
+        ("OT".into(), player.into()),
         ("IDNo.".into(), format!("{:05}", m.ot_id & 0xFFFF)),
         ("NATURE".into(), nature(data, m).to_uppercase()),
     ]
@@ -428,7 +429,7 @@ pub(super) fn draw(
                                 }
                                 // INFO (BL-3025 point 1): each fact as a label and its value, one per row.
                                 Mode::Summary(0) => {
-                                    for (label, value) in info_pairs(data, m) {
+                                    for (label, value) in info_pairs(data, m, session.state.player_name()) {
                                         pair_row(low, &kit, label, value, percent(100.));
                                     }
                                 }

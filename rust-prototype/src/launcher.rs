@@ -759,7 +759,7 @@ mod tests {
     }
 
     fn game() -> Card {
-        Card::Game(Summary { place: "Pallet Town".into(), saved_at: 0, play_seconds: 60, badges: 0, pokedex: 1, team: vec![1], trainer_id: 7 })
+        Card::Game(Summary { place: "Pallet Town".into(), saved_at: 0, play_seconds: 60, badges: 0, pokedex: 1, team: vec![1], trainer_id: 7, player: "RED".into() })
     }
 
     /// Design test 5: entries only when they apply.

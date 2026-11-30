@@ -210,6 +210,7 @@ pub(super) fn read_summary(path: &Path, data: &Data, world: &World) -> Result<su
         pokedex: usize::from(st.pokedex.count(true, st.national_pokedex_enabled())),
         team: st.party.iter().map(|m| m.species).collect(),
         trainer_id: st.trainer_id,
+        player: st.player_name().into(),
     })
 }
 
@@ -946,6 +947,27 @@ mod tests {
         loaded.save_now(&again).unwrap();
         let mut third = Game::new(&world, "pallet");
         assert_eq!(Session::open(save, true, &mut third, &world).state.play(), Play::Free, "never turned into a Story save");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Y-6 (0.10.0 S-3): the save keeps the player's and the rival's names; a save without them says RED and BLUE; a
+    /// save card names its player; the rival trainer is called by the rival's name.
+    #[test]
+    fn the_save_keeps_the_names() {
+        let world = world();
+        let dir = std::env::temp_dir().join(format!("fr3d-names-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("named.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        assert_eq!((session.state.player_name(), session.state.rival_name()), ("RED", "BLUE"), "none chosen yet");
+        (session.state.player_name, session.state.rival_name) = (Some("FIRE".into()), Some("GARY".into()));
+        session.save_now(&game).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let loaded = Session::open(save.clone(), true, &mut again, &world);
+        assert_eq!((loaded.state.player_name(), loaded.state.rival_name()), ("FIRE", "GARY"));
+        assert_eq!(read_summary(&save, &loaded.data, &world).unwrap().player, "FIRE");
+        assert_eq!(loaded.data.trainer(326).unwrap().label(loaded.state.rival_name()), "RIVAL GARY");
         let _ = std::fs::remove_dir_all(dir);
     }
 

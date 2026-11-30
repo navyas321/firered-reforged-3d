@@ -1298,8 +1298,7 @@ fn accuracy_roll_with(
     true
 }
 
-/// The player's name in FireRed's lines ({B_PLAYER_NAME}). The save keeps no name yet (there is no naming screen),
-/// so every line says FireRed's default, from this one place.
+/// FireRed's default player name ({B_PLAYER_NAME} with none chosen); the save's own is core::State::player_name.
 pub const PLAYER_NAME: &str = "RED";
 
 /// sText_PkmnGainedEXP (battle_message.c 53), Cmd_getexp's line for each Pokémon given experience: "{B_BUFF1}
@@ -2993,9 +2992,9 @@ impl Battle {
     }
     /// givepaydaymoney's line (sText_PlayerPickedUpMoney, "{B_PLAYER_NAME} picked up ¥{B_BUFF1}!"), said at the win
     /// while the battle is on screen (the field's say_battle_end); give_payday pays it after. None when none scattered.
-    pub fn payday_line(&self) -> Option<String> {
+    pub fn payday_line(&self, player: &str) -> Option<String> {
         let coins = u32::from(self.payday_money) * if self.prize_doubled { 2 } else { 1 };
-        (coins != 0).then(|| format!("{PLAYER_NAME} picked up {}!", crate::money(coins)))
+        (coins != 0).then(|| format!("{player} picked up {}!", crate::money(coins)))
     }
     /// The player's action that is not a move (a run that failed, a ball thrown): ClearFuryCutterDestinyBondGrudge
     /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing

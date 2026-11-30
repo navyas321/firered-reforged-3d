@@ -142,7 +142,8 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
     beats
 }
 
-/// A wild battle's opening (start_beats_from with its one line).
+/// A wild battle's opening (start_beats_from with its one line), for the tests.
+#[cfg(test)]
 pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
     start_beats_from(&opening_lines(None, foe), own, &[])
 }
@@ -421,7 +422,7 @@ pub(super) fn run(
         let foe = screen.battle.mons[1].name.clone();
         let own = screen.battle.mons[0].name.clone();
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
-        let player = firered_native_prototype::battle::PLAYER_NAME;
+        let player = session.state.player_name();
         let after: Vec<String> = if screen.battle.first_battle {
             OAK_FIRST_BATTLE_START.iter().map(|l| l.replace("{B_PLAYER_NAME}", player)).collect()
         } else {

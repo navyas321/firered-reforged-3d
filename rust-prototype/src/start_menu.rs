@@ -695,7 +695,7 @@ pub(super) fn draw(
     let this_game = {
         let st = &session.state;
         let badges = (0..8u16).filter(|i| st.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + i)).count();
-        save_facts(badges, usize::from(st.pokedex.count(true, st.national_pokedex_enabled())), st.play_seconds)
+        save_facts(st.player_name(), badges, usize::from(st.pokedex.count(true, st.national_pokedex_enabled())), st.play_seconds)
     };
     let save_cards: Vec<(String, String, String)> = if menu.picking.is_some() {
         (1..=super::files::MANUAL)
@@ -744,7 +744,9 @@ pub(super) fn draw(
             .with_children(|m| {
                 for (i, e) in list.iter().enumerate() {
                     let (icon, accent) = e.icon();
-                    parts::menu_button(m, &kit, e.label(), icon, accent, i == cursor, Accent::Flame);
+                    // FireRed's menu names the player by the save's name (Y-6).
+                    let label = if *e == Entry::Player { session.state.player_name() } else { e.label() };
+                    parts::menu_button(m, &kit, label, icon, accent, i == cursor, Accent::Flame);
                 }
             });
             parts::help_line(root, &kit, help);
@@ -877,8 +879,8 @@ pub(super) fn save_menu_mouse(
 }
 
 /// FireRed's facts beside SAVE's question, for the game being saved: PLAYER, BADGES, POKéDEX, TIME.
-pub(super) fn save_facts(badges: usize, pokedex: usize, play_seconds: u64) -> Vec<(&'static str, String)> {
-    vec![("PLAYER", "RED".into()), ("BADGES", badges.to_string()), ("POKéDEX", pokedex.to_string()), ("TIME", play_clock(play_seconds))]
+pub(super) fn save_facts(player: &str, badges: usize, pokedex: usize, play_seconds: u64) -> Vec<(&'static str, String)> {
+    vec![("PLAYER", player.into()), ("BADGES", badges.to_string()), ("POKéDEX", pokedex.to_string()), ("TIME", play_clock(play_seconds))]
 }
 
 /// Play time as hours and minutes ("3:42"), as FireRed's Trainer Card writes it.
@@ -971,7 +973,7 @@ mod tests {
     /// FireRed's box beside SAVE's question (BL-3025 point 6): the game being saved, in FireRed's order.
     #[test]
     fn save_s_box_shows_firered_s_four_facts() {
-        let f = save_facts(2, 15, 3 * 3600 + 42 * 60 + 9);
+        let f = save_facts("RED", 2, 15, 3 * 3600 + 42 * 60 + 9);
         let want: Vec<(&str, String)> = vec![("PLAYER", "RED".into()), ("BADGES", "2".into()), ("POKéDEX", "15".into()), ("TIME", "3:42".into())];
         assert_eq!(f, want);
     }
@@ -982,7 +984,7 @@ mod tests {
     #[test]
     fn save_s_menu_asks_what_each_save_needs() {
         use super::super::files::{Card, Summary};
-        let game = Summary { place: "Route 4".into(), saved_at: 0, play_seconds: 72 * 60, badges: 1, pokedex: 9, team: vec![1], trainer_id: 5 };
+        let game = Summary { place: "Route 4".into(), saved_at: 0, play_seconds: 72 * 60, badges: 1, pokedex: 9, team: vec![1], trainer_id: 5, player: "RED".into() };
         assert_eq!(pick(2, &Card::Empty, false), Pick::SaveNow);
         assert_eq!(pick(2, &Card::Game(game.clone()), true), Pick::Ask(SaveAsk::Firered(2)));
         assert_eq!(pick(2, &Card::Game(game.clone()), false), Pick::Ask(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into())));
