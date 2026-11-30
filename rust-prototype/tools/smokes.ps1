@@ -6,8 +6,9 @@
 #   ./tools/smokes.ps1 -Parallel 1                                   # one at a time
 #   ./tools/smokes.ps1 -Only 'team-smoke','pad-smoke' -Quick         # what tools/quick.ps1 does
 # Memory (BL-3133): a game starts only with 6 GB of commit free (it waits, up to 20 minutes); a run that dies
-# with 'memory allocation ... failed' in its kept errors log is reported OUT OF MEMORY, never as a pass or a smoke
-# failure, and the set exits 1; any other fail-fast abort (0xC0000409) is a failure, named as an abort. Each game holds about 3 GB, so two at a time by default.
+# with 'memory allocation ... failed' in its kept errors log, or with exit -1073740791 (0xC0000409, LG-19), is reported
+# OUT OF MEMORY, never as a pass or a smoke failure, and the set exits 1. Each game holds about 3 GB, so two at a time by default.
+# The set is one heavy job under the machine lock (tools/pc-lock.ps1, LG-19).
 param(
     [string]$Exe,
     [string]$Assets,
@@ -73,6 +74,15 @@ if ($Assets) {
     if ($missing) { throw "smokes.ps1: $Assets\assets lacks $($missing -join ', ') (Setup's import of the ROM puts them there)" }
 }
 function Get-FreeCommitGB { [Math]::Round((Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB, 1) }
+# The machine lock (LG-19, tools/pc-lock.ps1): a smoke SET is one heavy job, taken once for the whole set (the runs it
+# starts share it through FR3D_PC_LOCK_HELD). Under tools/quick.ps1, which already holds it, this shares it too. The disk
+# and the exe are checked here; the commit wait stays per start, below.
+. (Join-Path $PSScriptRoot 'pc-lock.ps1')
+$pcLock = Enter-PcLock -Slot heavy -Job "smoke set ($(if ($Only) { $Only -join ', ' } else { 'all' }))"
+if ($pcLock.Owned) {
+    try { Assert-PcPreflight -Path $root -MinCommitGB 0 -Files @($(if ($Exe) { $Exe } else { Join-Path $root 'target/release/firered-native-prototype.exe' })) } catch { Exit-PcLock $pcLock; throw "smokes.ps1: $($_.Exception.Message)" }
+}
+try {
 # One job per run, at most $Parallel at a time. A job returns what happened instead of throwing.
 $job = {
     param($run, $how)
@@ -141,14 +151,14 @@ while ($pending.Count -or $running) {
         $row.message = if ($out) { $out.message } else { 'the job returned nothing' }
         if ($row.message -match 'exit code (-?\d+)') { $row.exit_code = [int]$Matches[1] }
         $kept = if ($row.message -match 'kept: \*\.(failed-[\d-]+)\.\* in (.+?)\)') { Get-ChildItem $Matches[2] -Filter "*errors.$($Matches[1])*" -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
-        $allocFailed = $kept -and (Select-String -Path $kept.FullName -Pattern 'memory allocation of \d+ bytes failed' -Quiet)
+        # LG-19: exit -1073740791 (0xC0000409) is out of memory too, as is the allocation line.
+        $allocFailed = ($kept -and (Select-String -Path $kept.FullName -Pattern 'memory allocation of \d+ bytes failed' -Quiet)) -or $row.exit_code -eq -1073740791
         if ($allocFailed) {
             $line = "$($s.Label) OUT OF MEMORY (not a smoke result; free commit $($entry.free) GB at its start, $(Get-FreeCommitGB) GB now): $($row.message)"
             $row.out_of_memory = $true
             $oom++
         } else {
-            $abort = if ($row.exit_code -eq -1073740791) { ' (aborted, 0xC0000409)' } else { '' }
-            $line = "$($s.Label) FAILED$($abort): $($row.message)"
+            $line = "$($s.Label) FAILED: $($row.message)"
             $failed++
         }
     }
@@ -203,4 +213,5 @@ $file = Join-Path $runDir 'smokes-summary.json'
 [IO.File]::WriteAllText($file, ($summary | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
 Write-Output "out of memory (not smoke results): $oom"
 Write-Output "smokes failed: $failed of $($smokes.Count) in $($summary.seconds) s, $Parallel at a time (summary: $file)"
+} finally { Exit-PcLock $pcLock }
 if ($failed -or $oom) { exit 1 }

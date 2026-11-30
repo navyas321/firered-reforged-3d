@@ -76,8 +76,8 @@ try {
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         Write-Output ('{0,-12} {1}' -f $case, $said)
     }
-    # At most three at once: five stand-ins that each stay for two seconds, started side by side, each
-    # noting how many are alive when it starts. More than three alive means the runner's slots do not hold.
+    # At most two at once (LG-19): five stand-ins that each stay for two seconds, started side by side, each
+    # noting how many are alive when it starts. More than two alive means the runner's slots do not hold.
     $alive = Join-Path $top 'alive'
     New-Item -ItemType Directory -Force $alive | Out-Null
     $slow = Join-Path $top 'slow.ps1'
@@ -107,7 +107,7 @@ Remove-Item $mine -Force
     $ok = @($side | Where-Object { $_ -eq 'passed' }).Count
     Write-Output ('{0,-12} {1} of 5 passed, most at once {2}' -f 'slots', $ok, $most)
     if ($ok -ne 5) { $wrong += "slots: only $ok of 5 side-by-side runs passed ($(@($side | Where-Object { $_ -ne 'passed' }) -join '; '))" }
-    if ($most -gt 3) { $wrong += "slots: $most runs were alive at once (the limit is 3)" }
+    if ($most -gt 2) { $wrong += "slots: $most runs were alive at once (the limit is 2)" }
     # A run whose arguments name no test mode, or ask for fullscreen, is refused before anything starts:
     # it would be an ordinary, visible game (2026-11-29). The stand-in must never have been started.
     $mark = Join-Path $top 'started.txt'
@@ -150,4 +150,4 @@ Remove-Item $mine -Force
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick; at most three runs at once; no run without a test mode or with --fullscreen; a device lost at start is tried again once and no more'
+Write-Output 'run-smoke.ps1: an old or foreign result never passes for a new run; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost at start is tried again once and no more'
