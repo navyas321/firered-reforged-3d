@@ -1151,7 +1151,7 @@ fn main() {
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .add_systems(PostUpdate, display::pointer)
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky).chain())
-        .add_systems(Update, (model_fx::attach, model_fx::drive).chain().after(letsgo_material::swap))
+        .add_systems(Update, (model_fx::attach, model_fx::drive, model_fx::gas_visibility).chain().after(letsgo_material::swap))
         .add_systems(PostUpdate, model_fx::joints.after(bevy::app::AnimationSystems).before(bevy::transform::TransformSystems::Propagate))
         .add_systems(
             Update,

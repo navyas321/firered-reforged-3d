@@ -15,7 +15,7 @@ use super::*;
 use crate::letsgo_material::{FieldMaterial, LgSeen, LgOwners, F_EYE, F_FLAME_MOVES, KIND_CHAR, KIND_FIRE, KIND_GAS};
 /// The importer's bit for the eye picture's slot (t4).
 const F_T4: u32 = 16;
-use bevy::gltf::{GltfMaterialExtras, GltfMaterialName, GltfSceneExtras};
+use bevy::gltf::{GltfMaterialExtras, GltfMaterialName, GltfMeshName, GltfSceneExtras};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -84,6 +84,8 @@ pub(super) struct Loop {
     pub materials: HashMap<String, HashMap<String, Track>>,
     /// Per joint name, its scale keys.
     pub joint_scale: HashMap<String, Vec<(f32, [f32; 3])>>,
+    /// Meshes the loop clip holds hidden for its whole length (a fixed visibility flag of 0).
+    pub hidden: HashSet<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -94,6 +96,9 @@ pub(super) struct Motion {
     pub blink: Vec<BlinkStep>,
     pub clips: HashMap<String, ClipEyes>,
     pub loop_clip: Option<Loop>,
+    /// Per body clip, the meshes it holds hidden (a fixed visibility flag of 0 in the clip's own file): Koffing's and
+    /// Weezing's first gas is hidden in every clip, Koffing's second one in its attack.
+    pub clip_hidden: HashMap<String, HashSet<String>>,
 }
 
 impl Motion {
@@ -159,9 +164,25 @@ impl Motion {
                     out.joint_scale.insert(joint.clone(), keys);
                 }
             }
+            // A clip layer drives only what the pack's config mask lists for it (ruled): the loop layer's mask lists material
+            // values and joints, so visibility is read from the loop clip only if its mask ever lists any.
+            let lists_visibility = l["mask"]["visibility"].as_array().is_some_and(|a| !a.is_empty());
+            for (mesh, tr) in l["visibility"].as_object().into_iter().flatten().filter(|_| lists_visibility) {
+                if tr["kind"].as_u64() == Some(1) && tr["keys"][0][1].as_i64() == Some(0) {
+                    out.hidden.insert(mesh.clone());
+                }
+            }
             (out.frames > 0. && (!out.materials.is_empty() || !out.joint_scale.is_empty())).then_some(out)
         });
-        Some(Motion { pack: m["pack"].as_str().unwrap_or("").to_string(), eyes, blink, clips, loop_clip })
+        let mut clip_hidden: HashMap<String, HashSet<String>> = HashMap::new();
+        for (clip, meshes) in m["loop"]["body_clip_visibility"].as_object().into_iter().flatten() {
+            for (mesh, tr) in meshes.as_object().into_iter().flatten() {
+                if tr["kind"].as_u64() == Some(1) && tr["keys"][0][1].as_i64() == Some(0) {
+                    clip_hidden.entry(clip.clone()).or_default().insert(mesh.clone());
+                }
+            }
+        }
+        Some(Motion { pack: m["pack"].as_str().unwrap_or("").to_string(), eyes, blink, clips, loop_clip, clip_hidden })
     }
 
     /// Whether this model's eyes blink: it has an eye layer and the pack's blink states (EB-3). A model with an eye material
@@ -365,6 +386,8 @@ pub(super) struct Fx {
     motion: Arc<Motion>,
     parts: Vec<Part>,
     joints: Vec<(Entity, String)>,
+    /// The gas meshes (entity, the pack's mesh name), shown or hidden by the clip playing.
+    gas_meshes: Vec<(Entity, String)>,
     blink: BlinkClock,
     /// Where in the loop this instance starts, so two of a kind are never in step.
     phase: f32,
@@ -430,7 +453,7 @@ pub(super) fn attach(
     roots: Query<(Entity, &models::Character), (Without<Fx>, Without<FxNone>)>,
     children: Query<&Children>,
     scene_extras: Query<&GltfSceneExtras>,
-    meshes: Query<(&MeshMaterial3d<FieldMaterial>, Option<&GltfMaterialName>, Option<&GltfMaterialExtras>)>,
+    meshes: Query<(&MeshMaterial3d<FieldMaterial>, Option<&GltfMaterialName>, Option<&GltfMaterialExtras>, Option<&GltfMeshName>)>,
     pending: Query<(), (With<GltfMaterialExtras>, Without<LgSeen>)>,
     names: Query<&Name>,
     mut field: ResMut<Assets<FieldMaterial>>,
@@ -453,7 +476,7 @@ pub(super) fn attach(
         if test.off {
             // As before this change: nothing moves and the gas is not drawn.
             for e in &all {
-                if meshes.get(*e).is_ok_and(|(h, _, _)| field.get(&h.0).is_some_and(|m| m.extension.p.kind == KIND_GAS)) {
+                if meshes.get(*e).is_ok_and(|(h, _, _, _)| field.get(&h.0).is_some_and(|m| m.extension.p.kind == KIND_GAS)) {
                     c.entity(*e).insert(Visibility::Hidden);
                 }
             }
@@ -467,9 +490,15 @@ pub(super) fn attach(
             continue;
         };
         let mut parts: Vec<Part> = Vec::new();
+        let mut gas_meshes: Vec<(Entity, String)> = Vec::new();
         for e in &all {
-            let Ok((handle, name, mat_extras)) = meshes.get(*e) else { continue };
+            let Ok((handle, name, mat_extras, mesh_name)) = meshes.get(*e) else { continue };
             let Some(name) = name.map(|n| n.0.clone()) else { continue };
+            if let (Some(mn), Ok((h, ..))) = (mesh_name, meshes.get(*e)) {
+                if field.get(&h.0).is_some_and(|m| m.extension.p.kind == KIND_GAS) {
+                    gas_meshes.push((*e, mn.0.clone()));
+                }
+            }
             // This material is already the instance's own copy (a second mesh of one material).
             if let Some(p) = parts.iter().find(|p| p.name == name) {
                 c.entity(*e).insert(MeshMaterial3d(p.handle.clone()));
@@ -508,7 +537,7 @@ pub(super) fn attach(
         }
         let seed = seed_of(root, &motion.pack);
         let phase = Rng::new(seed ^ 7).next_f32() * motion.loop_clip.as_ref().map_or(0., |l| l.frames / l.fps.max(1.));
-        c.entity(root).insert(Fx { motion, parts, joints, blink: BlinkClock::new(seed, time.elapsed_secs()), phase });
+        c.entity(root).insert(Fx { motion, parts, joints, gas_meshes, blink: BlinkClock::new(seed, time.elapsed_secs()), phase });
     }
 }
 
@@ -587,6 +616,33 @@ pub(super) fn drive(
                 }
                 if let Some(v) = want_b {
                     p.fx_b = v;
+                }
+            }
+        }
+    }
+}
+
+/// A gas mesh the clip playing holds hidden is hidden (the pack's own fixed visibility flags, per body clip and in the loop):
+/// Koffing's and Weezing's first gas is never drawn, Koffing's second is not in its attack. A keyed visibility track of
+/// the loop clip (Weezing's second gas) is not applied: the config's mask for the loop layer does not list visibility.
+pub(super) fn gas_visibility(
+    test: Res<FxTest>,
+    fx: Query<(Entity, &Fx)>,
+    playing: Query<(&AnimationPlayer, &models::Playback)>,
+    mut vis: Query<&mut Visibility>,
+) {
+    if test.off {
+        return;
+    }
+    let clips: HashMap<Entity, usize> = playing.iter().map(|(p, pb)| pb.playing(p)).map(|(e, i, _)| (e, i)).collect();
+    for (e, fx) in &fx {
+        let name = CLIP_NAMES[clips.get(&e).copied().unwrap_or(0).min(5)];
+        for (mesh_entity, mesh) in &fx.gas_meshes {
+            let hidden = fx.motion.loop_clip.as_ref().is_some_and(|l| l.hidden.contains(mesh)) || fx.motion.clip_hidden.get(name).is_some_and(|h| h.contains(mesh));
+            let want = if hidden { Visibility::Hidden } else { Visibility::Inherited };
+            if let Ok(mut v) = vis.get_mut(*mesh_entity) {
+                if *v != want {
+                    *v = want;
                 }
             }
         }
@@ -763,6 +819,21 @@ mod tests {
         assert!(Motion::read(r#"{"other":1}"#).is_none());
         let no_layer = Motion::read(r#"{"lg_motion":{"pack":"x","eye_layer":{},"blink":null,"clips":{}}}"#).unwrap();
         assert!(!no_layer.blinks() && no_layer.loop_clip.is_none());
+    }
+
+    #[test]
+    fn a_layer_drives_only_what_its_mask_lists() {
+        let text = |mask: &str| format!(r#"{{"lg_motion":{{"pack":"x","eye_layer":{{}},"clips":{{}},"loop":{{"frames":10,"fps":30,"mask":{mask},
+          "materials":{{"M":{{"transU":{{"kind":2,"keys":[[0,0.0]]}}}}}},"joints":{{}},
+          "visibility":{{"meshA":{{"kind":1,"keys":[[0,0]]}}}},
+          "body_clip_visibility":{{"Idle":{{"meshA":{{"kind":1,"keys":[[0,0]]}},"meshB":{{"kind":1,"keys":[[0,1]]}}}}}}}}}}}}"#);
+        // The loop layer's mask lists no visibility: its visibility track is not applied; the body clip's flag is.
+        let m = Motion::read(&text(r#"{"bones":[],"values":{}}"#)).unwrap();
+        assert!(m.loop_clip.unwrap().hidden.is_empty());
+        assert!(m.clip_hidden["Idle"].contains("meshA") && !m.clip_hidden["Idle"].contains("meshB"));
+        // A mask that did list visibility would apply it.
+        let m = Motion::read(&text(r#"{"bones":[],"values":{},"visibility":["meshA"]}"#)).unwrap();
+        assert!(m.loop_clip.unwrap().hidden.contains("meshA"));
     }
 
     /// Every imported Pokemon model (skipped when there are none): its data reads, and the time it takes is reported.

@@ -126,6 +126,28 @@ def test_imported_gas_and_flames_name_what_the_game_reads():
         assert fire and all(n in loop['materials'] for n in fire), (key, fire)
 
 
+# The rule (ruled 2026-11-30): a clip layer drives only what the pack's own config mask lists for that layer. Over the 151
+# kinds, the tracks that MOVE in a layer's clip and that the layer's mask does not list; the three gas kinds' own counts.
+UNLISTED_TOTAL = {('eye01', 'values'): 2, ('eye01', 'bones'): 3, ('eye01', 'visibility'): 0,
+                  ('loop01', 'values'): 0, ('loop01', 'bones'): 0, ('loop01', 'visibility'): 6}
+UNLISTED_GAS = {92: 0, 109: 0, 110: 6}   # GASTLY, KOFFING, WEEZING: moving visibility tracks in loop01 the mask does not list
+
+
+def test_tracks_a_layers_mask_does_not_list_are_counted_not_applied():
+    if not ROMFS:
+        return
+    total, gas = {}, {}
+    for dex, pack, mo in _game_packs():
+        for layer, c in lg_motion.unlisted_tracks(mo).items():
+            for k, v in c.items():
+                total[(layer, k)] = total.get((layer, k), 0) + v
+            if dex in UNLISTED_GAS:
+                gas[dex] = gas.get(dex, 0) + c['visibility'] + c['values'] + c['bones']
+    print('unlisted tracks over the 151 kinds:', total, 'gas kinds:', gas)
+    assert total == UNLISTED_TOTAL, total
+    assert gas == UNLISTED_GAS, gas
+
+
 if __name__ == '__main__':
     for k, v in list(globals().items()):
         if k.startswith('test_'):

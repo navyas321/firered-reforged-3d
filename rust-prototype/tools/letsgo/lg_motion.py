@@ -274,6 +274,24 @@ def _loop(motion, m):
                          'their packing is not read (8 frames a byte fits the counts).'))
 
 
+def unlisted_tracks(motion):
+    """The tracks in a layer's clip that the layer's own mask does not list (the rule: a clip layer drives only what the pack's
+    config mask lists for it; the import and the game apply nothing else). Counted for the two layers the import reads, eye01
+    and loop01: {layer: {'values': material values keyed in the clip but not listed, 'bones': bones keyed but not listed,
+    'visibility': visibility tracks that change over the clip (a mask lists none)}}. Fixed tracks (a value held, as clips hold every material value) are not counted. A number, so the next surprise is a count and not a look."""
+    out = {}
+    for layer, clip in (('eye01', motion['eye_clip']), ('loop01', motion['loop_clip'])):
+        if not clip:
+            continue
+        mask = motion['layers'].get(layer) or dict(bones=[], values={})
+        moves = lambda keys: len({tuple(v) if isinstance(v, (list, tuple)) else v for _, v in keys}) > 1
+        values = sum(1 for mn, tr in clip['mats'].items() for p, (k, keys) in tr.items() if p not in mask['values'].get(mn, ()) and moves(keys))
+        bones = sum(1 for b, tr in clip['bones'].items() if b not in mask['bones'] and any(moves(tr[k]) for k in ('scale', 'rot', 'trans') if tr.get(k)))
+        vis = sum(1 for k, keys in clip['vis'].values() if moves(keys))
+        out[layer] = dict(values=values, bones=bones, visibility=vis)
+    return out
+
+
 def attach(g, m, texdir, motion, written, flip_v):
     """Write the data into the glb being made (g): lg_eye in each eye material's extras, lg_motion in the scene's."""
     import char2glb
