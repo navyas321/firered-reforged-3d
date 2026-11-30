@@ -421,6 +421,76 @@ def material_rules(m, mat, texdir, tn, poly, cols, flip_v):
     return tn, (tu, tv), cut, blend
 
 
+def face_joint(bones):
+    """The joint FT-8 measures the face by: the head ('Head', else the shortest other name with 'head' in it that is not
+    an effect locator or a mesh bone), else the waist ('Waist'), else the root. Returns (index, 'head' | 'waist' | 'root')."""
+    names = [b['name'] for b in bones]
+    if 'Head' in names:
+        return names.index('Head'), 'head'
+    heads = [n for n in names if 'head' in n.lower() and not n.lower().startswith('eff') and 'Skin' not in n]
+    if heads:
+        return names.index(sorted(heads, key=len)[0]), 'head'
+    if 'Waist' in names:
+        return names.index('Waist'), 'waist'
+    return 0, 'root'
+
+
+def joint_worlds(bones, bind, anim, frame):
+    """Every joint's world matrix at `frame` of `anim` (bones the clip does not move keep their bind transform), as
+    posed() builds them for the vertices."""
+    local = []
+    for i, b in enumerate(bones):
+        t, q, sc = bind[i]
+        tr = anim['bones'].get(b['name']) if anim else None
+        if tr:
+            t, q, sc = sample(tr['trans'], frame) or t, sample(tr['rot'], frame) or q, sample(tr['scale'], frame) or sc
+        local.append(trs_matrix(t, q, sc))
+    world = [None] * len(bones)
+    def w(i):
+        if world[i] is None:
+            par = bones[i]['parent']
+            world[i] = (w(par) @ local[i]) if 0 <= par < len(bones) and par != i else local[i]
+        return world[i]
+    return [w(i) for i in range(len(bones))]
+
+
+# FT-8: a clip whose face turns less than this (degrees, highest against lowest) keeps its first frame.
+LEVEL_STILL_DEG = 0.5
+
+
+def face_pitch(rest, posed_world):
+    """The face's angle off level (degrees, + up, - down): the model's forward (+z) carried by the joint's turn away
+    from its rest pose, so the rest pose counts as level (research/gastly-facts.md section 7 (d))."""
+    def rot(mtx):
+        r = mtx[:3, :3]
+        return r / np.cbrt(abs(np.linalg.det(r)) or 1.0)
+    d = rot(posed_world) @ rot(rest).T @ np.array([0.0, 0.0, 1.0])
+    d /= np.linalg.norm(d) or 1.0
+    return math.degrees(math.asin(max(-1.0, min(1.0, d[1]))))
+
+
+def most_level_moment(bones, bind, idle):
+    """FT-8: the moment of the Idle clip (seconds) at which the face joint is closest to its rest direction, every frame
+    of the clip looked at, the earliest of equals. A clip whose face turns less than LEVEL_STILL_DEG keeps 0.
+    Returns dict(t, joint, joint_kind, pitch_t0, pitch).
+    """
+    ji, kind = face_joint(bones)
+    rest = joint_worlds(bones, bind, None, None)[ji]
+    last = max(0, int(idle['frames']) - 1)
+    fps = float(idle['fps']) or 30.0
+    pitches = [face_pitch(rest, joint_worlds(bones, bind, idle, f)[ji]) for f in range(last + 1)]
+    best = min(range(len(pitches)), key=lambda f: (abs(pitches[f]), f))
+    if max(pitches) - min(pitches) < LEVEL_STILL_DEG:
+        best = 0
+    return dict(t=round(best / fps, 4), joint=bones[ji]['name'], joint_kind=kind, pitch_t0=round(pitches[0], 1), pitch=round(pitches[best], 1))
+
+
+def portrait_moment(m, bones, bind, idle):
+    """FT-8, a Pokemon-only rule (MR-8): the moment of the idle a portrait holds, for a Pokemon model; None for any other
+    (a person's import is unchanged). Nothing in the model file changes; the importer writes it to the manifest."""
+    return most_level_moment(bones, bind, idle) if is_pokemon_model(m) else None
+
+
 def travel_speed(a):
     tr = (a['bones'].get('Origin') or {}).get('trans')
     if not tr or len(tr) < 2: return 0.0
@@ -570,9 +640,11 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     idle_s = None
     float_m = 0.0
     check_m = []
+    portrait = None
     if clips.get('Idle') is not None:
         a = clips['Idle'][0]
         idle_s = round(max(1, a['frames'] - 1) / float(a['fps']), 4)
+        portrait = portrait_moment(m, bones, bind, a)
     if target_height or size_rule:
         # One height measure everywhere (D-34): the whole Pokemon (every PokeDefault mesh, not a flame,
         # gas or other effect; the largest mesh alone is not always the body) posed at every frame of
@@ -706,7 +778,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
-                walk_touch_m=walk_touch, field_low_m=field_low)
+                walk_touch_m=walk_touch, field_low_m=field_low, portrait=portrait)
 
 if __name__ == '__main__':
     a = sys.argv[1:]

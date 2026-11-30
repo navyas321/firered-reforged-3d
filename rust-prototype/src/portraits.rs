@@ -85,6 +85,8 @@ pub(super) struct Portraits {
     /// Each camera's aim point and the height of its view in metres.
     aim: Vec<(Vec3, f32)>,
     models: Vec<Entity>,
+    /// FT-8: the moment of each model's idle its portrait holds (seconds), where the face is most level.
+    holds: Vec<f32>,
     cameras: Vec<Entity>,
     phase: Phase,
     frames: u32,
@@ -157,6 +159,7 @@ impl Portraits {
             self.drawn.push(None);
             self.aim.push((centre, h * 4.));
             self.models.push(model);
+            self.holds.push(catalog.portrait_s(key));
             self.cameras.push(camera);
         }
         // Nothing to draw (no kind has a model): the fallbacks are the pictures.
@@ -342,9 +345,11 @@ pub(super) fn update(
             if portraits.frames == 0 {
                 // One pose for both passes and the copy (BL-3106): an idle that moves between the measure and the
                 // final picture (CATERPIE, measured crouched, drawn upright) put a head over the edge.
-                for e in &portraits.models {
+                // FT-8: the moment held is where the face is most level, worked out by the import for every kind (0, the
+                // first frame, for an import from before it).
+                for (e, t) in portraits.models.iter().zip(&portraits.holds) {
                     if let Ok((mut r, _)) = roots.get_mut(*e) {
-                        r.hold_at(0.);
+                        r.hold_at(*t);
                     }
                 }
                 // Generously framed from where the model's parts are: the meshes' resting boxes and the posed
