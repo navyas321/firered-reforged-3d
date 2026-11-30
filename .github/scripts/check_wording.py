@@ -11,7 +11,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FILES = ['README.md', '.github/release/NOTES.md', 'installer/src/ui.rs', 'rust-prototype/src/main.rs',
-         'rust-prototype/src/gamepad.rs', 'rust-prototype/src/battle_screen.rs']
+         'rust-prototype/src/gamepad.rs', 'rust-prototype/src/battle_screen.rs', 'rust-prototype/src/launcher.rs',
+         'rust-prototype/src/start_menu.rs']
 # Only string literals are checked in source files, so code comments can say what they need to.
 RUST_STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 
@@ -25,6 +26,15 @@ BANNED = [
     (r'\b(easy|simple) to (install|update|use|remove)\b', 'claim instead of fact: say what to do'),
     (r'\bsimply\b', 'filler word'),
     (r'[\U0001F300-\U0001FAFF☀-➿⭐✅❌]', 'emoji'),
+    # D-281 (launcher design section 11, V3-1 and test 5): the save recycle bin is gone; nothing offers kept copies.
+    (r'\b(recycle bin|earlier copies|put back)\b', 'the save recycle bin is gone (D-281): say nothing of kept copies'),
+]
+
+# The only texts that may name the bin: the 0.7.4 note saying it is gone, and the game's one line at the start
+# that moved the old copies (V3-6). Matched by their start, so a reworded line is checked again.
+ALLOWED = [
+    '- **Deleting a save is for good, and the SAVE RECYCLE BIN is gone.**',
+    'The SAVE RECYCLE BIN is gone. Its old copies are in the folder',
 ]
 
 
@@ -46,6 +56,8 @@ def main():
         if not path.exists():
             continue
         for n, text in texts(path):
+            if any(text.strip().strip('"').startswith(a) for a in ALLOWED):
+                continue
             for pattern, why in BANNED:
                 m = re.search(pattern, text, re.IGNORECASE)
                 if m:
