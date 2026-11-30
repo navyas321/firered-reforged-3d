@@ -145,9 +145,28 @@ def added_moves(src, dex, species):
     return out
 
 
-def untyped(added):
-    """The added moves whose type has no number in TYPES yet (FAIRY's ten until EM-15 adds the type)."""
-    return sorted(name for name, row in added.items() if row['type'] == -1)
+def fire_move_row(sid, row):
+    """One of FireRed's moves in Modern's table: its newest power, accuracy (None: never misses), PP, category and
+    priority, and its type by name with the number of TYPES. A move the newest games made FAIRY (CHARM, SWEET KISS,
+    MOONLIGHT) is FAIRY under Modern by the owner's word (A-111, D-308 1): type_name FAIRY and the placeholder -1, as
+    the added moves have, until EM-15 gives FAIRY its number (untyped() names it)."""
+    acc = field(row, 'accuracy')
+    tname = field(row, 'type').strip('"')
+    return {
+        'showdown': sid,
+        'power': int(field(row, 'basePower')),
+        'accuracy': None if acc == 'true' else int(acc),
+        'pp': int(field(row, 'pp')),
+        'type': TYPES.index(tname) if tname in TYPES else -1, 'type_name': tname.upper(),
+        'category': field(row, 'category').strip('"'),
+        'priority': int(field(row, 'priority')),
+    }
+
+
+def untyped(rows):
+    """The rows whose type has no number in TYPES yet (FAIRY's: three FireRed moves and ten added ones until EM-15
+    adds the type)."""
+    return sorted(name for name, row in rows.items() if row['type'] == -1)
 
 
 def write(path, text):
@@ -171,7 +190,6 @@ def main():
     fr = json.loads(battle_all.read_text(encoding='utf-8'))
     moves_ts = rows((src / 'data/moves.ts').read_text(encoding='utf-8'))
     moves, missing = {}, []
-    fr_type = lambda name: TYPES.index(fr['moves'][name]['type'].removeprefix('TYPE_').title().replace('Mystery', '???')) if isinstance(fr['moves'][name].get('type'), str) else int(fr['moves'][name]['type'])
     for name in fr['moves']:
         if name == 'MOVE_NONE':
             continue
@@ -180,17 +198,7 @@ def main():
         if row is None:
             missing.append(name)
             continue
-        acc = field(row, 'accuracy')
-        moves[name] = {
-            'showdown': sid,
-            'power': int(field(row, 'basePower')),
-            'accuracy': None if acc == 'true' else int(acc),
-            'pp': int(field(row, 'pp')),
-            # FireRed has no FAIRY type: a move the newest games made FAIRY keeps FireRed's type (A-111).
-            'type': fr_type(name) if field(row, 'type').strip('"') == 'Fairy' else TYPES.index(field(row, 'type').strip('"')),
-            'category': field(row, 'category').strip('"'),
-            'priority': int(field(row, 'priority')),
-        }
+        moves[name] = fire_move_row(sid, row)
     if missing:
         sys.exit(f'no Showdown row: {missing}')
     dex = rows((src / 'data/pokedex.ts').read_text(encoding='utf-8'))
@@ -235,8 +243,8 @@ def main():
                    'added_with_code': sum(1 for a in added.values() if a['code'])},
     }, indent=1, sort_keys=True))
     print(f'{len(moves)} moves, {len(species)} kinds, {len(chart)} type-chart rows, {len(added)} added moves')
-    if untyped(added):
-        print(f'type with no number yet (EM-15): {", ".join(untyped(added))}')
+    if untyped(moves) or untyped(added):
+        print(f'type with no number yet (EM-15): {", ".join(untyped(moves) + untyped(added))}')
 
 
 if __name__ == '__main__':

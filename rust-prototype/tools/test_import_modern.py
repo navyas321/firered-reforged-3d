@@ -206,6 +206,50 @@ def test_no_row_ships_without_a_type_number():
         assert im.untyped(added) == ['MOVE_MOONBLAST'], im.untyped(added)
 
 
+FIRE_MOVES = """export const Moves = {
+\tcharm: {
+\t\tnum: 204,
+\t\tname: "Charm",
+\t\tbasePower: 0,
+\t\taccuracy: 100,
+\t\tpp: 20,
+\t\ttype: "Fairy",
+\t\tcategory: "Status",
+\t\tpriority: 0,
+\t},
+\tcurse: {
+\t\tnum: 174,
+\t\tname: "Curse",
+\t\tbasePower: 0,
+\t\taccuracy: true,
+\t\tpp: 10,
+\t\ttype: "Ghost",
+\t\tcategory: "Status",
+\t\tpriority: 0,
+\t},
+};
+"""
+
+
+def test_firered_s_fairy_moves_are_fairy_under_modern():
+    """D-308 1 (A-111): CHARM, SWEET KISS and MOONLIGHT are FAIRY under Modern: type_name FAIRY and the placeholder,
+    named by untyped() with the added moves, never NORMAL; CURSE is GHOST with its number (the newest games')."""
+    rows = im.rows(FIRE_MOVES)
+    out = {'MOVE_CHARM': im.fire_move_row('charm', rows['charm']), 'MOVE_CURSE': im.fire_move_row('curse', rows['curse'])}
+    assert (out['MOVE_CHARM']['type'], out['MOVE_CHARM']['type_name']) == (-1, 'FAIRY'), out['MOVE_CHARM']
+    assert (out['MOVE_CURSE']['type'], out['MOVE_CURSE']['type_name']) == (im.TYPES.index('Ghost'), 'GHOST')
+    assert out['MOVE_CURSE']['accuracy'] is None
+    assert im.untyped(out) == ['MOVE_CHARM']
+    # The whole generated table, when there is one: all thirteen FAIRY rows are named (three FireRed, ten added).
+    table = pathlib.Path(__file__).resolve().parent.parent / 'data' / 'modern.json'
+    if table.exists() and 'Fairy' not in im.TYPES:
+        import json
+        t = json.loads(table.read_text(encoding='utf-8'))
+        fire, added = im.untyped(t['moves']), im.untyped(t.get('added_moves', {}))
+        assert fire == ['MOVE_CHARM', 'MOVE_MOONLIGHT', 'MOVE_SWEET_KISS'], fire
+        assert len(fire) + len(added) == 13, (fire, added)
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
