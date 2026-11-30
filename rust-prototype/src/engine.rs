@@ -426,6 +426,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
     (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn (YAWN not built: nobody can be drowsy; build it with this read), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
+    (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities); battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
     (50, "RUN AWAY: battle_main.c 3015 (IsRunningFromBattleImpossible), 4246 (TryRunFromBattle)"),
     (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE)"),
     (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
@@ -3811,6 +3812,30 @@ old {:?}", new.log, old.log);
             assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
             assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
         }
+    }
+
+    /// NATURAL CURE: a Pokémon leaving by choice loses its status on the new engine; not on today's rules, and
+    /// not without the ability.
+    #[test]
+    fn natural_cure_on_the_way_out() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let go = |ability: u8, on: bool| {
+            set_on(on);
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Staryu", 10, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = ability;
+            b.mons[0].status = 1 << 3;
+            b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 51;
+            b.switch_out_abilities(0);
+            set_on(false);
+            b.mons[0].status
+        };
+        assert_eq!(go(30, true), 0);
+        assert_eq!(go(30, false), 1 << 3, "today's rules unchanged");
+        assert_eq!(go(0, true), 1 << 3);
     }
 
     /// RUN AWAY on the new engine: a sure escape with its own line, past being wrapped; without it a wrapped

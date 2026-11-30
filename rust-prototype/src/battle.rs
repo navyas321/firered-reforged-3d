@@ -2161,6 +2161,16 @@ impl Battle {
         self.send_in(side, mon);
         self.first_turn[side] = 3;
     }
+    /// Cmd_switchoutabilities (battle_script_commands.c 9196-9212) for the Pokémon leaving by choice or by
+    /// BATTLE STYLE SHIFT (BattleScript_DoSwitchOut 3063, BattleScript_FaintedMonTryChoose 2860; not one that
+    /// fainted): NATURAL CURE clears its status, silently. Only on the new engine (the switch on and the battle
+    /// its, D-222); today's rules are not patched (D-221). Call it before the leaving Pokémon is written back.
+    pub fn switch_out_abilities(&mut self, side: usize) {
+        let engine = crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self);
+        if engine && self.mons[side].ability == 30 {
+            self.mons[side].status = 0;
+        }
+    }
     /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
     /// by `by`, as physical or special.
     pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {

@@ -525,6 +525,10 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             .get(next)
             .and_then(|m| firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, m).ok())
         {
+            // A switch by choice or SHIFT's runs switchoutabilities first (NATURAL CURE), a forced one does not.
+            if !forced {
+                screen.battle.switch_out_abilities(0);
+            }
             if let Some(pmon) = state.party.get_mut(current) {
                 screen.battle.mons[0].sync_to_pokemon(pmon);
             }
