@@ -632,8 +632,10 @@ impl Mon {
             .collect();
         // E-1c (D-362 point 1): a move the engine claims under this data's rules (Modern's numbers are the MODERN
         // BATTLES row's) comes into battle with its Pokemon, as one of today's battle data does.
+        // MW-1 (MA-W): an added move the rules do not claim stays in its slot with its PP and cannot be chosen
+        // (Battle::is_rules_out).
         for name in &moves {
-            if !data.moves.contains_key(name) && !crate::engine::active().is_some_and(|all| crate::engine::claims(all, name, data.modern_numbers)) {
+            if !data.moves.contains_key(name) && !crate::added_moves::is_added(name) && !crate::engine::active().is_some_and(|all| crate::engine::claims(all, name, data.modern_numbers)) {
                 return Err(format!("Battle move {name} is not ported"));
             }
         }
@@ -2014,6 +2016,22 @@ pub struct Battle {
     /// the one that left back to its party slot with the same function a chosen switch uses, then clears this.
     #[serde(skip)]
     pub forced_switch: [Option<usize>; 2],
+    /// E-1b HEAL BELL and AROMATHERAPY (Cmd_healpartystatus): the party slots (by party index, each side) whose status
+    /// the engine cured; the field writes them to the team and clears this.
+    #[serde(skip)]
+    pub party_healed: [u8; 2],
+    /// E-1b: gSideTimers[].spikesAmount, each side's SPIKES layers (0-3).
+    #[serde(default)]
+    pub spikes: [u8; 2],
+    /// E-1b: gDisableStructs[].substituteHP, each side's SUBSTITUTE HP.
+    #[serde(default)]
+    pub substitute_hp: [u16; 2],
+    /// E-1b: gDisableStructs[].perishSongTimer (STATUS3_PERISH_SONG, bit 5, says it counts).
+    #[serde(default)]
+    pub perish_timer: [u8; 2],
+    /// The end of this turn's battler order (end_turn_order), which HandleWishPerishSongOnTurnEnd walks again.
+    #[serde(skip)]
+    pub end_order: [usize; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2416,6 +2434,11 @@ impl Battle {
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
+            party_healed: [0; 2],
+            spikes: [0; 2],
+            substitute_hp: [0; 2],
+            perish_timer: [0; 2],
+            end_order: [0, 1],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2533,6 +2556,11 @@ impl Battle {
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
+            party_healed: [0; 2],
+            spikes: [0; 2],
+            substitute_hp: [0; 2],
+            perish_timer: [0; 2],
+            end_order: [0, 1],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2637,6 +2665,11 @@ impl Battle {
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
+            party_healed: [0; 2],
+            spikes: [0; 2],
+            substitute_hp: [0; 2],
+            perish_timer: [0; 2],
+            end_order: [0, 1],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3404,6 +3437,10 @@ impl Battle {
         self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
         self.last_resulting_move[side] = None;
+        // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (no BATON PASS yet).
+        (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
+        self.mons[side].status2 &= !(1 << 24);
+        self.mons[side].status3 &= !(1 << 5);
         self.locked_move[side] = None;
         self.protected[side] = false;
         self.endured[side] = false;
@@ -3528,7 +3565,14 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_old_rules_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_old_rules_out(side, i) || self.is_rules_out(side, i)
+    }
+    /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
+    /// added move) stays in its slot with its PP and cannot be chosen.
+    pub(crate) fn is_rules_out(&self, side: usize, i: usize) -> bool {
+        self.mons[side].moves.get(i).is_some_and(|m| {
+            crate::added_moves::is_added(m) && !crate::engine::active().is_some_and(|all| crate::engine::claims(all, m, self.split))
+        })
     }
     /// E-1c (D-368 point 2): the two sets of battle code are never mixed in one battle. In a battle today's rules play
     /// (one whose Pokemon has an ability not built whole, D-222) a move outside today's battle data cannot be chosen:
@@ -3952,6 +3996,7 @@ impl Battle {
         self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
         self.chosen_move = [None, Some(id.clone())];
+        crate::engine::turn_starts(self)?;
         let mv = &data.move_data(&id).ok_or_else(|| format!("no data for {id}"))?;
         // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
         // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
@@ -4172,6 +4217,11 @@ impl Battle {
             if self.is_old_rules_out(0, player_slot) {
                 refusal = Some(format!("{name} can't use {m} in this battle yet!"));
             }
+            // MW-1 (MA-W): an added move the rules do not claim; with MODERN BATTLES off, the row is named.
+            if self.is_rules_out(0, player_slot) {
+                let m = crate::added_moves::name(&self.mons[0].moves[player_slot]).unwrap_or(m.as_str());
+                refusal = Some(if self.split { format!("{name} can't use {m} in this battle yet!") } else { format!("{name} can't use {m} without MODERN BATTLES!") });
+            }
             // IMPRISON (339-344): sText_PkmnCantUseMoveSealed, "can't use the sealed X!".
             if self.is_imprisoned(0, player_slot) {
                 refusal = Some(format!("{name} can't use the sealed {m}!"));
@@ -4207,6 +4257,7 @@ impl Battle {
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
             self.log.push(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()));
         }
+        crate::engine::turn_starts(self)?;
         let p_mv = &self.mons[0].moves[slots[0]];
         let e_mv = &self.mons[1].moves[slots[1]];
         // Today's rules know one priority move, QUICK ATTACK; with the new engine on, every move has FireRed's

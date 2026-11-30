@@ -55,6 +55,12 @@ pub(super) fn runnable_moves(core: &firered_native_prototype::core::Data, battle
         .collect()
 }
 
+/// A move on the battle's move menu by its constant: an added move by its own name ("U-TURN", MA-W), any other
+/// as the battle text writes it ("THUNDER WAVE").
+pub(super) fn battle_move_label(id: &str) -> String {
+    firered_native_prototype::added_moves::name(id).map_or_else(|| id.trim_start_matches("MOVE_").replace('_', " "), str::to_string)
+}
+
 /// FireRed's lines before the question.
 pub(super) fn learn_intro(name: &str, move_name: &str) -> [String; 2] {
     [format!("{name} is trying to learn {move_name}."), format!("But {name} can't learn more than four moves.")]
@@ -1014,7 +1020,7 @@ pub(super) fn draw(
             Action::Move(slot) => {
                 let m = &screen.battle.mons[0];
                 if slot < m.moves.len() {
-                    let move_name = m.moves[slot].trim_start_matches("MOVE_").replace('_', " ");
+                    let move_name = battle_move_label(&m.moves[slot]);
                     let key = if ui { n(super::gamepad::MOVE_BUTTONS[slot]).to_string() } else { (slot + 1).to_string() };
                     (key, format!("{}  PP {}", move_name, m.pp[slot]))
                 } else {
@@ -1160,6 +1166,26 @@ pub(super) fn replay(
 #[cfg(test)]
 mod tests {
     use super::{button_exists, Action};
+
+    /// MA-W point 4: the battle's move menu names an added move by its own name with its PP, under either rule set
+    /// (with MODERN BATTLES off it stays in its slot, MW-1); FireRed's moves as before.
+    #[test]
+    fn the_move_menu_names_an_added_move() {
+        use firered_native_prototype::battle::{Data, Mon};
+        use firered_native_prototype::core::{OtId, Pokemon, Rng};
+        assert_eq!(super::battle_move_label("MOVE_U_TURN"), "U-TURN");
+        assert_eq!(super::battle_move_label("MOVE_AIR_SLASH"), "AIR SLASH");
+        assert_eq!(super::battle_move_label("MOVE_THUNDER_WAVE"), "THUNDER WAVE");
+        let core = firered_native_prototype::core::Data::source();
+        let fire = Data::source();
+        for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
+            let mut p = Pokemon::create(&core, &mut Rng { state: 1, calls: 0 }, core.ids["SPECIES_PIDGEY"], 30, 31, Some(0), OtId::Player, 1).unwrap();
+            p.moves = [core.ids["MOVE_TACKLE"], core.ids["MOVE_U_TURN"], 0, 0];
+            p.pp = [35, 12, 0, 0];
+            let m = Mon::from_pokemon(&rules, &core, &p).unwrap();
+            assert_eq!((super::battle_move_label(&m.moves[1]), m.pp[1]), ("U-TURN".to_string(), 12));
+        }
+    }
 
     /// The practice battle holds both parties in party order, the one in battle at its own place, so ROAR and
     /// WHIRLWIND can switch there inside the battle (the engine's switch: roar_drags_out_the_drawn_party_slot).

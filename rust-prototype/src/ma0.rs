@@ -186,9 +186,34 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if b.sure_hit_by[1 - s] == Some(s) && aim != 0 {
         vol.insert("lockon".into(), json!(aim));
     }
+    // E-1b SUBSTITUTE: the simulator's substitute while it stands; generation 3 also marks the turn it broke
+    // (substitutebroken). PERISH SONG: the count FireRed says, its timer plus one.
+    if m.status2 & (1 << 24) != 0 {
+        vol.insert("substitute".into(), Value::Null);
+    } else if !b.modern_details && b.log.iter().any(|l| l.contains(&m.name.to_uppercase()) && l.contains("SUBSTITUTE faded")) {
+        vol.insert("substitutebroken".into(), Value::Null);
+    }
+    if m.status3 & (1 << 5) != 0 {
+        vol.insert("perishsong".into(), json!(b.perish_timer[s] + 1));
+    }
+    // E-1b FOCUS PUNCH: the simulator keeps its focuspunch volatile to the turn's end, unless the user lost its focus.
+    let lost_focus = b.log.iter().any(|l| l.contains(&m.name.to_uppercase()) && l.contains("lost its focus"));
+    if b.chosen_move[s].as_deref() == Some("MOVE_FOCUS_PUNCH") && !lost_focus && m.hp != 0 {
+        vol.insert("focuspunch".into(), json!(1));
+    }
+    // E-1b: the side's screens and guards with their turns left, as the simulator's side conditions (BRICK BREAK).
+    let mut side = serde_json::Map::new();
+    if b.spikes[s] != 0 {
+        side.insert("spikes".into(), json!({ "duration": Value::Null, "layers": b.spikes[s] }));
+    }
+    for (key, turns) in [("reflect", b.reflect_turns[s]), ("lightscreen", b.light_screen_turns[s]), ("safeguard", b.safeguard_turns[s]), ("mist", b.mist_turns[s])] {
+        if turns != 0 {
+            side.insert(key.into(), json!({ "duration": turns, "layers": Value::Null }));
+        }
+    }
     json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
             "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
-            "boosts": boosts, "volatiles": vol, "side": {}, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
+            "boosts": boosts, "volatiles": vol, "side": side, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
 }
 
 /// The field states the simulator reports by turns left (MB-8: the newest games' MUD SPORT and WATER SPORT).
@@ -219,16 +244,21 @@ fn events(lines: &[String]) -> Vec<String> {
         let tag = if l.contains("missed") || l.contains("avoided") {
             "-miss"
         // FireRed's own ways of saying a move failed (MB-8): a status already there, HP already full.
-        } else if l.contains("But it failed") || l.contains(" is already ") || l.contains("already has a burn") || l.contains("'s HP is full!") {
+        } else if l.contains("But it failed") || l.contains(" is already ") || l.contains("already has a burn") || l.contains("'s HP is full!")
+            // E-1b SUBSTITUTE at a quarter or less (B_MSG_SUBSTITUTE_FAILED: "It was too weak to make a SUBSTITUTE!").
+            || l.contains("too weak to make") {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
             "-immune"
-        // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep).
+        // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
+        // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).
         // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too, and so is a
         // recharging turn (CANCELLER_RECHARGE: "... must recharge!", MA-2).
-        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
+        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("is frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
             // A move IMPRISON sealed (CANCELLER_IMPRISONED: "... can't use the sealed ...!") is a turn lost too.
-            || l.contains("can't use the sealed") {
+            || l.contains("can't use the sealed")
+            // FOCUS PUNCH hit first (BattleScript_EffectFocusPunch: "... lost its focus and couldn't move!", E-1b).
+            || l.contains("lost its focus") {
             "cant"
         } else {
             continue;
