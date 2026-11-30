@@ -35,7 +35,16 @@ FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED
 # The raw fields a Class A move may have: numbers, names, flags and the extras effect_of reads.
 SAFE = {'num', 'accuracy', 'basePower', 'category', 'name', 'pp', 'priority', 'flags', 'target', 'type', 'contestType',
         'isNonstandard', 'maxMove', 'zMove', 'critRatio', 'drain', 'recoil', 'multihit', 'secondary', 'secondaries',
-        'self', 'boosts', 'volatileStatus', 'status', 'inherit'}
+        'self', 'boosts', 'volatileStatus', 'status', 'inherit'} | {'willCrit', 'breaksProtect', 'overrideDefensiveStat',
+        'overrideOffensivePokemon', 'thawsTarget'}
+# MA-3 part 1 (MM-5, ruled 2026-11-30): five simulator fields FireRed has no command for are Modern-only fields of the
+# row, read at the FireRed command that already decides that point (the engine: critcalc, PROTECT's stop,
+# calculate_base_damage, where the hit lands). FireRed's own rows never carry them.
+CLASS_B_FIELDS = {'willCrit': 'will_crit', 'breaksProtect': 'breaks_protect', 'overrideDefensiveStat': 'defensive_stat',
+                  'overrideOffensivePokemon': 'offensive_pokemon', 'thawsTarget': 'thaws_target'}
+# A switch out with the hit (selfSwitch: U-TURN, VOLT SWITCH; forceSwitch: DRAGON TAIL, CIRCLE THROW) waits for the
+# engine's switching against a trainer; a move reaches its end or is left out and counted, never a half move.
+SWITCHING = {'selfSwitch', 'forceSwitch'}
 TYPES = ['NORMAL', 'FIGHTING', 'FLYING', 'POISON', 'GROUND', 'ROCK', 'BUG', 'GHOST', 'STEEL', 'MYSTERY', 'FIRE', 'WATER',
          'GRASS', 'ELECTRIC', 'PSYCHIC', 'ICE', 'DRAGON', 'DARK', 'FAIRY']
 
@@ -61,6 +70,8 @@ def effect_of(m, raw_keys=()):
     # damaging scripts hit the substitute and its status scripts fail on one (battle_scripts_1.s 536-538).
     if flags.get('bypasssub'):
         return None, 'goes through a SUBSTITUTE: FireRed has no command for it'
+    if set(raw_keys) & SWITCHING:
+        return None, "a switch with the hit: waits for the engine's switching (no half moves)"
     other = sorted(set(raw_keys) - SAFE)
     if other:
         return None, 'fields FireRed has no command for: ' + ', '.join(other)
@@ -114,8 +125,9 @@ def effect_of(m, raw_keys=()):
         return ('EFFECT_RECHARGE', None) if selfv == 'mustrecharge' else (None, f'self {selfv}')
     if vol:
         # FireRed's trap picks its line by the move (gTrappingMoves: BIND, WRAP, FIRE SPIN, CLAMP, WHIRLPOOL, SAND
-        # TOMB); an added trapping move needs a line of its own (MM-11): Class B.
-        return None, 'a trap: FireRed chooses its line by the move (gTrappingMoves); it needs its own line'
+        # TOMB); an added trapping move names its own line (row's trap_line), which the engine's list of added lines
+        # must hold (MM-11, MA-3 part 1).
+        return ('EFFECT_TRAP', None) if vol == 'partiallytrapped' else (None, f'volatile {vol}')
     if sec:
         if len(set(sec) - {'chance'}) != 1:
             return None, f'a secondary FireRed has no effect for ({sorted(sec)})'
@@ -161,7 +173,7 @@ def kings_rock_effects(fire_moves):
     return {e for e, (without, with_) in seen.items() if with_ > without}
 
 
-def row(m, effect, sid, source, kings_rock=frozenset()):
+def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
     flags = m.get('flags') or {}
     fire = [FLAG[f] for f in sorted(flags) if f in FLAG]
     # The sound flag is kept for SOUNDPROOF to read when it is built (FireRed lists sound moves by name).
@@ -172,11 +184,16 @@ def row(m, effect, sid, source, kings_rock=frozenset()):
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
     sec = m.get('secondary') or {}
     acc = m.get('accuracy')
-    return {
+    extra = {CLASS_B_FIELDS[k]: v for k, v in m.items() if k in CLASS_B_FIELDS and v not in (None, False)}
+    if effect == 'EFFECT_TRAP':
+        extra['trap_line'] = 'STRINGID_MODERN_TRAP_' + sid.upper()
+    return {**extra,
         'effect': effect, 'power': m.get('basePower') or 0, 'type': 'TYPE_' + m['type'].upper(),
         # FireRed's table writes 0 for a move that never misses.
         'accuracy': 0 if acc is True else acc, 'pp': m['pp'],
-        'secondaryEffectChance': sec.get('chance', 0),
+        # The simulator's chance; with none, the chance the effect itself carries in FireRed (every FireRed move with
+        # it has the same one: EFFECT_TRAP's and EFFECT_OVERHEAT's 100), which its script's secondary reads.
+        'secondaryEffectChance': sec.get('chance', (fixed_chance or {}).get(effect, 0)),
         'target': TARGET[m.get('target')], 'priority': m.get('priority') or 0,
         'flags': fire, 'showdown': sid, 'from': source,
         # The name in the battle's lines, in capitals as FireRed writes its moves' (MM-11: the English name).
@@ -195,6 +212,11 @@ def class_a(src, added, fire_moves):
             files.setdefault(mod, rows((src / f'data/mods/{mod}/moves.ts').read_text(encoding='utf-8')))
     proved = {m.get('effect') for m in fire_moves.values() if isinstance(m, dict)}
     kings_rock = kings_rock_effects(fire_moves)
+    chances = {}
+    for fm in fire_moves.values():
+        if isinstance(fm, dict):
+            chances.setdefault(fm.get('effect'), set()).add(fm.get('secondaryEffectChance', 0))
+    fixed_chance = {e: next(iter(c)) for e, c in chances.items() if len(c) == 1 and 0 not in c}
     out, left = {}, {}
     for name, a in sorted(added.items()):
         sid, source = a['showdown'], a['from']
@@ -221,7 +243,7 @@ def class_a(src, added, fire_moves):
         if effect and effect not in proved:
             effect, why = None, f'{effect} has no script of its own in FireRed (no FireRed move uses it)'
         if effect:
-            out[name] = row(m, effect, sid, source, kings_rock)
+            out[name] = row(m, effect, sid, source, kings_rock, fixed_chance)
         else:
             left[name] = why
     return out, left
