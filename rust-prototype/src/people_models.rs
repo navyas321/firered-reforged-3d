@@ -91,10 +91,15 @@ pub fn parse(text: &str) -> Result<Table, String> {
             return Err(format!("{name}: a row names exactly one of pack, kit, pokemon, with, variable"));
         }
         row.key = if let Some(pack) = &row.pack {
-            Some(match &row.clip {
+            let key = match &row.clip {
                 Some(clip) => format!("{pack}-{clip}"),
                 None if *pack == file.player.pack => file.player.key.clone(),
                 None => pack.clone(),
+            };
+            // A size (PM-9) is a model of its own, as the kit's: the pack's model at that factor of its own size.
+            Some(match row.size {
+                Some(size) => format!("{key}@{size}"),
+                None => key,
             })
         } else if let Some(kit) = &row.kit {
             Some(match row.size {
@@ -278,7 +283,8 @@ mod tests {
         assert_eq!(model_key("OBJ_EVENT_GFX_CUT_TREE"), Some("kit_cut_tree"));
         assert_eq!(model_key("OBJ_EVENT_GFX_ROCK_SMASH_ROCK"), Some("kit_boulder@0.7"));
         assert_eq!(model_key("OBJ_EVENT_GFX_NIDORAN_F"), Some("nidoran_f"));
-        assert_eq!(model_key("OBJ_EVENT_GFX_ITEM_BALL"), Some("ob0204_00_monsterball"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_ITEM_BALL"), Some("ob0204_00_monsterball@4.13"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_CLIPBOARD"), Some("ob0009_00_tablet"));
         assert_eq!(model_key("OBJ_EVENT_GFX_TOWN_MAP"), None);
         assert_eq!(table().drawn("OBJ_EVENT_GFX_SS_ANNE"), Drawn::WithPlace);
         assert_eq!(model_key("OBJ_EVENT_GFX_NOT_A_KIND"), None);
