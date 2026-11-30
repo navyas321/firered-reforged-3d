@@ -25,9 +25,6 @@ FIRST_PART = re.compile(r'^(PalletTown|Route1|ViridianCity|Route22|Route2|Viridi
 
 # Known gaps of the first part, each with why it waits. Commands and specials by their FireRed names.
 NOT_YET = {
-    'bufferboxname': "Route 4 Center's MAGIKARP seller: the box a bought Pokemon goes to (with the seller's specials)",
-    'GetPCBoxToSendMon': "Route 4 Center's MAGIKARP seller",
-    'ShouldShowBoxWasFullMessage': "Route 4 Center's MAGIKARP seller",
     'ChooseMonForMoveTutor': 'the move tutors (PEWTER Museum, Route 4): the team chooser for a tutor',
     'GetTradeSpecies': "Route 2's in-game trade (REYLEY)",
     'GetInGameTradeSpeciesInfo': "Route 2's in-game trade (REYLEY)",

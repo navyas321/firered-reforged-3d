@@ -236,6 +236,8 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     // Upgrade: format 1 (v0.2.0) only lacks fields that have defaults (nicknames, saved_at).
     saved.save_format = SAVE_FORMAT;
     saved.state.validate(data)?;
+    // A box never renamed is FireRed's BOX1 to BOX14 (a save from before holds the old "Box n").
+    saved.state.storage.firered_box_names();
     // A save from before this version: its Pokemon are owed the moves they passed in 0.4.0 (once).
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
     let actor_data = firered_native_prototype::actors::Data::source();

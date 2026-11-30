@@ -1517,6 +1517,8 @@ pub(super) fn update(
                                 box_id,
                                 ..
                             }) => {
+                                // The box's own name (PokemonStorage::name), read before the save's error may be set.
+                                let box_name = state.storage.name(usize::from(box_id)).to_string();
                                 if let Err(e) =
                                     state.pokedex.set_caught(caught_species, caught_personality)
                                 {
@@ -1524,10 +1526,7 @@ pub(super) fn update(
                                 }
                                 simulation.game.dialogue = Some((
                                     "Pokémon Storage".into(),
-                                    vec![format!(
-                                        "The caught Pokémon was transferred to Box {}.",
-                                        box_id + 1
-                                    )],
+                                    vec![format!("The caught Pokémon was transferred to {box_name}.")],
                                     0,
                                 ));
                             }
