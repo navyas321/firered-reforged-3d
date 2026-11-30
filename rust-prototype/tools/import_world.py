@@ -248,9 +248,29 @@ for name,id in NAMES.items():
             row+=('W' if b in [0x10,0x11,0x12,0x15] else 'g' if b==2 else 'L' if b in [0x38,0x39,0x3a,0x3b] else
                   'X' if (word>>10)&3 else 'p' if mid in [1,4,0x20,0x21,0x28,0x29] else '.')
         rows.append(row)
+    # Every object the original places (BL-3017 SO-1, SO-2): the one list the world and the script runner read.
+    # Its local id is its place in the map's list, clones counted (tools/mapjson/mapjson.cpp 415-416). Clones
+    # stay out (SO-3): each is a neighbour map's object seen across a border, kept here only by name.
+    objects=[];clones=[]
+    for local_id,n in enumerate(original['object_events'],1):
+        if n.get('type') == 'clone':
+            clones.append(dict(local_id=local_id,at=[n['x'],n['y']],graphics=n['graphics_id'],
+                               target_local_id=n['target_local_id'],target_map=n['target_map']))
+            continue
+        objects.append(dict(local_id=local_id,local_id_name=n.get('local_id'),at=[n['x'],n['y']],elevation=n['elevation'],
+                            flag=n.get('flag','0'),graphics=n['graphics_id'],movement=n['movement_type'],
+                            movement_range=[n['movement_range_x'],n['movement_range_y']],script=n.get('script',''),
+                            trainer_type=n['trainer_type'],trainer_sight=n['trainer_sight_or_berry_tree_id']))
+    # Hidden items (bg_events of type hidden_item) and every coord_event, as the original has them (SO-8, SO-9).
+    hidden_items=[dict(at=[b['x'],b['y']],elevation=b['elevation'],item=b['item'],flag=b['flag'],
+                       quantity=b.get('quantity',1),underfoot=b.get('underfoot',False))
+                  for b in original['bg_events'] if b['type']=='hidden_item']
+    coord_events=[dict(at=[e['x'],e['y']],elevation=e['elevation'],type=e['type'],var=e.get('var'),
+                       var_value=e.get('var_value'),script=e.get('script'),weather=e.get('weather'))
+                  for e in original['coord_events']]
     npcs=[]
     for n in original['object_events']:
-        # An explicit post-intro exploration checkpoint: hidden objects retain source metadata, not fake dialogue.
+        # Today's world places only the objects with no flag (Free play, SO-7); the rest are in `objects`.
         if n.get('type') == 'clone' or n.get('flag', '0') != '0': continue
         script=n.get('script', '');lines=first_text(script)
         if script=='PalletTown_EventScript_SignLady':lines=texts['PalletTown_Text_RaisingMonsToo']
@@ -510,6 +530,7 @@ for name,id in NAMES.items():
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,encounter_types=encounter_types,
                      indoor=original['map_type']=='MAP_TYPE_INDOOR',allow_running=original['allow_running'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,warps=[],connections=[],source=name,
+                     objects=objects,clones=clones,hidden_items=hidden_items,coord_events=coord_events,
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8]))))
 for m in maps:
@@ -563,6 +584,17 @@ respawns=[dict(map=by_const.get(h['respawn_map'][len('MAP_'):]),x=spots.get(h['r
     y=spots.get(h['respawn_map'],(7,4))[1]) for h in heal]
 assert respawns[0]['map'] is not None, 'home must exist: every unknown place falls back to it'
 (ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns),ensure_ascii=False,indent=2),encoding='utf-8')
+# What the import kept, per map (SO-11): a silent drop shows here and in tests/story_objects.rs.
+def count(m):
+    return dict(objects=len(m['objects']),clones=len(m['clones']),flagged=sum(o['flag']!='0' for o in m['objects']),
+                flags=len({o['flag'] for o in m['objects'] if o['flag']!='0'}),hidden_items=len(m['hidden_items']),
+                coord_events=len(m['coord_events']),signs=len(m['signs']))
+report={m['id']:count(m) for m in maps}
+totals={k:sum(r[k] for r in report.values()) for k in ['objects','clones','flagged','hidden_items','coord_events','signs']}
+totals['flags']=len({o['flag'] for m in maps for o in m['objects'] if o['flag']!='0'})
+(ROOT/'data/world-report.json').write_text(json.dumps(dict(totals=totals,maps=report),indent=2)+'\n',encoding='utf-8')
+print('Kept',totals['objects'],'objects (',totals['flagged'],'with a flag,',totals['flags'],'flags),',totals['clones'],'clones left out,',
+      totals['hidden_items'],'hidden items,',totals['coord_events'],'coord events')
 (ROOT/'data/provenance.json').write_text(json.dumps(dict(repository='https://github.com/pret/pokefirered',revision=REV,
     rom_sha1=hashlib.sha1(rom).hexdigest() if rom else None,rom_verified_maps=[m['id'] for m in maps] if rom else [],source_hashes=source_hashes,
     checkpoint='Post-intro exploration; running shoes granted; sign-lady scene complete. Static NPC snapshots; scripted progression and battles not yet ported.'),indent=2))
