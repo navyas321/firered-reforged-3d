@@ -3270,7 +3270,14 @@ impl Battle {
                 self.thaw_for_move(actor, &mv.effect);
             }
             if let Some(all) = engine {
-                crate::engine::run_move_in_turn(self, all, actor, slots[actor], actor == first)?;
+                // HandleAction_UseMove (battle_main.c 3994-3999): an ENCORE set earlier this turn takes hold now, as
+                // long as the move is still in its slot; a locked move and STRUGGLE go first.
+                let slot = if self.locked_slot(actor).is_some() || self.mons[actor].moves.get(slots[actor]).map(String::as_str) == Some(STRUGGLE) {
+                    slots[actor]
+                } else {
+                    self.encore_slot(actor).unwrap_or(slots[actor])
+                };
+                crate::engine::run_move_in_turn(self, all, actor, slot, actor == first)?;
                 // Both last Pokemon down (DESTINY BOND): checkteamslost gives DREW, a loss (battle_main.c 585).
                 if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
                     self.resolve_both_down(data, actor);

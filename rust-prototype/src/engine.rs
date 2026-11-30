@@ -4596,6 +4596,35 @@ old {:?}", new.log, old.log);
         }
     }
 
+    /// Review F1: an ENCORE that moves first takes hold in the same turn (HandleAction_UseMove, battle_main.c
+    /// 3994-3999): the slower foe chose TACKLE, its last move was GROWL, so it uses GROWL now and GROWL's PP drops.
+    #[test]
+    fn encore_takes_hold_in_the_turn_it_is_used() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for seed in 1..=8 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_ENCORE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+            b.last_resulting_move[1] = Some("MOVE_GROWL".into());
+            b.mons[1].last_move = Some("MOVE_GROWL".into());
+            let growl_pp = b.mons[1].pp[0];
+            set_on(true);
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            if b.encored_move[1].is_none() {
+                continue; // the wild foe drew GROWL itself or ENCORE missed: nothing to show this seed
+            }
+            assert!(b.log.iter().any(|l| l == "Foe PIDGEY used GROWL!" || l == "Wild PIDGEY used GROWL!"), "seed {seed}: {:?}", b.log);
+            assert!(!b.log.iter().any(|l| l.ends_with("used TACKLE!")), "seed {seed}: {:?}", b.log);
+            assert_eq!(b.mons[1].pp[0], growl_pp - 1, "GROWL's PP pays");
+            return;
+        }
+        panic!("no seed showed ENCORE taking hold");
+    }
+
     /// M3: ENCORE: the target's last move for 3 to 6 turns; its other moves are limited (the AI's view and
     /// STRUGGLE), its choice is made for it, and the end of turn says "ENCORE ended!"; it fails on a move not used.
     #[test]
