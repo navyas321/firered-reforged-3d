@@ -92,6 +92,31 @@ impl BattleData {
                 mv.kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?.to_string();
             }
         }
+        // MB-7 (EM-15): Modern's type chart with FAIRY in gTypeEffectiveness's shape: every row but NORMAL and
+        // FIGHTING against GHOST, the TYPE_FORESIGHT separator, then those two (FORESIGHT lifts them, as in FireRed).
+        let chart = crate::battle::modern_table()["type_chart"].as_array().ok_or("no type chart in Modern's table")?;
+        let name = |t: &serde_json::Value| -> Result<String, String> {
+            t.as_u64().and_then(|t| crate::battle::TYPE_NAMES.get(t as usize)).map(|t| t.to_string()).ok_or_else(|| format!("type {t}"))
+        };
+        let mul = |m: u64| match m {
+            0 => "TYPE_MUL_NO_EFFECT",
+            5 => "TYPE_MUL_NOT_EFFECTIVE",
+            20 => "TYPE_MUL_SUPER_EFFECTIVE",
+            _ => "TYPE_MUL_NORMAL",
+        }
+        .to_string();
+        let (mut rows, mut lifted) = (Vec::new(), Vec::new());
+        for r in chart {
+            let row = [name(&r[0])?, name(&r[1])?, mul(r[2].as_u64().unwrap_or(10))];
+            if row[1] == "TYPE_GHOST" && (row[0] == "TYPE_NORMAL" || row[0] == "TYPE_FIGHTING") && row[2] == "TYPE_MUL_NO_EFFECT" {
+                lifted.push(row);
+            } else {
+                rows.push(row);
+            }
+        }
+        rows.push(["TYPE_FORESIGHT".into(), "TYPE_FORESIGHT".into(), "TYPE_MUL_NO_EFFECT".into()]);
+        rows.extend(lifted);
+        out.type_effectiveness = rows;
         Ok(out)
     }
     /// The script a move runs: its effect's.

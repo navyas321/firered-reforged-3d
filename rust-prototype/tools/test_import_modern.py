@@ -236,10 +236,12 @@ def test_firered_s_fairy_moves_are_fairy_under_modern():
     named by untyped() with the added moves, never NORMAL; CURSE is GHOST with its number (the newest games')."""
     rows = im.rows(FIRE_MOVES)
     out = {'MOVE_CHARM': im.fire_move_row('charm', rows['charm']), 'MOVE_CURSE': im.fire_move_row('curse', rows['curse'])}
-    assert (out['MOVE_CHARM']['type'], out['MOVE_CHARM']['type_name']) == (-1, 'FAIRY'), out['MOVE_CHARM']
+    # FAIRY has its number since MB-7 (18); before, the placeholder -1.
+    fairy = im.TYPES.index('Fairy') if 'Fairy' in im.TYPES else -1
+    assert (out['MOVE_CHARM']['type'], out['MOVE_CHARM']['type_name']) == (fairy, 'FAIRY'), out['MOVE_CHARM']
     assert (out['MOVE_CURSE']['type'], out['MOVE_CURSE']['type_name']) == (im.TYPES.index('Ghost'), 'GHOST')
     assert out['MOVE_CURSE']['accuracy'] is None
-    assert im.untyped(out) == ['MOVE_CHARM']
+    assert im.untyped(out) == ([] if fairy != -1 else ['MOVE_CHARM'])
     # The whole generated table, when there is one: all thirteen FAIRY rows are named (three FireRed, ten added).
     table = pathlib.Path(__file__).resolve().parent.parent / 'data' / 'modern.json'
     if table.exists() and 'Fairy' not in im.TYPES:

@@ -19,7 +19,16 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value) -> Result<battle::Mon, 
     let species = p["species"].as_str().ok_or("no species")?;
     let index = data.species.iter().position(|s| norm(&s.name) == norm(species)).ok_or_else(|| format!("no kind {species}"))?;
     let level = p["level"].as_u64().unwrap_or(50) as u16;
-    let mut m = battle::Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+    // The case gives the moves, so the kind is made without its own level-up list (some kinds' lists hold moves the
+    // released battle data has not got: CLEFAIRY, PARAS, MANKEY; MB-7's cases).
+    let mut bare = data.clone();
+    bare.species[index].moves.clear();
+    let mut m = battle::Mon::create_at_level(&bare, index, level, [31; 6], [0; 6], 0);
+    // The simulator's side has the case's ability; "No Ability" is FireRed's ABILITY_NONE (CLEFAIRY's CUTE CHARM would
+    // otherwise draw on every contact move, MB-7's cases).
+    if p["ability"].as_str() == Some("No Ability") {
+        m.ability = 0;
+    }
     let mut moves = Vec::new();
     for id in p["moves"].as_array().ok_or("no moves")? {
         let id = id.as_str().unwrap_or("");
@@ -137,6 +146,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.modern_crit = rules_modern(case);
     b.modern_fractions = rules_modern(case);
     b.modern_status = rules_modern(case);
+    b.modern_types = rules_modern(case);
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
@@ -240,6 +250,19 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         let after = |out: &serde_json::Value| out["turns"][1]["p1"]["hp"].as_u64().unwrap();
         assert!(after(&one("modern", rattata.clone(), confuser.clone(), hurt.clone())) < 105, "hurts itself");
         assert_eq!(after(&one("firered", rattata, confuser, hurt)), 105, "FireRed's roll is its own");
+        // MB-7: the newest types' immunities. SLEEP POWDER on BULBASAUR (GRASS) and THUNDER WAVE on PIKACHU (ELECTRIC)
+        // do nothing under Modern ("It doesn't affect", harness mb7 cases) and work under FireRed's rules.
+        let status_of = |rules: &str, user: &str, mv: &str, target: &str| {
+            let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535, "onStart:2-5": 3 });
+            let case = serde_json::json!({ "name": "immune", "rules": rules, "p1": { "species": user, "level": 50, "moves": [mv], "ability": "No Ability" },
+                "p2": { "species": target, "level": 50, "moves": ["splash"], "ability": "No Ability" }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+            let out = super::run_case(&case, &crate::battle::Data::source(), &all).unwrap();
+            (out["turns"][0]["p2"]["status"].clone(), out["turns"][0]["events"].clone())
+        };
+        assert_eq!(status_of("modern", "Oddish", "sleeppowder", "Bulbasaur"), (serde_json::Value::Null, serde_json::json!(["-immune"])));
+        assert_eq!(status_of("firered", "Oddish", "sleeppowder", "Bulbasaur").0, "slp");
+        assert_eq!(status_of("modern", "Pidgey", "thunderwave", "Pikachu"), (serde_json::Value::Null, serde_json::json!(["-immune"])));
+        assert_eq!(status_of("firered", "Pidgey", "thunderwave", "Pikachu").0, "par");
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines

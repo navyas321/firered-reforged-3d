@@ -49,8 +49,9 @@ SPECIES_RENAMED = {
     'SPECIES_FARFETCHD': 'farfetchd',
     'SPECIES_HO_OH': 'hooh',
 }
+# FireRed's type numbers, then FAIRY as 18 (MB-7, EM-15: Modern's eighteenth type; FireRed's own data never holds it).
 TYPES = ['Normal', 'Fighting', 'Flying', 'Poison', 'Ground', 'Rock', 'Bug', 'Ghost', 'Steel', '???', 'Fire', 'Water',
-         'Grass', 'Electric', 'Psychic', 'Ice', 'Dragon', 'Dark']
+         'Grass', 'Electric', 'Psychic', 'Ice', 'Dragon', 'Dark', 'Fairy']
 
 
 def rows(text):
@@ -216,7 +217,11 @@ def main():
             sys.exit(f'{sid}: no baseStats')
         hp, atk, de, spa, spd, spe = map(int, stats.groups())
         # FireRed's order: HP, Attack, Defense, Speed, Sp. Atk, Sp. Def.
-        species[name] = {'showdown': sid, 'base_stats': [hp, atk, de, spe, spa, spd]}
+        # The kind's newest types (MB-7, EM-15: CLEFAIRY FAIRY, JIGGLYPUFF NORMAL and FAIRY, ...), by number; one type
+        # is written twice, as FireRed's gSpeciesInfo does.
+        tnames = re.search(r'types: \[([^\]]*)\]', row).group(1).replace('"', '').replace(' ', '').split(',')
+        types = [TYPES.index(t) for t in tnames]
+        species[name] = {'showdown': sid, 'base_stats': [hp, atk, de, spe, spa, spd], 'types': (types * 2)[:2]}
     if missing:
         sys.exit(f'no Showdown row: {missing}')
     chart_ts = rows((src / 'data/typechart.ts').read_text(encoding='utf-8'))

@@ -5,7 +5,7 @@
   "added_with_code": 84,
   "moves": 354,
   "species": 386,
-  "type_chart_rows": 108
+  "type_chart_rows": 120
  },
  "files": {
   "data/mods/gen7/moves.ts": "d043fc23b4a812ba8734d3520c8f4d7ee629b42b24d005382a447b050db9f8bc",

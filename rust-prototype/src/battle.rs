@@ -100,6 +100,12 @@ fn numbers_of(m: &serde_json::Value) -> Option<(u16, u16, u8, Option<u8>, i32)> 
     ))
 }
 
+/// A kind's newest types in Modern's table, by its battle name (MB-7: CLEFAIRY FAIRY, ...); one type twice.
+pub fn modern_kind_types(name: &str) -> Option<[u8; 2]> {
+    let t = modern_table()["species"].get(format!("SPECIES_{}", name.to_ascii_uppercase()))?["types"].as_array()?;
+    Some([t.first()?.as_u64()? as u8, t.get(1)?.as_u64()? as u8])
+}
+
 /// A kind's base stats in Modern's table, by its battle name (`Bulbasaur`): FireRed's order.
 pub fn modern_base(name: &str) -> Option<[u16; 6]> {
     let stats = modern_table()["species"].get(format!("SPECIES_{}", name.to_ascii_uppercase()))?["base_stats"].as_array()?;
@@ -110,11 +116,11 @@ pub fn modern_base(name: &str) -> Option<[u16; 6]> {
     (stats.len() == 6).then_some(out)
 }
 
-/// FireRed's type constants by number (type_value's inverse for 0 to 17).
-pub const TYPE_NAMES: [&str; 18] = [
+/// FireRed's type constants by number (type_value's inverse for 0 to 17), and Modern's FAIRY as 18 (MB-7).
+pub const TYPE_NAMES: [&str; 19] = [
     "TYPE_NORMAL", "TYPE_FIGHTING", "TYPE_FLYING", "TYPE_POISON", "TYPE_GROUND", "TYPE_ROCK", "TYPE_BUG", "TYPE_GHOST",
     "TYPE_STEEL", "TYPE_MYSTERY", "TYPE_FIRE", "TYPE_WATER", "TYPE_GRASS", "TYPE_ELECTRIC", "TYPE_PSYCHIC", "TYPE_ICE",
-    "TYPE_DRAGON", "TYPE_DARK",
+    "TYPE_DRAGON", "TYPE_DARK", "TYPE_FAIRY",
 ];
 
 /// Every move's category in Modern's table, by FireRed's constant name. One source for the split (D-303 MB-1
@@ -247,6 +253,8 @@ impl Data {
         }
         for species in &mut out.species {
             species.base = modern_base(&species.name).ok_or_else(|| format!("{}: not in Modern's table", species.name))?;
+            // MB-7: the kind's newest types.
+            species.types = modern_kind_types(&species.name).ok_or_else(|| format!("{}: no types in Modern's table", species.name))?;
         }
         Ok(out)
     }
@@ -1362,6 +1370,8 @@ pub fn type_value(value: &str) -> Result<u8, String> {
         "TYPE_ICE" => 15,
         "TYPE_DRAGON" => 16,
         "TYPE_DARK" => 17,
+        // MB-7: Modern's eighteenth type; only Modern's table holds it (FireRed's data never does).
+        "TYPE_FAIRY" => 18,
         "TYPE_NONE" => 255,
         _ => value
             .parse()
@@ -2009,6 +2019,11 @@ pub struct Battle {
     /// Only the comparison runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_status: bool,
+    /// MB-7 (D-303, EM-15): the immunities that came with the newest types: GRASS to powders, ELECTRIC to paralysis.
+    /// (The chart with FAIRY and the kinds' newest types come with Modern's table: with_modern_numbers.) Only the
+    /// comparison runner turns it on until 0.8.0 (D-308 2).
+    #[serde(default)]
+    pub modern_types: bool,
 }
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
@@ -2146,6 +2161,7 @@ impl Battle {
             modern_crit: false,
             modern_fractions: false,
             modern_status: false,
+            modern_types: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2224,6 +2240,7 @@ impl Battle {
             modern_crit: false,
             modern_fractions: false,
             modern_status: false,
+            modern_types: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2298,6 +2315,7 @@ impl Battle {
             modern_crit: false,
             modern_fractions: false,
             modern_status: false,
+            modern_types: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,

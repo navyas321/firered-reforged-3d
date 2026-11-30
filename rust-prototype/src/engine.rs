@@ -1157,6 +1157,18 @@ fn recoil_share(move_id: &str, effect: u8, dealt: u16, max_hp: u16) -> i64 {
     share.max(1)
 }
 
+/// MB-7 (b.modern_types): a move the newest types make no effect on its target (Showdown's powder immunity of GRASS,
+/// moves.ts flags powder: SLEEP POWDER, STUN SPORE, POISON POWDER, SPORE, COTTON SPORE; and ELECTRIC's to paralysis
+/// for a move that only paralyses: THUNDER WAVE, STUN SPORE, GLARE).
+fn modern_immune(b: &Battle, r: &Run) -> bool {
+    if !b.modern_types || r.foe == r.actor {
+        return false;
+    }
+    let types = b.mons[r.foe].types;
+    let powder = matches!(r.move_id.as_str(), "MOVE_SLEEP_POWDER" | "MOVE_STUN_SPORE" | "MOVE_POISON_POWDER" | "MOVE_SPORE" | "MOVE_COTTON_SPORE");
+    (powder && types.contains(&12)) || (r.mv.effect == "EFFECT_PARALYZE" && types.contains(&13))
+}
+
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
 /// says whether it worked (STAT_CHANGE_WORKED) and where the script goes when an ability stops it. Nothing in a
 /// battle can set Mist or Protect yet, so their checks never stop a change.
@@ -1309,6 +1321,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     let (e, effect) = (r.eff, r.effect);
     let sure = primary || certain;
     let by_ability = r.hit_marker & hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0) != 0;
+    let modern_types = b.modern_types;
     let mon = &b.mons[e];
     let of_type = |t: u8| mon.types.contains(&t);
     if mon.ability == 19 && !by_ability && !primary && effect <= 9 {
@@ -1370,6 +1383,8 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             }
             false
         }
+        // MB-7: an ELECTRIC Pokemon cannot be paralysed with the newest types' immunities.
+        5 if modern_types && of_type(13) => false,
         5 => status == 0,
         6 if status != 0 => false,
         6 if of_type(3) || of_type(8) => {
@@ -2170,6 +2185,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !(actor == 0 && b.flags & 2 == 0) && protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
+                    jump(&mut r, arg(0))?;
+                    continue;
+                }
+                // MB-7: the newest types' immunities, where the simulator tries them (hitStepTryImmunity, before
+                // the accuracy roll): FireRed's "It doesn't affect" result.
+                if modern_immune(b, &r) {
+                    r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                    r.miss_type = 0;
                     jump(&mut r, arg(0))?;
                     continue;
                 }
@@ -8033,6 +8056,35 @@ old {:?}", new.log, old.log);
         let none = battle::Move { category: None, ..mv };
         let err = physical(&b, &new_run(0, 0, "MOVE_UNLISTED".into(), none, false)).unwrap_err();
         assert!(err.contains("MOVE_UNLISTED") && err.contains("D-223"), "{err}");
+    }
+
+    /// MB-7 (D-303, EM-15; D-312 ruling): FAIRY is type 18 under Modern only. A FireRed-original battle never meets it:
+    /// not in FireRed's chart, on a kind, on a move or on STRUGGLE. With Modern's table: CLEFAIRY FAIRY, JIGGLYPUFF
+    /// NORMAL and FAIRY, CHARM FAIRY; DRAGON does nothing to FAIRY, STEEL and POISON hit it twice as hard, BUG, DARK
+    /// and FIGHTING half; DARK and GHOST no longer halved by STEEL; NORMAL and FIGHTING against GHOST still after the
+    /// FORESIGHT separator.
+    #[test]
+    fn fairy_is_modern_s_alone() {
+        let (d, all) = data();
+        let fire = type_table(&all).unwrap();
+        assert!(fire.iter().all(|&(a, t, _)| a != 18 && t != 18), "FireRed's chart");
+        assert!(all.moves.values().all(|m| m.kind != "TYPE_FAIRY"), "FireRed's moves");
+        assert!(d.species.iter().all(|s| !s.types.contains(&18)), "FireRed's kinds");
+        assert!(d.moves.values().chain(d.struggle.iter()).all(|m| m.move_type != 18), "the battle's moves");
+        let modern = all.with_modern_numbers().unwrap();
+        let dm = d.with_modern_numbers().unwrap();
+        let kind = |n: &str| dm.species.iter().find(|s| s.name == n).unwrap().types;
+        assert_eq!(kind("Clefairy"), [18, 18]);
+        assert_eq!(kind("Jigglypuff"), [0, 18]);
+        assert_eq!(kind("Pikachu"), [13, 13]);
+        assert_eq!(move_of(&modern, "MOVE_CHARM").unwrap().move_type, 18);
+        let chart = type_table(&modern).unwrap();
+        let mul = |a: u8, t: u8| chart.iter().find(|&&(x, y, _)| x == a && y == t).map_or(10, |&(_, _, m)| m);
+        assert_eq!((mul(16, 18), mul(8, 18), mul(3, 18)), (0, 20, 20));
+        assert_eq!((mul(6, 18), mul(17, 18), mul(1, 18)), (5, 5, 5));
+        assert_eq!((mul(17, 8), mul(7, 8)), (10, 10));
+        let sep = chart.iter().position(|&(a, _, _)| a == FORESIGHT).unwrap();
+        assert!(chart[sep + 1..].iter().all(|&(a, t, m)| t == 7 && m == 0 && (a == 0 || a == 1)), "{:?}", &chart[sep..]);
     }
 
     /// MB-6 (D-303): sleep's count. FireRed's (Random() & 3) + 2 starts it at 2 to 5; with Modern's status rules 2 to
