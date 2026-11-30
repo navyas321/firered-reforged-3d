@@ -105,6 +105,22 @@ class Rules(unittest.TestCase):
         self.assertTrue(all(round(m.extent([i])[0][1] - m.extent([i])[0][0]) < 700 for i in ids), "none is the whole cluster")
         self.assertEqual(m.split(0), ids, "split once")
 
+    def test_a_rock_cell_takes_a_lump_or_a_small_group_of_the_gyms_own_rocks(self):
+        romfs = os.environ.get("LETSGO_ROMFS", r"C:\Users\navya\Downloads\workspace\firered-build\lg-work\romfs")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t003gym")):
+            self.skipTest("no Let's Go files here")
+        m = self.R.Model(romfs, "t003gym/t003gym01_00")
+        rock = next(i for i, b in enumerate(m.m["bones"]) if b["name"] == "rock")
+        whole = m.extent([rock])
+        ids = m.lump_groups(rock, (1, 1))
+        self.assertTrue(ids, "the Gym's own rocks give a piece for a rock cell")
+        for i in ids:
+            e = m.extent([i])
+            w, d = e[0][1] - e[0][0], e[2][1] - e[2][0]
+            self.assertTrue(w <= 125 and d <= 125 and w * d >= 5000, (m.name(i), w, d))
+            self.assertLess(w, whole[0][1] - whole[0][0], "never the whole cluster")
+        self.assertGreater(m.extent([ids[0]])[1][1], 50, "the fullest is a rock, not flat rubble")
+
     def test_mirrored_keeps_faces_out(self):
         cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
         out = self.R.mirrored([(0, (0, 1, 2), cols, [(1.0, 0.0, 0.0)] * 3)], 0.0)

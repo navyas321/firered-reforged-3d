@@ -200,7 +200,7 @@ class Model:
     def name(self, i):
         if i in self.objects:
             bone, _, k = self.objects[i]
-            return "%s#%d" % (self.m["bones"][bone]["name"], k)
+            return "%s#%s" % (self.m["bones"][bone]["name"], k)
         return self.m["bones"][i]["name"]
 
     def under(self, i):
@@ -319,6 +319,77 @@ class Model:
             self.objects[i] = (bone, b[4], k)
             ids.append(i)
         self.splits[bone] = ids
+        return ids
+
+    def lumps(self, bone):
+        """The part's lumps: its triangles joined by shared vertices, each with its floor outline (x0, x1, z0, z1)."""
+        tris = self.triangles([bone])
+        parent = {}
+
+        def find(v):
+            while parent.setdefault(v, v) != v:
+                parent[v] = parent[parent[v]]
+                v = parent[v]
+            return v
+        for t in tris:
+            a = (id(t[2]), t[1][0])
+            for v in t[1][1:]:
+                ra, rb = find(a), find((id(t[2]), v))
+                if ra != rb:
+                    parent[rb] = ra
+        groups = {}
+        for t in tris:
+            groups.setdefault(find((id(t[2]), t[1][0])), []).append(t)
+        out = []
+        for g in groups.values():
+            pts = [t[2][0][v] for t in g for v in t[1]]
+            out.append(([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts)], g))
+        return out
+
+    def lump_groups(self, bone, want, most=12):
+        """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
+        group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
+        and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
+        fullest first (outline times height)."""
+        key = (bone, tuple(want))
+        if key in self.splits:
+            return self.splits[key]
+        lumps = self.lumps(bone)
+        wmax, dmax = want[0] * UNIT * 1.25, want[1] * UNIT * 1.25
+        need = 0.5 * want[0] * want[1] * UNIT * UNIT
+        centre = lambda b: ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
+        found = []
+        for i, (box, tris) in enumerate(lumps):
+            if box[1] - box[0] > wmax or box[3] - box[2] > dmax:
+                continue
+            members, b = [i], list(box)
+            # Add the nearest lumps while the outline stays within the cells, until it covers half of them.
+            near = sorted(range(len(lumps)), key=lambda j: (centre(lumps[j][0])[0] - centre(box)[0]) ** 2 + (centre(lumps[j][0])[1] - centre(box)[1]) ** 2)
+            for j in near:
+                if (b[1] - b[0]) * (b[3] - b[2]) >= need:
+                    break
+                if j in members:
+                    continue
+                o = lumps[j][0]
+                nb = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3])]
+                if nb[1] - nb[0] <= wmax and nb[3] - nb[2] <= dmax:
+                    members.append(j)
+                    b = nb
+            if (b[1] - b[0]) * (b[3] - b[2]) >= need:
+                found.append((frozenset(members), b))
+        # The fullest first: outline times height (a rock, not the flat rubble at its foot).
+        top = lambda members: max(t[2][0][v][1] for j in members for t in lumps[j][1] for v in t[1])
+        ids, seen = [], set()
+        for members, b in sorted(found, key=lambda f: -(f[1][1] - f[1][0]) * (f[1][3] - f[1][2]) * max(top(f[0]), 1.0)):
+            if members in seen:
+                continue
+            seen.add(members)
+            i = len(self.m["bones"]) + len(self.objects)
+            self.objects[i] = (bone, [t for j in sorted(members) for t in lumps[j][1]], "lumps%d" % len(ids))
+            ids.append(i)
+            if len(ids) >= most:
+                break
+        self.splits[key] = ids
         return ids
 
     def candidates(self, words, stairs):
@@ -631,7 +702,16 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
-                        for rank, bone, e in mdl.candidates(words, stairs):
+                        cands = mdl.candidates(words, stairs)
+                        # The Pewter rock ruling: a cluster's piece for these cells is one lump or a small group of
+                        # its lumps (any cluster, any kind, nothing named).
+                        for rank0, o, _ in list(cands):
+                            if o in mdl.objects and mdl.objects[o][0] not in [c[1] for c in cands]:
+                                part = mdl.objects[o][0]
+                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2])]
+                                cands.append((rank0, part, None))  # marks the part as done
+                        cands = [c for c in cands if c[2] is not None]
+                        for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
                             if stairs and (e[1][1] <= 5.0) != (kind == "stairs down"):
