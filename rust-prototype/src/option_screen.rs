@@ -63,9 +63,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F19, "REPORT A PROBLEM", "Saves a picture and the details of this moment. Nothing is sent by itself."),
     ]),
     ("ADVANCED", &[
-        row(KeyCode::Digit0, "STORY SCRIPTS", "FireRed's scripts for people, signs and events."),
         row(KeyCode::KeyM, "MAP SCENES", "People walk and scenes play out on the map."),
-        row(KeyCode::KeyY, "QUICK START", "Start with a team, items and the POKéDEX, for testing."),
         row(KeyCode::Digit8, "PRACTICE BATTLE", "B starts a battle anywhere, for testing."),
         row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),
         row(KeyCode::Digit6, "FIRERED TILE TEXTURES", "Ground drawn with FireRed's own tiles."),

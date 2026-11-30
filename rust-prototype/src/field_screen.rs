@@ -1250,7 +1250,7 @@ pub(super) fn update(
             Err(e) => {
                 eprintln!("Original script unavailable: {e}");
                 simulation.game.script_locked = false;
-                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not ported yet. Turn off STORY SCRIPTS in OPTION (ADVANCED) to use the exploration fixture.".into()], 0));
+                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not in the game yet.".into()], 0));
                 field.stop();
                 return;
             }
@@ -2013,7 +2013,7 @@ pub(super) fn update(
         simulation.game.script_locked = false;
         simulation.game.dialogue = Some((
             "Original field script".into(),
-            vec!["This event is not ported yet. Its state changes were discarded.\nTurn off STORY SCRIPTS in OPTION (ADVANCED) to use the exploration fixture.".into()],
+            vec!["This event is not in the game yet. Nothing it did was kept.".into()],
             0,
         ));
     }
