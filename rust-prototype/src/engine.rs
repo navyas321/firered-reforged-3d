@@ -1169,7 +1169,7 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
 /// all male, all female or genderless is so; else female when its ratio (PERCENT_FEMALE(p), species_info.h 3:
 /// min(254, p * 255 / 100), so 12.5 gives 31) is above the personality's low byte. A kind not found reads as
 /// genderless (no infatuation).
-fn gender(data: &BattleData, m: &battle::Mon) -> u8 {
+pub fn gender(data: &BattleData, m: &battle::Mon) -> u8 {
     let ratio = species_of(data, m).and_then(|s| s.get("genderRatio")?.as_str().map(str::to_string)).unwrap_or_default();
     let threshold = match ratio.as_str() {
         "MON_MALE" => return 0,

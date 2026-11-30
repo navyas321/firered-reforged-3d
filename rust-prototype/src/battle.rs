@@ -910,7 +910,9 @@ const AI_COMMANDS: &[&str] = &[
     "if_status3", "if_not_status3", "if_random_less_than", "if_stat_level_equal", "if_stat_level_less_than",
     "if_stat_level_more_than", "if_target_faster", "if_type_effectiveness", "if_user_has_no_attacking_moves",
     "get_weather", "get_protect_count", "is_first_turn_for", "get_curr_move_type", "if_user_faster", "if_level_cond",
-    "if_more_than", "if_less_than",
+    "if_more_than", "if_less_than", "if_side_affecting", "get_move_effect_from_result", "get_turn_count", "if_not_double_battle",
+    "if_in_hwords", "if_not_in_hwords", "if_target_not_taunted", "get_gender", "get_stockpile_count", "get_hold_effect",
+    "get_used_held_item", "if_any_move_disabled", "if_any_move_encored",
 ];
 /// Commands `choose_as` runs only as a shortcut of the source under today's rules (D-221, D-241); `AI_FAITHFUL`
 /// says which of them follow the source on the new engine's path.
@@ -930,6 +932,10 @@ pub struct AiView {
     /// abilities (gSpeciesInfo[].abilities), for get_ability.
     pub recorded_ability: u8,
     pub target_abilities: [u8; 2],
+    /// gSideStatuses of the user's side and of the target's (SIDE_STATUS_* bits), and gBattleResults'
+    /// battleTurnCounter.
+    pub side_status: [u32; 2],
+    pub turn: u32,
     pub weather: u16,
     pub protect_uses: [u8; 2],
     pub first_turn: [u8; 2],
@@ -949,6 +955,10 @@ fn ai_number(value: &str) -> Option<i64> {
         "MOVE_POWER_DISCOURAGED" => 0,
         "MOVE_NOT_MOST_POWERFUL" => 1,
         "MOVE_MOST_POWERFUL" => 2,
+        "MON_MALE" => 0,
+        "MON_FEMALE" => 254,
+        "MON_GENDERLESS" => 255,
+        "HOLD_EFFECT_NONE" | "ITEM_NONE" | "MOVE_NONE" => 0,
         t if t.starts_with("TYPE_") => i64::from(type_value(t).ok()?),
         _ => return None,
     })
@@ -958,6 +968,36 @@ fn ai_same(result: &str, value: &str) -> bool {
     match (ai_number(result), ai_number(value)) {
         (Some(a), Some(b)) => a == b,
         _ => result == value,
+    }
+}
+/// SIDE_STATUS_* (include/constants/battle.h 185-192).
+fn side_status_bits(name: &str) -> Result<u32, String> {
+    Ok(match name {
+        "SIDE_STATUS_REFLECT" => 1 << 0,
+        "SIDE_STATUS_LIGHTSCREEN" => 1 << 1,
+        "SIDE_STATUS_SPIKES" => 1 << 4,
+        "SIDE_STATUS_SAFEGUARD" => 1 << 5,
+        "SIDE_STATUS_FUTUREATTACK" => 1 << 6,
+        "SIDE_STATUS_MIST" => 1 << 8,
+        _ => return Err(format!("Unsupported AI side status {name}")),
+    })
+}
+/// Cmd_if_in_hwords (battle_ai_script_commands.c 865-879): whether the result is one of the halfwords at the
+/// label, up to the -1 that ends them.
+fn result_in_hword_list(data: &Data, label: &str, result: &str) -> Result<bool, String> {
+    let mut pc = *data.labels.get(label).ok_or("Missing AI halfword-list label")?;
+    loop {
+        let (op, args) = data.instructions.get(pc).ok_or("Unterminated AI halfword list")?;
+        if op != ".2byte" || args.len() != 1 {
+            return Err(format!("Malformed AI halfword list {label}"));
+        }
+        if args[0] == "-1" || args[0] == "0xFFFF" {
+            return Ok(false);
+        }
+        if ai_same(result, &args[0]) {
+            return Ok(true);
+        }
+        pc += 1;
     }
 }
 /// AI_EFFECTIVENESS_* (include/constants/battle_ai.h 18-23).
@@ -1238,6 +1278,40 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         jump = ai_effectiveness_value(&a[0]).ok_or_else(|| format!("Unsupported AI effectiveness {}", a[0]))? == mine;
                     }
                     "if_type_effectiveness" => jump = a[0] == "AI_EFFECTIVENESS_x1",
+                    // Cmd_if_side_affecting (703-720): the side's gSideStatuses. Only SAFEGUARD can be set yet;
+                    // REFLECT, LIGHT SCREEN, MIST, SPIKES and FUTURE SIGHT come with their moves.
+                    "if_side_affecting" => {
+                        jump = view.side_status[usize::from(a[0] != "AI_USER")] & side_status_bits(&a[1])? != 0;
+                    }
+                    // Cmd_get_move_effect_from_result (1840-1845): the effect of the move in the result.
+                    "get_move_effect_from_result" => {
+                        result = match data.moves.get(&result) {
+                            Some(m) => m.effect.clone(),
+                            None => crate::engine::active().and_then(|all| all.moves.get(&result)).map_or_else(|| "EFFECT_HIT".into(), |m| m.effect.clone()),
+                        };
+                    }
+                    // Cmd_get_turn_count (931-935): gBattleResults.battleTurnCounter.
+                    "get_turn_count" => result = view.turn.to_string(),
+                    // if_not_double_battle: is_double_battle (1806-1811) is 0 in a single battle, the only kind.
+                    "if_not_double_battle" => jump = true,
+                    "if_in_hwords" | "if_not_in_hwords" => {
+                        let found = result_in_hword_list(data, &a[0], &result)?;
+                        jump = if op == "if_in_hwords" { found } else { !found };
+                    }
+                    // Cmd_if_target_not_taunted (1941-1947): TAUNT is not built, its timer always 0.
+                    "if_target_not_taunted" => jump = true,
+                    // Cmd_get_gender (1764-1776).
+                    "get_gender" => {
+                        let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
+                        result = crate::engine::gender(all, target(&a[0], user, foe)).to_string();
+                    }
+                    // Cmd_get_stockpile_count (1792-1804): STOCKPILE is not built, its counter always 0.
+                    "get_stockpile_count" => result = "0".into(),
+                    // Cmd_get_hold_effect (1743-1762) and Cmd_get_used_held_item (1813-1824): no item is held or
+                    // used in a battle yet (items in battle come after M4), so HOLD_EFFECT_NONE and ITEM_NONE.
+                    "get_hold_effect" | "get_used_held_item" => result = "0".into(),
+                    // Cmd_if_any_move_disabled_or_encored (1657-1684): DISABLE and ENCORE are not built.
+                    "if_any_move_disabled" | "if_any_move_encored" => jump = false,
                     // Cmd_get_weather (1385-1397): the last of rain, sandstorm, sun and hail that is on; with none
                     // the result is left as it was.
                     "get_weather" => {
@@ -2370,6 +2444,8 @@ impl Battle {
             let view = AiView {
                 engine: all.is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self),
                 recorded_ability: self.ability_record,
+                side_status: [u32::from(self.safeguard_turns[1] != 0) << 5, u32::from(self.safeguard_turns[0] != 0) << 5],
+                turn: self.turn,
                 target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[0])),
                 weather: self.weather,
                 protect_uses: [self.protect_uses[1], self.protect_uses[0]],
@@ -5006,6 +5082,21 @@ mod tests {
                 assert!(stops.is_empty(), "{}'s {name} can stop a trainer's decision: {stops:?}", kind.name);
             }
         }
+    }
+
+    /// M3 AI: results compare as the source's numbers (AI_WEATHER_SUN is 0, a gender is a number), halfword lists
+    /// end at -1, and the side statuses the scripts name are known.
+    #[test]
+    fn decision_values_lists_and_side_statuses() {
+        let data = Data::source();
+        assert!(ai_same("0", "AI_WEATHER_SUN") && ai_same("AI_WEATHER_HAIL", "3") && !ai_same("AI_WEATHER_RAIN", "AI_WEATHER_SUN"));
+        assert!(ai_same("254", "MON_FEMALE") && ai_same("MOVE_MOST_POWERFUL", "2") && ai_same("EFFECT_HIT", "EFFECT_HIT"));
+        assert!(ai_same("10", "TYPE_FIRE") && !ai_same("EFFECT_HIT", "EFFECT_SLEEP"));
+        let list = "AI_CV_MirrorMove_EncouragedMovesToMirror";
+        assert!(result_in_hword_list(&data, list, "MOVE_SING").unwrap());
+        assert!(!result_in_hword_list(&data, list, "MOVE_TACKLE").unwrap());
+        assert_eq!(side_status_bits("SIDE_STATUS_SAFEGUARD").unwrap(), 1 << 5);
+        assert!(side_status_bits("SIDE_STATUS_X4").is_err());
     }
 
     /// AI_CV_Heal5 (battle_ai_scripts.s 1417-1423): `if_doesnt_have_move_with_effect AI_TARGET, EFFECT_SNATCH`
