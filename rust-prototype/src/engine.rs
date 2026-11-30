@@ -533,6 +533,12 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (64, "LIQUID OOZE: battle_scripts_1.s 347 (the draining moves), 3229 (LEECH SEED)"),
     (32, "SERENE GRACE: battle_script_commands.c 2778-2794 (seteffectwithchance: the chance doubled, 100 or more sure)"),
     (36, "TRACE: battle_util.c 1791-1797 (marked as it comes in), 2231-2287 (ABILITYEFFECT_TRACE), battle_main.c 2890 (the battle's start), battle_util.c 1210 (after each action); 1698-1700 (no switch-in abilities in a GHOST battle without the SILPH SCOPE) comes with that battle"),
+    // D-376 step 3, the added abilities (none is FireRed's; under MODERN BATTLES, the simulator's numbers), batch 1.
+    (91, "ADAPTABILITY: the same-type bonus 2 (adjustnormaldamage; the simulator's data/abilities.ts 43-56)"),
+    (99, "NO GUARD: a move by or at it hits, out of reach too (accuracycheck; data/abilities.ts 2971-2986)"),
+    (181, "TOUGH CLAWS: a contact move's power 5325/4096 (calculate_base_damage; data/abilities.ts 5068-5079)"),
+    (178, "MEGA LAUNCHER: a pulse move's power 1.5 (calculate_base_damage; data/abilities.ts 2547-2558; HEAL PULSE's 3/4 comes with that move)"),
+    (80, "STEADFAST: its SPEED one up as it flinches (CANCELLER_FLINCH; data/abilities.ts 4550-4558)"),
     (53, "PICKUP: no battle read; battle_script_commands.c 9261-9287 (pickup, after a won battle: core State::pickup)"),
     (41, "WATER VEIL: battle_script_commands.c 2219, 2250 (SetMoveEffect), battle_util.c 2122 (moveend's cure), battle_scripts_1.s 2177 (WILL-O-WISP)"),
 ];
@@ -1179,6 +1185,13 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 mon.status2 &= !(1 << 3);
                 b.unable[a] = true;
                 cancel_multi(b, a);
+                // STEADFAST (an added ability, D-376 step 3; the simulator's onFlinch, data/abilities.ts 4550-4558): its
+                // SPEED one up as it flinches, with SPEED BOOST's own line (STRINGID_PKMNRAISEDSPEED).
+                if b.mons[a].ability == 80 && b.mons[a].stages[2] < 12 {
+                    b.mons[a].stages[2] += 1;
+                    r.scr = a;
+                    let _ = say(b, data, "STRINGID_PKMNRAISEDSPEED", r);
+                }
                 return Some(Then::Goto("BattleScript_MoveUsedFlinched"));
             }
             // CANCELLER_DISABLED (battle_util.c 1373-1384): the disabled move stops with "is disabled!".
@@ -2265,6 +2278,16 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         if (r.mv.move_type == 13 && b.modern_sports[0] != 0) || (r.mv.move_type == 10 && b.modern_sports[1] != 0) {
             power = battle::modern_modify(u32::from(power), 1352, 4096) as u16;
         }
+        // The added abilities' base-power changes (D-376 step 3; the simulator's onBasePower): TOUGH CLAWS a contact
+        // move's 5325/4096 (data/abilities.ts 5068-5079), MEGA LAUNCHER a pulse move's 1.5 (2547-2558).
+        let flag = |f: &str| data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|x| x == f));
+        let ability = b.mons[actor].ability;
+        if ability == 181 && flag("FLAG_MAKES_CONTACT") {
+            power = battle::modern_modify(u32::from(power), 5325, 4096) as u16;
+        }
+        if ability == 178 && flag("FLAG_PULSE") {
+            power = battle::modern_modify(u32::from(power), 3, 2) as u16;
+        }
     } else if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
         || (r.mv.move_type == 10 && b.mons.iter().any(|m| m.status3 & STATUS3_WATERSPORT != 0))
     {
@@ -2964,7 +2987,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // here (OHKO arms it itself after tryKO).
                 if sure_hit(b, &r) && arg(1) == "NO_ACC_CALC_CHECK_LOCK_ON" {
                     // Taken aim at: on, with no PROTECT test.
-                } else if b.mons[r.foe].status3 & battle::SEMI_INVULNERABLE != 0 {
+                } else if b.mons[r.foe].status3 & battle::SEMI_INVULNERABLE != 0 && b.mons[actor].ability != 99 && b.mons[r.foe].ability != 99 {
+                    // (NO GUARD, by or at the holder: out of reach is no matter.)
                     jump(&mut r, arg(0))?;
                 } else if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
@@ -3005,6 +3029,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.out.result |= MISSED | DOESNT_AFFECT_FOE;
                     r.miss_type = 0;
                     jump(&mut r, arg(0))?;
+                    continue;
+                }
+                // NO GUARD (an added ability, D-376 step 3; the simulator's onAnyAccuracy and onAnyInvulnerability,
+                // data/abilities.ts 2971-2986): a move by or at its holder hits, a target out of reach too.
+                if b.mons[actor].ability == 99 || b.mons[r.foe].ability == 99 {
+                    arm_destiny_bond(b, &mut r, true);
+                    if let Some(label) = absorbing(b, &mut r) {
+                        then(&mut r, Then::Goto(label))?;
+                    }
                     continue;
                 }
                 // AccuracyCalcHelper (battle_script_commands.c 958-984): a target in the air, underground or
@@ -3162,7 +3195,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // STRUGGLE skips typecalc: no bonus, no type (typeless in the newest games).
                     if r.damage != 0 && r.out.result & DOESNT_AFFECT_FOE == 0 {
                         let damage = (r.damage * random / 100).clamp(0, i64::from(u32::MAX)) as u32;
-                        r.damage = i64::from(battle::modern_final(damage, r.modern_stab, r.modern_steps, r.modern_burn, r.modern_screen));
+                        // ADAPTABILITY (an added ability, D-376 step 3; the simulator's onModifySTAB, data/abilities.ts 43-56): the
+                        // same-type bonus is 2 in place of 1.5 (an exact doubling, the simulator's modify by 2).
+                        let adapt = r.modern_stab && b.mons[actor].ability == 91;
+                        let damage = if adapt { damage.saturating_mul(2) } else { damage };
+                        r.damage = i64::from(battle::modern_final(damage, r.modern_stab && !adapt, r.modern_steps, r.modern_burn, r.modern_screen));
                     }
                 } else if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);

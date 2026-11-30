@@ -289,6 +289,24 @@ def test_firered_s_fairy_moves_are_fairy_under_modern():
         assert len(fire) + len(added) == 13, (fire, added)
 
 
+
+def test_an_added_ability_whose_number_the_engine_cannot_hold_stops_the_import():
+    """The planner's condition on D-376 step 3's numbers: a number above a byte stops the import with its line."""
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d)
+        (src / 'data').mkdir()
+        (src / 'data/abilities.ts').write_text('export const Abilities = {\n\tfuture: {\n\t\tname: "Future",\n\t\tnum: 300,\n\t},\n};\n', encoding='utf-8')
+        saved = im.ADDED_ABILITIES
+        im.ADDED_ABILITIES = ('future',)
+        try:
+            im.added_abilities(src)
+        except SystemExit as e:
+            assert 'does not fit' in str(e), e
+        else:
+            raise AssertionError('an added ability numbered 300 was taken')
+        finally:
+            im.ADDED_ABILITIES = saved
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
