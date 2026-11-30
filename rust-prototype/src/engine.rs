@@ -2983,8 +2983,8 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     Ok(())
 }
 
-/// Cmd_if_type_effectiveness's number (battle_ai_script_commands.c 1068-1100 with TypeCalc, battle_script_commands.c
-/// 1300-1360): 40 (x1), half again for STAB, then gTypeEffectiveness in its order (FORESIGHT's cut); LEVITATE and
+/// Cmd_if_type_effectiveness's number (battle_ai_script_commands.c 1240-1274 with TypeCalc, battle_script_commands.c
+/// 1455-1511): 40 (x1), half again for STAB, then gTypeEffectiveness in its order (FORESIGHT's cut); LEVITATE and
 /// WONDER GUARD only set TypeCalc's flags, which the command does not read. Then 120 is x2 (80), 240 x4 (160), 30
 /// x0.5 (20), 15 x0.25 (10): a STAB move of no special effectiveness (60) matches none of them, as in FireRed.
 pub fn ai_effectiveness(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, move_type: u8, power: u16) -> Result<u8, String> {
@@ -3011,7 +3011,7 @@ const AI_DISCOURAGED: [&str; 12] = [
     "EFFECT_SOLAR_BEAM", "EFFECT_SPIT_UP", "EFFECT_FOCUS_PUNCH", "EFFECT_SUPERPOWER", "EFFECT_ERUPTION", "EFFECT_OVERHEAT",
 ];
 
-/// AI_CalcDmg then TypeCalc (battle_script_commands.c 1225-1238, 1300-1360): what the decisions weigh for `id`:
+/// AI_CalcDmg then TypeCalc (battle_script_commands.c 1225-1238, 1455-1511): what the decisions weigh for `id`:
 /// CalculateBaseDamage with no dynamic power, no critical hit and no random roll (the sports and the pinch
 /// abilities in it), then STAB and the type chart. `weather` is gBattleWeather.
 fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str, split: bool, weather: u16) -> Result<i64, String> {
@@ -3034,7 +3034,7 @@ fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str,
     Ok(damage)
 }
 
-/// Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 1197-1260): MOVE_POWER_DISCOURAGED for a move of
+/// Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 966-1028): MOVE_POWER_DISCOURAGED for a move of
 /// power 1 or less or of a discouraged effect; else each of the user's moves that is neither has its AI_CalcDmg
 /// and TypeCalc times its simulated roll / 100 (at least 1), the rest 0, and the considered move is
 /// MOVE_MOST_POWERFUL unless one does more.

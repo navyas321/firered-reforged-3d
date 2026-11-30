@@ -1148,7 +1148,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         let (r, n) = (ai_number(&result).unwrap_or(0), ai_number(&a[0]).unwrap_or(0));
                         jump = if op == "if_more_than" { r > n } else { r < n };
                     }
-                    // Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 1197-1260) on the new engine: the
+                    // Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 966-1028) on the new engine: the
                     // damage of each of the user's moves (AI_CalcDmg, TypeCalc, the simulated roll) against the
                     // considered one's (D-241).
                     "get_how_powerful_move_is" if view.engine => {
@@ -1204,7 +1204,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     "get_target_type2" => result = foe.types[1].to_string(),
                     "get_user_type1" => result = user.types[0].to_string(),
                     "get_user_type2" => result = user.types[1].to_string(),
-                    // Cmd_if_type_effectiveness (battle_ai_script_commands.c 1068-1100) on the new engine (D-241);
+                    // Cmd_if_type_effectiveness (battle_ai_script_commands.c 1240-1274) on the new engine (D-241);
                     // today's rules answer only x1.
                     "if_type_effectiveness" if view.engine => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
