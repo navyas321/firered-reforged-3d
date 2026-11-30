@@ -182,6 +182,15 @@ pub struct CatchContext {
     pub underwater: bool,
     pub target_previously_caught: bool,
 }
+/// What the player's RUN did: away, a failed try (the foe's turn follows), or not allowed (back to the menu, no
+/// turn spent).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunResult {
+    Escaped,
+    Failed,
+    Forbidden,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Mon {
     /// The name the battle shows: the player's nickname, else the kind's name (BL-2999).
@@ -207,6 +216,9 @@ pub struct Mon {
     pub ability: u8,
     /// TryRunFromBattle: Run Away or a held Smoke Ball.
     pub always_run: bool,
+    /// A held SMOKE BALL (HOLD_EFFECT_CAN_ALWAYS_RUN), which TryRunFromBattle reads before RUN AWAY and which
+    /// has its own line.
+    pub smoke_ball: bool,
     /// Cmd_getmoneyreward: a participating holder doubles trainer prize money.
     pub double_prize: bool,
     /// SetMoveEffect: Poison/Steel typing or Immunity blocks poison status.
@@ -290,6 +302,7 @@ impl Mon {
             poke_ball: 4,
             ability,
             always_run: false,
+            smoke_ball: false,
             double_prize: false,
             poison_immune: ability == 17
                 || species.types.contains(&3)
@@ -422,6 +435,7 @@ impl Mon {
             poke_ball: pokemon.poke_ball,
             ability,
             always_run: ability == 50 || smoke_ball,
+            smoke_ball,
             double_prize,
             poison_immune,
             last_move: None,
@@ -1617,15 +1631,46 @@ impl Battle {
         self.catch_context = context;
     }
     pub fn flee(&mut self) -> bool {
+        self.run() == RunResult::Escaped
+    }
+    /// The player's RUN. On the new engine (the switch on and the battle its, D-222) as FireRed: first
+    /// IsRunningFromBattleImpossible at the choice (battle_main.c 3002-3059, 3246-3254): a foe's SHADOW TAG,
+    /// ARENA TRAP or MAGNET PULL, or being wrapped, kept from escaping or rooted, keeps the player in the menu with
+    /// its line and costs no turn (RUN AWAY and a SMOKE BALL pass all of it); then TryRunFromBattle (4228-4277)
+    /// with its own line for a SMOKE BALL (read first) and RUN AWAY (HandleEndTurn_RanFromBattle). Today's
+    /// rules keep their own path (D-221).
+    pub fn run(&mut self) -> RunResult {
         if !self.is_wild {
             self.log.push("Cannot run from a trainer battle!".into());
-            return false;
+            return RunResult::Failed;
+        }
+        let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self));
+        if let Some(all) = engine {
+            let (chooser, by) = crate::engine::run_impossible(self, 0);
+            if chooser != 0 {
+                let line = match by {
+                    // B_MSG_PREVENTS_ESCAPE: "{B_SCR_ACTIVE_NAME_WITH_PREFIX} prevents\nescape with {B_SCR_ACTIVE_ABILITY}!"
+                    Some(side) => {
+                        let ability = all.abilities.get(usize::from(self.mons[side].ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "));
+                        format!("Wild {} prevents\nescape with {ability}!", self.mons[side].name.to_uppercase())
+                    }
+                    // B_MSG_CANT_ESCAPE.
+                    None => "Can't escape!".to_string(),
+                };
+                self.log.push(line);
+                return RunResult::Forbidden;
+            }
         }
         if self.mons[0].always_run {
             self.fled = true;
             self.winner = Some(2);
-            self.log.push("Got away safely!".into());
-            return true;
+            let line = match engine {
+                Some(_) if self.mons[0].smoke_ball => format!("{} fled\nusing its SMOKE BALL!", self.mons[0].name.to_uppercase()),
+                Some(_) => format!("{} fled\nusing RUN AWAY!", self.mons[0].name.to_uppercase()),
+                None => "Got away safely!".to_string(),
+            };
+            self.log.push(line);
+            return RunResult::Escaped;
         }
         let p_spd = self.mons[0].stats[3] as u32;
         let e_spd = (self.mons[1].stats[3] as u32).max(1);
@@ -1641,10 +1686,10 @@ impl Battle {
             self.fled = true;
             self.winner = Some(2);
             self.log.push("Got away safely!".into());
-            true
+            RunResult::Escaped
         } else {
             self.log.push("Can't escape!".into());
-            false
+            RunResult::Failed
         }
     }
     fn ball_multiplier(&self, ball: u16) -> Result<u32, String> {

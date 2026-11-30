@@ -220,8 +220,8 @@ impl Screen {
                 } else if self.battle.winner.is_some() {
                     self.active = false;
                 } else {
-                    let escaped = self.battle.flee();
-                    if !escaped {
+                    // A forbidden RUN (the new engine's) costs no turn: the player chooses again.
+                    if self.battle.run() == firered_native_prototype::battle::RunResult::Failed {
                         if let Err(e) = self.battle.enemy_turn(&self.data) {
                             self.error = e;
                         }

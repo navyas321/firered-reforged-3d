@@ -425,6 +425,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
+    (50, "RUN AWAY: battle_main.c 3015 (IsRunningFromBattleImpossible), 4246 (TryRunFromBattle)"),
     (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE)"),
     (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
     (38, "POISON POINT: battle_util.c 2020 (ABILITYEFFECT_ON_DAMAGE)"),
@@ -471,21 +472,29 @@ fn species_of<'a>(data: &'a BattleData, m: &battle::Mon) -> Option<&'a std::coll
 /// (sBATTLER that foe, for the ability's line); 1 it is wrapped, kept from escaping or rooted, or it is the first
 /// battle.
 fn running_impossible(b: &Battle, r: &mut Run, side: usize) -> usize {
+    let (kind, by) = run_impossible(b, side);
+    if let Some(foe) = by {
+        r.scr = foe;
+    }
+    kind
+}
+/// `running_impossible` without a script run: the answer and the foe whose ability stops it (the RUN choice
+/// asks it too, battle_main.c 3246).
+pub fn run_impossible(b: &Battle, side: usize) -> (usize, Option<usize>) {
     let (me, foe) = (&b.mons[side], &b.mons[side ^ 1]);
     if me.always_run {
-        return 0;
+        return (0, None);
     }
     if foe.ability == 23
         || (foe.ability == 71 && me.ability != 26 && !me.types.contains(&2))
         || (foe.ability == 42 && me.types.contains(&8))
     {
-        r.scr = side ^ 1;
-        return 2;
+        return (2, Some(side ^ 1));
     }
     if me.status2 & ((1 << 26) | (0b111 << 13)) != 0 || me.status3 & STATUS3_ROOTED != 0 || b.flags & 2 == 0 {
-        return 1;
+        return (1, None);
     }
-    0
+    (0, None)
 }
 
 /// A battler's friendship: the party Pokémon's own, or its kind's base friendship (gBaseStats[].friendship) for
@@ -3800,6 +3809,42 @@ old {:?}", new.log, old.log);
             assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
             assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
         }
+    }
+
+    /// RUN AWAY on the new engine: a sure escape with its own line, past being wrapped; without it a wrapped
+    /// player cannot choose RUN (no turn spent, "Can't escape!"); a SMOKE BALL is read first, with its line.
+    /// Today's rules keep their path.
+    #[test]
+    fn run_away_and_the_run_choice() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let go = |ability: u8, wrapped: bool, smoke: bool, on: bool| {
+            set_on(on);
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Rattata", 10, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = ability;
+            b.mons[0].always_run = ability == 50 || smoke;
+            b.mons[0].smoke_ball = smoke;
+            b.mons[0].stats[3] = 1; // slow: an ordinary try can fail
+            b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 51;
+            if wrapped {
+                b.mons[0].status2 |= 3 << 13;
+            }
+            b.log.clear();
+            let out = b.run();
+            set_on(false);
+            (out, b.fled, b.log.last().cloned().unwrap_or_default().replace('\n', " "))
+        };
+        assert_eq!(go(50, false, false, true), (battle::RunResult::Escaped, true, "RATTATA fled using RUN AWAY!".into()));
+        assert_eq!(go(50, true, false, true), (battle::RunResult::Escaped, true, "RATTATA fled using RUN AWAY!".into()));
+        assert_eq!(go(50, true, true, true), (battle::RunResult::Escaped, true, "RATTATA fled using its SMOKE BALL!".into()));
+        assert_eq!(go(0, true, false, true), (battle::RunResult::Forbidden, false, "Can't escape!".into()));
+        // Today's rules: their line, and no check at the choice.
+        assert_eq!(go(50, true, false, false), (battle::RunResult::Escaped, true, "Got away safely!".into()));
+        assert_ne!(go(0, true, false, false).0, battle::RunResult::Forbidden);
     }
 
     /// COMPOUND EYES multiplies the move's accuracy after the stages by 130 / 100 (a 70 becomes 91); GUTS gives
