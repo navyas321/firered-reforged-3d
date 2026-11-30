@@ -1305,7 +1305,7 @@ pub(super) fn update(
             Err(e) => {
                 eprintln!("Original script unavailable: {e}");
                 simulation.game.script_locked = false;
-                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not ported yet. Turn off STORY SCRIPTS in OPTION (ADVANCED) to use the exploration fixture.".into()], 0));
+                simulation.game.dialogue = Some(("Original field script".into(), vec!["This event is not in the game yet.".into()], 0));
                 field.stop();
                 return;
             }
@@ -1886,9 +1886,13 @@ pub(super) fn update(
                             simulation.dirty = true;
                         }
                     }
-                    // The shop's screen is S-6's; until it is in, the clerk's free POKe BALLS (Service::Balls), said
-                    // and waited for as the shop would be.
+                    // The shop's screen is S-6's. Until it is in, a Story game gets nothing early (Y-9, O-13): the
+                    // clerk's script ends safely there (Y-11). Free play keeps the clerk's free POKe BALLS
+                    // (Service::Balls), said and waited for as the shop would be.
                     Host::Pokemart(_) => {
+                        if session.state.play() == firered_native_prototype::core::Play::Story {
+                            return Err("pokemart: the shop is not in the game yet (S-6)".into());
+                        }
                         let lines = top_up_balls(&mut session);
                         simulation.game.dialogue = Some((field.name.clone(), lines, 0));
                         field.message_ack = false;
