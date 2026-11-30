@@ -279,7 +279,7 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
     let mut lines = Vec::new();
     match replace {
         None => {
-            tm_case::give_move(data, mon, mv);
+            let _ = learn::give_move(data, mon, mv);
         }
         Some(c) => {
             let old = super::pokemon_screen::move_name(data, mon.moves[c]);
@@ -287,7 +287,7 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
             lines.extend(words(data, "gText_12PoofForgotMove", &name, &old).into_iter().map(|p| p.replace("{STR_VAR_1}", &name)));
         }
     }
-    tm_case::adjust_friendship(data, mon);
+    mon.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::LearnTmhm);
     if !tm_case::is_hm_item(data, item) {
         state.bag.remove(data, item, 1);
     }

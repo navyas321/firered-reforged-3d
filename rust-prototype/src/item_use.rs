@@ -238,21 +238,6 @@ pub fn stone_target(data: &Data, species: u16, item: u16) -> Option<u16> {
 /// Pokedex: party_menu.c MonCanEvolve, 5318).
 pub const KANTO_DEX_COUNT: u16 = 151;
 
-/// The friendship an item gives (UPDATE_FRIENDSHIP_FROM_ITEM, pokemon.c 3983-4005), without the met-place +1.
-fn friendship_after(mon: &Pokemon, change: i8, data: &Data) -> u8 {
-    let held_up = data.items.get(&mon.held_item).and_then(|i| i.fields.get("holdEffect")).and_then(serde_json::Value::as_str) == Some("HOLD_EFFECT_FRIENDSHIP_UP");
-    let mut friendship = i32::from(mon.friendship);
-    if change > 0 && held_up {
-        friendship += 150 * i32::from(change) / 100;
-    } else {
-        friendship += i32::from(change);
-    }
-    if change > 0 && data.ids.get("ITEM_LUXURY_BALL") == Some(&mon.poke_ball) {
-        friendship += 1;
-    }
-    friendship.clamp(0, MAX_FRIENDSHIP) as u8
-}
-
 /// CalculatePPWithBonus (pokemon.c 3898).
 pub fn pp_with_bonus(data: &Data, mon: &Pokemon, slot: usize) -> u8 {
     let base = data.moves.get(&mon.moves[slot]).map_or(0, |m| m.pp);
@@ -533,7 +518,7 @@ pub fn apply(data: &Data, item: u16, mon: &mut Pokemon, slot: usize, mut battler
                     // friendship change has been made yet.
                     if in_band && !no_effect && change == 0 {
                         change = b(idx) as i8;
-                        mon.friendship = friendship_after(mon, change, data);
+                        mon.add_friendship(data, i16::from(change));
                     }
                     idx += 1;
                 }

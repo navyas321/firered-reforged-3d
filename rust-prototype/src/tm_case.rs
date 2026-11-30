@@ -51,30 +51,6 @@ pub fn check(data: &Data, mon: &Pokemon, item: u16) -> Option<(Teach, u16)> {
     Some((Teach::Can(move_id), move_id))
 }
 
-/// GiveMoveToMon into a free slot (pokemon.c GiveMoveToBoxMon): its full PP; false when the four slots are taken
-/// (MON_HAS_MAX_MOVES).
-pub fn give_move(data: &Data, mon: &mut Pokemon, move_id: u16) -> bool {
-    let Some(slot) = mon.moves.iter().position(|&m| m == 0) else { return false };
-    mon.moves[slot] = move_id;
-    mon.pp[slot] = data.moves.get(&move_id).map_or(0, |m| m.pp);
-    true
-}
-
-/// AdjustFriendship(FRIENDSHIP_EVENT_LEARN_TMHM) (pokemon.c 5440-5506; delta 1, 1, 0 by band): half again with a SOOTHE
-/// BELL, one more for a LUXURY BALL. (The one more for the place it was met is not kept: item_use.rs lists it.)
-pub fn adjust_friendship(data: &Data, mon: &mut Pokemon) {
-    let band = if mon.friendship >= 200 { 2 } else if mon.friendship >= 100 { 1 } else { 0 };
-    let mut delta = [1i16, 1, 0][band];
-    if delta > 0 && data.items.get(&mon.held_item).and_then(|i| i.fields.get("holdEffect")).and_then(serde_json::Value::as_str) == Some("HOLD_EFFECT_FRIENDSHIP_UP") {
-        delta = 150 * delta / 100;
-    }
-    let mut friendship = i16::from(mon.friendship) + delta;
-    if delta > 0 && data.ids.get("ITEM_LUXURY_BALL") == Some(&mon.poke_ball) {
-        friendship += 1;
-    }
-    mon.friendship = friendship.clamp(0, 255) as u8;
-}
-
 /// A line of the TM CASE (tm_case.c GetTMNumberAndMoveString): the number as the shop writes it ("No.39", an HM "No.1")
 /// and the move's name.
 pub fn line(data: &Data, shops: &Shops, item: u16) -> String {
@@ -164,28 +140,6 @@ mod tests {
         assert_eq!(no, Teach::Cannot);
         geodude.moves[1] = mv;
         assert_eq!(check(&d, &geodude, tm39).unwrap().0, Teach::Knows);
-    }
-
-    #[test]
-    fn a_move_goes_into_a_free_slot_with_its_pp_and_a_full_set_refuses() {
-        let d = data();
-        let mut m = mon(&d, "SPECIES_GEODUDE");
-        m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
-        assert!(give_move(&d, &mut m, d.ids["MOVE_ROCK_TOMB"]));
-        assert_eq!((m.moves[1], m.pp[1]), (d.ids["MOVE_ROCK_TOMB"], d.moves[&d.ids["MOVE_ROCK_TOMB"]].pp));
-        m.moves = [1, 2, 3, 4];
-        assert!(!give_move(&d, &mut m, 5));
-    }
-
-    #[test]
-    fn friendship_grows_by_the_band_for_a_machine() {
-        let d = data();
-        let mut m = mon(&d, "SPECIES_GEODUDE");
-        for (start, end) in [(50u8, 51u8), (150, 151), (250, 250)] {
-            m.friendship = start;
-            adjust_friendship(&d, &mut m);
-            assert_eq!(m.friendship, end);
-        }
     }
 
     #[test]

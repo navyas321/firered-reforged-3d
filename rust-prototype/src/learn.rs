@@ -83,6 +83,15 @@ fn set_slot(data: &Data, mon: &mut Pokemon, slot: usize, move_id: u16) -> Result
     Ok(())
 }
 
+/// GiveMoveToMon (pokemon.c GiveMoveToBoxMon): the move into the first free slot with its full PP; None when the four slots
+/// are taken (MON_HAS_MAX_MOVES). The one place a move is given: a level-up (`level_up`) and a TM or HM (the TM CASE) both
+/// come here.
+pub fn give_move(data: &Data, mon: &mut Pokemon, move_id: u16) -> Result<Option<usize>, String> {
+    let Some(slot) = mon.moves.iter().position(|&x| x == 0) else { return Ok(None) };
+    set_slot(data, mon, slot, move_id)?;
+    Ok(Some(slot))
+}
+
 /// A level-up from `from` to the Pokémon's level now: first the owed moves the battles now run, in the
 /// order they were due, then the new moves of each level. Learned and owed moves are applied to `mon`;
 /// `Ask` steps are left for the caller to put to the player, in order, through [`answer`]. Once a move
@@ -117,11 +126,8 @@ pub fn level_up(data: &Data, mon: &mut Pokemon, from: u8, runnable: impl Fn(u16)
             steps.push(Step::Owed { move_id: m, first });
             continue;
         }
-        match mon.moves.iter().position(|&x| x == 0).filter(|_| !asking) {
-            Some(slot) => {
-                set_slot(data, mon, slot, m)?;
-                steps.push(Step::Learned { move_id: m, slot });
-            }
+        match if asking { None } else { give_move(data, mon, m)? } {
+            Some(slot) => steps.push(Step::Learned { move_id: m, slot }),
             None => {
                 asking = true;
                 steps.push(Step::Ask { move_id: m });
@@ -376,5 +382,24 @@ mod tests {
     fn move_labels_read_as_battle_text() {
         let d = data();
         assert_eq!(move_label(&d, mv(&d, "MOVE_THUNDER_WAVE")), "THUNDER WAVE");
+    }
+}
+
+#[cfg(test)]
+mod give_move_tests {
+    use super::*;
+
+    /// GiveMoveToMon: the one place a move is given. A free slot takes it with full PP; four known moves refuse it.
+    #[test]
+    fn a_move_goes_into_a_free_slot_with_its_pp_and_a_full_set_refuses() {
+        let d = Data::source();
+        let mut rng = crate::core::Rng { state: 3, calls: 0 };
+        let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_GEODUDE"], 20, 15, Some(7), crate::core::OtId::Player, 1).unwrap();
+        m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
+        let rock = d.ids["MOVE_ROCK_TOMB"];
+        assert_eq!(give_move(&d, &mut m, rock).unwrap(), Some(1));
+        assert_eq!((m.moves[1], m.pp[1]), (rock, d.moves[&rock].pp));
+        m.moves = [1, 2, 3, 4];
+        assert_eq!(give_move(&d, &mut m, rock).unwrap(), None);
     }
 }

@@ -1311,10 +1311,7 @@ fn friendship_band(f: u8) -> u16 {
 /// LUXURY BALL, at most 255. FireRed's one more when it was met where it is now (MON_DATA_MET_LOCATION) is left
 /// out: the save keeps no met place.
 fn massage(data: &firered_native_prototype::core::Data, m: &mut firered_native_prototype::core::Pokemon) {
-    let bell = data.ids.get("ITEM_SOOTHE_BELL").is_some_and(|&i| i == m.held_item);
-    let luxury = data.ids.get("ITEM_LUXURY_BALL").is_some_and(|&i| i == m.poke_ball);
-    let delta: u16 = if bell { 150 * 3 / 100 } else { 3 };
-    m.friendship = (u16::from(m.friendship) + delta + u16::from(luxury)).min(255) as u8;
+    m.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::Massage);
 }
 
 /// A party Pokemon's name as FireRed shows it: its nickname, else its kind's name.
