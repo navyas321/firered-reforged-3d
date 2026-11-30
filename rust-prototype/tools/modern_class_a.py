@@ -40,7 +40,9 @@ STATUS_HIT = {'par': 'EFFECT_PARALYZE_HIT', 'psn': 'EFFECT_POISON_HIT', 'brn': '
 # The simulator's targets as FireRed's (one battler a side: MM-8).
 TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self': 'MOVE_TARGET_USER',
           'allAdjacentFoes': 'MOVE_TARGET_BOTH', 'allAdjacent': 'MOVE_TARGET_FOES_AND_ALLY',
-          'randomNormal': 'MOVE_TARGET_RANDOM'}
+          'randomNormal': 'MOVE_TARGET_RANDOM',
+          # D-374: a condition on the foe's side, SPIKES' own target (STEALTH ROCK).
+          'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
 FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED', 'contact': 'FLAG_MAKES_CONTACT',
         'snatch': 'FLAG_SNATCH_AFFECTED', 'reflectable': 'FLAG_MAGIC_COAT_AFFECTED'}
@@ -135,6 +137,15 @@ def effect_of(m, raw_keys=()):
         return None, "a damaging move with a status move's fields"
     # Damaging: at most one extra; a raised critical ratio alone, or with a poison chance (POISON TAIL's shape).
     kinds = len(extras) + bool(sec) + bool(selfb) + bool(selfv) + bool(vol)
+    # D-374 (design 2b, the parameter leftovers: FLARE BLITZ): recoil with one secondary is the secondary's FireRed
+    # effect (FLAME WHEEL's, which also thaws the user) with the recoil's share on the row, taken after the script.
+    if extras == ['recoil'] and sec and kinds == 2:
+        rest = {k: v for k, v in m.items() if k != 'recoil'}
+        effect, why = effect_of(rest, raw_keys)
+        if effect:
+            m.update({k: v for k, v in rest.items() if k.startswith('_')})
+            m['_recoil'] = m['recoil']
+        return effect, why
     if kinds > 1:
         return None, 'more than one extra'
     if crit and kinds and not (sec.get('status') == 'psn' and set(sec) <= {'chance', 'status'}):
@@ -280,9 +291,12 @@ def class_a(src, added, fire_moves):
     out, left = {}, {}
     for name, a in sorted(added.items()):
         sid, source = a['showdown'], a['from']
+        special = None
         if a['code']:
-            left[name] = 'code of its own in the simulator'
-            continue
+            special = special_of('\n'.join(files[f].get(sid, '') for f in ['gen9'] + CHAINS.get(source, [])))
+            if special is None:
+                left[name] = 'code of its own in the simulator'
+                continue
         # The entry along its chain: each link's fields laid over the base's (Showdown's inherit), and every field
         # any link names counted for SAFE.
         m, keys = {}, set()
@@ -290,6 +304,8 @@ def class_a(src, added, fire_moves):
             text = files[f].get(sid)
             if text is None:
                 continue
+            if special:
+                text = strip_code(text)
             keys.update(re.findall(r'(?m)^\t\t(\w+):', text))
             m.update(literal(text))
         m.pop('inherit', None)
@@ -300,13 +316,57 @@ def class_a(src, added, fire_moves):
             left[name] = f"target {m.get('target')} (a partner or the field: MM-6, MM-8)"
             continue
         effect, why = effect_of(m, keys)
+        if special:
+            effect, why = special[0], None
         if effect and effect not in proved:
             effect, why = None, f'{effect} has no script of its own in FireRed (no FireRed move uses it)'
         if effect:
             out[name] = row(m, effect, sid, source, kings_rock, fixed_chance)
+            if special:
+                for k, v in (special[1] if isinstance(special[1][0], tuple) else (special[1],)):
+                    out[name][k] = v
         else:
             left[name] = why
     return out, left
+
+
+# D-374 (design 2b): code the engine plays, recognised by the pinned source's own text. Each names the FireRed effect
+# the row takes and its own part on the row (read by the engine); a move whose code matches none, or more than one,
+# stays left.
+SPECIALS = [
+    # CLEAR SMOG (family 6): after the hit, the target's stat changes cleared (FireRed's HAZE, on the target alone).
+    (r'onHit\(target\) \{\s*target\.clearBoosts\(\);', 'EFFECT_HIT', ('clear_target_stages', True)),
+    # ROOST (family 3): RECOVER's heal; the user's FLYING type set aside until the turn ends (CF-4).
+    (r"self: \{\s*volatileStatus: 'roost',", 'EFFECT_RESTORE_HP', ('roost', True)),
+    # SUCKER PUNCH (family 5): fails unless the target chose a damaging move this turn and has not moved yet.
+    (r"move\.category === 'Status' && move\.id !== 'mefirst'\) \|\| target\.volatiles\['mustrecharge'\]", 'EFFECT_QUICK_ATTACK',
+     ('test', 'target_attacking')),
+    # CELEBRATE (CF-7): no test and no effect: its own line in place of SPLASH's.
+    (r"this\.add\('-activate', target, 'move: Celebrate'\)", 'EFFECT_SPLASH', ('line', 'STRINGID_MODERN_CELEBRATE')),
+    # STEALTH ROCK (family 2): SPIKES' path (set on the foe's side, fails while up) with its own side condition and line.
+    (r"sideCondition: 'stealthrock'", 'EFFECT_SPIKES', (('side_condition', 'stealthrock'), ('line', 'STRINGID_MODERN_STEALTH_ROCK'))),
+]
+
+
+def strip_code(text):
+    """A code move's entry without its callbacks and its condition block, for its plain fields (SPECIALS only)."""
+    out, skip = [], False
+    for line in text.split('\n'):
+        if skip:
+            if line.startswith('\t\t}'):
+                skip = False
+            continue
+        if re.match(r'\t\t\w+\(.*\) \{', line) or re.match(r'\t\tcondition: \{', line):
+            skip = not line.rstrip().endswith('},')
+            continue
+        out.append(line)
+    return '\n'.join(out)
+
+
+def special_of(text):
+    """(effect, (field, value)) for code that matches exactly one of SPECIALS, else None."""
+    found = [(e, f) for p, e, f in SPECIALS if re.search(p, text)]
+    return found[0] if len(found) == 1 else None
 
 
 def document(rows_out, left):

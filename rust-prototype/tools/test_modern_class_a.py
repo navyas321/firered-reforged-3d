@@ -232,9 +232,13 @@ def test_an_effect_no_firered_move_uses_is_not_taken():
     assert 'no script of its own' in left['MOVE_GLUM_SPARK']
 
 
-def test_two_extras_are_not_one_effect():
+def test_recoil_with_a_secondary_is_the_secondary_s_effect_with_the_share():
+    # D-374 (design 2b, FLARE BLITZ's shape): recoil and one secondary are the secondary's FireRed effect, the recoil's
+    # share on the row (taken after the script).
+    # The fixture's FireRed table has no move with EFFECT_PARALYZE_HIT, so the row is left for that reason: the
+    # effect chosen is the secondary's (the real FLARE BLITZ row is EFFECT_THAW_HIT with recoil [33, 100]).
     _, left = run()
-    assert left['MOVE_TWOFOLD'] == 'more than one extra'
+    assert left['MOVE_TWOFOLD'].startswith('EFFECT_PARALYZE_HIT'), left['MOVE_TWOFOLD']
 
 
 def test_the_literal_reader():

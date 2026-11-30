@@ -2036,6 +2036,13 @@ pub struct Battle {
     /// copies; cleared with a send-in.
     #[serde(default)]
     pub last_taken: [Option<String>; 2],
+    /// D-374 ROOST: each side's types before it set its FLYING type aside this turn.
+    #[serde(default)]
+    pub roost_types: [Option<[u8; 2]>; 2],
+    /// D-374: the conditions on each side (design 2b CF-1's side scope), by the pinned source's names; STEALTH ROCK
+    /// ("stealthrock") is the first. A side's conditions stay when its Pokemon leaves (CF-5).
+    #[serde(default)]
+    pub side_conditions: [Vec<String>; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2362,6 +2369,8 @@ impl Battle {
             perish_timer: [0; 2],
             end_order: [0, 1],
             last_taken: [None, None],
+            roost_types: [None, None],
+            side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2485,6 +2494,8 @@ impl Battle {
             perish_timer: [0; 2],
             end_order: [0, 1],
             last_taken: [None, None],
+            roost_types: [None, None],
+            side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2595,6 +2606,8 @@ impl Battle {
             perish_timer: [0; 2],
             end_order: [0, 1],
             last_taken: [None, None],
+            roost_types: [None, None],
+            side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3092,6 +3105,7 @@ impl Battle {
         // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (BATON PASS keeps them: enter_passing).
         (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
         self.last_taken[side] = None;
+        self.roost_types[side] = None;
         self.mons[side].status2 &= !(1 << 24);
         self.mons[side].status3 &= !(1 << 5);
         self.locked_move[side] = None;

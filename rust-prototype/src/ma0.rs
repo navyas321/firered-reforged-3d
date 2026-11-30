@@ -206,6 +206,10 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if b.spikes[s] != 0 {
         side.insert("spikes".into(), json!({ "duration": Value::Null, "layers": b.spikes[s] }));
     }
+    // D-374: the side's conditions by the simulator's own names (STEALTH ROCK).
+    for c in &b.side_conditions[s] {
+        side.insert(c.clone(), json!({ "duration": Value::Null, "layers": Value::Null }));
+    }
     for (key, turns) in [("reflect", b.reflect_turns[s]), ("lightscreen", b.light_screen_turns[s]), ("safeguard", b.safeguard_turns[s]), ("mist", b.mist_turns[s])] {
         if turns != 0 {
             side.insert(key.into(), json!({ "duration": turns, "layers": Value::Null }));
