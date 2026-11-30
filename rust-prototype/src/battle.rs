@@ -238,6 +238,9 @@ impl Data {
         let mut out = self.clone();
         let set = |id: &str, mv: &mut Move| -> Result<(), String> {
             let (power, accuracy, pp, move_type, _) = modern_numbers(id).ok_or_else(|| format!("{id}: not in Modern's table"))?;
+            // A move whose power its effect works out (RETURN, FRUSTRATION, MAGNITUDE, PRESENT...): Modern's table
+            // gives 0 (Showdown computes it too), so the move keeps FireRed's (MB-8).
+            let power = if power == 0 && mv.power != 0 { mv.power } else { power };
             (mv.power, mv.accuracy, mv.pp) = (power, accuracy, pp);
             if let Some(move_type) = move_type {
                 mv.move_type = move_type;
@@ -2024,6 +2027,10 @@ pub struct Battle {
     /// comparison runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_types: bool,
+    /// MB-8 (D-303, EM-9): the details as the newest games have them: a binding's 4 or 5 turns at 1/8 a turn,
+    /// DISABLE's 4 turns, HIDDEN POWER's fixed power. Only the comparison runner turns it on until 0.8.0 (D-308 2).
+    #[serde(default)]
+    pub modern_details: bool,
 }
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
@@ -2162,6 +2169,7 @@ impl Battle {
             modern_fractions: false,
             modern_status: false,
             modern_types: false,
+            modern_details: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2241,6 +2249,7 @@ impl Battle {
             modern_fractions: false,
             modern_status: false,
             modern_types: false,
+            modern_details: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2316,6 +2325,7 @@ impl Battle {
             modern_fractions: false,
             modern_status: false,
             modern_types: false,
+            modern_details: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,

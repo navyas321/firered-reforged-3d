@@ -70,6 +70,8 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
     if p["ability"].as_str() == Some("No Ability") {
         m.ability = 0;
     }
+    // The simulator's happiness, 255 unless the case says (Showdown's set default): RETURN and FRUSTRATION read it.
+    m.friendship = Some(p["happiness"].as_u64().unwrap_or(255).min(255) as u8);
     let mut moves = Vec::new();
     for id in p["moves"].as_array().ok_or("no moves")? {
         let id = id.as_str().unwrap_or("");
@@ -203,6 +205,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.modern_fractions = rules_modern(case);
     b.modern_status = rules_modern(case);
     b.modern_types = rules_modern(case);
+    b.modern_details = rules_modern(case);
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
@@ -339,6 +342,23 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         };
         assert_eq!(bitten("firered"), 92);
         assert!(bitten("modern") < 92);
+        // MB-8: WRAP from RATTATA into PIDGEY over two turns (same numbers in both tables): the simulator's
+        // generation 9 binds for 5 (4 and 3 left) at 1/8 a turn (86 then 57 HP), generation 3 at 1/16 (93, 71); DISABLE
+        // lasts 4 turns under Modern (3 left after its turn) and FireRed's told 3 (2 left).
+        let two = |rules: &str, mv: &str| {
+            let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535,
+                "durationCallback:5-7": 5, "durationCallback:3-7": 5, "durationCallback:2-6": 3 });
+            let turn = serde_json::json!({ "p1": "move 1", "p2": "move 1", "rolls": rolls });
+            let case = serde_json::json!({ "name": "details", "rules": rules, "p1": { "species": "Rattata", "level": 50, "moves": [mv, "splash"], "ability": "No Ability" },
+                "p2": { "species": "Pidgey", "level": 50, "moves": ["splash"], "ability": "No Ability" }, "turns": [turn.clone(), turn] });
+            let out = super::run_case(&case, &crate::battle::Data::source(), &all).unwrap();
+            out["turns"].as_array().unwrap().iter().map(|t| (t["p2"]["hp"].as_u64().unwrap(), t["p2"]["volatiles"].clone())).collect::<Vec<_>>()
+        };
+        let wrap = |rules| two(rules, "wrap").into_iter().map(|(hp, v)| (hp, v["partiallytrapped"].clone())).collect::<Vec<_>>();
+        assert_eq!(wrap("modern"), [(86, serde_json::json!(4)), (57, serde_json::json!(3))]);
+        assert_eq!(wrap("firered"), [(93, serde_json::json!(4)), (71, serde_json::json!(3))]);
+        assert_eq!(two("modern", "disable")[1].1["disable"], 3);
+        assert_eq!(two("firered", "disable")[1].1["disable"], 2);
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines

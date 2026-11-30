@@ -1449,8 +1449,15 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 return Ok(Then::Next);
             }
             // MA-0 name (MB-8): the simulator's generation 3 partiallytrapped durationCallback random(3, 7).
-            let n = b.rng.told("durationCallback:3-7", |v| (v.as_u64().unwrap_or(3) as u16).saturating_sub(3));
-            b.mons[e].status2 |= ((u32::from(n) & 3) + 3) << 13;
+            let count = if b.modern_details {
+                // MB-8: the newest games' 4 or 5 turns (Showdown partiallytrapped durationCallback random(5, 7), the
+                // count as FireRed counts it).
+                u32::from(b.rng.told("durationCallback:5-7", |v| (v.as_u64().unwrap_or(5) as u16).saturating_sub(5)) % 2) + 5
+            } else {
+                let n = b.rng.told("durationCallback:3-7", |v| (v.as_u64().unwrap_or(3) as u16).saturating_sub(3));
+                (u32::from(n) & 3) + 3
+            };
+            b.mons[e].status2 |= count << 13;
             b.wrapped_move[e] = Some(r.move_id.clone());
             const TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SPIN", "MOVE_CLAMP", "MOVE_WHIRLPOOL", "MOVE_SAND_TOMB"];
             r.chooser = TRAPPING.iter().position(|m| *m == r.move_id).unwrap_or(TRAPPING.len() - 1).min(TRAPPING.len() - 1);
@@ -2883,7 +2890,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_hiddenpowercalc: power 30 to 70 from the second bit of each IV, the type from the lowest bits
             // (FIGHTING to DARK, MYSTERY skipped); the type also picks physical or special (today's split aside).
-            "hiddenpowercalc" => (r.dynamic_power, r.mv.move_type) = hidden_power(b.mons[actor].ivs),
+            "hiddenpowercalc" => {
+                (r.dynamic_power, r.mv.move_type) = hidden_power(b.mons[actor].ivs);
+                // MB-8: the newest games' HIDDEN POWER has a fixed power (the table's, 60), its type still by the IVs.
+                if b.modern_details {
+                    r.dynamic_power = r.mv.power;
+                }
+            }
             // Cmd_maxattackhalvehp: BELLY DRUM, with ATTACK below +6 and more HP than half the most (at least 1):
             // ATTACK to +6 and half the most HP as damage to the user; otherwise it jumps (fails).
             "maxattackhalvehp" => {
@@ -3016,8 +3029,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         r.buff1 = data.move_names.get(&m).cloned().unwrap_or_else(|| m.trim_start_matches("MOVE_").replace('_', " "));
                         b.disabled_move[t] = Some(m);
                         // MA-0 name (MB-8): the simulator's generation 3 disable durationCallback random(2, 6).
-                        let n = b.rng.told("durationCallback:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
-                        b.disable_timer[t] = (n & 3) as u8 + 2;
+                        // MB-8: the newest games' DISABLE lasts 4 turns, no draw (Showdown disable duration 4).
+                        b.disable_timer[t] = if b.modern_details {
+                            4
+                        } else {
+                            let n = b.rng.told("durationCallback:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+                            (n & 3) as u8 + 2
+                        };
                     }
                     _ => jump(&mut r, arg(0))?,
                 }
@@ -3557,7 +3575,9 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             b.mons[side].status2 -= 1 << 13;
             let by = b.wrapped_move[side].as_ref().map(|m| data.move_names.get(m).cloned().unwrap_or_default()).unwrap_or_default();
             if b.mons[side].status2 & (0b111 << 13) != 0 {
-                run_script_with(b, data, "BattleScript_WrapTurnDmg", side, (max / 16).max(1), by)?;
+                // MB-8: 1/8 a turn with the newest games' details (Showdown partiallytrapped onResidual), FireRed 1/16.
+                let share = if b.modern_details { 8 } else { 16 };
+                run_script_with(b, data, "BattleScript_WrapTurnDmg", side, (max / share).max(1), by)?;
             } else {
                 run_script_with(b, data, "BattleScript_WrapEnds", side, 0, by)?;
             }
@@ -8210,7 +8230,10 @@ old {:?}", new.log, old.log);
         let want = |id: &str| {
             let m = &table["moves"][id];
             let fire = move_of(&all, id).unwrap().move_type;
-            (m["power"].as_u64().unwrap() as u16, m["accuracy"].as_u64().unwrap_or(0) as u16, m["pp"].as_u64().unwrap() as u8, m["type"].as_u64().map_or(fire, |t| t as u8), m["priority"].as_i64().unwrap() as i32)
+            // A move whose power its effect works out keeps FireRed's when the table has none (MB-8).
+            let fire_power = move_of(&all, id).unwrap().power;
+            let power = m["power"].as_u64().unwrap() as u16;
+            (if power == 0 && fire_power != 0 { fire_power } else { power }, m["accuracy"].as_u64().unwrap_or(0) as u16, m["pp"].as_u64().unwrap() as u8, m["type"].as_u64().map_or(fire, |t| t as u8), m["priority"].as_i64().unwrap() as i32)
         };
         // Only FAIRY's placeholder may lack a type number: anything else would be the importer dropping a real type
         // (Workhorse's review of 6509d24).
