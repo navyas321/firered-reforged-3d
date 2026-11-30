@@ -312,6 +312,10 @@ impl RoamState {
         }
     }
 
+    /// Every roaming Pokemon on the map now (read only: the story smoke walks to one, as a player does).
+    pub fn all(&self) -> &[Roamer] {
+        &self.roamers
+    }
     pub fn get(&self, id: u32) -> Option<&Roamer> {
         self.roamers.iter().find(|r| r.id == id)
     }

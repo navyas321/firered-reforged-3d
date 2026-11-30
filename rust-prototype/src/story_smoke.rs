@@ -229,7 +229,7 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>),
+    (field, battle, welcome, roamers): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
 ) {
@@ -423,6 +423,22 @@ pub(super) fn drive(
                     keys.press(arrow(d, &p));
                 }
                 return;
+            }
+            // The wild Pokemon are seen walking about here (roaming): walk into the nearest one, as a player does to
+            // battle it. Where they are not, a step in the grass calls them: walk to and fro there.
+            if roamers.applies {
+                let nearest = roamers
+                    .state
+                    .all()
+                    .iter()
+                    .filter_map(|r| route(&s.world, &at, map, Some(r.cell)).map(|way| (way.len(), way)))
+                    .min_by_key(|x| x.0);
+                if let Some((_, way)) = nearest {
+                    if let Some(d) = way.first() {
+                        keys.press(arrow(*d, &p));
+                    }
+                    return;
+                }
             }
             // Two side-by-side tall-grass cells (FireRed's land encounter cells) that can be walked to, the nearest.
             if sm.grass.is_none() {
