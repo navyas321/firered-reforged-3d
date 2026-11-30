@@ -2324,11 +2324,6 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
     // only, D-275). The formula then reads copies with those stats.
     let (ah, dh) = (built_held(b, data, actor), built_held(b, data, r.foe));
     let (mut atk, mut def) = (b.mons[actor].clone(), b.mons[r.foe].clone());
-    // FUR COAT (an added ability, D-376 step 3; the simulator's onModifyDef, data/abilities.ts furcoat): its DEFENSE
-    // doubled (and so PSYSHOCK's, which reads it, below).
-    if b.modern_formula && def.ability == 169 {
-        def.stats[2] = def.stats[2].saturating_mul(2);
-    }
     // MA-3 part 1: the row's other stats (Modern's added moves). FOUL PLAY: the target's ATTACK and its
     // stage, the user's own items and abilities still applied to it; PSYSHOCK: a special move against
     // DEFENSE and its stage. Raw stats, before the items, as the simulator's stat reads.
@@ -2358,7 +2353,11 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         let crit = if b.modern_crit { (3, 2) } else { (2, 1) };
         // MB-6: the burn's ATTACK cut waits for the end too (modern_final), with Modern's status rules.
         r.modern_burn = b.modern_status && physical && atk.status & (1 << 4) != 0 && atk.ability != 62;
-        battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status)
+        // FUR COAT (an added ability, D-376 step 3; the simulator's onModifyDef, data/abilities.ts furcoat): the DEFENSE
+        // read against a hit doubled after its stage (battle-actions.ts 1761 then 1767), a physical move's or PSYSHOCK's.
+        let reads_defense = physical || data.moves.get(&r.move_id).is_some_and(|m| m.defensive_stat.as_deref() == Some("def"));
+        let fur_coat = def.ability == 169 && reads_defense;
+        battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status, fur_coat)
     } else {
         battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen)
     };
