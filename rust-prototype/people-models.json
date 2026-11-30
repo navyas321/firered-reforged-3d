@@ -41,7 +41,7 @@
     "BIKER": {"pack": "tr0046_00_gang"},
     "ROCKER": {"pack": "tr0041_00_denkigroup"},
     "ROCKET_M": {"pack": "tr0055_00_rocketm"},
-    "SCIENTIST": {"was": "scientist", "pack": "tr0054_00_scientist", "note": "was tr0086_00_nresearcher"},
+    "SCIENTIST": {"was": "scientist", "pack": "tr0086_00_nresearcher", "note": "the lab-coat researcher 0.7.3 drew; tr0054_00_scientist is a long-haired man in a plaid shirt, not FireRed's scientist in the white coat (D-317)"},
     "CHANNELER": {"pack": "tr0050_00_shaman"},
     "SAILOR": {"pack": "tr0045_00_sailor"},
     "FISHER": {"pack": "tr0040_00_angler"},
