@@ -2026,6 +2026,10 @@ pub struct Battle {
     /// The end of this turn's battler order (end_turn_order), which HandleWishPerishSongOnTurnEnd walks again.
     #[serde(skip)]
     pub end_order: [usize; 2],
+    /// E-1b: gBattleStruct->lastTakenMove, the move that last hit each side (MOVEEND_MIRROR_MOVE), which MIRROR MOVE
+    /// copies; cleared with a send-in.
+    #[serde(default)]
+    pub last_taken: [Option<String>; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2432,6 +2436,7 @@ impl Battle {
             substitute_hp: [0; 2],
             perish_timer: [0; 2],
             end_order: [0, 1],
+            last_taken: [None, None],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2553,6 +2558,7 @@ impl Battle {
             substitute_hp: [0; 2],
             perish_timer: [0; 2],
             end_order: [0, 1],
+            last_taken: [None, None],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2661,6 +2667,7 @@ impl Battle {
             substitute_hp: [0; 2],
             perish_timer: [0; 2],
             end_order: [0, 1],
+            last_taken: [None, None],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3331,6 +3338,12 @@ impl Battle {
                 eprintln!("[engine] {e}; no switch-in abilities");
             }
         }
+        // E-1b (#98's read): one that fainted on SPIKES as it came in takes the faint path at once
+        // (BattleScript_SpikesOnTargetFainted: tryfaintmon, getexp, HandleFaintedMon): the field then sends in the next
+        // one, or the battle ends, as after any faint.
+        if self.mons[side].hp == 0 && self.winner.is_none() {
+            self.resolve_faint(&Data::source(), side ^ 1);
+        }
     }
     /// Cmd_givepaydaymoney (battle_script_commands.c 7064-7080), at a battle the player won (BattleScript_PayDayMoneyAnd
     /// PickUpItems): PAY DAY's coins times gBattleStruct->moneyMultiplier (an AMULET COIN's two), with FireRed's line,
@@ -3430,6 +3443,7 @@ impl Battle {
         self.last_resulting_move[side] = None;
         // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (no BATON PASS yet).
         (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
+        self.last_taken[side] = None;
         self.mons[side].status2 &= !(1 << 24);
         self.mons[side].status3 &= !(1 << 5);
         self.locked_move[side] = None;

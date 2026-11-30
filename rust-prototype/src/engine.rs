@@ -1776,6 +1776,52 @@ const TYPE_SHORT_NAMES: [&str; 18] =
 /// its user aims at the user; MOVE_TARGET_SELECTED draws Random() % gBattlersCount (2) until the draw is not the user
 /// (each draw named); every other target is the foe. A told draw that can never end the loop stops the move with its
 /// name rather than looping.
+/// sMovesForbiddenToCopy (battle_script_commands.c 707-729) to METRONOME_FORBIDDEN_END: what ASSIST and METRONOME
+/// never call.
+const FORBIDDEN_TO_COPY: [&str; 18] = [
+    "MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC", "MOVE_COUNTER", "MOVE_MIRROR_COAT", "MOVE_PROTECT", "MOVE_DETECT", "MOVE_ENDURE",
+    "MOVE_DESTINY_BOND", "MOVE_SLEEP_TALK", "MOVE_THIEF", "MOVE_FOLLOW_ME", "MOVE_SNATCH", "MOVE_HELPING_HAND", "MOVE_COVET", "MOVE_TRICK", "MOVE_FOCUS_PUNCH",
+];
+
+/// FireRed's move numbers (include/constants/moves.h, through the core data's ids): MOVE_NONE 0 to MOVE_PSYCHO_BOOST
+/// 354, MOVES_COUNT 355; a number with no move of the battle data is empty.
+fn move_numbers(data: &BattleData) -> &'static Vec<String> {
+    static TABLE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut out = vec![String::new(); 355];
+        for (k, n) in &crate::core::Data::source().ids {
+            if k.starts_with("MOVE_") && usize::from(*n) < out.len() && data.moves.contains_key(k) {
+                out[usize::from(*n)] = k.clone();
+            }
+        }
+        out
+    })
+}
+
+/// What a move that draws, calls or copies another may take (the planning session's ruling on #99, D-374): under
+/// FireRed's rules FireRed's own moves alone (an added move never); under MODERN BATTLES any move the engine claims.
+fn may_take(b: &Battle, data: &BattleData, m: &str) -> bool {
+    if b.modern_details {
+        claims(data, m, b.split)
+    } else {
+        move_numbers(data).iter().any(|x| x == m)
+    }
+}
+
+/// A move another calls, run in place of the caller (METRONOME, MIRROR MOVE): gCurrentMove becomes it, the
+/// "used" line may be said again (HITMARKER_ATTACKSTRING_PRINTED off), gBattlerTarget is GetMoveTarget's, and its
+/// effect's script runs (gBattleScriptsForMoveEffects). gChosenMove stays the caller.
+fn run_called_move(b: &mut Battle, data: &BattleData, r: &mut Run, actor: usize, called: &str) -> Result<(), String> {
+    let script = data.script_of(called).ok_or_else(|| format!("{called} has no script"))?;
+    let pc = *data.labels.get(script).ok_or_else(|| format!("no label {script}"))?;
+    r.hit_marker &= !hit_marker_bit("HITMARKER_ATTACKSTRING_PRINTED").unwrap_or(0);
+    r.move_id = called.into();
+    r.mv = move_of(data, called)?;
+    r.foe = called_move_target(b, data, actor, called)?;
+    r.pc = pc;
+    Ok(())
+}
+
 fn called_move_target(b: &mut Battle, data: &BattleData, actor: usize, move_id: &str) -> Result<usize, String> {
     match data.moves.get(move_id).map(|m| m.target.as_str()) {
         Some("MOVE_TARGET_USER") => Ok(actor),
@@ -2221,6 +2267,18 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let mut contact: Option<&'static str> = None;
                 let mut item: Option<&'static str> = None;
                 while r.moveend_state != MOVEEND_COUNT && !shown {
+                    // E-1b MOVEEND_MIRROR_MOVE (4284-4305): a move MIRROR MOVE can copy (the one first chosen) that obeyed and
+                    // had effect on another battler not fainted is that one's last taken move.
+                    if r.moveend_state == 15
+                        && r.obeys
+                        && actor != r.foe
+                        && r.foe < 2
+                        && b.mons[r.foe].hp != 0
+                        && r.out.result & NO_EFFECT == 0
+                        && data.moves.get(&r.chosen).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MIRROR_MOVE_AFFECTED"))
+                    {
+                        b.last_taken[r.foe] = Some(r.chosen.clone());
+                    }
                     // E-1b MOVEEND_SUBSTITUTE (4226-4233): a SUBSTITUTE with no HP left is gone.
                     if r.moveend_state == 13 {
                         for i in 0..2 {
@@ -3536,13 +3594,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // "used" line may be said again; the target is the foe (one battler a side).
             "assistattackselect" => {
                 const INVALID: [&str; 4] = ["MOVE_SLEEP_TALK", "MOVE_ASSIST", "MOVE_MIRROR_MOVE", "MOVE_METRONOME"];
-                const FORBIDDEN: [&str; 18] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC", "MOVE_COUNTER", "MOVE_MIRROR_COAT", "MOVE_PROTECT", "MOVE_DETECT", "MOVE_ENDURE", "MOVE_DESTINY_BOND", "MOVE_SLEEP_TALK", "MOVE_THIEF", "MOVE_FOLLOW_ME", "MOVE_SNATCH", "MOVE_HELPING_HAND", "MOVE_COVET", "MOVE_TRICK", "MOVE_FOCUS_PUNCH"];
+                const FORBIDDEN: [&str; 18] = FORBIDDEN_TO_COPY;
                 let pool: Vec<String> = b.party_order[actor]
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| *i != b.party_active[actor])
                     .flat_map(|(_, m)| m.moves.iter().cloned())
-                    .filter(|m| !m.is_empty() && m != "MOVE_NONE" && !INVALID.contains(&m.as_str()) && !FORBIDDEN.contains(&m.as_str()))
+                    .filter(|m| !m.is_empty() && m != "MOVE_NONE" && !INVALID.contains(&m.as_str()) && !FORBIDDEN.contains(&m.as_str()) && may_take(b, data, m))
                     .collect();
                 if pool.is_empty() {
                     jump(&mut r, arg(0))?;
@@ -4555,11 +4613,92 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // (BattleScript_DampStopsExplosion); else the user's HP is its own damage and the target is the foe.
             "tryexplosion" => {
                 if let Some(damp) = (0..2).find(|&i| b.mons[i].ability == 6) {
-                    r.scr = damp; // its line names the scripting battler's ability (DAMP)
+                    // Cmd_tryexplosion leaves gBattlerTarget on the DAMP battler, whom its line names (B_DEF_...).
+                    (r.scr, r.foe) = (damp, damp);
                     jump(&mut r, "BattleScript_DampStopsExplosion")?;
                 } else {
                     r.damage = i64::from(b.mons[actor].hp);
                     r.foe = actor ^ 1;
+                }
+            }
+            // E-1b METRONOME. Cmd_metronome (7519-7549): (Random() & 0x1FF) + 1 until a move number below MOVES_COUNT
+            // that sMovesForbiddenToCopy does not hold; that move runs (run_called_move). MA-0 name: "metronome:move",
+            // the move drawn by name (the simulator samples its own list, "onHit:sample", which a case fixes to the same
+            // move). Modern draws the same way, over FireRed's moves.
+            "metronome" => {
+                let numbers = move_numbers(data);
+                let mut called = None;
+                if b.modern_details {
+                    // MODERN BATTLES (D-374's ruling): any move the engine claims but the forbidden ones, in name order,
+                    // drawn by Random() % their number ("metronome:move" names it).
+                    let mut pool: Vec<&String> = data.moves.keys().filter(|m| m.as_str() != "MOVE_NONE" && !FORBIDDEN_TO_COPY.contains(&m.as_str()) && may_take(b, data, m)).collect();
+                    pool.sort();
+                    let drawn = b.rng.told("metronome:move", |v| v.as_str().and_then(|m| pool.iter().position(|x| x.as_str() == m)).unwrap_or(0) as u16);
+                    called = pool.get(usize::from(drawn) % pool.len().max(1)).map(|m| (*m).clone());
+                }
+                for _ in 0..if called.is_some() { 0 } else { 100_000 } {
+                    let drawn = b.rng.told("metronome:move", |v| {
+                        v.as_str().and_then(|m| numbers.iter().position(|x| x == m)).map_or(0, |n| n.saturating_sub(1) as u16)
+                    });
+                    let n = usize::from(drawn & 0x1FF) + 1;
+                    match numbers.get(n).filter(|m| !m.is_empty()) {
+                        Some(m) if !FORBIDDEN_TO_COPY.contains(&m.as_str()) => {
+                            called = Some(m.clone());
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let called = called.ok_or_else(|| format!("{}: METRONOME drew no move", r.move_id))?;
+                run_called_move(b, data, &mut r, actor, &called)?;
+            }
+            // E-1b SLEEP TALK. Cmd_trychoosesleeptalkmove (7866-7902): a slot is not chosen when its move is none, SLEEP
+            // TALK, ASSIST, MIRROR MOVE, METRONOME (IsInvalidForSleepTalkOrAssist), FOCUS PUNCH, UPROAR or a two-turn
+            // move (IsTwoTurnsMove), or CheckMoveLimitations (but PP) rules it out; none left goes on to fail; else
+            // Random() & 3 until a slot left, which becomes gCalledMove against GetMoveTarget's battler. MA-0 name: the
+            // simulator's "onHit:sample", a position among the slots left in slot order.
+            "trychoosesleeptalkmove" => {
+                let moves = b.mons[actor].moves.clone();
+                let two_turn = |m: &str| {
+                    data.moves.get(m).is_some_and(|mv| {
+                        matches!(mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE")
+                    })
+                };
+                let mut unusable = 0u8;
+                for i in 0..4 {
+                    let m = moves.get(i).map(String::as_str).unwrap_or("MOVE_NONE");
+                    let invalid = m.is_empty()
+                        || matches!(m, "MOVE_NONE" | "MOVE_SLEEP_TALK" | "MOVE_ASSIST" | "MOVE_MIRROR_MOVE" | "MOVE_METRONOME" | "MOVE_FOCUS_PUNCH" | "MOVE_UPROAR");
+                    if invalid || two_turn(m) || !may_take(b, data, m) || (i < moves.len() && b.is_limited(actor, i)) {
+                        unusable |= 1 << i;
+                    }
+                }
+                if unusable != 0xF {
+                    let left: Vec<u16> = (0..4).filter(|i| unusable & (1 << i) == 0).collect();
+                    let mut slot = None;
+                    for _ in 0..10_000 {
+                        let s = usize::from(b.rng.told("onHit:sample", |v| left.get(v.as_u64().unwrap_or(0) as usize).copied().unwrap_or(0)) & 3);
+                        if unusable & (1 << s) == 0 {
+                            slot = Some(s);
+                            break;
+                        }
+                    }
+                    let slot = slot.ok_or_else(|| format!("{}: no slot drawn", r.move_id))?;
+                    r.called = moves[slot].clone();
+                    r.hit_marker &= !hit_marker_bit("HITMARKER_ATTACKSTRING_PRINTED").unwrap_or(0);
+                    r.foe = called_move_target(b, data, actor, &r.called.clone())?;
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // E-1b MIRROR MOVE. Cmd_trymirrormove (6350-6397): the move that last hit the user (gBattleStruct->lastTakenMove,
+            // set at MOVEEND_MIRROR_MOVE) runs (run_called_move); none, it goes on to fail. One battler a side, the
+            // lastTakenMoveFrom draw is the same move. Modern (MB-1, the pinned source's mirrormove): the target's last
+            // move, when MIRROR MOVE can copy it.
+            "trymirrormove" => {
+                let mirror = |m: &String| data.moves.get(m).is_some_and(|mv| mv.flags.iter().any(|f| f == "FLAG_MIRROR_MOVE_AFFECTED"));
+                let copied = if b.modern_details { b.mons[actor ^ 1].last_move.clone().filter(|m| mirror(m)) } else { b.last_taken[actor].clone() };
+                if let Some(m) = copied.filter(|m| m != "MOVE_NONE" && m != MOVE_UNAVAILABLE && may_take(b, data, m)) {
+                    run_called_move(b, data, &mut r, actor, &m)?;
                 }
             }
             "settypetorandomresistance" => {
@@ -4601,7 +4740,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "mimicattackcopy" => {
                 const FORBIDDEN: [&str; 5] = ["MOVE_METRONOME", "MOVE_STRUGGLE", "MOVE_SKETCH", "MOVE_MIMIC", MOVE_UNAVAILABLE];
                 r.chosen_unavailable = true;
-                let last = b.mons[r.foe].last_move.clone().filter(|m| !FORBIDDEN.contains(&m.as_str()));
+                let last = b.mons[r.foe].last_move.clone().filter(|m| !FORBIDDEN.contains(&m.as_str()) && may_take(b, data, m));
                 let copied = last.filter(|m| b.mons[actor].status2 & (1 << 21) == 0 && !b.mons[actor].moves.contains(m));
                 match copied {
                     Some(m) if slot < b.mons[actor].moves.len() => {
@@ -4777,6 +4916,8 @@ const BUILT: &[&str] = &[
     "tryconversiontypechange", "jumpifnodamage", "removelightscreenreflect", "healpartystatus", "jumpifbyteequal",
     // E-1b, the second part: SPIKES, SUBSTITUTE, PERISH SONG, EXPLOSION, SELF-DESTRUCT.
     "trysetspikes", "setsubstitute", "trysetperishsong", "tryexplosion",
+    // E-1b, the third part: METRONOME, SLEEP TALK, MIRROR MOVE.
+    "metronome", "trychoosesleeptalkmove", "trymirrormove",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
     "setdamagetohealthdifference", "painsplitdmgcalc",
     // Engine tail: YAWN (with its end of the turn).
@@ -7559,18 +7700,94 @@ old {:?}", new.log, old.log);
         }
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!((b.mons[0].hp, b.mons[1].hp), (0, 0), "{:?}", b.log);
-        // EXPLOSION: the user faints; FireRed's halved DEFENSE makes it hit harder than without.
-        let dealt = |halve: bool| {
+        // EXPLOSION: the user faints; FireRed's formula halves the target's DEFENSE (#98's read): the same move with
+        // the same rolls as a plain hit (EFFECT_HIT, no halving) deals less.
+        let dealt = |data: &BattleData| {
             let mut b = fresh("Rattata", &["MOVE_EXPLOSION"], "Bulbasaur", &["MOVE_SPLASH"]);
             (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
-            b.modern_formula = !halve;
             told();
-            run_move(&mut b, &all, 0, 0).unwrap();
+            run_move(&mut b, data, 0, 0).unwrap();
             let _ = battle::untell();
-            assert_eq!(b.mons[0].hp, 0, "{:?}", b.log);
-            999 - b.mons[1].hp
+            (999 - b.mons[1].hp, b.mons[0].hp)
         };
-        assert!(dealt(true) > 0 && dealt(false) > 0);
+        let mut plain = all.clone();
+        plain.moves.get_mut("MOVE_EXPLOSION").unwrap().effect = "EFFECT_HIT".into();
+        let ((halved, user_hp), (whole, _)) = (dealt(&all), dealt(&plain));
+        assert_eq!(user_hp, 0, "the user faints");
+        assert!(halved > whole && whole > 0, "{halved} {whole}");
+    }
+
+    /// E-1b, the third part: METRONOME (the drawn move runs: "metronome:move" names it), SLEEP TALK (asleep, one of its
+    /// usable moves; awake it fails), MIRROR MOVE (the move that last hit the user; none, it fails).
+    #[test]
+    fn the_e1b_third_part_runs_on_the_engine() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for m in ["MOVE_METRONOME", "MOVE_SLEEP_TALK", "MOVE_MIRROR_MOVE"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let fresh = |user: &str, moves: &[&str], foe_moves: &[&str]| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, user, 30, moves, &all);
+            b.mons[1] = mon(&d, "Bulbasaur", 30, foe_moves, &all);
+            b
+        };
+        let tell = |extra: &[(&str, serde_json::Value)]| {
+            let mut m = serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
+            ]);
+            for (k, v) in extra {
+                m.insert(k.to_string(), v.clone());
+            }
+            battle::tell(m);
+        };
+        let failed = |b: &Battle| b.log.iter().any(|l| l == "But it failed!" || l == "The MIRROR MOVE failed!");
+        // METRONOME draws TACKLE (told by name): the foe is hit.
+        let mut b = fresh("Rattata", &["MOVE_METRONOME"], &["MOVE_SPLASH"]);
+        let hp = b.mons[1].hp;
+        tell(&[("metronome:move", serde_json::json!("MOVE_TACKLE"))]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].hp < hp && b.log.iter().any(|l| l.contains("TACKLE")), "{:?}", b.log);
+        // SLEEP TALK: awake it fails; asleep it uses TACKLE (the only usable other move).
+        let mut b = fresh("Rattata", &["MOVE_SLEEP_TALK", "MOVE_TACKLE"], &["MOVE_SPLASH"]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(failed(&b), "{:?}", b.log);
+        let mut b = fresh("Rattata", &["MOVE_SLEEP_TALK", "MOVE_TACKLE"], &["MOVE_SPLASH"]);
+        b.mons[0].status = 3;
+        let hp = b.mons[1].hp;
+        tell(&[("onHit:sample", serde_json::json!(0))]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].hp < hp, "{:?}", b.log);
+        // MIRROR MOVE: nothing hit the user, it fails; after the foe's TACKLE it uses TACKLE.
+        let mut b = fresh("Pidgey", &["MOVE_MIRROR_MOVE"], &["MOVE_TACKLE"]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(failed(&b), "{:?}", b.log);
+        tell(&[]);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.last_taken[0].as_deref(), Some("MOVE_TACKLE"));
+        let hp = b.mons[1].hp;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].hp < hp, "{:?}", b.log);
+        // The ruling on #99 (D-374): under FireRed's rules an added move is never called: ASSIST with only one on the
+        // bench, and SLEEP TALK with only one beside it, fail (no battle stops on a move FireRed's table lacks).
+        let mut b = fresh("Rattata", &["MOVE_ASSIST"], &["MOVE_SPLASH"]);
+        let mut bench = b.mons[0].clone();
+        bench.moves = vec!["MOVE_MOONBLAST".into()];
+        b.party_order[0] = vec![b.mons[0].clone(), bench];
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(failed(&b), "{:?}", b.log);
+        let mut b = fresh("Rattata", &["MOVE_SLEEP_TALK", "MOVE_TACKLE"], &["MOVE_SPLASH"]);
+        b.mons[0].moves[1] = "MOVE_MOONBLAST".into();
+        b.mons[0].status = 3;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(failed(&b), "{:?}", b.log);
     }
 
     /// Engine tail: SNATCH (Cmd_trysetsnatch, attackcanceler 876-887, BattleScript_SnatchedMove): moving last it
