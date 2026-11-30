@@ -2783,6 +2783,26 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_dmgtolevel: the damage is the user's level (SEISMIC TOSS, NIGHT SHADE).
             "dmgtolevel" => r.damage = i64::from(b.mons[actor].level),
+            // Cmd_trycopyability (ROLE PLAY, battle_script_commands.c 8884-8897): the user takes the target's ability,
+            // unless it has none or WONDER GUARD (25).
+            "trycopyability" => {
+                let a = b.mons[r.foe].ability;
+                if a != 0 && a != 25 {
+                    b.mons[actor].ability = a;
+                } else {
+                    jump(&mut r, arg(0))?;
+                }
+            }
+            // Cmd_tryswapabilities (SKILL SWAP, 8999-9017): fails when neither has an ability, either has WONDER GUARD,
+            // or the move had no effect; else they trade.
+            "tryswapabilities" => {
+                let (x, y) = (b.mons[actor].ability, b.mons[r.foe].ability);
+                if (x == 0 && y == 0) || x == 25 || y == 25 || r.out.result & NO_EFFECT != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    (b.mons[actor].ability, b.mons[r.foe].ability) = (y, x);
+                }
+            }
             // Cmd_stockpile (battle_script_commands.c 6568-6584): a fourth fails (MISSED, B_MSG_CANT_STOCKPILE); else one
             // more, its count in the line (B_MSG_STOCKPILED).
             "stockpile" => {
@@ -3530,6 +3550,8 @@ const BUILT: &[&str] = &[
     "tryrecycleitem", "trywish",
     // Engine tail: STOCKPILE, SPIT UP.
     "stockpile", "stockpiletobasedamage",
+    // Engine tail: ROLE PLAY, SKILL SWAP.
+    "trycopyability", "tryswapabilities",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -7641,6 +7663,42 @@ old {:?}", new.log, old.log);
     /// REFRESH clears a poison, burn or paralysis with its line, and fails with none. PSYCH UP copies the
     /// target's stages. OVERHEAT always lowers the user's SP. ATK by two after its hit. ANCIENT POWER raises
     /// all five of the user's stats one in ten times.
+    /// Engine tail: ROLE PLAY copies the target's ability with FireRed's line, and fails against none or WONDER GUARD;
+    /// SKILL SWAP trades the two, and fails when neither has one or either has WONDER GUARD.
+    #[test]
+    fn role_play_and_skill_swap() {
+        let (d, all) = data();
+        for m in ["MOVE_ROLE_PLAY", "MOVE_SKILL_SWAP"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let go = |m: &str, mine: u8, theirs: u8| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            (b.mons[0].ability, b.mons[1].ability) = (mine, theirs);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+            (b.mons[0].ability, b.mons[1].ability, log)
+        };
+        // ROLE PLAY: KEEN EYE (51) copied.
+        let (mine, theirs, log) = go("MOVE_ROLE_PLAY", 65, 51);
+        assert_eq!((mine, theirs), (51, 51), "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("BULBASAUR copied Foe PIDGEY's KEEN EYE!"));
+        for theirs in [0, 25] {
+            let (mine, _, log) = go("MOVE_ROLE_PLAY", 65, theirs);
+            assert_eq!((mine, log.last().map(String::as_str)), (65, Some("But it failed!")));
+        }
+        // SKILL SWAP: OVERGROW (65) and KEEN EYE (51) traded.
+        let (mine, theirs, log) = go("MOVE_SKILL_SWAP", 65, 51);
+        assert_eq!((mine, theirs), (51, 65), "{log:?}");
+        for (a, t) in [(0, 0), (25, 51), (65, 25)] {
+            let (mine, theirs, log) = go("MOVE_SKILL_SWAP", a, t);
+            assert_eq!((mine, theirs, log.last().map(String::as_str)), (a, t, Some("But it failed!")));
+        }
+    }
+
     /// Engine tail: STOCKPILE counts to 3 with FireRed's lines and refuses a fourth; SPIT UP does CalculateBaseDamage
     /// times the count (no random factor: two stockpiles do exactly twice one's damage), spends the count, and with
     /// none fails with its line; a switch loses the count.
