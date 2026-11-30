@@ -50,8 +50,12 @@ mod tests {
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":3}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":3}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
+        // Older people (BL-3109): Let's Go's model of everyone FireRed places.
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":3}]"#).unwrap();
+        assert!(still_missing(&dir).unwrap().contains("Let's Go's models of every person"), "{:?}", still_missing(&dir));
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":3}]"#).unwrap();
         // Older music: one gain (recipe 4, the repeat without a gap, BL-3051).
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
         assert_eq!(
@@ -59,7 +63,7 @@ mod tests {
             Some("This version can add music that repeats without a gap from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older Pokemon too: joined with "and".
-        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
+        std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
         assert!(still_missing(&dir).unwrap().contains("all 151 Pokémon and Bulbasaur's eyes"), "{:?}", still_missing(&dir));
         // A newer version's import: no line for it.
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":9}]"#).unwrap();
