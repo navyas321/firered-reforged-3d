@@ -2983,6 +2983,75 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     Ok(())
 }
 
+/// Cmd_if_type_effectiveness's number (battle_ai_script_commands.c 1068-1100 with TypeCalc, battle_script_commands.c
+/// 1300-1360): 40 (x1), half again for STAB, then gTypeEffectiveness in its order (FORESIGHT's cut); LEVITATE and
+/// WONDER GUARD only set TypeCalc's flags, which the command does not read. Then 120 is x2 (80), 240 x4 (160), 30
+/// x0.5 (20), 15 x0.25 (10): a STAB move of no special effectiveness (60) matches none of them, as in FireRed.
+pub fn ai_effectiveness(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, move_type: u8, power: u16) -> Result<u8, String> {
+    let mut damage: i64 = 40;
+    if user.types.contains(&move_type) {
+        damage = damage * 15 / 10;
+    }
+    if !(foe.ability == 26 && move_type == 4) {
+        let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
+        damage = type_walk(&type_table(data)?, damage, 0, move_type, foe.types, foresight, u32::from(power)).0;
+    }
+    Ok(match damage {
+        120 => 80,
+        240 => 160,
+        30 => 20,
+        15 => 10,
+        d => d.clamp(0, 255) as u8,
+    })
+}
+
+/// sDiscouragedPowerfulMoveEffects (battle_ai_script_commands.c 245-260).
+const AI_DISCOURAGED: [&str; 12] = [
+    "EFFECT_EXPLOSION", "EFFECT_DREAM_EATER", "EFFECT_RAZOR_WIND", "EFFECT_SKY_ATTACK", "EFFECT_RECHARGE", "EFFECT_SKULL_BASH",
+    "EFFECT_SOLAR_BEAM", "EFFECT_SPIT_UP", "EFFECT_FOCUS_PUNCH", "EFFECT_SUPERPOWER", "EFFECT_ERUPTION", "EFFECT_OVERHEAT",
+];
+
+/// AI_CalcDmg then TypeCalc (battle_script_commands.c 1225-1238, 1300-1360): what the decisions weigh for `id`:
+/// CalculateBaseDamage with no dynamic power, no critical hit and no random roll (the sports and the pinch
+/// abilities in it), then STAB and the type chart. `weather` is gBattleWeather.
+fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str, split: bool, weather: u16) -> Result<i64, String> {
+    let mv = move_of(data, id)?;
+    let mut power = mv.power;
+    if (mv.move_type == 13 && (user.status3 | foe.status3) & STATUS3_MUDSPORT != 0) || (mv.move_type == 10 && (user.status3 | foe.status3) & STATUS3_WATERSPORT != 0) {
+        power /= 2;
+    }
+    if user.hp <= user.stats[0] / 3 && matches!((user.ability, mv.move_type), (65, 12) | (66, 10) | (67, 11) | (68, 6)) {
+        power = (150 * u32::from(power) / 100) as u16;
+    }
+    let mut damage = i64::from(battle::base_damage_in(user, foe, power, mv.move_type, false, battle::is_physical(split, &mv), weather, id == "MOVE_SOLAR_BEAM"));
+    if user.types.contains(&mv.move_type) {
+        damage = damage * 15 / 10;
+    }
+    if !(foe.ability == 26 && mv.move_type == 4) {
+        let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
+        damage = type_walk(&type_table(data)?, damage, 0, mv.move_type, foe.types, foresight, u32::from(mv.power)).0;
+    }
+    Ok(damage)
+}
+
+/// Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 1197-1260): MOVE_POWER_DISCOURAGED for a move of
+/// power 1 or less or of a discouraged effect; else each of the user's moves that is neither has its AI_CalcDmg
+/// and TypeCalc times its simulated roll / 100 (at least 1), the rest 0, and the considered move is
+/// MOVE_MOST_POWERFUL unless one does more.
+pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, considered: usize, simulated: &[u16; 4], split: bool, weather: u16) -> Result<&'static str, String> {
+    let counts = |id: &str| data.moves.get(id).is_some_and(|m| m.power > 1 && !AI_DISCOURAGED.contains(&m.effect.as_str()));
+    if !user.moves.get(considered).is_some_and(|id| counts(id)) {
+        return Ok("MOVE_POWER_DISCOURAGED");
+    }
+    let mut damage = [0i64; 4];
+    for (i, id) in user.moves.iter().enumerate().take(4) {
+        if counts(id) {
+            damage[i] = (ai_damage(data, user, foe, id, split, weather)? * i64::from(simulated[i]) / 100).max(1);
+        }
+    }
+    Ok(if damage.iter().any(|d| *d > damage[considered]) { "MOVE_NOT_MOST_POWERFUL" } else { "MOVE_MOST_POWERFUL" })
+}
+
 /// STATUS3_INTIMIDATE_POKES (include/constants/battle.h 152).
 const STATUS3_INTIMIDATE_POKES: u32 = 1 << 19;
 
@@ -3165,6 +3234,9 @@ old {:?}", new.log, old.log);
             b.mons[0] = mon(&d, "Charmander", 14, &["MOVE_EMBER", "MOVE_CONFUSION"], &all);
             b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_POISON_STING", "MOVE_THUNDER_SHOCK"], &all);
             assert!(abilities_whole(&b), "seed {seed}: {} {}", b.mons[0].ability, b.mons[1].ability);
+            // A wild foe: its move is drawn the same on both; a trainer's decisions follow the source on the
+            // engine only (D-241), which this test is not about.
+            b.is_wild = true;
             for m in ["MOVE_EMBER", "MOVE_CONFUSION", "MOVE_POISON_STING", "MOVE_THUNDER_SHOCK"] {
                 assert!(claims(&all, m, b.split), "{m}");
             }
@@ -3968,6 +4040,63 @@ old {:?}", new.log, old.log);
             assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
             assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
         }
+    }
+
+    /// M3 AI (D-241): Cmd_if_type_effectiveness's numbers, with FireRed's quirks (a STAB move of plain
+    /// effectiveness is 60 and matches none; LEVITATE changes nothing here); Cmd_get_how_powerful_move_is by the
+    /// moves' damage; and a decision: on the engine's path a trainer never chooses a NORMAL move against a GHOST
+    /// (CheckBadMove's x0, -10), where today's shortcut (always x1) does.
+    #[test]
+    fn the_decisions_see_effectiveness_and_power_on_the_engine() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut user = mon(&d, "Charmander", 20, &["MOVE_SCRATCH", "MOVE_EMBER"], &all);
+        user.types = [10, 10];
+        let mut foe = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        foe.types = [12, 12]; // GRASS
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 10, 40).unwrap(), 80, "FIRE on GRASS with STAB: 120, read as x2");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 0, 40).unwrap(), 40, "NORMAL, no STAB: x1");
+        foe.types = [0, 0];
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 10, 40).unwrap(), 60, "FIRE with STAB, plain: 60, no match");
+        foe.types = [7, 7];
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 0, 40).unwrap(), 0, "NORMAL on GHOST");
+        foe.types = [4, 4];
+        foe.ability = 26;
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 4, 40).unwrap(), 40, "LEVITATE: flags only");
+        foe.ability = 0;
+        // EMBER (40, STAB, x2 on GRASS) does more than SCRATCH (40): SCRATCH is not the most powerful.
+        foe.types = [12, 12];
+        let rolls = [100u16; 4];
+        assert_eq!(ai_how_powerful(&all, &user, &foe, 0, &rolls, false, 0).unwrap(), "MOVE_NOT_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &foe, 1, &rolls, false, 0).unwrap(), "MOVE_MOST_POWERFUL");
+        let growl = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        assert_eq!(ai_how_powerful(&all, &growl, &foe, 0, &rolls, false, 0).unwrap(), "MOVE_POWER_DISCOURAGED");
+        // The decision against a GHOST.
+        foe.types = [7, 7];
+        let picks = |engine: bool| {
+            set_on(engine);
+            let view = battle::AiView { engine, ..Default::default() };
+            let n = (1..=200)
+                .filter(|seed| {
+                    let mut rng = battle::Rng { state: *seed, calls: 0 };
+                    battle::choose_in(&d, &user, &foe, &mut rng, false, view).unwrap().slot == 0
+                })
+                .count();
+            set_on(false);
+            n
+        };
+        assert_eq!(picks(true), 0, "the engine's decisions never pick SCRATCH against a GHOST");
+        assert!(picks(false) > 20, "today's shortcut does");
+        // With GROWL beside it SCRATCH is still the most powerful move: only the x0 (CheckBadMove's -10) keeps
+        // it from being chosen.
+        let user = mon(&d, "Charmander", 20, &["MOVE_SCRATCH", "MOVE_GROWL"], &all);
+        set_on(true);
+        let view = battle::AiView { engine: true, ..Default::default() };
+        let scratch = (1..=200)
+            .filter(|seed| battle::choose_in(&d, &user, &foe, &mut battle::Rng { state: *seed, calls: 0 }, false, view).unwrap().slot == 0)
+            .count();
+        set_on(false);
+        assert_eq!(scratch, 0, "x0 against a GHOST");
     }
 
     /// INTIMIDATE: at the battle's start the holder cuts the foe's ATTACK one stage with its line, after a

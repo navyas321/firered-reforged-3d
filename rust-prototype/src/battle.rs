@@ -900,6 +900,7 @@ pub fn critical_roll(mv: &Move, flags: u8, defender: &Mon, rng: &mut Rng) -> boo
 /// The decision commands `choose_as` runs (keep this in step with its match): a command not here, or a status
 /// or stat its arguments name that `status_mask` / `stat_index` do not know, stops a decision with an error
 /// (M3 AI, design section 5b: what_keeps_the_decisions_off_every_move ranks them).
+#[cfg(test)]
 const AI_COMMANDS: &[&str] = &[
     "end", "goto", "score", "if_effect", "if_not_effect", "if_move", "if_not_move", "if_equal", "if_equal_", "if_not_equal",
     "if_not_equal_", "get_how_powerful_move_is", "get_ability", "get_last_used_move", "get_move_power_from_result",
@@ -908,7 +909,65 @@ const AI_COMMANDS: &[&str] = &[
     "if_hp_not_equal", "if_in_bytes", "if_not_in_bytes", "if_status", "if_not_status", "if_status2", "if_not_status2",
     "if_status3", "if_not_status3", "if_random_less_than", "if_stat_level_equal", "if_stat_level_less_than",
     "if_stat_level_more_than", "if_target_faster", "if_type_effectiveness", "if_user_has_no_attacking_moves",
+    "get_weather", "get_protect_count", "is_first_turn_for", "get_curr_move_type", "if_user_faster", "if_level_cond",
+    "if_more_than", "if_less_than",
 ];
+/// Commands `choose_as` runs only as a shortcut of the source under today's rules (D-221, D-241); `AI_FAITHFUL`
+/// says which of them follow the source on the new engine's path.
+#[cfg(test)]
+const AI_SHORTCUTS: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_is", "get_ability"];
+#[cfg(test)]
+const AI_FAITHFUL: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_is"];
+
+/// What the trainers' decisions see of the battle beyond the two Pokémon (M3 AI, design section 5b AI-2):
+/// gBattleWeather, and PROTECT's count and isFirstTurn of the user and of the target (in that order), and whether
+/// the new engine plays the battle: then the commands follow the source; today's rules keep their shortcuts
+/// (D-221, D-241).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AiView {
+    pub engine: bool,
+    pub weather: u16,
+    pub protect_uses: [u8; 2],
+    pub first_turn: [u8; 2],
+}
+
+/// A decision value as the source holds it, a number: a number written, or a constant the scripts compare
+/// results with (AI_WEATHER_*, MOVE_POWER_* / MOVE_*_POWERFUL, TYPE_*). Others are compared as written.
+fn ai_number(value: &str) -> Option<i64> {
+    if let Ok(n) = value.parse::<i64>() {
+        return Some(n);
+    }
+    Some(match value {
+        "AI_WEATHER_SUN" => 0,
+        "AI_WEATHER_RAIN" => 1,
+        "AI_WEATHER_SANDSTORM" => 2,
+        "AI_WEATHER_HAIL" => 3,
+        "MOVE_POWER_DISCOURAGED" => 0,
+        "MOVE_NOT_MOST_POWERFUL" => 1,
+        "MOVE_MOST_POWERFUL" => 2,
+        t if t.starts_with("TYPE_") => i64::from(type_value(t).ok()?),
+        _ => return None,
+    })
+}
+/// if_equal's test: as numbers when both are numbers to the source, else as written.
+fn ai_same(result: &str, value: &str) -> bool {
+    match (ai_number(result), ai_number(value)) {
+        (Some(a), Some(b)) => a == b,
+        _ => result == value,
+    }
+}
+/// AI_EFFECTIVENESS_* (include/constants/battle_ai.h 18-23).
+fn ai_effectiveness_value(name: &str) -> Option<u8> {
+    Some(match name {
+        "AI_EFFECTIVENESS_x4" => 160,
+        "AI_EFFECTIVENESS_x2" => 80,
+        "AI_EFFECTIVENESS_x1" => 40,
+        "AI_EFFECTIVENESS_x0_5" => 20,
+        "AI_EFFECTIVENESS_x0_25" => 10,
+        "AI_EFFECTIVENESS_x0" => 0,
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AiDecision {
@@ -970,6 +1029,10 @@ fn result_in_byte_list(data: &Data, label: &str, result: &str) -> Result<bool, S
     }
 }
 fn status_mask(value: &str) -> Result<u32, String> {
+    // A mask of several, "A | B | C" (FACADE's and REFRESH's lines).
+    if value.contains('|') {
+        return value.split('|').map(str::trim).try_fold(0, |all, one| Ok(all | status_mask(one)?));
+    }
     Ok(match value {
         "STATUS1_NONE" => 0,
         "STATUS1_SLEEP" => 0x7,
@@ -1039,6 +1102,10 @@ pub fn choose(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng) -> Result<AiDec
 /// `choose`, its damage estimate under the split when `split` (BL-2989 G2: the opponent scores a move by
 /// the stats it uses).
 pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool) -> Result<AiDecision, String> {
+    choose_in(data, user, foe, rng, split, AiView::default())
+}
+/// `choose_as` with what the decisions see of the battle (`AiView`).
+pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool, view: AiView) -> Result<AiDecision, String> {
     let mut scores = [0; 4];
     let simulated = std::array::from_fn(|_| 100 - rng.next() % 16);
     for i in 0..user.moves.len() {
@@ -1075,8 +1142,19 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                     "if_effect" => jump = mv.effect == a[0],
                     "if_not_effect" => jump = mv.effect != a[0],
                     "if_move" => jump = user.moves[slot] == a[0],
-                    "if_equal" | "if_equal_" => jump = result == a[0],
-                    "if_not_equal" | "if_not_equal_" => jump = result != a[0],
+                    "if_equal" | "if_equal_" => jump = ai_same(&result, &a[0]),
+                    "if_not_equal" | "if_not_equal_" => jump = !ai_same(&result, &a[0]),
+                    "if_more_than" | "if_less_than" => {
+                        let (r, n) = (ai_number(&result).unwrap_or(0), ai_number(&a[0]).unwrap_or(0));
+                        jump = if op == "if_more_than" { r > n } else { r < n };
+                    }
+                    // Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 1197-1260) on the new engine: the
+                    // damage of each of the user's moves (AI_CalcDmg, TypeCalc, the simulated roll) against the
+                    // considered one's (D-241).
+                    "get_how_powerful_move_is" if view.engine => {
+                        let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
+                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.weather)?.into();
+                    }
                     "get_how_powerful_move_is" => {
                         result = if mv.power <= 1 {
                             "MOVE_POWER_DISCOURAGED"
@@ -1126,7 +1204,43 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                     "get_target_type2" => result = foe.types[1].to_string(),
                     "get_user_type1" => result = user.types[0].to_string(),
                     "get_user_type2" => result = user.types[1].to_string(),
+                    // Cmd_if_type_effectiveness (battle_ai_script_commands.c 1068-1100) on the new engine (D-241);
+                    // today's rules answer only x1.
+                    "if_type_effectiveness" if view.engine => {
+                        let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
+                        let mine = crate::engine::ai_effectiveness(all, user, foe, mv.move_type, mv.power)?;
+                        jump = ai_effectiveness_value(&a[0]).ok_or_else(|| format!("Unsupported AI effectiveness {}", a[0]))? == mine;
+                    }
                     "if_type_effectiveness" => jump = a[0] == "AI_EFFECTIVENESS_x1",
+                    // Cmd_get_weather (1385-1397): the last of rain, sandstorm, sun and hail that is on; with none
+                    // the result is left as it was.
+                    "get_weather" => {
+                        for (bits, name) in [(0b111u16, "AI_WEATHER_RAIN"), (0b11 << 3, "AI_WEATHER_SANDSTORM"), (0b11 << 5, "AI_WEATHER_SUN"), (1 << 7, "AI_WEATHER_HAIL")] {
+                            if view.weather & bits != 0 {
+                                result = name.into();
+                            }
+                        }
+                    }
+                    // Cmd_get_protect_count (1847-1859), Cmd_is_first_turn_for (1778-1790).
+                    "get_protect_count" => result = view.protect_uses[usize::from(a[0] != "AI_USER")].to_string(),
+                    "is_first_turn_for" => result = view.first_turn[usize::from(a[0] != "AI_USER")].to_string(),
+                    // get_curr_move_type: Cmd_get_type AI_TYPE_MOVE, the considered move's type.
+                    "get_curr_move_type" => result = mv.move_type.to_string(),
+                    // if_user_faster: Cmd_if_would_go_first 0: GetWhoStrikesFirst(user, target, TRUE) is 0, the user
+                    // faster or, on a tie, the draw's low bit 0.
+                    "if_user_faster" => {
+                        let (u, t) = (effective_speed(user), effective_speed(foe));
+                        jump = if u == t { rng.next() & 1 == 0 } else { u > t };
+                    }
+                    // Cmd_if_level_compare (if_level_cond 0, 1, 2): the user's level above, below, equal to the
+                    // target's.
+                    "if_level_cond" => {
+                        jump = match a[0].as_str() {
+                            "0" => user.level > foe.level,
+                            "1" => user.level < foe.level,
+                            _ => user.level == foe.level,
+                        };
+                    }
                     "if_in_bytes" | "if_not_in_bytes" => {
                         let found = result_in_byte_list(data, &a[0], &result)?;
                         jump = if op == "if_in_bytes" { found } else { !found };
@@ -2217,7 +2331,14 @@ impl Battle {
     /// that were not built (BL-3088).
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
         if !self.is_wild {
-            let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
+            // What the decisions see of the battle: the user is the foe (side 1), the target the player.
+            let view = AiView {
+                engine: crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self),
+                weather: self.weather,
+                protect_uses: [self.protect_uses[1], self.protect_uses[0]],
+                first_turn: [self.first_turn[1], self.first_turn[0]],
+            };
+            let ai = choose_in(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view)?;
             let slot = ai.slot;
             self.last_ai = Some(ai);
             return Ok(slot);
@@ -4832,6 +4953,9 @@ mod tests {
         for (why, abilities) in &by_ability {
             println!("  ability  {why}: with {}", abilities.iter().cloned().collect::<Vec<_>>().join(", "));
         }
+        // D-241: shortcuts of the source under today's rules; on the new engine's path the faithful ones.
+        let still: Vec<_> = AI_SHORTCUTS.iter().filter(|c| !AI_FAITHFUL.contains(c)).collect();
+        println!("shortcuts under today's rules: {AI_SHORTCUTS:?}; on the new engine still a shortcut: {still:?}");
         for id in data.moves.keys() {
             let stops = stops_of(id, &all.moves[id].effect);
             assert!(stops.is_empty(), "{id}, released, can stop a trainer's decision: {stops:?}");
