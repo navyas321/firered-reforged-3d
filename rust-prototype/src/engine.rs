@@ -515,6 +515,12 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (46, "PRESSURE: battle_script_commands.c 1122-1145 (ppreduce), 6394, 7588, 7612, 8116, 9147, 9162 (moves not affected); battle_util.c 78-103 (MAGIC COAT, SNATCH: 868, 879), 105-134 (IMPRISON, 9030), 137-165 (PERISH SONG, 8153); no switch-in line in Generation 3"),
     (6, "DAMP: battle_script_commands.c 6255-6292 (tryexplosion, any battler on the field)"),
     (12, "OBLIVIOUS: battle_script_commands.c 7297 (tryinfatuating), battle_util.c 2073 (not given love by CUTE CHARM), 2136-2141 (ABILITYEFFECT_IMMUNITY: love cured at moveend)"),
+    // D-376, batch 3.
+    (47, "THICK FAT: pokemon.c 2480-2481 (a FIRE or ICE move's SP. ATK halved), battle.rs base_damage_core"),
+    (7, "LIMBER: battle_script_commands.c 2272-2295 (SetMoveEffect's paralysis), battle_scripts_1.s 1009 (EffectParalyze's jumpifability), battle_util.c 2106-2111 (ABILITYEFFECT_IMMUNITY: cured at moveend)"),
+    (20, "OWN TEMPO: battle_script_commands.c 2405-2410 (SetMoveEffect's confusion), battle_scripts_1.s 906, 1621, 2164, 2575 (jumpifability: confusing moves, SWAGGER, FLATTER, TEETER DANCE), battle_util.c 2099-2104 (ABILITYEFFECT_IMMUNITY)"),
+    (48, "EARLY BIRD: battle_util.c 1280-1288 (CANCELLER_ASLEEP: the sleep counter less by 2)"),
+    (31, "LIGHTNING ROD: battle_main.c 4034-4046, 4087-4090 and battle_util.c 3078-3084 (an ELECTRIC move drawn to it), battle_script_commands.c 888-895: in a double battle only; no effect in a single battle"),
     (41, "WATER VEIL: battle_script_commands.c 2219, 2250 (SetMoveEffect), battle_util.c 2122 (moveend's cure), battle_scripts_1.s 2177 (WILL-O-WISP)"),
 ];
 
@@ -8096,6 +8102,33 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
         assert!(b.fled, "{:?}", b.log);
+    }
+
+    /// D-376, abilities batch 3: THICK FAT halves the SP. ATK of a FIRE or ICE move against it (pokemon.c 2480-2481),
+    /// not a NORMAL one's.
+    #[test]
+    fn abilities_batch_3_thick_fat() {
+        let (d, fire) = data();
+        let hit = |m: &str, ability: u8| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Charmander", 30, &[m], &fire);
+            b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_SPLASH"], &fire);
+            b.mons[1].ability = ability;
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
+            ]));
+            run_move(&mut b, &fire, 0, 0).unwrap();
+            let _ = battle::untell();
+            999 - b.mons[1].hp
+        };
+        let (plain, fat) = (hit("MOVE_EMBER", 0), hit("MOVE_EMBER", 47));
+        assert!(fat < plain && fat * 2 <= plain + 3, "{plain} {fat}");
+        assert_eq!(hit("MOVE_TACKLE", 47), hit("MOVE_TACKLE", 0));
     }
 
     /// D-376, abilities batch 2: WATER ABSORB takes a WATER GUN for a quarter of the most HP (at full HP, "useless"),
