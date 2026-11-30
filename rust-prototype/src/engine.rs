@@ -11983,19 +11983,16 @@ old {:?}", new.log, old.log);
         }
     }
 
-    /// The engine says which moves it can run today; one with an effect still to build stops with its name.
+    /// The engine says which moves it can run today. E-1b (D-361, D-370): every one of FireRed's moves now does, so
+    /// the sweep's count of FireRed moves off the engine is zero; a command not built is still named, not guessed
+    /// (with a shorter list of built commands, TACKLE's script names what is missing).
     #[test]
     fn a_command_not_built_yet_is_named_not_guessed() {
-        let (d, all) = data();
-        assert!(runs_today(&all, "MOVE_TACKLE") && runs_today(&all, "MOVE_POUND"));
-        assert!(!runs_today(&all, "MOVE_METRONOME"));
-        let mut b = Battle::new(&d, 1);
-        b.flags = 3;
-        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_METRONOME"], &all);
-        let err = run_move(&mut b, &all, 0, 0).unwrap_err();
-        assert!(err.contains("MOVE_METRONOME") && err.contains("not built yet"), "{err}");
-        let count = all.moves.keys().filter(|m| runs_today(&all, m)).count();
-        println!("M3: {count} of 354 moves run on the new engine");
-        assert!(count >= 150, "{count} moves run on the new engine");
+        let (_d, all) = data();
+        let off: Vec<&String> = all.moves.keys().filter(|m| m.as_str() != "MOVE_NONE" && !runs_today(&all, m)).collect();
+        println!("E-1b: {} of FireRed's moves off the engine", off.len());
+        assert!(off.is_empty(), "off the engine: {off:?}");
+        let named = missing(&all, "MOVE_TACKLE", &["attackcanceler"]);
+        assert!(named.iter().any(|c| c.starts_with("accuracycheck")), "{named:?}");
     }
 }
