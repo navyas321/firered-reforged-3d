@@ -207,6 +207,10 @@ pub struct Map {
     /// import from before 0.7.1.
     #[serde(default)]
     pub border: Vec<u16>,
+    /// The map's two tilesets (pret's folder names, primary then secondary): a metatile number above 639 is the
+    /// second one's own (W2). Empty for an import made before they were named.
+    #[serde(default)]
+    pub tilesets: Vec<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct World {
@@ -389,6 +393,7 @@ impl Map {
             connections: vec![],
             source: String::new(),
             border: vec![],
+            tilesets: vec![],
         }
     }
 }

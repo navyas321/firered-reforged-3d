@@ -1202,7 +1202,8 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         _ => m.props.iter().filter(|p| ["house", "lab"].contains(&p.kind.as_str()))
             .map(|p| [p.at.0 as f32 - 0.5, (p.at.0 + p.size.0) as f32 - 0.5, p.at.1 as f32 - 0.5, (p.at.1 + p.size.1) as f32 - 0.5]).collect(),
     };
-    for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass && g.is_some()) {
+    // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
+    for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
         let at = Vec3::new(x, ground(x, z), z);
         match kind {
@@ -1231,16 +1232,48 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         }
     }
 }
+/// WR-10, WR-11 (W2): on a map dressed with kit pieces, every row of the kit's door table (world_fill::kit_doors) is
+/// drawn on the face of its entry tile the player crosses walking in: a door frame (two posts and a lintel) round a
+/// door (FireRed's MB_WARP_DOOR) or a dark opening (an open doorway), facing the tile the player comes from.
+fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>) {
+    /// The opening's width and height, the frame's post and lintel (tiles).
+    const WIDE: f32 = 0.8;
+    const HIGH: f32 = 1.1;
+    const POST: f32 = 0.1;
+    const DEEP: f32 = 0.16;
+    for d in super::world_fill::kit_doors(m, &|id| world.map(id).indoor) {
+        let (fx, fz) = d.face;
+        let y = ground.map_or(0., |g| g.at(fx, fz));
+        // Out of the building towards the player, and along the face.
+        let out = Vec3::new(-d.into.0 as f32, 0., -d.into.1 as f32);
+        let along = Vec3::new(out.z.abs(), 0., out.x.abs());
+        // A box `w` along the face, `h` high and `t` deep, its back on the face pushed out by `off`.
+        let size = |w: f32, h: f32, t: f32| along * w + Vec3::Y * h + (Vec3::ONE - along - Vec3::Y) * t;
+        let at = |side: f32, up: f32, off: f32| Vec3::new(fx, y, fz) + along * side + Vec3::Y * up + out * off;
+        let fill = if d.door { WOOD } else { DARK };
+        block(c, a, at(0., HIGH / 2., 0.02), size(WIDE, HIGH, 0.04), DARK);
+        if d.door {
+            block(c, a, at(0., HIGH / 2. - 0.03, 0.05), size(WIDE - 0.16, HIGH - 0.1, 0.03), fill);
+            block(c, a, at(0.2, HIGH * 0.48, 0.08), Vec3::splat(0.07), GOLD);
+        }
+        for side in [-1., 1.] {
+            block(c, a, at(side * (WIDE + POST) / 2., (HIGH + POST) / 2., DEEP / 2.), size(POST, HIGH + POST, DEEP), BARK);
+        }
+        block(c, a, at(0., HIGH + POST / 2., DEEP / 2.), size(WIDE + 2. * POST, POST, DEEP), BARK);
+    }
+}
 /// WR-5, WR-6: a light rounded lip along every ledge's upper edge, from the first ledge cell's west edge to the last
-/// one's east edge, on the high ground just above the drop, so a ledge reads from above and from every side.
-fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32) {
+/// one's east edge, on the high ground just above the drop, so a ledge reads from above and from every side. `front`:
+/// how far south of the row's centre the drop is (half a tile where the ground itself steps down; the front of the
+/// ledge block on a map dressed with the kit alone).
+fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, top: &dyn Fn(f32, f32) -> f32, front: f32) {
     const R: f32 = 0.09;
     const RING: usize = 7;
     const STEP: f32 = 0.125;
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     for run in super::world_fill::ledge_runs(m) {
         // The drop is at the run's south edge; the lip sits on the high side, its outer face over the drop.
-        let edge = run.row as f32 + 0.5;
+        let edge = run.row as f32 + front;
         let zc = edge - R * 0.7;
         let (x0, x1) = (run.from as f32 - 0.5, run.to as f32 + 0.5);
         let n = ((x1 - x0) / STEP).round().max(1.) as usize;
@@ -1282,7 +1315,6 @@ fn spawn_ledge_lips(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
 #[allow(clippy::too_many_arguments)]
 fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world: &firered_native_prototype::World, maps: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, kit: &models::Kit) {
     const FILL: i32 = 8;
-    const TREES: [u16; 18] = [0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x2aa, 0x2ab, 0x2b2, 0x2ba];
     let rects: Vec<(&firered_native_prototype::Map, &str, i32, i32, i32, i32)> = maps
         .iter()
         .map(|(id, o)| {
@@ -1338,7 +1370,7 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
             }
             idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
-            if !modelled && TREES.contains(&block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0 {
+            if !modelled && super::world_fill::is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0 {
                 let (tx, tz) = (x as f32 + 0.5, z as f32 + 0.5);
                 if kit_on {
                     let seed = (x * 31 + z * 17).unsigned_abs() as usize;
@@ -1503,15 +1535,12 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         && cell.1 >= v.at.1
                         && cell.1 < v.at.1 + v.size.1
                 });
-                let tree_tile = [
-                    0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26,
-                    0x27, 0x2aa, 0x2ab, 0x2b2, 0x2ba,
-                ]
-                .contains(&mid);
+                // A tree by the tileset its number belongs to (W2: 0x2aa is no tree in Cerulean City's).
+                let tree_tile = super::world_fill::is_tree(m, mid);
                 if tree_tile && !covered {
-                    // On Let's Go ground a tree stands over the blocked cells of its block, not over FireRed's
-                    // walkable tree tops (WR-4); elsewhere in the middle of the block, as before.
-                    if let Some((tx, tz)) = super::world_fill::tree_spot(m, x as i32, z as i32, terrain) {
+                    // Dressed with the kit (on Let's Go's ground or its own), a tree stands over the blocked cells of
+                    // its block, not over FireRed's walkable tree tops (WR-4); otherwise in the middle of the block.
+                    if let Some((tx, tz)) = super::world_fill::tree_spot(m, x as i32, z as i32, terrain || kit) {
                         if terrain && lg_tree_near(tx, tz) {
                             // a Let's Go tree already stands here
                         } else if kit {
@@ -1546,8 +1575,10 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 if tile == b'L' && own_ground {
                     // The ledge is the ground's own terrace face (spawn_own_ground).
                 } else if tile == b'L' && kit {
+                    use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP};
                     c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_cliff.clone()),
-                        Transform::from_translation(p + Vec3::Y * (0.12 + lift(p.x, p.z)) + origin()).with_scale(Vec3::new(1., 0.24, 0.8))));
+                        Transform::from_translation(p + Vec3::Y * (KIT_LEDGE_TOP / 2. + lift(p.x, p.z)) + origin())
+                            .with_scale(Vec3::new(1., KIT_LEDGE_TOP, KIT_LEDGE_FRONT * 2.))));
                 } else if tile == b'L' {
                     block(
                         c,
@@ -1890,6 +1921,18 @@ pub(super) fn rebuild(
                 }
                 spawn_map_blocks(&mut c, &a, &mut meshes, map, &preferences, &kit, ground, own);
             }
+            let kit_on = kit.ready && preferences.letsgo_scenery && !map.indoor;
+            // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
+            // a lip along the top of each south ledge's block (BL-3101, BL-3102).
+            if kit_on && !lg {
+                use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP};
+                spawn_fillers(&mut c, &a, map, None, true);
+                spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|_, _| KIT_LEDGE_TOP, KIT_LEDGE_FRONT);
+            }
+            // The kit's door table, on every map dressed with kit pieces (BL-3104).
+            if kit_on && (!lg || overlay) {
+                spawn_kit_doors(&mut c, &a, map, &s.world, ground);
+            }
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
             if lg && kit.ready {
@@ -1907,7 +1950,7 @@ pub(super) fn rebuild(
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay);
                 if let (true, Some(g)) = (own, ground) {
-                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z));
+                    spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5);
                 }
             }
             ORIGIN.with(|v| v.set(Vec3::ZERO));
