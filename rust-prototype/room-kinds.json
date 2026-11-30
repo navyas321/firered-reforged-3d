@@ -534,6 +534,21 @@
   },
   "unclear": {
    "class": "unclear"
+  },
+  "rug": {
+   "class": "cover",
+   "letsgo": [
+    "carpet",
+    "rug",
+    "mat"
+   ],
+   "stand": true
+  },
+  "chair at a table": {
+   "class": "tucked",
+   "letsgo": [
+    "chair"
+   ]
   }
  },
  "rows": [
@@ -2459,6 +2474,39 @@
    ],
    "kind": "exit mat",
    "note": "red mat"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "043",
+    "044",
+    "045",
+    "046",
+    "053",
+    "056",
+    "05b",
+    "05c",
+    "05e"
+   ],
+   "kind": "rug",
+   "note": "green rug with a dotted border (Red's house, both floors); walkable"
+  },
+  {
+   "tileset": "secondary/generic_building_1",
+   "ids": [
+    "296"
+   ],
+   "kind": "rug",
+   "note": "the rug's cell in front of Red's console, with the console's cable; walkable"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "04b",
+    "04e"
+   ],
+   "kind": "chair at a table",
+   "note": "blue chair beside the table (Red's house 1F); walkable"
   }
  ]
 }

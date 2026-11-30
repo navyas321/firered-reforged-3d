@@ -34,6 +34,10 @@ pub enum Class {
     Piece,
     /// Not named yet (FA-11): a room that holds one is not built.
     Unclear,
+    /// RC-15: a floor covering (a rug) laid exactly on its cells; one walks on it.
+    Cover,
+    /// RC-15, FA-8: a chair at a table, on a cell FireRed leaves open: drawn tucked against its table.
+    Tucked,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +81,8 @@ fn parse_kinds(text: &str) -> Kinds {
                 Some("structure") => Class::Structure,
                 Some("wall") => Class::Wall,
                 Some("piece") => Class::Piece,
+                Some("cover") => Class::Cover,
+                Some("tucked") => Class::Tucked,
                 _ => Class::Unclear,
             };
             let letsgo = i["letsgo"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect();
@@ -98,6 +104,8 @@ pub struct Room {
     /// The Let's Go room of the same place, folder/model.
     pub letsgo: String,
     pub building: String,
+    /// "candidates": the Let's Go room and pieces are chosen, but the room is not built yet (RC-9 counts it).
+    pub status: String,
 }
 
 #[derive(Clone, Debug)]
@@ -123,7 +131,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]) })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]) })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -145,9 +153,9 @@ pub fn rooms() -> &'static Rooms {
     R.get_or_init(|| parse_rooms(ROOMS_JSON))
 }
 
-/// The room entry of a map, when it is one the builder makes.
+/// The room entry of a map, when it is one the builder makes (not one whose pieces are only chosen yet).
 pub fn room(map: &Map) -> Option<&'static Room> {
-    rooms().rooms.iter().find(|r| r.map == map.source)
+    rooms().rooms.iter().find(|r| r.map == map.source && r.status != "candidates")
 }
 
 /// What stands on a cell, by the kind table.
@@ -175,7 +183,12 @@ pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
 
 pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if !is_fixture(map, c) {
-        return CellKind::Plain;
+        // RC-15: a rug or a chair at a table is a plain cell in FireRed's data, named by its metatile.
+        let walk_on = kinds()
+            .by_metatile
+            .get(&metatile(map, c))
+            .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Tucked)));
+        return walk_on.map_or(CellKind::Plain, |k| CellKind::Kind(k.clone()));
     }
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
         return CellKind::Kind(k);
@@ -363,11 +376,14 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     for run in runs {
-        let inside: Vec<Cell> = run
+        let beside: Vec<Cell> = run
             .iter()
             .flat_map(|o| [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].map(|d| o.offset(d)))
             .filter(|c| map.in_bounds(*c) && !band(*c))
             .collect();
+        // RC-16a: the mat lies on the cells FireRed draws it on: its ways out beside the opening.
+        let warps: Vec<Cell> = beside.iter().copied().filter(|c| map.warps.iter().any(|w| w.at == *c)).collect();
+        let inside = if warps.is_empty() { beside } else { warps };
         let mut cells: Vec<Cell> = Vec::new();
         for c in inside {
             if !cells.contains(&c) {
@@ -399,7 +415,22 @@ pub fn plan(map: &Map) -> Plan {
         let Some(info) = k.kinds.get(n) else { continue };
         let hung = info.class == Class::Wall;
         let stairs = STAIRS.contains(&n);
-        if seen.contains(&c) || !(hung || stairs || info.class == Class::Piece) || (!hung && band(c)) {
+        if info.class == Class::Tucked && !band(c) {
+            // FA-8: tucked against the table beside it, half under its edge; its own cell stays open.
+            let table = [Side::East, Side::West, Side::South, Side::North]
+                .into_iter()
+                .find(|d| class(c.offset(d.step())) == Some(Class::Piece) && blocked(c.offset(d.step())));
+            let side = table.unwrap_or(Side::South);
+            let (ex, ez) = (c.0 as f32 + side.step().0 as f32 * 0.5, c.1 as f32 + side.step().1 as f32 * 0.5);
+            let rect = if matches!(side, Side::East | Side::West) {
+                Rect { lo: [ex - 0.3, c.1 as f32 - 0.5 + INSET], hi: [ex + 0.3, c.1 as f32 + 0.5 - INSET] }
+            } else {
+                Rect { lo: [c.0 as f32 - 0.5 + INSET, ez - 0.3], hi: [c.0 as f32 + 0.5 - INSET, ez + 0.3] }
+            };
+            out.pieces.push(Piece { kind: n.to_string(), class: Class::Tucked, cells: vec![c], rect, front: side, stand: false, against_wall: false, stairs: None });
+            continue;
+        }
+        if seen.contains(&c) || !(hung || stairs || matches!(info.class, Class::Piece | Class::Cover)) || (!hung && band(c)) {
             continue;
         }
         let mut group = vec![c];
@@ -430,7 +461,8 @@ pub fn plan(map: &Map) -> Plan {
         }
         let (x0, x1) = (feet.iter().map(|c| c.0).min().unwrap(), feet.iter().map(|c| c.0).max().unwrap());
         let (z0, z1) = (feet.iter().map(|c| c.1).min().unwrap(), feet.iter().map(|c| c.1).max().unwrap());
-        let inset = if stairs { 0. } else { INSET };
+        // Stairs and floor coverings are laid exactly on their cells.
+        let inset = if stairs || info.class == Class::Cover { 0. } else { INSET };
         let rect = Rect {
             lo: [x0 as f32 - 0.5 + inset, z0 as f32 - 0.5 + inset],
             hi: [x1 as f32 + 0.5 - inset, z1 as f32 + 0.5 - inset],
@@ -555,6 +587,11 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
+                    // RC-15: rugs and chairs at a table count as their pieces' cells too.
+                    let walk_on = matches!(cell_kind(m, c), CellKind::Kind(ref k) if kinds().kinds.get(k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Tucked)));
+                    if walk_on {
+                        assert!(p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: a rug or chair cell with no piece", m.source, c);
+                    }
                     if !is_fixture(m, c) {
                         continue;
                     }
@@ -589,7 +626,7 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.rect.covers(c)).sum::<f32>()
+                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && matches!(q.class, Class::Piece | Class::Tucked)).map(|q| q.rect.covers(c)).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>();
                     let free = p.floor.contains(&c) && on <= 0.5;
                     if m.terrain_walkable(c) {
@@ -693,7 +730,13 @@ mod tests {
         let h = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").unwrap();
         let p = plan(h);
         assert_eq!(p.openings, vec![Cell(3, 9), Cell(4, 9), Cell(5, 9)], "the front door's opening in the near wall");
-        assert_eq!(p.door_mats, vec![vec![Cell(3, 8), Cell(4, 8), Cell(5, 8)]], "one mat across the doorway (RC-16)");
+        assert_eq!(p.door_mats, vec![vec![Cell(4, 8), Cell(5, 8)]], "one mat on FireRed's mat cells (RC-16a)");
+        // RC-15: the rug under the table and the four chairs tucked against it.
+        let rug = p.pieces.iter().find(|q| q.kind == "rug").expect("the rug");
+        assert_eq!((rug.rect.lo, rug.rect.hi), ([3.5, 2.5], [9.5, 6.5]));
+        let chairs: Vec<&Piece> = p.pieces.iter().filter(|q| q.kind == "chair at a table").collect();
+        assert_eq!(chairs.len(), 4);
+        assert!(chairs.iter().all(|q| q.rect.covers(q.cells[0]) <= 0.3 && matches!(q.front, Side::East | Side::West)), "tucked against the table");
         let up = p.pieces.iter().find(|q| q.kind == "stairs up").unwrap();
         assert_eq!(up.cells, vec![Cell(11, 2), Cell(12, 2)]);
         assert_eq!(up.stairs, Some((true, Side::West)));

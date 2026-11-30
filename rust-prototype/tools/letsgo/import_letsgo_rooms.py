@@ -90,17 +90,44 @@ def room_kinds(world_map, table, corrections):
         for x in range(w):
             i = z * w + x
             v = world_map["cells"][i]
-            if world_map["behaviors"][i] == 0 and (v >> 10) & 3 == 0:
-                continue
             mid = v & 0x3FF
             ts = world_map["tilesets"][1 if mid >= PRIMARY_COUNT else 0]
+            if world_map["behaviors"][i] == 0 and (v >> 10) & 3 == 0:
+                # RC-15: a rug or a chair at a table is a plain cell, named by its metatile.
+                k = by.get((ts, mid))
+                if k is not None and table["kinds"].get(k, {}).get("class") in ("cover", "tucked"):
+                    kinds.setdefault(k, set()).add((x, z))
+                continue
             k = fixed.get((x, z)) or by.get((ts, mid))
             if k is None or table["kinds"].get(k, {}).get("class") in (None, "unclear"):
                 missing.append((x, z, "%03x" % mid, k))
                 continue
             kinds.setdefault(k, set()).add((x, z))
-    out = {}
+    # A tall piece's top drawn in the wall row above it is the wall's in three dimensions (the room builder's rule,
+    # rooms.rs `top`): its cells are not the piece's.
+    at = {}
     for k, cells in kinds.items():
+        for c in cells:
+            at[c] = k
+    def base_band(c):
+        if not (0 <= c[0] < w and 0 <= c[1] < h):
+            return True
+        k = at.get(c)
+        return k in ("void", "wall", "exit opening") or table["kinds"].get(k, {}).get("class") == "wall"
+    def base_foot(c):
+        return base_band(c) and 0 <= c[1] - 1 and base_band((c[0], c[1] - 1)) and not base_band((c[0], c[1] + 1))
+    blocked = {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if (v >> 10) & 3}
+    # Tall: FireRed draws it over two rows or more (finding 1), its top included.
+    tall = {k: any((c[0], c[1] + 1) in cells for c in cells) for k, cells in kinds.items()}
+    for k in list(kinds):
+        if k in ("stairs", "stairs up", "stairs down"):
+            kinds[k] = {c for c in kinds[k] if c in blocked}  # the open cell is the landing: floor
+        if table["kinds"].get(k, {}).get("class") in ("piece", "structure"):
+            kinds[k] = {c for c in kinds[k] if not (at.get((c[0], c[1] + 1)) == k and base_band((c[0], c[1] - 1)) and not base_foot((c[0], c[1] - 1)))}
+    out, groups = {}, {}
+    for k, cells in kinds.items():
+        if not cells:
+            continue
         best = (0, 0, False)
         left = set(cells)
         while left:
@@ -113,12 +140,39 @@ def room_kinds(world_map, table, corrections):
                     if o in left:
                         left.discard(o)
                         todo.append(o)
+            groups.setdefault(k, []).append(group)
             xs, zs = [c[0] for c in group], [c[1] for c in group]
-            size = (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1, max(zs) > min(zs))
+            size = (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1, tall.get(k, False))
             if size[0] * size[1] > best[0] * best[1]:
                 best = size
-        out[k] = best
+        # A chair at a table is drawn tucked against it, on a strip six tenths of a cell deep (FA-8).
+        out[k] = (1, 0.6, False) if table["kinds"].get(k, {}).get("class") == "tucked" else best
+    room_kinds.groups = groups
     return out, missing
+
+
+def neighbours(groups, a, b):
+    """The cells of kind a's piece and kind b's piece that touch, as one bounding size in cells (w, d), or None."""
+    for ga in groups.get(a, []):
+        for gb in groups.get(b, []):
+            if any(abs(p[0] - q[0]) + abs(p[1] - q[1]) == 1 for p in ga for q in gb):
+                cells = ga | gb
+                xs, zs = [c[0] for c in cells], [c[1] for c in cells]
+                return (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1)
+    return None
+
+
+def covers_half(e, scale, want):
+    """The part at that scale covers at least half its cells' floor (a thin frame or a pan is not a piece of them)."""
+    w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
+    return (w * scale) * (d * scale) >= 0.5 * want[0] * want[1]
+
+
+def fit(e, quarter, want):
+    """RC-11b: the one scale that fits a part in its cells, the better of its two quarter turns (RC-12: the game turns
+    a free-standing piece so its long side lies along its cells')."""
+    w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
+    return max(min(want[0] / max(a, 0.01), want[1] / max(b, 0.01)) for a, b in ((w, d), (d, w)))
 
 
 # ---- Let's Go side ---------------------------------------------------------------------------------------------
@@ -198,6 +252,15 @@ class Model:
         for i, b in enumerate(bones):
             name = b["name"]
             if HASH.match(name) or b["parent"] < 0:
+                continue
+            # A part inside another Let's Go piece (the utensils of a bm_kitchenware piece) is not a piece of its own.
+            p = b["parent"]
+            inside = False
+            while p >= 0:
+                if bones[p]["name"].startswith("bm_"):
+                    inside = True
+                p = bones[p]["parent"]
+            if inside and not name.startswith("bm_"):
                 continue
             tk = tokens(name)
             hit = [w for w in words if w in tk]
@@ -354,14 +417,6 @@ def support(model, bone, e):
     return best[0] if best else None
 
 
-def joined_bases(chosen):
-    """RC-13: {raised kind: base kind} where the base a part stands on is itself the chosen piece of another kind of
-    the room (the PC on the desk beside it): the two are drawn as one piece over both kinds' cells."""
-    own = {(ch["mdl"].key, ch["bone"]): k for k, ch in chosen.items()}
-    return {k: own[(ch["mdl"].key, ch["under"])] for k, ch in chosen.items()
-            if ch["under"] is not None and (ch["mdl"].key, ch["under"]) in own and own[(ch["mdl"].key, ch["under"])] != k}
-
-
 def wall_parts(model, bone):
     """RC-16: the parts of a piece that are a wall of its home room (the panel behind the stairs): sub-parts reaching
     nine tenths of the room's wall height or more (as tall as the wall: it is the wall). Returns the bones to leave out."""
@@ -431,6 +486,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         return [folder + "/" + f[:-len(".gfbmdl")] for f in sorted(os.listdir(base)) if f.endswith(".gfbmdl")]
 
     manifest = {"recipe": RECIPE, "rooms": {}}
+    scaled = []
     for room in rooms_data["rooms"]:
         name = room["map"]
         fr = world.get(name)
@@ -465,12 +521,16 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 key, bone_name = hand[0]["piece"].split(":")
                 mdl = model(key)
                 bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
-                found = (mdl, bone, mdl.extent([bone]), "by hand: " + hand[0]["why"])
+                e = mdl.extent([bone])
+                found = (mdl, bone, e, support(mdl, bone, e), None, 1.0, "by hand: " + hand[0]["why"])
             else:
                 # RC-3: the room's own model, the same kind of building, then every room.
                 places = [[room["letsgo"]],
                           [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
                           [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]
+                # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
+                # (the nearest in size there); RC-11d: when none fits anywhere, the nearest in size of all, counted.
+                nearest = None
                 for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
                     best = None
                     for key in keys:
@@ -481,23 +541,61 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             continue
                         box = room_box(mdl)
                         for rank, bone, e in mdl.candidates(words, stairs):
-                            if info["class"] == "piece" and e[1][0] > 150:
+                            if info["class"] in ("piece", "tucked") and e[1][0] > 150:
                                 continue  # on the wall, not standing
-                            q = front_of(mdl, e, box)
-                            cost = rank + size_cost(e, q, want)
-                            if best is None or cost < best[0]:
-                                best = (cost, mdl, bone, e)
+                            if stairs and (e[1][1] <= 5.0) != (kind == "stairs down"):
+                                continue  # stairs down sink below the floor, stairs up rise above it
+                            under = support(mdl, bone, e) if info["class"] in ("piece", "tucked") else None
+                            # RC-13: a part on a base that is a neighbouring FireRed piece's kind: one candidate
+                            # over both pieces' cells.
+                            joins, cells = None, want
+                            if under is not None:
+                                for other in kinds:
+                                    if other != kind and set(table["kinds"][other].get("letsgo", [])) & tokens(mdl.name(under)):
+                                        both = neighbours(room_kinds.groups, kind, other)
+                                        if both:
+                                            joins, cells = other, both
+                                            break
+                            ext = mdl.extent([bone] + ([under] if under is not None else []))
+                            q = front_of(mdl, ext, box)
+                            scale = 1.0 if info["class"] in ("wall", "cover") else fit(ext, q, cells)
+                            cost = rank + size_cost(ext, q, cells)
+                            item = (cost, mdl, bone, ext, under, joins, scale)
+                            if nearest is None or cost < nearest[0][0]:
+                                nearest = (item, place)
+                            # RC-11c: it fits when one scale within a quarter either way fills its cells (a small piece
+                            # is never blown up beyond a quarter).
+                            if 0.75 <= scale <= 1.25 and (info["class"] in ("wall", "cover") or covers_half(ext, scale, cells)) and (best is None or cost < best[0]):
+                                best = item
                     if best:
-                        found = (best[1], best[2], best[3], place)
+                        found = best[1:] + (place,)
                         break
+                if not found and nearest:
+                    item, place = nearest
+                    found = item[1:] + (place + ", scaled beyond a quarter",)
+                    scaled.append((name, kind, round(item[6], 2)))
             if not found:
                 log(f"rooms: {name}: no Let's Go piece of kind {kind}; FA-9 wants a corrections row")
                 continue
-            mdl, bone, e, place = found
-            under = support(mdl, bone, e) if info["class"] == "piece" else None
-            chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info,
-                                area=want[0] * want[1], height=e[1][1])
-        joins = joined_bases(chosen)
+            mdl, bone, e, under, joins_kind, scale, place = found
+            own_e = mdl.extent([bone])
+            chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind,
+                                part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=0.0)
+        # RC-13: the kinds drawn as one piece with another.
+        joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
+        # RC-13a: a base is never drawn twice: two parts on one base whose pieces are not one go with the larger part;
+        # the other stands as FireRed draws it, on the floor.
+        sharing = {}
+        for k, ch in chosen.items():
+            if ch["under"] is not None and k not in joins:
+                sharing.setdefault((ch["mdl"].key, ch["under"]), []).append(k)
+        for key, ks in sharing.items():
+            keep = max(ks, key=lambda k: (chosen[k]["part"], k))
+            for k in ks:
+                if k != keep:
+                    chosen[k]["floor"] = chosen[k]["mdl"].extent([chosen[k]["bone"]])[1][0]
+                    chosen[k]["under"] = None
+                    log(f"rooms: {name}: {k} stands on the floor; its base goes with {keep} (RC-13a)")
         for kind, ch in sorted(chosen.items()):
             mdl, bone, e, place, stairs, info = ch["mdl"], ch["bone"], ch["e"], ch["place"], ch["stairs"], ch["info"]
             if kind in joins.values():
@@ -522,8 +620,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for f in os.listdir(texdir):
                 if not os.path.exists(os.path.join(ptex, f)):
                     shutil.copy2(os.path.join(texdir, f), ptex)
-            piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], 0.0, centre[1]))
-            pts = [t[2][0][v] for t in tris for v in t[1]]
+            floor = ch["floor"]
+            piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
+            pts = [(p[0], p[1] - floor, p[2]) for t in tris for v in t[1] for p in (t[2][0][v],)]
             xs, ys, zs = [p[0] for p in pts], [p[1] for p in pts], [p[2] for p in pts]
             item = {"path": "letsgo/rooms/" + file, "source": mdl.key + ":" + "+".join(mdl.name(b) for b in bones), "found": place,
                     "size": [round((max(xs) - min(xs)) / UNIT, 3), round((max(ys) - min(ys)) / UNIT, 3), round((max(zs) - min(zs)) / UNIT, 3)],
@@ -550,7 +649,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
-    log(f"rooms: bases drawn twice in one room (each raised part keeps its own base, RC-13): {len(doubled)} {doubled}")
+    log(f"rooms: pieces scaled beyond a quarter (RC-11d): {len(scaled)} {scaled}")
+    if doubled:
+        raise SystemExit(f"rooms: a base is drawn twice in one room (RC-13a): {doubled}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
     return manifest

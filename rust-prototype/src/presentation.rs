@@ -1824,7 +1824,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         };
         let scene = if mirror { art.mirror.clone().unwrap_or(scene) } else { scene };
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
-        if p.class == Class::Piece && !p.stand {
+        if matches!(p.class, Class::Piece | Class::Tucked) && !p.stand {
             let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
             let outline = Rect { lo: [at.x - hx * s / 2., at.z - hz * s / 2.], hi: [at.x + hx * s / 2., at.z + hz * s / 2.] };
             let over = firered_native_prototype::rooms::open_cover(m, outline);
@@ -1848,7 +1848,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 block(c, a, at, size, DARK);
             }
         }
-        c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(Vec3::splat(s))));
+        // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself.
+        let scale = if p.class == Class::Cover { Vec3::new(want_w / art.size.x, 1., want_d / art.size.z) } else { Vec3::splat(s) };
+        c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
     }
 }
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {

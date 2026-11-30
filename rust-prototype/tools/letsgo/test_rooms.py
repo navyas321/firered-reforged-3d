@@ -68,22 +68,23 @@ class Rules(unittest.TestCase):
         self.assertTrue(math.isclose(p[0], 0.0, abs_tol=1e-9) and math.isclose(p[2], 1.0), p)
         self.assertEqual(out[0][3][0], (0.0, 0.0, 1.0))
 
-    def test_a_part_on_another_kinds_piece_is_drawn_with_it(self):
-        class M:
-            key = "t001r01/t001r0102_00"
-        m = M()
-        chosen = {
-            "PC": dict(mdl=m, bone=1, under=9, area=1, height=130),
-            "desk": dict(mdl=m, bone=9, under=None, area=1, height=65),
-            "TV": dict(mdl=m, bone=2, under=7, area=1, height=119),
-            "game console": dict(mdl=m, bone=3, under=7, area=1, height=59),
-        }
-        # RC-13: the PC's desk is the desk's own piece: one piece; the TV and the console keep their own base.
-        self.assertEqual(self.R.joined_bases(chosen), {"PC": "desk"})
+    def test_a_base_is_never_drawn_twice(self):
         manifest = {"rooms": {"r": {"pieces": {"a": {"source": "x/y:p+base"}, "b": {"source": "x/y:q+base"}}}}}
         self.assertEqual(len(self.R.doubled_bases(manifest)), 1)
         manifest["rooms"]["r"]["pieces"]["b"] = {"joined_into": "a", "source": "x/y:base"}
         self.assertEqual(self.R.doubled_bases(manifest), [])
+
+    def test_fit_takes_the_better_turn_and_a_piece_covers_half_its_cells(self):
+        bed = ([0, 132], [0, 74], [0, 221])  # 1.32 x 2.21 cells
+        self.assertAlmostEqual(self.R.fit(bed, 1, (1, 3)), 1 / 1.32, places=3)
+        frame = ([0, 296], [0, 26], [0, 20])
+        self.assertFalse(self.R.covers_half(frame, 1.0, (3, 1)))
+        self.assertTrue(self.R.covers_half(([0, 104], [0, 65], [0, 65]), 0.96, (1, 1)))
+
+    def test_neighbours_join_two_touching_pieces(self):
+        groups = {"PC": [{(1, 1)}], "desk": [{(2, 1)}], "TV": [{(6, 4)}]}
+        self.assertEqual(self.R.neighbours(groups, "PC", "desk"), (2, 1))
+        self.assertIsNone(self.R.neighbours(groups, "PC", "TV"))
 
     def test_mirrored_keeps_faces_out(self):
         cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
