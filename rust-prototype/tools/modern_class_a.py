@@ -39,6 +39,8 @@ DYNAMIC = [
     (r'target\.status \|\| target\.hasAbility\(.comatose.\)', {'rule': 'double_if', 'condition': 'target_status'}),
     (r"target\.status === 'psn' \|\| target\.status === 'tox'", {'rule': 'double_if', 'condition': 'target_poisoned'}),
     (r'target\.newlySwitched \|\| this\.queue\.willMove\(target\)', {'rule': 'double_if', 'condition': 'moves_after'}),
+    # D-355's note on DP-3 (a): the user's last move failed (STOMPING TANTRUM).
+    (r'pokemon\.moveLastTurnResult === false', {'rule': 'double_if', 'condition': 'last_move_failed'}),
     (r"\[40, 60, 80, 120, 150\]\[Math\.min\(ratio, 4\)\]", {'rule': 'speed_tiers', 'numbers': [40, 60, 80, 120, 150]}),
     (r"Math\.floor\(25 \* target\.getStat\('spe'\) / pokemon\.getStat\('spe'\)\) \+ 1", {'rule': 'speed_ratio', 'numbers': [25, 150]}),
     (r'pokemonWeight >= targetWeight \* 5', {'rule': 'weight_ratio', 'numbers': [120, 100, 80, 60, 40]}),

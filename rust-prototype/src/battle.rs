@@ -1964,6 +1964,14 @@ pub struct Battle {
     /// MOVE_UNAVAILABLE (a turn stopped before the move), which PROTECT's count reads alike.
     #[serde(default)]
     pub last_resulting_move: [Option<String>; 2],
+    /// MA-4 (D-355's note on DP-3 (a), STOMPING TANTRUM; the pinned source's moveThisTurnResult and
+    /// moveLastTurnResult): whether each side's move this turn failed (missed, failed, no effect, or stopped before
+    /// it; a recharge turn is no try), None when it has not tried; it becomes last turn's as the turn starts.
+    /// Both are cleared with a send-in.
+    #[serde(default)]
+    pub move_failed: [Option<bool>; 2],
+    #[serde(default)]
+    pub last_move_failed: [bool; 2],
     /// gDisableStructs[].battlerWithSureHit: who took aim at each side (LOCK-ON, MIND READER); read with the
     /// side's STATUS3_ALWAYS_HITS bits.
     #[serde(default)]
@@ -2229,6 +2237,8 @@ impl Battle {
             encore_pos: [0; 2],
             encore_timer: [0; 2],
             last_resulting_move: [None, None],
+            move_failed: [None; 2],
+            last_move_failed: [false; 2],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
             physical_by: [1, 0],
@@ -2319,6 +2329,8 @@ impl Battle {
             encore_pos: [0; 2],
             encore_timer: [0; 2],
             last_resulting_move: [None, None],
+            move_failed: [None; 2],
+            last_move_failed: [false; 2],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
             physical_by: [1, 0],
@@ -2397,6 +2409,8 @@ impl Battle {
             encore_pos: [0; 2],
             encore_timer: [0; 2],
             last_resulting_move: [None, None],
+            move_failed: [None; 2],
+            last_move_failed: [false; 2],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
             physical_by: [1, 0],
@@ -2861,6 +2875,11 @@ impl Battle {
         self.log.push(format!("{} flinched!", self.mons[actor].name));
         true
     }
+    /// The turn's start (clear_flinches), for tests.
+    #[cfg(test)]
+    pub(crate) fn begin_turn_for_test(&mut self) {
+        self.clear_flinches();
+    }
     fn clear_flinches(&mut self) {
         for mon in &mut self.mons {
             mon.status2 &= !(1 << 3);
@@ -2871,6 +2890,9 @@ impl Battle {
         self.endured = [false; 2];
         self.physical_dmg = [0; 2];
         self.special_dmg = [0; 2];
+        // MA-4: this turn's move result becomes last turn's (the source's nextTurn).
+        self.last_move_failed = self.move_failed.map(|f| f == Some(true));
+        self.move_failed = [None; 2];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -2952,6 +2974,7 @@ impl Battle {
         self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
         self.last_resulting_move[side] = None;
+        (self.move_failed[side], self.last_move_failed[side]) = (None, false);
         self.locked_move[side] = None;
         self.protected[side] = false;
         self.endured[side] = false;

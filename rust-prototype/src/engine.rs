@@ -1909,6 +1909,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // when it obeyed, MOVE_UNAVAILABLE (None) when the canceller stopped it (sleep, freeze, flinch,
                     // confusion, paralysis, recharge, TRUANT); the user still in, not BATON PASS. gLastMoves (today's
                     // last_move, set at attackstring) takes the same mark at M4 (note 17).
+                    // MA-4: this turn's move result (STOMPING TANTRUM): it failed if it missed, failed or had no effect.
+                    if r.moveend_state == 14 && r.obeys {
+                        b.move_failed[r.actor] = Some(r.out.result & NO_EFFECT != 0);
+                    }
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
                     }
@@ -2243,7 +2247,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // The move's turn.
             // Cmd_attackcanceler: AtkCanceller_UnableToUseMove, the steps that stop a Pokémon before its move.
             "attackcanceler" => {
+                let recharging = b.mons[r.actor].status2 & (1 << 22) != 0;
                 if let Some(t) = atk_canceller(b, data, &mut r) {
+                    // MA-4: a stop before the move is a failed move, except the recharge turn (no try).
+                    b.move_failed[r.actor] = (!recharging).then_some(true);
                     then(&mut r, t)?;
                     continue;
                 }
@@ -3180,6 +3187,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             Some("target_status") => foe.status & 0xff != 0,
                             Some("target_poisoned") => foe.status & (0x8 | 0x80) != 0,
                             Some("moves_after") => !r.foe_moves_later,
+                            Some("last_move_failed") => b.last_move_failed[actor],
                             other => return Err(format!("{}: double_if {other:?} is not built", r.move_id)),
                         };
                         if met { base * 2 } else { base }
@@ -7431,6 +7439,13 @@ old {:?}", new.log, old.log);
         let fast = dealt("MOVE_GYRO_BALL", &|b| (b.mons[0].stats[3], b.mons[1].stats[3]) = (200, 10));
         assert!(slow > fast, "{slow} {fast}");
         assert!(dealt("MOVE_GRASS_KNOT", &|_| {}) > 0);
+        assert!(dealt("MOVE_STOMPING_TANTRUM", &|b| b.last_move_failed[0] = true) > dealt("MOVE_STOMPING_TANTRUM", &|_| {}));
+        // The record: a miss this turn is last turn's failure once the next turn starts; a send-in clears it.
+        let mut b = Battle::new(&d, 6);
+        b.move_failed = [Some(true), Some(false)];
+        b.begin_turn_for_test();
+        assert_eq!(b.last_move_failed, [true, false]);
+        assert_eq!(b.move_failed, [None, None]);
     }
 
     /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)
