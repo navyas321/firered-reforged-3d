@@ -36,6 +36,10 @@ const POSE_FRAMES: u32 = 3;
 /// Every part's box is given again this many frames after the model is shown (the renderer takes a box when it
 /// changes; given once, a portrait's could be missed, portraits.rs).
 const REBOX_FRAMES: u32 = 2;
+/// The style sheet's check starts this many frames after the model is shown: in its first frames a model can still
+/// be drawn empty (its pipelines being made; measured: the first one or two held moments of 24 kinds came back empty,
+/// none later), which says nothing of the view.
+const CHECK_AFTER: u32 = 30;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Phase {
@@ -91,10 +95,12 @@ impl DexModel {
     }
 }
 
-/// The check's moment `k`: (seconds into the idle, turn in radians).
+/// The check's moment `k` of `IDLE_MOMENTS` x `ANGLES`: (seconds into the idle, turn in radians). The moments are
+/// spread evenly over the whole idle (each a different time) and the turns go round eight times, so a quick
+/// repeating motion (a wing beat) is not met at the same phase each time.
 pub(super) fn moment(k: usize, idle_s: f32) -> (f32, f32) {
-    let (i, a) = (k % IDLE_MOMENTS, k / IDLE_MOMENTS);
-    (idle_s * i as f32 / IDLE_MOMENTS as f32, std::f32::consts::TAU * a as f32 / ANGLES as f32)
+    let n = IDLE_MOMENTS * ANGLES;
+    (idle_s * k as f32 / n as f32, std::f32::consts::TAU * (k % ANGLES) as f32 / ANGLES as f32)
 }
 
 /// Keeps the model in step with the POKéDEX: the highlighted kind's while it is open and caught, nothing
@@ -185,7 +191,7 @@ pub(super) fn update(
             if let Ok((mut t, _)) = transforms.get_mut(model) {
                 t.rotate_y(time.delta_secs() * TURN * std::f32::consts::TAU);
             }
-            if m.verify && !m.checked_done && m.frames > REBOX_FRAMES {
+            if m.verify && !m.checked_done && m.frames > CHECK_AFTER {
                 m.phase = Phase::Checking;
                 m.checked.clear();
                 m.sample = 0;
@@ -209,7 +215,7 @@ pub(super) fn update(
                 }
                 m.checked_done = true;
                 m.phase = Phase::Shown;
-                m.frames = REBOX_FRAMES + 1;
+                m.frames = CHECK_AFTER + 1;
                 return;
             }
             if m.frames == 0 {
@@ -251,7 +257,8 @@ mod tests {
         let ks: Vec<(f32, f32)> = (0..IDLE_MOMENTS * ANGLES).map(|k| moment(k, 2.0)).collect();
         assert_eq!(ks.len(), 64);
         assert_eq!(ks[0], (0., 0.));
-        assert!((ks[IDLE_MOMENTS - 1].0 - 2.0 * 7. / 8.).abs() < 1e-6);
+        assert!((ks[63].0 - 2.0 * 63. / 64.).abs() < 1e-6, "64 times through the idle");
+        assert_eq!(ks.iter().map(|k| k.0.to_bits()).collect::<std::collections::BTreeSet<_>>().len(), 64);
         let turns: std::collections::BTreeSet<u32> = ks.iter().map(|k| (k.1.to_degrees().round()) as u32).collect();
         assert_eq!(turns.into_iter().collect::<Vec<_>>(), [0, 45, 90, 135, 180, 225, 270, 315]);
     }

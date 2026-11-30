@@ -180,6 +180,8 @@ fn contact_sheet(pictures: &[(String, Vec<u8>)], path: &std::path::Path) {
 fn dex_check(key: &str, file: &str, checked: &[Option<[u32; 4]>]) -> serde_json::Value {
     let size = portraits::SIZE as f32;
     let cut = checked.iter().filter(|b| b.is_none_or(portraits::at_edge)).count();
+    let empty_at: Vec<usize> = (0..checked.len()).filter(|k| checked[*k].is_none()).collect();
+    let edge_at: Vec<usize> = (0..checked.len()).filter(|k| checked[*k].is_some_and(portraits::at_edge)).collect();
     let union = checked.iter().fold(None, |u, b| portraits::merge_box(u, *b));
     let side = |b: [u32; 4]| (b[2] - b[0]).max(b[3] - b[1]) as f32 / size;
     let (off, fill) = union.map_or((1., 0.), |u| {
@@ -190,7 +192,7 @@ fn dex_check(key: &str, file: &str, checked: &[Option<[u32; 4]>]) -> serde_json:
     each.sort_by(f32::total_cmp);
     let r = |v: f32| (f64::from(v) * 1000.).round() / 1000.;
     serde_json::json!({
-        "kind": key, "picture": file, "moments": checked.len(), "cut_moments": cut,
+        "kind": key, "picture": file, "moments": checked.len(), "cut_moments": cut, "empty_at": empty_at, "edge_at": edge_at,
         "off_centre": r(off), "fill": r(fill),
         "fill_each_min": each.first().map(|v| r(*v)), "fill_each_median": each.get(each.len() / 2).map(|v| r(*v)),
         "box": union,

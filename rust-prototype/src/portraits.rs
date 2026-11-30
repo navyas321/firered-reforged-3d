@@ -645,7 +645,7 @@ mod tests {
                         }
                         let mut measured = None;
                         for k in 0..IDLE_MOMENTS * ANGLES {
-                            let (t, turn) = ((k % IDLE_MOMENTS) as f32 / IDLE_MOMENTS as f32, std::f32::consts::TAU * (k / IDLE_MOMENTS) as f32 / ANGLES as f32);
+                            let (t, turn) = super::super::dex_model::moment(k, 1.0);
                             measured = merge_box(measured, Some(drawn_in(&posed(t, turn), aim, span).0));
                         }
                         let u = measured.unwrap();
