@@ -917,7 +917,7 @@ const AI_COMMANDS: &[&str] = &[
 #[cfg(test)]
 const AI_SHORTCUTS: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_is", "get_ability"];
 #[cfg(test)]
-const AI_FAITHFUL: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_is"];
+const AI_FAITHFUL: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_is", "get_ability"];
 
 /// What the trainers' decisions see of the battle beyond the two Pokémon (M3 AI, design section 5b AI-2):
 /// gBattleWeather, and PROTECT's count and isFirstTurn of the user and of the target (in that order), and whether
@@ -926,6 +926,10 @@ const AI_FAITHFUL: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_i
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AiView {
     pub engine: bool,
+    /// The battle's record of the player's side's ability (Battle::ability_record) and the target's kind's two
+    /// abilities (gSpeciesInfo[].abilities), for get_ability.
+    pub recorded_ability: u8,
+    pub target_abilities: [u8; 2],
     pub weather: u16,
     pub protect_uses: [u8; 2],
     pub first_turn: [u8; 2],
@@ -1162,6 +1166,28 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                             "MOVE_MOST_POWERFUL"
                         }
                         .into();
+                    }
+                    // Cmd_get_ability (battle_ai_script_commands.c 1138-1196) on the new engine (D-241): the AI knows
+                    // its own Pokémon's ability; for the player's it reads the battle's record, then a SHADOW TAG,
+                    // MAGNET PULL or ARENA TRAP as it is, then the kind's only ability, or one of its two by a draw.
+                    "get_ability" if view.engine => {
+                        let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
+                        let id = if a[0] == "AI_USER" {
+                            user.ability
+                        } else if view.recorded_ability != 0 {
+                            view.recorded_ability
+                        } else if matches!(foe.ability, 23 | 42 | 71) {
+                            foe.ability
+                        } else if view.target_abilities[0] != 0 {
+                            if view.target_abilities[1] != 0 {
+                                if rng.next() % 2 != 0 { view.target_abilities[0] } else { view.target_abilities[1] }
+                            } else {
+                                view.target_abilities[0]
+                            }
+                        } else {
+                            view.target_abilities[1]
+                        };
+                        result = all.abilities.get(usize::from(id)).cloned().unwrap_or_default();
                     }
                     "get_ability" => {
                         result = if target(&a[0], user, foe).species == "Charmander" {
@@ -1461,6 +1487,11 @@ pub struct Battle {
     /// gDisableStructs[].protectUses: PROTECT, DETECT and ENDURE in a row that worked.
     #[serde(default)]
     pub protect_uses: [u8; 2],
+    /// BATTLE_HISTORY->abilities for the player's side (RecordAbilityBattle, battle_ai_script_commands.c 481-485):
+    /// the last ability the battle showed for a Pokémon of the player's (0: none yet), which the trainers'
+    /// get_ability reads on the new engine. It is kept through switches, as FireRed keeps it.
+    #[serde(default)]
+    pub ability_record: u8,
     /// gLastResultingMoves: the move each side last used (MOVEEND_UPDATE_LAST_MOVES); None for MOVE_NONE and for
     /// MOVE_UNAVAILABLE (a turn stopped before the move), which PROTECT's count reads alike.
     #[serde(default)]
@@ -1640,6 +1671,7 @@ impl Battle {
             protected: [false; 2],
             endured: [false; 2],
             protect_uses: [0; 2],
+            ability_record: 0,
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1695,6 +1727,7 @@ impl Battle {
             protected: [false; 2],
             endured: [false; 2],
             protect_uses: [0; 2],
+            ability_record: 0,
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1746,6 +1779,7 @@ impl Battle {
             protected: [false; 2],
             endured: [false; 2],
             protect_uses: [0; 2],
+            ability_record: 0,
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -2332,8 +2366,11 @@ impl Battle {
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
         if !self.is_wild {
             // What the decisions see of the battle: the user is the foe (side 1), the target the player.
+            let all = crate::engine::active();
             let view = AiView {
-                engine: crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self),
+                engine: all.is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self),
+                recorded_ability: self.ability_record,
+                target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[0])),
                 weather: self.weather,
                 protect_uses: [self.protect_uses[1], self.protect_uses[0]],
                 first_turn: [self.first_turn[1], self.first_turn[0]],

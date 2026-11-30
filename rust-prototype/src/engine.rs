@@ -743,11 +743,14 @@ fn immunity_cure(b: &mut Battle) -> Option<(usize, &'static str)> {
             _ => None,
         };
         if let Some((word, kind)) = cure {
+            let ability = m.ability;
             match kind {
                 1 => m.status = 0,
                 2 => m.status2 &= !7,
                 _ => m.status2 &= !0xf_0000,
             }
+            // Called with battler 0 (battle_script_commands.c 4132): the record goes to battler 0 (2421-2422).
+            record_ability(b, 0, ability);
             return Some((side, word));
         }
     }
@@ -758,7 +761,7 @@ fn immunity_cure(b: &mut Battle) -> Option<(usize, &'static str)> {
 /// target, `attacker` false) and MOVEEND_SYNCHRONIZE_ATTACKER: a SYNCHRONIZE holder that was just given a poison,
 /// burn or paralysis gives it back (a toxic as a poison) through BattleScript_SynchronizeActivates, a primary
 /// effect with the ability's marker; the marker of what was given is spent.
-fn synchronize(b: &Battle, r: &mut Run, attacker: bool) -> bool {
+fn synchronize(b: &mut Battle, r: &mut Run, attacker: bool) -> bool {
     let holder = if attacker { r.actor } else { r.foe };
     let bit = hit_marker_bit("HITMARKER_SYNCHRONISE_EFFECT").unwrap_or(0);
     if b.mons[holder].ability != 28 || r.hit_marker & bit == 0 {
@@ -772,6 +775,7 @@ fn synchronize(b: &Battle, r: &mut Run, attacker: bool) -> bool {
     r.effect = if attacker { effect } else { effect | AFFECTS_USER };
     r.scr = holder;
     r.hit_marker |= hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
+    record_ability(b, holder, 28);
     true
 }
 
@@ -1064,14 +1068,21 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
         (false, Then::PushGoto(ptr.into(), script))
     };
     if change < 0 {
+        // Each records the ability when its line is shown (6721, 6736, 6749).
+        let shown = |b: &mut Battle, out: (bool, Then)| {
+            if matches!(out.1, Then::PushGoto(..)) {
+                record_ability(b, active, ability);
+            }
+            out
+        };
         if matches!(ability, 29 | 73) && !certain && !curse {
-            return stopped_by(r, "BattleScript_AbilityNoStatLoss", true); // CLEAR BODY, WHITE SMOKE
+            return shown(b, stopped_by(r, "BattleScript_AbilityNoStatLoss", true)); // CLEAR BODY, WHITE SMOKE
         }
         if ability == 51 && !certain && stat == 6 {
-            return stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false); // KEEN EYE
+            return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // KEEN EYE
         }
         if ability == 52 && !certain && stat == 1 {
-            return stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false); // HYPER CUTTER
+            return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // HYPER CUTTER
         }
         if ability == 19 && rest == 0 {
             return (false, Then::Next); // SHIELD DUST
@@ -1127,6 +1138,7 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
             let (ga, gt) = (gender(data, &b.mons[a]), gender(data, &b.mons[t]));
             if ga != gt && b.mons[a].status2 & 0xf_0000 == 0 && ga != 255 && gt != 255 {
                 b.mons[a].status2 |= 1 << (16 + t);
+                record_ability(b, t, 56);
                 return Some("BattleScript_CuteCharmActivates");
             }
         }
@@ -1148,6 +1160,8 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
     };
     r.effect = effect | AFFECTS_USER;
     r.hit_marker |= hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
+    let ability = b.mons[t].ability;
+    record_ability(b, t, ability);
     Some("BattleScript_ApplySecondaryEffect")
 }
 
@@ -1210,11 +1224,13 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             return Ok(Then::Call("BattleScript_PSNPrevention"));
         }
         2 | 6 if ability == 17 && sure => {
+            record_ability(b, e, 17);
             r.chooser = statused_by(r); // B_MSG_ABILITY_PREVENTS_MOVE_STATUS (or _ABILITY_STATUS): IMMUNITY
             return Ok(Then::Call("BattleScript_PSNPrevention"));
         }
         2 => !of_type(3) && !of_type(8) && status == 0 && ability != 17,
         3 if ability == 41 && sure => {
+            record_ability(b, e, 41);
             r.chooser = statused_by(r); // WATER VEIL
             return Ok(Then::Call("BattleScript_BRNPrevention"));
         }
@@ -1228,6 +1244,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         4 => !sunny && !of_type(15) && status == 0 && ability != 40,
         5 if ability == 7 => {
             if sure {
+                record_ability(b, e, 7);
                 r.chooser = statused_by(r); // LIMBER
                 return Ok(Then::Call("BattleScript_PRLZPrevention"));
             }
@@ -1253,6 +1270,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             }
             if ability == 39 {
                 // INNER FOCUS: said only when the flinch was sure.
+                if sure {
+                    record_ability(b, e, 39);
+                }
                 return Ok(if sure { Then::Goto("BattleScript_FlinchPrevention") } else { Then::Next });
             }
             if r.foe_moves_later {
@@ -1641,6 +1661,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
                 let ability = data.abilities.iter().position(|a| a == arg(1)).ok_or_else(|| format!("{}: no ability {}", r.move_id, arg(1)))?;
                 if usize::from(b.mons[side].ability) == ability {
+                    // Cmd_jumpifability records the ability it jumped on (battle_script_commands.c 3008).
+                    record_ability(b, side, ability as u8);
                     jump(&mut r, arg(2))?;
                 }
             }
@@ -1669,6 +1691,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.chooser = if i == t { 0 } else { 1 }; // B_MSG_CANT_SLEEP_UPROAR, B_MSG_UPROAR_KEPT_AWAKE
                     jump(&mut r, arg(0))?;
                 } else if matches!(b.mons[t].ability, 15 | 72) {
+                    let ability = b.mons[t].ability;
+                    record_ability(b, t, ability); // 6560
                     r.chooser = 2; // B_MSG_STAYED_AWAKE_USING
                     jump(&mut r, arg(0))?;
                 }
@@ -2328,6 +2352,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "tryKO" => {
                 let (user, target) = (&b.mons[actor], &b.mons[r.foe]);
                 if target.ability == 5 {
+                    record_ability(b, r.foe, 5);
                     r.out.result |= MISSED;
                     jump(&mut r, "BattleScript_SturdyPreventsOHKO")?;
                     continue;
@@ -2874,6 +2899,7 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             match b.mons[side].ability {
                 54 => b.truant[side] = !b.truant[side],
                 44 if weather_has_effect(b) && b.weather & WEATHER_RAIN != 0 && b.mons[side].hp < b.mons[side].stats[0] => {
+                    record_ability(b, side, 44);
                     run_script(b, data, "BattleScript_RainDishActivates", side, -(max / 16).max(1))?;
                 }
                 61 if b.mons[side].status & 0xff != 0 && b.rng.next() % 3 == 0 => {
@@ -2893,10 +2919,12 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                     };
                     b.mons[side].status = 0;
                     b.mons[side].status2 &= !(1 << 27);
+                    record_ability(b, side, 61);
                     run_script_with(b, data, "BattleScript_ShedSkinActivates", side, 0, word.into())?;
                 }
                 3 if b.mons[side].stages[2] < 12 && b.first_turn[side] != 2 => {
                     b.mons[side].stages[2] += 1;
+                    record_ability(b, side, 3);
                     run_script(b, data, "BattleScript_SpeedBoostActivates", side, 0)?;
                 }
                 _ => {}
@@ -3052,6 +3080,21 @@ pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon,
     Ok(if damage.iter().any(|d| *d > damage[considered]) { "MOVE_NOT_MOST_POWERFUL" } else { "MOVE_MOST_POWERFUL" })
 }
 
+/// RecordAbilityBattle (battle_ai_script_commands.c 481-485): the battle notes an ability it showed, for the
+/// player's side only (what the trainers' get_ability may read).
+fn record_ability(b: &mut Battle, battler: usize, ability: u8) {
+    if battler == 0 {
+        b.ability_record = ability;
+    }
+}
+
+/// A Pokémon's kind's two abilities (gSpeciesInfo[].abilities), as numbers; ABILITY_NONE is 0.
+pub fn kind_abilities(data: &BattleData, m: &battle::Mon) -> [u8; 2] {
+    let names = species_of(data, m).and_then(|s| s.get("abilities")).and_then(|a| a.as_array()).cloned().unwrap_or_default();
+    let id = |i: usize| names.get(i).and_then(|n| n.as_str()).and_then(|n| data.abilities.iter().position(|a| a == n)).map_or(0, |i| i as u8);
+    [id(0), id(1)]
+}
+
 /// STATUS3_INTIMIDATE_POKES (include/constants/battle.h 152).
 const STATUS3_INTIMIDATE_POKES: u32 = 1 << 19;
 
@@ -3069,8 +3112,8 @@ pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     intimidate(b, data)
 }
 
-/// Cmd_switchineffects's abilities for a Pokémon just sent in (battle_script_commands.c, AbilityBattleEffects
-/// ABILITYEFFECT_ON_SWITCHIN then ABILITYEFFECT_INTIMIDATE2), on the new engine.
+/// Cmd_switchineffects's abilities for a Pokémon just sent in (battle_script_commands.c 4961-5010:
+/// ABILITYEFFECT_ON_SWITCHIN), then the INTIMIDATE1 that follows the action (battle_util.c 1209), on the new engine.
 pub fn switch_in_effects(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
     on_switch_in(b, side);
     intimidate(b, data)
@@ -3083,13 +3126,17 @@ fn on_switch_in(b: &mut Battle, side: usize) {
     }
 }
 
-/// ABILITYEFFECT_INTIMIDATE1 / 2 (battle_util.c 2219-2232, 2288-2301): the first marked INTIMIDATE holder in
+/// ABILITYEFFECT_INTIMIDATE1 (battle_util.c 2219-2232; at the battle's start, and after each action in
+/// HandleFaintedMonActions, 1209, which is how one sent in acts; INTIMIDATE2 has no caller): the first marked holder in
 /// battler order loses its mark and runs BattleScript_IntimidateActivates (each foe's ATTACK one down, with
 /// "X's INTIMIDATE cuts Y's ATTACK!"; a SUBSTITUTE, CLEAR BODY, HYPER CUTTER or WHITE SMOKE stops it); again
 /// while one is marked.
 fn intimidate(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     while let Some(holder) = (0..b.mons.len()).find(|&i| b.mons[i].ability == 22 && b.mons[i].status3 & STATUS3_INTIMIDATE_POKES != 0) {
         b.mons[holder].status3 &= !STATUS3_INTIMIDATE_POKES;
+        // AbilityBattleEffects(ABILITYEFFECT_INTIMIDATE1, 0, ...) records INTIMIDATE for battler 0, whoever has it
+        // (battle_util.c 2421-2422).
+        record_ability(b, 0, 22);
         run_script(b, data, "BattleScript_IntimidateActivatesEnd3", holder, 0)?;
     }
     Ok(())
@@ -4097,6 +4144,55 @@ old {:?}", new.log, old.log);
             .count();
         set_on(false);
         assert_eq!(scratch, 0, "x0 against a GHOST");
+    }
+
+    /// M3 AI (D-241): the battle records an ability it shows for the player's side (RecordAbilityBattle), and
+    /// on the engine's path get_ability reads it: own ability known; the player's from the record, else the kind's
+    /// only ability, or one of its two by a draw; today's shortcut says BLAZE or TORRENT.
+    #[test]
+    fn the_decisions_read_the_battle_s_record_of_abilities() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        // Shown by SING's stop ("stayed awake using its VITAL SPIRIT"): recorded for side 0 only.
+        let mut b = Battle::new(&d, 5);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 14, &["MOVE_TACKLE"], &all);
+        b.mons[0].ability = 72;
+        b.mons[1] = mon(&d, "Jigglypuff", 13, &["MOVE_SING"], &all);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.ability_record, 72, "{:?}", b.log);
+        let mut b2 = b.clone();
+        b2.ability_record = 0;
+        b2.mons[1].ability = 72;
+        b2.mons[0].ability = 0;
+        b2.mons.swap(0, 1);
+        run_move(&mut b2, &all, 0, 0).unwrap();
+        assert_eq!(b2.ability_record, 0, "the foe's ability is not recorded");
+        // INTIMIDATE's start records for battler 0, whoever has it (FireRed's call with battler 0).
+        let mut b3 = Battle::new(&d, 8);
+        b3.flags = 3;
+        b3.mons[0] = mon(&d, "Rattata", 12, &["MOVE_TACKLE"], &all);
+        b3.mons[1] = mon(&d, "Ekans", 12, &["MOVE_WRAP"], &all);
+        b3.mons[1].ability = 22;
+        battle_start(&mut b3, &all).unwrap();
+        assert_eq!(b3.ability_record, 22);
+        // get_ability: kind_abilities, and what the scripts read.
+        let rattata = mon(&d, "Rattata", 12, &["MOVE_TACKLE"], &all);
+        let names: Vec<_> = kind_abilities(&all, &rattata).iter().map(|a| all.abilities[usize::from(*a)].clone()).collect();
+        assert_eq!(names, ["ABILITY_RUN_AWAY", "ABILITY_GUTS"]);
+        // A decision: WATER ABSORB on record keeps WATER GUN out (CheckBadMove, -12); nothing on record, a guess
+        // between RUN AWAY and GUTS, does not.
+        let absorb = all.abilities.iter().position(|a| a == "ABILITY_WATER_ABSORB").unwrap() as u8;
+        let user = mon(&d, "Squirtle", 12, &["MOVE_WATER_GUN", "MOVE_TACKLE"], &all);
+        let water_gun = |recorded: u8| {
+            set_on(true);
+            let view = battle::AiView { engine: true, recorded_ability: recorded, target_abilities: kind_abilities(&all, &rattata), ..Default::default() };
+            let n = (1..=200).filter(|s| battle::choose_in(&d, &user, &rattata, &mut battle::Rng { state: *s, calls: 0 }, false, view).unwrap().slot == 0).count();
+            set_on(false);
+            n
+        };
+        assert_eq!(water_gun(absorb), 0);
+        assert!(water_gun(0) > 20);
     }
 
     /// INTIMIDATE: at the battle's start the holder cuts the foe's ATTACK one stage with its line, after a
