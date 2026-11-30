@@ -220,13 +220,15 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     mu, mv = EYE_MARGIN / W, EYE_MARGIN / H
     raw_u = np.full(W, np.nan)
     raw_v = np.full(H, np.nan)
-    # U and V are independent: the texel's raw U from any frame step across, its raw V from any step down.
-    for fu in range(-cells_u + 1, cells_u):
+    # U and V are independent: the texel's raw U from any frame step across, its raw V from any step down. The
+    # eye's own frame first, then the nearest steps: through a mirror wrap a texel of the eye's own frame can also
+    # be reached through a neighbouring step, which would put it at the wrong place in the eye.
+    for fu in sorted(range(-cells_u + 1, cells_u), key=abs):
         du = fu / cells_u
         c = _unwrap(tu, cw[0], lo[0] * cs[0] + ct[0] + du - mu, hi[0] * cs[0] + ct[0] + du + mu)
         r = (c - ct[0] - du) / cs[0]
         raw_u = np.where(np.isnan(raw_u), r, raw_u)
-    for fv in range(-cells_v + 1, cells_v):
+    for fv in sorted(range(-cells_v + 1, cells_v), key=abs):
         dv = fv / cells_v
         c = _unwrap(tv, cw[1], lo[1] * cs[1] + ct[1] + dv - mv, hi[1] * cs[1] + ct[1] + dv + mv)
         r = (c - ct[1] - dv) / cs[1]
@@ -234,6 +236,9 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     hit = ~np.isnan(raw_v)[:, None] & ~np.isnan(raw_u)[None, :]
     lu = _wrap(np.nan_to_num(raw_u) * ls[0] + lt[0], lwr[0])
     lv = _wrap(np.nan_to_num(raw_v) * ls[1] + lt[1], lwr[1])
+    # The layer is read in the same V direction as the eye picture: flipped when the model's V runs bottom-up.
+    if flip_v:
+        lv = 0.999999 - lv
     L = lay[(lv * lh).astype(int)[:, None], (lu * lw).astype(int)[None, :]].copy()
     cc = mat['colors']
     tint = cc.get('L1ConstantColor0')
