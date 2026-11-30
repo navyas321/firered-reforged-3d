@@ -539,6 +539,12 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (181, "TOUGH CLAWS: a contact move's power 5325/4096 (calculate_base_damage; data/abilities.ts 5068-5079)"),
     (178, "MEGA LAUNCHER: a pulse move's power 1.5 (calculate_base_damage; data/abilities.ts 2547-2558; HEAL PULSE's 3/4 comes with that move)"),
     (80, "STEADFAST: its SPEED one up as it flinches (CANCELLER_FLINCH; data/abilities.ts 4550-4558)"),
+    // Batch 2.
+    (184, "AERILATE: a NORMAL move is FLYING, power 4915/4096 (attackcanceler, calculate_base_damage; data/abilities.ts aerilate)"),
+    (101, "TECHNICIAN: a power of 60 or less 1.5 (calculate_base_damage; data/abilities.ts technician)"),
+    (169, "FUR COAT: its DEFENSE doubled against a hit (calculate_base_damage; data/abilities.ts furcoat)"),
+    (81, "SNOW CLOAK: accuracy 3277/4096 at it in hail, no hail damage (accuracy_roll_with, weatherdamage; data/abilities.ts snowcloak)"),
+    (207, "SURGE SURFER: speed doubled in ELECTRIC TERRAIN, which no move of this game makes: no effect (data/abilities.ts surgesurfer)"),
     (53, "PICKUP: no battle read; battle_script_commands.c 9261-9287 (pickup, after a won battle: core State::pickup)"),
     (41, "WATER VEIL: battle_script_commands.c 2219, 2250 (SetMoveEffect), battle_util.c 2122 (moveend's cure), battle_scripts_1.s 2177 (WILL-O-WISP)"),
 ];
@@ -815,6 +821,8 @@ struct Run {
     /// gSpecialStatuses[].ppNotAffectedByPressure (battle_script_commands.c 6394, 7588, 7612, 8116, 9147, 9162): this
     /// move's ppreduce takes no extra PP for PRESSURE.
     no_pressure: bool,
+    /// AERILATE turned this NORMAL move FLYING (its power gets 4915/4096).
+    aerilate: bool,
     /// HITMARKER_OBEYS: set where Cmd_attackcanceler has passed its stops (battle_script_commands.c 864); the
     /// move counts as the one used (MOVEEND_UPDATE_LAST_MOVES) only then.
     obeys: bool,
@@ -2144,6 +2152,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         painsplit_hp: 0,
         with_ability: 0,
         no_pressure: false,
+        aerilate: false,
         dynamic_power: 0,
         anim_turn: 0,
         bypass_sub: false,
@@ -2282,6 +2291,15 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         // move's 5325/4096 (data/abilities.ts 5068-5079), MEGA LAUNCHER a pulse move's 1.5 (2547-2558).
         let flag = |f: &str| data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|x| x == f));
         let ability = b.mons[actor].ability;
+        // TECHNICIAN (data/abilities.ts technician, the first of these by its priority): a power of 60 or less, as it
+        // stands now, gets 1.5.
+        if ability == 101 && power <= 60 {
+            power = battle::modern_modify(u32::from(power), 3, 2) as u16;
+        }
+        // AERILATE's power (data/abilities.ts aerilate, onBasePower 4915/4096) for the move it turned FLYING.
+        if r.aerilate {
+            power = battle::modern_modify(u32::from(power), 4915, 4096) as u16;
+        }
         if ability == 181 && flag("FLAG_MAKES_CONTACT") {
             power = battle::modern_modify(u32::from(power), 5325, 4096) as u16;
         }
@@ -2335,7 +2353,11 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
         let crit = if b.modern_crit { (3, 2) } else { (2, 1) };
         // MB-6: the burn's ATTACK cut waits for the end too (modern_final), with Modern's status rules.
         r.modern_burn = b.modern_status && physical && atk.status & (1 << 4) != 0 && atk.ability != 62;
-        battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status)
+        // FUR COAT (an added ability, D-376 step 3; the simulator's onModifyDef, data/abilities.ts furcoat): the DEFENSE
+        // read against a hit doubled after its stage (battle-actions.ts 1761 then 1767), a physical move's or PSYSHOCK's.
+        let reads_defense = physical || data.moves.get(&r.move_id).is_some_and(|m| m.defensive_stat.as_deref() == Some("def"));
+        let fur_coat = def.ability == 169 && reads_defense;
+        battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status, fur_coat)
     } else {
         battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen)
     };
@@ -2878,6 +2900,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     record_ability(b, r.foe, 43);
                     then(&mut r, Then::Goto("BattleScript_SoundproofProtected"))?;
                     continue;
+                }
+                // AERILATE (an added ability, D-376 step 3; the simulator's onModifyType, data/abilities.ts aerilate): a
+                // NORMAL move of its holder's is FLYING, and its power gets 4915/4096 (calculate_base_damage). Not
+                // WEATHER BALL (its own type, the handler's list) and not STRUGGLE (typeless in the newest games).
+                if b.mons[actor].ability == 184 && r.mv.move_type == 0 && !matches!(r.move_id.as_str(), "MOVE_WEATHER_BALL" | "MOVE_STRUGGLE") {
+                    r.mv.move_type = 2;
+                    r.aerilate = true;
                 }
                 // No no-PP stop or disobedience is built yet: past the canceller the move obeys (before the target's
                 // PROTECT, so a protected-against move counts as used).
@@ -3450,7 +3479,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     if b.weather & WEATHER_SANDSTORM != 0 && !m.types.iter().any(|t| matches!(t, 5 | 8 | 4)) && m.ability != 8 {
                         r.damage = sixteenth;
                     }
-                    if b.weather & WEATHER_HAIL != 0 && !m.types.contains(&15) {
+                    // SNOW CLOAK (an added ability; the simulator's onImmunity('hail')) takes no hail damage.
+                    if b.weather & WEATHER_HAIL != 0 && !m.types.contains(&15) && m.ability != 81 {
                         r.damage = sixteenth;
                     }
                 }

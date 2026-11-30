@@ -392,7 +392,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
                 if other_first { order.push(tag) } else { order.insert(0, tag) }
             }
         }
-        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else { Value::Null };
+        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else if b.weather & (1 << 7) != 0 { json!("hail") } else { Value::Null };
         turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "log": lines, "rolls_used": t.used,
             "p1": side(&b, 0, &name(&b, 0)), "p2": side(&b, 1, &name(&b, 1)),
             "field": { "weather": weather, "weather_turns": if weather.is_null() { Value::Null } else { json!(b.weather_turns) },
