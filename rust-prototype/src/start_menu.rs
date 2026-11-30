@@ -1060,6 +1060,11 @@ mod tests {
         assert!(loaded.is_own(1) && quick_save_direct(&loaded));
         let two = card(&base, Slot::Manual(2), &world);
         assert_eq!(pick(2, &two, holds_this_game(&loaded, 2, &two)), Pick::Ask(SaveAsk::Firered(2)), "N1: not \"another game\"");
+        // Saved there: the older save of the same game keeps its previous file (nothing of another game is in it).
+        let mut loaded = loaded;
+        loaded.choose_manual(2);
+        loaded.save_now(&g).unwrap();
+        assert!(super::super::files::previous(&base, Slot::Manual(2)).unwrap().exists(), "N1: the previous file stays");
         // Game B (a new game) saved over SAVE 1 since: loading A's AUTOSAVE again owns nothing.
         let mut b = firered_native_prototype::Game::new(&world, "pallet");
         let mut game_b = persistence::Session::new_game(path(&base, Slot::Manual(1)), &mut b, &world);

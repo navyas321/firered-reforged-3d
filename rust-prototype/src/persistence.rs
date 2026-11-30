@@ -523,7 +523,14 @@ impl Session {
         if !self.active {
             return Err("Saving is off for this run".into());
         }
-        let another = self.path.is_file() && self.loaded_from.as_ref() != Some(&self.path);
+        // Another game's save (by its trainer ID; review N1: an older save of this same game is not one, and keeps
+        // its previous file, which holds nothing of another game).
+        let same_game = std::fs::read(&self.path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v["state"]["trainer_id"].as_u64())
+            .is_some_and(|id| id == u64::from(self.state.trainer_id));
+        let another = self.path.is_file() && self.loaded_from.as_ref() != Some(&self.path) && !same_game;
         self.store(&self.path.clone(), game)?;
         if another {
             if let Some(previous) = previous_of(&self.path) {
