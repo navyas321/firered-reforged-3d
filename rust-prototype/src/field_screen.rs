@@ -2513,6 +2513,8 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(Replay::new(false, Default::default(), false))
     .insert_resource(super::battle_screen::Screen::new(false))
     .insert_resource(super::roaming::Roamers::new(1))
+    // The sound player the update asks for (a test run's: it plays nothing and opens nothing).
+    .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
@@ -3064,6 +3066,22 @@ pub(super) fn replay(
         .expect("Field integration report");
     replay.active = false;
     exit.write(AppExit::Success);
+}
+
+/// The checks the game runs at its start with `--check` (and Setup's installed-game test runs on CI) build their own small
+/// app around `update`; a resource `update` asks for that they do not insert panics there, not in a test of `update`
+/// itself. This runs them in the whole test set, so such a miss is found before CI.
+#[cfg(test)]
+mod startup_check_tests {
+    #[test]
+    fn the_checks_the_game_starts_with_check_run() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        super::check_walking(&world).expect("walking encounters");
+        super::check_whiteout(&world).expect("whiteout");
+        if firered_native_prototype::engine::active().is_some() {
+            super::check_first_battle(&world).expect("the first battle");
+        }
+    }
 }
 
 #[cfg(test)]
