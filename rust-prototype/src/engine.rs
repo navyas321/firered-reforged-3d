@@ -1583,6 +1583,15 @@ fn items_normal(b: &mut Battle, data: &BattleData, side: usize, move_turn: bool)
     }
 }
 
+/// ItemBattleEffects(ITEMEFFECT_MOVE_END) over the battlers in order (battle_util.c 2847-2992): the first built held
+/// item that acts (a status berry, WHITE HERB), with what it did; the holder's state is changed. None when none acts.
+fn items_move_end(b: &mut Battle, data: &BattleData) -> Option<(usize, crate::engine_items::Used)> {
+    (0..2).find_map(|side| {
+        let held = held_of(b, data, side).filter(|h| crate::engine_items::built(Some(h)))?;
+        crate::engine_items::move_end(&mut b.mons[side], &held).map(|u| (side, u))
+    })
+}
+
 /// D-275: what a held item did (engine_items: `normal`, `move_end`, `white_herb`, ...) said and done by its own script for
 /// its holder, as BattleScriptExecute runs it from ItemBattleEffects: the holder is the attacker and gBattleScripting.battler,
 /// gLastUsedItem its item. engine_items has already given a heal; FireRed gives it at the script's datahpupdate
@@ -1669,6 +1678,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 let (mut shown, mut cured, mut synced) = (false, false, false);
                 let mut contact: Option<&'static str> = None;
+                let mut item: Option<&'static str> = None;
                 while r.moveend_state != MOVEEND_COUNT && !shown {
                     // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
                     let t = r.foe;
@@ -1710,7 +1720,17 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             (shown, cured) = (true, true);
                         }
                     }
-                    if !cured {
+                    // MOVEEND_ITEM_EFFECTS_ALL (4176-4181; ITEMEFFECT_MOVE_END, battle_util.c 2847-2992): each battler in
+                    // turn, a status berry or WHITE HERB acts and runs its Ret script with gBattleScripting.battler (not
+                    // the attacker) set to the holder; the case runs again (the state stays) until none acts.
+                    if r.moveend_state == 11 {
+                        if let Some((side, used)) = items_move_end(b, data) {
+                            r.scr = side;
+                            r.last_item = b.mons[side].held_item_name.clone();
+                            (shown, item) = (true, Some(used.script));
+                        }
+                    }
+                    if !cured && item.is_none() {
                         r.moveend_state += 1;
                     }
                     if (mode == 1 && !shown) || (mode == 2 && stop == r.moveend_state) {
@@ -1722,7 +1742,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.stack.push(r.pc - 1);
                     jump(
                         &mut r,
-                        if cured {
+                        if let Some(label) = item {
+                            label
+                        } else if cured {
                             "BattleScript_AbilityCuredStatus"
                         } else if let Some(label) = contact {
                             label
@@ -3633,6 +3655,32 @@ mod tests {
         assert_eq!(b.mons[1].hp, hp1 + 10, "the ORAN BERRY once: {:?}", b.log);
         assert_eq!((b.mons[1].held_item.clone(), b.used_held_item[1].as_deref()), (None, Some("ITEM_ORAN_BERRY")));
         assert!(b.log.iter().any(|l| l.contains("LEFTOVERS")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
+    }
+
+    /// D-275 hooks at a move's end (MOVEEND_ITEM_EFFECTS_ALL): THUNDER WAVE paralyses a foe holding a CHERI BERRY,
+    /// and the berry cures it at once with its own line (BattleScript_BerryCureParRet) and is gone.
+    #[test]
+    fn a_status_berry_cures_at_the_move_s_end() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut b = Battle::new(&d, 9);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = mon(&d, "Pikachu", 30, &["MOVE_THUNDER_WAVE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 10, &["MOVE_TAIL_WHIP"], &all);
+        b.mons[1].types = [0, 0];
+        b.mons[1].held_item = Some("ITEM_CHERI_BERRY".into());
+        b.mons[1].held_item_name = "CHERI BERRY".into();
+        set_on(true);
+        let played = b.play(&d, 0);
+        set_on(false);
+        played.unwrap();
+        let wave = b.log.iter().position(|l| l.contains("is paralyzed") || l.contains("paralyzed!"));
+        let cure = b.log.iter().position(|l| l.contains("CHERI BERRY"));
+        assert!(wave.is_some() && cure > wave, "{:?}", b.log);
+        assert_eq!(b.mons[1].status & crate::engine_items::STATUS1_PARALYSIS, 0, "cured");
+        assert_eq!((b.mons[1].held_item.clone(), b.used_held_item[1].as_deref()), (None, Some("ITEM_CHERI_BERRY")));
+        assert!(!b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
     }
 
     /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the
