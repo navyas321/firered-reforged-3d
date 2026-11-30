@@ -1,0 +1,924 @@
+//! Rooms built to FireRed's plan (design 0.9.0 "A real world" C-1; ROOMS-furniture-analysis.md FA-1 to FA-13;
+//! 0.4.0-rooms-people-scenery.md P2; BL-2859-building-warps.md W3). Pure data, no drawing: from a map's own
+//! cells this works out the floor, the walls (the back wall full height, the side and near walls cut low as the
+//! indoor camera expects), the openings of the ways out, and every piece with the cells it stands on, the side
+//! it faces and whether one stands on it. The game draws the plan with Let's Go's pieces and materials
+//! (presentation.rs); FireRed's blocked and open cells are never changed (FA-1, test 6).
+//!
+//! The kind of each metatile comes only from the kind table (`room-kinds.json`, FA-5); the rooms built and the
+//! corrections (FA-13) from `rooms.json`.
+use crate::{Cell, Map};
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+
+/// The kind table (FA-5), made by tools/make_room_kinds.py.
+pub const KINDS_JSON: &str = include_str!("../room-kinds.json");
+/// The rooms built and the corrections table (FA-13).
+pub const ROOMS_JSON: &str = include_str!("../rooms.json");
+/// Where a metatile number becomes the second tileset's own.
+const PRIMARY_COUNT: u16 = 0x280;
+/// Back walls: the height today's rooms and the indoor camera use for the first two rows; every other wall is
+/// cut low so the camera always sees the player (RC-7).
+pub const WALL_HIGH: f32 = 2.8;
+pub const WALL_LOW: f32 = 0.55;
+/// RC-11g: the wall's foot, a ledge filling each cell of the foot row that holds no piece: a quarter of the wall.
+pub const LEDGE: f32 = WALL_HIGH / 4.;
+/// A piece is drawn this far inside its cells' edge, so two pieces side by side read as two.
+pub const INSET: f32 = 0.04;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// Built from the grid: walls, floor, ways through.
+    Structure,
+    /// Hung flat on the wall it is drawn on (a window, a picture, a notice): blocks nothing of its own.
+    Wall,
+    /// A thing standing on its cells.
+    Piece,
+    /// Not named yet (FA-11): a room that holds one is not built.
+    Unclear,
+    /// RC-15: a floor covering (a rug) laid exactly on its cells; one walks on it.
+    Cover,
+    /// RC-15a: a seat on a cell one walks on: a flat cushion laid on its own cell.
+    Cushion,
+}
+
+#[derive(Clone, Debug)]
+pub struct KindInfo {
+    pub class: Class,
+    /// FA-8: one stands on it where FireRed lets one walk (a bed's head and middle).
+    pub stand: bool,
+    /// The words of Let's Go's piece and part names that are this kind, best first.
+    pub letsgo: Vec<String>,
+}
+
+pub struct Kinds {
+    /// Tileset folder (pret's, as world.json names it) -> (first metatile number, how many it has).
+    pub tilesets: HashMap<String, (u16, u16)>,
+    pub by_metatile: HashMap<(String, u16), String>,
+    pub kinds: HashMap<String, KindInfo>,
+}
+
+fn parse_kinds(text: &str) -> Kinds {
+    let v: serde_json::Value = serde_json::from_str(text).expect("room-kinds.json");
+    let tilesets = v["tilesets"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, t)| (k.clone(), (t["first"].as_u64().unwrap_or(0) as u16, t["count"].as_u64().unwrap_or(0) as u16)))
+        .collect();
+    let mut by_metatile = HashMap::new();
+    for row in v["rows"].as_array().into_iter().flatten() {
+        let ts = row["tileset"].as_str().unwrap_or_default().to_string();
+        let kind = row["kind"].as_str().unwrap_or_default().to_string();
+        for id in row["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str()) {
+            by_metatile.insert((ts.clone(), u16::from_str_radix(id, 16).unwrap_or(u16::MAX)), kind.clone());
+        }
+    }
+    let kinds = v["kinds"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, i)| {
+            let class = match i["class"].as_str() {
+                Some("structure") => Class::Structure,
+                Some("wall") => Class::Wall,
+                Some("piece") => Class::Piece,
+                Some("cover") => Class::Cover,
+                Some("cushion") => Class::Cushion,
+                _ => Class::Unclear,
+            };
+            let letsgo = i["letsgo"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect();
+            (k.clone(), KindInfo { class, stand: i["stand"].as_bool().unwrap_or(false), letsgo })
+        })
+        .collect();
+    Kinds { tilesets, by_metatile, kinds }
+}
+
+pub fn kinds() -> &'static Kinds {
+    static K: OnceLock<Kinds> = OnceLock::new();
+    K.get_or_init(|| parse_kinds(KINDS_JSON))
+}
+
+#[derive(Clone, Debug)]
+pub struct Room {
+    /// FireRed's map name (pret's), as `Map::source`.
+    pub map: String,
+    /// The Let's Go room of the same place, folder/model.
+    pub letsgo: String,
+    pub building: String,
+    /// "candidates": the Let's Go room and pieces are chosen, but the room is not built yet (RC-9 counts it).
+    pub status: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Correction {
+    pub map: String,
+    pub at: Cell,
+    /// The kind chosen by hand for the piece on this cell, when the table's is not the one to use.
+    pub kind: Option<String>,
+    /// The Let's Go piece chosen by hand (folder/model:bone), for the importer.
+    pub piece: Option<String>,
+    pub why: String,
+}
+
+pub struct Rooms {
+    pub rooms: Vec<Room>,
+    pub corrections: Vec<Correction>,
+}
+
+fn parse_rooms(text: &str) -> Rooms {
+    let v: serde_json::Value = serde_json::from_str(text).expect("rooms.json");
+    let s = |x: &serde_json::Value| x.as_str().unwrap_or_default().to_string();
+    let rooms = v["rooms"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]) })
+        .collect();
+    let corrections = v["corrections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| Correction {
+            map: s(&r["map"]),
+            at: Cell(r["at"][0].as_i64().unwrap_or(-1) as i32, r["at"][1].as_i64().unwrap_or(-1) as i32),
+            kind: r["kind"].as_str().map(String::from),
+            piece: r["piece"].as_str().map(String::from),
+            why: s(&r["why"]),
+        })
+        .collect();
+    Rooms { rooms, corrections }
+}
+
+pub fn rooms() -> &'static Rooms {
+    static R: OnceLock<Rooms> = OnceLock::new();
+    R.get_or_init(|| parse_rooms(ROOMS_JSON))
+}
+
+/// The room entry of a map, when it is one the builder makes (not one whose pieces are only chosen yet).
+pub fn room(map: &Map) -> Option<&'static Room> {
+    rooms().rooms.iter().find(|r| r.map == map.source && r.status != "candidates")
+}
+
+/// What stands on a cell, by the kind table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CellKind {
+    /// Plain floor: no behaviour, no collision (FireRed's walkable chairs and rugs are this too).
+    Plain,
+    Kind(String),
+    /// A fixture cell whose metatile has no row (FA-5: it stops its room).
+    Missing(u16),
+}
+
+/// The fixture rule of the facts (research/furniture-facts.md): a cell counts when its behaviour is not
+/// MB_NORMAL or its collision bits are set.
+pub fn is_fixture(map: &Map, c: Cell) -> bool {
+    map.in_bounds(c) && (map.behavior(c) != 0 || (map.cell(c) >> 10) & 3 != 0)
+}
+
+/// The metatile of a cell and its tileset's folder.
+pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
+    let mid = map.cell(c) & 0x3ff;
+    let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_default();
+    (ts, mid)
+}
+
+pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
+    if !is_fixture(map, c) {
+        // RC-15: a rug or a chair at a table is a plain cell in FireRed's data, named by its metatile.
+        let walk_on = kinds()
+            .by_metatile
+            .get(&metatile(map, c))
+            .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion)));
+        return walk_on.map_or(CellKind::Plain, |k| CellKind::Kind(k.clone()));
+    }
+    if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
+        return CellKind::Kind(k);
+    }
+    let key = metatile(map, c);
+    match kinds().by_metatile.get(&key) {
+        Some(k) => CellKind::Kind(k.clone()),
+        None => CellKind::Missing(key.1),
+    }
+}
+
+/// The direction a piece's front looks (toward the cell it is used from, FA-7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    South,
+    East,
+    North,
+    West,
+}
+
+impl Side {
+    /// Turn about the vertical axis from a piece made facing south (+z), in radians.
+    pub fn yaw(self) -> f32 {
+        match self {
+            Side::South => 0.,
+            Side::East => std::f32::consts::FRAC_PI_2,
+            Side::North => std::f32::consts::PI,
+            Side::West => -std::f32::consts::FRAC_PI_2,
+        }
+    }
+    pub fn step(self) -> Cell {
+        match self {
+            Side::South => Cell(0, 1),
+            Side::East => Cell(1, 0),
+            Side::North => Cell(0, -1),
+            Side::West => Cell(-1, 0),
+        }
+    }
+}
+
+/// A rectangle on the floor plan, in cell units (a cell's centre is its number; it spans half a cell each way).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub lo: [f32; 2],
+    pub hi: [f32; 2],
+}
+
+impl Rect {
+    pub fn of_cell(c: Cell) -> Self {
+        Rect { lo: [c.0 as f32 - 0.5, c.1 as f32 - 0.5], hi: [c.0 as f32 + 0.5, c.1 as f32 + 0.5] }
+    }
+    /// The share of cell `c` this rectangle covers (0 to 1).
+    pub fn covers(&self, c: Cell) -> f32 {
+        let cell = Rect::of_cell(c);
+        let w = (self.hi[0].min(cell.hi[0]) - self.lo[0].max(cell.lo[0])).max(0.);
+        let d = (self.hi[1].min(cell.hi[1]) - self.lo[1].max(cell.lo[1])).max(0.);
+        w * d
+    }
+    pub fn size(&self) -> [f32; 2] {
+        [self.hi[0] - self.lo[0], self.hi[1] - self.lo[1]]
+    }
+    pub fn centre(&self) -> [f32; 2] {
+        [(self.lo[0] + self.hi[0]) / 2., (self.lo[1] + self.hi[1]) / 2.]
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct WallBox {
+    pub rect: Rect,
+    pub height: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Piece {
+    pub kind: String,
+    pub class: Class,
+    /// The cells it stands on (for a thing hung on the wall: the wall cells it is drawn on).
+    pub cells: Vec<Cell>,
+    /// Where it stands (FA-6, RC-11e): its cells, a little inside their edge. A thing on the wall: a line on the
+    /// wall's face (no depth).
+    pub rect: Rect,
+    pub front: Side,
+    /// FA-8: one stands on it.
+    pub stand: bool,
+    /// It stands against a wall (its front then looks away from it); a free-standing piece may be turned a quarter
+    /// so its long side lies along its cells' (presentation.rs).
+    pub against_wall: bool,
+    /// RC-11k: a piece cut from a group of one kind that is not a rectangle: the whole group's bounding box, and
+    /// whether this is the group's first rectangle (the game lays one piece over the box there, when the import
+    /// found one that leaves the open cells free).
+    pub group: Option<(Rect, bool)>,
+    /// For stairs: up or down, and the side one steps on from (the landing's side).
+    pub stairs: Option<(bool, Side)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    pub floor: Vec<Cell>,
+    pub walls: Vec<WallBox>,
+    pub pieces: Vec<Piece>,
+    /// The cells of the ways out in the near wall (FireRed's black gap below an exit mat): no wall there.
+    pub openings: Vec<Cell>,
+    /// RC-16: one mat per doorway: the cells of the room's row next to each run of opening cells.
+    pub door_mats: Vec<Vec<Cell>>,
+    /// Fixture cells whose metatile has no row in the kind table (FA-5).
+    pub missing: Vec<(Cell, u16)>,
+    /// Cells of a kind not named yet (FA-11).
+    pub unclear: Vec<Cell>,
+}
+
+impl Plan {
+    /// FA-5, FA-11: a room with a fixture of no row or an unclear one is not built.
+    pub fn complete(&self) -> bool {
+        self.missing.is_empty() && self.unclear.is_empty()
+    }
+}
+
+/// Ways between floors drawn as a piece with an entry side: stairs, and a Pokemon Center's escalators.
+const STAIRS: [&str; 5] = ["stairs", "stairs up", "stairs down", "escalator up", "escalator down"];
+/// The kinds that react only from the south side (TV, wireless monitor, records machine): they face south
+/// (FA-7; research/furniture-facts.md finding 4).
+const SOUTH_ONLY: [&str; 3] = ["TV", "wireless monitor", "records machine"];
+
+pub fn plan(map: &Map) -> Plan {
+    let k = kinds();
+    let w = map.width() as i32;
+    let h = map.height() as i32;
+    let cells: Vec<Cell> = (0..h).flat_map(|z| (0..w).map(move |x| Cell(x, z))).collect();
+    let kind_of: HashMap<Cell, CellKind> = cells.iter().map(|&c| (c, cell_kind(map, c))).collect();
+    let name = |c: Cell| match kind_of.get(&c) {
+        Some(CellKind::Kind(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    let class = |c: Cell| name(c).and_then(|n| k.kinds.get(n)).map(|i| i.class);
+    let mut out = Plan::default();
+    for &c in &cells {
+        match &kind_of[&c] {
+            CellKind::Missing(m) => out.missing.push((c, *m)),
+            CellKind::Kind(n) if class(c) == Some(Class::Unclear) || !k.kinds.contains_key(n) => out.unclear.push(c),
+            _ => {}
+        }
+    }
+    let blocked = |c: Cell| !map.terrain_walkable(c);
+    // The wall mass before tops: outside the map, void and wall cells, things hung on the wall, a blocked doorway.
+    let base_band = |c: Cell| {
+        !map.in_bounds(c)
+            || matches!(name(c), Some("void" | "wall" | "exit opening"))
+            || class(c) == Some(Class::Wall)
+            || (name(c) == Some("doorway") && blocked(c))
+    };
+    // FireRed draws a tall piece's top in the wall row above it (finding 1); in three dimensions that cell is
+    // wall and the piece stands on its own cell (FA-6).
+    // (A cell under the wall's foot row is in the room, not a top: its north is that foot.)
+    let base_foot = |c: Cell| base_band(c) && map.in_bounds(Cell(c.0, c.1 - 1)) && base_band(Cell(c.0, c.1 - 1)) && !base_band(Cell(c.0, c.1 + 1));
+    let top = |c: Cell| {
+        let below = Cell(c.0, c.1 + 1);
+        name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
+            && base_band(Cell(c.0, c.1 - 1))
+            && !base_foot(Cell(c.0, c.1 - 1))
+    };
+    let band = |c: Cell| base_band(c) || top(c);
+    // RC-11g: the back wall is one plane at the far edge of its foot row (the row between the wall above and the
+    // room below); a foot-row cell that holds no piece is the wall's foot, a ledge as deep as the cell.
+    let foot = |c: Cell| {
+        let (n, s) = (Cell(c.0, c.1 - 1), Cell(c.0, c.1 + 1));
+        band(c) && map.in_bounds(n) && band(n) && map.in_bounds(s) && !band(s)
+    };
+    // RC-14, RC-7: the back and side walls stand full height; only the near wall (a wall with the room on its
+    // north side) is cut low.
+    // A wall with any of the room north of it in its column is in front (the near wall, and the wall outside the
+    // map below it): cut low. Back and side walls have no room north of them.
+    let height = |c: Cell| {
+        if (0..c.1.min(h)).any(|z| map.in_bounds(Cell(c.0, z)) && !band(Cell(c.0, z))) { WALL_LOW } else { WALL_HIGH }
+    };
+    for &c in &cells {
+        if !band(c) {
+            continue;
+        }
+        if name(c) == Some("exit opening") {
+            out.openings.push(c);
+            continue;
+        }
+        let h = if foot(c) { LEDGE } else { height(c) };
+        out.walls.push(WallBox { rect: Rect::of_cell(c), height: h });
+    }
+    // RC-16: one mat per doorway, across the row inside its opening.
+    let mut runs: Vec<Vec<Cell>> = Vec::new();
+    for &o in &out.openings {
+        match runs.iter_mut().find(|r| r.iter().any(|c| (c.0 - o.0).abs() + (c.1 - o.1).abs() == 1)) {
+            Some(r) => r.push(o),
+            None => runs.push(vec![o]),
+        }
+    }
+    for run in runs {
+        let beside: Vec<Cell> = run
+            .iter()
+            .flat_map(|o| [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].map(|d| o.offset(d)))
+            .filter(|c| map.in_bounds(*c) && !band(*c))
+            .collect();
+        // RC-16a: the mat lies on the cells FireRed draws it on: its ways out beside the opening.
+        let warps: Vec<Cell> = beside.iter().copied().filter(|c| map.warps.iter().any(|w| w.at == *c)).collect();
+        let inside = if warps.is_empty() { beside } else { warps };
+        let mut cells: Vec<Cell> = Vec::new();
+        for c in inside {
+            if !cells.contains(&c) {
+                cells.push(c);
+            }
+        }
+        if !cells.is_empty() {
+            out.door_mats.push(cells);
+        }
+    }
+    // The room's edge where the map ends: a wall just outside it all round (RC-14: the side walls meet the back
+    // wall with no gap, also where the map's last column is wall or a drawn top).
+    let mut ring: Vec<Cell> = Vec::new();
+    for &c in &cells {
+        for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+            let o = c.offset(d);
+            if !map.in_bounds(o) && !ring.contains(&o) {
+                ring.push(o);
+                out.walls.push(WallBox { rect: Rect::of_cell(o), height: height(o) });
+            }
+        }
+    }
+    // The room's entrance (RC-11n): the middle of its ways out (the cells beside its openings, else its warps).
+    let ways: Vec<Cell> = if out.door_mats.is_empty() { map.warps.iter().map(|w| w.at).collect() } else { out.door_mats.iter().flatten().copied().collect() };
+    let entrance = if ways.is_empty() {
+        [w as f32 / 2., h as f32]
+    } else {
+        [ways.iter().map(|c| c.0 as f32).sum::<f32>() / ways.len() as f32, ways.iter().map(|c| c.1 as f32).sum::<f32>() / ways.len() as f32]
+    };
+    // Pieces: touching cells of one kind (4-connected), the wall's included for things hung on it.
+    let mut seen: HashSet<Cell> = HashSet::new();
+    for &c in &cells {
+        let Some(n) = name(c) else { continue };
+        let Some(info) = k.kinds.get(n) else { continue };
+        let hung = info.class == Class::Wall;
+        let stairs = STAIRS.contains(&n);
+        if info.class == Class::Cushion && !band(c) {
+            // RC-15a: a flat cushion on its own cell; one walks over it.
+            let r = Rect::of_cell(c);
+            let rect = Rect { lo: [r.lo[0] + INSET * 2., r.lo[1] + INSET * 2.], hi: [r.hi[0] - INSET * 2., r.hi[1] - INSET * 2.] };
+            out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front: Side::South, stand: true, against_wall: false, group: None, stairs: None });
+            continue;
+        }
+        if seen.contains(&c) || !(hung || stairs || matches!(info.class, Class::Piece | Class::Cover)) || (!hung && band(c)) {
+            continue;
+        }
+        let mut group = vec![c];
+        seen.insert(c);
+        let mut i = 0;
+        while i < group.len() {
+            let g = group[i];
+            for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+                let o = g.offset(d);
+                if !seen.contains(&o) && name(o) == Some(n) && (hung || !band(o)) {
+                    seen.insert(o);
+                    group.push(o);
+                }
+            }
+            i += 1;
+        }
+        group.sort_by_key(|c| (c.1, c.0));
+        let inside = |c: Cell| map.in_bounds(c) && !band(c);
+        if hung {
+            out.pieces.push(hung_piece(n, group, &inside, &foot));
+            continue;
+        }
+        // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
+        // cells of stairs are their landing: floor.
+        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand).collect();
+        if all_feet.is_empty() {
+            continue;
+        }
+        // RC-11: a piece whose cells are not a rectangle (a Center's counter round the nurse) is drawn as its
+        // rectangles, each a piece of its kind, so nothing stands over the open cells inside its outline.
+        let parts = if info.class == Class::Piece && !stairs { rectangles(&all_feet) } else { vec![all_feet.clone()] };
+        let whole = (parts.len() > 1).then(|| {
+            // The group's box takes in the tops FireRed draws in the wall row above it (a Center's counter is 7 x 3).
+            let tops: Vec<Cell> = all_feet.iter().map(|c| Cell(c.0, c.1 - 1)).filter(|t| top(*t) && name(*t) == Some(n)).collect();
+            let box_cells: Vec<Cell> = all_feet.iter().chain(tops.iter()).copied().collect();
+            let (x0, x1) = (box_cells.iter().map(|c| c.0).min().unwrap(), box_cells.iter().map(|c| c.0).max().unwrap());
+            let (z0, z1) = (box_cells.iter().map(|c| c.1).min().unwrap(), box_cells.iter().map(|c| c.1).max().unwrap());
+            Rect { lo: [x0 as f32 - 0.5 + INSET, z0 as f32 - 0.5 + INSET], hi: [x1 as f32 + 0.5 - INSET, z1 as f32 + 0.5 - INSET] }
+        });
+        for (k, feet) in parts.into_iter().enumerate() {
+            let (x0, x1) = (feet.iter().map(|c| c.0).min().unwrap(), feet.iter().map(|c| c.0).max().unwrap());
+            let (z0, z1) = (feet.iter().map(|c| c.1).min().unwrap(), feet.iter().map(|c| c.1).max().unwrap());
+            // Stairs and floor coverings are laid exactly on their cells.
+            let inset = if stairs || info.class == Class::Cover { 0. } else { INSET };
+            let rect = Rect {
+                lo: [x0 as f32 - 0.5 + inset, z0 as f32 - 0.5 + inset],
+                hi: [x1 as f32 + 0.5 - inset, z1 as f32 + 0.5 - inset],
+            };
+            let edge = |d: Side| feet.iter().any(|&c| !feet.contains(&c.offset(d.step())) && band(c.offset(d.step())));
+            // RC-11n: a piece faces the player's side and is never turned to fit. Against a wall: away from it.
+            // Free-standing: toward the cell FireRed has the player use it from (the kinds read only from below face
+            // south); where FireRed gives no facing, toward the room's entrance.
+            // FireRed's own event on the piece: the player faces it to use it, so the piece faces back.
+            let event = map.signs.iter().filter(|s| feet.contains(&s.at)).find_map(|s| match s.facing.as_deref() {
+                Some("north") => Some(Side::South),
+                Some("south") => Some(Side::North),
+                Some("east") => Some(Side::West),
+                Some("west") => Some(Side::East),
+                _ => None,
+            });
+            let front = if edge(Side::North) {
+                Side::South
+            } else if edge(Side::West) {
+                Side::East
+            } else if edge(Side::East) {
+                Side::West
+            } else if let Some(side) = event {
+                side
+            } else if SOUTH_ONLY.contains(&n) {
+                // The kinds FireRed reads only from below, kept for pieces with no event of their own.
+                Side::South
+            } else {
+                toward(&feet, entrance)
+            };
+            let stairs = stairs.then(|| {
+                // The landing: the open cell of the stairs beside the steps (its warp says up or down).
+                let landing = group.iter().copied().find(|&c| !blocked(c));
+                let up = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
+                let entry = landing
+                    .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
+                    .unwrap_or(front);
+                (up, entry)
+            });
+            let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
+            out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs });
+        }
+    }
+    let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
+    out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c)).collect();
+    out
+}
+
+/// A set of cells as rectangles: from the first cell (row by row), as far right as the cells go, then as far down as
+/// the whole run goes; again with what is left.
+pub fn rectangles(cells: &[Cell]) -> Vec<Vec<Cell>> {
+    let mut left: Vec<Cell> = cells.to_vec();
+    left.sort_by_key(|c| (c.1, c.0));
+    let mut out = Vec::new();
+    while let Some(&first) = left.first() {
+        let mut x1 = first.0;
+        while left.contains(&Cell(x1 + 1, first.1)) {
+            x1 += 1;
+        }
+        let mut z1 = first.1;
+        while (first.0..=x1).all(|x| left.contains(&Cell(x, z1 + 1))) {
+            z1 += 1;
+        }
+        let rect: Vec<Cell> = (first.1..=z1).flat_map(|z| (first.0..=x1).map(move |x| Cell(x, z))).collect();
+        left.retain(|c| !rect.contains(c));
+        out.push(rect);
+    }
+    out
+}
+
+/// The side of a piece that looks toward a point (the room's entrance).
+fn toward(cells: &[Cell], at: [f32; 2]) -> Side {
+    let n = cells.len().max(1) as f32;
+    let (cx, cz) = (cells.iter().map(|c| c.0 as f32).sum::<f32>() / n, cells.iter().map(|c| c.1 as f32).sum::<f32>() / n);
+    let (dx, dz) = (at[0] - cx, at[1] - cz);
+    if dx.abs() > dz.abs() {
+        if dx > 0. { Side::East } else { Side::West }
+    } else if dz >= 0. {
+        Side::South
+    } else {
+        Side::North
+    }
+}
+
+impl Side {
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::South => "south",
+            Side::East => "east",
+            Side::North => "north",
+            Side::West => "west",
+        }
+    }
+}
+
+/// RC-11n's one place: each listed room's pieces as the game lays them (kind, cells, the side the piece faces and its
+/// width and depth in cells in that side's frame, and the whole group's box when it is cut into rectangles), for the
+/// importer to fit its pieces in the same orientation (`room-plans.json`, kept current by a test).
+pub fn plans_json(world: &crate::World) -> String {
+    let mut rooms_out = serde_json::Map::new();
+    for r in &rooms().rooms {
+        let Some(m) = world.maps.iter().find(|m| m.source == r.map) else { continue };
+        let plan = plan(m);
+        let pieces: Vec<serde_json::Value> = plan
+            .pieces
+            .iter()
+            .map(|p| {
+                let side = p.stairs.map_or(p.front, |(_, entry)| entry);
+                let frame = |r: &Rect| {
+                    let [w, d] = r.size();
+                    if matches!(side, Side::South | Side::North) { [w, d] } else { [d, w] }
+                };
+                let round = |v: f32| (v * 1000.).round() / 1000.;
+                let size = frame(&p.rect);
+                serde_json::json!({
+                    "kind": p.kind,
+                    "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
+                    "side": side.name(),
+                    "size": [round(size[0]), round(size[1])],
+                    "group": p.group.filter(|(_, first)| *first).map(|(g, _)| { let f = frame(&g); [round(f[0]), round(f[1])] }),
+                })
+            })
+            .collect();
+        rooms_out.insert(r.map.clone(), serde_json::Value::Array(pieces));
+    }
+    let mut text = serde_json::to_string_pretty(&serde_json::json!({
+        "_comment": "Made by rooms.rs plans_json (cargo test writes it with FR3D_WRITE_ROOM_PLANS=1): every listed room's pieces as the game lays them, for the room importer (RC-11n: one orientation rule, read by both).",
+        "rooms": rooms_out,
+    }))
+    .unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+fn opposite(s: Side) -> Side {
+    match s {
+        Side::South => Side::North,
+        Side::North => Side::South,
+        Side::East => Side::West,
+        Side::West => Side::East,
+    }
+}
+
+/// A thing hung on the wall: on the face of the wall the room lies in front of.
+fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot: &dyn Fn(Cell) -> bool) -> Piece {
+    let (x0, x1) = (cells.iter().map(|c| c.0).min().unwrap(), cells.iter().map(|c| c.0).max().unwrap());
+    let (z0, z1) = (cells.iter().map(|c| c.1).min().unwrap(), cells.iter().map(|c| c.1).max().unwrap());
+    let open = |d: Cell| cells.iter().any(|&c| !cells.contains(&c.offset(d)) && inside(c.offset(d)));
+    let (front, rect) = if open(Cell(0, 1)) {
+        // RC-11g: a thing on a foot-row cell hangs on the wall's plane above the foot.
+        let bottom = cells.iter().filter(|c| c.1 == z1).any(|&c| foot(c));
+        let z = if bottom { z1 as f32 - 0.5 } else { z1 as f32 + 0.5 };
+        (Side::South, Rect { lo: [x0 as f32 - 0.5, z], hi: [x1 as f32 + 0.5, z] })
+    } else if open(Cell(1, 0)) {
+        (Side::East, Rect { lo: [x1 as f32 + 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z1 as f32 + 0.5] })
+    } else if open(Cell(-1, 0)) {
+        (Side::West, Rect { lo: [x0 as f32 - 0.5, z0 as f32 - 0.5], hi: [x0 as f32 - 0.5, z1 as f32 + 0.5] })
+    } else {
+        (Side::North, Rect { lo: [x0 as f32 - 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z0 as f32 - 0.5] })
+    };
+    Piece { kind: kind.to_string(), class: Class::Wall, cells, rect, front, stand: false, against_wall: true, group: None, stairs: None }
+}
+
+/// RC-11a: the open cells a drawn outline (x0, z0, x1, z1) stands over by more than a sliver, with how much.
+pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
+    let mut out = Vec::new();
+    for z in (outline.lo[1] + 0.5).floor() as i32..=(outline.hi[1] + 0.5).floor() as i32 {
+        for x in (outline.lo[0] + 0.5).floor() as i32..=(outline.hi[0] + 0.5).floor() as i32 {
+            let c = Cell(x, z);
+            let share = outline.covers(c);
+            if map.in_bounds(c) && map.terrain_walkable(c) && share > 0.02 {
+                out.push((c, share));
+            }
+        }
+    }
+    out
+}
+
+/// The released stretch (FA-15): the indoor maps of these places.
+pub const RELEASED: [&str; 6] = ["PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_"];
+
+/// A map the builder makes: listed in rooms.json, and its plan has every fixture named.
+pub fn built(map: &Map) -> bool {
+    map.indoor && room(map).is_some() && plan(map).complete()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::World;
+
+    fn world() -> World {
+        World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+
+    /// RC-9: the released rooms not built yet keep today's look; the count is printed and can only fall. 20 of the
+    /// 25 released rooms are in the game's import; the other five (Pewter Museum 2F, the Pokemon Centers' upper
+    /// floors, the Route 22 gate) come with the map import and are not counted here.
+    const RELEASED_NOT_BUILT: usize = 18;
+    /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet.
+    const FIXTURE_CELLS_NOT_BUILT: usize = 17_913;
+
+    fn built_maps(w: &World) -> Vec<&Map> {
+        w.maps.iter().filter(|m| built(m)).collect()
+    }
+
+    #[test]
+    fn every_listed_room_is_imported_and_built() {
+        let w = world();
+        for r in &rooms().rooms {
+            let m = w.maps.iter().find(|m| m.source == r.map).unwrap_or_else(|| panic!("{} is not in the import", r.map));
+            let p = plan(m);
+            assert!(p.complete(), "{}: fixtures with no row {:?}, unclear {:?}", r.map, p.missing, p.unclear);
+        }
+        assert!(built_maps(&w).len() >= 2);
+    }
+
+    /// RC-9 and test 1: every furniture or fixture cell of a built room has its piece, wall, opening or floor
+    /// role; the released rooms not built and the fixture cells of every room not built are counted.
+    #[test]
+    fn every_fixture_cell_of_a_built_room_has_its_place_and_the_rest_are_counted() {
+        let w = world();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            let wall: Vec<Rect> = p.walls.iter().map(|b| b.rect).collect();
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    // RC-15: rugs and chairs at a table count as their pieces' cells too.
+                    let walk_on = matches!(cell_kind(m, c), CellKind::Kind(ref k) if kinds().kinds.get(k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion)));
+                    if walk_on {
+                        assert!(p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: a rug or chair cell with no piece", m.source, c);
+                    }
+                    if !is_fixture(m, c) {
+                        continue;
+                    }
+                    let placed = p.pieces.iter().any(|q| q.cells.contains(&c))
+                        || p.openings.contains(&c)
+                        || wall.iter().any(|r| r.covers(c) > 0.)
+                        || (m.terrain_walkable(c) && p.floor.contains(&c));
+                    assert!(placed, "{} {:?} ({:?}) has no place", m.source, c, cell_kind(m, c));
+                }
+            }
+        }
+        let released: Vec<&Map> = w.maps.iter().filter(|m| m.indoor && RELEASED.iter().any(|r| m.source.starts_with(r))).collect();
+        let not_built = released.iter().filter(|m| !built(m)).count();
+        let cells: usize = w
+            .maps
+            .iter()
+            .filter(|m| m.indoor && !built(m))
+            .map(|m| (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).filter(|&c| is_fixture(m, c)).count())
+            .sum();
+        println!("rooms: {} of {} released rooms in the game's import built (the other {} of the 25 are not in the import); {not_built} keep today's look; {cells} fixture cells in rooms not built", released.len() - not_built, released.len(), 25 - released.len());
+        assert!(not_built <= RELEASED_NOT_BUILT, "{not_built} released rooms not built: the count only falls");
+        assert!(cells <= FIXTURE_CELLS_NOT_BUILT, "{cells} fixture cells in rooms not built: the count only falls");
+    }
+
+    /// Test 2: no piece covers more than half of a cell FireRed leaves open, except where one stands on it (FA-8);
+    /// no wall does either. Test 6: the plan's walkable cells are FireRed's, exactly.
+    #[test]
+    fn nothing_stands_on_an_open_cell_and_the_walkable_cells_are_firereds() {
+        let w = world();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.cells.iter().map(|f| Rect::of_cell(*f).covers(c)).sum::<f32>()).sum::<f32>()
+                        + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>();
+                    let free = p.floor.contains(&c) && on <= 0.5;
+                    if m.terrain_walkable(c) {
+                        assert!(on <= 0.5, "{} {:?}: open, covered {on}", m.source, c);
+                        assert!(free, "{} {:?}: open but not floor", m.source, c);
+                    } else {
+                        assert!(!free || p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: blocked but drawn as open floor", m.source, c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Test 3: every blocked cell of a built room is at least half covered by a piece, a wall or a part of the
+    /// room (the way-out openings, a stairwell).
+    #[test]
+    fn every_blocked_cell_is_at_least_half_covered() {
+        let w = world();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if m.terrain_walkable(c) {
+                        continue;
+                    }
+                    let covered: f32 = p.pieces.iter().filter(|q| q.class != Class::Wall).map(|q| q.rect.covers(c)).sum::<f32>()
+                        + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>()
+                        + if p.openings.contains(&c) { 1. } else { 0. };
+                    assert!(covered >= 0.5 - 1e-4, "{} {:?} ({:?}) covered {covered}", m.source, c, cell_kind(m, c));
+                }
+            }
+        }
+    }
+
+    /// Test 7: the kind table names only metatiles that exist; every fixture metatile of a built room has a row
+    /// (and every kind a class); each correction matches a fixture cell of a built room.
+    #[test]
+    fn the_kind_table_names_what_exists_and_the_corrections_match() {
+        let k = kinds();
+        assert!(k.by_metatile.len() > 600, "{} metatiles", k.by_metatile.len());
+        for ((ts, id), kind) in &k.by_metatile {
+            let (first, count) = *k.tilesets.get(ts).unwrap_or_else(|| panic!("{ts} has no count"));
+            assert!(*id >= first && *id < first + count, "{ts} {id:03x} does not exist ({first:03x}+{count})");
+            assert!(k.kinds.contains_key(kind), "{kind} has no class");
+        }
+        // RC-5: Oak's lab's chart.
+        assert_eq!(k.by_metatile.get(&("secondary/lab".to_string(), 0x29f)).map(String::as_str), Some("picture"));
+        let w = world();
+        for m in built_maps(&w) {
+            assert!(plan(m).missing.is_empty());
+        }
+        for row in &rooms().corrections {
+            let m = w.maps.iter().find(|m| m.source == row.map).unwrap_or_else(|| panic!("correction for {}: no such map", row.map));
+            let listed = rooms().rooms.iter().any(|r| r.map == row.map);
+            assert!(listed && is_fixture(m, row.at), "correction {} {:?} ({}) matches nothing", row.map, row.at, row.why);
+        }
+    }
+
+    /// RC-11: a piece that is not a rectangle is drawn as its rectangles.
+    #[test]
+    fn a_piece_that_is_not_a_rectangle_is_its_rectangles() {
+        // A counter round the nurse: a row of seven with two arms of three and two above it.
+        let mut cells: Vec<Cell> = (4..=10).map(|x| Cell(x, 3)).collect();
+        cells.extend([Cell(4, 2), Cell(5, 2), Cell(6, 2), Cell(9, 2), Cell(10, 2)]);
+        let r = rectangles(&cells);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r.iter().map(|x| x.len()).sum::<usize>(), cells.len());
+        assert!(!r.iter().flatten().any(|c| *c == Cell(7, 2) || *c == Cell(8, 2)), "the nurse's cells stay open");
+    }
+
+    /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
+    #[test]
+    fn room_plans_file_is_current() {
+        let w = world();
+        let made = plans_json(&w);
+        if std::env::var("FR3D_WRITE_ROOM_PLANS").is_ok() {
+            std::fs::write("room-plans.json", &made).unwrap();
+        }
+        let have = std::fs::read_to_string("room-plans.json").unwrap_or_default().replace("\r\n", "\n");
+        assert!(have == made, "room-plans.json is stale: run cargo test with FR3D_WRITE_ROOM_PLANS=1");
+    }
+
+    /// RC-11n: a piece with FireRed's own event faces the player who uses it.
+    #[test]
+    fn a_piece_with_an_event_faces_the_player_who_uses_it() {
+        let w = world();
+        let mut m = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap().clone();
+        // The bed (free-standing) given an event read facing west: it faces east, back at the player.
+        m.signs.push(crate::Sign { at: Cell(2, 6), lines: vec![], script: String::new(), facing: Some("west".into()) });
+        assert_eq!(plan(&m).pieces.iter().find(|q| q.kind == "bed").unwrap().front, Side::East);
+        m.signs.last_mut().unwrap().facing = Some("north".into());
+        assert_eq!(plan(&m).pieces.iter().find(|q| q.kind == "bed").unwrap().front, Side::South);
+    }
+
+    /// RC-11n: a free-standing piece with no facing of its own faces the room's entrance; a TV faces south.
+    #[test]
+    fn a_free_standing_piece_faces_the_entrance_and_a_tv_south() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
+        let p = plan(m);
+        assert_eq!(p.pieces.iter().find(|q| q.kind == "TV").unwrap().front, Side::South);
+        assert_eq!(p.pieces.iter().find(|q| q.kind == "bed").unwrap().front, Side::East, "toward the stairs, the way in");
+    }
+
+    /// V-8 (C-2): a new game starts where FireRed's does: Red's room, tile (6, 6), facing south, on an open cell.
+    #[test]
+    fn a_new_game_starts_in_reds_room() {
+        let w = world();
+        let g = crate::Game::new_game(&w);
+        let m = w.map(&g.map);
+        assert_eq!((m.source.as_str(), g.position, g.facing), (crate::NEW_GAME_MAP, Cell(6, 6), crate::SOUTH));
+        assert!(m.terrain_walkable(g.position));
+        assert!(built(m), "the first room a player sees is a built room");
+    }
+
+    /// Red's room, read against FireRed's own picture (research/furniture-work/rooms/PalletTown_PlayersHouse_2F.png).
+    #[test]
+    fn reds_room_has_its_pieces_where_firered_has_them() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
+        let p = plan(m);
+        let find = |k: &str| p.pieces.iter().find(|q| q.kind == k).unwrap_or_else(|| panic!("no {k}: {:?}", p.pieces.iter().map(|q| &q.kind).collect::<Vec<_>>()));
+        let bed = find("bed");
+        assert_eq!(bed.cells, vec![Cell(2, 4), Cell(2, 5), Cell(2, 6)]);
+        assert!(bed.stand);
+        assert_eq!(find("PC").cells, vec![Cell(1, 1)], "the PC stands on its own cell; its top is the wall's");
+        assert_eq!(find("PC").front, Side::South);
+        assert_eq!(find("bookshelf").cells, vec![Cell(4, 1), Cell(5, 1)]);
+        assert_eq!(find("TV").cells, vec![Cell(6, 4)]);
+        assert_eq!(find("TV").front, Side::South);
+        let stairs = find("stairs down");
+        assert_eq!(stairs.cells, vec![Cell(8, 2), Cell(9, 2), Cell(8, 3), Cell(9, 3)]);
+        assert_eq!(stairs.stairs, Some((false, Side::East)), "one steps on from the landing at (10, 2)");
+        assert!(!p.floor.contains(&Cell(8, 2)), "the stairwell is a hole in the floor");
+        assert!(p.floor.contains(&Cell(10, 2)), "the landing is floor");
+        assert_eq!(find("notice").front, Side::South);
+        // RC-11g: the back wall is one plane at the far edge of the foot row; a foot-row cell with no piece is the
+        // wall's foot, a ledge a quarter of the wall high.
+        let face = |x: i32| p.walls.iter().filter(|b| b.height == WALL_HIGH && b.rect.lo[0] < x as f32 && b.rect.hi[0] > x as f32 && b.rect.lo[1] < 1.6).map(|b| b.rect.hi[1]).fold(f32::MIN, f32::max);
+        assert_eq!(face(1), 0.5, "behind the PC");
+        assert_eq!(face(7), 0.5, "behind the bare wall's foot");
+        assert!(p.walls.iter().any(|b| b.height == LEDGE && b.rect.covers(Cell(7, 1)) > 0.99), "the foot's ledge");
+        assert_eq!(find("PC").rect.lo[1], 0.5 + INSET, "the PC has its whole cell");
+        // RC-14: side walls full height, the near wall low.
+        let wall_at = |c: Cell| p.walls.iter().find(|b| b.rect.covers(c) > 0.99).map(|b| b.height);
+        assert_eq!(wall_at(Cell(0, 6)), Some(WALL_HIGH));
+        assert_eq!(wall_at(Cell(12, 6)), Some(WALL_HIGH), "past the map's east edge");
+        assert_eq!(wall_at(Cell(5, 9)), Some(WALL_LOW), "below the last row");
+        let h = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").unwrap();
+        let p = plan(h);
+        assert_eq!(p.openings, vec![Cell(3, 9), Cell(4, 9), Cell(5, 9)], "the front door's opening in the near wall");
+        assert_eq!(p.door_mats, vec![vec![Cell(4, 8), Cell(5, 8)]], "one mat on FireRed's mat cells (RC-16a)");
+        // RC-14: the side wall runs to the back wall past the stairs' drawn top, with no gap.
+        assert!(p.walls.iter().any(|b| b.height == WALL_HIGH && b.rect.covers(Cell(13, 1)) > 0.99), "the east wall beside the stairs' top");
+        // The wall outside the map below the near wall is low too, so the camera behind the player sees in.
+        assert!(p.walls.iter().any(|b| b.height == WALL_LOW && b.rect.covers(Cell(6, 10)) > 0.99), "below the near wall");
+        assert!(!p.walls.iter().any(|b| b.height == WALL_HIGH && b.rect.covers(Cell(6, 10)) > 0.), "nothing tall below the near wall");
+        // RC-15: the rug under the table and the four chairs tucked against it.
+        let rug = p.pieces.iter().find(|q| q.kind == "rug").expect("the rug");
+        assert_eq!((rug.rect.lo, rug.rect.hi), ([3.5, 2.5], [9.5, 6.5]));
+        let seats: Vec<&Piece> = p.pieces.iter().filter(|q| q.kind == "seat").collect();
+        assert_eq!(seats.len(), 4);
+        assert!(seats.iter().all(|q| q.stand && q.class == Class::Cushion && q.rect.covers(q.cells[0]) > 0.7), "a flat cushion on its own cell (RC-15a)");
+        // The window on the foot row hangs on the wall's plane.
+        assert_eq!(p.pieces.iter().find(|q| q.kind == "window").unwrap().rect.lo[1], 0.5);
+        let up = p.pieces.iter().find(|q| q.kind == "stairs up").unwrap();
+        assert_eq!(up.cells, vec![Cell(11, 2), Cell(12, 2)]);
+        assert_eq!(up.stairs, Some((true, Side::West)));
+        assert_eq!(p.pieces.iter().filter(|q| q.kind == "plant").count(), 2);
+        assert_eq!(p.pieces.iter().find(|q| q.kind == "table").unwrap().cells.len(), 4);
+    }
+}

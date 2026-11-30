@@ -587,7 +587,7 @@ pub fn low_kick_power(weight: u64) -> u16 {
 
 /// FireRed's species data for a battler's kind (SPECIES_ + the name, as the source names it).
 fn species_of<'a>(data: &'a BattleData, m: &battle::Mon) -> Option<&'a std::collections::HashMap<String, serde_json::Value>> {
-    let key = format!("SPECIES_{}", m.species.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"));
+    let key = format!("SPECIES_{}", m.kind_key().to_uppercase());
     data.species.get(&key)
 }
 
@@ -626,7 +626,7 @@ pub fn run_impossible(b: &Battle, side: usize) -> (usize, Option<usize>) {
 /// one made for the battle.
 fn friendship(data: &BattleData, m: &battle::Mon) -> Option<u8> {
     m.friendship.or_else(|| {
-        let key = format!("SPECIES_{}", m.species.to_uppercase().replace(['\'', '.'], "").replace([' ', '-'], "_"));
+        let key = format!("SPECIES_{}", m.kind_key().to_uppercase());
         data.species.get(&key)?.get("friendship")?.as_u64().map(|f| f as u8)
     })
 }

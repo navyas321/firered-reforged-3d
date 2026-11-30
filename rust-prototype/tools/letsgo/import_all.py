@@ -5,7 +5,7 @@ usage: python tools/letsgo/import_all.py <Let's Go RomFS root>
 The RomFS root is the folder that contains bin/archive/ (field, pokemon, chara, background),
 extracted from your own copy of Pokemon: Let's Go, Pikachu! or Eevee! (with its update applied).
 Nothing is downloaded. Writes into rust-prototype/assets/:
-  letsgo/            Pallet Town + Route 1 scenery, kit pieces, battle arenas and sky
+  letsgo/            Pallet Town + Route 1 scenery, kit pieces, the rooms' pieces, battle arenas and sky
   models/            Red, every person and thing of the people table, the Pokemon, slice-models.json
 Then copy those two folders into the assets/ folder next to the game exe (see README).
 
@@ -78,6 +78,7 @@ def main(romfs):
     out = os.path.join(ASSETS, 'letsgo')
     run('import_letsgo_field.py', romfs, out)
     run('import_letsgo_kit.py', romfs, out)
+    run('import_letsgo_rooms.py', romfs, out)
     run('import_letsgo_battle.py', romfs, out)
     run('import_letsgo_trainers.py', romfs)
     run('import_letsgo_pokemon.py', romfs)
