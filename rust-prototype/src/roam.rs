@@ -1164,6 +1164,19 @@ mod tests {
         }
     }
 
+    /// D-371, part 16: every one of Kanto's 151 kinds is battle-ready (the last 28: statics, gifts, fossils, prizes,
+    /// trades, stone and trade evolutions, MEWTWO and MEW).
+    #[test]
+    fn all_of_kanto_s_151_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        let names: Vec<String> = (1..=151u16)
+            .map(|n| core.ids.iter().find(|(k, v)| **v == n && k.starts_with("SPECIES_")).map(|(k, _)| k["SPECIES_".len()..].to_string()).unwrap())
+            .collect();
+        let not: Vec<&String> = names.iter().filter(|k| !battle_ready(&core, &battle, k, 5, 70)).collect();
+        assert!(not.is_empty(), "{not:?}");
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {
