@@ -6,7 +6,13 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.4: eyes, Pallet Town and Route 1 put right, and saves
+### What's new in 0.7.5: your own eyes are back
+
+- **Fixed: 0.7.4 broke the eyes of your character and of your rival.** Its new rules for Pokémon's eyes also ran on people, and the two of you came out with holes for eyes. People are made as before again; Pokémon keep 0.7.4's eyes. Setup makes the people again by itself when you update.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the models again from your Let's Go files, which takes a few minutes; if those files are no longer where they were, Setup says so: open it again, click **Add or change game files** and choose them.
+
+### In 0.7.4: eyes, Pallet Town and Route 1 put right, and saves
 
 - **Pokémon have their eyes.** Sixteen had blank or wrong eyes, among them KOFFING, MEOWTH, PSYDUCK, JIGGLYPUFF, POLIWAG, GEODUDE and PARAS; BEEDRILL's and SCYTHER's wings are see-through as they should be. Setup adds the models again by itself when you update.
 - **Portraits show the whole Pokémon.** CATERPIE's head was cut off in the start menu and on the POKéMON screen.
@@ -16,8 +22,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Deleting a save is for good, and the SAVE RECYCLE BIN is gone.** LOAD GAME asks once, "Delete SAVE 2? It cannot be brought back.", and saving over another game's save asks the same way. Copies that earlier versions kept are not deleted: the first time you start this version they are moved into a folder called `old saves` beside your saves, and the game tells you once.
 - **The game waits for Setup.** If you start it while Setup is still updating it, it says so and closes; start it again when Setup has finished.
 - **Two faults we know of and have not fixed:** GASTLY still shows no face, in battle and in its pictures, and MAGNEMITE's picture in the menus is missing, so its card shows its other picture. Both were so before this version, and both are next.
-
-**Updating:** open the new setup and click **Update**. This works from every earlier version. Your saves and settings are kept. Setup makes the Pokémon models and the scenery again from your Let's Go files, which takes a few minutes. If those files are no longer where they were, Setup says so: open it again, click **Add or change game files** and choose them.
 
 ### In 0.7.3: STRUGGLE, and a setting for the start fault
 
