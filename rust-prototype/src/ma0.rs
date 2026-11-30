@@ -151,6 +151,11 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if b.protect_uses[s] != 0 {
         vol.insert("stall".into(), json!(1));
     }
+    // LOCK-ON / MIND READER: the simulator keeps it on the user, the engine on the target (its turns left).
+    let aim = (b.mons[1 - s].status3 >> 3) & 3;
+    if b.sure_hit_by[1 - s] == Some(s) && aim != 0 {
+        vol.insert("lockon".into(), json!(aim));
+    }
     json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
             "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
             "boosts": boosts, "volatiles": vol, "side": {}, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
@@ -372,6 +377,16 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         assert_eq!(events("firered", "thunderwave"), serde_json::json!(["-fail"]));
         assert_eq!(events("modern", "foresight"), serde_json::json!(["-fail"]));
         assert_eq!(events("firered", "foresight"), serde_json::json!([]));
+        // MB-8 part 2c: GROWTH raises ATTACK too and MINIMIZE evasion by two under Modern (harness mb2-growth,
+        // mb2-minimize: +1 / +2 after one use); FireRed's GROWTH leaves ATTACK and MINIMIZE gives +1.
+        let boosts = |rules: &str, mv: &str| {
+            let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+            let case = serde_json::json!({ "name": "boosts", "rules": rules, "p1": { "species": "Rattata", "level": 50, "moves": [mv], "ability": "No Ability" },
+                "p2": { "species": "Pidgey", "level": 50, "moves": ["splash"], "ability": "No Ability" }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+            super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][0]["p1"]["boosts"].clone()
+        };
+        assert_eq!((boosts("modern", "growth")["atk"].clone(), boosts("firered", "growth")["atk"].clone()), (serde_json::json!(1), serde_json::json!(0)));
+        assert_eq!((boosts("modern", "minimize")["evasion"].clone(), boosts("firered", "minimize")["evasion"].clone()), (serde_json::json!(2), serde_json::json!(1)));
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines

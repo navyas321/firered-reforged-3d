@@ -1579,8 +1579,28 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
 fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot: usize) -> Result<Outcome, String> {
     let actor = r.actor;
     eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
+    let before = b.mons[actor].stages;
+    let move_id = r.move_id.clone();
     let r = interpret(b, data, r, slot)?;
+    if b.modern_details {
+        modern_extra_boosts(b, actor, &move_id, before, &r.out);
+    }
     Ok(r.out)
+}
+
+/// MB-8: the stat changes the newest games added to FireRed's moves, after FireRed's own (Showdown moves.ts): GROWTH
+/// raises ATTACK with SP. ATK, CHARGE raises SP. DEF, RAPID SPIN raises SPEED after its hit. Each only when the
+/// move worked (GROWTH's SP. ATK rose, CHARGE charged, RAPID SPIN hit), never past +6. The battle's lines for them
+/// come with the game's wiring (0.8.0); the comparison reads the stages.
+fn modern_extra_boosts(b: &mut Battle, actor: usize, move_id: &str, before: [u8; 7], out: &Outcome) {
+    let m = &mut b.mons[actor];
+    let stat = match move_id {
+        "MOVE_GROWTH" if m.stages[3] > before[3] => 0,
+        "MOVE_CHARGE" if m.status3 & STATUS3_CHARGED_UP != 0 => 4,
+        "MOVE_RAPID_SPIN" if out.hit => 2,
+        _ => return,
+    };
+    m.stages[stat] = (m.stages[stat] + 1).min(12);
 }
 
 fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves_later: bool) -> Run {
@@ -2103,6 +2123,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "setstatchanger" => {
                 let stat = stat_id(arg(0)).ok_or_else(|| format!("{}: setstatchanger {}", r.move_id, arg(0)))?;
                 let n: i8 = arg(1).parse().map_err(|_| format!("{}: setstatchanger {}", r.move_id, arg(1)))?;
+                // MB-8: the newest games' MINIMIZE raises evasion two stages (Showdown minimize boosts evasion 2).
+                let n = if b.modern_details && r.move_id == "MOVE_MINIMIZE" { 2 } else { n };
                 r.stat = (stat, if arg(2) == "TRUE" { -n } else { n });
             }
             "statbuffchange" => {
@@ -2907,9 +2929,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // (FIGHTING to DARK, MYSTERY skipped); the type also picks physical or special (today's split aside).
             "hiddenpowercalc" => {
                 (r.dynamic_power, r.mv.move_type) = hidden_power(b.mons[actor].ivs);
-                // MB-8: the newest games' HIDDEN POWER has a fixed power (the table's, 60), its type still by the IVs.
+                // MB-8: the newest games' HIDDEN POWER has a fixed power of 60 (Showdown hiddenpower basePower 60), its type
+                // still by the IVs; 60 itself, not the move's table power, so the rule stands without Modern's numbers
+                // (FireRed's own is 1; build session's review of 8985baa).
                 if b.modern_details {
-                    r.dynamic_power = r.mv.power;
+                    r.dynamic_power = 60;
                 }
             }
             // Cmd_maxattackhalvehp: BELLY DRUM, with ATTACK below +6 and more HP than half the most (at least 1):
