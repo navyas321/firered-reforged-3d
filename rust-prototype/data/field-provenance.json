@@ -1266,7 +1266,8 @@
     "src/scrcmd.c": "898dad5a07ce0a125731b998654d86808885a8d48163d607478a5e70c1cac553",
     "include/script.h": "75e3554545f9d5819c8c1946b9388879aafe1c397a1c64c3435cdbdf8e769ef7",
     "src/script_pokemon_util.c": "cfadee8f8c397485b66fc56a9a6e13fef1bbad47b4c6cd83dd42a9c1f8f9cf30",
-    "src/money.c": "4565f73262c3bef947f24e1d94d6f81389e2b5b549fc425ecbb48ae6ae4ecedd"
+    "src/money.c": "4565f73262c3bef947f24e1d94d6f81389e2b5b549fc425ecbb48ae6ae4ecedd",
+    "src/prof_pc.c": "56a55f3c6c7827dcf599730da9e8877c3c981c820a4be0716cee901a37c20304"
   },
   "status": "Original macro-assembled field data. Native text adapter; new VM behaviour unverified.",
   "bytes": 128252,

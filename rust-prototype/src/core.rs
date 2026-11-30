@@ -740,6 +740,10 @@ impl Pokedex {
     pub fn seen(&self, species: u16) -> bool {
         species_to_national_dex(species).is_some_and(|n| Self::flag(&self.seen, n))
     }
+    /// GetSetPokedexFlag(national, FLAG_GET_CAUGHT) (pokedex.c): caught, by National POKeDEX number.
+    pub fn caught_national(&self, national: u16) -> bool {
+        Self::flag(&self.owned, national)
+    }
     pub fn caught(&self, species: u16) -> bool {
         species_to_national_dex(species)
             .is_some_and(|n| Self::flag(&self.seen, n) && Self::flag(&self.owned, n))
