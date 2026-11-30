@@ -75,7 +75,8 @@ def test_every_real_pack():
         except ImportError:
             print('skipped: FIRERED_LETSGO_ROMFS is not set')
             return
-    import import_letsgo_pokemon, import_letsgo_trainers
+    import import_letsgo_pokemon
+    from test_model_rules import table_packs
     from test_eyes import normal_model
     wrong = []
     folder = os.path.join(ROMFS, 'bin', 'archive', 'pokemon')
@@ -89,16 +90,8 @@ def test_every_real_pack():
         r = char2glb.portrait_moment(m, m['bones'], bind, a)
         if r is None or not (0 <= r['t'] <= (a['frames'] - 1) / float(a['fps']) + 1e-6) or abs(r['pitch']) > abs(r['pitch_t0']) + 1e-6:
             wrong.append('pm%04d %s' % (dex, r))
-    # Every person's and thing's pack the people table names (as test_model_rules.py lists them).
-    import json
-    tr = import_letsgo_trainers
-    packs = sorted({row['pack'] for row in tr.wanted(json.load(open(tr.TABLE, encoding='utf8'))).values() if row.get('pack')})
-    assert packs, 'the people table names no pack'
-    for pack in packs:
-        path = os.path.join(ROMFS, 'bin', 'archive', 'chara', 'data', 'ob' if pack.startswith('ob') else 'tr', pack + '.gfpak')
-        if not os.path.exists(path):
-            continue
-        m = normal_model(path)
+    for pack in table_packs():
+        m = normal_model(pack)
         if char2glb.portrait_moment(m, m['bones'], [], dict(frames=1, fps=30, bones={})) is not None:
             wrong.append(pack + ' (not a Pokemon) got a portrait moment')
     assert not wrong, '\n'.join(wrong)
