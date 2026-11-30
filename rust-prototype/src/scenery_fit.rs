@@ -202,6 +202,11 @@ pub(super) fn fit(
             let (lo, hi) = (lo - origin, hi - origin);
             if !fence {
                 let centre = ((lo.x + hi.x) / 2., (lo.z + hi.z) / 2.);
+                // The import already stands a sign on its cell (BL-3101, tools/letsgo/world_fit.py): it stays, with
+                // its other parts round it.
+                if signs.iter().any(|c| (c.0 as f32 - centre.0).abs() <= 0.5 && (c.1 as f32 - centre.1).abs() <= 0.5) {
+                    continue;
+                }
                 let free: Vec<Cell> = signs.iter().copied().filter(|c| !signs_used.contains(c)).collect();
                 if let Some(cell) = nearest_sign(centre, &free) {
                     signs_used.push(cell);

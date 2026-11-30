@@ -51,6 +51,7 @@ mod model_sheet;
 mod model_probe;
 mod look_sheet;
 mod world_shots;
+mod world_fill;
 mod portraits;
 mod start_menu;
 mod style_sheet;
