@@ -3865,7 +3865,7 @@ mod tests {
     fn a_lucky_egg_holder_gets_half_again() {
         let (d, all) = data();
         let _ = DATA.set(all.clone());
-        let gained = |egg: bool| {
+        let gained = |egg: bool, foe_item: Option<&str>| {
             let mut b = Battle::new(&d, 4);
             b.flags = 3;
             b.is_wild = true;
@@ -3874,6 +3874,7 @@ mod tests {
             if egg {
                 b.mons[0].held_item = Some("ITEM_LUCKY_EGG".into());
             }
+            b.mons[1].held_item = foe_item.map(str::to_string);
             let before = b.mons[0].experience;
             set_on(true);
             for _ in 0..5 {
@@ -3886,9 +3887,11 @@ mod tests {
             assert_eq!(b.winner, Some(0), "{:?}", b.log);
             b.mons[0].experience - before
         };
-        let (plain, egg) = (gained(false), gained(true));
+        let (plain, egg) = (gained(false, None), gained(true, None));
         assert!(plain > 0);
         assert_eq!(egg, plain * 150 / 100);
+        // A battle today's rules play (an unbuilt item in it) gets no egg (review F1, D-221).
+        assert_eq!(gained(true, Some("ITEM_CHOICE_BAND")), plain);
     }
 
     /// D-275 hooks at MOVEEND_KINGSROCK_SHELLBELL: a faster PIKACHU's KING'S ROCK (10) flinches the slower foe about
