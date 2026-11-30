@@ -41,6 +41,7 @@ mod scenery_fit;
 mod persistence;
 mod presentation;
 mod slice_start;
+mod setup_marker;
 mod story_bot;
 mod smoke;
 mod motion_probe;
@@ -372,6 +373,10 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
+    // BL-3107: Setup at work in this folder: say so and close, before any window (never in a test run).
+    if setup_marker::stop_if_updating(&base, test_run(&args)) {
+        return;
+    }
     // A smoke's old result file goes before anything can fail, so it cannot pass for this run's.
     smoke_report::clear(&base, &args);
     let path = if base.join("data/world.json").exists() {
