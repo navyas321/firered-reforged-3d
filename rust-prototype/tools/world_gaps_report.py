@@ -46,20 +46,15 @@ import world_fit  # noqa: E402
 
 SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
-# world_fill.rs TREE_TILES: FireRed's tree metatiles per tileset; a number above 639 is the map's second tileset's own.
-TREE_TILES = {'primary/general': {0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27},
-              'secondary/pallet_town': {0x2aa, 0x2ab, 0x2b2, 0x2ba},
-              # the same tree tiles on its top layer as Pallet Town's 0x2aa (world_fill.rs)
-              'secondary/viridian_city': {0x2ba}}
+# world_fill.rs LEGACY_TREE_TILES: the old list, for a world.json made before the import named each map's trees.
+LEGACY_TREE_TILES = {0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27, 0x2aa, 0x2ab, 0x2b2, 0x2ba}
 
 
 def is_tree(m, mid):
-    """world_fill.rs is_tree: by the tileset the number belongs to (every listed number for an older import)."""
-    sets = m.get('tilesets') or []
-    own = 1 if mid >= 640 else 0
-    if own < len(sets):
-        return mid in TREE_TILES.get(sets[own], ())
-    return any(mid in ids for ids in TREE_TILES.values())
+    """world_fill.rs is_tree: the import's tree metatiles (import_world.py tree_metatiles, from the tile data), or the
+    old list for an older import."""
+    ids = m.get('tree_metatiles')
+    return mid in (LEGACY_TREE_TILES if ids is None else ids)
 
 
 # world_fill.rs kit_doors: FireRed's arrow warps (MB_EAST/WEST/NORTH/SOUTH_ARROW_WARP) and its door (MB_WARP_DOOR,
@@ -283,12 +278,13 @@ def tree_spot(m, x, z, centred):
     if x % 2 or z % 2 or not is_tree(m, meta(x, z)) or any(
             p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props):
         return None
-    if not centred:
-        return (x + 0.5, z + 0.5), [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
+    # Only where a blocked cell draws a tree (world_fill.rs): an open cell never gets one.
     cells = [(cx, cz) for cx, cz in ((x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1))
              if cx < w and cz < h and m['tiles'][cz][cx] == 'X' and is_tree(m, meta(cx, cz))]
     if not cells:
         return None
+    if not centred:
+        return (x + 0.5, z + 0.5), [(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)]
     return (sum(c[0] for c in cells) / len(cells), sum(c[1] for c in cells) / len(cells)), cells
 
 

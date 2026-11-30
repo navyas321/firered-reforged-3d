@@ -46,14 +46,15 @@ def test_door_parts_are_connected_pieces():
     assert len(parts) == 2 and abs(parts[0][0] - 1.07) < 0.01 and abs(parts[1][1] - 5.07) < 0.01
 
 
-def test_a_tree_number_is_read_in_its_own_tileset():
+def test_trees_are_the_imports_and_only_on_blocked_cells():
     m = made_up_map()
-    m['tilesets'] = ['primary/general', 'secondary/pallet_town']
-    assert r.is_tree(m, 0x0e) and r.is_tree(m, 0x2aa)
-    m['tilesets'] = ['primary/general', 'secondary/cerulean_city']
-    assert r.is_tree(m, 0x0e) and not r.is_tree(m, 0x2aa)
-    del m['tilesets']
-    assert r.is_tree(m, 0x2aa), 'an older import without tilesets: every listed number'
+    m['tree_metatiles'] = [0x0e, 0x288]
+    assert r.is_tree(m, 0x0e) and r.is_tree(m, 0x288) and not r.is_tree(m, 0x2aa)
+    del m['tree_metatiles']
+    assert r.is_tree(m, 0x2aa) and not r.is_tree(m, 0x288), 'an older import: the old list'
+    # A block of tree metatiles all open gets no tree.
+    o = dict(id='o', tiles=['..', '..'], cells=[TREE] * 4, behaviors=[0] * 4, props=[], warps=[], connections=[], indoor=False)
+    assert r.tree_spot(o, 0, 0, False) is None and r.tree_spot(o, 0, 0, True) is None
 
 
 def test_kit_doors_stand_on_the_face_one_walks_through():
@@ -87,9 +88,6 @@ def test_an_open_entry_tile_gets_walls_on_its_free_sides():
     assert walls == [((1, 1), (-1, 0))]
     assert r.free_faces(m, rows, walls) == []
     assert r.free_faces(m, rows, []) == [dict(tile=[1, 1], side=[-1, 0])]
-    # A tileset row added from the decomp's data: Viridian City's 0x2ba is a tree, its 0x2aa is not.
-    m['tilesets'] = ['primary/general', 'secondary/viridian_city']
-    assert r.is_tree(m, 0x2ba) and not r.is_tree(m, 0x2aa)
 
 
 if __name__ == '__main__':
