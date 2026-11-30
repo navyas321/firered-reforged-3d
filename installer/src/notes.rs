@@ -347,13 +347,15 @@ mod tests {
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
         assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into()]));
         assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into()]));
-        assert_eq!(of("letsgo_people"), State::UpToDate);
+        // Its people are the 11 of recipe 1: the update offers Let's Go's model of everyone (BL-3109, PM-11).
+        assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["Everyone FireRed places drawn by Let's Go's own model of them: Mom, Professor Oak, the nurses and every trainer and townsperson, with item balls, small trees and boulders".into()]));
         // An import at the current recipe writes notes; two groups share assets/models.
         let src = Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() };
         write(&dir, &[note("letsgo_pokemon", vec![src.clone()], "151 of 151 Pokémon"), note("letsgo_people", vec![src], "11 people")]).unwrap();
         let notes = read(&dir);
         assert_eq!(notes.iter().filter(|n| n.group.starts_with("letsgo_p")).count(), 2);
         assert_eq!(of_after(&dir, "letsgo_pokemon"), State::UpToDate);
+        assert_eq!(of_after(&dir, "letsgo_people"), State::UpToDate);
         // A note from a newer version is left alone.
         let mut newer = note("letsgo_pokemon", vec![], "");
         newer.recipe = 99;

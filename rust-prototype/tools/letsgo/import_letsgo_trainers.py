@@ -1,50 +1,138 @@
-"""Rebuild the slice trainer models straight from Ben's local Let's Go RomFS.
+"""Import the people and things FireRed places, from Ben's local Let's Go RomFS (BL-3109, PM-2).
 
 usage: python import_letsgo_trainers.py <Let's Go RomFS root>
-Each key in assets/models/slice-models.json that has a Let's Go trainer pack is
-re-exported with the original skeleton and Idle/Walk/Run field clips (char2glb).
-The previous GLB is kept as <key>/source/<key>_previous.glb. Models use the same
-0.01 scale as the Let's Go scenery so proportions match the world.
+Who is drawn by which Let's Go pack comes from the people table, rust-prototype/people-models.json, and nothing
+else. Each pack it names (a person in bin/archive/chara/data/tr, a thing in .../ob) becomes one model in
+assets/models/<key>/<key>.glb with the original skeleton (char2glb), people with their Idle/Walk/Run field
+clips, things as they are; a row that names its standing clip (PM-9) gets that clip as its Idle. Kit pieces
+(assets/letsgo/kit, made by import_letsgo_kit.py first) are listed by path, with the row's size. Each model is
+an entry of assets/models/slice-models.json under the key the game looks up (src/people_models.rs, the same
+rule as model_key below). Models use the same 0.01 scale as the Let's Go scenery so proportions match the
+world. The previous GLB of a key is kept as <key>/source/<key>_previous.glb.
 """
 import os, sys, json, shutil, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import char2glb
+import char2glb, gfpak, anim_names
 
-PACKS = {
-    'red': 'tr0022_00_red', 'blue': 'tr0023_00_green', 'brock': 'tr0008_00_rock',
-    'youngster': 'tr0027_00_shortpants', 'camper': 'tr0034_00_boyscout', 'woman': 'tr0063_00_adultf',
-    'fat_man': 'tr0066_00_fat', 'scientist': 'tr0086_00_nresearcher', 'clerk': 'tr0079_00_staffm',
-    'girl': 'tr0084_00_juveniles', 'old_man': 'tr0064_00_oldm',
-}
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TABLE = os.path.join(ROOT, 'people-models.json')
+
+
+def model_key(row, player):
+    """The catalog key of a row's model: the rule of src/people_models.rs (parse)."""
+    if row.get('pack'):
+        if row.get('clip'):
+            return '%s-%s' % (row['pack'], row['clip'])
+        return player['key'] if row['pack'] == player['pack'] else row['pack']
+    if row.get('kit'):
+        size = row.get('size')
+        # Rust writes an f32 with its shortest form (0.7, 1.25): Python's repr of the same value matches.
+        return 'kit_%s@%s' % (row['kit'], repr(float(size))) if size is not None else 'kit_%s' % row['kit']
+    return None
+
+
+def wanted(table):
+    """{key: (kind of source, row)} for every model the table names that this importer makes."""
+    out = {}
+    player = table['player']
+    for _, row in sorted(table['kinds'].items()):
+        key = model_key(row, player)
+        if key and key not in out:
+            out[key] = row
+    out.setdefault(player['key'], {'pack': player['pack']})
+    return out
+
+
+def named_clips(pack_path):
+    """The pack's clips by name; a second look of a person (tr0031_02_karate) holds none of its own and moves
+    with its first look's clips (tr0031_00_karate)."""
+    named = anim_names.resolve(gfpak.read(pack_path))
+    base = os.path.join(os.path.dirname(pack_path), os.path.basename(pack_path)[:7] + '00' + os.path.basename(pack_path)[9:])
+    if not named and base != pack_path and os.path.exists(base):
+        named = anim_names.resolve(gfpak.read(base))
+    return named
+
+
+def clips_for(pack_path, row, by_name=False):
+    """None (char2glb finds a person's Idle/Walk/Run by how far each clip travels), {} for a thing (no clips), or
+    clips by name: the row's standing clip as Idle (PM-9), else the field wait; the pack's walk and run where it
+    has them (a person with no walk, Lance, stands)."""
+    if row['pack'].startswith('ob'):
+        return {}
+    if not row.get('clip') and not by_name:
+        return None
+    named = named_clips(pack_path)
+    if row.get('clip') and row['clip'] not in named:
+        raise ValueError('no clip %s in %s' % (row['clip'], row['pack']))
+    idle = named[row['clip']] if row.get('clip') else anim_names.pick(named, 'fi0001_wait01', 'wait01')
+    if idle is None:
+        raise ValueError('no standing clip in %s' % row['pack'])
+    return {'Idle': idle, 'Walk': anim_names.pick(named, 'walk01'), 'Run': anim_names.pick(named, 'run01')}
+
 
 def main(romfs):
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    models = os.path.join(root, 'assets', 'models')
+    table = json.load(open(TABLE, encoding='utf8'))
+    models = os.path.join(ROOT, 'assets', 'models')
+    kit = os.path.join(ROOT, 'assets', 'letsgo', 'kit')
     manifest_path = os.path.join(models, 'slice-models.json')
     manifest = json.load(open(manifest_path, encoding='utf8'))
-    for entry in manifest:
-        pack = PACKS.get(entry['key'])
-        if not pack:
+    entries = {e['key']: e for e in manifest}
+    made, failed = 0, []
+    for key, row in wanted(table).items():
+        if row.get('kit'):
+            glb = os.path.join(kit, row['kit'] + '.glb')
+            if not os.path.exists(glb):
+                failed.append((key, 'no kit piece %s (import_letsgo_kit.py makes it)' % row['kit']))
+                continue
+            entry = entries.setdefault(key, {'key': key})
+            entry.update(file='letsgo/kit/%s.glb' % row['kit'], moves='static', clip_speed=[0, 0, 0],
+                         sha256=hashlib.sha256(open(glb, 'rb').read()).hexdigest())
+            entry.pop('scale', None)
+            if row.get('size') is not None:
+                entry['scale'] = row['size']
+            made += 1
+            print(key, 'kit piece', row['kit'], 'size', row.get('size', 1))
             continue
-        src = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', 'tr', pack + '.gfpak')
+        folder = 'ob' if row['pack'].startswith('ob') else 'tr'
+        src = os.path.join(romfs, 'bin', 'archive', 'chara', 'data', folder, row['pack'] + '.gfpak')
+        entry = entries.get(key) or {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
         dst = os.path.join(models, entry['file'].split('/', 1)[1])
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
         tmp = dst + '.new'
         try:
-            info = char2glb.convert(src, tmp)
+            try:
+                info = char2glb.convert(src, tmp, clips=clips_for(src, row))
+            except ValueError as e:
+                if 'no walk/run loops' not in str(e):
+                    raise
+                info = char2glb.convert(src, tmp, clips=clips_for(src, row, by_name=True))
+                print(key, 'clips by name:', info['clips'])
         except Exception as e:
-            print(entry['key'], 'kept previous model:', e)
+            failed.append((key, e))
             if os.path.exists(tmp): os.remove(tmp)
             continue
-        keep = os.path.join(os.path.dirname(dst), 'source', entry['key'] + '_previous.glb')
+        keep = os.path.join(os.path.dirname(dst), 'source', key + '_previous.glb')
         os.makedirs(os.path.dirname(keep), exist_ok=True)
         if os.path.exists(dst) and not os.path.exists(keep):
             shutil.copy2(dst, keep)
         os.replace(tmp, dst)
-        entry.update(letsgo_pack='bin/archive/chara/data/tr/%s.gfpak' % pack, clip_speed=[info['native_speed'][c] for c in ('Idle', 'Walk', 'Run')],
-                     height=None, sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
-        entry.pop('height')
-        print(entry['key'], info)
+        entry.update(letsgo_pack='bin/archive/chara/data/%s/%s.gfpak' % (folder, row['pack']),
+                     clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
+                     sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+        entry.pop('height', None)
+        if folder == 'ob':
+            entry['moves'] = 'static'
+        entries[key] = entry
+        made += 1
+        print(key, info)
+    # People keys of the older import (before the table) are dropped: nothing looks them up any more.
+    old = {'blue', 'brock', 'youngster', 'camper', 'woman', 'fat_man', 'scientist', 'clerk', 'girl', 'old_man'}
+    manifest = [e for e in entries.values() if e['key'] not in old or e['key'] in wanted(table)]
     json.dump(manifest, open(manifest_path, 'w', encoding='utf8'), indent=2)
+    for key, why in failed:
+        print(key, 'not imported (drawn as the stand-in):', why)
+    print('people: %d of %d models made' % (made, len(wanted(table))))
+
 
 if __name__ == '__main__':
     main(sys.argv[1])

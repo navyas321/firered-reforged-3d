@@ -1,0 +1,317 @@
+//! Who is who (BL-3109, D-291; design PEOPLE-models-for-every-kind.md, rules PM-1, PM-2, PM-6 to PM-9): FireRed's
+//! object picture (`OBJ_EVENT_GFX_<kind>`) to the model that draws it, read from `people-models.json`. Nothing here
+//! chooses a model: a kind with no row is drawn as the stand-in and counted.
+//!
+//! A row's model key in the character catalog (assets/models/slice-models.json), the same rule as
+//! tools/letsgo/import_letsgo_trainers.py's `model_key`:
+//! - a pack: the pack's name (`tr0005_00_mother`), with `-<clip>` when the row names its standing clip; the
+//!   player's own pack keeps the player's key (`red`);
+//! - a kit piece: `kit_<name>`, with `@<size>` when the row gives a size;
+//! - a Pokemon: its species key (`SPECIES_NIDORAN_F` is `nidoran_f`, as models::species_key).
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
+
+#[derive(Deserialize)]
+struct File {
+    player: Player,
+    aliases: HashMap<String, String>,
+    kinds: BTreeMap<String, Row>,
+}
+#[derive(Deserialize)]
+struct Player {
+    key: String,
+    pack: String,
+}
+/// One row of the table, as people-models.json writes it (notes and reasons are for people, not read here).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Row {
+    #[serde(default)]
+    pub pack: Option<String>,
+    /// The pack's clip to stand in, by its name in the pack (PM-9), when it is not the usual standing one.
+    #[serde(default)]
+    pub clip: Option<String>,
+    #[serde(default)]
+    pub kit: Option<String>,
+    /// A factor of the model's own size (PM-9).
+    #[serde(default)]
+    pub size: Option<f32>,
+    #[serde(default)]
+    pub pokemon: Option<String>,
+    /// "room" or "area": drawn as part of what it stands in, counted as known.
+    #[serde(default)]
+    pub with: Option<String>,
+    /// The variable a script sets the picture through (PM-8), e.g. VAR_OBJ_GFX_ID_0.
+    #[serde(default)]
+    pub variable: Option<String>,
+    /// FireRed's picture number, where a script sets the variable to it or the map data writes the number.
+    #[serde(default)]
+    pub id: Option<u16>,
+    /// The key an import made before this table gave the kind (BL-3109 review N1): drawn while the player's models are
+    /// still that import's, until Setup adds the files again (the recipe raise offers it).
+    #[serde(default)]
+    pub was: Option<String>,
+    #[serde(skip)]
+    key: Option<String>,
+}
+impl Row {
+    /// The catalog key of the model that draws this kind, if a model does.
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
+    }
+}
+pub struct Table {
+    pub player_pack: String,
+    aliases: HashMap<String, String>,
+    pub kinds: BTreeMap<String, Row>,
+}
+/// How a placed object is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Drawn {
+    /// By this catalog key's model.
+    Model(&'static str),
+    /// With its room or area (PM-7): counted as known.
+    WithPlace,
+    /// Through a variable a script sets at play time (PM-8), this variable's id.
+    Variable(u16),
+    /// No row: the stand-in (PM-1).
+    StandIn,
+}
+
+const PREFIX: &str = "OBJ_EVENT_GFX_";
+/// FireRed's VAR_OBJ_GFX_ID_0 (include/constants/vars.h); _1.._F follow it.
+const VAR_OBJ_GFX_ID_0: u16 = 0x4010;
+
+pub fn parse(text: &str) -> Result<Table, String> {
+    let file: File = serde_json::from_str(text).map_err(|e| format!("people-models.json: {e}"))?;
+    let mut kinds = file.kinds;
+    for (name, row) in kinds.iter_mut() {
+        let sources = [row.pack.is_some(), row.kit.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some()];
+        if sources.iter().filter(|s| **s).count() != 1 {
+            return Err(format!("{name}: a row names exactly one of pack, kit, pokemon, with, variable"));
+        }
+        row.key = if let Some(pack) = &row.pack {
+            Some(match &row.clip {
+                Some(clip) => format!("{pack}-{clip}"),
+                None if *pack == file.player.pack => file.player.key.clone(),
+                None => pack.clone(),
+            })
+        } else if let Some(kit) = &row.kit {
+            Some(match row.size {
+                Some(size) => format!("kit_{kit}@{size}"),
+                None => format!("kit_{kit}"),
+            })
+        } else {
+            row.pokemon.as_ref().map(|s| s.trim_start_matches("SPECIES_").to_lowercase())
+        };
+        if let Some(v) = &row.variable {
+            variable_id(v).ok_or_else(|| format!("{name}: unknown variable {v}"))?;
+        }
+    }
+    Ok(Table { player_pack: file.player.pack, aliases: file.aliases, kinds })
+}
+fn variable_id(name: &str) -> Option<u16> {
+    let n = name.strip_prefix("VAR_OBJ_GFX_ID_")?;
+    (n.len() == 1).then(|| u16::from_str_radix(n, 16).ok()).flatten().map(|n| VAR_OBJ_GFX_ID_0 + n)
+}
+pub fn table() -> &'static Table {
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    TABLE.get_or_init(|| parse(include_str!("../people-models.json")).expect("people-models.json"))
+}
+impl Table {
+    /// The table's name for a picture: `OBJ_EVENT_GFX_MOM` is MOM; the map data's bare number 0 is RED_NORMAL.
+    pub fn kind<'a>(&'a self, graphics: &'a str) -> &'a str {
+        let name = graphics.strip_prefix(PREFIX).unwrap_or(graphics);
+        self.aliases.get(name).map_or(name, String::as_str)
+    }
+    pub fn row(&self, graphics: &str) -> Option<&Row> {
+        self.kinds.get(self.kind(graphics))
+    }
+    pub fn drawn(&'static self, graphics: &str) -> Drawn {
+        match self.row(graphics) {
+            None => Drawn::StandIn,
+            Some(r) if r.with.is_some() => Drawn::WithPlace,
+            Some(r) => match (&r.variable, r.key()) {
+                (Some(v), _) => Drawn::Variable(variable_id(v).expect("checked in parse")),
+                (None, Some(key)) => Drawn::Model(key),
+                (None, None) => Drawn::StandIn,
+            },
+        }
+    }
+    /// The picture with FireRed's number `id`, as the maps write it (`OBJ_EVENT_GFX_OLD_MAN_1`), if the table has it.
+    pub fn picture(&self, id: u16) -> Option<String> {
+        self.kinds.iter().find(|(_, r)| r.id == Some(id)).map(|(k, _)| format!("{PREFIX}{k}"))
+    }
+    /// The picture to draw at play time (PM-8): a variable picture becomes the one its variable holds; any
+    /// other comes back as it is. A value the table has no row for stays the variable picture (the stand-in).
+    pub fn resolve(&self, graphics: &str, var: impl Fn(u16) -> Option<u16>) -> String {
+        if let Some(Some(id)) = self.row(graphics).map(|r| r.variable.as_deref().and_then(variable_id)) {
+            if let Some(picture) = var(id).and_then(|v| self.picture(v)) {
+                return picture;
+            }
+        }
+        graphics.to_owned()
+    }
+}
+/// The catalog key that draws a picture.
+pub fn model_key(graphics: &str) -> Option<&'static str> {
+    match table().drawn(graphics) {
+        Drawn::Model(key) => Some(key),
+        _ => None,
+    }
+}
+/// The catalog key the field draws a picture with, given the keys the player's models hold (`has`): the table's model,
+/// else the older import's model of that kind (`was`), else the table's key (not held: the stand-in).
+pub fn model_key_in(graphics: &str, has: impl Fn(&str) -> bool) -> Option<&'static str> {
+    let key = model_key(graphics)?;
+    if has(key) {
+        return Some(key);
+    }
+    let was = table().row(graphics).and_then(|r| r.was.as_deref()).filter(|w| has(w));
+    Some(was.unwrap_or(key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actors::Data as Actors;
+    use crate::field::Data as Scripts;
+    use std::collections::BTreeSet;
+
+    /// The 7 Let's Go person packs that hold only animations (research/people-facts.md): never chosen (test 2).
+    const ANIMATION_ONLY: [&str; 7] = [
+        "tr0003_01_rival", "tr0028_04_miniskirt", "tr0036_01_swimmerm", "tr0037_01_swimmerf", "tr0057_04_childm",
+        "tr0059_04_youngm", "tr0084_04_juveniles",
+    ];
+
+    /// The values the scripts of the game's maps set each picture variable to: every `setvar` (0x16, FireRed's
+    /// asm/macros/event.inc) of VAR_OBJ_GFX_ID_n inside a script whose label belongs to one of the maps.
+    fn variable_values(actors: &Actors, scripts: &Scripts) -> BTreeSet<(u16, u16, String)> {
+        let prefixes: Vec<String> = actors.maps.values().map(|m| m.script.trim_end_matches("MapScripts").to_owned()).collect();
+        let mut starts: Vec<(u32, &str)> = scripts.labels.iter().map(|(k, v)| (*v, k.as_str())).collect();
+        starts.sort();
+        let mut out = BTreeSet::new();
+        for (i, (start, label)) in starts.iter().enumerate() {
+            if !prefixes.iter().any(|p| label.starts_with(p.as_str())) {
+                continue;
+            }
+            let end = starts.get(i + 1).map_or(scripts.bytes.len(), |s| s.0 as usize).min(scripts.bytes.len());
+            let b = &scripts.bytes[*start as usize..end];
+            for w in b.windows(5) {
+                let var = u16::from_le_bytes([w[1], w[2]]);
+                if w[0] == 0x16 && (VAR_OBJ_GFX_ID_0..VAR_OBJ_GFX_ID_0 + 16).contains(&var) {
+                    out.insert((var, u16::from_le_bytes([w[3], w[4]]), label.to_string()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Test 1 (PM-1): no placed object on the game's maps is drawn as the stand-in, given every model the table
+    /// names. The count per map is printed (cargo test -- --nocapture); it is zero for all of them, so it can
+    /// only stay there.
+    #[test]
+    fn no_placed_object_is_the_stand_in() {
+        let t = table();
+        let actors = Actors::source();
+        let mut maps: Vec<_> = actors.maps.iter().collect();
+        maps.sort_by_key(|(id, _)| id.as_str());
+        let (mut total, mut placed) = (0, 0);
+        for (id, m) in maps {
+            let stand_ins: Vec<&str> = m.objects.iter().map(|o| o.graphics.as_str()).filter(|g| t.drawn(g) == Drawn::StandIn).collect();
+            placed += m.objects.len();
+            total += stand_ins.len();
+            println!("PM-1 stand-ins {id}: {} {stand_ins:?}", stand_ins.len());
+        }
+        println!("PM-1 stand-ins, all maps: {total} of {placed}");
+        assert!(placed > 700, "{placed}");
+        assert_eq!(total, 0);
+    }
+    /// Test 4 (PM-8): every picture the maps' scripts set a picture variable to has a row that a model draws, so a
+    /// scripted person cannot fall through to the stand-in.
+    #[test]
+    fn every_picture_a_script_sets_has_a_model() {
+        let t = table();
+        let values = variable_values(&Actors::source(), &Scripts::source());
+        let set: BTreeSet<u16> = values.iter().map(|v| v.1).collect();
+        // Viridian's old man (standing, lying), Fuchsia's fossil display (FireRed's own scripts).
+        assert!(set.is_superset(&[32, 34, 118, 147].into()), "{values:?}");
+        for (var, value, label) in &values {
+            let picture = t.picture(*value).unwrap_or_else(|| panic!("{label} sets {var:#x} to picture {value}, which has no row"));
+            assert!(matches!(t.drawn(&picture), Drawn::Model(_)), "{label}: {picture}");
+            assert_eq!(t.resolve("OBJ_EVENT_GFX_VAR_0", |v| (v == *var).then_some(*value)), picture);
+        }
+        // Not yet set (or a value with no row): the variable picture stays, drawn as the stand-in.
+        assert_eq!(t.resolve("OBJ_EVENT_GFX_VAR_0", |_| Some(9999)), "OBJ_EVENT_GFX_VAR_0");
+        assert_eq!(t.resolve("OBJ_EVENT_GFX_MOM", |_| Some(32)), "OBJ_EVENT_GFX_MOM");
+        assert_eq!(t.drawn("OBJ_EVENT_GFX_VAR_0"), Drawn::Variable(0x4010));
+    }
+    /// Test 2 (PM-2): every row names a FireRed kind the maps place or a script sets (or a named person whose map
+    /// is to come), and a Let's Go pack by its file name; none of the animation-only packs.
+    #[test]
+    fn every_row_names_a_real_kind_and_pack() {
+        let t = table();
+        let actors = Actors::source();
+        let placed: BTreeSet<&str> = actors.maps.values().flat_map(|m| m.objects.iter().map(|o| t.kind(&o.graphics))).collect();
+        let scripted: BTreeSet<String> = variable_values(&actors, &Scripts::source()).iter().filter_map(|v| t.picture(v.1)).collect();
+        // Section 3: the Gym Leaders and the Elite Four whose maps are not imported yet keep their rows.
+        let to_come = ["SABRINA", "BLAINE", "LORELEI", "BRUNO", "AGATHA", "LANCE"];
+        for (name, row) in &t.kinds {
+            assert!(placed.contains(name.as_str()) || scripted.contains(&format!("{PREFIX}{name}")) || to_come.contains(&name.as_str()), "{name}: no such kind on the maps");
+            if let Some(pack) = &row.pack {
+                let ok = pack.len() > 10 && (pack.starts_with("tr0") || pack.starts_with("ob0")) && pack.as_bytes()[6] == b'_' && pack.as_bytes()[9] == b'_';
+                assert!(ok, "{name}: {pack}");
+                assert!(!ANIMATION_ONLY.contains(&pack.as_str()), "{name}: {pack} holds only animations");
+            }
+        }
+        for kind in &placed {
+            assert!(t.kinds.contains_key(*kind), "{kind} is placed and has no row");
+        }
+    }
+    /// The keys follow the rule at the top of this file (the importer's model_key is the same rule).
+    #[test]
+    fn model_keys() {
+        assert_eq!(model_key("OBJ_EVENT_GFX_MOM"), Some("tr0005_00_mother"));
+        assert_eq!(model_key("0"), Some("red"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_RED_NORMAL"), Some("red"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_OLD_MAN_LYING_DOWN"), Some("tr0064_00_oldm-ev9999_sleep01_loop"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_CUT_TREE"), Some("kit_cut_tree"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_ROCK_SMASH_ROCK"), Some("kit_boulder@0.7"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_NIDORAN_F"), Some("nidoran_f"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_ITEM_BALL"), Some("ob0204_00_monsterball"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_TOWN_MAP"), None);
+        assert_eq!(table().drawn("OBJ_EVENT_GFX_SS_ANNE"), Drawn::WithPlace);
+        assert_eq!(model_key("OBJ_EVENT_GFX_NOT_A_KIND"), None);
+        assert_eq!(table().drawn("OBJ_EVENT_GFX_NOT_A_KIND"), Drawn::StandIn);
+    }
+    /// Review N1: an install whose models are still the older import's (keys blue, youngster, ...) keeps drawing
+    /// those people after the update, until Setup adds the files again; then the table's models are drawn.
+    #[test]
+    fn an_older_import_keeps_its_people_until_added_again() {
+        let old = ["red", "blue", "brock", "youngster", "camper", "woman", "fat_man", "scientist", "clerk", "girl", "old_man"];
+        let older = |k: &str| old.contains(&k);
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_BLUE", older), Some("blue"));
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_BOY", older), Some("youngster"));
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_WOMAN_3", older), Some("woman"));
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_LASS", older), Some("girl"));
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_OLD_MAN_2", older), Some("old_man"));
+        // Every kind the older import drew is still drawn by it.
+        let drawn_before = ["BLUE", "BROCK", "YOUNGSTER", "BOY", "CAMPER", "WOMAN_1", "WOMAN_2", "WOMAN_3", "FAT_MAN", "SCIENTIST", "CLERK", "LASS", "OLD_MAN_1", "OLD_MAN_2"];
+        for k in drawn_before {
+            let key = model_key_in(&format!("{PREFIX}{k}"), older).unwrap();
+            assert!(older(key), "{k}: {key}");
+        }
+        // A kind it never drew stays the stand-in (its table key, not held).
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_MOM", older), Some("tr0005_00_mother"));
+        // Added again: the table's model wins.
+        let new = |k: &str| k.starts_with("tr0") || older(k);
+        assert_eq!(model_key_in("OBJ_EVENT_GFX_BLUE", new), Some("tr0023_00_green"));
+    }
+    #[test]
+    fn a_row_names_one_source() {
+        let bad = r#"{"player": {"key": "red", "pack": "tr0022_00_red"}, "aliases": {}, "kinds": {"X": {"pack": "tr0001_00_a", "kit": "b"}}}"#;
+        assert!(parse(bad).is_err());
+        let var = r#"{"player": {"key": "red", "pack": "tr0022_00_red"}, "aliases": {}, "kinds": {"X": {"variable": "VAR_OBJ_GFX_ID_G"}}}"#;
+        assert!(parse(var).is_err());
+    }
+}
