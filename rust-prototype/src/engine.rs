@@ -399,6 +399,22 @@ pub fn hidden_power(iv: [u16; 6]) -> (u16, u8) {
     (power, ty)
 }
 
+/// D-223: whether the engine plays `move_id` in a battle: its whole script built (runs_today) and, under the
+/// split, a row in the category table (battle::category). A move with no row is not the engine's under the
+/// split, so it is never played as special by default; the full table comes with Q-5's data.
+pub fn claims(data: &BattleData, move_id: &str, split: bool) -> bool {
+    runs_today(data, move_id) && (!split || battle::category(move_id).is_some())
+}
+
+/// The physical-or-special question on the engine's path: under the split a move with no category row is an
+/// error (D-223), never a silent "special"; without the split, the type (IS_TYPE_PHYSICAL).
+fn physical(b: &Battle, r: &Run) -> Result<bool, String> {
+    if b.split && r.mv.category.is_none() {
+        return Err(format!("{}: no category row under the split (D-223)", r.move_id));
+    }
+    Ok(battle::is_physical(b.split, &r.mv))
+}
+
 /// A battler's friendship: the party Pokémon's own, or its kind's base friendship (gBaseStats[].friendship) for
 /// one made for the battle.
 fn friendship(data: &BattleData, m: &battle::Mon) -> Option<u8> {
@@ -1607,7 +1623,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // sDMG_MULTIPLIER; STAB and the type come in typecalc, the random 85 to 100 in adjustnormaldamage, each
             // rounding where FireRed rounds. CHARGE and HELPING HAND are not built.
             "damagecalc" => {
-                let physical = battle::is_physical(b.split, &r.mv);
+                let physical = physical(b, &r)?;
                 let weather = if weather_has_effect2(b) { b.weather } else { 0 };
                 let mut power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
                 // CalculateBaseDamage (pokemon.c 2492-2495): MUD SPORT on any battler halves an ELECTRIC move's
@@ -1661,7 +1677,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         // physicalDmg / specialDmg (1824-1853): not for passive damage or PAIN SPLIT.
                         if r.hit_marker & passive == 0 && r.move_id != "MOVE_PAIN_SPLIT" {
                             let by = if arg(0) == "BS_TARGET" { r.actor } else { r.foe };
-                            b.record_hit(side, by, r.hp_dealt, battle::is_physical(b.split, &r.mv));
+                            b.record_hit(side, by, r.hp_dealt, physical(b, &r)?);
                         }
                         if side == r.foe && side != r.actor && r.hit_marker & passive == 0 {
                             r.out.damage += r.hp_dealt;
@@ -5183,41 +5199,36 @@ old {:?}", new.log, old.log);
         assert!(fifty * 3 > thirty * 4 && fifty * 3 < thirty * 6, "{fifty} {thirty}");
     }
 
-    /// M3 (Fable, part 31): under the split COUNTER and MIRROR COAT go by the move's category, without it by its
-    /// type (RULES-modern-mechanics.md section 3). VINE WHIP: physical by category, special by its GRASS type
-    /// (FIRE PUNCH has no row in today's category table, D-111's 52 moves).
+    /// M3 (Fable, part 31): under the split a hit is recorded for COUNTER and MIRROR COAT by its category, without
+    /// it by its type (RULES-modern-mechanics.md section 3). VINE WHIP: physical by category, special by its GRASS
+    /// type. COUNTER and MIRROR COAT themselves have no category row yet, so under the split they are not the
+    /// engine's (D-223); the record is checked directly.
     #[test]
-    fn counter_and_mirror_coat_follow_the_split() {
+    fn hits_are_recorded_by_the_split() {
         let (d, all) = data();
-        let _ = DATA.set(all.clone());
-        set_on(true);
-        let returned = |mine: &str, split: bool| {
+        assert!(!claims(&all, "MOVE_COUNTER", true) && !claims(&all, "MOVE_MIRROR_COAT", true));
+        let recorded = |split: bool| {
             (1..50)
                 .map(|seed| {
-                    let (mut b, d2) = engine_battle(&d, &all, seed, &[mine], &["MOVE_VINE_WHIP"]);
+                    let mut b = Battle::new(&d, seed);
+                    b.flags = 3;
                     b.split = split;
+                    b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_GROWL"], &all);
+                    b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_VINE_WHIP"], &all);
                     b.mons[0].stats[0] = 999;
                     b.mons[0].hp = 999;
-                    b.mons[1].stats[0] = 999;
-                    b.mons[1].hp = 999;
-                    b.mons[1].types = [0, 0];
-                    b.play(&d2, 0).unwrap();
-                    (999 - b.mons[0].hp, 999 - b.mons[1].hp, b.log.iter().any(|l| l.ends_with("missed!")))
+                    run_move(&mut b, &all, 1, 0).unwrap();
+                    (b.physical_dmg[0], b.special_dmg[0], b.physical_by[0], b.special_by[0])
                 })
-                .find(|t| !t.2)
-                .map(|(taken, dealt, _)| (taken > 0, dealt == taken * 2 && taken > 0))
+                .find(|t| t.0 + t.1 > 0)
                 .unwrap()
         };
-        assert_eq!(returned("MOVE_COUNTER", true), (true, true), "split: VINE WHIP is physical");
-        assert_eq!(returned("MOVE_MIRROR_COAT", true), (true, false));
-        assert_eq!(returned("MOVE_MIRROR_COAT", false), (true, true), "no split: GRASS is special");
-        assert_eq!(returned("MOVE_COUNTER", false), (true, false));
-        set_on(false);
+        let (phys, spec, by, _) = recorded(true);
+        assert!(phys > 0 && spec == 0 && by == 1, "split: VINE WHIP is physical");
+        let (phys, spec, _, by) = recorded(false);
+        assert!(phys == 0 && spec > 0 && by == 1, "no split: GRASS is special");
     }
 
-    /// M3: PSYWAVE deals level x (50 to 150 in tens) / 100, redrawing above 10; PRESENT hits at 40, 80 or 120 (in
-    /// 102, 76, 26 out of 256) or heals the target a quarter (52 in 256; "HP is full!" at full); SUPERPOWER lowers
-    /// the user's ATTACK and DEFENSE after its hit.
     #[test]
     fn psywave_present_and_superpower() {
         let (d, all) = data();
@@ -5287,6 +5298,28 @@ old {:?}", new.log, old.log);
                 assert_eq!((b.mons[0].stages[0], b.mons[0].stages[1]), (5, 5), "{log:?}");
             }
         }
+    }
+
+    /// D-223: under the split a move with no category row (FIRE PUNCH: D-111 has the 52 released moves) is not the
+    /// engine's (claims), and the engine's own path stops on it rather than play it as special; with a row
+    /// (TACKLE), or without the split, it is.
+    #[test]
+    fn under_the_split_a_move_without_a_category_row_is_not_the_engines() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_FIRE_PUNCH") && battle::category("MOVE_FIRE_PUNCH").is_none());
+        assert!(!claims(&all, "MOVE_FIRE_PUNCH", true) && claims(&all, "MOVE_FIRE_PUNCH", false));
+        assert!(claims(&all, "MOVE_TACKLE", true) && claims(&all, "MOVE_TACKLE", false));
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.split = true;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_FIRE_PUNCH"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        let err = (1..20).find_map(|_| run_move(&mut b, &all, 0, 0).err()).expect("stops");
+        assert!(err.contains("MOVE_FIRE_PUNCH") && err.contains("D-223"), "{err}");
+        // Without the split it runs (FIRE is special by type).
+        b.split = false;
+        b.mons[1].hp = b.mons[1].stats[0];
+        run_move(&mut b, &all, 0, 0).unwrap();
     }
 
     /// The engine says which moves it can run today; one with an effect still to build stops with its name.

@@ -2272,7 +2272,7 @@ impl Battle {
         let mv = &data.moves[&id];
         // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
         // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
-        let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id));
+        let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split));
         if engine.is_none()
             && (self.sleep_stops(1)
                 || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
@@ -2502,7 +2502,7 @@ impl Battle {
             // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
             // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
             // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
-            let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id));
+            let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split));
             if engine.is_none()
                 && (self.sleep_stops(actor)
                     || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
