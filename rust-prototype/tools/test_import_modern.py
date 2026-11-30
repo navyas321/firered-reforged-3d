@@ -222,6 +222,27 @@ def test_no_row_ships_without_a_type_number():
         assert im.untyped(added) == ['MOVE_MOONBLAST'], im.untyped(added)
 
 
+def test_names_in_firered_capitals():
+    """MA-W (MM-11): each added row carries its English name in FireRed's capitals."""
+    added = run()
+    assert added['MOVE_ZIPPY_ZAP']['name'] == 'ZIPPY ZAP' and added['MOVE_ROOST']['name'] == 'ROOST'
+
+
+def test_letsgo_level_up_lists():
+    """MA-W (MM-13): a kind 1 to 151's Let's Go list by level, FireRed's moves and added ones by their constants; other
+    ways ("7M"), other games' ways and other forms (the partner, the Alolan form) are left out; "7L0" is level 1."""
+    with tempfile.TemporaryDirectory() as d:
+        src = pathlib.Path(d)
+        learn = LG_LEARN.replace('\t\t\ttackle: ["7L1"],', '\t\t\ttackle: ["7L1"],\n\t\t\tmoonblast: ["7L30", "8L9"],\n\t\t\tmeteormash: ["7L0", "7L12"],')
+        (src / 'data/mods/gen7letsgo').mkdir(parents=True)
+        (src / 'data/mods/gen7letsgo/learnsets.ts').write_text(learn, encoding='utf-8')
+        dex = im.rows(DEX)
+        species = {'SPECIES_PIKACHU': {'showdown': 'pikachu'}, 'SPECIES_SKARMORY': {'showdown': 'skarmory'}}
+        added = {'MOVE_MOONBLAST': {'showdown': 'moonblast'}}
+        out = im.letsgo_level_up(src, dex, species, ['MOVE_NONE', 'MOVE_TACKLE', 'MOVE_METEOR_MASH'], added)
+    assert out == {'SPECIES_PIKACHU': [[1, 'MOVE_TACKLE'], [1, 'MOVE_METEOR_MASH'], [12, 'MOVE_METEOR_MASH'], [30, 'MOVE_MOONBLAST']]}, out
+
+
 FIRE_MOVES = """export const Moves = {
 \tcharm: {
 \t\tnum: 204,

@@ -4,7 +4,9 @@ checkout given, checks each file's SHA-256 against the pinned list, and writes d
 committed) and data/modern-provenance.json (committed).
 
 For each of FireRed's 354 moves: power, accuracy, PP, type, category, priority. For each of the 386 kinds: base
-stats. The type chart. Nothing is typed by hand; a FireRed move with no row stops the import with its name.
+stats. The type chart. The added moves (MA-1) with their names, and Let's Go's level-up list for each kind numbered 1
+to 151 (MA-W, "letsgo_level_up" on the kind's row). Nothing is typed by hand; a FireRed move with no row stops the
+import with its name.
 
 usage: python -I tools/import_modern.py [showdown checkout] [battle_all.json] [out dir]
 (defaults: reference/pokemon-showdown, data/battle_all.json, data; fetch-modern.ps1 fetches the first)
@@ -138,8 +140,10 @@ def added_moves(src, dex, species):
         name = vals['name'].strip('"')
         tname = vals['type'].strip('"')
         acc = vals['accuracy']
-        out['MOVE_' + re.sub(r'[^A-Z0-9]+', '_', name.upper()).strip('_')] = {
+        out[added_id(name)] = {
             'showdown': mid, 'num': int(vals['num']), 'from': frm,
+            # MA-W (MM-11): the English name in FireRed's capitals ("U-TURN", "AIR SLASH").
+            'name': name.upper(),
             'power': int(vals['basePower']), 'accuracy': None if acc == 'true' else int(acc), 'pp': int(vals['pp']),
             # The type by its name is what the game reads (FAIRY is Modern's, A-32, A-111, EM-15); the number is a
             # placeholder -1 until EM-15's type list gives FAIRY one (untyped() names those rows).
@@ -148,6 +152,49 @@ def added_moves(src, dex, species):
             'code': bool(CODE.search(base[mid])),
             'learned_by': sorted(who, key=lambda w: (w['game'], w['kind'], w['partner'])),
         }
+    return out
+
+
+def added_id(name):
+    """An added move's constant name, as FireRed names its own: MOVE_ and the name's words ("U-turn" -> MOVE_U_TURN)."""
+    return 'MOVE_' + re.sub(r'[^A-Z0-9]+', '_', name.upper()).strip('_')
+
+
+def fire_move_id(sid, fire_moves):
+    """FireRed's constant name for a Showdown move id, or None (the inverse of main's RENAMED rule)."""
+    for name in fire_moves:
+        if name != 'MOVE_NONE' and RENAMED.get(name, name[5:].lower().replace('_', '')) == sid:
+            return name
+    return None
+
+
+def letsgo_level_up(src, dex, species, fire_moves, added):
+    """MA-W (MM-13): each kind numbered 1 to 151's level-up list in Let's Go, from the pinned learn list ("7L13": level
+    13), as [[level, move constant], ...] by level, then by the source's order. A move learned on evolving ("7L0") is a
+    level 1 move (Let's Go lists each of those at level 1 too). A move that is neither FireRed's nor an added one (none
+    at the pinned commit; only the partner PIKACHU's and EEVEE's own moves would be, and those kinds' plain lists are
+    read) stops the import with its name."""
+    table = learnsets((src / 'data/mods/gen7letsgo/learnsets.ts').read_text(encoding='utf-8'))
+    by_sid = {v['showdown']: k for k, v in species.items()}
+    to_id = {a['showdown']: k for k, a in added.items()}
+    out, missing = {}, []
+    for kid, row in dex.items():
+        num = int(field(row, 'num') or 0)
+        if not 1 <= num <= 151 or field(row, 'forme') or kid not in by_sid:
+            continue
+        rows_ = []
+        for mid, ways in table.get(kid, {}).items():
+            levels = sorted({max(1, int(w[2:])) for w in ways if re.fullmatch(r'7L\d+', w)})
+            if not levels:
+                continue
+            const = to_id.get(mid) or fire_move_id(mid, fire_moves)
+            if const is None:
+                missing.append(f'{kid}:{mid}')
+                continue
+            rows_ += [[lv, const] for lv in levels]
+        out[by_sid[kid]] = sorted(rows_, key=lambda r: r[0])
+    if missing:
+        sys.exit(f"Let's Go level-up moves with no constant: {missing}")
     return out
 
 
@@ -245,6 +292,8 @@ def main():
             if v != 10:
                 chart.append([a, d, v])
     added = added_moves(src, dex, species)
+    for kind, level_up in letsgo_level_up(src, dex, species, fr['moves'], added).items():
+        species[kind]['letsgo_level_up'] = level_up
     # MA-2: the added moves that are FireRed effects with numbers, as rows of FireRed's move table (Modern only).
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from modern_class_a import class_a, document
@@ -256,6 +305,7 @@ def main():
         'source': 'https://github.com/smogon/pokemon-showdown', 'commit': COMMIT, 'licence': 'MIT', 'files': hashes,
         'counts': {'moves': len(moves), 'species': len(species), 'type_chart_rows': len(chart), 'added_moves': len(added),
                    'added_with_code': sum(1 for a in added.values() if a['code']),
+                   'letsgo_level_up_kinds': sum(1 for s in species.values() if 'letsgo_level_up' in s),
                    'class_a_rows': len(class_rows), 'class_a_left': len(class_left)},
     }, indent=1, sort_keys=True))
     print(f'{len(moves)} moves, {len(species)} kinds, {len(chart)} type-chart rows, {len(added)} added moves')
