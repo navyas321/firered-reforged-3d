@@ -705,6 +705,11 @@ struct Run {
     /// gBattleStruct->atkCancellerTracker: the next AtkCanceller step (it goes on from there when a step's
     /// script returns to attackcanceler).
     canceller: u8,
+    /// MB-3 (b.modern_formula): what typecalc found, for adjustnormaldamage to apply after the random factor in the
+    /// newest games' order: the same-type bonus, the type's doublings (or halvings, below 0), the screen.
+    modern_stab: bool,
+    modern_steps: i32,
+    modern_screen: bool,
 }
 
 /// B_MSG_TURN1_* (include/constants/battle_string_ids.h).
@@ -1549,6 +1554,9 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         scr_counter: 0,
         turn_order: [0, 1],
         canceller: 0,
+        modern_stab: false,
+        modern_steps: 0,
+        modern_screen: false,
     }
 }
 
@@ -2194,9 +2202,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "typecalc" => {
                 if r.move_id != "MOVE_STRUGGLE" {
                     let move_type = r.mv.move_type;
-                    if b.mons[actor].types.contains(&move_type) {
+                    let stab = b.mons[actor].types.contains(&move_type);
+                    // MB-3: under the newest games' order the bonus and the type wait for the random factor
+                    // (adjustnormaldamage); here they are only found.
+                    if stab && !b.modern_formula {
                         r.damage = r.damage * 15 / 10;
                     }
+                    r.modern_stab = stab;
                     let t = b.mons[r.foe].clone();
                     if t.ability == 26 && move_type == 4 {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
@@ -2204,7 +2216,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     } else {
                         let power = data.moves.get(&r.move_id).map_or(0, |m| m.power);
                         let foresight = t.status2 & STATUS2_FORESIGHT != 0;
-                        (r.damage, r.out.result) = type_walk(&type_table(data)?, r.damage, r.out.result, move_type, t.types, foresight, power);
+                        if b.modern_formula {
+                            // The type's effect as a power of two, read by walking FireRed's table over 2^20 (each
+                            // step x2 or x0.5 exactly); the result flags as FireRed sets them.
+                            const PROBE: i64 = 1 << 20;
+                            let (probe, result) = type_walk(&type_table(data)?, PROBE, r.out.result, move_type, t.types, foresight, power);
+                            r.out.result = result;
+                            r.modern_steps = if probe == 0 { 0 } else { (probe.ilog2() as i32) - 20 };
+                            if result & DOESNT_AFFECT_FOE != 0 {
+                                r.damage = 0;
+                            }
+                        } else {
+                            (r.damage, r.out.result) = type_walk(&type_table(data)?, r.damage, r.out.result, move_type, t.types, foresight, power);
+                        }
                     }
                     if t.ability == 25 && r.out.result & NO_EFFECT == 0 {
                         return Err(format!("{}: WONDER GUARD is not built yet", r.move_id));
@@ -2245,7 +2269,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let held_stats = crate::engine_items::Stats { attack, defense: def.stats[2], sp_attack, sp_defense: def.stats[5] };
                 let s = crate::engine_items::stat_items((ah.as_ref(), &atk.species), (dh.as_ref(), &def.species), false, held_stats);
                 (atk.stats[1], atk.stats[4], def.stats[2], def.stats[5]) = (s.attack, s.sp_attack, s.defense, s.sp_defense);
-                let base = battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen);
+                let base = if b.modern_formula {
+                    // MB-3: the newest games' order; the screen waits for the end (adjustnormaldamage).
+                    r.modern_screen = screen && !r.out.critical;
+                    battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, 2, physical, weather, r.move_id == "MOVE_SOLAR_BEAM")
+                } else {
+                    battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen)
+                };
                 r.damage = i64::from(base) * i64::from(r.multiplier);
                 // CHARGE doubles the user's ELECTRIC move (1217-1218).
                 if b.mons[actor].status3 & STATUS3_CHARGED_UP != 0 && r.mv.move_type == 13 {
@@ -2256,7 +2286,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // is not 0, at least 1), then FALSE SWIPE and ENDURE (FOCUS BAND waits for held items).
             "adjustnormaldamage" => {
                 let random = 100 - i64::from(b.rng.told("damage", |v| match v.as_str() { Some("high") => 0, Some("low") => 15, _ => v.as_u64().unwrap_or(0) as u16 }) % 16);
-                if r.damage != 0 {
+                if b.modern_formula {
+                    // MB-3: the random factor, then the same-type bonus, the type and the screen (modern_final).
+                    // STRUGGLE skips typecalc: no bonus, no type (typeless in the newest games).
+                    if r.damage != 0 && r.out.result & DOESNT_AFFECT_FOE == 0 {
+                        let damage = (r.damage * random / 100).clamp(0, i64::from(u32::MAX)) as u32;
+                        r.damage = i64::from(battle::modern_final(damage, r.modern_stab, r.modern_steps, r.modern_screen));
+                    }
+                } else if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
                 }
                 hang_on(b, data, &mut r, true);
@@ -7965,6 +8002,12 @@ old {:?}", new.log, old.log);
             let fire = move_of(&all, id).unwrap().move_type;
             (m["power"].as_u64().unwrap() as u16, m["accuracy"].as_u64().unwrap_or(0) as u16, m["pp"].as_u64().unwrap() as u8, m["type"].as_u64().map_or(fire, |t| t as u8), m["priority"].as_i64().unwrap() as i32)
         };
+        // Only FAIRY's placeholder may lack a type number: anything else would be the importer dropping a real type
+        // (Workhorse's review of 6509d24).
+        let untyped: Vec<&String> = table["moves"].as_object().unwrap().iter().filter(|(_, m)| m["type"].as_u64().is_none()).map(|(id, _)| id).collect();
+        for id in &untyped {
+            assert_eq!(table["moves"][id.as_str()]["type_name"], "FAIRY", "{id} has no type number and is not FAIRY");
+        }
         let mut differ = Vec::new();
         let mut checked = 0;
         for id in all.moves.keys().filter(|id| *id != "MOVE_NONE") {

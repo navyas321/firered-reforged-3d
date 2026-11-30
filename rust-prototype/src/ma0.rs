@@ -119,6 +119,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     // that reach the engine today: the physical / special split (MB-1) here, and Modern's numbers (MB-2) in the data
     // the runner loads (run_one_case). Anything else is FireRed's rules.
     b.split = rules_modern(case);
+    b.modern_formula = rules_modern(case);
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
@@ -159,6 +160,31 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
 
 #[cfg(test)]
 mod tests {
+    /// MB-3 on the engine's path: a case under Modern's rules plays the newest games' damage order. EMBER from
+    /// CHARMANDER into BULBASAUR (same numbers and stats in both tables), the lowest roll: the simulator's generation 9
+    /// leaves 76 HP (harness ember-low); FireRed's order, as the same case under FireRed's rules shows, 75.
+    #[test]
+    fn a_modern_case_plays_the_newest_damage_order() {
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        crate::engine::load_for_tests(all.clone());
+        struct Off;
+        impl Drop for Off {
+            fn drop(&mut self) {
+                crate::engine::set_on(false);
+            }
+        }
+        let _off = Off;
+        crate::engine::set_on(true);
+        let hp = |rules: &str| {
+            let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "low", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+            let case = serde_json::json!({ "name": "ember", "rules": rules, "p1": { "species": "Charmander", "level": 50, "moves": ["ember", "splash"] },
+                "p2": { "species": "Bulbasaur", "level": 50, "moves": ["splash"] }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+            super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][0]["p2"]["hp"].as_u64().unwrap()
+        };
+        assert_eq!(hp("modern"), 76);
+        assert_eq!(hp("firered"), 75);
+    }
+
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines
     /// and no events. TELEPORT's case: turn 1 has four lines; turn 2 (MEAN LOOK again, TELEPORT held) has its own.
     #[test]

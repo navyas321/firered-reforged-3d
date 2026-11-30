@@ -808,6 +808,74 @@ fn base_damage_core(
     (damage + 2) * if critical { 2 } else { 1 }
 }
 
+/// The newest games' modifier (Showdown's battle.ts `modify`): the factor as a fraction of 4096, the product
+/// rounded half down: tr((tr(value * tr(num * 4096 / den)) + 2047) / 4096).
+pub fn modern_modify(value: u32, num: u32, den: u32) -> u32 {
+    let modifier = u64::from(num) * 4096 / u64::from(den);
+    ((u64::from(value) * modifier + 2047) / 4096) as u32
+}
+
+/// MB-3 (D-303): the damage before the random factor in the newest games' order (Showdown battle-actions.ts
+/// getDamage and modifyDamage): tr(tr(tr(2L/5 + 2) * P * A) / D) / 50 with the stages as FireRed reads them
+/// (critical ignoring, GUTS), + 2, then the weather as a modifier (rain: WATER 1.5, FIRE 0.5; sun the other way;
+/// SOLAR BEAM's half on its power, as a base-power modifier), then the critical hit times `crit`. Still FireRed's
+/// until their steps: the burn's halving inside the formula (MB-6), the critical multiplier (MB-4). The screens
+/// come at the end (`modern_final`), not here; the same-type bonus and the type after the random factor.
+#[allow(clippy::too_many_arguments)]
+pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: u32, physical: bool, weather: u16, solar_beam: bool) -> u32 {
+    if move_type == 9 {
+        return 2;
+    }
+    let (attack_stat, defense_stat, attack_stage, defense_stage) = if physical { (1, 2, 0, 1) } else { (4, 5, 3, 4) };
+    let mut attack = attacker.stats[attack_stat];
+    if physical && attacker.ability == 62 && attacker.status != 0 {
+        attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
+    }
+    let atk = if critical && attacker.stages[attack_stage] <= 6 { u32::from(attack) } else { stage(attack, attacker.stages[attack_stage]) };
+    let def = if critical && defender.stages[defense_stage] >= 6 {
+        u32::from(defender.stats[defense_stat])
+    } else {
+        stage(defender.stats[defense_stat], defender.stages[defense_stage])
+    };
+    let rain = weather & 1 != 0;
+    let sun = weather & (0b11 << 5) != 0;
+    let power = if solar_beam && weather & (0b111 | 0b11 << 3 | 1 << 7) != 0 && !sun { modern_modify(u32::from(power), 1, 2) } else { u32::from(power) };
+    let mut damage = (2 * u32::from(attacker.level) / 5 + 2) * power * atk / def.max(1) / 50;
+    // FireRed's burn (until MB-6): halves the physical branch inside the formula.
+    if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
+        damage /= 2;
+    }
+    damage += 2;
+    match (move_type, rain, sun) {
+        (11, true, _) | (10, _, true) => damage = modern_modify(damage, 3, 2),
+        (10, true, _) | (11, _, true) => damage = modern_modify(damage, 1, 2),
+        _ => {}
+    }
+    if critical {
+        damage *= crit;
+    }
+    damage
+}
+
+/// MB-3: what the newest games do after the random factor (modifyDamage): the same-type bonus (1.5, as a
+/// modifier), the type's effect (`type_steps` doublings, or halvings each rounded down), then REFLECT or LIGHT
+/// SCREEN (`screen`, not on a critical hit: 0.5 as a modifier, ModifyDamage), and at least 1.
+pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, screen: bool) -> u32 {
+    if stab {
+        damage = modern_modify(damage, 3, 2);
+    }
+    for _ in 0..type_steps.max(0) {
+        damage *= 2;
+    }
+    for _ in type_steps.min(0)..0 {
+        damage /= 2;
+    }
+    if screen {
+        damage = modern_modify(damage, 1, 2);
+    }
+    damage.max(1)
+}
+
 /// One entry from `gTypeEffectiveness` in battle_main.c. Multipliers use the
 /// source table's fixed-point scale: 0, 5, 10 or 20 mean x0, x0.5, x1 or x2.
 pub fn type_matchup(move_type: u8, defender_type: u8) -> u32 {
@@ -1915,6 +1983,10 @@ pub struct Battle {
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
+    /// MB-3 (D-303, EM-9): the damage formula in the newest games' order and rounding, on the engine's path. Only the
+    /// comparison runner turns it on until 0.8.0 (D-308 2).
+    #[serde(default)]
+    pub modern_formula: bool,
 }
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
@@ -2048,6 +2120,7 @@ impl Battle {
             caught: false,
             log_starts: 0,
             split: false,
+            modern_formula: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2122,6 +2195,7 @@ impl Battle {
             caught: false,
             log_starts: 0,
             split: false,
+            modern_formula: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2192,6 +2266,7 @@ impl Battle {
             caught: false,
             log_starts: 0,
             split: false,
+            modern_formula: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -5033,6 +5108,46 @@ mod tests {
         assert_eq!(category("MOVE_BITE"), Some(Category::Physical));
         assert_eq!(category("MOVE_SPLASH"), Some(Category::Status));
         assert_eq!(category("MOVE_NONE"), None);
+    }
+
+    /// MB-3 (D-303): the newest games' order and rounding gives the simulator's damage (Modern's numbers and base
+    /// stats, level 50, IVs 31; the HP each lost in the harness's generation 9 runs). The mb3 cases (TACKLE high and
+    /// low, WATER GUN same-type, not same-type, not very effective) and the five first-run low rolls MB-3 turned
+    /// (ABSORB, EMBER, THUNDER SHOCK, VINE WHIP, WATER GUN, each same-type and super effective), which FireRed's
+    /// order (random last, the bonus and the type rounded down) gets 1 or 2 HP wrong.
+    #[test]
+    fn the_modern_formula_gives_the_simulator_s_damage() {
+        let data = Data::source().with_modern_numbers().unwrap();
+        let mon = |n: &str| Mon::create_at_level(&data, data.species.iter().position(|s| s.name == n).unwrap(), 50, [31; 6], [0; 6], 0);
+        // (attacker, defender, move, random percent, same type, type steps, the simulator's damage)
+        let cases = [
+            ("Rattata", "Pidgey", "MOVE_TACKLE", 100, true, 0, 36),
+            ("Rattata", "Pidgey", "MOVE_TACKLE", 85, true, 0, 30),
+            ("Squirtle", "Rattata", "MOVE_WATER_GUN", 100, true, 0, 36),
+            ("Rattata", "Pidgey", "MOVE_WATER_GUN", 100, false, 0, 16),
+            ("Squirtle", "Bulbasaur", "MOVE_WATER_GUN", 100, true, -1, 12),
+            ("Oddish", "Squirtle", "MOVE_ABSORB", 85, true, 1, 26),
+            ("Charmander", "Bulbasaur", "MOVE_EMBER", 85, true, 1, 44),
+            ("Pikachu", "Squirtle", "MOVE_THUNDER_SHOCK", 85, true, 1, 38),
+            ("Bulbasaur", "Squirtle", "MOVE_VINE_WHIP", 85, true, 1, 44),
+            ("Squirtle", "Charmander", "MOVE_WATER_GUN", 85, true, 1, 48),
+        ];
+        let mut firered_misses = 0;
+        for (a, d, id, random, stab, steps, want) in cases {
+            let mv = &data.moves[id];
+            let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
+            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, 2, physical, 0, false);
+            assert_eq!(modern_final(base * random / 100, stab, steps, false), want, "{a} -> {d} {id}");
+            // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
+            let mut fr = if stab { base * 15 / 10 } else { base };
+            fr = match steps { -1 => fr * 5 / 10, 1 => fr * 20 / 10, _ => fr };
+            fr = (fr * random / 100).max(1);
+            firered_misses += usize::from(fr != want);
+        }
+        assert!(firered_misses >= 5, "the cases tell the two orders apart: {firered_misses}");
+        assert_eq!(modern_modify(100, 3, 2), 150);
+        assert_eq!(modern_modify(15, 3, 2), 22, "22.5 rounds half down");
+        assert_eq!(modern_modify(17, 1, 2), 8, "8.5 rounds half down");
     }
 
     /// D-308 1: a row whose type has no number yet (FAIRY's placeholder -1, as the importer writes CHARM) gives no
