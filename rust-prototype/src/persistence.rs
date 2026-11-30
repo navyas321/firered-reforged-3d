@@ -97,6 +97,8 @@ fn now_secs() -> u64 {
 pub(super) const RULES_LINE: &str = "This game now uses the Modern rules. OPTION, RULES changes them.";
 /// The one-time line when a save from 0.6.0 gets AUTOSAVE from its preset and it is on (H-16).
 pub(super) const AUTOSAVE_LINE: &str = "AUTOSAVE is on. OPTION, RULES changes it.";
+/// ES-6's line, once, for a save on the old Modern set.
+pub(super) const EXP_SHARE_LINE: &str = "EXP. SHARE is ON under Modern now. OPTION, RULES turns it off.";
 
 /// When something happened, as the start question says it (BL-2950): "today at 03:40", "yesterday at
 /// 21:10", "on 27 Nov at 09:00", or with the year when it is not this year ("on 27 Nov 2025 at 09:00"), in
@@ -403,8 +405,12 @@ impl Session {
             self.notice = Some((RULES_LINE.into(), 8.));
         } else if let Some(rules) = self.state.rules.as_mut() {
             // A save from 0.6.0 has no AUTOSAVE row: it takes its preset's value, and says so once if on.
-            if rules.fill_missing() && rules.autosave() {
-                self.notice = Some((AUTOSAVE_LINE.into(), 8.));
+            let autosave = rules.fill_missing() && rules.autosave();
+            // A save from before 0.8.0 has no EXP. SHARE row: ON for the old Modern set, said once (ES-6).
+            let exp_share = rules.fill_exp_share();
+            let lines: Vec<&str> = [(autosave, AUTOSAVE_LINE), (exp_share, EXP_SHARE_LINE)].iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
+            if !lines.is_empty() {
+                self.notice = Some((lines.join(" "), 8.));
             }
         }
         self.autosave = self.state.rules().autosave();

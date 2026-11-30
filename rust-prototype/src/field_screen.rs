@@ -321,6 +321,11 @@ impl Field {
     }
     fn text(&self, address: u32) -> Result<Vec<String>, String> {
         let vm = self.vm.as_ref().ok_or("No current script")?;
+        // A text the script shows in place of the original (the aide's last line under EXP. SHARE ON, A-149).
+        if let Some((at, raw)) = vm.text_override.as_ref().filter(|(at, _)| *at == address) {
+            let _ = at;
+            return decode_pages(raw, &vm.strings);
+        }
         decode_pages(self.data.text(address)?, &vm.strings)
     }
 }
@@ -595,7 +600,7 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
 /// The team in a world battle, wild or trainer (see `send_in`).
 /// The rest of each side's party for the trainers' decisions (Battle::party_others): the player's party but the
 /// one in battle, the trainer's bench (empty for a wild Pokémon).
-fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Battle, party: &[firered_native_prototype::core::Pokemon], data: &firered_native_prototype::core::Data, battle_data: &firered_native_prototype::battle::Data) {
+fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Battle, party: &[firered_native_prototype::core::Pokemon], data: &firered_native_prototype::core::Data, battle_data: &firered_native_prototype::battle::Data, rules_exp_share: bool) {
     let current = field.wild_party_slot;
     // Each side's party in party order for ROAR and WHIRLWIND (Battle::party_order): the player's team as battle-ready
     // Mons (one that cannot be made stands in as a fainted copy, so the slots keep their places), and the trainer's
@@ -628,9 +633,13 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
     // members holding an EXP SHARE (D-275), as the team stands now.
     let bench = || party.iter().enumerate().filter(|(i, p)| *i != current && p.species != 0 && p.hp > 0);
     battle.benched_standing = bench().filter(|(i, _)| field.participants & (1 << i) != 0).count() as u32;
-    battle.bench_exp_shares = bench()
-        .filter(|(_, p)| firered_native_prototype::engine_items::held_item(data, p.held_item).is_some_and(|h| h.effect == "HOLD_EFFECT_EXP_SHARE"))
-        .count() as u32;
+    // The EXP. SHARE row ON (D-297): the whole team shares, and the item does nothing (ES-2, ES-4).
+    battle.team_share = rules_exp_share;
+    battle.bench_exp_shares = if rules_exp_share { 0 } else {
+        bench()
+            .filter(|(_, p)| firered_native_prototype::engine_items::held_item(data, p.held_item).is_some_and(|h| h.effect == "HOLD_EFFECT_EXP_SHARE"))
+            .count() as u32
+    };
     battle.party_others[0] = party.iter().enumerate().filter(|(i, p)| *i != current && p.species != 0).map(|(_, p)| (p.hp, p.status)).collect();
     battle.party_others[1] = if battle.is_wild { Vec::new() } else { field.trainer_bench.iter().map(|m| (m.hp, m.status)).collect() };
 }
@@ -673,7 +682,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     let Session { data, state, .. } = &mut *session;
     forced_switch_back(field, &mut screen.battle, state, data);
     screen.party_slot = field.wild_party_slot;
-    keep_parties(field, &mut screen.battle, &state.party, data, &screen.data);
+    keep_parties(field, &mut screen.battle, &state.party, data, &screen.data, state.rules().exp_share());
     let current = field.wild_party_slot;
     if let Some((next, forced)) = screen.switch_to.take() {
         if let Some(incoming) = state
@@ -707,7 +716,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // A switch by choice costs the turn: the foe moves, against the newcomer. Not from BATTLE STYLE
             // SHIFT's question: the foe's next Pokémon is not in yet.
             if !forced && !field.shift_pending {
-                keep_parties(field, &mut screen.battle, &state.party, data, &screen.data);
+                keep_parties(field, &mut screen.battle, &state.party, data, &screen.data, state.rules().exp_share());
                 if let Err(e) = screen.battle.enemy_turn(&screen.data) {
                     screen.error = e;
                 }
@@ -757,20 +766,32 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         field.exp_credited = true;
         let (share, share_exp, items) = (screen.battle.exp_share, screen.battle.exp_share_holder, screen.battle.exp_items);
         let trainer = !screen.battle.is_wild;
+        let team_share = state.rules().exp_share();
         let runnable = super::battle_screen::runnable_moves(data, &screen.data);
+        let mut shared = false;
         for slot in 0..state.party.len() {
             if slot == current || state.party[slot].hp == 0 {
                 continue;
             }
             // Cmd_getexp case 2: a benched participant gets its share, a holder of an EXP SHARE (sent in or not) gets
-            // gExpShareExp; LUCKY EGG and MACHO BRACE count for its own item (D-275, the engine's battles only).
+            // gExpShareExp; LUCKY EGG and MACHO BRACE count for its own item (D-275, the engine's battles only). Under
+            // the EXP. SHARE row ON (D-297 ES-2) every other one gets half, and the held EXP. SHARE does nothing.
             let sent_in = field.participants & (1 << slot) != 0;
             let held = if items { firered_native_prototype::engine_items::held_item(data, state.party[slot].held_item) } else { None };
+            let held = held.filter(|h| !(team_share && h.effect == "HOLD_EFFECT_EXP_SHARE"));
             let holder = share_exp > 0 && held.as_ref().is_some_and(|h| h.effect == "HOLD_EFFECT_EXP_SHARE");
-            if !sent_in && !holder {
+            let by_team = team_share && !sent_in;
+            if !sent_in && !holder && !by_team {
                 continue;
             }
-            let gain = firered_native_prototype::engine_items::exp_gained(share, share_exp, sent_in, held.as_ref(), trainer);
+            let gain = if by_team {
+                firered_native_prototype::engine_items::team_share_gain(share, held.as_ref(), trainer, state.party[slot].level)
+            } else {
+                firered_native_prototype::engine_items::exp_gained(share, share_exp, sent_in, held.as_ref(), trainer)
+            };
+            if gain == 0 {
+                continue;
+            }
             let name = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[slot])
                 .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name);
             let m = &mut state.party[slot];
@@ -787,7 +808,15 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     }
                 }
             }
-            screen.battle.log.push(format!("{name} gained {gain} experience points!"));
+            if by_team {
+                // One line for the rest of the team (ES-2), before the first of them grows.
+                if !shared {
+                    screen.battle.log.push(TEAM_SHARE_LINE.into());
+                    shared = true;
+                }
+            } else {
+                screen.battle.log.push(format!("{name} gained {gain} experience points!"));
+            }
             // Plain levelling (D-44): the level from experience, stats and HP with it; then its new
             // moves (BL-2967).
             let before = m.level;
@@ -817,6 +846,9 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         .filter(|&slot| slot != current && field.participants & (1 << slot) != 0 && state.party[slot].hp > 0)
         .count() as u32;
 }
+
+/// ES-2's one line when the EXP. SHARE row shares with the rest of the team.
+pub(super) const TEAM_SHARE_LINE: &str = "The rest of your team gained EXP. Points thanks to the EXP. SHARE!";
 
 /// The one in battle at a won battle's end: its levels from this battle are on its battle copy; the team
 /// copy takes them, and the moves of those levels are learned, owed or asked (BL-2967, D-57).
@@ -952,6 +984,7 @@ pub(super) fn begin_wild_battle(
         // FireRed has no underwater map type, so Dive Ball remains x1.
         underwater: false,
         target_previously_caught: state.pokedex.caught(wild.species),
+        ..firered_native_prototype::battle::CatchContext::default()
     };
     state.pokedex.set_seen(wild.species, wild.personality)?;
     state.meet_here(&simulation.game.map, wild.species);
@@ -2685,6 +2718,8 @@ mod trainer_battle_tests {
                 session.state.party.push(mon);
             }
             session.state.party[1].held_item = session.data.ids["ITEM_EXP_SHARE"];
+            // The EXP. SHARE row OFF (FireRed original): the held item, FireRed's way (D-297 ES-3).
+            session.state.rules = Some(firered_native_prototype::core::Rules::firered());
             let mut field = Field::new(0);
             let mut screen = super::super::battle_screen::Screen::new(false);
             start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
@@ -2701,6 +2736,48 @@ mod trainer_battle_tests {
         assert_eq!((holder, other), (9, 0), "6 x1.5 for the holder; nothing for the one that neither fought nor holds");
         assert!(log.iter().any(|l| l.ends_with("gained 9 experience points!")), "{log:?}");
         assert_eq!(run(false).0, 0, "not the engine's battle: no item");
+    }
+
+    /// D-297 ES-2, ES-3, ES-4: with the EXP. SHARE row ON, a team of five with one battling gives the two others standing
+    /// below level 100 half of a battler's EXP. and the EVs, with one line; a fainted one and a level 100 one get
+    /// nothing; a held EXP. SHARE does nothing. OFF and no item held: only the one that battled gains.
+    #[test]
+    fn the_exp_share_row_shares_with_the_whole_team() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let run = |on: bool| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            for level in [8, 8, 8, 8, 100] {
+                let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, level, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+                session.state.party.push(mon);
+            }
+            session.state.party[2].held_item = session.data.ids["ITEM_EXP_SHARE"];
+            session.state.party[3].hp = 0;
+            let rules = if on { firered_native_prototype::core::Rules::modern() } else { firered_native_prototype::core::Rules::firered() };
+            session.state.rules = Some(rules);
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+            team_in_battle(&mut field, &mut screen, &mut session);
+            assert_eq!(screen.battle.team_share, on);
+            assert_eq!(screen.battle.bench_exp_shares, u32::from(!on), "the held one counts only under OFF");
+            let before: Vec<(u32, [u8; 6])> = session.state.party.iter().map(|m| (m.experience, m.evs)).collect();
+            (screen.battle.exp_share, screen.battle.exp_share_holder, screen.battle.exp_items) = (10, 0, true);
+            screen.battle.winner = Some(0);
+            team_in_battle(&mut field, &mut screen, &mut session);
+            let gained: Vec<u32> = session.state.party.iter().zip(&before).map(|(m, b)| m.experience - b.0).collect();
+            let evs: Vec<u8> = session.state.party.iter().zip(&before).map(|(m, b)| m.evs.iter().sum::<u8>() - b.1.iter().sum::<u8>()).collect();
+            (gained, evs, screen.battle.log.clone())
+        };
+        let (gained, evs, log) = run(true);
+        // Slot 0 battled (credited by the battle itself); 1 and 2 share: (10 x1.5) / 2 = 7; 3 fainted, 4 is level 100.
+        assert_eq!(gained[1..], [7, 7, 0, 0], "{log:?}");
+        assert!(evs[1] > 0 && evs[2] > 0 && evs[3] == 0 && evs[4] == 0, "{evs:?}");
+        assert_eq!(log.iter().filter(|l| *l == TEAM_SHARE_LINE).count(), 1, "{log:?}");
+        assert!(!log.iter().any(|l| l.contains("gained 7 experience")), "one line for the rest, not one each");
+        let (gained, _, log) = run(false);
+        assert_eq!(gained[1..], [0, 0, 0, 0], "OFF, the holder's share 0 here: nobody else gains");
+        assert!(!log.iter().any(|l| l == TEAM_SHARE_LINE));
     }
 
     /// BATTLE STYLE SHIFT (N-7): with another healthy Pokémon, FireRed's question and the chooser come

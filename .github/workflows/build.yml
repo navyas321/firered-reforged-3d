@@ -236,6 +236,14 @@ jobs:
       - name: Smoke runner never takes an old result for a new run
         run: ./tools/test-run-smoke.ps1
 
+      - name: Machine lock for heavy jobs (LG-19; no game)
+        run: ./tools/test-pc-lock.ps1
+
+      - name: Release picture page and import work list (LG-22; generated pictures, no game)
+        run: |
+          python tools/test_release_page.py
+          if ($LASTEXITCODE) { throw 'release page tests failed' }
+
       - name: Build and test the setup program
         working-directory: installer
         run: |

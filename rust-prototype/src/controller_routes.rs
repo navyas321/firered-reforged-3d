@@ -83,9 +83,9 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("launcher.rs", "delete a save or a copy", &[K::Delete], Key(Ctx::Launcher, b(B::West))),
     // Battle.
     ("battle_screen.rs", "a move", &[K::Digit1, K::Digit2, K::Digit3, K::Digit4], Key(FIGHT, b(B::South))),
-    ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(B::RightTrigger))),
+    ("battle_screen.rs", "run", &[K::Digit5], Key(FIGHT, b(super::BATTLE_RUN_BUTTON))),
     ("battle_screen.rs", "the team chooser", &[K::Digit6], Key(FIGHT, b(B::RightTrigger2))),
-    ("battle_screen.rs", "throw a POKé BALL", &[K::KeyC], Key(FIGHT, b(B::LeftTrigger))),
+    ("battle_screen.rs", "throw a POKé BALL", &[K::KeyC], Key(FIGHT, b(super::BATTLE_BALL_BUTTON))),
     ("battle_screen.rs", "restart the practice battle", &[K::KeyR], Key(FIGHT, b(B::RightThumb))),
     ("battle_screen.rs", "leave the practice battle", &[K::Escape], Key(FIGHT, b(B::Select))),
     ("battle_screen.rs", "chooser and Forget which move?: move", &[K::ArrowUp, K::ArrowDown, K::ArrowLeft, K::ArrowRight], Key(Ctx::BattleTeam, b(B::DPadUp))),

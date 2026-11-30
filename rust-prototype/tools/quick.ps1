@@ -15,7 +15,7 @@ param(
     # Compare with this commit instead of HEAD (changed files = committed since it + the working tree).
     [string]$Base = 'HEAD',
     [string]$Assets,
-    [int]$Parallel = 3,
+    [int]$Parallel = 2,
     [switch]$List
 )
 $ErrorActionPreference = 'Stop'
@@ -64,6 +64,11 @@ Step "smokes: $(if ($wanted) { $wanted -join ', ' } else { 'none' })"
 if ($skipped) { Step "skipped, release build only (tools/smokes.ps1 runs them): $($skipped -join ', ')" }
 if ($List) { exit 0 }
 
+# The machine lock (LG-19, tools/pc-lock.ps1): the quick gate is one heavy job (tools/smokes.ps1, started below, shares
+# the slot), and its cargo runs are a compile, one at a time across all sessions (the build slot).
+. (Join-Path $PSScriptRoot 'pc-lock.ps1')
+$pcLock = Enter-PcLock -Slot heavy -Job "quick gate ($($changed.Count) changed files)"
+try {
 $failed = @()
 Push-Location $repo
 try {
@@ -80,6 +85,7 @@ if ($needBuild) {
     if (!$env:CARGO_HOME) { $env:CARGO_HOME = Join-Path $PSScriptRoot 'cargo' }
     $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+    $buildLock = Enter-PcLock -Slot build -Job 'quick gate: cargo'
     Push-Location $root
     try {
         if ($code) {
@@ -102,7 +108,7 @@ if ($needBuild) {
             $out | Select-String -Pattern '^test result' | ForEach-Object { "         game: $_" }
             Step 'game unit tests done'
         }
-    } finally { Pop-Location }
+    } finally { Pop-Location; Exit-PcLock $buildLock }
 }
 
 if ($wanted -and $exe) {
@@ -117,3 +123,4 @@ if ($failed) {
     exit 1
 }
 Write-Output "quick gate passed in $seconds s$(if ($skipped) { " (not run, release build only: $($skipped -join ', '))" })"
+} finally { Exit-PcLock $pcLock }

@@ -76,11 +76,11 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
     for id in p["moves"].as_array().ok_or("no moves")? {
         let id = id.as_str().unwrap_or("");
         // By Modern's table's Showdown id first (a move renamed later: HI JUMP KICK is highjumpkick), else the name.
-        let table = &battle::modern_table()["moves"];
+        let (table, added) = (&battle::modern_table()["moves"], &battle::modern_table()["added_moves"]);
         let name = all
             .moves
             .keys()
-            .find(|k| table[k.as_str()]["showdown"].as_str() == Some(id))
+            .find(|k| table[k.as_str()]["showdown"].as_str() == Some(id) || added[k.as_str()]["showdown"].as_str() == Some(id))
             .or_else(|| all.moves.keys().find(|k| norm(k.trim_start_matches("MOVE_")) == norm(id)))
             .ok_or_else(|| format!("no move {id}"))?;
         moves.push(name.clone());
@@ -162,6 +162,10 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if b.fury_cutter[s] != 0 {
         vol.insert("furycutter".into(), json!(1));
     }
+    // A recharge owed (STATUS2_RECHARGE, bit 22: HYPER BEAM's family), as the simulator's mustrecharge (MA-2).
+    if m.status2 & (1 << 22) != 0 {
+        vol.insert("mustrecharge".into(), json!(1));
+    }
     // A two-turn move between its turns (MB-8): the simulator's twoturnmove, and the move's own volatile (1 while
     // out of reach: DIG, DIVE, FLY, BOUNCE; none otherwise: SKULL BASH...).
     if let Some(id) = charging(b, s) {
@@ -212,8 +216,9 @@ fn events(lines: &[String]) -> Vec<String> {
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep).
-        // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too.
-        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") {
+        // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too, and so is a
+        // recharging turn (CANCELLER_RECHARGE: "... must recharge!", MA-2).
+        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!") {
             "cant"
         } else {
             continue;
@@ -237,7 +242,9 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     let modern = rules_modern(case);
     b.mons = [mon(data, all, &case["p1"], modern)?, mon(data, all, &case["p2"], modern)?];
     b.flags = 3;
-    b.is_wild = true;
+    // A wild battle unless the case says "trainer": true (the simulator's battles are one against one and
+    // trainer-style: ROAR, WHIRLWIND and TELEPORT fail there, as FireRed's do against a trainer with no other Pokemon).
+    b.is_wild = !case["trainer"].as_bool().unwrap_or(false);
     // The rules the case is compared under (D-303, EM-9: each rule a named switch). "modern" turns on Modern's rows
     // that reach the engine today: the physical / special split (MB-1) here, and Modern's numbers (MB-2) in the data
     // the runner loads (run_one_case). Anything else is FireRed's rules.
@@ -311,6 +318,29 @@ mod tests {
         let lines = ["Wild PIDGEY
 fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         assert_eq!(super::events(&lines), ["cant"]);
+    }
+
+    /// A case is a wild battle unless it says "trainer": true: TELEPORT leaves a wild battle and fails against a trainer,
+    /// in FireRed as in the simulator's trainer-style battles.
+    #[test]
+    fn a_trainer_case_is_a_trainer_battle() {
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        crate::engine::load_for_tests(all.clone());
+        crate::engine::set_on(true);
+        let run = |trainer: bool| {
+            let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+            let mut case = serde_json::json!({ "name": "teleport", "rules": "firered", "p1": { "species": "Abra", "level": 50, "moves": ["teleport", "splash"] },
+                "p2": { "species": "Pidgey", "level": 5, "moves": ["splash"] }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+            if trainer {
+                case["trainer"] = serde_json::json!(true);
+            }
+            super::run_case(&case, &crate::battle::Data::source(), &all).map(|v| v["turns"][0]["events"].clone())
+        };
+        let (wild, trainer) = (run(false), run(true));
+        crate::engine::set_on(false);
+        assert_eq!(trainer, Ok(serde_json::json!(["-fail"])), "wild {wild:?}");
+        // In a wild battle TELEPORT goes on to leave (its escape draws a roll no case names yet): no "-fail".
+        assert_ne!(wild, trainer);
     }
 
     /// MB-3 on the engine's path: a case under Modern's rules plays the newest games' damage order. EMBER from

@@ -130,7 +130,7 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Yes / No | 1 / 2 | A / B |
 | Rival battle | B | Y |
 | Battle moves | 1 to 4 | A / B / X / Y |
-| Throw a Poké Ball / Run away | C / 5 | LB / RB |
+| Throw a Poké Ball / Run away | C / 5 | RB / LB |
 | Switch Pokémon | 6 | RT |
 | Leave the rival battle | Esc | View, or A once it's over |
 

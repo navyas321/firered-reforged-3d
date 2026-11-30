@@ -675,8 +675,8 @@ pub(super) fn draw(
     let swap = |s: String| -> String {
         if ui {
             s.replace("[1-4]", &format!("[{moves}]"))
-                .replace("[C]", &format!("[{}]", n(Gb::LeftTrigger)))
-                .replace("[5]", &format!("[{}]", n(Gb::RightTrigger)))
+                .replace("[C]", &format!("[{}]", n(super::gamepad::BATTLE_BALL_BUTTON)))
+                .replace("[5]", &format!("[{}]", n(super::gamepad::BATTLE_RUN_BUTTON)))
         } else {
             s
         }
@@ -774,9 +774,9 @@ pub(super) fn draw(
             if ui {
                 format!(
                     "Wild battle. Throw Poké Balls with [{}], fight with [{moves}], switch with [{}], or flee with [{}].",
-                    n(Gb::LeftTrigger),
+                    n(super::gamepad::BATTLE_BALL_BUTTON),
                     n(Gb::RightTrigger2),
-                    n(Gb::RightTrigger)
+                    n(super::gamepad::BATTLE_RUN_BUTTON)
                 )
             } else {
                 "Wild battle. Throw Poké Balls with [C], fight with [1-4], switch with [6], or flee with [5].".into()
@@ -942,10 +942,10 @@ pub(super) fn draw(
                 }
             }
             Action::Catch => {
-                if screen.battle.is_wild { ((if ui { n(Gb::LeftTrigger) } else { "C" }).to_string(), CHOICES[1].into()) } else { none() }
+                if screen.battle.is_wild { ((if ui { n(super::gamepad::BATTLE_BALL_BUTTON) } else { "C" }).to_string(), CHOICES[1].into()) } else { none() }
             }
             Action::Run => {
-                if screen.battle.is_wild { ((if ui { n(Gb::RightTrigger) } else { "5" }).to_string(), CHOICES[2].into()) } else { none() }
+                if screen.battle.is_wild { ((if ui { n(super::gamepad::BATTLE_RUN_BUTTON) } else { "5" }).to_string(), CHOICES[2].into()) } else { none() }
             }
             Action::Reset => {
                 if screen.integrated { none() } else { ((if ui { n(Gb::RightThumb) } else { "R" }).to_string(), CHOICES[3].into()) }

@@ -21,6 +21,25 @@ pub struct Move {
     /// The move's flags (contact, Protect, Mirror Move, King's Rock...); empty for none.
     #[serde(default, deserialize_with = "flags")]
     pub flags: Vec<String>,
+    /// MA-3 part 1 (MM-5): Modern-only fields of an added move's row, read at the FireRed command that already decides
+    /// that point; FireRed's own rows never carry them. A sure critical hit (critcalc).
+    #[serde(default)]
+    pub will_crit: bool,
+    /// It lifts the target's PROTECT and hits (where PROTECT stops the move).
+    #[serde(default)]
+    pub breaks_protect: bool,
+    /// "def": a special move against the target's DEFENSE (the damage's defending stat).
+    #[serde(default)]
+    pub defensive_stat: Option<String>,
+    /// "target": the damage uses the target's ATTACK and its stages (the attacking stat).
+    #[serde(default)]
+    pub offensive_pokemon: Option<String>,
+    /// A frozen target thaws as the hit lands (MOVEEND_DEFROST).
+    #[serde(default)]
+    pub thaws_target: bool,
+    /// An added trapping move's own line (ADDED_LINES), chosen by the move as gTrappingMoves does.
+    #[serde(default)]
+    pub trap_line: Option<String>,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -69,6 +88,24 @@ pub struct BattleData {
     #[serde(default)]
     pub type_effectiveness: Vec<[String; 3]>,
 }
+
+/// gTrappingMoves (src/battle_script_commands.c): the order gWrappedStringIds' lines follow.
+pub const FIRERED_TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SPIN", "MOVE_CLAMP", "MOVE_WHIRLPOOL", "MOVE_SAND_TOMB"];
+
+/// K-8 (design 0.7.0-battle-comforts-and-wording.md): the lines the game adds for things FireRed does not have, in one
+/// list with the reason for each. FireRed's style: its placeholders, capitals for moves, a break where its box breaks.
+pub const ADDED_LINES: &[(&str, &str, &str)] = &[
+    (
+        "STRINGID_MODERN_TRAP_INFESTATION",
+        "{B_DEF_NAME_WITH_PREFIX} was infested\\nby {B_ATK_NAME_WITH_PREFIX}!",
+        "INFESTATION's trap (Modern's added moves, MA-3): FireRed's trap lines each name their own move",
+    ),
+    (
+        "STRINGID_MODERN_FELL_FOR_FEINT",
+        "{B_DEF_NAME_WITH_PREFIX} fell for\\nthe FEINT!",
+        "FEINT lifting PROTECT (Modern's added moves, MA-3): FireRed has no move that does",
+    ),
+];
 
 impl BattleData {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
@@ -120,6 +157,30 @@ impl BattleData {
         rows.push(["TYPE_FORESIGHT".into(), "TYPE_FORESIGHT".into(), "TYPE_MUL_NO_EFFECT".into()]);
         rows.extend(lifted);
         out.type_effectiveness = rows;
+        // K-8's added lines (ADDED_LINES) the added moves say; FireRed's own string table has none of them.
+        for (id, text, _why) in ADDED_LINES {
+            out.strings.insert((*id).to_string(), (*text).to_string());
+        }
+        // MA-2 (MM-1, MM-4): the added moves that are FireRed effects with numbers join the table under Modern only,
+        // each with its name for the battle's lines.
+        let class_a = crate::battle::modern_class_a()["rows"].as_object().ok_or("no rows in Modern's Class A table")?;
+        for (id, row) in class_a {
+            let mv: Move = serde_json::from_value(row.clone()).map_err(|e| format!("{id}: {e}"))?;
+            if out.moves.insert(id.clone(), mv).is_some() {
+                return Err(format!("{id}: a Class A row with a FireRed move's name"));
+            }
+            out.move_names.insert(id.clone(), row["name"].as_str().ok_or_else(|| format!("{id}: no name"))?.to_string());
+            // MA-3 part 1: an added trapping move joins gTrappingMoves with its own line in gWrappedStringIds (the
+            // engine chooses the line by the move's place in that list, as FireRed does).
+            if let Some(line) = row["trap_line"].as_str() {
+                if !out.strings.contains_key(line) {
+                    return Err(format!("{id}: its trap line {line} is not among the added lines"));
+                }
+                let trapping = out.string_tables.entry("gTrappingMoves".into()).or_insert_with(|| FIRERED_TRAPPING.iter().map(|m| m.to_string()).collect());
+                trapping.push(id.clone());
+                out.string_tables.get_mut("gWrappedStringIds").ok_or("no gWrappedStringIds")?.push(line.to_string());
+            }
+        }
         Ok(out)
     }
     /// The script a move runs: its effect's.

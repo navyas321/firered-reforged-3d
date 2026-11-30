@@ -93,7 +93,14 @@ function Get-BuildCommit([string]$repo) {
 }
 
 function New-Link([string]$path, [string]$target) {
-    if (!(Test-Path $path)) { New-Item -ItemType Junction -Path $path -Target $target | Out-Null }
+    $item = Get-Item -Force -ErrorAction SilentlyContinue $path
+    # A link an earlier run made to another folder (another -Assets) is pointed at this run's: the link alone
+    # is removed (Directory.Delete without recursion removes a junction, never its target's files).
+    if ($item -and $item.LinkType -eq 'Junction') {
+        $was = ([string](@($item.Target)[0])) -replace '^\\\\\?\?\\', ''
+        if ($was.TrimEnd('\') -ne ([string]$target).TrimEnd('\')) { [System.IO.Directory]::Delete($path, $false); $item = $null }
+    }
+    if (!$item) { New-Item -ItemType Junction -Path $path -Target $target | Out-Null }
 }
 
 if (!$Commit) { $Commit = Get-BuildCommit $root }
@@ -133,6 +140,19 @@ if (!$Exe) { $Exe = Join-Path $root 'target/release/firered-native-prototype.exe
 if (!$Assets) { $Assets = Join-Path $root 'output' }
 $Exe = (Resolve-Path $Exe).Path
 
+# The machine lock (LG-19, tools/pc-lock.ps1): a run is a heavy job and takes the heavy slot, waiting while another
+# session's smoke set, import or Setup test holds it. Inside a set (tools/smokes.ps1 holds the slot and its jobs
+# inherit FR3D_PC_LOCK_HELD) this run shares it. A single run checks free commit, free disk and its files first.
+# -InPlace is the runner's own test with a stand-in program: no lock.
+. (Join-Path $PSScriptRoot 'pc-lock.ps1')
+$pcLock = $null
+if (!$InPlace) {
+    $pcLock = Enter-PcLock -Slot heavy -Job "run-smoke $Mode ($Exe)"
+    if ($pcLock.Owned) {
+        try { Assert-PcPreflight -Path $root -Files @($Exe, (Join-Path $Assets 'assets'), (Join-Path $root 'data')) } catch { Exit-PcLock $pcLock; throw "${Mode}: $($_.Exception.Message)" }
+    }
+}
+try {
 if ($InPlace) {
     if (!$RunDir) { throw '-InPlace needs -RunDir' }
     $dir = $RunDir
@@ -217,12 +237,12 @@ if ($pictures.ContainsKey($Mode)) { Get-ChildItem $dir -Filter $pictures[$Mode] 
 
 $quoted = $Arguments | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^".*"$') { '"' + $_ + '"' } else { $_ } }
 
-# At most three games at once on this PC, whoever starts them (tools/smokes.ps1, a single run, a loop, two
+# At most two games at once on this PC (LG-19; it was three before), whoever starts them (tools/smokes.ps1, a single run, a loop, two
 # sessions' gates side by side). A game reserves far more memory than it uses; on 2026-11-29 seven at once
 # from two sessions ran the PC out of it and one crashed ("memory allocation of 1048576 bytes failed").
-# A run takes one of three named slots before it starts its game. A slot is a named mutex, so it frees
+# A run takes one of two named slots before it starts its game. A slot is a named mutex, so it frees
 # itself if the run is killed. After ten minutes without a slot the run goes ahead and says so in its log.
-$slotCount = 3
+$slotCount = 2
 $slot = $null
 $slotWaited = 0
 $waitFrom = Get-Date
@@ -298,6 +318,7 @@ try {
 }
 if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started without a free slot after waiting $slotWaited s: more than $slotCount games may have run at once" -Encoding ascii }
 
+$commitAtEnd = Get-PcFreeCommitGB
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
 if ($deviceLostRetries -and $p.ExitCode -eq 3) { $fail += 'the graphics device was lost at start twice in a row (BL-3081)' }
@@ -322,13 +343,18 @@ if ($fail) {
         $kept = [IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".failed-$stamp" + [IO.Path]::GetExtension($f)))
         Copy-Item -Force $f $kept -ErrorAction SilentlyContinue
     }
-    throw "${Mode} failed: $($fail -join '; ') (kept: *.failed-$stamp.* in $dir)"
+    # OUT OF MEMORY (LG-19, #73's rule) only when the kept errors log holds the allocation line, or free commit when the
+    # game ended was under 2 GB. Exit -1073740791 (0xC0000409) alone is any abort of the game (a panic that aborts, a
+    # failed assertion): that is a FAILED run, its log kept.
+    $memory = ((Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' -Quiet)) -or $commitAtEnd -lt 2
+    $said = if ($memory) { 'OUT OF MEMORY, not a result' } else { 'failed' }
+    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir)"
 }
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result
     $r | Add-Member -NotePropertyName run_dir -NotePropertyValue $dir
     $r | Add-Member -NotePropertyName quick_gate -NotePropertyValue ([bool]$Quick)
-    # How long this run waited for one of the three game slots (another set was running).
+    # How long this run waited for one of the two game slots (another set was running).
     $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
     # 1 when the first try lost the graphics device at start and the run was started again (BL-3081).
     $r | Add-Member -NotePropertyName device_lost_retries -NotePropertyValue $deviceLostRetries
@@ -345,3 +371,4 @@ if ($r) {
     } catch { }
 }
 $r
+} finally { if ($pcLock) { Exit-PcLock $pcLock } }

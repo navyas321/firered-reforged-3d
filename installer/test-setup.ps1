@@ -11,10 +11,15 @@ param(
 #   -> uninstall removes everything. Exit code 1 on any failed check.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 $ErrorActionPreference = 'Stop'
+# The machine lock (LG-19, rust-prototype/tools/pc-lock.ps1): a Setup test is one heavy job; it waits while another
+# session's smoke set, import or Setup test holds the slot (CI skips the lock). Taken before the mutex below, so a
+# second test waits instead of stopping.
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'rust-prototype/tools/pc-lock.ps1')
+$pcLock = Enter-PcLock -Slot heavy -Job 'installer/test-setup.ps1'
 # Two runs at once would restore each other's temporary Add/Remove entry over the real one.
 $lock = New-Object System.Threading.Mutex($false, 'Local\FireRedReforged3D-setup-test')
 try { $held = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $held = $true }
-if (-not $held) { Write-Host 'Another setup test is running; try again when it has finished.'; exit 1 }
+if (-not $held) { Write-Host 'Another setup test is running; try again when it has finished.'; Exit-PcLock $pcLock; exit 1 }
 $Setup = (Resolve-Path $Setup).Path
 $root = Join-Path ([IO.Path]::GetTempPath()) ('fr3d-setup-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $dir = Join-Path $root 'FireRed Reforged 3D'
@@ -49,6 +54,9 @@ function Invoke-Game([string[]]$Arguments) {
 }
 
 try {
+    # Free commit, free disk and the Setup file, before anything starts (LG-19).
+    Assert-PcPreflight -Path ([IO.Path]::GetTempPath()) -Files @($Setup)
+
     # 0. What a killed setup could leave (decoys, no real keys): the next start must remove it.
     $temp = [IO.Path]::GetTempPath()
     $staleWork = Join-Path $temp 'FireRed Reforged 3D setup'
@@ -145,6 +153,7 @@ try {
         Test-Check 'uninstall removed the Add/Remove Programs entry' (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'))
     }
 } finally {
+    Exit-PcLock $pcLock
     if (-not $KeepInstall) { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
     if ($hadEntry) {
         cmd.exe /c "reg.exe import `"$regBackup`" >nul 2>&1"
