@@ -5,11 +5,14 @@
 #   ./tools/smokes.ps1 -Exe target/release/firered-native-prototype.exe -Assets output
 #   ./tools/smokes.ps1 -Parallel 1                                   # one at a time
 #   ./tools/smokes.ps1 -Only 'team-smoke','pad-smoke' -Quick         # what tools/quick.ps1 does
+# Memory (BL-3133): a game starts only with 6 GB of commit free (it waits, up to 20 minutes); a run that dies
+# with 'memory allocation ... failed' in its kept errors log is reported OUT OF MEMORY, never as a pass or a smoke
+# failure, and the set exits 1; any other fail-fast abort (0xC0000409) is a failure, named as an abort. Each game holds about 3 GB, so two at a time by default.
 param(
     [string]$Exe,
     [string]$Assets,
-    # How many smokes run at the same time (each is its own hidden game).
-    [int]$Parallel = 3,
+    # How many smokes run at the same time (each is its own hidden game, about 3 GB of commit each).
+    [int]$Parallel = 2,
     # Only these runs (labels as the list below names them); default all.
     [string[]]$Only,
     # The quick gate: the build may have uncommitted changes; results go to runs-quick (run-smoke.ps1).
@@ -62,6 +65,14 @@ if ($Only) {
 # The build's stamp, worked out once: an edit made while the runs go cannot change what they are judged against.
 $commit = & $run -Mode check -PrintCommit
 if ($commit -match '-dirty-' -and !$Quick) { throw "smokes.ps1: build $commit has uncommitted changes; the full gate needs a commit (or use -Quick)" }
+# The files the check run reads from the ROM import (BL-3133): a folder that lacks them is a set-up fault, said
+# before any game starts (2026-11-30: a linked assets folder had been emptied and 'check' failed on it).
+if ($Assets) {
+    $missing = @('battle/charmander.png', 'battle/squirtle.png', 'music/pallet.wav', 'music/route1.wav', 'textures/roof.png') |
+        Where-Object { -not (Test-Path (Join-Path (Join-Path $Assets 'assets') $_)) }
+    if ($missing) { throw "smokes.ps1: $Assets\assets lacks $($missing -join ', ') (Setup's import of the ROM puts them there)" }
+}
+function Get-FreeCommitGB { [Math]::Round((Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB, 1) }
 # One job per run, at most $Parallel at a time. A job returns what happened instead of throwing.
 $job = {
     param($run, $how)
@@ -73,6 +84,7 @@ $job = {
     }
 }
 $failed = 0
+$oom = 0
 $rows = @()
 $runDir = $null
 $pending = [System.Collections.Queue]::new()
@@ -88,8 +100,14 @@ while ($pending.Count -or $running) {
         if ($Exe) { $how.Exe = (Resolve-Path $Exe).Path }
         if ($Assets) { $how.Assets = (Resolve-Path $Assets).Path }
         if ($Quick) { $how.Quick = $true }
-        $running += @{ s = $s; t0 = Get-Date; job = Start-Job -ScriptBlock $job -ArgumentList $run, $how }
+        $waitedFor = Get-Date
+        while ((Get-FreeCommitGB) -lt 6 -and ((Get-Date) - $waitedFor).TotalMinutes -lt 20) { Start-Sleep -Seconds 10 }
+        $free = Get-FreeCommitGB
+        if ($free -lt 6) { Write-Output "$($s.Label) NOT STARTED: out of memory (free commit $free GB after 20 minutes)"; $oom++; continue }
+        $running += @{ s = $s; t0 = Get-Date; free = $free; job = Start-Job -ScriptBlock $job -ArgumentList $run, $how }
     }
+    # Every run left in the queue may have been NOT STARTED: then there is nothing to wait for.
+    if (-not $running) { continue }
     $done = Wait-Job -Any ($running | ForEach-Object { $_.job })
     $entry = $running | Where-Object { $_.job.Id -eq $done.Id }
     $running = @($running | Where-Object { $_.job.Id -ne $done.Id })
@@ -122,8 +140,17 @@ while ($pending.Count -or $running) {
     } else {
         $row.message = if ($out) { $out.message } else { 'the job returned nothing' }
         if ($row.message -match 'exit code (-?\d+)') { $row.exit_code = [int]$Matches[1] }
-        $line = "$($s.Label) FAILED: $($row.message)"
-        $failed++
+        $kept = if ($row.message -match 'kept: \*\.(failed-[\d-]+)\.\* in (.+?)\)') { Get-ChildItem $Matches[2] -Filter "*errors.$($Matches[1])*" -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+        $allocFailed = $kept -and (Select-String -Path $kept.FullName -Pattern 'memory allocation of \d+ bytes failed' -Quiet)
+        if ($allocFailed) {
+            $line = "$($s.Label) OUT OF MEMORY (not a smoke result; free commit $($entry.free) GB at its start, $(Get-FreeCommitGB) GB now): $($row.message)"
+            $row.out_of_memory = $true
+            $oom++
+        } else {
+            $abort = if ($row.exit_code -eq -1073740791) { ' (aborted, 0xC0000409)' } else { '' }
+            $line = "$($s.Label) FAILED$($abort): $($row.message)"
+            $failed++
+        }
     }
     $row.seconds = [int]((Get-Date) - $entry.t0).TotalSeconds
     $rows += [pscustomobject]$row
@@ -174,5 +201,6 @@ $summary = [ordered]@{
 # UTF-8 without a byte-order mark (Set-Content -Encoding utf8 adds one in Windows PowerShell).
 $file = Join-Path $runDir 'smokes-summary.json'
 [IO.File]::WriteAllText($file, ($summary | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+Write-Output "out of memory (not smoke results): $oom"
 Write-Output "smokes failed: $failed of $($smokes.Count) in $($summary.seconds) s, $Parallel at a time (summary: $file)"
-if ($failed) { exit 1 }
+if ($failed -or $oom) { exit 1 }
