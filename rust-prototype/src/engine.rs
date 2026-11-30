@@ -3775,6 +3775,31 @@ old {:?}", new.log, old.log);
         assert!((70..130).contains(&given[1]), "{given:?}: one in three with it");
     }
 
+    /// BL-3091: STRUGGLE turn by turn, the same on both engines: a player out of PP STRUGGLES into a wild foe,
+    /// typeless, with a quarter of the damage back (ROCK HEAD does not stop it), until the battle ends; the
+    /// engine claims STRUGGLE.
+    #[test]
+    fn struggle_ends_the_same_on_both_engines() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(claims(&all, battle::STRUGGLE, true) && claims(&all, battle::STRUGGLE, false));
+        for seed in 1..=12 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Geodude", 14, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = 69; // ROCK HEAD
+            b.mons[0].pp = vec![0];
+            b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 51;
+            b.mons[1].types = [7, 7]; // a GHOST: STRUGGLE is typeless
+            let states = turn_by_turn(&d, b, &[0], 60, &format!("seed {seed}"));
+            let last = states.last().unwrap();
+            assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
+            assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
+        }
+    }
+
     /// M3: MOVEEND_IMMUNITY_ABILITIES. At a move's end each battler, in order, whose ability cures what it has is
     /// cured with its line (WATER VEIL a burn; VITAL SPIRIT sleep, and a nightmare with it); the case runs again
     /// until none has one. Without those abilities nothing is cured.
