@@ -42,7 +42,9 @@ for m in world['maps']:
         if obj.get('type') == 'clone': continue
         objects.append(dict(local_id=i,at=[obj['x'],obj['y']],elevation=obj['elevation'],
             flag=value(obj['flag']),movement=value(obj['movement_type']),graphics=obj['graphics_id'],script=obj['script'],
-            trainer_type=value(obj.get('trainer_type', '0')), trainer_sight=value(obj.get('trainer_sight_or_berry_tree_id', '0'))))
+            trainer_type=value(obj.get('trainer_type', '0')), trainer_sight=value(obj.get('trainer_sight_or_berry_tree_id', '0')),
+            # event_object_movement.c IsCoordOutsideObjectEventMovementRange: 0 means no limit on that axis.
+            range=[value(str(obj.get('movement_range_x', 0))),value(str(obj.get('movement_range_y', 0)))]))
     coords = [dict(at=[e['x'],e['y']],elevation=e['elevation'],variable=value(e['var']),
         value=value(e['var_value']),script=e['script']) for e in orig['coord_events'] if e['type']=='trigger']
     maps[m['id']] = dict(number=numbers[m['source']],script=m['source']+'_MapScripts',objects=objects,coords=coords)

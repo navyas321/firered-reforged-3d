@@ -183,6 +183,13 @@ impl Field {
                 self.actors = Actors::default();
                 self.entry.clear();
             }
+            // MAP SCENES off: no map script, trigger or trainer starts by itself, but the people still
+            // move by their own movement types (PA-5, 0.9.0 C-3).
+            let map = simulation.game.map.clone();
+            if self.actors.map != map || !self.actors.fixture {
+                self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
+                simulation.dirty = true;
+            }
             return Ok(());
         }
         if self.fixture.is_none() {
@@ -196,7 +203,7 @@ impl Field {
             session.actor_initialized = true;
         }
         let map = simulation.game.map.clone();
-        if self.actors.map != map {
+        if self.actors.map != map || self.actors.fixture {
             self.actors.load(
                 &self.actor_data,
                 &map,
@@ -1032,8 +1039,12 @@ pub(super) fn update(
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            // A script or words on screen hold everyone still (lock / lockall).
+            let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
+            let selected = field.selected;
             let Field { data, actors, .. } = &mut *field;
-            actors.tick(data, &mut simulation.game)?;
+            let around = firered_native_prototype::actors::Around { world: &simulation.world, frozen, selected };
+            actors.tick(data, &mut simulation.game, &around)?;
         }
         Ok(())
     })();
@@ -1386,6 +1397,11 @@ pub(super) fn update(
                     }
                 }
                 Host::WildBattle => {}
+                Host::Lock(_) => {
+                    if field.actors.stepping(field.selected) {
+                        return Ok(());
+                    }
+                }
                 _ => return Err("Unimplemented field wait adapter".into()),
             }
             field.waiting = None;
@@ -1427,7 +1443,7 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
-                        if field.actors.map.is_empty() {
+                        if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
                             // and bows are left out. With the scripts on, movement is the story.
@@ -1440,7 +1456,7 @@ pub(super) fn update(
                     }
                     Host::WaitMovement { id, map } => {
                         field.target(map)?;
-                        if !(field.actors.map.is_empty() && !prefs.field_scripts) {
+                        if !(!field.actors.scripted() && !prefs.field_scripts) {
                             field.waiting = Some(Host::WaitMovement { id, map });
                             return Ok(());
                         }
@@ -1455,7 +1471,7 @@ pub(super) fn update(
                         map,
                     } => {
                         field.target(map)?;
-                        if field.actors.map.is_empty() {
+                        if !field.actors.scripted() {
                             return Err("Original actor subsystem disabled".into());
                         }
                         if id == 0xff && command == "turnobject" {
@@ -1465,9 +1481,7 @@ pub(super) fn update(
                             match command.as_str() {
                                 "addobject" | "addobjectat" => {
                                     a.present = true;
-                                    a.at = a.object.at;
-                                    a.facing =
-                                        firered_native_prototype::actors::facing(a.object.movement);
+                                    a.reset();
                                 }
                                 "removeobject" | "removeobjectat" => a.present = false,
                                 "hideobjectat" => a.visible = false,
@@ -1476,7 +1490,8 @@ pub(super) fn update(
                                     a.at = firered_native_prototype::Cell(
                                         values[0] as i16 as i32,
                                         values[1] as i16 as i32,
-                                    )
+                                    );
+                                    a.walk = Default::default();
                                 }
                                 "setobjectxyperm" => {
                                     a.object.at = firered_native_prototype::Cell(
@@ -1492,10 +1507,7 @@ pub(super) fn update(
                                 }
                                 "setobjectmovementtype" => {
                                     a.object.movement = values[0] as u8;
-                                    a.original =
-                                        firered_native_prototype::actors::facing(a.object.movement);
-                                    a.facing = a.original;
-                                    a.at = a.object.at;
+                                    a.reset();
                                 }
                                 _ => return Err("Unsupported actor operation".into()),
                             }
@@ -1509,7 +1521,14 @@ pub(super) fn update(
                             a.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
                         }
                     }
-                    Host::Lock(_) | Host::Release(_) | Host::Sound(_, _) | Host::WaitSound(_) => {}
+                    Host::Lock(all) => {
+                        // FreezeObjects_WaitForPlayerAndSelected: the person spoken to ends its step first.
+                        if field.actors.stepping(field.selected) {
+                            field.waiting = Some(Host::Lock(all));
+                            return Ok(());
+                        }
+                    }
+                    Host::Release(_) | Host::Sound(_, _) | Host::WaitSound(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
@@ -1767,7 +1786,16 @@ pub(super) fn update(
             0,
         ));
     }
-    if !field.actors.map.is_empty() {
+    if field.actors.fixture {
+        // Words with no script (story scripts off): the person spoken to turns to the player.
+        if simulation.game.dialogue.is_some() && field.vm.is_none() {
+            let game = simulation.game.clone();
+            let ahead = game.position.offset(game.facing);
+            let counter = simulation.world.map(&game.map).behavior(ahead) == firered_native_prototype::MB_COUNTER;
+            field.actors.face_talker(&game, counter);
+        }
+        field.actors.sync_fixture(&mut simulation.world);
+    } else if !field.actors.map.is_empty() {
         let old: Vec<_> = simulation
             .world
             .map(&simulation.game.map)
