@@ -90,8 +90,17 @@ def effect_of(m, raw_keys=()):
     if set(m.get('self') or {}) - {'boosts', 'volatileStatus'}:
         return None, f"the user's own extra {sorted(m['self'])}"
     sec = m.get('secondary') or {}
-    if len(m.get('secondaries') or []) > 1:
-        return None, 'more than one secondary effect'
+    secs = m.get('secondaries') or []
+    if len(secs) > 1:
+        flinch = [x for x in secs if x.get('volatileStatus') == 'flinch' and set(x) == {'chance', 'volatileStatus'}]
+        status = [x for x in secs if set(x) == {'chance', 'status'} and x['status'] in STATUS_HIT]
+        if len(secs) == 2 and len(flinch) == 1 and len(status) == 1 and not m.get('defrost'):
+            # MA-3 part 2b: the status by FireRed's _HIT effect and its chance; the flinch, rolled apart, after the
+            # script (the fangs).
+            m['secondary'] = sec = status[0]
+            m['_extra_secondaries'] = [{'effect': 'flinch', 'chance': flinch[0]['chance']}]
+        else:
+            return None, 'more than one secondary effect'
     if set(sec) - {'chance', 'status', 'boosts', 'volatileStatus', 'self'}:
         return None, f'a secondary FireRed has no effect for ({sorted(sec)})'
     selfb = (m.get('self') or {}).get('boosts')
@@ -131,14 +140,19 @@ def effect_of(m, raw_keys=()):
     if crit and kinds and not (sec.get('status') == 'psn' and set(sec) <= {'chance', 'status'}):
         return None, 'a raised critical ratio with another extra'
     if m.get('drain'):
-        return ('EFFECT_ABSORB', None) if m['drain'] == [1, 2] else (None, f"drain {m['drain']}")
+        # MA-3 part 2b: a share other than a half rides on the row (DRAINING KISS 3/4), read where FireRed halves.
+        if m['drain'] != [1, 2]:
+            m['_drain'] = m['drain']
+        return 'EFFECT_ABSORB', None
     if m.get('recoil'):
         r = m['recoil']
         if r == [1, 4]:
             return 'EFFECT_RECOIL', None
         if r in ([33, 100], [1, 3]):
             return 'EFFECT_DOUBLE_EDGE', None
-        return None, f'recoil {r}'
+        # MA-3 part 2b: another share rides on the row (HEAD SMASH 1/2), read where FireRed takes the recoil.
+        m['_recoil'] = r
+        return 'EFFECT_RECOIL', None
     if m.get('multihit'):
         return ('EFFECT_DOUBLE_HIT', None) if m['multihit'] == 2 else (None, f"{m['multihit']} hits")
     if selfb:
@@ -227,6 +241,12 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
         extra['trap_line'] = 'STRINGID_MODERN_TRAP_' + sid.upper()
     if m.get('_extras'):
         extra['extra_stat_changes'] = m['_extras']
+    if m.get('_extra_secondaries'):
+        extra['extra_secondaries'] = m['_extra_secondaries']
+    if m.get('_drain'):
+        extra['drain'] = m['_drain']
+    if m.get('_recoil'):
+        extra['recoil'] = m['_recoil']
     return {**extra,
         'effect': effect, 'power': m.get('basePower') or 0, 'type': 'TYPE_' + m['type'].upper(),
         # FireRed's table writes 0 for a move that never misses.
