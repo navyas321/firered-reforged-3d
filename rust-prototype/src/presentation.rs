@@ -1262,16 +1262,18 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
         // A box `w` along the face, `h` high and `t` deep, its back on the face pushed out by `off`.
         let size = |w: f32, h: f32, t: f32| along * w + Vec3::Y * h + (Vec3::ONE - along - Vec3::Y) * t;
         let at = |side: f32, up: f32, off: f32| Vec3::new(fx, y, fz) + along * side + Vec3::Y * up + out * off;
+        // As wide as the doorway: a gate two or three tiles wide is one opening (WR-17).
+        let wide = WIDE + (d.span.len() as f32 - 1.);
         let fill = if d.door { WOOD } else { DARK };
-        block(c, a, at(0., HIGH / 2., 0.02), size(WIDE, HIGH, 0.04), DARK);
+        block(c, a, at(0., HIGH / 2., 0.02), size(wide, HIGH, 0.04), DARK);
         if d.door {
-            block(c, a, at(0., HIGH / 2. - 0.03, 0.05), size(WIDE - 0.16, HIGH - 0.1, 0.03), fill);
+            block(c, a, at(0., HIGH / 2. - 0.03, 0.05), size(wide - 0.16, HIGH - 0.1, 0.03), fill);
             block(c, a, at(0.2, HIGH * 0.48, 0.08), Vec3::splat(0.07), GOLD);
         }
         for side in [-1., 1.] {
-            block(c, a, at(side * (WIDE + POST) / 2., (HIGH + POST) / 2., DEEP / 2.), size(POST, HIGH + POST, DEEP), BARK);
+            block(c, a, at(side * (wide + POST) / 2., (HIGH + POST) / 2., DEEP / 2.), size(POST, HIGH + POST, DEEP), BARK);
         }
-        block(c, a, at(0., HIGH + POST / 2., DEEP / 2.), size(WIDE + 2. * POST, POST, DEEP), BARK);
+        block(c, a, at(0., HIGH + POST / 2., DEEP / 2.), size(wide + 2. * POST, POST, DEEP), BARK);
     }
 }
 /// WR-5, WR-6: a light rounded lip along every ledge's upper edge, from the first ledge cell's west edge to the last
