@@ -45,7 +45,7 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::KeyK, "EFFECTS", "Bloom and haze."),
         row(KeyCode::KeyG, "3D BATTLE STAGE", "Battles on a 3D stage with models. Off: the flat battle screen."),
         // BL-3098 (D-255): read once at start; the game never changes it by itself.
-        row(KeyCode::F20, "GPU PREPROCESSING", "ON draws faster. Turn it OFF if the game closes with an error as it starts."),
+        row(KeyCode::F20, "GPU PREPROCESSING", "Turn it OFF if the game closes with an error as it starts."),
     ]),
     ("CONTROLS", &[
         row(KeyCode::Digit3, "CAMERA WITH THE MOUSE OR STICK", "Look around with the mouse or the right stick. Off: a fixed camera above."),
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(display, "DISPLAY");
         let r = rows.iter().find(|r| r.label == "GPU PREPROCESSING").expect("the row");
         assert_eq!(r.key, KeyCode::F20);
-        assert_eq!(r.help, "ON draws faster. Turn it OFF if the game closes with an error as it starts.");
+        assert_eq!(r.help, "Turn it OFF if the game closes with an error as it starts.");
         let i = all().position(|x| x.key == KeyCode::F20).unwrap();
         let mine = |s: &Shown| s.rows.iter().find(|(n, _, _)| n == "GPU PREPROCESSING").cloned().unwrap();
         assert_eq!(mine(&shown(i, |k| k == KeyCode::F20, |_| None, false, &Pad::default())), ("GPU PREPROCESSING".into(), "ON".into(), true));
