@@ -356,9 +356,10 @@ pub fn plan(map: &Map) -> Plan {
     };
     // RC-14, RC-7: the back and side walls stand full height; only the near wall (a wall with the room on its
     // north side) is cut low.
+    // A wall with any of the room north of it in its column is in front (the near wall, and the wall outside the
+    // map below it): cut low. Back and side walls have no room north of them.
     let height = |c: Cell| {
-        let n = Cell(c.0, c.1 - 1);
-        if map.in_bounds(n) && !band(n) { WALL_LOW } else { WALL_HIGH }
+        if (0..c.1.min(h)).any(|z| map.in_bounds(Cell(c.0, z)) && !band(Cell(c.0, z))) { WALL_LOW } else { WALL_HIGH }
     };
     for &c in &cells {
         if !band(c) {
@@ -449,42 +450,69 @@ pub fn plan(map: &Map) -> Plan {
         }
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
         // cells of stairs are their landing: floor.
-        let feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand).collect();
-        if feet.is_empty() {
+        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand).collect();
+        if all_feet.is_empty() {
             continue;
         }
-        let (x0, x1) = (feet.iter().map(|c| c.0).min().unwrap(), feet.iter().map(|c| c.0).max().unwrap());
-        let (z0, z1) = (feet.iter().map(|c| c.1).min().unwrap(), feet.iter().map(|c| c.1).max().unwrap());
-        // Stairs and floor coverings are laid exactly on their cells.
-        let inset = if stairs || info.class == Class::Cover { 0. } else { INSET };
-        let rect = Rect {
-            lo: [x0 as f32 - 0.5 + inset, z0 as f32 - 0.5 + inset],
-            hi: [x1 as f32 + 0.5 - inset, z1 as f32 + 0.5 - inset],
-        };
-        let edge = |d: Side| feet.iter().any(|&c| !feet.contains(&c.offset(d.step())) && band(c.offset(d.step())));
-        let front = if SOUTH_ONLY.contains(&n) || edge(Side::North) {
-            Side::South
-        } else if edge(Side::West) {
-            Side::East
-        } else if edge(Side::East) {
-            Side::West
-        } else {
-            Side::South
-        };
-        let stairs = stairs.then(|| {
-            // The landing: the open cell of the stairs beside the steps (its warp says up or down).
-            let landing = group.iter().copied().find(|&c| !blocked(c));
-            let up = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
-            let entry = landing
-                .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
-                .unwrap_or(front);
-            (up, entry)
-        });
-        let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
-        out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, stairs });
+        // RC-11: a piece whose cells are not a rectangle (a Center's counter round the nurse) is drawn as its
+        // rectangles, each a piece of its kind, so nothing stands over the open cells inside its outline.
+        let parts = if info.class == Class::Piece && !stairs { rectangles(&all_feet) } else { vec![all_feet] };
+        for feet in parts {
+            let (x0, x1) = (feet.iter().map(|c| c.0).min().unwrap(), feet.iter().map(|c| c.0).max().unwrap());
+            let (z0, z1) = (feet.iter().map(|c| c.1).min().unwrap(), feet.iter().map(|c| c.1).max().unwrap());
+            // Stairs and floor coverings are laid exactly on their cells.
+            let inset = if stairs || info.class == Class::Cover { 0. } else { INSET };
+            let rect = Rect {
+                lo: [x0 as f32 - 0.5 + inset, z0 as f32 - 0.5 + inset],
+                hi: [x1 as f32 + 0.5 - inset, z1 as f32 + 0.5 - inset],
+            };
+            let edge = |d: Side| feet.iter().any(|&c| !feet.contains(&c.offset(d.step())) && band(c.offset(d.step())));
+            let front = if SOUTH_ONLY.contains(&n) || edge(Side::North) {
+                Side::South
+            } else if edge(Side::West) {
+                Side::East
+            } else if edge(Side::East) {
+                Side::West
+            } else {
+                Side::South
+            };
+            let stairs = stairs.then(|| {
+                // The landing: the open cell of the stairs beside the steps (its warp says up or down).
+                let landing = group.iter().copied().find(|&c| !blocked(c));
+                let up = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
+                let entry = landing
+                    .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
+                    .unwrap_or(front);
+                (up, entry)
+            });
+            let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
+            out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, stairs });
+        }
     }
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c)).collect();
+    out
+}
+
+/// A set of cells as rectangles: from the first cell (row by row), as far right as the cells go, then as far down as
+/// the whole run goes; again with what is left.
+pub fn rectangles(cells: &[Cell]) -> Vec<Vec<Cell>> {
+    let mut left: Vec<Cell> = cells.to_vec();
+    left.sort_by_key(|c| (c.1, c.0));
+    let mut out = Vec::new();
+    while let Some(&first) = left.first() {
+        let mut x1 = first.0;
+        while left.contains(&Cell(x1 + 1, first.1)) {
+            x1 += 1;
+        }
+        let mut z1 = first.1;
+        while (first.0..=x1).all(|x| left.contains(&Cell(x, z1 + 1))) {
+            z1 += 1;
+        }
+        let rect: Vec<Cell> = (first.1..=z1).flat_map(|z| (first.0..=x1).map(move |x| Cell(x, z))).collect();
+        left.retain(|c| !rect.contains(c));
+        out.push(rect);
+    }
     out
 }
 
@@ -681,6 +709,18 @@ mod tests {
         }
     }
 
+    /// RC-11: a piece that is not a rectangle is drawn as its rectangles.
+    #[test]
+    fn a_piece_that_is_not_a_rectangle_is_its_rectangles() {
+        // A counter round the nurse: a row of seven with two arms of three and two above it.
+        let mut cells: Vec<Cell> = (4..=10).map(|x| Cell(x, 3)).collect();
+        cells.extend([Cell(4, 2), Cell(5, 2), Cell(6, 2), Cell(9, 2), Cell(10, 2)]);
+        let r = rectangles(&cells);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r.iter().map(|x| x.len()).sum::<usize>(), cells.len());
+        assert!(!r.iter().flatten().any(|c| *c == Cell(7, 2) || *c == Cell(8, 2)), "the nurse's cells stay open");
+    }
+
     /// V-8 (C-2): a new game starts where FireRed's does: Red's room, tile (6, 6), facing south, on an open cell.
     #[test]
     fn a_new_game_starts_in_reds_room() {
@@ -731,6 +771,9 @@ mod tests {
         assert_eq!(p.door_mats, vec![vec![Cell(4, 8), Cell(5, 8)]], "one mat on FireRed's mat cells (RC-16a)");
         // RC-14: the side wall runs to the back wall past the stairs' drawn top, with no gap.
         assert!(p.walls.iter().any(|b| b.height == WALL_HIGH && b.rect.covers(Cell(13, 1)) > 0.99), "the east wall beside the stairs' top");
+        // The wall outside the map below the near wall is low too, so the camera behind the player sees in.
+        assert!(p.walls.iter().any(|b| b.height == WALL_LOW && b.rect.covers(Cell(6, 10)) > 0.99), "below the near wall");
+        assert!(!p.walls.iter().any(|b| b.height == WALL_HIGH && b.rect.covers(Cell(6, 10)) > 0.), "nothing tall below the near wall");
         // RC-15: the rug under the table and the four chairs tucked against it.
         let rug = p.pieces.iter().find(|q| q.kind == "rug").expect("the rug");
         assert_eq!((rug.rect.lo, rug.rect.hi), ([3.5, 2.5], [9.5, 6.5]));
