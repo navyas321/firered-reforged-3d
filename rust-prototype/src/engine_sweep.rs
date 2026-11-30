@@ -488,6 +488,9 @@ fn soak(every_move: bool) {
     crate::engine::load_for_tests(all.clone());
     crate::engine::set_on(true);
     let n: u32 = std::env::var("SOAK_BATTLES").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
+    // SOAK_TURNS: the turns a battle may take before it counts as stuck (default 300).
+    let max_turns: u32 = std::env::var("SOAK_TURNS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+    let mut longest = (0u32, 0u32);
     // Legal teams: a kind with no move of today's data left (BEEDRILL's are all outside it) cannot battle.
     let legal: Vec<usize> = (0..data.species.len()).filter(|k| !data.species[*k].moves.is_empty()).collect();
     let mut claimed: Vec<String> = all.moves.keys().filter(|m| *m != "MOVE_NONE" && *m != battle::STRUGGLE && crate::engine::claims(&all, m, false)).cloned().collect();
@@ -523,10 +526,15 @@ fn soak(every_move: bool) {
         let max_pp: [Vec<u8>; 2] = [b.mons[0].pp.clone(), b.mons[1].pp.clone()];
         let setup = format!("#{i}: {} Lv{l0} {:?} against {} Lv{l1} {:?} ({})", data.species[k0].name, b.mons[0].moves, data.species[k1].name, b.mons[1].moves, if b.is_wild { "wild" } else { "trainer" });
         let mut ended = false;
-        for _ in 0..300 {
+        let mut turn = 0;
+        while turn < max_turns {
+            turn += 1;
             if let Some(w) = b.winner {
                 won += 1;
                 ended = true;
+                if turn > longest.1 {
+                    longest = (i, turn);
+                }
                 // The loser is the one with no HP left; 2 is an escape (TELEPORT, running), both still standing.
                 let consistent = match w {
                     0 => b.mons[1].hp == 0 && b.mons[0].hp > 0,
@@ -573,7 +581,7 @@ fn soak(every_move: bool) {
             }
         }
         if !ended {
-            faults.push(format!("{setup}: still going after 300 turns"));
+            faults.push(format!("{setup}: still going after {max_turns} turns"));
         }
     }
     crate::engine::set_on(false);
@@ -583,6 +591,7 @@ fn soak(every_move: bool) {
         if every_move { "every move the engine claims" } else { "the released moves" },
         faults.len()
     );
+    println!("  the longest battle: #{} with {} turns", longest.0, longest.1);
     for f in faults.iter().take(30) {
         println!("  {f}");
     }

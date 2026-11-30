@@ -2479,6 +2479,22 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(0))?;
                 }
             }
+            // Cmd_trysetencore (battle_script_commands.c 7642-7672): the target's last move (gLastMoves; not STRUGGLE,
+            // ENCORE or MIRROR MOVE) in its slot with PP, and no ENCORE yet: held to it for 3 to 6 turns (one draw);
+            // else to the label.
+            "trysetencore" => {
+                let t = r.foe;
+                let last = b.last_resulting_move[t].clone();
+                let slot = last.as_ref().filter(|m| !matches!(m.as_str(), "MOVE_STRUGGLE" | "MOVE_ENCORE" | "MOVE_MIRROR_MOVE")).and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
+                match slot {
+                    Some(i) if b.encored_move[t].is_none() && b.mons[t].pp[i] != 0 => {
+                        b.encored_move[t] = Some(b.mons[t].moves[i].clone());
+                        b.encore_pos[t] = i;
+                        b.encore_timer[t] = (b.rng.next() & 3) as u8 + 3;
+                    }
+                    _ => jump(&mut r, arg(0))?,
+                }
+            }
             // Cmd_settorment (battle_script_commands.c 8744-8755): to the label when already tormented.
             "settorment" => {
                 if b.mons[r.foe].status2 & STATUS2_TORMENT != 0 {
@@ -2979,8 +2995,8 @@ const BUILT: &[&str] = &[
     "selectfirstvalidtarget", "jumpifnexttargetvalid", "magnitudedamagecalculation",
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
-    // M3: DESTINY BOND, TAUNT, TORMENT.
-    "setdestinybond", "settaunt", "settorment",
+    // M3: DESTINY BOND, TAUNT, TORMENT, ENCORE.
+    "setdestinybond", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // M3: LEECH SEED and the trap's turns.
@@ -3271,7 +3287,23 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                 }
             }
         }
-        // ENDTURN_LOCK_ON (after DISABLE and ENCORE, not built): the sure hit's turns run down.
+        // ENDTURN_ENCORE (battle_util.c 998-1014): a move no longer in its slot lifts it silently; else a turn less,
+        // and at 0 or with its PP gone "X's ENCORE ended!".
+        if b.encore_timer[side] != 0 {
+            let pos = b.encore_pos[side];
+            if b.mons[side].moves.get(pos) != b.encored_move[side].as_ref() {
+                b.encored_move[side] = None;
+                b.encore_timer[side] = 0;
+            } else {
+                b.encore_timer[side] -= 1;
+                if b.encore_timer[side] == 0 || b.mons[side].pp[pos] == 0 {
+                    b.encored_move[side] = None;
+                    b.encore_timer[side] = 0;
+                    run_script(b, data, "BattleScript_EncoredNoMore", side, 0)?;
+                }
+            }
+        }
+        // ENDTURN_LOCK_ON (after DISABLE and ENCORE): the sure hit's turns run down.
         if b.mons[side].status3 & (0b11 << 3) != 0 {
             b.mons[side].status3 -= 1 << 3;
         }
@@ -4539,6 +4571,48 @@ old {:?}", new.log, old.log);
         c.taunt_timer[0] = 2;
         assert_eq!(says(&mut c), "RATTATA can't use GROWL after the TAUNT!");
         set_on(false);
+    }
+
+    /// M3: ENCORE: the target's last move for 3 to 6 turns; its other moves are limited (the AI's view and
+    /// STRUGGLE), its choice is made for it, and the end of turn says "ENCORE ended!"; it fails on a move not used.
+    #[test]
+    fn encore_holds_the_last_move_and_ends() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_ENCORE"), "{:?}", missing(&all, "MOVE_ENCORE", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_ENCORE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+        // Nothing used yet: it fails.
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.encored_move[1].is_none() && b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        if b.log.iter().any(|l| l.contains("missed")) {
+            return;
+        }
+        assert_eq!(b.encored_move[1].as_deref(), Some("MOVE_GROWL"), "{:?}", b.log);
+        assert!((3..=6).contains(&b.encore_timer[1]));
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY got an ENCORE!"), "{:?}", b.log);
+        assert_eq!(b.encore_slot(1), Some(0));
+        assert_eq!(b.ai_view().user_limited, [false, true, false, false], "TACKLE is ruled out");
+        assert!(b.ai_view().encored[0]);
+        // The end of turn counts it down to its line.
+        let turns = b.encore_timer[1];
+        b.log.clear();
+        for _ in 0..turns {
+            end_of_turn(&mut b, &all).unwrap();
+        }
+        assert!(b.encored_move[1].is_none() && b.encore_timer[1] == 0);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY's ENCORE ended!"), "{:?}", b.log);
+        // A switch clears it.
+        b.encored_move[1] = Some("MOVE_GROWL".into());
+        b.encore_timer[1] = 3;
+        let fresh = b.mons[1].clone();
+        b.switch_in(1, fresh);
+        assert!(b.encored_move[1].is_none() && b.encore_timer[1] == 0);
     }
 
     /// M3: TORMENT: the move used last cannot be chosen again (the AI's limited slot), until a switch; a second

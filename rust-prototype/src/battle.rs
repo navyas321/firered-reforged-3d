@@ -973,6 +973,8 @@ pub struct AiView {
     /// target has a disabled move.
     pub user_limited: [bool; 4],
     pub disabled: [bool; 2],
+    /// Whether each of user and target is held by ENCORE.
+    pub encored: [bool; 2],
     pub party_status: [[u32; 6]; 2],
     pub weather: u16,
     pub protect_uses: [u8; 2],
@@ -1365,9 +1367,9 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // Cmd_get_hold_effect (1743-1762) and Cmd_get_used_held_item (1813-1824): no item is held or
                     // used in a battle yet (items in battle come after M4), so HOLD_EFFECT_NONE and ITEM_NONE.
                     "get_hold_effect" | "get_used_held_item" => result = "0".into(),
-                    // Cmd_if_any_move_disabled_or_encored (1657-1684): DISABLE from the battle; ENCORE is not built.
+                    // Cmd_if_any_move_disabled_or_encored (1657-1684): DISABLE and ENCORE from the battle.
                     "if_any_move_disabled" => jump = view.disabled[usize::from(a[0] != "AI_USER")],
-                    "if_any_move_encored" => jump = false,
+                    "if_any_move_encored" => jump = view.encored[usize::from(a[0] != "AI_USER")],
                     // Cmd_get_weather (1385-1397): the last of rain, sandstorm, sun and hail that is on; with none
                     // the result is left as it was.
                     "get_weather" => {
@@ -1649,6 +1651,14 @@ pub struct Battle {
     /// gDisableStructs[].tauntTimer: TAUNT's turns left (no move without power while it runs).
     #[serde(default)]
     pub taunt_timer: [u8; 2],
+    /// gDisableStructs[].encoredMove, encoredMovePos and encoreTimer: the move ENCORE holds a side to, its slot,
+    /// and its turns left.
+    #[serde(default)]
+    pub encored_move: [Option<String>; 2],
+    #[serde(default)]
+    pub encore_pos: [usize; 2],
+    #[serde(default)]
+    pub encore_timer: [u8; 2],
     /// gProtectStructs[].physicalDmg / specialDmg and who dealt them (physicalBattlerId, specialBattlerId): the HP
     /// the last physical and special hit of this turn took from each side (COUNTER, MIRROR COAT, REVENGE). Today's
     /// rules record them at their damage too. Physical or special by the move's type (IS_TYPE_PHYSICAL), or by
@@ -1834,6 +1844,9 @@ impl Battle {
             disabled_move: [None, None],
             disable_timer: [0; 2],
             taunt_timer: [0; 2],
+            encored_move: [None, None],
+            encore_pos: [0; 2],
+            encore_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1898,6 +1911,9 @@ impl Battle {
             disabled_move: [None, None],
             disable_timer: [0; 2],
             taunt_timer: [0; 2],
+            encored_move: [None, None],
+            encore_pos: [0; 2],
+            encore_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1958,6 +1974,9 @@ impl Battle {
             disabled_move: [None, None],
             disable_timer: [0; 2],
             taunt_timer: [0; 2],
+            encored_move: [None, None],
+            encore_pos: [0; 2],
+            encore_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -2504,6 +2523,9 @@ impl Battle {
         self.disabled_move[side] = None;
         self.disable_timer[side] = 0;
         self.taunt_timer[side] = 0;
+        self.encored_move[side] = None;
+        self.encore_pos[side] = 0;
+        self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
         self.last_resulting_move[side] = None;
         self.locked_move[side] = None;
@@ -2572,6 +2594,7 @@ impl Battle {
             turn: self.turn,
             user_limited: std::array::from_fn(|i| i < self.mons[1].moves.len() && self.is_limited(1, i)),
             disabled: [self.disabled_move[1].is_some(), self.disabled_move[0].is_some()],
+            encored: [self.encored_move[1].is_some(), self.encored_move[0].is_some()],
             alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
             party_status: [1, 0].map(|side| {
                 let mut all = [u32::MAX; 6];
@@ -2615,9 +2638,19 @@ impl Battle {
     fn no_usable_move(&self, side: usize) -> bool {
         (0..self.mons[side].moves.len()).all(|i| self.mons[side].pp[i] == 0 || self.is_limited(side, i))
     }
-    /// Whether DISABLE, TORMENT or TAUNT rules out slot `i` of `side` (CheckMoveLimitations without PP).
+    /// Whether DISABLE, TORMENT, TAUNT or ENCORE rules out slot `i` of `side` (CheckMoveLimitations without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
-        self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i)
+        self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
+    }
+    /// ENCORE in CheckMoveLimitations (battle_util.c 394-396): while it runs, every move but the encored one.
+    fn is_encored_out(&self, side: usize, i: usize) -> bool {
+        self.encore_timer[side] != 0 && self.mons[side].moves.get(i) != self.encored_move[side].as_ref()
+    }
+    /// The slot ENCORE chooses for `side` (HandleTurnActionSelectionState, battle_main.c 3155-3160; the move
+    /// still in its slot, 3994-3997).
+    pub(crate) fn encore_slot(&self, side: usize) -> Option<usize> {
+        let id = self.encored_move[side].as_ref()?;
+        (self.mons[side].moves.get(self.encore_pos[side]) == Some(id)).then_some(self.encore_pos[side])
     }
     /// Whether TORMENT keeps slot `i` of `side` from use: the move it used last (gLastMoves, here
     /// last_resulting_move: no called move is built, so gChosenMove is gCurrentMove), never STRUGGLE.
@@ -2919,7 +2952,11 @@ impl Battle {
         let slot = match self.locked_slot(1) {
             Some(slot) => slot,
             None if self.no_usable_move(1) => self.take_struggle(1),
-            None => self.foe_choice(data)?,
+            // The opponent's AI chooses (its draws are made) before ENCORE's move replaces the choice.
+            None => {
+                let chosen = self.foe_choice(data)?;
+                self.encore_slot(1).unwrap_or(chosen)
+            }
         };
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
@@ -3116,11 +3153,15 @@ impl Battle {
         }
         let player_locked = self.locked_slot(0);
         // AreAllMovesUnusable (battle_util.c 405-424): with no move it can use, the player is told so and STRUGGLES
-        // (HandleAction_UseMove, battle_main.c 3983-3988), whatever was chosen.
+        // (HandleAction_UseMove, battle_main.c 3983-3988), whatever was chosen. Else ENCORE chooses its move
+        // (battle_main.c 3155-3160), with no selection and so no refusal; a locked move goes before both.
+        let encored = if player_locked.is_none() && !self.no_usable_move(0) { self.encore_slot(0) } else { None };
         let player_slot = match player_locked {
             None if self.no_usable_move(0) => self.take_struggle(0),
-            _ => player_locked.unwrap_or(player_slot),
+            None => encored.unwrap_or(player_slot),
+            Some(slot) => slot,
         };
+        let player_locked = player_locked.or(encored);
         if player_slot >= self.mons[0].moves.len() || (player_locked.is_none() && self.mons[0].pp[player_slot] == 0) {
             return Err("That move has no PP".into());
         }
@@ -3148,7 +3189,10 @@ impl Battle {
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
             None if self.no_usable_move(1) => self.take_struggle(1),
-            None => self.foe_choice(data)?,
+            None => {
+                let chosen = self.foe_choice(data)?;
+                self.encore_slot(1).unwrap_or(chosen)
+            }
         };
         let slots = [player_slot, enemy_slot];
         self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone())];
