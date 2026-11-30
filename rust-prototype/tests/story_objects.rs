@@ -169,8 +169,13 @@ fn the_report_lists_trainers_by_sight_and_the_pairs() {
         assert_eq!(list(r, "sight_zero").iter().map(s).collect::<Vec<_>>(), zero, "{id}: sight 0");
         let listed: Vec<(String, String)> = list(r, "pairs").iter().map(|p| (s(&p["script"]), s(&p["trainer"]))).collect();
         assert_eq!(listed, pairs, "{id}: pairs");
+        // Every pair's trainer has its number from opponents.h (the importer reports a miss instead of stopping).
+        for p in list(r, "pairs") {
+            assert!(p["number"].as_u64().is_some(), "{id}: no number for {}", p["trainer"]);
+        }
     }
     assert_eq!(report["totals"]["trainers"]["pairs"].as_u64().unwrap() as usize, pairs_total.len());
+    assert_eq!(list(&report["totals"]["trainers"], "unresolved").len(), 0, "trainers with no number");
 }
 
 /// SO-3, test 4: clones stay out, and each clone's own object exists in its map (and is imported where that map

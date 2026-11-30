@@ -605,7 +605,7 @@ def trainers(m):
         if sight=='0':out['sight_zero'].append(o['script'])
         body=scripts.get(o['script']) or TRAINER_SCRIPTS.get(o['script'],'')
         b=re.search(r'trainerbattle_(?:rematch_)?double\s+(\w+)',body)
-        if b:out['pairs'].append(dict(script=o['script'],trainer=b.group(1),number=TRAINER_NUMBERS[b.group(1)],at=o['at']))
+        if b:out['pairs'].append(dict(script=o['script'],trainer=b.group(1),number=TRAINER_NUMBERS.get(b.group(1)),at=o['at']))
     out['by_sight']=dict(sorted(out['by_sight'].items(),key=lambda kv:int(kv[0])))
     return out
 report={m['id']:dict(count(m),trainers=trainers(m)) for m in maps}
@@ -617,7 +617,9 @@ for r in report.values():
 totals['trainers']=dict(count=sum(by_sight.values()),by_sight=dict(sorted(by_sight.items(),key=lambda kv:int(kv[0]))),
                         sight_zero=sum(len(r['trainers']['sight_zero']) for r in report.values()),
                         pair_objects=sum(len(r['trainers']['pairs']) for r in report.values()),
-                        pairs=len({p['number'] for r in report.values() for p in r['trainers']['pairs']}))
+                        pairs=len({p['trainer'] for r in report.values() for p in r['trainers']['pairs']}),
+                        # A trainer constant opponents.h does not define by a plain number: reported, never a stop.
+                        unresolved=sorted({p['trainer'] for r in report.values() for p in r['trainers']['pairs'] if p['number'] is None}))
 (ROOT/'data/world-report.json').write_text(json.dumps(dict(totals=totals,maps=report),indent=2)+'\n',encoding='utf-8')
 print('Kept',totals['objects'],'objects (',totals['flagged'],'with a flag,',totals['flags'],'flags),',totals['clones'],'clones left out,',
       totals['hidden_items'],'hidden items,',totals['coord_events'],'coord events;',totals['trainers']['count'],'trainers',
