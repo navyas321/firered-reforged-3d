@@ -2260,7 +2260,24 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.obeys = true;
                 // The end of Cmd_attackcanceler (battle_script_commands.c 896-905): a protected target makes the
                 // move miss (CURSE only for a GHOST, a two-turn move only on its second turn); the multi-turn move
-                // ends. No double battle (LIGHTNING ROD), MAGIC COAT or SNATCH yet.
+                // ends. No double battle (LIGHTNING ROD) or SNATCH yet.
+                // MAGIC COAT (868-874): the target's bounceMove and a FLAG_MAGIC_COAT_AFFECTED move: a PRESSURE user
+                // takes one more PP of the target's MAGIC COAT (PressurePPLose), the bounce is used up, and
+                // BattleScript_MagicCoatBounce runs (BattleScriptPushCursor: attackcanceler again after it, with the
+                // user and the target changed places by setmagiccoattarget).
+                if r.foe != actor
+                    && b.bounce_move[r.foe]
+                    && data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAGIC_COAT_AFFECTED"))
+                {
+                    if b.mons[actor].ability == 46 {
+                        if let Some(j) = b.mons[r.foe].moves.iter().position(|m| m == "MOVE_MAGIC_COAT") {
+                            b.mons[r.foe].pp[j] = b.mons[r.foe].pp[j].saturating_sub(1);
+                        }
+                    }
+                    b.bounce_move[r.foe] = false;
+                    then(&mut r, Then::CursorCall("BattleScript_MagicCoatBounce"))?;
+                    continue;
+                }
                 let two_turns = matches!(
                     r.mv.effect.as_str(),
                     "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE"
@@ -3496,6 +3513,22 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
             }
+            // Cmd_trysetmagiccoat (9144-9157): the user is its own target; moving last it jumps (fails), else its
+            // bounce is up for the rest of the turn.
+            "trysetmagiccoat" => {
+                r.foe = actor;
+                if !r.foe_moves_later {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    b.bounce_move[actor] = true;
+                }
+            }
+            // VARIOUS_SET_MAGIC_COAT_TARGET (6073-6080): the bounced move's target becomes its user and the old user
+            // its target (one battler a side: no FOLLOW ME). The rest of the run goes on with the two changed.
+            "setmagiccoattarget" => {
+                std::mem::swap(&mut r.actor, &mut r.foe);
+                return interpret(b, data, r, slot);
+            }
             // Cmd_tryimprison (9019-9057): one up already, it jumps (fails); else PRESSURE on the other side takes one
             // more PP of IMPRISON (PressurePPLoseOnUsingImprison, battle_util.c 105-134), and IMPRISON is set when
             // the user shares a move with the other side, or it fails (generation 3).
@@ -3606,7 +3639,7 @@ const BUILT: &[&str] = &[
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
     // M3: DESTINY BOND, TAUNT, TORMENT, ENCORE.
-    "setdestinybond", "trysetgrudge", "tryimprison", "settaunt", "settorment", "trysetencore",
+    "setdestinybond", "trysetgrudge", "tryimprison", "trysetmagiccoat", "setmagiccoattarget", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
@@ -5883,6 +5916,37 @@ old {:?}", new.log, old.log);
         run_move(&mut b2, &all, 0, 0).unwrap();
         run_move(&mut b2, &all, 1, 0).unwrap();
         assert!(b2.mons[1].hp > 0);
+    }
+
+    /// Engine tail: MAGIC COAT (Cmd_trysetmagiccoat, attackcanceler 868-874, BattleScript_MagicCoatBounce): moving
+    /// last it fails; up, the foe's GROWL comes back at the foe, with FireRed's lines, the user's ATTACK untouched.
+    #[test]
+    fn magic_coat_bounces_a_status_move_back() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_MAGIC_COAT"), "{:?}", missing(&all, "MOVE_MAGIC_COAT", BUILT));
+        let fresh = || {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_MAGIC_COAT"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b
+        };
+        // Moving last: it fails.
+        let mut last = fresh();
+        run_move(&mut last, &all, 0, 0).unwrap();
+        assert!(!last.bounce_move[0]);
+        assert!(last.log.iter().any(|l| l == "But it failed!"), "{:?}", last.log);
+        // Moving first: up, and the foe's GROWL comes back.
+        let mut b = fresh();
+        run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+        assert!(b.bounce_move[0], "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(!b.bounce_move[0]);
+        assert_eq!((b.mons[0].stages[0], b.mons[1].stages[0]), (6, 5), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY's GROWL was bounced back by MAGIC COAT!"), "{:?}", b.log);
+        assert_eq!(b.log.iter().filter(|l| l.contains("used GROWL!")).count(), 1, "{:?}", b.log);
     }
 
     /// Engine tail: IMPRISON (Cmd_tryimprison, CANCELLER_IMPRISONED, CheckMoveLimitations): it fails with no shared
