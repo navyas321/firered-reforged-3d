@@ -57,8 +57,9 @@ def test_the_smallest_step_puts_the_pair_on_a_mirror_edge():
 
 
 def test_a_tie_waits_for_its_fine_tune_row():
-    # Centre 1.5: edges 1.0 and 2.0 are as near. Without a row nothing changes.
-    m, d, dec = made_up(translate=1.0)
+    # Centre 1.5 (eyes at 1.12..1.48 and 1.52..1.88, not on the picture's half lines): edges 1.0 and 2.0 are as near.
+    # Without a row nothing changes.
+    m, d, dec = made_up(right=(0.06, 0.24), left=(0.26, 0.44), translate=1.0)
     out, rep = run(m, d, dec)
     assert out == {} and rep[0]['state'] == 'tie' and sorted(rep[0]['steps']) == [-0.5, 0.5], rep
     import model_tuning
@@ -83,10 +84,16 @@ def test_mirror_equal_pairs_and_one_frame_pictures_are_never_touched():
     m, d, dec = made_up(right=(0.764, 0.98), left=(1.02, 1.236), translate=1.0)
     out, rep = run(m, d, dec)
     assert out == {} and rep[0]['state'] == 'equal' and rep[0]['mismatch_before'] == 0.0, rep
-    # One frame across (scale 1): the picture holds both eyes, each drawn in its own half (JIGGLYPUFF).
-    m, d, dec = made_up(scale=1.0, translate=1.0)
-    out, rep = run(m, d, dec)
-    assert out == {} and rep[0]['state'] == 'one picture, two drawn eyes', rep
+    # One picture, two drawn eyes (D-313), by the materials' own numbers: JIGGLYPUFF's layout at scale 1 spans
+    # [1.0, 1.5], one eye in each quarter; KOFFING's at scale 2 spans [1.0, 2.0], one eye in each half.
+    for kw in (dict(scale=1.0, translate=1.0),
+               dict(scale=2.0, translate=1.0, right=(0.008, 0.242), left=(0.258, 0.492))):
+        m, d, dec = made_up(**kw)
+        out, rep = run(m, d, dec)
+        assert out == {} and rep[0]['state'] == 'one picture, two drawn eyes', (kw, rep)
+    # GASTLY's numbers (translate 1.75) span 1.78..2.72: not on the half lines, so not two drawn eyes.
+    m, _, dec = made_up()
+    assert not char2glb.two_drawn_eyes(m, char2glb.eye_pairs(m, dec)[0])
 
 
 def test_a_person_never_reaches_the_rule():

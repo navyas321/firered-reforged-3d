@@ -546,16 +546,45 @@ def frames_read(m, texdir, pair, k, rest, flip_v):
     return frozenset(int(x) for x, c in zip(vals, counts) if c >= 0.02 * len(f))
 
 
+# How near (in the colour coordinate, a share of the picture) an eye pair's span must come to the picture's half lines.
+HALF_LINE = 0.03
+
+
+def two_drawn_eyes(m, pair):
+    """EY-10's "one picture, two drawn eyes" (D-313): as the materials' own numbers place them (raw * ColorUVScale +
+    ColorUVTranslate, the same scale and translate for both eyes), the pair spans a stretch of the picture whose two
+    ends lie on the picture's half lines (multiples of half the picture, within HALF_LINE), and each eye lies in its own
+    half of that stretch: the picture holds the two eyes side by side, each drawn in place. KOFFING: [1.0, 2.0], one eye
+    in each half of the picture; JIGGLYPUFF and WIGGLYTUFF: [1.0, 1.5], one eye in each quarter."""
+    kl, kr, ax = pair['left'], pair['right'], pair['axis']
+    ml, mr = m['materials'][kl], m['materials'][kr]
+    keys = (('ColorUVScaleU', 'ColorUVTranslateU'), ('ColorUVScaleV', 'ColorUVTranslateV'))[ax]
+    own = lambda x: (x['values'].get(keys[0], 1.0), x['values'].get(keys[1], 0.0))
+    if own(ml) != own(mr):
+        return False
+    s, t = own(ml)
+    span = {k: (min(u[ax] for u in pair['raw'][k]) * s + t, max(u[ax] for u in pair['raw'][k]) * s + t) for k in (kl, kr)}
+    lo, hi = min(a for a, _ in span.values()), max(b for _, b in span.values())
+    ends = [round(lo * 2) / 2, round(hi * 2) / 2]
+    if abs(lo - ends[0]) > HALF_LINE or abs(hi - ends[1]) > HALF_LINE or ends[1] - ends[0] < 0.5 - 1e-9:
+        return False
+    mid = (ends[0] + ends[1]) / 2
+    first, second = sorted(span.values())
+    return first[1] <= mid + HALF_LINE and second[0] >= mid - HALF_LINE
+
+
 def eye_pair_rests(m, texdir, flip_v, decoded=None, pack=None):
     """EY-10 over a Pokemon model (D-306, as ruled): {material index: (tu, tv)} for the eyes of every pair the rule
     moves, and a report (one dict per pair with its numbers and its state):
     - 'equal': mirror-equal at EY-4's rest; left alone, byte for byte.
-    - 'one picture, two drawn eyes': not mirror-equal, but the picture is one frame across the pair's axis (colour
-      scale under 2 there): it holds both eyes, each drawn in its own half (JIGGLYPUFF, WIGGLYTUFF); left alone.
+    - 'one picture, two drawn eyes': not mirror-equal, because the picture holds the two eyes side by side, each drawn
+      in place (two_drawn_eyes: JIGGLYPUFF, WIGGLYTUFF, KOFFING, D-313); left alone.
+    - 'one frame': not mirror-equal, but the picture is one frame across the pair's axis (colour scale under 2 there);
+      left alone and listed.
     - 'same frame': not mirror-equal, yet both eyes read the same frames; left alone and listed.
     - 'moved': the two eyes read different frames; both move by the one smallest step that puts the pair's written
       centre on a mirror edge (an integer of the colour coordinate), and the pair is then mirror-equal (GASTLY, MEOWTH).
-    - 'tie': two steps are as small (KOFFING: centre 1.5); the rule does not choose. A fine-tune row (eye_pair_step,
+    - 'tie': two steps are as small (MEOWTH: centre 2.5); the rule does not choose. A fine-tune row (eye_pair_step,
       part "<left>/<right>") names the step, which must be one of the tied steps ('moved by row'); without a row the
       pair is left alone and waits for one.
     - 'listed': the step does not make the pair mirror-equal; left alone, for the fine-tune table (FT-1)."""
@@ -578,8 +607,11 @@ def eye_pair_rests(m, texdir, flip_v, decoded=None, pack=None):
         if before <= PAIR_SHARE:
             rec['state'] = 'equal'
             continue
-        if int(round(s)) < 2:
+        if two_drawn_eyes(m, pair):
             rec['state'] = 'one picture, two drawn eyes'
+            continue
+        if int(round(s)) < 2:
+            rec['state'] = 'one frame'
             continue
         fl, fr = frames_read(m, texdir, pair, kl, rests[kl], flip_v), frames_read(m, texdir, pair, kr, rests[kr], flip_v)
         rec['frames'] = [sorted(fl), sorted(fr)]
