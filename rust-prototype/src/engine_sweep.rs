@@ -447,8 +447,8 @@ fn sweep_one_move_at_a_time() {
 /// Proof 6, the soak (design section 4; gate line 5 at a small size, FireRed original only): random legal
 /// battles of released kinds with their own moves at random levels, wild or a trainer's, the player choosing at
 /// random among its moves with PP, fixed seeds, the new engine on, no window. None may panic or stop with an
-/// error, none may go on past 300 turns, and HP and PP stay in range. A side out of PP ends a battle and is
-/// counted (STRUGGLE is not built). SOAK_BATTLES sets how many (default 2000).
+/// error, none may go on past 300 turns, and HP and PP stay in range. A side out of PP STRUGGLES (BL-3091), so
+/// that is no ending; the turns it happens in are counted. SOAK_BATTLES sets how many (default 2000).
 #[test]
 #[ignore = "by hand: the gate before M4 (proof 6)"]
 fn soak_firered_original() {
@@ -485,21 +485,14 @@ fn soak_firered_original() {
                 break;
             }
             let usable: Vec<usize> = (0..b.mons[0].moves.len()).filter(|s| b.mons[0].pp[*s] > 0).collect();
-            if usable.is_empty() {
+            if usable.is_empty() || b.mons[1].pp.iter().all(|p| *p == 0) {
                 no_pp += 1;
-                ended = true;
-                break;
             }
-            let slot = usable[pick.next() as usize % usable.len()];
+            let slot = if usable.is_empty() { 0 } else { usable[pick.next() as usize % usable.len()] };
             turns_played += 1;
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.play(&data, slot))) {
                 Err(_) => {
                     faults.push(format!("{setup}: panicked"));
-                    ended = true;
-                    break;
-                }
-                Ok(Err(e)) if e.contains("Struggle") || e.contains("exhausted") => {
-                    no_pp += 1;
                     ended = true;
                     break;
                 }
@@ -523,7 +516,7 @@ fn soak_firered_original() {
     }
     crate::engine::set_on(false);
     println!("
-=== soak, FireRed original, new engine: {n} battles, {turns_played} turns; {won} won, {no_pp} ended out of PP; {} faults ===", faults.len());
+=== soak, FireRed original, new engine: {n} battles, {turns_played} turns; {won} won, {no_pp} turns with a side out of PP; {} faults ===", faults.len());
     for f in faults.iter().take(30) {
         println!("  {f}");
     }
