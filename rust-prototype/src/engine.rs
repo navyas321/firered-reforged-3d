@@ -10430,6 +10430,33 @@ old {:?}", new.log, old.log);
         run_move(&mut b, &all, 1, 0).unwrap();
         assert_eq!((b.mons[1].species.as_str(), b.forced_switch[1]), ("Spearow", Some(1)), "{:?}", b.log);
     }
+    /// BATON PASS keeps what SwitchInClearSetData keeps for it: a SUBSTITUTE with its HP, the PERISH SONG count, and
+    /// the foe the passer trapped stays trapped; a plain send-in clears all three.
+    #[test]
+    fn baton_pass_keeps_the_substitute_the_perish_count_and_the_trap() {
+        let (d, all) = data();
+        let set_up = || {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_BATON_PASS"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_SPLASH"], &all);
+            b.mons[0].status2 |= 1 << 24;
+            b.mons[0].status3 |= 1 << 5;
+            (b.substitute_hp[0], b.perish_timer[0]) = (11, 2);
+            b.mons[1].status2 |= 1 << 26;
+            b
+        };
+        let incoming = mon(&d, "Pidgey", 18, &["MOVE_GUST"], &all);
+        let mut b = set_up();
+        b.enter_passing(0, incoming.clone());
+        assert_eq!((b.substitute_hp[0], b.mons[0].status2 & (1 << 24) != 0), (11, true), "the SUBSTITUTE passes");
+        assert_eq!((b.perish_timer[0], b.mons[0].status3 & (1 << 5) != 0), (2, true), "the PERISH count passes");
+        assert_ne!(b.mons[1].status2 & (1 << 26), 0, "the foe stays trapped");
+        let mut b = set_up();
+        b.enter(0, incoming);
+        assert_eq!((b.substitute_hp[0], b.perish_timer[0], b.mons[0].status2 & (1 << 24), b.mons[0].status3 & (1 << 5)), (0, 0, 0, 0));
+        assert_eq!(b.mons[1].status2 & (1 << 26), 0, "a plain send-in frees the foe");
+    }
 
     /// E-1b, TRANSFORM (Cmd_transformdataexecution 7398-7440): the user takes the target's kind, five stats (not HP),
     /// moves (PP at most 5), stages, ability and types; nothing of it reaches the party Pokemon (its own stats, moves and
