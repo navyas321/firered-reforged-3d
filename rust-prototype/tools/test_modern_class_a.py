@@ -277,6 +277,20 @@ def test_an_effect_s_own_fixed_chance_is_taken_when_the_move_has_none():
     m2 = dict(m, secondary={'chance': 30, 'status': 'par'})
     assert ca.row(m2, 'EFFECT_PARALYZE_HIT', 'zap', 'gen9', set(), {'EFFECT_TRAP': 100})['secondaryEffectChance'] == 30
 
+
+def test_shares_and_a_second_secondary_ride_on_the_row():
+    base = {'type': 'Fire', 'category': 'Physical', 'basePower': 65, 'accuracy': 95, 'pp': 15, 'target': 'normal',
+            'flags': {'protect': 1, 'contact': 1}}
+    fang = dict(base, name='Hot Bite', secondaries=[{'chance': 10, 'status': 'brn'}, {'chance': 10, 'volatileStatus': 'flinch'}])
+    assert ca.effect_of(fang) == ('EFFECT_BURN_HIT', None)
+    assert ca.row(fang, 'EFFECT_BURN_HIT', 'hotbite', 'gen9')['extra_secondaries'] == [{'effect': 'flinch', 'chance': 10}]
+    kiss = dict(base, name='Sweet Sip', drain=[3, 4])
+    assert ca.effect_of(kiss) == ('EFFECT_ABSORB', None) and ca.row(kiss, 'EFFECT_ABSORB', 'sweetsip', 'gen9')['drain'] == [3, 4]
+    smash = dict(base, name='Rock Butt', recoil=[1, 2])
+    assert ca.effect_of(smash) == ('EFFECT_RECOIL', None) and ca.row(smash, 'EFFECT_RECOIL', 'rockbutt', 'gen9')['recoil'] == [1, 2]
+    two_status = dict(base, name='Mixed', secondaries=[{'chance': 10, 'status': 'brn'}, {'chance': 10, 'status': 'par'}])
+    assert ca.effect_of(two_status)[0] is None
+
 if __name__ == '__main__':
     tests = [f for n, f in sorted(globals().items()) if n.startswith('test_')]
     for t in tests:

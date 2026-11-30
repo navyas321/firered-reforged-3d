@@ -712,6 +712,9 @@ fn compare(op: &str, x: usize, y: usize) -> Option<bool> {
 struct Run {
     /// MA-3 part 1: an added trapping move's place in gTrappingMoves (Modern's table), so its own line is chosen.
     trap_chooser: Option<usize>,
+    /// MA-3 part 2b: an added move's drain and recoil shares where they are not FireRed's (its row).
+    drain_share: Option<[i64; 2]>,
+    recoil_share: Option<[i64; 2]>,
     pc: usize,
     stack: Vec<usize>,
     actor: usize,
@@ -1682,7 +1685,10 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         // RECOIL_25 (TAKE DOWN, STRUGGLE) and RECOIL_33 (DOUBLE-EDGE): a share of what the hit took, at least 1.
         // MB-5 (b.modern_fractions): the newest games' share, rounded to the nearest (recoil_share).
         14 | 38 => {
-            r.damage = if b.modern_fractions {
+            r.damage = if let Some([n, d]) = r.recoil_share {
+                // MA-3 part 2b: an added move's own share (HEAD SMASH 1/2), at least 1.
+                round_share(r.hp_dealt, n, d).max(1)
+            } else if b.modern_fractions {
                 recoil_share(&r.move_id, effect, r.hp_dealt, b.mons[r.actor].stats[0])
             } else {
                 i64::from((r.hp_dealt / if effect == 14 { 4 } else { 3 }).max(1))
@@ -1735,6 +1741,9 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     let mv = move_of(data, &move_id)?;
     let mut r = new_run(pc, actor, move_id, mv, foe_moves_later);
     r.trap_chooser = data.string_tables.get("gTrappingMoves").and_then(|t| t.iter().position(|m| *m == r.move_id));
+    if let Some(row) = data.moves.get(&r.move_id) {
+        (r.drain_share, r.recoil_share) = (row.drain, row.recoil);
+    }
     // GetMoveTarget (battle_util.c): a MOVE_TARGET_USER move's target is its user (REST's sleep check reads it).
     if data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER") {
         r.foe = actor;
@@ -1807,11 +1816,77 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
         modern_stockpile(b, actor, pile);
         modern_extra_boosts(b, actor, &move_id, before, &r.out);
     }
+    row_stat_changes(b, data, &r)?;
+    row_secondaries(b, data, &r)?;
     // HandleAction_ActionFinished (battle_main.c 4468-4469): the user's own record of what landed on it ends with
     // its action (the user as the run left it: MAGIC COAT and SNATCH change it).
     b.last_landed[r.actor] = None;
     b.last_hit_type[r.actor] = 0;
     Ok(r.out)
+}
+
+/// MA-3 part 2b: an added move's second secondary (its row's extra_secondaries: the fangs' flinch), rolled apart
+/// ("secondary", as the simulator rolls each of a move's secondaries) after the script when the hit landed, and
+/// given through SetMoveEffect with FireRed's own checks (SHIELD DUST, a substitute, INNER FOCUS, the target still to
+/// move this turn).
+fn row_secondaries(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
+    let Some(row) = data.moves.get(&r.move_id).filter(|m| !m.extra_secondaries.is_empty()) else {
+        return Ok(());
+    };
+    if r.out.result & NO_EFFECT != 0 || !r.out.hit {
+        return Ok(());
+    }
+    for x in &row.extra_secondaries {
+        let effect = match x.effect.as_str() {
+            "flinch" => 8, // MOVE_EFFECT_FLINCH
+            other => return Err(format!("{}: extra secondary {other} is not built", r.move_id)),
+        };
+        if b.rng.told("secondary", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 >= u16::from(x.chance) {
+            continue;
+        }
+        let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+        (s.foe, s.move_id, s.foe_moves_later, s.effect) = (r.foe, r.move_id.clone(), r.foe_moves_later, effect);
+        let _ = set_move_effect(b, &mut s, false, false)?;
+    }
+    Ok(())
+}
+
+/// MA-3 part 2 (MM-4): an added move's extra stat changes (its row's extra_stat_changes; Modern's rows only), after
+/// its script, when the move worked (a damaging move hit; a status move had effect). A chance is one roll for all of
+/// them, as one secondary ("secondary"). Each goes through ChangeStatBuffs: the user's own changes are certain
+/// (AFFECTS_USER | CERTAIN), the target's are a move's effect on it (SHIELD DUST, CLEAR BODY and MIST stop them), and
+/// FireRed's line follows from gStatUpStringIds or gStatDownStringIds, "won't go higher" included.
+fn row_stat_changes(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
+    let Some(row) = data.moves.get(&r.move_id).filter(|m| !m.extra_stat_changes.is_empty()) else {
+        return Ok(());
+    };
+    let worked = r.out.result & NO_EFFECT == 0 && (row.power == 0 || r.out.hit);
+    if !worked {
+        return Ok(());
+    }
+    let mut rolled: Option<bool> = None;
+    for c in &row.extra_stat_changes {
+        if c.chance != 0 {
+            let on = *rolled.get_or_insert_with(|| b.rng.told("secondary", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 < u16::from(c.chance));
+            if !on {
+                continue;
+            }
+        }
+        let side = if c.user { r.actor } else { r.foe };
+        if b.mons[side].hp == 0 {
+            continue;
+        }
+        let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+        (s.foe, s.move_id) = (r.foe, r.move_id.clone());
+        let flags = if c.user { AFFECTS_USER | CERTAIN } else { 0 };
+        let (changed, _) = change_stat_buffs(b, &mut s, c.stages, c.stat, flags, "");
+        if changed || s.chooser == 2 {
+            let table = if c.stages > 0 { "gStatUpStringIds" } else { "gStatDownStringIds" };
+            let id = data.string_tables.get(table).and_then(|t| t.get(s.chooser)).cloned().ok_or_else(|| format!("no line {} in {table}", s.chooser))?;
+            say(b, data, &id, &s)?;
+        }
+    }
+    Ok(())
 }
 
 /// MB-8: the stat changes the newest games added to FireRed's moves, after FireRed's own (Showdown moves.ts): GROWTH
@@ -1865,6 +1940,8 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         chooser: 0,
         foe_moves_later,
         trap_chooser: None,
+        drain_share: None,
+        recoil_share: None,
         stat: (0, 0),
         buff1: String::new(),
         buff2: String::new(),
@@ -3112,7 +3189,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_negativedamage (battle_script_commands.c): half the HP the hit took back, at least 1 (ABSORB,
             // MEGA DRAIN, GIGA DRAIN, LEECH LIFE, DREAM EATER).
             // MB-5 (b.modern_fractions): half rounded to the nearest (Showdown battle.ts drain, generation 5 on).
-            "negativedamage" => r.damage = -(if b.modern_fractions { round_share(r.hp_dealt, 1, 2) } else { i64::from(r.hp_dealt / 2) }).max(1),
+            // MA-3 part 2b: an added move's own share (DRAINING KISS 3/4), rounded as the newest games round.
+            "negativedamage" => {
+                r.damage = -(match r.drain_share {
+                    Some([n, d]) => round_share(r.hp_dealt, n, d),
+                    None if b.modern_fractions => round_share(r.hp_dealt, 1, 2),
+                    None => i64::from(r.hp_dealt / 2),
+                })
+                .max(1)
+            }
             // Cmd_setprotectlike (battle_script_commands.c 6221): the uses in a row start again unless the last
             // move tried was PROTECT, DETECT or ENDURE; it works when a draw is at most sProtectSuccessRates[uses]
             // and the user is not the turn's last to act (the draw is made either way). Past four uses FireRed
@@ -8785,6 +8870,99 @@ old {:?}", new.log, old.log);
         let (b, log) = go("MOVE_INFESTATION", "MOVE_GROWL", &|_| {});
         assert!(log.iter().any(|l| l == "Foe CHARMANDER was infested by BULBASAUR!"), "{log:?}");
         assert_ne!(b.mons[1].status2 & (0b111 << 13), 0);
+    }
+
+    /// MA-3 part 2 (MM-4): an added move's extra stat changes after its script, with FireRed's lines. CLOSE COMBAT's
+    /// own DEFENSE and SP. DEF drops after its hit; CHARGE BEAM's SP. ATK by its 70 in a hundred (told on, then off);
+    /// TEARFUL LOOK lowers ATTACK (its FireRed effect) then SP. ATK (the extra); SHIELD DUST stops ACID SPRAY's drop.
+    #[test]
+    fn extra_stat_changes_run_after_the_script_with_firered_s_lines() {
+        let (d, fire) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), fire.with_modern_numbers().unwrap());
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 6);
+            (b.flags, b.split) = (3, true);
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Charmander", 30, &["MOVE_GROWL"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let flat: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            (b, flat)
+        };
+        let (b, log) = go("MOVE_CLOSE_COMBAT", &|_| {});
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (5, 5), "{log:?}");
+        assert!(log.iter().any(|l| l == "BULBASAUR's DEFENSE fell!"), "{log:?}");
+        assert!(log.iter().any(|l| l == "BULBASAUR's SP. DEF fell!"), "{log:?}");
+        let charge = |on: bool| {
+            battle::tell(serde_json::Map::from_iter([
+                ("secondary".to_string(), serde_json::json!(on)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("hit".to_string(), serde_json::json!(true)),
+                ("damage".to_string(), serde_json::json!("high")),
+            ]));
+            let (b, _) = go("MOVE_CHARGE_BEAM", &|_| {});
+            let _ = battle::untell();
+            b.mons[0].stages[3]
+        };
+        assert_eq!((charge(true), charge(false)), (7, 6));
+        let (b, log) = go("MOVE_TEARFUL_LOOK", &|_| {});
+        assert_eq!((b.mons[1].stages[0], b.mons[1].stages[3]), (5, 5), "{log:?}");
+        let (b, _) = go("MOVE_ACID_SPRAY", &|b| b.mons[1].ability = 19);
+        assert_eq!(b.mons[1].stages[4], 6);
+        let (b, _) = go("MOVE_ACID_SPRAY", &|_| {});
+        assert_eq!(b.mons[1].stages[4], 4);
+    }
+
+    /// MA-3 part 2b: DRAINING KISS gives back three quarters of what it took; HEAD SMASH takes half back as recoil;
+    /// FIRE FANG's flinch is its own roll after the burn's (told on: the slower target flinches).
+    #[test]
+    fn shares_and_a_second_secondary_from_the_row() {
+        let (d, fire) = data();
+        let (d, all) = (d.with_modern_numbers().unwrap(), fire.with_modern_numbers().unwrap());
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 6);
+            (b.flags, b.split, b.modern_fractions) = (3, true, true);
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Charmander", 30, &["MOVE_GROWL"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            prep(&mut b);
+            b.log.clear();
+            let out = run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            (b, out)
+        };
+        // Every roll told: a hit, no critical hit, the highest damage, no secondary.
+        let told = || {
+            battle::tell(serde_json::Map::from_iter([
+                ("secondary".to_string(), serde_json::json!(false)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("hit".to_string(), serde_json::json!(true)),
+                ("damage".to_string(), serde_json::json!("high")),
+            ]))
+        };
+        told();
+        let (b, _) = go("MOVE_DRAINING_KISS", &|b| b.mons[0].hp = 1);
+        let _ = battle::untell();
+        let dealt = 999 - b.mons[1].hp;
+        assert_eq!(i64::from(b.mons[0].hp), 1 + round_share(dealt, 3, 4));
+        told();
+        let (b, _) = go("MOVE_HEAD_SMASH", &|b| (b.mons[0].stats[0], b.mons[0].hp) = (999, 999));
+        let _ = battle::untell();
+        let dealt = 999 - b.mons[1].hp;
+        assert_eq!(i64::from(999 - b.mons[0].hp), round_share(dealt, 1, 2).max(1));
+        let flinch = |on: bool| {
+            battle::tell(serde_json::Map::from_iter([
+                ("secondary".to_string(), serde_json::json!(on)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("hit".to_string(), serde_json::json!(true)),
+                ("damage".to_string(), serde_json::json!("high")),
+            ]));
+            let (b, _) = go("MOVE_FIRE_FANG", &|_| {});
+            let _ = battle::untell();
+            b.mons[1].status2 & (1 << 3) != 0
+        };
+        assert_eq!((flinch(true), flinch(false)), (true, false));
     }
 
     /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)
