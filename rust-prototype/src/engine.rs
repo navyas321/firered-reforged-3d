@@ -601,7 +601,8 @@ fn args_built(op: &str, args: &[String]) -> bool {
         "accuracycheck" => matches!(a(1), "ACC_CURR_MOVE" | "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON"),
         "copyarraywithindex" => a(0) == "gBattlerAttacker" && a(1) == "gBattlerByTurnOrder" && a(2) == "gBattleCommunication",
         "jumpifabilitypresent" => a(0).starts_with("ABILITY_"),
-        "copyword" => a(0) == "gBattleMoveDamage" && matches!(a(1), "gHpDealt" | "sBIDE_DMG"),
+        "copyword" => (a(0) == "gBattleMoveDamage" && matches!(a(1), "gHpDealt" | "sBIDE_DMG" | "sPAINSPLIT_HP"))
+            || (a(0) == "gHpDealt" && a(1) == "gBattleMoveDamage"),
         "manipulatedamage" => matches!(a(0), "0" | "1" | "2" | "DMG_CHANGE_SIGN" | "DMG_RECOIL_FROM_MISS" | "DMG_DOUBLED"),
         "copybyte" => {
             (a(0) == "gBattlerTarget" && a(1) == "sBATTLER")
@@ -690,6 +691,8 @@ struct Run {
     dynamic_power: u16,
     /// gBattleScripting.bideDmg: what BIDE gives back.
     bide_damage: i64,
+    /// gBattleScripting.painSplitHp: what PAIN SPLIT takes from (or gives to) the target (Cmd_painsplitdmgcalc).
+    painsplit_hp: i64,
     /// HITMARKER_OBEYS: set where Cmd_attackcanceler has passed its stops (battle_script_commands.c 864); the
     /// move counts as the one used (MOVEEND_UPDATE_LAST_MOVES) only then.
     obeys: bool,
@@ -1636,6 +1639,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         sync_effect: 0,
         twoturn: 0,
         bide_damage: 0,
+        painsplit_hp: 0,
         dynamic_power: 0,
         obeys: false,
         miss_type: 0,
@@ -2531,6 +2535,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "copyword" => match (arg(0), arg(1)) {
                 ("gBattleMoveDamage", "gHpDealt") => r.damage = i64::from(r.hp_dealt),
                 ("gBattleMoveDamage", "sBIDE_DMG") => r.damage = r.bide_damage,
+                // PAIN SPLIT's second half: the target's share (Cmd_painsplitdmgcalc stored it).
+                ("gBattleMoveDamage", "sPAINSPLIT_HP") => r.damage = r.painsplit_hp,
+                // ENDEAVOR keeps its damage across the accuracy check and typecalc (gHpDealt is FireRed's s32).
+                ("gHpDealt", "gBattleMoveDamage") => r.hp_dealt = r.damage.clamp(0, i64::from(u16::MAX)) as u16,
                 _ => return Err(format!("{}: copyword {} {} is not built yet", r.move_id, arg(0), arg(1))),
             },
             // Cmd_adjustsetdamage: FOCUS BAND and ENDURE only, neither in a battle yet.
@@ -2752,6 +2760,29 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_dmgtolevel: the damage is the user's level (SEISMIC TOSS, NIGHT SHADE).
             "dmgtolevel" => r.damage = i64::from(b.mons[actor].level),
+            // Cmd_setdamagetohealthdifference (ENDEAVOR): fails when the target has no more HP than the user; else the
+            // damage is the difference.
+            "setdamagetohealthdifference" => {
+                let (target, user) = (b.mons[r.foe].hp, b.mons[actor].hp);
+                if target <= user {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    r.damage = i64::from(target - user);
+                }
+            }
+            // Cmd_painsplitdmgcalc (PAIN SPLIT): fails against a substitute; else both end at the mean of their HP
+            // (rounded down): the user's change now (gBattleMoveDamage, negative heals), the target's kept for the
+            // script's copyword (gBattleScripting.painSplitHp). gSpecialStatuses' dmg 0xFFFF only keeps COUNTER and
+            // MIRROR COAT from reading it, which no built path does from here.
+            "painsplitdmgcalc" => {
+                if b.mons[r.foe].status2 & (1 << 24) != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    let mean = (i64::from(b.mons[actor].hp) + i64::from(b.mons[r.foe].hp)) / 2;
+                    r.painsplit_hp = i64::from(b.mons[r.foe].hp) - mean;
+                    r.damage = i64::from(b.mons[actor].hp) - mean;
+                }
+            }
             // Cmd_friendshiptodamagecalculation: RETURN's power is friendship x 10 / 25, FRUSTRATION's (255 -
             // friendship) x 10 / 25 (0 leaves the move's own power, as gDynamicBasePower 0 does).
             "friendshiptodamagecalculation" => {
@@ -3400,6 +3431,8 @@ const BUILT: &[&str] = &[
     "setdestinybond", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
+    // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
+    "setdamagetohealthdifference", "painsplitdmgcalc",
     // M3: LEECH SEED and the trap's turns.
     "setseeded", "copyword", "manipulatedamage",
     // M3: THRASH, PETAL DANCE, OUTRAGE.
@@ -7484,6 +7517,52 @@ old {:?}", new.log, old.log);
     /// REFRESH clears a poison, burn or paralysis with its line, and fails with none. PSYCH UP copies the
     /// target's stages. OVERHEAT always lowers the user's SP. ATK by two after its hit. ANCIENT POWER raises
     /// all five of the user's stats one in ten times.
+    /// Engine tail (D-308 4): ENDEAVOR brings the target down to the user's HP (a hit: GHOST is immune, and it fails
+    /// when the target has no more HP than the user); PAIN SPLIT sets both to the mean of their HP, rounded down,
+    /// with FireRed's line, and fails against a substitute.
+    #[test]
+    fn endeavor_and_pain_split() {
+        let (d, all) = data();
+        for m in ["MOVE_ENDEAVOR", "MOVE_PAIN_SPLIT"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let go = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.mons[0].stats[0] = 200;
+            b.mons[1].stats[0] = 300;
+            (b.mons[0].hp, b.mons[1].hp) = (40, 250);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+            (b, log)
+        };
+        // ENDEAVOR: 250 down to 40.
+        let (b, log) = go("MOVE_ENDEAVOR", &|_| {});
+        assert_eq!((b.mons[0].hp, b.mons[1].hp), (40, 40), "{log:?}");
+        // The target at or under the user's HP: it fails, nothing changes.
+        let (b, log) = go("MOVE_ENDEAVOR", &|b| b.mons[1].hp = 40);
+        assert_eq!((b.mons[1].hp, log.last().map(String::as_str)), (40, Some("But it failed!")));
+        // A GHOST target is not affected (typecalc).
+        let (b, log) = go("MOVE_ENDEAVOR", &|b| b.mons[1].types = [7, 7]);
+        assert_eq!(b.mons[1].hp, 250, "{log:?}");
+        // PAIN SPLIT: (40 + 250) / 2 = 145 each; the user can go past nothing, the target down.
+        let (b, log) = go("MOVE_PAIN_SPLIT", &|_| {});
+        assert_eq!((b.mons[0].hp, b.mons[1].hp), (145, 145), "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("The battlers shared their pain!"));
+        // Rounded down: (40 + 251) / 2 = 145; and a user with more HP gives some away.
+        let (b, _) = go("MOVE_PAIN_SPLIT", &|b| b.mons[1].hp = 251);
+        assert_eq!((b.mons[0].hp, b.mons[1].hp), (145, 145));
+        let (b, _) = go("MOVE_PAIN_SPLIT", &|b| (b.mons[0].hp, b.mons[1].hp) = (180, 20));
+        assert_eq!((b.mons[0].hp, b.mons[1].hp), (100, 100));
+        // A target behind a substitute: it fails.
+        let (b, log) = go("MOVE_PAIN_SPLIT", &|b| b.mons[1].status2 |= 1 << 24);
+        assert_eq!((b.mons[0].hp, b.mons[1].hp, log.last().map(String::as_str)), (40, 250, Some("But it failed!")));
+    }
+
     #[test]
     fn super_fang_refresh_psych_up_overheat_and_ancient_power() {
         let (d, all) = data();
