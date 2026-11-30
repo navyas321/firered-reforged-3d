@@ -1,0 +1,48 @@
+name: Report a problem
+description: Something in the game looks wrong, is stuck, or does not work.
+title: "Problem: "
+labels: ["report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. If you came here from the game's **SEND IT** button, the report's text is already copied: click in the box **The report** and paste it (Ctrl+V). Then drag `picture.png` from the report's folder onto the box.
+
+        Please do not attach any game file: no ROM, no key, and nothing made from one. A report from the game holds none.
+  - type: input
+    id: kind
+    attributes:
+      label: What kind of problem
+      description: LOOKS WRONG, STUCK OR CANNOT GO ON, WRONG TEXT OR NUMBER, SOUND, CONTROLS or SOMETHING ELSE.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown on the game's first screen and in OPTION.
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Build
+      description: The game fills this in. Leave it empty if you do not know it.
+  - type: input
+    id: place
+    attributes:
+      label: Where in the game
+      description: The place you were in, for example ROUTE 1.
+  - type: textarea
+    id: report
+    attributes:
+      label: The report
+      description: Paste the text of report.txt here, and drag picture.png onto this box. Without a report from the game, say what you did, what you saw and what you expected.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything to add
+      description: What you were doing just before, and whether it happens every time.
