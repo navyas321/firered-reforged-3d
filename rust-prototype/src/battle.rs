@@ -1869,6 +1869,10 @@ pub struct Battle {
     /// and MonGainEVs' caps count only then (today's rules are not patched, D-221).
     #[serde(skip)]
     pub exp_items: bool,
+    /// The EXP. SHARE rule row is ON (D-297 ES-2): the field shares with the whole team, and the held EXP. SHARE does
+    /// nothing (ES-4). Set by the field with the counts above.
+    #[serde(skip)]
+    pub team_share: bool,
     /// gBattleStruct->moneyMultiplier 2: ITEMEFFECT_ON_SWITCH_IN's DOUBLE_PRIZE (battle_util.c 2535-2537) for any battler
     /// holding an AMULET COIN that came in, either side, at the start or later; it stays for the battle (D-275).
     #[serde(default)]
@@ -2179,6 +2183,7 @@ impl Battle {
             bench_exp_shares: 0,
             exp_share_holder: 0,
             exp_items: false,
+            team_share: false,
             fled: false,
             prize_doubled: false,
             catch_rate: 0,
@@ -2268,6 +2273,7 @@ impl Battle {
             bench_exp_shares: 0,
             exp_share_holder: 0,
             exp_items: false,
+            team_share: false,
             fled: false,
             prize_doubled: false,
             catch_rate: 0,
@@ -2345,6 +2351,7 @@ impl Battle {
             bench_exp_shares: 0,
             exp_share_holder: 0,
             exp_items: false,
+            team_share: false,
             fled: false,
             prize_doubled: false,
             catch_rate,
@@ -3291,8 +3298,10 @@ impl Battle {
         // The benched participants and holders are the field's (exp_share, exp_share_holder).
         let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self));
         let held = engine.and_then(|all| crate::engine::mon_held(all, &self.mons[0])).filter(|h| crate::engine_items::built(Some(h)));
+        // Under the EXP. SHARE row ON the item does nothing (ES-4): no holder halves anyone's share.
+        let held = held.filter(|h| !(self.team_share && h.effect == "HOLD_EFFECT_EXP_SHARE"));
         let holds_share = self.mons[0].hp > 0 && held.as_ref().is_some_and(|h| h.effect == "HOLD_EFFECT_EXP_SHARE");
-        let via_exp_share = if engine.is_some() { self.bench_exp_shares + u32::from(holds_share) } else { 0 };
+        let via_exp_share = if engine.is_some() && !self.team_share { self.bench_exp_shares + u32::from(holds_share) } else { 0 };
         let (share, share_exp) = crate::engine_items::exp_shares(base_exp, standing, via_exp_share);
         (self.exp_share, self.exp_share_holder, self.exp_items) = (share, share_exp, engine.is_some());
         let gain = crate::engine_items::exp_gained(share, share_exp, true, held.as_ref(), !self.is_wild);

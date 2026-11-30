@@ -1,0 +1,6 @@
+{
+  "_about": "The game's own event flags: facts FireRed never had to remember, kept in the save's flag bits among numbers FireRed leaves unused (no change to the save's format). One list, here and nowhere else: each row a name, its number, what it means and the design that asked for it. src/game_flags.rs reads it; its tests fail the build when a number is listed twice or when FireRed's scripts or source data use a listed number. A feature that needs a flag of its own adds its row here.",
+  "flags": [
+    {"name": "FLAG_GAME_LUCKY_EGG_FROM_OAKS_AIDE", "number": "0x4A7", "firered": "FLAG_UNUSED_0x4A7", "meaning": "Oak's aide on Route 15 handed the LUCKY EGG in place of the EXP. SHARE (EXP. SHARE row ON)", "design": "RULES-modern-mechanics.md ES-5 (D-297, BL-3114)"}
+  ]
+}
