@@ -33,6 +33,10 @@ switch ($Do) {
         Set-Content -Encoding ascii $mark 'x'
         [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended (test run)'); exit 3
     }
+    # LG-19: exit -1073740791 (0xC0000409) is any abort of the game. With no allocation line it is a failure; with the
+    # line it is out of memory.
+    'abort' { exit -1073740791 }
+    'alloc' { [Console]::Error.WriteLine('memory allocation of 1048576 bytes failed'); exit -1073740791 }
     # Exit code 3 for another reason is not a lost device: no second try.
     'three' { exit 3 }
 }
@@ -44,7 +48,7 @@ $wrong = @()
 try {
     # 'lost-early' is 'lost-once' with the pause after a start in force: the game has ended before the pause
     # is over, as a real lost start does, and its exit code must still be read.
-    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick', 'lost-once', 'lost-early', 'lost-twice', 'three'
+    $cases = 'crash', 'nothing', 'other-build', 'old-start', 'elsewhere', 'pass', 'dirty', 'dirty-quick', 'lost-once', 'lost-early', 'lost-twice', 'three', 'abort', 'alloc'
     foreach ($case in $cases) {
         $stamp = if ($case -like 'dirty*') { "$commit-dirty-0123456789ab" } else { $commit }
         $do = if ($case -like 'dirty*') { 'pass' } elseif ($case -eq 'lost-early') { 'lost-once' } else { $case }
@@ -75,6 +79,10 @@ try {
         $said = if ($passed) { 'passed' } else { "failed ($why)" }
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         Write-Output ('{0,-12} {1}' -f $case, $said)
+        if ($case -eq 'abort' -and -not $passed -and (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1MB -ge 4) {
+            if ($why -match 'OUT OF MEMORY' -or $why -notmatch 'team-smoke failed') { $wrong += "abort: exit -1073740791 with no allocation line and plenty of commit must be a failure, not out of memory ($why)" }
+        }
+        if ($case -eq 'alloc' -and -not $passed -and $why -notmatch 'OUT OF MEMORY') { $wrong += "alloc: the allocation line must be reported as out of memory ($why)" }
     }
     # At most two at once (LG-19): five stand-ins that each stay for two seconds, started side by side, each
     # noting how many are alive when it starts. More than two alive means the runner's slots do not hold.

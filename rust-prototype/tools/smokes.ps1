@@ -6,8 +6,8 @@
 #   ./tools/smokes.ps1 -Parallel 1                                   # one at a time
 #   ./tools/smokes.ps1 -Only 'team-smoke','pad-smoke' -Quick         # what tools/quick.ps1 does
 # Memory (BL-3133): a game starts only with 6 GB of commit free (it waits, up to 20 minutes); a run that dies
-# with 'memory allocation ... failed' in its kept errors log, or with exit -1073740791 (0xC0000409, LG-19), is reported
-# OUT OF MEMORY, never as a pass or a smoke failure, and the set exits 1. Each game holds about 3 GB, so two at a time by default.
+# with 'memory allocation ... failed' in its kept errors log, or with under 2 GB of commit free when it ended, is reported
+# OUT OF MEMORY, never as a pass or a smoke failure, and the set exits 1 (exit -1073740791 alone is a failure). Each game holds about 3 GB, so two at a time by default.
 # The set is one heavy job under the machine lock (tools/pc-lock.ps1, LG-19).
 param(
     [string]$Exe,
@@ -151,8 +151,10 @@ while ($pending.Count -or $running) {
         $row.message = if ($out) { $out.message } else { 'the job returned nothing' }
         if ($row.message -match 'exit code (-?\d+)') { $row.exit_code = [int]$Matches[1] }
         $kept = if ($row.message -match 'kept: \*\.(failed-[\d-]+)\.\* in (.+?)\)') { Get-ChildItem $Matches[2] -Filter "*errors.$($Matches[1])*" -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
-        # LG-19: exit -1073740791 (0xC0000409) is out of memory too, as is the allocation line.
-        $allocFailed = ($kept -and (Select-String -Path $kept.FullName -Pattern 'memory allocation of \d+ bytes failed' -Quiet)) -or $row.exit_code -eq -1073740791
+        # Out of memory only with the allocation line in the kept errors log, or with free commit under 2 GB when the run
+        # ended (run-smoke.ps1 says it in the message). Exit -1073740791 alone is a game abort: a failure.
+        $endGb = if ($row.message -match 'free commit at its end: ([\d.]+) GB') { [double]$Matches[1] } else { Get-FreeCommitGB }
+        $allocFailed = ($kept -and (Select-String -Path $kept.FullName -Pattern 'memory allocation of \d+ bytes failed' -Quiet)) -or $endGb -lt 2
         if ($allocFailed) {
             $line = "$($s.Label) OUT OF MEMORY (not a smoke result; free commit $($entry.free) GB at its start, $(Get-FreeCommitGB) GB now): $($row.message)"
             $row.out_of_memory = $true

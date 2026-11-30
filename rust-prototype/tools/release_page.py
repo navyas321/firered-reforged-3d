@@ -350,7 +350,7 @@ def main(argv):
     a = ap.parse_args(argv)
     split = lambda s: [x.strip() for x in s.split(',') if x.strip()]
     if a.cmd == 'worklist':
-        files = open(a.files, encoding='utf-8').read().splitlines()
+        files = open(a.files, encoding='utf-8-sig').read().splitlines()
         print(json.dumps(worklist(files, a.old, a.new, split(a.kinds), split(a.screens), a.max_kinds)))
     elif a.cmd == 'screens':
         print(json.dumps(SCREENS))
