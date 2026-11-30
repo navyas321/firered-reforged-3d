@@ -33,13 +33,17 @@ pub(super) struct StageState {
     spawned: bool,
     started: f32,
     shake: f32,
-    hp: Option<[u16; 2]>,
+    /// The director's hit count last seen (the camera shakes when a hit is shown, WS-2).
+    shake_seen: u32,
+    /// The camera's blend towards the side view (0 the main view, 1 the attacker's side), and the side.
+    side_k: f32,
+    side: usize,
 }
 
 impl StageState {
     /// The stage camera is moving on purpose: the intro sweep (it ends 2.2 s in) or a hit shake.
     pub(super) fn animating(&self, now: f32) -> bool {
-        self.spawned && (now - self.started < 2.3 || now - self.shake < 0.4)
+        self.spawned && (now - self.started < 2.3 || now - self.shake < 0.4 || (self.side_k > 0.01 && self.side_k < 0.99))
     }
 }
 
@@ -87,8 +91,14 @@ pub(super) fn ball(
         return;
     };
     *v = Visibility::Inherited;
-    let from = spot(0) + Vec3::new(0.3, 1.1, 0.);
-    let rest = spot(1) + Vec3::new(0., 0.13, 0.35);
+    // The ball is thrown from the side that owns it and lands in front of the Pokemon it holds (a catch: the player's
+    // ball, the foe's Pokemon; a send-out: the trainer's ball, its own Pokemon).
+    let from = match director.player.ball_from {
+        0 => spot(0) + Vec3::new(0.3, 1.1, 0.),
+        _ => spot(1) + Vec3::new(0.3, 1.4, -1.6),
+    };
+    let side = director.player.ball_side.min(1);
+    let rest = spot(side) + Vec3::new(0., 0.13, if side == 1 { 0.35 } else { -0.35 });
     match b {
         Ball::Flying(k) => {
             let arc = (k * std::f32::consts::PI).sin() * 1.2;
@@ -122,6 +132,7 @@ pub(super) fn update(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     balls: Query<Entity, With<BallPart>>,
+    director: Res<super::battle_director::Director>,
 ) {
     // The ball exists once, hidden until a catch plays.
     if balls.is_empty() {
@@ -148,21 +159,17 @@ pub(super) fn update(
         }
         state.spawned = true;
         state.started = time.elapsed_secs();
-        state.hp = None;
+        state.shake_seen = director.player.shake_serial;
     } else if !want && state.spawned {
         for e in &parts {
             c.entity(e).despawn();
         }
         state.spawned = false;
     }
-    if want {
-        let hp = [screen.battle.mons[0].hp, screen.battle.mons[1].hp];
-        if let Some(old) = state.hp {
-            if hp[0] < old[0] || hp[1] < old[1] {
-                state.shake = time.elapsed_secs();
-            }
-        }
-        state.hp = Some(hp);
+    // A hit the director shows shakes the camera (nothing guesses it from the HP).
+    if want && director.player.shake_serial != state.shake_seen {
+        state.shake_seen = director.player.shake_serial;
+        state.shake = time.elapsed_secs();
     }
 }
 
@@ -171,7 +178,8 @@ pub(super) fn camera(
     p: Res<Preferences>,
     screen: Res<battle_screen::Screen>,
     stages: Res<Stages>,
-    state: Res<StageState>,
+    mut state: ResMut<StageState>,
+    director: Res<super::battle_director::Director>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
 ) {
@@ -197,8 +205,26 @@ pub(super) fn camera(
     let k = ((t - 0.6) / 1.6).clamp(0., 1.);
     let k = k * k * (3. - 2. * k);
     let mut eye = intro_eye.lerp(eye, k);
-    let look = intro_look.lerp(look, k);
-    // Idle drift and a short shake when anyone loses HP.
+    let mut look = intro_look.lerp(look, k);
+    // The three views (WS-4): the main one, the attacker's side while its clip plays, and back for the hit. The camera
+    // moves only as the director's events change the view, and eases there.
+    let (want_side, side) = match director.player.view {
+        Some(super::battle_director::View::Side(s)) => (1., s),
+        _ => (0., state.side),
+    };
+    state.side = side;
+    let rate = 1. - (-time.delta_secs() * 7.).exp();
+    state.side_k += (want_side - state.side_k) * rate;
+    if state.side_k > 0.001 {
+        let a = spot(side);
+        let target = spot(1 - side);
+        let dir = (target - a).with_y(0.).normalize_or_zero();
+        let side_eye = a - dir * 1.7 + Vec3::new(1.2, 0.85, 0.);
+        let side_look = a.lerp(target, 0.4) + Vec3::Y * 0.5;
+        eye = eye.lerp(side_eye, state.side_k);
+        look = look.lerp(side_look, state.side_k);
+    }
+    // Idle drift and a short shake when a hit is shown.
     eye += Vec3::new((t * 0.35).sin() * 0.25, (t * 0.5).sin() * 0.05, 0.);
     let since = time.elapsed_secs() - state.shake;
     if since < 0.35 {

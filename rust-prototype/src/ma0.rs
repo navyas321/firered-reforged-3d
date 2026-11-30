@@ -282,6 +282,15 @@ pub fn rules_modern(case: &Value) -> bool {
 
 /// Runs one case; Err names the first roll the case did not fix.
 pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<Value, String> {
+    run_case_shown(case, data, all, None)
+}
+
+/// A turn's show: the script commands that showed something, in the order the scripts ran them, and the events the
+/// battle left (0.11.0 W-1, WS-6), with the log lines of that turn.
+pub type TurnShow = (Vec<&'static str>, Vec<crate::show::ShowEvent>, Vec<String>);
+
+/// `run_case`, also giving each turn's show to `sink` (the proof that no show command is dropped).
+pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut sink: Option<&mut Vec<TurnShow>>) -> Result<Value, String> {
     // Kinds by the simulator's id (lower case, letters and digits), as run-case.js prints them.
     let names = [norm(case["p1"]["species"].as_str().unwrap_or("")), norm(case["p2"]["species"].as_str().unwrap_or(""))];
     let mut b = Battle::new(data, 1);
@@ -302,6 +311,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.modern_types = rules_modern(case);
     b.modern_details = rules_modern(case);
     b.log.clear();
+    b.show_trace = sink.as_ref().map(|_| Vec::new());
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
     battle::tell(first);
@@ -331,6 +341,10 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
             return Err(format!("turn {}: {e}", i + 1));
         }
         played?;
+        if let Some(sink) = sink.as_deref_mut() {
+            let trace = b.show_trace.as_mut().map(std::mem::take).unwrap_or_default();
+            sink.push((trace, b.show_events(), b.log.clone()));
+        }
         // A turn that starts a new log (Battle::play clears it, log_starts counts) is all of it; one that adds to
         // the last turn's is what follows. Reading `from` on a cleared log lost a later turn's lines (D-308 4).
         let from = if b.log_starts != starts { 0 } else { from.min(b.log.len()) };
@@ -546,6 +560,151 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         let log = |t: usize| out["turns"][t]["log"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().replace('\n', " ")).collect::<Vec<_>>();
         assert!(log(0).iter().any(|l| l == "GEODUDE used TELEPORT!"), "{:?}", log(0));
         assert!(log(1).iter().any(|l| l == "GEODUDE used TELEPORT!") && log(1).iter().any(|l| l.contains("used MEAN LOOK!")), "{:?}", log(1));
+    }
+
+    /// 0.11.0 W-1, WS-6: what one case's turns showed names exactly the commands the scripts ran (none dropped), keeps
+    /// every line of the log in its place, and each health bar ends where the HP really went.
+    fn check_show(name: &str, turns: &[super::TurnShow]) -> Vec<String> {
+        use crate::show::ShowEvent;
+        let mut faults = Vec::new();
+        for (i, (trace, events, log)) in turns.iter().enumerate() {
+            let named: Vec<&str> = events.iter().filter_map(ShowEvent::command).collect();
+            if &named != trace {
+                faults.push(format!("{name} turn {}: the scripts ran {trace:?}, the events name {named:?}", i + 1));
+            }
+            let lines: Vec<&String> = events.iter().filter_map(|e| if let ShowEvent::Line { text, .. } = e { Some(text) } else { None }).collect();
+            if lines.len() != log.len() || lines.iter().zip(log).any(|(a, b)| *a != b) {
+                faults.push(format!("{name} turn {}: the lines {lines:?} are not the log {log:?}", i + 1));
+            }
+            // A bar that plays ends where the next data update of that side says (Cmd_healthbarupdate then Cmd_datahpupdate).
+            for (k, e) in events.iter().enumerate() {
+                if let ShowEvent::HealthBarUpdate { side, from, to, plays: true, .. } = e {
+                    let data = events[k + 1..].iter().find_map(|d| match d {
+                        ShowEvent::DataHpUpdate { side: s, from: f, to: t, substitute: false, .. } if s == side => Some((*f, *t)),
+                        _ => None,
+                    });
+                    if data != Some((*from, *to)) {
+                        faults.push(format!("{name} turn {}: the bar of side {side} runs {from} to {to}, the HP went {data:?}", i + 1));
+                    }
+                }
+            }
+        }
+        faults
+    }
+
+    fn replay(dir: &std::path::Path, modern: bool, faults: &mut Vec<String>, count: &mut (usize, usize)) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if path.is_dir() {
+                replay(&path, modern, faults, count);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let Some(case) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).filter(|c| c["turns"].is_array()) else { continue };
+            if super::rules_modern(&case) != modern {
+                continue;
+            }
+            let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+            let mut data = crate::battle::Data::source();
+            let mut all = all;
+            if modern {
+                data = data.with_modern_numbers().unwrap();
+                all = all.with_modern_numbers().unwrap();
+            }
+            crate::engine::enable(all.clone());
+            let mut sink = Vec::new();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            // A case the engine cannot play yet (an error) is not this proof's: the comparison reports it.
+            if super::run_case_shown(&case, &data, &all, Some(&mut sink)).is_err() {
+                count.1 += 1;
+                continue;
+            }
+            count.0 += 1;
+            faults.extend(check_show(&name, &sink));
+        }
+    }
+
+    /// The comparison cases, replayed under FireRed's rules: no show command is dropped. SHOW_CASES names the folder
+    /// (the harness's `cases`, the default is the sibling `showdown-src`); the inline cases always run.
+    #[test]
+    fn show_events_drop_no_script_command() {
+        let mut faults = Vec::new();
+        let mut count = (0, 0);
+        let rolls = |damage: &str, hit: bool| serde_json::json!({ "hit": hit, "crit": false, "damage": damage, "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+        let inline = [
+            // A physical move, a special move, a status move on itself, a stat drop on the other side, a miss.
+            ("tackle", "Rattata", "tackle", "Pidgey", true),
+            ("ember", "Charmander", "ember", "Bulbasaur", true),
+            ("harden", "Squirtle", "harden", "Pidgey", true),
+            ("growl", "Rattata", "growl", "Pidgey", true),
+            ("miss", "Rattata", "tackle", "Pidgey", false),
+            ("faint", "Charmander", "scratch", "Caterpie", true),
+        ];
+        for (name, mine, mv, foe, hit) in inline {
+            let level = if name == "faint" { 50 } else { 20 };
+            let foe_level = if name == "faint" { 3 } else { 20 };
+            let case = serde_json::json!({ "name": name, "rules": "firered", "p1": { "species": mine, "level": level, "moves": [mv, "splash"] },
+                "p2": { "species": foe, "level": foe_level, "moves": ["tackle"] },
+                "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls("high", hit) }, { "p1": "move 1", "p2": "move 1", "rolls": rolls("low", hit) }] });
+            let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+            crate::engine::enable(all.clone());
+            let mut sink = Vec::new();
+            let out = super::run_case_shown(&case, &crate::battle::Data::source(), &all, Some(&mut sink));
+            assert!(out.is_ok(), "{name}: {out:?}");
+            assert!(!sink.is_empty());
+            faults.extend(check_show(name, &sink));
+            // The turn showed its moves: an attack animation for a move that landed, none for the miss.
+            let first = &sink[0].1;
+            let attacks = first.iter().filter(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { plays: true, .. })).count();
+            assert_eq!(attacks > 0, hit, "{name}: {first:?}");
+            // FireRed's own order for a hit (BattleScript_EffectHit): the "used" line, the attacker's clip, the sound, the
+            // target's hurt, the bar, the data (attackstring, attackanimation, waitanimation, effectivenesssound,
+            // hitanimation, waitstate, healthbarupdate, datahpupdate), whatever the player's side.
+            if name == "tackle" || name == "ember" {
+                let names: Vec<&str> = first.iter().filter_map(crate::show::ShowEvent::command).collect();
+                let expect = ["attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "datahpupdate"];
+                let mut at = 0;
+                for want in expect {
+                    at += names[at..].iter().position(|n| *n == want).unwrap_or_else(|| panic!("{name}: {want} after {at} in {names:?}")) + 1;
+                }
+                // The attacker's clip is the move's own kind (WS-3): TACKLE physical, EMBER special.
+                let class = first.iter().find_map(|e| if let crate::show::ShowEvent::AttackAnimation { class, side: 0, .. } = e { Some(*class) } else { None });
+                let want = if name == "tackle" { crate::show::AttackClass::Physical } else { crate::show::AttackClass::Special };
+                assert_eq!(class, Some(want), "{name}: {first:?}");
+            }
+            if name == "harden" {
+                let class = first.iter().find_map(|e| if let crate::show::ShowEvent::AttackAnimation { class, side: 0, at_self, .. } = e { Some((*class, *at_self)) } else { None });
+                assert_eq!(class, Some((crate::show::AttackClass::Status, true)), "{name}: {first:?}");
+            }
+            if name == "growl" {
+                let class = first.iter().find_map(|e| if let crate::show::ShowEvent::AttackAnimation { class, side: 0, at_self, .. } = e { Some((*class, *at_self)) } else { None });
+                assert_eq!(class, Some((crate::show::AttackClass::Status, false)), "{name}: {first:?}");
+            }
+        }
+        let dir = std::env::var("SHOW_CASES").unwrap_or_else(|_| "../../showdown-src/harness/cases".into());
+        replay(std::path::Path::new(&dir), false, &mut faults, &mut count);
+        eprintln!("show proof: {} cases replayed under FireRed's rules, {} the engine does not play", count.0, count.1);
+        assert!(faults.is_empty(), "show commands dropped or misplaced:
+{}", faults.join("
+"));
+    }
+
+    /// The same under MODERN BATTLES' rules; run alone (the engine's data is the process's first): by hand.
+    #[test]
+    #[ignore = "by hand, alone: the cases under Modern's rules"]
+    fn show_events_drop_no_script_command_modern() {
+        let mut faults = Vec::new();
+        let mut count = (0, 0);
+        let dir = std::env::var("SHOW_CASES").unwrap_or_else(|_| "../../showdown-src/harness/cases".into());
+        replay(std::path::Path::new(&dir), true, &mut faults, &mut count);
+        eprintln!("show proof: {} cases replayed under Modern's rules, {} the engine does not play", count.0, count.1);
+        assert!(count.0 > 0 && faults.is_empty(), "show commands dropped or misplaced:
+{}", faults.join("
+"));
     }
 
     /// The runner, by hand: MA0_CASE and MA0_OUT name the files.

@@ -17,6 +17,7 @@
 //! `used`, `winner`, design note M0 part 2), so the screens read the new engine unchanged.
 use crate::battle::{self, Battle};
 use crate::battle_data::BattleData;
+use crate::show::{self, AttackClass, Effect, ShowEvent};
 
 /// The whole battle data the engine runs on, once loaded (E-1d, D-370: every battle is the engine's; there is no
 /// switch). The game gives it at start (`enable`, from battle_all.json beside world.json); without that, as in the
@@ -526,6 +527,97 @@ pub fn claims(data: &BattleData, move_id: &str, split: bool) -> bool {
 /// The physical-or-special question on the engine's path: under the split a move with no category in Modern's
 /// table stops the battle by its name (D-223, D-303 MB-1), never a silent "special"; without the split, the type
 /// (IS_TYPE_PHYSICAL).
+/// The show commands the scripts run, by the name their event carries (the test's trace reads them as they run).
+fn show_command(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "attackanimation" => "attackanimation",
+        "waitanimation" => "waitanimation",
+        "effectivenesssound" => "effectivenesssound",
+        "hitanimation" => "hitanimation",
+        "waitstate" => "waitstate",
+        "healthbarupdate" => "healthbarupdate",
+        "datahpupdate" => "datahpupdate",
+        "waitmessage" => "waitmessage",
+        "pause" => "pause",
+        "playanimation" | "playanimation_var" => "playanimation",
+        "playstatchangeanimation" => "playstatchangeanimation",
+        "statusanimation" => "statusanimation",
+        "status2animation" | "chosenstatus2animation" => "status2animation",
+        "updatestatusicon" => "updatestatusicon",
+        "makevisible" => "makevisible",
+        "returntoball" => "returntoball",
+        "switchinanim" => "switchinanim",
+        _ => return None,
+    })
+}
+
+/// Which clip the attacker plays (WS-3): a damaging move by the rules' own physical or special choice (the split's
+/// category under MODERN BATTLES, FireRed's type rule otherwise); a move with no power is a status move.
+fn attack_class(b: &Battle, r: &Run) -> AttackClass {
+    match (b.split, r.mv.category) {
+        (true, Some(battle::Category::Status)) => AttackClass::Status,
+        (true, Some(battle::Category::Special)) => AttackClass::Special,
+        (true, Some(battle::Category::Physical)) => AttackClass::Physical,
+        _ if r.mv.power == 0 => AttackClass::Status,
+        _ if battle::is_physical(b.split, &r.mv) => AttackClass::Physical,
+        _ => AttackClass::Special,
+    }
+}
+
+/// Cmd_effectivenesssound's reading of gMoveResultFlags (1883-1925).
+fn effect_of(result: u8) -> Effect {
+    if result & MISSED != 0 {
+        Effect::Missed
+    } else if result & (DOESNT_AFFECT_FOE | FAILED) != 0 {
+        Effect::NoEffect
+    } else if result & SUPER_EFFECTIVE != 0 {
+        Effect::SuperEffective
+    } else if result & NOT_VERY_EFFECTIVE != 0 {
+        Effect::NotVeryEffective
+    } else {
+        Effect::Normal
+    }
+}
+
+/// Cmd_playstatchangeanimation (3957-4049): the stats of the mask that can still change (down: not stopped by MIST,
+/// CLEAR BODY, WHITE SMOKE, KEEN EYE or HYPER CUTTER, and above the bottom; up: below the top), the arrows they make,
+/// and whether the animation plays at all.
+fn stat_change_animation(b: &Battle, r: &mut Run, side: usize, mask: &str, flags: &str) -> ShowEvent {
+    const BITS: [(&str, u8); 7] = [("BIT_ATK", 1), ("BIT_DEF", 2), ("BIT_SPEED", 3), ("BIT_SPATK", 4), ("BIT_SPDEF", 5), ("BIT_ACC", 6), ("BIT_EVASION", 7)];
+    let has = |f: &str| flags.split('|').any(|p| p.trim() == f);
+    let (down, by_two, cant_prevent, multiple) = (has("STAT_CHANGE_NEGATIVE"), has("STAT_CHANGE_BY_TWO"), has("STAT_CHANGE_CANT_PREVENT"), has("STAT_CHANGE_MULTIPLE_STATS"));
+    let m = &b.mons[side];
+    let mist = b.mist_turns[side] != 0;
+    let mut stats = Vec::new();
+    for (name, stat) in BITS {
+        if !mask.split('|').any(|p| p.trim() == name) {
+            continue;
+        }
+        let stage = m.stages[usize::from(stat) - 1];
+        let can = if down {
+            let stopped = !cant_prevent
+                && (mist || matches!(m.ability, 29 | 73) || (m.ability == 51 && stat == 6) || (m.ability == 52 && stat == 1));
+            !stopped && stage > 0
+        } else {
+            stage < 12
+        };
+        if can {
+            stats.push(stat);
+        }
+    }
+    let plays = if multiple && stats.len() < 2 {
+        false
+    } else if !stats.is_empty() && !r.stat_anim_played {
+        if multiple && stats.len() > 1 {
+            r.stat_anim_played = true;
+        }
+        true
+    } else {
+        false
+    };
+    ShowEvent::PlayStatChangeAnimation { side: side as u8, stats, down, by_two, multiple, plays }
+}
+
 fn physical(b: &Battle, r: &Run) -> Result<bool, String> {
     if b.split && r.mv.category.is_none() {
         return Err(format!("{}: no category in Modern's table under the split (D-223)", r.move_id));
@@ -762,6 +854,8 @@ struct Run {
     /// gBattleScripting.animTurn: set by setbyte and removelightscreenreflect, one more at each attackanimation that
     /// plays (Cmd_attackanimation 1662-1700); BRICK BREAK's script reads it.
     anim_turn: u8,
+    /// gBattleScripting.statAnimPlayed (Cmd_playstatchangeanimation 4042-4048).
+    stat_anim_played: bool,
     /// D-374: the move goes through a SUBSTITUTE (its row's bypass_substitute): each place FireRed asks about the
     /// target's SUBSTITUTE lets it by.
     bypass_sub: bool,
@@ -1036,6 +1130,7 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
             return Err(format!("{}: the line {id} has a placeholder not built yet: {l}", r.move_id));
         }
         b.log.push(l);
+        b.note_line(Some(id));
         // The first battle: a stat fallen teaches OAK's second lesson (battle_controller_oak_old_man.c 1767-1773).
         if id == "STRINGID_DEFENDERSSTATFELL" && b.first_battle && b.flags & 2 == 0 {
             b.flags |= 2;
@@ -2057,6 +2152,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         with_ability: 0,
         dynamic_power: 0,
         anim_turn: 0,
+        stat_anim_played: false,
         bypass_sub: false,
         triple_kick: 0,
         obeys: false,
@@ -2249,6 +2345,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
     for _ in 0..10_000 {
         let Some((op, args)) = data.instructions.get(r.pc).cloned() else { return Err(format!("ran off the scripts at {}", r.pc)) };
         r.pc += 1;
+        if let (Some(trace), Some(c)) = (b.show_trace.as_mut(), show_command(&op)) {
+            trace.push(c);
+        }
         let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
         let jump = |r: &mut Run, label: &str| -> Result<(), String> {
             r.pc = *data.labels.get(label).ok_or_else(|| format!("no label {label}"))?;
@@ -2855,9 +2954,17 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 hang_on(b, data, &mut r, false);
             }
-            "status2animation" | "nop" => {}
+            "status2animation" => {
+                let side = who(&r, arg(0));
+                b.show(ShowEvent::Status2Animation { side: side as u8 });
+            }
+            "nop" => {}
             // Cmd_playstatchangeanimation only chooses and plays the animation (the director's, M4).
-            "playstatchangeanimation" => {}
+            "playstatchangeanimation" => {
+                let side = who(&r, arg(0));
+                let event = stat_change_animation(b, &mut r, side, arg(1), arg(2));
+                b.show(event);
+            }
             // Cmd_jumpifstat: a stat stage against a value (MIN_STAT_STAGE 0 to MAX_STAT_STAGE 12).
             "jumpifstat" => {
                 let side = who(&r, arg(0));
@@ -2966,6 +3073,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 b.used.push((b.log.len(), actor));
                 let l = line(b, data, "{B_ATK_NAME_WITH_PREFIX} used\\n{B_CURRENT_MOVE}!", &r);
                 b.log.push(l);
+                b.note_line(Some("STRINGID_USEDMOVE"));
                 // gLastMoves is written at the move's end (MOVEEND_UPDATE_LAST_MOVES), not here.
             }
             "ppreduce" => {
@@ -3062,14 +3170,52 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_attackanimation (1662-1700): an animation that plays (no NO_EFFECT) counts a turn more; BRICK BREAK's
             // "The wall shattered!" reads it. The pictures are the director's (M4).
             "attackanimation" => {
-                if r.out.result & NO_EFFECT == 0 {
+                let plays = r.out.result & NO_EFFECT == 0;
+                if plays {
                     r.anim_turn = r.anim_turn.saturating_add(1);
                 }
+                let class = attack_class(b, &r);
+                let at_self = r.foe == actor;
+                b.show(ShowEvent::AttackAnimation { side: actor as u8, target: r.foe as u8, move_id: r.move_id.clone(), class, at_self, plays });
             }
-            "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "waitmessage" | "pause" | "playanimation" | "makevisible" => {}
+            "waitanimation" => b.show(ShowEvent::WaitAnimation),
+            "waitstate" => b.show(ShowEvent::WaitState),
+            // Cmd_effectivenesssound (1883-1925): the target's side; a miss makes no sound, nor a move with no effect.
+            "effectivenesssound" => {
+                let result = effect_of(r.out.result);
+                b.show(ShowEvent::EffectivenessSound { side: r.foe as u8, result });
+            }
+            // Cmd_hitanimation (5300-5320): nothing for a move with NO_EFFECT, nor where a SUBSTITUTE took the hit.
+            "hitanimation" => {
+                let side = who(&r, arg(0));
+                let ignore = hit_marker_bit("HITMARKER_IGNORE_SUBSTITUTE").unwrap_or(0);
+                let sub = b.mons[side].status2 & (1 << 24) != 0 && b.substitute_hp[side] != 0;
+                let plays = r.out.result & NO_EFFECT == 0 && (r.hit_marker & ignore == 0 || !sub);
+                b.show(ShowEvent::HitAnimation { side: side as u8, plays });
+            }
+            // Cmd_waitmessage and Cmd_pause: FireRed's waits, in sixtieths of a second as the script gives them.
+            "waitmessage" => b.show(ShowEvent::WaitMessage { frames: show::wait_frames(arg(0)) }),
+            "pause" => b.show(ShowEvent::Pause { frames: show::wait_frames(arg(0)) }),
+            "playanimation" => {
+                let side = who(&r, arg(0));
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned() });
+            }
+            "makevisible" => {
+                let side = who(&r, arg(0));
+                b.show(ShowEvent::MakeVisible { side: side as u8 });
+            }
             // The first battle: the foe's HP bar moving teaches OAK's first lesson (battle_controller_opponent.c 304,
             // PrintOakText_InflictingDamageIsKey), said once, as the bar stops.
             "healthbarupdate" => {
+                // Cmd_healthbarupdate (1708-1745): the bar moves unless the move had NO_EFFECT or a SUBSTITUTE took the hit;
+                // it runs from the HP the Pokemon has now to what the damage (or the heal, below zero) leaves.
+                let side = who(&r, arg(0));
+                let ignore = hit_marker_bit("HITMARKER_IGNORE_SUBSTITUTE").unwrap_or(0);
+                let sub = b.mons[side].status2 & (1 << 24) != 0 && b.substitute_hp[side] != 0 && r.hit_marker & ignore == 0;
+                let (from, max) = (b.mons[side].hp, b.mons[side].stats[0]);
+                let to = if r.damage < 0 { (i64::from(from) - r.damage).min(i64::from(max)) as u16 } else { from.saturating_sub(r.damage.min(i64::from(u16::MAX)) as u16) };
+                let plays = r.out.result & NO_EFFECT == 0 && !sub;
+                b.show(ShowEvent::HealthBarUpdate { side: side as u8, from, to: if plays { to } else { from }, max, plays });
                 if who(&r, arg(0)) == 1 && b.first_battle && b.flags & 1 == 0 {
                     b.flags |= 1;
                     b.log.push(OAK_INFLICTING_DAMAGE.into());
@@ -3078,6 +3224,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
             // below zero (RECOVER), never past the most.
             "datahpupdate" => {
+                let dside = who(&r, arg(0));
+                let hp0 = b.mons[dside].hp;
                 if r.out.result & NO_EFFECT == 0 {
                     let side = who(&r, arg(0));
                     let ignore = hit_marker_bit("HITMARKER_IGNORE_SUBSTITUTE").unwrap_or(0);
@@ -3093,6 +3241,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             r.stack.push(r.pc);
                             jump(&mut r, "BattleScript_SubstituteFade")?;
                         }
+                        b.show(ShowEvent::DataHpUpdate { side: dside as u8, from: hp0, to: hp0, max: b.mons[dside].stats[0], substitute: true });
                         continue;
                     }
                     r.hit_marker &= !ignore;
@@ -3125,6 +3274,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         }
                     }
                 }
+                b.show(ShowEvent::DataHpUpdate { side: dside as u8, from: hp0, to: b.mons[dside].hp, max: b.mons[dside].stats[0], substitute: false });
             }
             // Cmd_tryhealhalfhealth: half the most HP back (at least 1), or the fail script at full HP; with
             // BS_ATTACKER the user becomes the target for the rest of the move.
@@ -3312,7 +3462,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.actor = r.turn_order[r.comm0.min(1)];
                 r.foe = 1 - r.actor;
             }
-            "playanimation_var" => {}
+            "playanimation_var" => {
+                let side = who(&r, arg(0));
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned() });
+            }
             // Two byte counters against gBattlersCount (2 in a single battle).
             "jumpifbytenotequal" => {
                 // gBattlersCount is 2: one against one.
@@ -3797,7 +3950,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Mon's data (getswitchedmondata, switchindataupdate: SwitchInClearSetData), its line, then its switch-in
             // effects; the one that left goes back into the party order for the field to write back.
             "switchoutabilities" => b.switch_out_abilities(who(&r, arg(0))),
-            "returntoball" | "getswitchedmondata" | "switchinanim" => {}
+            // Cmd_returntoball (5093-5101) and Cmd_switchinanim (4512-4530): the Pokemon goes back into its ball, and the
+            // one that replaces it comes out of its own (its data was set by switchindataupdate, which comes first).
+            "returntoball" => {
+                let side = who(&r, arg(0));
+                let ball = b.mons[side].poke_ball;
+                b.show(ShowEvent::ReturnToBall { side: side as u8, ball });
+            }
+            "getswitchedmondata" => {}
+            "switchinanim" => {
+                let side = who(&r, arg(0));
+                let event = b.switch_in_event(side);
+                b.show(event);
+            }
             "switchindataupdate" => {
                 let side = who(&r, arg(0));
                 let slot = b.forced_switch[side].ok_or_else(|| format!("{}: switchindataupdate with no switch drawn", r.move_id))?;
@@ -4463,7 +4628,22 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.effect = 0;
                 then(&mut r, t)?;
             }
-            "statusanimation" | "chosenstatus2animation" | "updatestatusicon" => {}
+            // Cmd_statusanimation (5494-5507), Cmd_status2animation and Cmd_updatestatusicon (7320-7345): what the status
+            // shows, and the icon changes now (BS_PLAYER2 is every battler).
+            "statusanimation" => {
+                let side = who(&r, arg(0));
+                let status = b.mons[side].status;
+                b.show(ShowEvent::StatusAnimation { side: side as u8, status });
+            }
+            "chosenstatus2animation" => {
+                let side = who(&r, arg(0));
+                b.show(ShowEvent::Status2Animation { side: side as u8 });
+            }
+            "updatestatusicon" => {
+                let sides: Vec<usize> = if arg(0) == "BS_PLAYER2" || arg(0) == "BS_ATTACKER_WITH_PARTNER" { vec![0, 1] } else { vec![who(&r, arg(0))] };
+                let icons = sides.into_iter().map(|side| (side as u8, b.mons[side].status, b.mons[side].status2)).collect();
+                b.show(ShowEvent::UpdateStatusIcon { icons });
+            }
             // D-374 CELEBRATE: its own line in place of SPLASH's "But nothing happened!".
             "printstring" => {
                 let own = data.moves.get(&r.move_id).and_then(|m| m.line.clone()).filter(|_| matches!(arg(0), "STRINGID_BUTNOTHINGHAPPENED" | "STRINGID_SPIKESSCATTERED"));

@@ -877,20 +877,30 @@ pub(super) fn draw(
     }
     // FireRed's battle boxes (D-51): name, level and status; your own Pokémon also shows its HP numbers,
     // the foe only its bar. Stats and stat stages are not shown: the battle text says when they change.
+    // The box shows what the director has played so far (the bar and the number run down at FireRed's pace, the status
+    // icon changes at its script's update, a switch shows its newcomer as it comes out); a battle it does not direct
+    // shows the battle's own.
+    let shown = |side: usize| {
+        let m = &screen.battle.mons[side];
+        match director.player.box_of(side).filter(|_| director.directing()) {
+            Some(b) => (b.name.clone(), b.level, b.hp, b.max, firered_native_prototype::battle::status_label_of(b.status)),
+            None => (m.name.clone(), m.level, m.hp, m.stats[0], m.status_label()),
+        }
+    };
     for (label, mut text) in &mut labels {
-        let m = &screen.battle.mons[label.0];
-        let status = m.status_label().map(|s| format!("  {s}")).unwrap_or_default();
+        let (name, level, hp, max, label_status) = shown(label.0);
+        let status = label_status.map(|s| format!("  {s}")).unwrap_or_default();
         text.0 = if label.0 == 0 {
-            format!("{}  Lv. {}{status}\nHP  {} / {}", m.name, m.level, m.hp, m.stats[0])
+            format!("{name}  Lv. {level}{status}\nHP  {hp} / {max}")
         } else {
-            format!("{}  Lv. {}{status}", m.name, m.level)
+            format!("{name}  Lv. {level}{status}")
         };
     }
     for (bar, mut node, mut colour) in &mut bars {
-        let m = &screen.battle.mons[bar.0];
-        node.width = percent(100. * m.hp as f32 / m.stats[0] as f32);
+        let (_, _, hp, max, _) = shown(bar.0);
+        node.width = percent(100. * hp as f32 / max.max(1) as f32);
         // Green, yellow, red as on the menu cards (ui_parts::hp_colours).
-        let want = super::ui_parts::hp_colours(m.hp, m.stats[0]).1;
+        let want = super::ui_parts::hp_colours(hp, max).1;
         if colour.0 != want {
             colour.0 = want;
         }

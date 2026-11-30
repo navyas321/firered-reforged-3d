@@ -1,12 +1,21 @@
-//! The battle director (BL-2927 step W2; design BATTLE-start-end-and-whiteout.md part A). It sits between
-//! the battle rules, which still resolve a turn at once, and the screen: it turns what happened into a
-//! queue of timed beats (a flash, a fade, a line of text, the buttons, the return) and plays them.
+//! The battle director (BL-2927 step W2; design BATTLE-start-end-and-whiteout.md part A; 0.11.0 W-1). It sits between
+//! the battle rules, which still resolve a turn at once, and the screen. The rules leave a list of events beside
+//! their log (`firered_native_prototype::show`): one per show command FireRed's own scripts ran, in the order they ran
+//! them, with each line of the log in its place. The director turns that list into timed beats and plays them;
+//! nothing here or anywhere else guesses what happened from an HP number or the words of a line (WS-2).
 //!
 //! - Start (A2): two white flashes and a fade to black, the stage fades in, "Wild PIDGEY appeared!",
-//!   "Go! CHARMANDER!", then the buttons. Nothing can be chosen before the buttons.
-//! - Each choice: the rules' new lines one by one, then the buttons again, or the ending (A3): the last
-//!   lines, then the battle returns to the field by itself (fade out, back, fade in). Esc no longer
-//!   leaves a world battle; the practice battle on B keeps its own Esc and is not directed.
+//!   "Go! CHARMANDER!" with the Pokemon coming out of its ball, then the buttons. Nothing can be chosen before
+//!   the buttons.
+//! - Each choice: the turn's events one by one, then the buttons again, or the ending (A3): the last lines, then
+//!   the battle returns to the field by itself (fade out, back, fade in). Esc no longer leaves a world battle; the
+//!   practice battle on B keeps its own Esc and is not directed.
+//!   - a line stays as long as `line_secs` says, or as long as FireRed's waitmessage asks if that is more;
+//!   - an attack animation starts the attacker's own clip (physical, special or status) and waits for it; the hit
+//!     animation starts the target's hurt clip and shakes the camera; a miss or a move with no effect shows neither;
+//!   - the health bar runs from the old HP to the new at FireRed's own pace, and the number follows the bar;
+//!   - the status icon changes where the script updates it; a faint plays the faint clip and the Pokemon is gone;
+//!     a recall and a send-out take the Pokemon into and out of its ball.
 //! - The catch (W3, A3): the ball flies in an arc and the Pokemon shrinks into it, the ball drops and
 //!   rocks once per shake the formula gave (0 to 3), then bursts open with FireRed's line for that count
 //!   and the battle goes on, or clicks shut: "Gotcha! PIDGEY was caught!", "PIDGEY was added to your
@@ -16,7 +25,19 @@
 //!   during the battle do not carry over as a step.
 use super::{Preferences, battle_screen};
 use bevy::prelude::*;
+use firered_native_prototype::show::{self, AttackClass, ShowEvent};
 use std::collections::VecDeque;
+
+/// What the stage does for an event, read by the models and the camera.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Act {
+    /// The attacker plays its own clip.
+    Attack { side: usize, class: AttackClass, at_self: bool },
+    /// The target plays its hurt clip (and the camera shakes).
+    Hit { side: usize },
+    /// The Pokemon plays its faint clip and stays down.
+    Faint { side: usize },
+}
 
 /// One step of a battle's presentation.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,18 +48,59 @@ pub(super) enum Beat {
     Fade(bool, f32),
     /// A line of battle text, shown until confirm or for `line_secs` of its length.
     Line(String),
+    /// A line that stays at least this many seconds (FireRed's waitmessage after it).
+    Message(String, f32),
+    /// A line shown while that side's Pokemon comes out of its ball (the opening's "Go!" and "sent out").
+    LineOut(String, usize),
+    /// FireRed's pause, in seconds.
+    Wait(f32),
     /// The buttons: the queue waits here for the player's choice.
     Choose,
     /// The battle is over: fade out, back to the field, fade in.
     Return,
-    /// The ball flies in an arc to the Pokemon, which shrinks into it (W3).
-    Throw,
+    /// The ball (its item number) flies in an arc to the Pokemon, which shrinks into it, and the ball falls (W3).
+    Throw(u16),
     /// The ball lies on the ground and rocks once.
     Rock,
     /// The ball bursts open and the Pokemon comes back out.
     BreakOut,
     /// The ball clicks shut: caught.
     Click,
+    /// Starts something on the stage (no time of its own).
+    Act(Act),
+    /// Waits for what the stage started (waitanimation, waitstate).
+    WaitAct,
+    /// The health bar of a side runs from `from` to `to` (FireRed's pace); the number follows.
+    Bar { side: usize, from: u16, to: u16, max: u16 },
+    /// The battle box shows this HP now (datahpupdate).
+    Hp { side: usize, to: u16, max: u16 },
+    /// The status icons change now: (side, status1, status2).
+    Icons(Vec<(u8, u32, u32)>),
+    /// The Pokemon went back into its ball (the ball's item number).
+    Recall(usize, u16),
+    /// What the battle box shows for the Pokemon that is about to come out (switchinanim), then it comes out of its
+    /// ball (the ball's item number).
+    SendOut(BoxMon, u16),
+    /// The Pokemon that fainted is gone from the stage.
+    Gone(usize),
+}
+
+impl Beat {
+    /// Takes no time: the player applies it and goes on to the next at once.
+    fn instant(&self) -> bool {
+        matches!(self, Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_))
+    }
+}
+
+/// What a side's battle box shows (the director's own copy, so a switch or a bar can be shown in its time).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct BoxMon {
+    pub side: usize,
+    pub name: String,
+    pub level: u16,
+    pub hp: u16,
+    pub max: u16,
+    pub status: u32,
 }
 
 /// Where the ball is, for the stage to draw (W3).
@@ -52,12 +114,27 @@ pub(super) enum Ball {
     Opening(f32),
 }
 
+/// The three camera views (WS-4): the main one, the attacker's side for its clip, and back for the hit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum View {
+    Main,
+    Side(usize),
+}
+
 const THROW_SECS: f32 = 0.7;
 const ROCK_SECS: f32 = 0.55;
 const BREAK_SECS: f32 = 0.3;
 const CLICK_SECS: f32 = 0.4;
+/// A Pokemon goes into its ball, or comes out of one.
+const RECALL_SECS: f32 = 0.45;
+const SEND_OUT_SECS: f32 = 0.7;
+/// The longest the stage is given for a clip it was asked to play; and how long a beat waits to learn that there is
+/// no stage (no model on it) to wait for.
+const ACT_MAX_SECS: f32 = 4.0;
+const ACT_NO_STAGE_SECS: f32 = 0.3;
 
-/// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`).
+/// The shakes FireRed's catch line stands for (0 to 3), or 4 for "Gotcha!" (battle.rs `catch`). The smokes read the
+/// lines they saw with it; the stage does not.
 pub(super) fn catch_shakes(line: &str) -> Option<u8> {
     match line {
         "Oh no! The Pokémon broke free!" => Some(0),
@@ -67,23 +144,6 @@ pub(super) fn catch_shakes(line: &str) -> Option<u8> {
         l if l.starts_with("Gotcha! ") => Some(4),
         _ => None,
     }
-}
-
-/// A catch's beats (W3): the throw, one rock per shake (three before a click), then the break-out and
-/// FireRed's line, or the click, "Gotcha!" and where the Pokemon went.
-pub(super) fn catch_beats(line: &str, shakes: u8, foe: &str, to_team: bool) -> Vec<Beat> {
-    let mut beats = vec![Beat::Throw];
-    beats.extend(std::iter::repeat_n(Beat::Rock, usize::from(shakes.min(3))));
-    if shakes >= 4 {
-        let name = foe.to_uppercase();
-        beats.push(Beat::Click);
-        beats.push(Beat::Line(line.to_owned()));
-        beats.push(Beat::Line(if to_team { format!("{name} was added to your team.") } else { format!("{name} was sent to the PC.") }));
-    } else {
-        beats.push(Beat::BreakOut);
-        beats.push(Beat::Line(line.to_owned()));
-    }
-    beats
 }
 
 /// How long a flash, a line and each half of the return take (seconds at 1x).
@@ -102,8 +162,6 @@ pub(super) fn line_secs(line: &str) -> f32 {
 const RETURN_FADE_SECS: f32 = 0.3;
 /// Holding confirm runs through the lines, each shown at least this long.
 const HELD_LINE_SECS: f32 = 0.12;
-/// The longest a line waits for the stage's animation (the longest attack clips are about 2.4 s).
-const HOLD_MAX_SECS: f32 = 3.2;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
 /// 626-700: gText_ForPetesSake, gText_TheTrainerThat, gText_TryBattling, battle_message.c 507-509). One entry a page,
@@ -131,12 +189,16 @@ pub(super) fn opening_lines(trainer: Option<&str>, foe: &str) -> Vec<String> {
 }
 
 /// The opening (design A2): two flashes and a fade to black, the stage fades in, the opening lines (`opening`, FireRed's:
-/// opening_lines), "Go! {mon}!" (sText_GoPkmn, battle_message.c 399), then `after` (OAK in the first battle), then the
-/// buttons.
+/// opening_lines), "Go! {mon}!" (sText_GoPkmn, battle_message.c 399) with the Pokemon coming out of its ball, then
+/// `after` (OAK in the first battle), then the buttons. A trainer's last opening line has its Pokemon come out of its
+/// ball too.
 pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) -> Vec<Beat> {
     let mut beats = vec![Beat::Flash, Beat::Flash, Beat::Fade(true, 0.2), Beat::Fade(false, 0.3)];
-    beats.extend(opening.iter().map(|l| Beat::Line(l.clone())));
-    beats.push(Beat::Line(format!("Go! {}!", own.to_uppercase())));
+    let trainer = opening.len() > 1;
+    for (i, l) in opening.iter().enumerate() {
+        beats.push(if trainer && i + 1 == opening.len() { Beat::LineOut(l.clone(), 1) } else { Beat::Line(l.clone()) });
+    }
+    beats.push(Beat::LineOut(format!("Go! {}!", own.to_uppercase()), 0));
     beats.extend(after.iter().map(|l| Beat::Line(l.clone())));
     beats.push(Beat::Choose);
     beats
@@ -148,33 +210,88 @@ pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
     start_beats_from(&opening_lines(None, foe), own, &[])
 }
 
-/// After a choice: the rules' new lines, then the buttons again, or (the battle over) the return. A
-/// catch line becomes the catch (W3); `foe` and `to_team` say what a catch line names.
-#[cfg(test)]
-pub(super) fn turn_beats(new_lines: &[String], over: bool) -> Vec<Beat> {
-    turn_beats_with(new_lines, over, "", true)
-}
-
-pub(super) fn turn_beats_with(new_lines: &[String], over: bool, foe: &str, to_team: bool) -> Vec<Beat> {
-    let mut beats = Vec::new();
-    for l in new_lines.iter().filter(|l| !l.trim().is_empty()) {
-        match catch_shakes(l) {
-            Some(shakes) => beats.extend(catch_beats(l, shakes, foe, to_team)),
-            None => beats.push(Beat::Line(l.clone())),
+/// After a choice: the turn's events as beats, then the buttons again, or (the battle over) the return. `foe` and
+/// `to_team` say where a caught Pokemon went (the line after "Gotcha!").
+pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: bool) -> Vec<Beat> {
+    let mut beats: Vec<Beat> = Vec::new();
+    let mut clicked = false;
+    for e in events {
+        match e {
+            ShowEvent::Line { text, .. } if text.trim().is_empty() => {}
+            ShowEvent::Line { text, .. } => {
+                beats.push(Beat::Line(text.clone()));
+                // The ball clicked shut: after FireRed's "Gotcha!" the game says where the Pokemon went.
+                if std::mem::take(&mut clicked) {
+                    let name = foe.to_uppercase();
+                    beats.push(Beat::Line(if to_team { format!("{name} was added to your team.") } else { format!("{name} was sent to the PC.") }));
+                }
+            }
+            // attackanimation: a move with NO_EFFECT shows nothing (Cmd_attackanimation skips it).
+            ShowEvent::AttackAnimation { side, class, at_self, plays: true, .. } => {
+                beats.push(Beat::Act(Act::Attack { side: usize::from(*side), class: *class, at_self: *at_self }));
+            }
+            ShowEvent::AttackAnimation { .. } => {}
+            ShowEvent::WaitAnimation | ShowEvent::WaitState => beats.push(Beat::WaitAct),
+            ShowEvent::HitAnimation { side, plays: true } => beats.push(Beat::Act(Act::Hit { side: usize::from(*side) })),
+            ShowEvent::HitAnimation { .. } => {}
+            ShowEvent::HealthBarUpdate { side, from, to, max, plays: true } => {
+                beats.push(Beat::Bar { side: usize::from(*side), from: *from, to: *to, max: *max });
+            }
+            ShowEvent::HealthBarUpdate { .. } => {}
+            ShowEvent::DataHpUpdate { side, to, max, .. } => beats.push(Beat::Hp { side: usize::from(*side), to: *to, max: *max }),
+            // waitmessage after a line keeps it up at least that long; one with no line before it waits on its own.
+            ShowEvent::WaitMessage { frames } => {
+                let secs = f32::from(*frames) / 60.;
+                match beats.pop() {
+                    Some(Beat::Line(l)) => beats.push(Beat::Message(l, secs)),
+                    Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(secs))),
+                    Some(other) => {
+                        beats.push(other);
+                        beats.push(Beat::Wait(secs));
+                    }
+                    None => beats.push(Beat::Wait(secs)),
+                }
+            }
+            ShowEvent::Pause { frames } => beats.push(Beat::Wait(f32::from(*frames) / 60.)),
+            ShowEvent::UpdateStatusIcon { icons } => beats.push(Beat::Icons(icons.clone())),
+            ShowEvent::FaintAnimation { side } => {
+                beats.push(Beat::Act(Act::Faint { side: usize::from(*side) }));
+                beats.push(Beat::WaitAct);
+                beats.push(Beat::Gone(usize::from(*side)));
+            }
+            ShowEvent::ReturnToBall { side, ball } => beats.push(Beat::Recall(usize::from(*side), *ball)),
+            ShowEvent::SwitchInAnim { side, name, level, hp, max, status, ball, .. } => {
+                beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
+            }
+            ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
+            ShowEvent::BallRock => beats.push(Beat::Rock),
+            ShowEvent::BallClick => {
+                clicked = true;
+                beats.push(Beat::Click);
+            }
+            ShowEvent::BallBreakOut => beats.push(Beat::BreakOut),
+            // The sounds are W-3's; these show nothing of their own.
+            ShowEvent::EffectivenessSound { .. }
+            | ShowEvent::PlayAnimation { .. }
+            | ShowEvent::PlayStatChangeAnimation { .. }
+            | ShowEvent::StatusAnimation { .. }
+            | ShowEvent::Status2Animation { .. }
+            | ShowEvent::MakeVisible { .. }
+            | ShowEvent::PlayFaintCry { .. } => {}
         }
     }
     beats.push(if over { Beat::Return } else { Beat::Choose });
     beats
 }
 
-/// The lines a choice added (BL-2944). The rules clear their log at the start of every move turn
-/// (`log_starts` goes up) and append to it otherwise (a catch, a run, the foe's turn after them, a
-/// send-in): after a clear the whole log is new, else what follows the lines already seen.
-pub(super) fn new_lines(log: &[String], starts: u32, seen_len: usize, seen_starts: u32) -> Option<Vec<String>> {
+/// What a choice added (BL-2944). The rules clear their log and events at the start of every move turn (`log_starts`
+/// goes up) and append to them otherwise (a catch, a run, the foe's turn after them, a send-in): after a clear the
+/// whole list is new, else what follows what was already seen.
+pub(super) fn new_since<T: Clone>(items: &[T], starts: u32, seen_len: usize, seen_starts: u32) -> Option<Vec<T>> {
     if starts != seen_starts {
-        return Some(log.to_vec());
+        return Some(items.to_vec());
     }
-    (log.len() > seen_len).then(|| log[seen_len..].to_vec())
+    (items.len() > seen_len).then(|| items[seen_len..].to_vec())
 }
 
 /// What a step asks the game to do.
@@ -200,14 +317,29 @@ pub(super) struct Player {
     pub fading_in: bool,
     /// The player has chosen at least once: the opening is over and lines take `line_secs`.
     turns_begun: bool,
-    /// Counts the lines shown; a change means a new line has just come up (the stage animates by it).
-    pub serial: u32,
-    /// The stage is still playing the animation this line stands for: the line stays (BL-3059). Confirm
-    /// still moves on, and a line never waits longer than `HOLD_MAX_SECS`.
-    pub hold: bool,
-    /// The ball, while a catch plays (W3), and how far the Pokemon is inside it (0 out, 1 in).
+    /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`) and who throws it.
     pub ball: Option<Ball>,
-    pub foe_hidden: f32,
+    pub ball_side: usize,
+    pub ball_from: usize,
+    /// The ball each side's Pokemon came out of.
+    pub balls: [u16; 2],
+    /// How far each side's Pokemon is inside its ball (0 out, 1 in).
+    pub inside: [f32; 2],
+    /// Each side's Pokemon has fainted and is gone from the stage.
+    pub gone: [bool; 2],
+    /// What the stage was last asked to do (read by the models), counting up with each ask; `acting` is the stage
+    /// saying it is still playing it, `taken` the ask it has seen.
+    pub act: Option<Act>,
+    pub act_serial: u32,
+    pub acting: bool,
+    pub taken: u32,
+    /// A hit landed (the camera shakes), counting up.
+    pub shake_serial: u32,
+    /// The camera's view (WS-4): it changes only between events.
+    pub view: Option<View>,
+    /// What each side's battle box shows: the Pokemon, its HP, its status icon. `None` until the director has set
+    /// it, and then the screen shows the battle's own.
+    pub boxes: [Option<BoxMon>; 2],
 }
 
 impl Player {
@@ -231,31 +363,112 @@ impl Player {
     /// The ball is still in the air, on the ground or about to be: a catch has not been seen to succeed
     /// or fail yet, although the battle already knows (the music waits for this, BL-3049).
     pub fn ball_in_play(&self) -> bool {
-        let ball = |b: &Beat| matches!(b, Beat::Throw | Beat::Rock | Beat::BreakOut | Beat::Click);
+        let ball = |b: &Beat| matches!(b, Beat::Throw(_) | Beat::Rock | Beat::BreakOut | Beat::Click);
         self.current.as_ref().is_some_and(ball) || self.queue.iter().any(ball)
     }
     /// The line on screen now.
     pub fn line(&self) -> Option<&str> {
-        match &self.current {
-            Some(Beat::Line(l)) => Some(l),
+        self.current.as_ref().and_then(Self::text)
+    }
+    fn text(beat: &Beat) -> Option<&str> {
+        match beat {
+            Beat::Line(l) | Beat::Message(l, _) | Beat::LineOut(l, _) => Some(l),
             _ => None,
         }
     }
     /// A line is on screen (for model warming: a calm moment, D-35).
     pub fn showing_line(&self) -> bool {
-        matches!(self.current, Some(Beat::Line(_)))
+        self.line().is_some()
+    }
+    /// What the battle box of `side` shows: the director's copy while it plays a turn, else None.
+    pub fn box_of(&self, side: usize) -> Option<&BoxMon> {
+        self.boxes[side].as_ref()
+    }
+    /// The boxes show what the battle has now (the buttons are up, or a battle begins): the turn has been seen.
+    pub fn snap(&mut self, battle: &firered_native_prototype::battle::Battle) {
+        for side in 0..2 {
+            let m = &battle.mons[side];
+            self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
+            self.balls[side] = m.poke_ball;
+        }
+    }
+    /// How a Pokemon comes out of its ball over `k` (0 to 1): the ball flies from the trainer, then opens.
+    fn come_out(&mut self, side: usize, k: f32) {
+        self.ball_side = side;
+        self.ball_from = side;
+        if k < 0.5 {
+            self.ball = Some(Ball::Flying(k / 0.5));
+            self.inside[side] = 1.;
+        } else {
+            let o = (k - 0.5) / 0.5;
+            self.ball = Some(Ball::Opening(o));
+            self.inside[side] = 1. - o;
+        }
+        if k >= 1. {
+            self.ball = None;
+            self.inside[side] = 0.;
+        }
+    }
+    fn apply(&mut self, beat: Beat) {
+        match beat {
+            Beat::Act(act) => {
+                match &act {
+                    Act::Attack { side, .. } => self.view = Some(View::Side(*side)),
+                    Act::Hit { .. } => {
+                        self.view = Some(View::Main);
+                        self.shake_serial = self.shake_serial.wrapping_add(1);
+                    }
+                    Act::Faint { .. } => self.view = Some(View::Main),
+                }
+                self.act = Some(act);
+                self.act_serial = self.act_serial.wrapping_add(1);
+                self.acting = true;
+            }
+            Beat::Hp { side, to, max } => {
+                if let Some(b) = self.boxes[side].as_mut() {
+                    b.hp = to;
+                    b.max = max;
+                }
+            }
+            Beat::Icons(icons) => {
+                for (side, status, _) in icons {
+                    if let Some(b) = self.boxes.get_mut(usize::from(side)).and_then(Option::as_mut) {
+                        b.status = status;
+                    }
+                }
+            }
+            Beat::Gone(side) => self.gone[side] = true,
+            _ => {}
+        }
     }
     /// Advance by `dt` game seconds. `confirm` was just pressed; `held` is held. A choice ends `Choose`
     /// from outside (`chosen`).
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
         let mut cue = None;
         if self.current.is_none() {
-            self.current = self.queue.pop_front();
+            // Beats that take no time are applied as they come up; the first one that takes some is the current.
+            loop {
+                match self.queue.pop_front() {
+                    Some(b) if b.instant() => self.apply(b),
+                    next => {
+                        self.current = next;
+                        break;
+                    }
+                }
+            }
             self.t = 0.;
-            self.hold = false;
-            if let Some(Beat::Line(l)) = &self.current {
-                self.shown.push(l.clone());
-                self.serial = self.serial.wrapping_add(1);
+            if let Some(l) = self.current.as_ref().and_then(Self::text) {
+                self.shown.push(l.to_owned());
+            }
+            match self.current.clone() {
+                Some(Beat::SendOut(b, ball)) => {
+                    let side = b.side;
+                    self.balls[side] = ball;
+                    self.boxes[side] = Some(b);
+                    self.gone[side] = false;
+                    self.inside[side] = 1.;
+                }
+                _ => {}
             }
         }
         let Some(beat) = self.current.clone() else {
@@ -263,9 +476,9 @@ impl Player {
             self.white = 0.;
             return None;
         };
-        // Holding confirm also hurries the flashes and fades (design A5 test 4: under 0.7 s held).
-        let hurried = held && matches!(beat, Beat::Flash | Beat::Fade(..));
-        self.t += if hurried { dt * 2. } else { dt };
+        // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
+        let speedup = if held { match beat { Beat::Flash | Beat::Fade(..) => 2., Beat::Bar { .. } | Beat::Wait(_) => 4., _ => 1. } } else { 1. };
+        self.t += dt * speedup;
         let done = match &beat {
             Beat::Flash => {
                 // Up at once, then down over the flash; a short dark gap before the next.
@@ -277,17 +490,24 @@ impl Player {
                 self.black = if *out { k } else { 1. - k };
                 self.t >= *secs
             }
-            Beat::Line(line) => {
-                let stay = if self.turns_begun { line_secs(line) } else { OPENING_LINE_SECS };
-                let waiting = self.hold && self.t < HOLD_MAX_SECS;
-                confirm || (held && self.t >= HELD_LINE_SECS) || (self.t >= stay && !waiting)
+            Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
+                let line = Self::text(&beat).unwrap_or_default();
+                let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
+                let stay = if self.turns_begun { line_secs(line).max(floor) } else { OPENING_LINE_SECS };
+                if let Beat::LineOut(_, side) = &beat {
+                    self.come_out(*side, (self.t / SEND_OUT_SECS).min(1.));
+                }
+                confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
             }
+            Beat::Wait(secs) => confirm || self.t >= *secs,
             Beat::Choose => false,
-            Beat::Throw => {
+            Beat::Throw(_) => {
                 let k = (self.t / THROW_SECS).min(1.);
+                self.ball_side = 1;
+                self.ball_from = 0;
                 self.ball = Some(Ball::Flying(k));
                 // The Pokemon shrinks into the ball over the last third of the flight.
-                self.foe_hidden = ((k - 0.66) / 0.34).clamp(0., 1.);
+                self.inside[1] = ((k - 0.66) / 0.34).clamp(0., 1.);
                 self.t >= THROW_SECS
             }
             Beat::Rock => {
@@ -295,16 +515,16 @@ impl Player {
                 // One rock: tip one way and back, then a short rest.
                 let tilt = if k < 0.7 { (k / 0.7 * std::f32::consts::TAU).sin() * 0.4 } else { 0. };
                 self.ball = Some(Ball::Resting(tilt));
-                self.foe_hidden = 1.;
+                self.inside[1] = 1.;
                 self.t >= ROCK_SECS
             }
             Beat::BreakOut => {
                 let k = (self.t / BREAK_SECS).min(1.);
                 self.ball = Some(Ball::Opening(k));
-                self.foe_hidden = 1. - k;
+                self.inside[1] = 1. - k;
                 if self.t >= BREAK_SECS {
                     self.ball = None;
-                    self.foe_hidden = 0.;
+                    self.inside[1] = 0.;
                     true
                 } else {
                     false
@@ -312,9 +532,48 @@ impl Player {
             }
             Beat::Click => {
                 self.ball = Some(Ball::Resting(0.));
-                self.foe_hidden = 1.;
+                self.inside[1] = 1.;
                 self.t >= CLICK_SECS
             }
+            // The stage was asked to play something; it says when it is done. With no stage to ask (no model on it),
+            // the wait is short.
+            Beat::WaitAct => {
+                let stageless = self.taken != self.act_serial && self.t >= ACT_NO_STAGE_SECS;
+                let finished = self.taken == self.act_serial && !self.acting;
+                if finished || stageless || self.t >= ACT_MAX_SECS || !self.acting {
+                    self.acting = false;
+                    // The clip is over: the camera goes back to the main view (WS-4).
+                    self.view = Some(View::Main);
+                    true
+                } else {
+                    false
+                }
+            }
+            Beat::Bar { side, from, to, max } => {
+                let frames = (self.t * 60.) as u32;
+                let hp = show::bar_value(*max, *from, *to, frames);
+                if let Some(b) = self.boxes[*side].as_mut() {
+                    b.hp = hp;
+                    b.max = *max;
+                }
+                hp == *to
+            }
+            Beat::Recall(side, _) => {
+                let k = (self.t / RECALL_SECS).min(1.);
+                self.ball_side = *side;
+                self.ball_from = *side;
+                self.ball = Some(Ball::Opening(1. - k));
+                self.inside[*side] = k;
+                if k >= 1. {
+                    self.ball = None;
+                }
+                k >= 1.
+            }
+            Beat::SendOut(b, _) => {
+                self.come_out(b.side, (self.t / SEND_OUT_SECS).min(1.));
+                self.t >= SEND_OUT_SECS
+            }
+            Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) => true,
             Beat::Return => {
                 if !self.fading_in {
                     self.black = (self.t / RETURN_FADE_SECS).min(1.);
@@ -339,6 +598,12 @@ impl Player {
             if matches!(beat, Beat::Flash) {
                 self.white = 0.;
             }
+            // A bar ends where it was going, whatever the frame count said.
+            if let Beat::Bar { side, to, .. } = &beat {
+                if let Some(b) = self.boxes[*side].as_mut() {
+                    b.hp = *to;
+                }
+            }
             self.current = None;
         }
         cue
@@ -357,9 +622,9 @@ impl Player {
 #[derive(Resource, Default)]
 pub(super) struct Director {
     pub player: Player,
-    /// The battle being directed (a world battle) and how much of its log has been played.
+    /// The battle being directed (a world battle) and how much of its event list has been played.
     directing: bool,
-    log_seen: usize,
+    seen: usize,
     starts_seen: u32,
 }
 
@@ -401,7 +666,7 @@ pub(super) fn setup(mut c: Commands) {
 }
 
 /// Runs after the battle screen's controls: starts directing a world battle, plays the beats, queues a
-/// choice's lines, and returns to the field.
+/// choice's events, and returns to the field.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     mut d: ResMut<Director>,
@@ -417,7 +682,7 @@ pub(super) fn run(
     let world = screen.active && screen.integrated;
     if world && !d.directing {
         d.directing = true;
-        d.log_seen = screen.battle.log.len();
+        d.seen = screen.battle.show_len();
         d.starts_seen = screen.battle.log_starts;
         let foe = screen.battle.mons[1].name.clone();
         let own = screen.battle.mons[0].name.clone();
@@ -428,28 +693,32 @@ pub(super) fn run(
         } else {
             Vec::new()
         };
+        let trainer = opening.len() > 1;
         d.player.begin(start_beats_from(&opening, &own, &after));
+        d.player.snap(&screen.battle);
+        // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
+        d.player.inside = [1., if trainer { 1. } else { 0. }];
     } else if !screen.active && d.directing && !d.player.fading_in {
         // The battle ended some other way (a whiteout test, a reset): stop directing.
         d.directing = false;
         d.player = Player::default();
     }
     if d.directing || d.player.fading_in {
-        // A choice made this frame: its lines, then the buttons again or the ending.
-        let added = if screen.active && d.player.choosing() {
-            new_lines(&screen.battle.log, screen.battle.log_starts, d.log_seen, d.starts_seen)
-        } else {
-            None
-        };
+        // A choice made this frame: its events, then the buttons again or the ending.
+        let changed = screen.active && d.player.choosing() && (screen.battle.log_starts != d.starts_seen || screen.battle.show_len() > d.seen);
+        let added = if changed { new_since(&screen.battle.show_events(), screen.battle.log_starts, d.seen, d.starts_seen) } else { None };
         if let Some(new) = added {
-            d.log_seen = screen.battle.log.len();
+            d.seen = screen.battle.show_len();
             d.starts_seen = screen.battle.log_starts;
             // A move waiting to be learned keeps the battle open for its question (BL-2967).
             let over = screen.battle.winner.is_some() && screen.learn.is_empty();
             // A caught Pokemon joins the team if there is room (the field adds it after the battle).
             let to_team = session.state.party.len() < 6;
             let foe = screen.battle.mons[1].name.clone();
-            d.player.chosen(turn_beats_with(&new, over, &foe, to_team));
+            d.player.chosen(turn_beats(&new, over, &foe, to_team));
+        } else if screen.active && d.player.choosing() {
+            // Nothing new: the boxes show what the battle has (what the last turn left, or a level gained).
+            d.player.snap(&screen.battle);
         }
         let dt = time.delta_secs().min(0.1) * f32::from(p.game_speed.max(1));
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
@@ -474,6 +743,14 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A turn that only said these lines.
+    fn said(lines: &[&str]) -> Vec<ShowEvent> {
+        lines.iter().map(|l| ShowEvent::Line { text: (*l).to_owned(), id: None }).collect()
+    }
+    fn turn_lines(lines: &[&str], over: bool) -> Vec<Beat> {
+        turn_beats(&said(lines), over, "", true)
+    }
 
     /// Plays beats until `Choose` or the end, pressing nothing; returns the lines shown in order.
     fn play_until_choose(p: &mut Player) -> (Vec<String>, Option<Cue>) {
@@ -530,7 +807,7 @@ mod tests {
     #[test]
     fn confirm_skips_exactly_one_line_and_holding_runs_through() {
         let mut p = Player::default();
-        p.begin(turn_beats(&["A".into(), "B".into(), "C".into()], false));
+        p.begin(turn_lines(&["A", "B", "C"], false));
         p.step(0.01, false, false);
         assert_eq!(p.shown, vec!["A"]);
         p.step(0.01, true, true); // confirm: A is done
@@ -567,7 +844,7 @@ mod tests {
         play_until_choose(&mut p);
         assert!(p.choosing());
         // Win: the rules' lines, then the return, with a LeaveBattle cue while black, then the fade-in.
-        p.chosen(turn_beats(&["CHARMANDER used SCRATCH!".into(), "Pidgey fainted. You won!".into(), "CHARMANDER gained 9 experience points!".into()], true));
+        p.chosen(turn_lines(&["CHARMANDER used SCRATCH!", "Pidgey fainted. You won!", "CHARMANDER gained 9 experience points!"], true));
         let (shown, cue) = play_until_choose(&mut p);
         assert_eq!(cue, Some(Cue::LeaveBattle));
         assert!(shown.ends_with(&["CHARMANDER used SCRATCH!".to_string(), "Pidgey fainted. You won!".to_string(), "CHARMANDER gained 9 experience points!".to_string()]));
@@ -576,10 +853,10 @@ mod tests {
         let mut r = Player::default();
         r.begin(vec![Beat::Choose]);
         r.step(0.01, false, false);
-        r.chosen(turn_beats(&["Can't escape!".into(), "PIDGEY used TACKLE!".into()], false));
+        r.chosen(turn_lines(&["Can't escape!", "PIDGEY used TACKLE!"], false));
         let (_, cue) = play_until_choose(&mut r);
         assert!(cue.is_none() && r.choosing());
-        r.chosen(turn_beats(&["Got away safely!".into()], true));
+        r.chosen(turn_lines(&["Got away safely!"], true));
         let (shown, cue) = play_until_choose(&mut r);
         assert_eq!(cue, Some(Cue::LeaveBattle));
         assert_eq!(shown.last().map(String::as_str), Some("Got away safely!"));
@@ -612,46 +889,114 @@ mod tests {
         assert!(p.choosing(), "confirm moves on at once");
     }
 
-    /// A line waits while the stage holds it, moves on at confirm, and never waits past the limit.
+    /// An attack animation waits for the stage to finish what it was asked, a stage that never answers is not waited on
+    /// for long, and one that never finishes is not waited on for ever.
     #[test]
-    fn a_held_line_waits_for_the_stage_but_not_for_ever() {
-        let turn = || {
+    fn an_act_waits_for_the_stage_but_not_for_ever() {
+        let attack = Act::Attack { side: 0, class: AttackClass::Physical, at_self: false };
+        let run = |answer: &dyn Fn(&mut Player, f32) -> ()| {
             let mut p = Player::default();
-            p.begin(vec![Beat::Choose]);
-            p.step(0.01, false, false);
-            p.chosen(vec![Beat::Line("Go!".into()), Beat::Choose]);
-            p.step(0.01, false, false);
-            p
+            p.begin(vec![Beat::Act(attack.clone()), Beat::WaitAct, Beat::Line("after".into()), Beat::Choose]);
+            let mut t = 0.;
+            while !p.showing_line() {
+                p.step(1. / 60., false, false);
+                t += 1. / 60.;
+                answer(&mut p, t);
+                assert!(t < 10., "never ended");
+            }
+            t
         };
-        let mut p = turn();
-        let first = p.serial;
-        assert_eq!(p.line(), Some("Go!"));
-        p.hold = true;
-        p.step(2.0, false, false);
-        assert!(p.showing_line(), "past its own time, still held");
-        p.hold = false;
+        // The stage answers and plays for 1.2 s.
+        let t = run(&|p, t| {
+            if p.act_serial != p.taken {
+                p.taken = p.act_serial;
+            }
+            p.acting = t < 1.2;
+        });
+        assert!((1.2..1.4).contains(&t), "{t}");
+        // No stage at all: a short wait.
+        assert!(run(&|_, _| {}) < ACT_NO_STAGE_SECS + 0.1);
+        // A stage that never finishes: the limit.
+        let t = run(&|p, _| {
+            p.taken = p.act_serial;
+            p.acting = true;
+        });
+        assert!((ACT_MAX_SECS..ACT_MAX_SECS + 0.1).contains(&t), "{t}");
+    }
+
+    /// A bar runs at FireRed's pace and the number follows it: 100 HP down to 40 is 60 frames, one HP a frame, and
+    /// holding confirm hurries it.
+    #[test]
+    fn a_bar_runs_down_at_firered_s_pace_and_the_number_follows() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Bar { side: 1, from: 100, to: 40, max: 100 }, Beat::Line("after".into()), Beat::Choose]);
+        p.boxes[1] = Some(BoxMon { side: 1, name: "PIDGEY".into(), level: 3, hp: 100, max: 100, status: 0 });
+        let mut frames = 0;
+        let mut last = 100;
+        while !p.showing_line() {
+            p.step(1. / 60., false, false);
+            let hp = p.box_of(1).unwrap().hp;
+            assert!(hp <= last && last - hp <= 1, "the bar jumped {last} -> {hp}");
+            last = hp;
+            frames += 1;
+            assert!(frames < 200);
+        }
+        assert!((60..=63).contains(&frames), "{frames} frames");
+        assert_eq!(p.box_of(1).unwrap().hp, 40);
+    }
+
+    /// A line stays as long as FireRed's waitmessage asks when that is longer than its own time.
+    #[test]
+    fn a_wait_after_a_line_keeps_it_up() {
+        let events = vec![ShowEvent::Line { text: "Hi!".into(), id: None }, ShowEvent::WaitMessage { frames: 180 }];
+        let beats = turn_beats(&events, false, "", true);
+        assert_eq!(beats, vec![Beat::Message("Hi!".into(), 3.), Beat::Choose]);
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
         p.step(0.01, false, false);
+        p.chosen(beats);
         p.step(0.01, false, false);
-        assert!(p.choosing(), "released: it goes");
-        let mut p = turn();
-        assert_eq!(p.serial, first, "one line, one count");
-        p.hold = true;
-        p.step(0.01, true, false);
+        p.step(2.5, false, false);
+        assert!(p.showing_line(), "still up past line_secs");
+        p.step(0.6, false, false);
         p.step(0.01, false, false);
-        assert!(p.choosing(), "confirm moves on although held");
-        let mut p = turn();
-        p.hold = true;
-        p.step(HOLD_MAX_SECS + 0.1, false, false);
-        p.hold = true;
-        p.step(0.01, false, false);
-        assert!(p.choosing(), "never past the limit");
+        assert!(p.choosing());
+    }
+
+    /// WS-3: each kind of event becomes the beat its rule names; a miss or a move with no effect shows no clip.
+    #[test]
+    fn each_event_becomes_its_beat() {
+        let ev = vec![
+            ShowEvent::AttackAnimation { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true },
+            ShowEvent::WaitAnimation,
+            ShowEvent::HitAnimation { side: 1, plays: true },
+            ShowEvent::WaitState,
+            ShowEvent::HealthBarUpdate { side: 1, from: 20, to: 12, max: 20, plays: true },
+            ShowEvent::DataHpUpdate { side: 1, from: 20, to: 12, max: 20, substitute: false },
+            ShowEvent::AttackAnimation { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false },
+            ShowEvent::HitAnimation { side: 0, plays: false },
+            ShowEvent::HealthBarUpdate { side: 0, from: 20, to: 20, max: 20, plays: false },
+        ];
+        let beats = turn_beats(&ev, false, "", true);
+        assert_eq!(
+            beats,
+            vec![
+                Beat::Act(Act::Attack { side: 0, class: AttackClass::Physical, at_self: false }),
+                Beat::WaitAct,
+                Beat::Act(Act::Hit { side: 1 }),
+                Beat::WaitAct,
+                Beat::Bar { side: 1, from: 20, to: 12, max: 20 },
+                Beat::Hp { side: 1, to: 12, max: 20 },
+                Beat::Choose,
+            ]
+        );
     }
 
     /// The ball counts as in play from the throw to the click or the break-out, and not after.
     #[test]
     fn the_ball_is_in_play_until_it_clicks_or_breaks() {
         let mut p = Player::default();
-        p.begin(vec![Beat::Throw, Beat::Rock, Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into()), Beat::Choose]);
+        p.begin(vec![Beat::Throw(4), Beat::Rock, Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into()), Beat::Choose]);
         assert!(p.ball_in_play(), "queued");
         let mut steps = 0;
         while p.ball_in_play() && steps < 2000 {
@@ -664,41 +1009,46 @@ mod tests {
 
     #[test]
     fn a_catch_throws_rocks_once_per_shake_then_breaks_out_or_clicks() {
+        let line = |t: &str| ShowEvent::Line { text: t.into(), id: None };
         // Two shakes: throw, two rocks, the break-out and its line, the foe's turn, the buttons.
-        let beats = turn_beats_with(&["Aargh! Almost had it!".into(), "PIDGEY used TACKLE!".into()], false, "Pidgey", true);
-        assert_eq!(beats, vec![Beat::Throw, Beat::Rock, Beat::Rock, Beat::BreakOut, Beat::Line("Aargh! Almost had it!".into()), Beat::Line("PIDGEY used TACKLE!".into()), Beat::Choose]);
+        let events = vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallBreakOut, line("Aargh! Almost had it!"), line("PIDGEY used TACKLE!")];
+        let beats = turn_beats(&events, false, "Pidgey", true);
+        assert_eq!(beats, vec![Beat::Throw(4), Beat::Rock, Beat::Rock, Beat::BreakOut, Beat::Line("Aargh! Almost had it!".into()), Beat::Line("PIDGEY used TACKLE!".into()), Beat::Choose]);
         // Caught: three rocks, the click, "Gotcha!", where it went, the return.
-        let beats = turn_beats_with(&["Gotcha! Pidgey was caught!".into()], true, "Pidgey", false);
-        assert_eq!(beats, vec![Beat::Throw, Beat::Rock, Beat::Rock, Beat::Rock, Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into()), Beat::Line("PIDGEY was sent to the PC.".into()), Beat::Return]);
+        let events = vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick, line("Gotcha! Pidgey was caught!")];
+        let beats = turn_beats(&events, true, "Pidgey", false);
+        assert_eq!(beats, vec![Beat::Throw(4), Beat::Rock, Beat::Rock, Beat::Rock, Beat::Click, Beat::Line("Gotcha! Pidgey was caught!".into()), Beat::Line("PIDGEY was sent to the PC.".into()), Beat::Return]);
         // No shake: straight out again.
-        assert_eq!(catch_beats("Oh no! The Pokémon broke free!", 0, "Rattata", true)[..2], [Beat::Throw, Beat::BreakOut]);
+        let events = vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallBreakOut, line("Oh no! The Pokémon broke free!")];
+        assert_eq!(turn_beats(&events, false, "Rattata", true)[..2], [Beat::Throw(4), Beat::BreakOut]);
         // Played: the Pokemon is inside while the ball rocks, and back out after the break-out.
         let mut p = Player::default();
         p.begin(vec![Beat::Choose]);
         p.step(0.01, false, false);
-        p.chosen(turn_beats_with(&["Aww! It appeared to be caught!".into()], false, "Pidgey", true));
+        let events = vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallBreakOut, line("Aww! It appeared to be caught!")];
+        p.chosen(turn_beats(&events, false, "Pidgey", true));
         let mut inside_while_rocking = false;
         for _ in 0..600 {
             p.step(1. / 60., false, false);
             if matches!(p.ball, Some(Ball::Resting(_))) {
-                inside_while_rocking |= p.foe_hidden == 1.;
+                inside_while_rocking |= p.inside[1] == 1.;
             }
             if p.choosing() {
                 break;
             }
         }
-        assert!(inside_while_rocking && p.choosing() && p.ball.is_none() && p.foe_hidden == 0.);
+        assert!(inside_while_rocking && p.choosing() && p.ball.is_none() && p.inside[1] == 0.);
     }
 
     #[test]
-    fn a_new_turns_log_is_played_whole_and_additions_only_once() {
+    fn a_new_turns_events_are_played_whole_and_additions_only_once() {
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // Lines added to the same log (a catch, then the foe's turn): only the new ones.
-        assert_eq!(new_lines(&l(&["a", "b", "c"]), 1, 2, 1), Some(l(&["c"])));
-        assert_eq!(new_lines(&l(&["a", "b"]), 1, 2, 1), None);
-        // A move turn cleared it: the whole log, shorter or longer than before.
-        assert_eq!(new_lines(&l(&["d"]), 2, 3, 1), Some(l(&["d"])));
-        assert_eq!(new_lines(&l(&["d", "e", "f", "g"]), 2, 3, 1), Some(l(&["d", "e", "f", "g"])));
+        // Items added to the same list (a catch, then the foe's turn): only the new ones.
+        assert_eq!(new_since(&l(&["a", "b", "c"]), 1, 2, 1), Some(l(&["c"])));
+        assert_eq!(new_since(&l(&["a", "b"]), 1, 2, 1), None);
+        // A move turn cleared it: the whole list, shorter or longer than before.
+        assert_eq!(new_since(&l(&["d"]), 2, 3, 1), Some(l(&["d"])));
+        assert_eq!(new_since(&l(&["d", "e", "f", "g"]), 2, 3, 1), Some(l(&["d", "e", "f", "g"])));
     }
 
     #[test]

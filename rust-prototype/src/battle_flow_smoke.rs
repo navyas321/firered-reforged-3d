@@ -53,7 +53,14 @@ enum Case {
     /// BL-2951: Bug Catcher Rick (Weedle, Caterpie): "WEEDLE fainted!", "BUG CATCHER RICK sent out
     /// CATERPIE!", the win, and FireRed's prize (3 x 6 x 4).
     Trainer,
+    /// 0.11.0 W-1's film strip (only by name: `--battle-flow-cases film`): a physical move, a special move, a status
+    /// move at the other side and one on its user, a miss and a faint, one turn each, pictures through the turns.
+    Film,
 }
+/// Cases that only a run naming them plays (they are not part of the full set).
+const NAMED_ONLY: [Case; 1] = [Case::Film];
+/// The film strip's scenes in order: what each turn shows.
+const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
 const CASES: [Case; 18] = [
     Case::Win,
     Case::TwoTurns,
@@ -86,10 +93,10 @@ fn select_cases(list: Option<&str>) -> (Vec<Case>, Vec<String>) {
     let names: Vec<&str> = list.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
     let failures = names
         .iter()
-        .filter(|n| !CASES.iter().any(|c| case_name(*c) == **n))
+        .filter(|n| !CASES.iter().chain(NAMED_ONLY.iter()).any(|c| case_name(*c) == **n))
         .map(|n| format!("--battle-flow-cases: no case named {n:?}"))
         .collect();
-    let cases: Vec<Case> = CASES.iter().copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
+    let cases: Vec<Case> = CASES.iter().chain(NAMED_ONLY.iter()).copied().filter(|c| names.contains(&case_name(*c).as_str())).collect();
     let failures = if cases.is_empty() { [failures, vec!["--battle-flow-cases names no case".into()]].concat() } else { failures };
     (cases, failures)
 }
@@ -146,6 +153,12 @@ pub(super) struct BattleFlowSmoke {
     done: bool,
     /// The cases this run plays: all of them, or those named by `--battle-flow-cases` (parallel parts).
     cases: Vec<Case>,
+    /// `--battle-flow-film`: a picture every third of a second while the director plays a turn.
+    film: bool,
+    film_clock: f32,
+    film_n: u32,
+    /// The film case: the next scene to play.
+    film_scene: usize,
 }
 
 impl BattleFlowSmoke {
@@ -153,7 +166,7 @@ impl BattleFlowSmoke {
     /// None for every case. An unknown name is a failure of the run, not a smaller run.
     pub fn new(enabled: bool, result: PathBuf, cases: Option<&str>) -> Self {
         let (cases, failures) = select_cases(cases);
-        Self { result: enabled.then_some(result), cases, failures, ..default() }
+        Self { result: enabled.then_some(result), cases, failures, film: std::env::args().any(|a| a == "--battle-flow-film"), ..default() }
     }
     fn case(&self) -> Option<Case> {
         self.cases.get(self.case).copied()
@@ -325,6 +338,19 @@ pub(super) fn drive(
                     }
                 }
             }
+            // The film: the starter alone with a physical, a special, a status move at the foe and one on itself.
+            if case == Case::Film {
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.party.truncate(1);
+                let id = |n: &str| data.ids[n];
+                if let Some(m) = state.party.get_mut(0) {
+                    m.moves = [id("MOVE_TACKLE"), id("MOVE_EMBER"), id("MOVE_GROWL"), id("MOVE_DEFENSE_CURL")];
+                    let _ = m.recalculate(data);
+                }
+                let _ = state.heal_party(data);
+                sm.film_scene = 0;
+                sm.film_n = 0;
+            }
             // The move-learning cases (BL-2967): the starter alone, its experience one short of the level.
             if matches!(case, Case::Forget | Case::Jump | Case::Keep | Case::Owed) {
                 let persistence::Session { data, state, .. } = &mut *session;
@@ -412,6 +438,13 @@ pub(super) fn drive(
                 }
                 Case::Switch | Case::Refused | Case::LevelUp => {}
                 Case::Forget | Case::Jump | Case::Keep | Case::Owed => b.mons[1].hp = 1,
+                // A foe that outlasts five turns and does not hurt: the film's scenes are about the show.
+                Case::Film => {
+                    b.mons[1].hp = 500;
+                    b.mons[1].stats[0] = 500;
+                    b.mons[1].stats[1] = 1;
+                    b.mons[1].stats[3] = 1;
+                }
                 // Strong enough to knock out both, one after the other.
                 Case::LoseAfterSwitch => {
                     b.mons[1].hp = 500;
@@ -431,6 +464,15 @@ pub(super) fn drive(
         Stage::Fight => {
             if music.wanted.is_some() && sm.music_in_battle.is_none() {
                 sm.music_in_battle = music.wanted;
+            }
+            if sm.film && battle.active && !director.choosing() && director.player.white == 0. {
+                sm.film_clock += time.delta_secs();
+                if sm.film_clock >= 0.33 {
+                    sm.film_clock = 0.;
+                    sm.film_n += 1;
+                    let scene = if case == Case::Film { FILM_SCENES[sm.film_scene.saturating_sub(1).min(FILM_SCENES.len() - 1)] } else { "turn" };
+                    shot(&mut c, sm, format!("film-{tag}-{scene}-{:03}", sm.film_n));
+                }
             }
             if director.player.white > 0.5 {
                 shot(&mut c, sm, format!("{tag}-flash"));
@@ -561,6 +603,41 @@ pub(super) fn drive(
                 keys.press(key);
                 return;
             }
+            // The film: one scene a turn, a move key every ten frames the buttons are up.
+            if case == Case::Film {
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                let scene = sm.film_scene;
+                match scene {
+                    0..=3 => keys.press([KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][scene]),
+                    4 => {
+                        // A turn whose first move misses: the rules' own roll, found by playing a copy of the battle
+                        // from other seeds (TACKLE is 95 accurate), then given to the real one.
+                        let mut found = None;
+                        for seed in 1..400_000u32 {
+                            let mut copy = battle.battle.clone();
+                            copy.rng.state = seed;
+                            if copy.play(&battle.data, 0).is_ok() && copy.show_events().iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::AttackAnimation { side: 0, plays: false, .. })) {
+                                found = Some(seed);
+                                break;
+                            }
+                        }
+                        match found {
+                            Some(seed) => battle.battle.rng.state = seed,
+                            None => sm.failures.push("film: no seed makes TACKLE miss".into()),
+                        }
+                        keys.press(KeyCode::Digit1);
+                    }
+                    _ => {
+                        // The last blow: the foe has 1 HP.
+                        battle.battle.mons[1].hp = 1;
+                        keys.press(KeyCode::Digit1);
+                    }
+                }
+                sm.film_scene += 1;
+                return;
+            }
             // The failed catch or run: once its line is shown, leave by running.
             let seen = |l: &str| director.player.shown.iter().any(|x| x == l);
             if case == Case::TwoTurns && !sm.then_run && director.player.shown.len() > 2 {
@@ -588,7 +665,7 @@ pub(super) fn drive(
                 (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film, _) => KeyCode::Digit1,
             });
         }
         Stage::Back => {
@@ -741,6 +818,8 @@ pub(super) fn drive(
                             && has("is out of usable POKéMON!")
                     }
                     Case::Lose => has("is out of usable POKéMON!"),
+                    // Every scene was played and the last blow won it.
+                    Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
                     Case::Trainer => {
                         has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
                     }
