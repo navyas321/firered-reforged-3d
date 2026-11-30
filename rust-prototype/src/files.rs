@@ -367,8 +367,9 @@ mod tests {
                     for s in lit(line) {
                         let upper = s.to_uppercase();
                         let bin = upper.contains("RECYCLE BIN") || upper.contains("EARLIER COPIES") || upper.contains("PUT BACK");
-                        // Allowed: V3-6's line; the team and Boxes screens' own "put back" (a Pokemon put back);
-                        // this test's own words.
+                        // Allowed (section 11, test 5): V3-6's line, which has to name what is gone; the team and
+                        // Boxes screens' own "put back", which is about a Pokemon, not about saves (planning
+                        // session, 2026-11-30); and this test's own words.
                         let allowed = s == super::super::launcher::OLD_SAVES_LINE
                             || (name == "pokemon_screen.rs" && s == "PUT BACK")
                             || (name == "controller_routes.rs" && s == "back; put back")

@@ -167,6 +167,8 @@ pub(super) enum SaveAsk {
     Other(usize, String),
     /// V3-10: a save that can't be read.
     Unreadable(usize),
+    /// V3-14: a save made by a newer version.
+    Newer(usize),
 }
 
 impl SaveAsk {
@@ -176,11 +178,12 @@ impl SaveAsk {
             SaveAsk::Overwrite(_) => OVERWRITE_QUESTION.into(),
             SaveAsk::Other(n, facts) => format!("SAVE {n} holds another game {facts}. Save over it? It cannot be brought back."),
             SaveAsk::Unreadable(n) => format!("SAVE {n} can't be read. Save over it? It cannot be brought back."),
+            SaveAsk::Newer(n) => format!("SAVE {n} was made by a newer version of the game. Save over it? It cannot be brought back."),
         }
     }
     pub fn save(&self) -> usize {
         match self {
-            SaveAsk::Firered(n) | SaveAsk::Overwrite(n) | SaveAsk::Other(n, _) | SaveAsk::Unreadable(n) => *n,
+            SaveAsk::Firered(n) | SaveAsk::Overwrite(n) | SaveAsk::Other(n, _) | SaveAsk::Unreadable(n) | SaveAsk::Newer(n) => *n,
         }
     }
     /// The answer highlighted when it opens: YES for FireRed's own questions, NO where a game is lost (V3-3).
@@ -197,20 +200,19 @@ impl SaveAsk {
 }
 
 /// What A on SAVE `n` of SAVE's menu does (V3-7): an empty save is written at once; this game's own save after
-/// FireRed's question; another game's after V3-3's; one that can't be read after V3-10's. A newer version's save
-/// is not written over here: its card says what it is.
+/// FireRed's question; another game's after V3-3's; one that can't be read after V3-10's; a newer version's after
+/// V3-14's.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Pick {
     SaveNow,
     Ask(SaveAsk),
-    Refuse,
 }
 
 pub(super) fn pick(n: usize, card: &super::files::Card, own: bool) -> Pick {
     use super::files::Card;
     match card {
         Card::Empty => Pick::SaveNow,
-        Card::Newer => Pick::Refuse,
+        Card::Newer => Pick::Ask(SaveAsk::Newer(n)),
         _ if own => Pick::Ask(SaveAsk::Firered(n)),
         Card::Game(s) | Card::Damaged(s) => Pick::Ask(SaveAsk::Other(n, super::files::facts(s))),
         Card::Unreadable => Pick::Ask(SaveAsk::Unreadable(n)),
@@ -531,7 +533,6 @@ pub(super) fn controls(
                         menu.asking = Some(what.starts_on_yes());
                         menu.save_ask = Some(what);
                     }
-                    Pick::Refuse => {}
                 }
             }
             Some(false) => menu.picking = None,
@@ -967,9 +968,9 @@ mod tests {
         assert_eq!(f, want);
     }
 
-    /// V3 test 6 (V3-7, V3-3, V3-10, V3-11): A on SAVE's menu writes an empty save at once, asks FireRed's two
-    /// questions for this game's own (YES highlighted), and V3-3's or V3-10's for another game's or an unreadable
-    /// one (NO highlighted); a newer version's save is refused; B is back with nothing chosen.
+    /// V3 test 6 (V3-7, V3-3, V3-10, V3-14): A on SAVE's menu writes an empty save at once, asks FireRed's two
+    /// questions for this game's own (YES highlighted), and V3-3's, V3-10's or V3-14's for another game's, an
+    /// unreadable or a newer version's save (NO highlighted); B is back with nothing chosen.
     #[test]
     fn save_s_menu_asks_what_each_save_needs() {
         use super::super::files::{Card, Summary};
@@ -979,7 +980,9 @@ mod tests {
         assert_eq!(pick(2, &Card::Game(game.clone()), false), Pick::Ask(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into())));
         assert_eq!(pick(2, &Card::Damaged(game.clone()), false), Pick::Ask(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into())));
         assert_eq!(pick(3, &Card::Unreadable, false), Pick::Ask(SaveAsk::Unreadable(3)));
-        assert_eq!(pick(3, &Card::Newer, false), Pick::Refuse);
+        assert_eq!(pick(3, &Card::Newer, false), Pick::Ask(SaveAsk::Newer(3)));
+        assert_eq!(SaveAsk::Newer(2).question(), "SAVE 2 was made by a newer version of the game. Save over it? It cannot be brought back.");
+        assert!(!SaveAsk::Newer(2).starts_on_yes() && SaveAsk::Newer(2).after_yes(true).is_none(), "V3-14: NO first, YES saves");
         assert_eq!(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into()).question(), "SAVE 2 holds another game (RED, ROUTE 4, 1:12). Save over it? It cannot be brought back.");
         assert_eq!(SaveAsk::Unreadable(2).question(), "SAVE 2 can't be read. Save over it? It cannot be brought back.");
         assert_eq!(SaveAsk::Firered(1).question(), SAVE_QUESTION);
