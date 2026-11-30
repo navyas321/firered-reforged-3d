@@ -154,6 +154,14 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if b.protect_uses[s] != 0 {
         vol.insert("stall".into(), json!(1));
     }
+    // BIDE's turns left (status2 bits 8-9, as the simulator's bide) and FURY CUTTER's run (the simulator reports 1
+    // while it lasts) (MB-8).
+    if (m.status2 >> 8) & 3 != 0 {
+        vol.insert("bide".into(), json!((m.status2 >> 8) & 3));
+    }
+    if b.fury_cutter[s] != 0 {
+        vol.insert("furycutter".into(), json!(1));
+    }
     // A two-turn move between its turns (MB-8): the simulator's twoturnmove, and the move's own volatile (1 while
     // out of reach: DIG, DIVE, FLY, BOUNCE; none otherwise: SKULL BASH...).
     if let Some(id) = charging(b, s) {
@@ -423,6 +431,15 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         let t = super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][0].clone();
         assert_eq!(t["order"], serde_json::json!(["p1", "p2"]));
         assert_eq!(t["p1"]["volatiles"], serde_json::json!({ "twoturnmove": 1, "dig": 1 }));
+        // MB-8 part 2f: BIDE's turns left and FURY CUTTER's run are reported as the simulator reports them (harness
+        // mb2-bide: bide 2 after its first turn; mb2-furycutter: furycutter 1).
+        let first = |mv: &str| {
+            let case = serde_json::json!({ "name": "vol", "p1": { "species": "Rattata", "level": 50, "moves": [mv], "ability": "No Ability" },
+                "p2": { "species": "Pidgey", "level": 50, "moves": ["splash"], "ability": "No Ability" }, "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls.clone() }] });
+            super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()["turns"][0]["p1"]["volatiles"].clone()
+        };
+        assert_eq!(first("bide"), serde_json::json!({ "bide": 2 }));
+        assert_eq!(first("furycutter"), serde_json::json!({ "furycutter": 1 }));
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines
