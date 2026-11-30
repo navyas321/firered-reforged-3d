@@ -861,9 +861,15 @@ pub(super) fn draw(
                 screen.battle.mons[1].name, screen.battle.mons[1].level
             ))
         } else {
-            // The practice battle's two Pokémon (BL-3113): the player's own, and the lab rival's.
+            // The practice battle's two Pokémon (BL-3113, D-296): the player's own, and the lab rival's.
             let [mine, rival] = [&screen.battle.mons[0], &screen.battle.mons[1]];
-            format!("{} Lv. {}: your team's own. Rival {} Lv. {}: original trainer-generated stats.", mine.name, mine.level, rival.name, rival.level)
+            format!(
+                "Your {} Lv. {} against RIVAL's {} Lv. {}. A practice battle: nothing is won or lost.",
+                mine.species.to_uppercase(),
+                mine.level,
+                rival.species.to_uppercase(),
+                rival.level
+            )
         };
     }
     let grey = super::ui_tokens::BATTLE_INK_OFF;
@@ -1001,6 +1007,7 @@ impl Replay {
 pub(super) fn replay(
     mut replay: ResMut<Replay>,
     screen: Res<Screen>,
+    session: Res<super::persistence::Session>,
     s: Res<Simulation>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
@@ -1041,10 +1048,19 @@ pub(super) fn replay(
         replay.phase = 2;
         keys.press(KeyCode::KeyB);
     } else if replay.phase == 2 && screen.active {
+        // BL-3113: B opened the save's own first Pokemon (at its full HP again after RESTART's reopening) against
+        // the rival FireRed pairs with it.
+        let own = session.state.party.iter().find(|m| m.hp != 0);
+        let rival = firered_native_prototype::starter::rival_trainer(&session.data, &session.state)
+            .and_then(|n| session.data.trainer(n))
+            .map(|t| t.party[0].0);
+        let kind = |id: u16| super::team_screen::species_name(&session.data, id).to_uppercase();
+        let pairing = own.is_some_and(|m| kind(m.species) == screen.battle.mons[0].species.to_uppercase() && screen.battle.mons[0].hp == m.hp)
+            && rival.is_some_and(|r| kind(r) == screen.battle.mons[1].species.to_uppercase());
         let passed = replay.closed
             && replay.snapshot.as_ref() == Some(&(s.game.map.clone(), s.game.position))
             && screen.battle.turn == 0
-            && screen.battle.mons[0].hp == 20;
+            && pairing;
         crate::smoke_report::write(&replay.path,serde_json::json!({"passed":passed,"native_input":true,"returned_to_same_world_position":passed,"restart_verified":passed}).to_string()).unwrap();
         exit.write(if passed {
             AppExit::Success

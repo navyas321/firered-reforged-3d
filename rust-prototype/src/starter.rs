@@ -69,9 +69,19 @@ fn family(data: &Data, species: u16) -> Option<u16> {
     None
 }
 
+/// Whether a save whose VAR_STARTER_MON reads 0 is a true BULBASAUR one (planning ruling on D-296 point 2): BULBASAUR's
+/// family marked caught and the lab's hidden balls exactly BULBASAUR's pair (the player's BULBASAUR ball and the rival's
+/// CHARMANDER ball). Then nothing else is looked at, whatever it caught or leads with later.
+pub fn is_bulbasaur_save(data: &Data, actors: &Actors, state: &State) -> bool {
+    let caught = data.species.keys().any(|&s| state.pokedex.caught(s) && family(data, s) == Some(0));
+    let hidden = |kind: &str| ball_flag(actors, kind).is_some_and(|f| state.events.flag_get(f));
+    caught && hidden("BULBASAUR") && hidden("CHARMANDER") && !hidden("SQUIRTLE")
+}
+
 /// RB-4's answer for a save that never recorded the choice: the one starter family marked caught in the POKeDEX; else
-/// the first team Pokemon's family; else the starter of the first team Pokemon's type (the pair FireRed gives against
-/// a Pokemon of that type: GRASS is BULBASAUR's, FIRE CHARMANDER's, WATER SQUIRTLE's); else 2 (trainer 326, SQUIRTLE).
+/// the first team Pokemon's family; else the starter of the first team Pokemon's type, its first then its second (the
+/// pair FireRed gives against a Pokemon of that type: GRASS is BULBASAUR's, FIRE CHARMANDER's, WATER SQUIRTLE's); else
+/// 2 (trainer 326, SQUIRTLE).
 pub fn worked_out(data: &Data, state: &State) -> u16 {
     let mut caught: Vec<u16> = data.species.keys().filter(|&&s| state.pokedex.caught(s)).filter_map(|&s| family(data, s)).collect();
     caught.sort();
@@ -83,23 +93,33 @@ pub fn worked_out(data: &Data, state: &State) -> u16 {
     if let Some(var) = first.and_then(|s| family(data, s)) {
         return var;
     }
-    let first_type = first.and_then(|s| data.species.get(&s)).and_then(|s| s.fields.get("types")).and_then(|t| t.trim_matches(|c| c == '{' || c == '}').split(',').next().map(|t| t.trim().to_owned()));
-    match first_type.as_deref() {
-        Some("12") => 0,
-        Some("11") => 1,
-        Some("10") => 2,
-        _ => 2,
-    }
+    let types: Vec<String> = first
+        .and_then(|s| data.species.get(&s))
+        .and_then(|s| s.fields.get("types"))
+        .map(|t| t.trim_matches(|c| c == '{' || c == '}').split(',').map(|t| t.trim().to_owned()).collect())
+        .unwrap_or_default();
+    // TYPE_GRASS 12, TYPE_WATER 11, TYPE_FIRE 10 (include/constants/pokemon.h).
+    types
+        .iter()
+        .find_map(|t| match t.as_str() {
+            "12" => Some(0),
+            "11" => Some(1),
+            "10" => Some(2),
+            _ => None,
+        })
+        .unwrap_or(2)
 }
 
 /// On loading a save (RB-4, RB-5): one whose starter was chosen but whose VAR_STARTER_MON is 0 (never recorded, or
-/// BULBASAUR) gets RB-4's answer; then the lab is put right for the recorded choice. A save with the choice recorded
-/// (1 or 2), or whose answer is BULBASAUR, keeps it. Running it again changes nothing.
+/// BULBASAUR) is a BULBASAUR save if is_bulbasaur_save says so, else gets RB-4's answer; then the lab is left as
+/// FireRed's script leaves it for the recorded choice (a save already so is unchanged). A save with the choice recorded
+/// (1 or 2) keeps it, so an older CHARMANDER or SQUIRTLE save is corrected once and never read again.
 pub fn settle(data: &Data, actors: &Actors, state: &mut State) -> Result<(), String> {
     if !state.events.flag_get(FLAG_SYS_POKEMON_GET) {
         return Ok(());
     }
     let var = match state.events.var_get(VAR_STARTER_MON)? {
+        0 if is_bulbasaur_save(data, actors, state) => 0,
         0 => worked_out(data, state),
         v => v,
     };
@@ -174,6 +194,36 @@ mod tests {
         assert!(!state.events.flag_get(0x28) && state.events.var_get(VAR_STARTER_MON).unwrap() == 0);
     }
 
+    /// Planning ruling (D-296 point 2): a true BULBASAUR save stays BULBASAUR whatever it caught or leads with later;
+    /// point 3: a save already as FireRed's script leaves it comes out of loading byte for byte unchanged.
+    #[test]
+    fn a_bulbasaur_save_stays_and_a_right_save_is_unchanged() {
+        let (data, actors, _) = fresh();
+        let id = |n: &str| data.ids[n];
+        let mon = |s: &str| crate::core::Pokemon::create(&data, &mut crate::core::Rng { state: 1, calls: 0 }, id(s), 5, 32, None, crate::core::OtId::Player, 1).unwrap();
+        let mut state = fresh().2;
+        state.events.flag_set(FLAG_SYS_POKEMON_GET);
+        record(&actors, &mut state, 0).unwrap();
+        state.pokedex.set_caught(id("SPECIES_BULBASAUR"), 1).unwrap();
+        // It caught a CHARMELEON and leads with it.
+        state.pokedex.set_caught(id("SPECIES_CHARMELEON"), 2).unwrap();
+        state.party.push(mon("SPECIES_CHARMELEON"));
+        state.party.push(mon("SPECIES_BULBASAUR"));
+        assert_eq!(worked_out(&data, &state), 2, "RB-4 alone would read it as CHARMANDER's");
+        let before = serde_json::to_string(&state).unwrap();
+        settle(&data, &actors, &mut state).unwrap();
+        assert_eq!(serde_json::to_string(&state).unwrap(), before, "a BULBASAUR save, already right: unchanged");
+        // A recorded SQUIRTLE or CHARMANDER save, as the script leaves it, is unchanged too.
+        for var in [1, 2] {
+            let mut right = fresh().2;
+            right.events.flag_set(FLAG_SYS_POKEMON_GET);
+            record(&actors, &mut right, var).unwrap();
+            let before = serde_json::to_string(&right).unwrap();
+            settle(&data, &actors, &mut right).unwrap();
+            assert_eq!(serde_json::to_string(&right).unwrap(), before, "{var}");
+        }
+    }
+
     /// RB-4's order: one caught family; else the first team Pokemon's family (two families caught); else its type; else
     /// trainer 326's pairing.
     #[test]
@@ -194,5 +244,11 @@ mod tests {
         assert_eq!(worked_out(&data, &typed), 2, "a FIRE Pokemon: CHARMANDER's pair");
         typed.party[0] = mon("SPECIES_ODDISH");
         assert_eq!(worked_out(&data, &typed), 0, "a GRASS Pokemon: BULBASAUR's pair");
+        typed.party[0] = mon("SPECIES_PSYDUCK");
+        assert_eq!(worked_out(&data, &typed), 1, "a WATER Pokemon: SQUIRTLE's pair");
+        typed.party[0] = mon("SPECIES_GEODUDE");
+        assert_eq!(worked_out(&data, &typed), 2, "ROCK and GROUND: neither, trainer 326");
+        typed.party[0] = mon("SPECIES_EXEGGCUTE");
+        assert_eq!(worked_out(&data, &typed), 0, "GRASS and PSYCHIC: GRASS decides");
     }
 }

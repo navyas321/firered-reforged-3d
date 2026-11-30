@@ -820,6 +820,10 @@ fn main() {
     }
     if battle_smoke {
         prefs.battle_slice = true;
+        // The rival battle is built from the save (BL-3113): the smoke's new game gets the quick start's CHARMANDER.
+        if persistence.state.party.is_empty() {
+            slice_start::give(&mut persistence, 1).expect("battle smoke's starter");
+        }
     }
     // ResetMenuAndMonGlobals seeds transient wild RNG on session initialization.
     let field = field_screen::Field::new(persistence.state.rng.next16());
