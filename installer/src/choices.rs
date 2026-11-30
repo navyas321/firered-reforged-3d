@@ -284,7 +284,7 @@ mod tests {
         std::fs::write(&update, vec![9u8; 2048]).unwrap();
         let r = ready(&dir);
         assert_eq!(r.letsgo, None);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes and the other Pokémon's eyes."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes and Pokémon that move in battle as in Let's Go."]);
     }
 
     /// 0.7.4 changed the scenery's recipe and not only the Pokémon's: an update adds Let's Go again when the

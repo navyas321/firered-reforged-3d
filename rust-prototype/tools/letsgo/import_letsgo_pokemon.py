@@ -4,7 +4,9 @@ usage: python import_letsgo_pokemon.py <Let's Go RomFS root> [--only key,key,...
 
 Which kinds, their Pokedex numbers, heights and weights come from data/core.json (generated from the
 pret/pokefirered decompilation), so the list is every species with a Pokedex number up to LAST_DEX.
-Clips: Idle (battle wait), Walk/Run (field), Attack, Special, Hurt, Faint, FieldIdle. A kind with no
+Clips: Idle (ba10_waitA, Let's Go's small wait, the same as its field idle), Walk/Run (field), Attack, Special, Hurt,
+Faint, FieldIdle, and BattleIdle (ba10_waitB, the bigger move Let's Go loops in battle, BL-3105) where the pack has one.
+A kind with no
 walking clip is recorded as "moves": "hop" (it gets around on its idle animation); none is skipped.
 Prints "pokemon <n>/<total> <key>: imported | failed (why)" per kind (Setup shows that as progress),
 then the totals. A kind that fails keeps its previous model, if any, and the game shows the marker.
@@ -81,6 +83,9 @@ def clips_for(files):
         'Hurt': p('ba30_damage'),
         'Faint': p('ba41_down'),
         'FieldIdle': p('fi01_wait', 'kw01_wait'),
+        # BL-3105: in battle Let's Go loops ba10_waitB (BLASTOISE's big move, every second in its footage); its ba10_waitA
+        # is the field idle's data. 48 of the 151 packs have one; the game falls back to Idle for the rest.
+        'BattleIdle': p('ba10_waitB'),
     }
 
 

@@ -806,16 +806,46 @@ fn scene_ready(
             c.entity(child).insert(Visibility::Hidden);
         }
     }
-    let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
-    root.animated = attach_clips(&mut c, event.entity, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+    let idle = idle_for(&root.role, &catalog, &root.key);
+    root.animated = attach_clips(&mut c, event.entity, &root.key, idle, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
 }
 
 /// One animation graph per kind and idle (battle or field), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, bool), (Handle<AnimationGraph>, [AnimationNodeIndex; 6])>);
+pub(super) struct KindGraphs(HashMap<(String, Idle), (Handle<AnimationGraph>, [AnimationNodeIndex; 6])>);
+
+/// Which clip a model idles with (its graph's first clip).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Idle {
+    /// The model file's Idle (Let's Go's ba10_waitA, the same as its field idle): every role but these two.
+    Plain,
+    /// Let's Go's field idle when the importer chose it (D-36): a roaming Pokemon and the look report's field picture.
+    Field,
+    /// In battle, Let's Go's bigger wait (ba10_waitB, the importer's BattleIdle) looped where the kind has one, else
+    /// Idle (BL-3105, planning session's ruling under D-277).
+    Battle,
+}
+/// The idle a model in `role` plays.
+fn idle_for(role: &Role, catalog: &Catalog, key: &str) -> Idle {
+    match role {
+        Role::Battle(_) => Idle::Battle,
+        Role::Wild(_) | Role::SheetField if catalog.0.get(key).is_some_and(|m| m.field_idle) => Idle::Field,
+        _ => Idle::Plain,
+    }
+}
+/// The rate a battle model's idle plays at: 1 (the clip's own speed) unless the hidden test option
+/// `--battle-idle-rate <x>` (0.25 to 4) asks for another, for the owner's side-by-side (BL-3105: the footage's rate,
+/// BLASTOISE's 1.00 s loop against its waitB's 1.33 s, is the second candidate).
+fn battle_idle_rate() -> f32 {
+    static RATE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *RATE.get_or_init(|| {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter().position(|a| a == "--battle-idle-rate").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()).map_or(1., |r| r.clamp(0.25, 4.))
+    })
+}
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
-/// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
+/// `idle` (idle_for): a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
 /// and floaters (Pidgey, Dragonair, Kadabra...) hover in it at the height they walk at, where the battle
 /// idle stands them on the ground, so they no longer land each time they stop.
 /// False while the model file's clip list is not loaded yet: its scene can be ready first (small
@@ -826,7 +856,7 @@ fn attach_clips(
     c: &mut Commands,
     owner: Entity,
     key: &str,
-    field: bool,
+    idle: Idle,
     children: &Query<&Children>,
     catalog: &Catalog,
     gltfs: &Assets<bevy::gltf::Gltf>,
@@ -835,11 +865,16 @@ fn attach_clips(
     kinds: &mut KindGraphs,
 ) -> bool {
     let Some(gltf) = gltfs.get(&catalog.gltf(key)) else { return false };
-    let wanted = (key.to_owned(), field);
+    let wanted = (key.to_owned(), idle);
     let shared = match kinds.0.get(&wanted).filter(|(h, _)| graphs.contains(h.id())) {
         Some(found) => Some(found.clone()),
         None => gltf.named_animations.get("Idle").cloned().map(|battle_idle| {
-            let idle = if field { gltf.named_animations.get("FieldIdle").cloned().unwrap_or(battle_idle) } else { battle_idle };
+            let named = |name: &str| gltf.named_animations.get(name).cloned();
+            let idle = match idle {
+                Idle::Field => named("FieldIdle").unwrap_or(battle_idle),
+                Idle::Battle => named("BattleIdle").unwrap_or(battle_idle),
+                Idle::Plain => battle_idle,
+            };
             // A model without a walking clip (moves "hop") uses its idle clip for walking and running.
             let walk = gltf.named_animations.get("Walk").cloned().unwrap_or_else(|| idle.clone());
             let run = gltf.named_animations.get("Run").cloned().unwrap_or_else(|| walk.clone());
@@ -876,8 +911,8 @@ pub(super) fn late_clips(
 ) {
     for (e, mut root) in &mut roots {
         if root.ready && !root.animated {
-            let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
-            root.animated = attach_clips(&mut c, e, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
+            let idle = idle_for(&root.role, &catalog, &root.key);
+            root.animated = attach_clips(&mut c, e, &root.key, idle, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
         }
     }
 }
@@ -1107,7 +1142,13 @@ pub(super) fn update(
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[root.motion]);
         }
         let native = if playback.current < 3 { catalog.0.get(&root.key).map_or(0., |m| m.speeds[playback.current]) } else { 0. };
-        let rate = if native > 0. && root.speed > 0.05 { (root.speed / native).clamp(0.6, 2.5) } else { 1. };
+        let rate = if native > 0. && root.speed > 0.05 {
+            (root.speed / native).clamp(0.6, 2.5)
+        } else if playback.current == 0 && matches!(root.role, Role::Battle(_)) {
+            battle_idle_rate()
+        } else {
+            1.
+        };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
         if let Some(t) = root.hold {
             if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(t); }
