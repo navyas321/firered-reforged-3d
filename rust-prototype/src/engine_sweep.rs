@@ -256,6 +256,38 @@ fn sweep_prints_where_the_engines_part() {
     }
 }
 
+/// A line as both rule sets can be compared: in capitals, without line breaks, the "Foe" / "Wild" / "Ally"
+/// prefixes, the fighters' names or numbers, spaces, hyphens, and without the damage today's rules add after a hit.
+fn plain(line: &str, mons: &[Mon; 2]) -> String {
+    let mut s = line.replace('\n', " ").to_uppercase();
+    for m in mons {
+        s = s.replace(&m.name.to_uppercase(), "NAME");
+    }
+    for prefix in ["FOE NAME", "WILD NAME", "ALLY NAME"] {
+        s = s.replace(prefix, "NAME");
+    }
+    let s: String = s.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect();
+    // Move names and dots are spelt two ways ("SAND-ATTACK", "THUNDERSHOCK", "…"): spaces and hyphens go.
+    s.split(" # DAMAGE").next().unwrap_or("").replace('…', "...").replace([' ', '-'], "")
+}
+
+/// The first line of the engine's that today's rules do not say, and the ability that line names (the one that
+/// read it: the engine names an ability in the line it acts with), or "none named".
+fn first_new_line(today: &[String], engine: &[String], mons: &[Mon; 2], abilities: &[String]) -> (String, String) {
+    let said: std::collections::HashSet<String> = today.iter().map(|l| plain(l, mons)).collect();
+    let Some(line) = engine.iter().find(|l| !said.contains(&plain(l, mons))) else {
+        return ("(no new line)".into(), "none named".into());
+    };
+    let upper = line.replace('\n', " ").to_uppercase();
+    let ability = abilities
+        .iter()
+        .map(|a| a.trim_start_matches("ABILITY_").replace('_', " "))
+        .filter(|a| a != "NONE" && upper.contains(a.as_str()))
+        .max_by_key(|a| a.len())
+        .unwrap_or_else(|| "none named".into());
+    (line.replace('\n', " "), ability)
+}
+
 /// The first number that differs when the draws are left out (see `sweep_one_move_at_a_time`).
 fn first_difference_but_draws(old: &Numbers, new: &Numbers) -> Option<(&'static str, String)> {
     let mut new = new.clone();
@@ -296,6 +328,8 @@ fn sweep_one_move_at_a_time() {
     let harden_pp = data.moves[&harden].pp;
     // move -> (scenarios, partings by what -> (count, example))
     let mut by_move: BTreeMap<String, (u64, BTreeMap<String, (u64, Parting)>)> = BTreeMap::new();
+    // move -> the ability named by the first engine line today's rules do not say -> (count, that line)
+    let mut by_ability: BTreeMap<String, BTreeMap<String, (u64, String)>> = BTreeMap::new();
     let kinds = data.species.len();
     let mut turns_compared = 0u64;
     for attacker in 0..kinds {
@@ -355,6 +389,14 @@ fn sweep_one_move_at_a_time() {
                                     _ => first_difference_but_draws(&numbers(&old), &numbers(&new)).map(|(f, detail)| (format!("{f} differs"), detail)),
                                 };
                                 if let Some((what, detail)) = what {
+                                    let (line, mut ability) = first_new_line(&old.log, &new.log, &base.mons, &all.abilities);
+                                    // No ability named: say which are in play, as one may have drawn a number
+                                    // without a line on an earlier turn (a contact ability's miss, SHED SKIN's).
+                                    if ability == "none named" {
+                                        let names: Vec<String> = base.mons.iter().map(|m| all.abilities.get(usize::from(m.ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "))).collect();
+                                        ability = format!("none named (in play: {})", names.join(", "));
+                                    }
+                                    by_ability.entry(mv.clone()).or_default().entry(ability).or_insert((0, line)).0 += 1;
                                     let p = Parting { what: what.clone(), detail, setup, today: old.log.clone(), engine: new.log.clone() };
                                     entry.1.entry(what).or_insert((0, p)).0 += 1;
                                     break;
@@ -384,6 +426,13 @@ fn sweep_one_move_at_a_time() {
         let mine = if crate::engine::runs_today(&all, mv) { "" } else { "   (NOT ON THE ENGINE: today's rules against themselves)" };
         let on = engine_played.get(*mv).copied().unwrap_or(0);
         println!("{:<22} {n:>6} battles, {on:>6} on the engine, {bad:>6} part{mine}", mv.trim_start_matches("MOVE_"));
+        if let Some(named) = by_ability.get(*mv) {
+            let mut named: Vec<_> = named.iter().collect();
+            named.sort_by_key(|(_, (c, _))| std::cmp::Reverse(*c));
+            for (ability, (count, line)) in named {
+                println!("      {count:>6}  by the ability its first new engine line names: {ability}  (\"{line}\")");
+            }
+        }
         let mut kinds: Vec<_> = partings.iter().collect();
         kinds.sort_by_key(|(_, p)| std::cmp::Reverse(p.0));
         for (what, (count, p)) in kinds.iter().take(4) {
@@ -393,6 +442,22 @@ fn sweep_one_move_at_a_time() {
             println!("              engine: {}", p.engine.join(" | ").replace('\n', " "));
         }
     }
+}
+
+/// The attribution reads the engine's first line that today's rules do not say, prefixes, names, numbers and
+/// today's damage aside, and names the longest ability in it.
+#[test]
+fn a_parting_names_the_ability_of_its_first_new_line() {
+    let data = battle::Data::source();
+    let index = |n: &str| data.species.iter().position(|s| s.name == n).unwrap();
+    let mons = [fighter(&data, index("Rattata"), 12, 0), fighter(&data, index("Pidgey"), 12, 0)];
+    let abilities: Vec<String> = ["ABILITY_NONE", "ABILITY_STATIC", "ABILITY_POISON_POINT", "ABILITY_POISON"].iter().map(|s| s.to_string()).collect();
+    let today = vec!["Rattata used TACKLE! 5 damage".to_string()];
+    let engine = vec!["RATTATA used TACKLE!".to_string(), "Wild PIDGEY's POISON POINT\npoisoned RATTATA!".to_string()];
+    let (line, ability) = first_new_line(&today, &engine, &mons, &abilities);
+    assert_eq!((line.as_str(), ability.as_str()), ("Wild PIDGEY's POISON POINT poisoned RATTATA!", "POISON POINT"));
+    let (_, none) = first_new_line(&today, &engine[..1], &mons, &abilities);
+    assert_eq!(none, "none named");
 }
 
 /// The comparison itself is trustworthy: a turn played twice on the same engine never parts, and a change made
