@@ -246,7 +246,9 @@ fn events(lines: &[String]) -> Vec<String> {
         // FireRed's own ways of saying a move failed (MB-8): a status already there, HP already full.
         } else if l.contains("But it failed") || l.contains(" is already ") || l.contains("already has a burn") || l.contains("'s HP is full!")
             // E-1b SUBSTITUTE at a quarter or less (B_MSG_SUBSTITUTE_FAILED: "It was too weak to make a SUBSTITUTE!").
-            || l.contains("too weak to make") {
+            || l.contains("too weak to make")
+            // MIRROR MOVE with nothing to copy (STRINGID_MIRRORMOVEFAILED, E-1b).
+            || l.contains("MIRROR MOVE failed") {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
             "-immune"

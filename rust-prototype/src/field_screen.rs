@@ -605,10 +605,11 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         let _ = session.state.pokedex.set_seen(kind, next.personality);
     }
     b.log.push(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()));
+    // The faint before is resolved; a newcomer that faints on SPIKES as it comes in is a faint again (E-1b).
+    b.winner = None;
     if let Err(e) = b.send_in(&battle.data, 1, next) {
         battle.error = e;
     }
-    b.winner = None;
     // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
     if let Err(e) = b.after_replacement(&battle.data) {
         battle.error = e;
@@ -2705,8 +2706,6 @@ mod trainer_battle_tests {
         check_first_battle(&world).unwrap();
     }
 
-    /// A two-Pokémon trainer (Bug Catcher Rick: Weedle, Caterpie; BL-2951) sends in the second when the
-    /// first faints, and only the last one fainting wins the battle.
     /// E-1b HEAL BELL and AROMATHERAPY (#97's read): the slots the engine cured lose their status in the team, the one
     /// in battle goes back with the battle's own state; the record is cleared, so the battle's end may run it again.
     #[test]
@@ -2727,6 +2726,8 @@ mod trainer_battle_tests {
         assert_eq!((session.state.party[0].status, session.state.party[1].status, screen.battle.party_healed), (1 << 3, 0, [0, 0]));
     }
 
+    /// A two-Pokémon trainer (Bug Catcher Rick: Weedle, Caterpie; BL-2951) sends in the second when the
+    /// first faints, and only the last one fainting wins the battle.
     #[test]
     fn a_trainer_sends_in_the_next_pokemon_and_only_the_last_faint_wins() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
@@ -2751,6 +2752,30 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, Some(0), "the last one fainting wins");
+    }
+
+    /// E-1b SPIKES (#98's read): the trainer's next Pokemon fainting on SPIKES as it comes in takes the faint path: with
+    /// no one left on the bench the battle is won.
+    #[test]
+    fn a_pokemon_fainting_on_spikes_as_it_comes_in_is_a_faint() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        screen.battle.spikes[1] = 3;
+        field.trainer_bench[0].hp = 1;
+        let first = screen.battle.mons[1].name.clone();
+        screen.battle.mons[1].hp = 0;
+        screen.battle.winner = Some(0);
+        screen.battle.log.push(format!("{first} fainted. You won!"));
+        next_foe(&mut field, &mut screen, &mut session, false);
+        assert_eq!(screen.battle.mons[1].species.to_uppercase(), "CATERPIE");
+        assert_eq!((screen.battle.mons[1].hp, screen.battle.winner), (0, Some(0)), "{:?}", screen.battle.log);
+        assert!(screen.battle.log.iter().any(|l| l.contains("hurt by SPIKES")), "{:?}", screen.battle.log);
     }
 
     /// D-275 held items: a trainer's Pokemon comes into battle holding the item its party gives it
