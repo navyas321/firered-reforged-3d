@@ -97,8 +97,8 @@ const F_T4: u32 = 16u;
 const F_T5: u32 = 32u;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
-const GAS_ALPHA: f32 = 0.85;
-const GAS_GAIN: f32 = 1.0;
+const GAS_ALPHA: f32 = 0.95;
+const GAS_GAIN: f32 = 1.6;
 const GAS_SPEED_A: vec2<f32> = vec2<f32>(0.035, -0.06);
 const GAS_SPEED_B: vec2<f32> = vec2<f32>(-0.05, -0.1);
 const PI: f32 = 3.141592653589793;
@@ -274,10 +274,12 @@ fn gas(in: VertexOutput, pbr_input: PbrInput) -> vec4<f32> {
     let smoke = saturate(0.5 * (a + b));
     let first = mix(lg.base.rgb, lg.deep.rgb, a);
     let second = mix(lg.shadow.rgb, lg.rim_color.rgb, b);
-    let col = mix(first, second, 0.5);
+    // The layer colour is the gas's light part: weighted towards it, the haze reads as coloured, not grey.
+    let col = mix(first, second, 0.5) * 0.5 + mix(lg.deep.rgb, lg.rim_color.rgb, 0.5) * 0.5;
     let ndv = abs(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-    let edge = smoothstep(0.05, 0.55, ndv);
-    let alpha = GAS_ALPHA * mask * edge * (0.35 + 0.65 * smoke);
+    // Edge-on parts fade but never vanish (Koffing's and Weezing's puffs are thin cards).
+    let edge = mix(0.4, 1.0, smoothstep(0.0, 0.5, ndv));
+    let alpha = GAS_ALPHA * mask * edge * (0.45 + 0.55 * smoke);
     return vec4<f32>(col * lg.light_ref * GAS_GAIN, alpha);
 }
 #endif
