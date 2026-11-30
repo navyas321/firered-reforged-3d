@@ -1140,11 +1140,8 @@ fn input(
                 *session = persistence::Session::open(files::path(&base, slot), true, &mut s.game, &world);
             }
             launcher::Act::New => {
-                // H-7: overwrites nothing. An autosave newer than every manual save is kept in the SAVE RECYCLE
-                // BIN before the new game's first autosave replaces it; SAVE proposes the first empty manual save.
-                if title_screen.newest == Some(files::Slot::Autosave) {
-                    let _ = files::remove(&base, files::Slot::Autosave);
-                }
+                // H-7: overwrites nothing now. The new game's first autosave replaces the AUTOSAVE; where that
+                // held a game no SAVE has, the launcher asked first (V3-4). SAVE proposes the first empty save.
                 let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
                 s.game = firered_native_prototype::Game::new(&world, "pallet");
                 *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);

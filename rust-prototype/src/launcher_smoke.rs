@@ -343,7 +343,6 @@ pub(super) fn drive(
             sm.t = 0;
             let sub = sm.sub;
             sm.sub += 1;
-            let copies = || files::earlier_copies(&saves, Slot::Manual(2));
             match sub {
                 0 => keys.press(KeyCode::ArrowDown),
                 1 => keys.press(KeyCode::Space),
@@ -373,44 +372,19 @@ pub(super) fn drive(
                 11 => keys.press(KeyCode::ArrowUp),
                 12 => keys.press(KeyCode::Space),
                 13 => {
-                    let kept = copies();
-                    let same = kept.first().and_then(|c| std::fs::read(&c.path).ok()).as_deref() == Some(&sm.save2[..]);
-                    sm.check("YES moves SAVE 2 to the SAVE RECYCLE BIN, byte for byte", !file(2).exists() && kept.len() == 1 && same, format!("file {}, copies {}", file(2).exists(), kept.len()));
-                    keys.press(KeyCode::Space);
-                }
-                14 => keys.press(KeyCode::Space),
-                15 => {
+                    // V3-2: YES deletes for good: no file of SAVE 2 is left beside the saves.
+                    let left: Vec<String> = std::fs::read_dir(&saves)
+                        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("native-state-2")).collect())
+                        .unwrap_or_default();
+                    sm.check("YES deletes SAVE 2 for good, no file of it left", !file(2).exists() && left.is_empty(), format!("left {left:?}"));
                     let bad = misfits(title.root(), &texts, &nodes, &children);
-                    sm.check("SAVE RECYCLE BIN: every row one line, inside its box", bad.is_empty(), format!("{bad:?}"));
-                    shot(sm, &mut c, "launcher-copies");
-                }
-                16 => keys.press(KeyCode::Space),
-                17 => keys.press(KeyCode::ArrowUp),
-                18 => keys.press(KeyCode::Space),
-                19 => {
-                    let back = std::fs::read(file(2)).ok().as_deref() == Some(&sm.save2[..]);
-                    sm.check("PUT BACK restores SAVE 2 byte for byte", back, format!("file {}", file(2).exists()));
+                    sm.check("LOAD GAME after DELETE: every row one line, inside its box", bad.is_empty(), format!("{bad:?}"));
+                    shot(sm, &mut c, "launcher-deleted");
                     keys.press(KeyCode::Delete);
                 }
-                20 => keys.press(KeyCode::ArrowUp),
-                21 => keys.press(KeyCode::Space),
-                22 | 23 => keys.press(KeyCode::Space),
-                24 => keys.press(KeyCode::Delete),
-                25 => {
-                    let asking = title.asking();
-                    sm.check("Delete on a copy asks first", asking, format!("{asking}"));
-                    keys.press(KeyCode::ArrowUp);
-                }
-                26 => keys.press(KeyCode::Space),
-                27 => {
-                    let left = copies();
-                    sm.check("a copy deleted for good is gone from the folder", left.is_empty() && !file(2).exists(), format!("copies {}", left.len()));
-                    keys.press(KeyCode::ArrowDown);
-                }
-                28 => keys.press(KeyCode::Delete),
                 _ => {
                     let asking = title.asking();
-                    sm.check("Delete does nothing on an empty card", title.card_cursor() == 3 && !asking, format!("card {}, asking {asking}", title.card_cursor()));
+                    sm.check("Delete does nothing on an empty card", title.card_cursor() == 2 && !asking, format!("card {}, asking {asking}", title.card_cursor()));
                     sm.step = 13;
                     sm.t = 0;
                 }
