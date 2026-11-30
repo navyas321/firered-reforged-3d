@@ -544,8 +544,8 @@ fn soak(every_move: bool) {
                     ended = true;
                     break;
                 }
-                // DISABLE can shut off the slot drawn: the player chooses again, as in the game.
-                Ok(Err(e)) if e.ends_with("is disabled!") => {}
+                // DISABLE or TAUNT can shut off the slot drawn: the player chooses again, as in the game.
+                Ok(Err(e)) if e.ends_with("is disabled!") || e.ends_with("after the TAUNT!") => {}
                 Ok(Err(e)) => {
                     faults.push(format!("{setup}: {e}"));
                     ended = true;

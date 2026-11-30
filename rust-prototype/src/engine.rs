@@ -1012,6 +1012,12 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedIsDisabled"));
             }
+            // CANCELLER_TAUNTED (battle_util.c 1385-1394): a move without power stops ("can't use X after the TAUNT!").
+            7 if b.taunt_timer[a] != 0 && r.mv.power == 0 => {
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::Goto("BattleScript_MoveUsedIsTaunted"));
+            }
             // CANCELLER_CONFUSED: one turn less; still confused, half the time it hits itself (POUND's power 40 at
             // itself, the random multiplier in the script).
             9 if mon.status2 & 7 != 0 => {
@@ -2465,6 +2471,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_trysetdestinybondtohappen (battle_script_commands.c 7922-7926): with no test of the move's result.
             "trysetdestinybondtohappen" => arm_destiny_bond(b, &mut r, false),
+            // Cmd_settaunt (battle_script_commands.c 8765-8777): 2 turns, or to the label while it runs.
+            "settaunt" => {
+                if b.taunt_timer[r.foe] == 0 {
+                    b.taunt_timer[r.foe] = 2;
+                } else {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             // Cmd_setdestinybond (7904-7908).
             "setdestinybond" => b.mons[actor].status2 |= STATUS2_DESTINY_BOND,
             // Cmd_selectfirstvalidtarget: the first battler that is not the user and is in (a single battle: the foe).
@@ -2957,8 +2971,8 @@ const BUILT: &[&str] = &[
     "selectfirstvalidtarget", "jumpifnexttargetvalid", "magnitudedamagecalculation",
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
-    // M3: DESTINY BOND.
-    "setdestinybond",
+    // M3: DESTINY BOND, TAUNT.
+    "setdestinybond", "settaunt",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // M3: LEECH SEED and the trap's turns.
@@ -3260,6 +3274,8 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                 b.mons[side].status3 &= !STATUS3_CHARGED_UP;
             }
         }
+        // ENDTURN_TAUNT (1027-1031): a turn less, silently.
+        b.taunt_timer[side] = b.taunt_timer[side].saturating_sub(1);
     }
     // gRandomTurnNumber.
     b.rng.next();
@@ -4459,6 +4475,43 @@ old {:?}", new.log, old.log);
         b.mons[1].status = 0;
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.mons[1].status2 & (1 << 27), 0, "awake, the nightmare ends");
+    }
+
+    /// M3: TAUNT: 2 turns with no move without power ("can't use X after the TAUNT!"), counted down at the turn's
+    /// end; a second TAUNT while it runs fails.
+    #[test]
+    fn taunt_stops_moves_without_power_for_two_turns() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_TAUNT"), "{:?}", missing(&all, "MOVE_TAUNT", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TAUNT"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        if b.log.iter().any(|l| l.contains("missed")) {
+            return;
+        }
+        assert_eq!(b.taunt_timer[1], 2, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY fell for the TAUNT!"), "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[0].stages[0], 6, "GROWL stopped: {:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY can't use GROWL after the TAUNT!"), "{:?}", b.log);
+        let hp = b.mons[0].hp;
+        run_move(&mut b, &all, 1, 1).unwrap();
+        assert!(b.mons[0].hp < hp || b.log.iter().any(|l| l.contains("missed")), "TACKLE goes on: {:?}", b.log);
+        // A second TAUNT fails while it runs.
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.taunt_timer[1], 1);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.taunt_timer[1], 0);
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(!b.log.iter().any(|l| l.contains("TAUNT")), "{:?}", b.log);
     }
 
     /// M3: DESTINY BOND: the user's faint by the foe's move takes the foe too ("took X with it!"); it ends when its
