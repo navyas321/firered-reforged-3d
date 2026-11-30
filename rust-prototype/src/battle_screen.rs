@@ -1245,6 +1245,52 @@ mod tests {
         }
     }
 
+    /// MP-1: under MODERN BATTLES a move's PP is the table's; switching keeps the PP each Pokemon (team and boxes) has
+    /// spent, never above the maximum in force, and switching back gives back at least what it had: exactly, unless
+    /// more was spent than the other maximum holds. A save made before MP-1 under Modern counts FireRed's PP, and its
+    /// Pokemon are brought to Modern's the same way when it is loaded.
+    #[test]
+    fn modern_battles_set_the_pp_keeping_what_was_spent() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng, Rules};
+        let mut s = session(Some(0));
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        let ids = s.data.ids.clone();
+        let id = |k: &str| ids[k];
+        let (future, absorb, drain) = (id("MOVE_FUTURE_SIGHT"), id("MOVE_ABSORB"), id("MOVE_MEGA_DRAIN"));
+        let mut rng = Rng { state: 1, calls: 0 };
+        let mut mon = Pokemon::create(&s.data, &mut rng, id("SPECIES_ODDISH"), 30, 31, Some(0), OtId::Player, 1).unwrap();
+        mon.moves = [future, absorb, drain, 0];
+        mon.pp_bonuses = 0b00_00_01_00; // one PP UP on ABSORB: FireRed 24, Modern 30.
+        mon.pp = [12, 8, 10, 0]; // spent: 3 of 15, 16 of 24, none of 10.
+        let mut tired = mon.clone();
+        tired.pp = [2, 24, 10, 0]; // 13 of FUTURE SIGHT's 15 spent: more than Modern's 10.
+        s.state.party.push(mon);
+        s.state.party.push(tired.clone());
+        s.state.storage.boxes[0][0] = Some(firered_native_prototype::core::BoxPokemon::from(tired.clone()));
+        s.state.rules = Some(Rules::modern());
+        s.follow_rules();
+        assert!(s.state.pp_modern && s.data.modern_numbers);
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0], "Modern's 10, 30, 15 less what was spent");
+        assert_eq!(s.state.party[2].pp, [0, 30, 15, 0], "never below 0");
+        assert_eq!(s.state.storage.boxes[0][0].as_ref().unwrap().pp, [0, 30, 15, 0], "the boxes too");
+        s.state.rules = Some(Rules::firered());
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [12, 8, 10, 0], "back exactly");
+        assert_eq!(s.state.party[2].pp, [5, 24, 10, 0], "back with nothing lost (5 >= 2)");
+        // A save made before MP-1 under Modern: its PP are FireRed's (pp_modern absent), brought to Modern's on loading.
+        let mut old: firered_native_prototype::core::State = serde_json::from_str(&serde_json::to_string(&s.state).unwrap().replace(",\"pp_modern\":false", "")).unwrap();
+        old.rules = Some(Rules::modern());
+        assert!(!old.pp_modern);
+        s.state = old;
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0]);
+        // Its next load (saved after MP-1): nothing changes.
+        s.state = serde_json::from_str(&serde_json::to_string(&s.state).unwrap()).unwrap();
+        s.follow_rules();
+        assert_eq!(s.state.party[1].pp, [7, 14, 15, 0]);
+    }
+
     /// E-2 (D-308 point 2): with MODERN BATTLES on, a battle is Modern's whole: its data's numbers and types, every
     /// rule switch, and the team's stats from Modern's base stats; off again, all FireRed's, the HP keeping the damage.
     #[test]
