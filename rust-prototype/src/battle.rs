@@ -229,7 +229,8 @@ impl Data {
             (mv.power, mv.accuracy, mv.pp, mv.move_type) = (power, accuracy, pp, move_type);
             Ok(())
         };
-        for (id, mv) in &mut out.moves {
+        // MOVE_NONE keeps its zeros, as in BattleData::with_modern_numbers.
+        for (id, mv) in out.moves.iter_mut().filter(|(id, _)| *id != "MOVE_NONE") {
             set(id, mv)?;
         }
         if let Some(mv) = &mut out.struggle {
