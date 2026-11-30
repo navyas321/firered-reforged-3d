@@ -917,9 +917,25 @@ fn status_mask(value: &str) -> Result<u32, String> {
         "STATUS1_TOXIC_POISON" => 1 << 7,
         "STATUS1_PSN_ANY" => (1 << 3) | (1 << 7),
         "STATUS1_ANY" => 0xff,
+        // STATUS2_* and STATUS3_* as include/constants/battle.h has them: every name data/battle_ai_scripts.s
+        // tests, so a foe that knows WRAP, SUPERSONIC or WATER SPORT no longer stops the scripts (BL-3088).
+        "STATUS2_CONFUSION" => 0b111,
+        "STATUS2_WRAPPED" => 0b111 << 13,
+        "STATUS2_INFATUATION" => 0b1111 << 16,
+        "STATUS2_FOCUS_ENERGY" => 1 << 20,
+        "STATUS2_SUBSTITUTE" => 1 << 24,
+        "STATUS2_ESCAPE_PREVENTION" => 1 << 26,
+        "STATUS2_NIGHTMARE" => 1 << 27,
         "STATUS2_CURSED" => 1 << 28,
+        "STATUS2_FORESIGHT" => 1 << 29,
+        "STATUS2_TORMENT" => 1 << 31,
         "STATUS3_LEECHSEED" => 1 << 2,
+        "STATUS3_PERISH_SONG" => 1 << 5,
         "STATUS3_ROOTED" => 1 << 10,
+        "STATUS3_YAWN" => 0b11 << 11,
+        "STATUS3_IMPRISONED_OTHERS" => 1 << 13,
+        "STATUS3_MUDSPORT" => 1 << 16,
+        "STATUS3_WATERSPORT" => 1 << 17,
         _ => return Err(format!("Unsupported AI status {value}")),
     })
 }
@@ -1087,6 +1103,29 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                             "if_hp_less_than" => pct < n,
                             "if_hp_equal" => pct == n,
                             _ => pct != n,
+                        };
+                    }
+                    // Cmd_if_user_has_no_attacking_moves (battle_ai_script_commands.c 914-929): jump when none
+                    // of the user's moves has power.
+                    "if_user_has_no_attacking_moves" => {
+                        jump = !user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.power != 0));
+                    }
+                    // Cmd_if_has_move_with_effect (1599-1626): for the user, jump when one of its moves has
+                    // the effect; for the target the original jumps whatever the moves it has seen (its
+                    // loop's result is not used), and so does this.
+                    "if_has_move_with_effect" => {
+                        jump = match a[0].as_str() {
+                            "AI_USER" | "AI_USER_PARTNER" => user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.effect == a[1])),
+                            _ => true,
+                        };
+                    }
+                    // Cmd_if_doesnt_have_move_with_effect (1628-1660): for the user, jump when none of its
+                    // moves has the effect; for the target, when none of the moves it has been seen to use has
+                    // (the battle keeps no such list yet, so none has).
+                    "if_doesnt_have_move_with_effect" => {
+                        jump = match a[0].as_str() {
+                            "AI_USER" | "AI_USER_PARTNER" => !user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.effect == a[1])),
+                            _ => true,
                         };
                     }
                     "if_random_less_than" => {
@@ -2051,6 +2090,29 @@ impl Battle {
             self.special_by[side] = by;
         }
     }
+    /// OpponentHandleChooseMove (battle_controller_opponent.c 115-150): the decision scripts only in a trainer
+    /// battle (BATTLE_TYPE_TRAINER; the first battle is a trainer's too; SAFARI and ROAMER are not in the game
+    /// yet). A wild foe draws Random() & 3 until the slot holds a move, each draw made, and uses it. Today's rules
+    /// had asked the scripts for wild foes too, which is not FireRed's and stopped the battle on script lines
+    /// that were not built (BL-3088).
+    fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
+        if !self.is_wild {
+            let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
+            let slot = ai.slot;
+            self.last_ai = Some(ai);
+            return Ok(slot);
+        }
+        self.last_ai = None;
+        if self.mons[1].moves.is_empty() {
+            return Err("The wild Pok\u{e9}mon has no move".into());
+        }
+        loop {
+            let slot = usize::from(self.rng.next() & 3);
+            if slot < self.mons[1].moves.len() {
+                return Ok(slot);
+            }
+        }
+    }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
         self.rollout_timer[side] = 0;
@@ -2224,6 +2286,20 @@ impl Battle {
             if self.mons[battler].hp == 0 {
                 continue;
             }
+            // ENDTURN_LEECH_SEED: the seeded one loses an eighth of its most HP (at least 1) and the one that
+            // seeded it gains what it lost, while both stand (LIQUID OOZE is the new engine's).
+            let seed = self.mons[battler].status3;
+            let seeder = (seed & 0b11) as usize;
+            if seed & (1 << 2) != 0 && self.mons[seeder].hp != 0 {
+                let lost = (self.mons[battler].stats[0] / 8).max(1).min(self.mons[battler].hp);
+                self.mons[battler].hp -= lost;
+                self.mons[seeder].hp = (self.mons[seeder].hp + lost).min(self.mons[seeder].stats[0]);
+                self.log.push(format!("{}'s health is sapped by LEECH SEED! {lost} damage", self.mons[battler].name));
+                if self.mons[battler].hp == 0 {
+                    self.resolve_faint(data, battler ^ 1);
+                    break;
+                }
+            }
             let (damage, cause) = if self.mons[battler].status & (1 << 3) != 0 {
                 ((self.mons[battler].stats[0] / 8).max(1), "poison")
             } else if self.mons[battler].status & (1 << 7) != 0 {
@@ -2258,12 +2334,7 @@ impl Battle {
         }
         let slot = match self.locked_slot(1) {
             Some(slot) => slot,
-            None => {
-                let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
-                let slot = ai.slot;
-                self.last_ai = Some(ai);
-                slot
-            }
+            None => self.foe_choice(data)?,
         };
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
@@ -2451,12 +2522,7 @@ impl Battle {
         }
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
-            None => {
-                let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
-                let slot = ai.slot;
-                self.last_ai = Some(ai);
-                slot
-            }
+            None => self.foe_choice(data)?,
         };
         let slots = [player_slot, enemy_slot];
         self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone())];
@@ -2690,6 +2756,19 @@ impl Battle {
                                         .into(),
                                 );
                             }
+                        }
+                    }
+                    // Cmd_setseeded (battle_script_commands.c): already seeded, it "evaded the attack!"; a GRASS
+                    // target is not affected; else it is seeded for the user (STATUS3_LEECHSEED and the user's
+                    // battler in the low bits). Today's rules had no arm for it and stopped the turn (BL-3087).
+                    "EFFECT_LEECH_SEED" => {
+                        if self.mons[foe].status3 & (1 << 2) != 0 {
+                            self.log.push(format!("{} evaded the attack!", self.mons[foe].name));
+                        } else if self.mons[foe].types.contains(&12) {
+                            self.log.push(format!("It doesn't affect {}...", self.mons[foe].name));
+                        } else {
+                            self.mons[foe].status3 = (self.mons[foe].status3 & !0b11) | (1 << 2) | actor as u32;
+                            self.log.push(format!("{} was seeded!", self.mons[foe].name));
                         }
                     }
                     "EFFECT_SLEEP" if self.safeguard_turns[foe] != 0 => {
@@ -4273,5 +4352,124 @@ mod tests {
             .log
             .iter()
             .any(|line| line == "It's super effective!"));
+    }
+
+    /// A kind of the released data by name, at a level, with these moves.
+    fn kind(data: &Data, name: &str, level: u16, moves: &[&str]) -> Mon {
+        let index = data.species.iter().position(|s| s.name == name).unwrap();
+        let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+        m.moves = moves.iter().map(|s| s.to_string()).collect();
+        m.pp = moves.iter().map(|s| data.moves[*s].pp).collect();
+        m
+    }
+
+    /// BL-3088: a wild foe chooses as the original does (battle_controller_opponent.c): draws of Random() & 3
+    /// until the slot holds a move, never the decision scripts. With two moves the first draw that is 0 or 1 is
+    /// the choice, every draw before it made and counted.
+    #[test]
+    fn a_wild_foe_draws_its_move_and_asks_no_script() {
+        let data = Data::source();
+        let mut seen = [0usize; 2];
+        for seed in 1..200 {
+            let mut b = Battle::new(&data, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = kind(&data, "Charmander", 12, &["MOVE_SCRATCH"]);
+            b.mons[1] = kind(&data, "Jigglypuff", 12, &["MOVE_SING", "MOVE_DEFENSE_CURL"]);
+            let mut expect = b.rng.clone();
+            let mut draws = 0;
+            let slot = loop {
+                draws += 1;
+                let slot = usize::from(expect.next() & 3);
+                if slot < 2 {
+                    break slot;
+                }
+            };
+            let before = b.rng.calls;
+            let got = b.foe_choice(&data).unwrap();
+            assert_eq!((got, b.rng.calls - before), (slot, draws), "seed {seed}");
+            assert!(b.last_ai.is_none(), "no script was asked");
+            seen[got] += 1;
+        }
+        assert!(seen[0] > 60 && seen[1] > 60, "{seen:?}: both moves come up about evenly");
+    }
+
+    /// BL-3088: the released kinds whose moves stopped the decision scripts now play a whole turn, as a wild foe
+    /// and as a trainer's (the scripts' STATUS2 / STATUS3 names and two instructions were not built).
+    #[test]
+    fn a_foe_that_knows_wrap_sing_supersonic_water_sport_or_leech_seed_plays_its_turn() {
+        let data = Data::source();
+        let foes: [(&str, &[&str]); 6] = [
+            ("Ekans", &["MOVE_WRAP", "MOVE_LEER"]),
+            ("Jigglypuff", &["MOVE_SING", "MOVE_DEFENSE_CURL"]),
+            ("Zubat", &["MOVE_LEECH_LIFE", "MOVE_SUPERSONIC"]),
+            ("Goldeen", &["MOVE_PECK", "MOVE_TAIL_WHIP", "MOVE_WATER_SPORT"]),
+            ("Ivysaur", &["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED"]),
+            ("Seaking", &["MOVE_PECK", "MOVE_TAIL_WHIP", "MOVE_WATER_SPORT", "MOVE_SUPERSONIC"]),
+        ];
+        for (name, moves) in foes {
+            for wild in [true, false] {
+                for seed in 1..40 {
+                    let mut b = Battle::new(&data, seed);
+                    b.flags = 3;
+                    b.is_wild = wild;
+                    b.mons[0] = kind(&data, "Charmander", 14, &["MOVE_SCRATCH", "MOVE_GROWL"]);
+                    b.mons[1] = kind(&data, name, 14, moves);
+                    for turn in 0..3 {
+                        if b.winner.is_some() {
+                            break;
+                        }
+                        let r = b.play(&data, turn % 2);
+                        assert!(r.is_ok(), "{name}, wild {wild}, seed {seed}, turn {turn}: {r:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// BL-3087: LEECH SEED on today's rules. The target is seeded with FireRed's line, loses an eighth of its
+    /// most HP at the end of each turn and the user gains what it lost; a GRASS target is not affected; a seeded
+    /// one "evaded the attack!"; the seed's drain comes before poison.
+    #[test]
+    fn leech_seed_seeds_drains_and_spares_grass() {
+        let data = Data::source();
+        let mut seeded = None;
+        for seed in 1..60 {
+            let mut b = Battle::new(&data, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = kind(&data, "Bulbasaur", 20, &["MOVE_LEECH_SEED"]);
+            b.mons[1] = kind(&data, "Charmander", 20, &["MOVE_GROWL"]);
+            b.mons[0].hp -= 20;
+            let (hp_user, hp_foe) = (b.mons[0].hp, b.mons[1].hp);
+            b.log.clear();
+            b.play(&data, 0).unwrap();
+            if b.mons[1].status3 & (1 << 2) == 0 {
+                continue; // it missed
+            }
+            let eighth = (b.mons[1].stats[0] / 8).max(1);
+            assert!(b.log.iter().any(|l| l == "Charmander was seeded!"), "{:?}", b.log);
+            assert_eq!(b.mons[1].status3 & 0b111, 1 << 2, "seeded for side 0");
+            assert_eq!((hp_foe - b.mons[1].hp, b.mons[0].hp - hp_user), (eighth, eighth), "{:?}", b.log);
+            assert!(b.log.iter().any(|l| l.starts_with("Charmander's health is sapped by LEECH SEED!")), "{:?}", b.log);
+            // Again on a seeded target: FireRed's own line, no second seed.
+            b.log.clear();
+            b.play(&data, 0).unwrap();
+            if b.log.iter().any(|l| l == "Charmander evaded the attack!") {
+                seeded = Some(seed);
+                break;
+            }
+        }
+        assert!(seeded.is_some(), "no seed landed twice in 60 seeds");
+        // A GRASS target is never seeded.
+        for seed in 1..40 {
+            let mut b = Battle::new(&data, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = kind(&data, "Bulbasaur", 20, &["MOVE_LEECH_SEED"]);
+            b.mons[1] = kind(&data, "Oddish", 20, &["MOVE_ABSORB"]);
+            b.play(&data, 0).unwrap();
+            assert_eq!(b.mons[1].status3 & (1 << 2), 0, "seed {seed}: {:?}", b.log);
+        }
     }
 }
