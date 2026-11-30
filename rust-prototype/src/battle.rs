@@ -2952,11 +2952,15 @@ impl Battle {
         let slot = match self.locked_slot(1) {
             Some(slot) => slot,
             None if self.no_usable_move(1) => self.take_struggle(1),
-            // The opponent's AI chooses (its draws are made) before ENCORE's move replaces the choice.
-            None => {
-                let chosen = self.foe_choice(data)?;
-                self.encore_slot(1).unwrap_or(chosen)
-            }
+            // ENCORE sets the move with no choice (battle_main.c 3155-3160): the AI is never asked and draws nothing
+            // (it runs only from OpponentHandleChooseMove, battle_controller_opponent.c 1350-1359).
+            None => match self.encore_slot(1) {
+                Some(slot) => {
+                    self.last_ai = None;
+                    slot
+                }
+                None => self.foe_choice(data)?,
+            },
         };
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
@@ -3189,10 +3193,13 @@ impl Battle {
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
             None if self.no_usable_move(1) => self.take_struggle(1),
-            None => {
-                let chosen = self.foe_choice(data)?;
-                self.encore_slot(1).unwrap_or(chosen)
-            }
+            None => match self.encore_slot(1) {
+                Some(slot) => {
+                    self.last_ai = None;
+                    slot
+                }
+                None => self.foe_choice(data)?,
+            },
         };
         let slots = [player_slot, enemy_slot];
         self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone())];
