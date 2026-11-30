@@ -583,6 +583,7 @@ pub(super) fn translate(
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
     (window, time, report, welcome): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
+    shop: Res<super::shop_screen::ShopScreen>,
 ) {
     let (p, s, battle, field, session, menu, launcher) = state;
     let pad = &mut *pad;
@@ -593,7 +594,8 @@ pub(super) fn translate(
     pad.connected = pads.iter().any(|(e, _)| read(e));
     // The report screen (RP-7) reads the controller as the start menu does: D-pad, A, B.
     // The report screen (RP-7) and Oak's welcome (S-3) take the keys over everything else.
-    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
+    // The shop (S-6) is a screen of its own over a waiting script: it reads the buttons as the Bag does (the field's).
+    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {
