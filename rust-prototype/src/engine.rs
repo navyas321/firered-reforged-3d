@@ -711,6 +711,9 @@ struct Run {
     /// gChosenMove == MOVE_UNAVAILABLE: Cmd_mimicattackcopy sets it on entry (battle_script_commands.c 7480), so
     /// the move end records MOVE_UNAVAILABLE as the user's gLastMoves and the target's gLastLandedMoves.
     chosen_unavailable: bool,
+    /// gChosenMove: the move the user chose. It stays when a move calls another (NATURE POWER's callterrainattack
+    /// makes gCurrentMove, here move_id, the called move): gLastMoves and CHOICE BAND's hold take the chosen one.
+    chosen: String,
     /// gBattleCommunication[MISS_TYPE]: which line a miss gets (gMissStringIds: B_MSG_MISSED 0, PROTECTED 1,
     /// AVOIDED_ATK 2, AVOIDED_DMG 3, GROUND_MISS 4).
     miss_type: usize,
@@ -1680,6 +1683,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         stack: vec![],
         actor,
         foe: 1 - actor,
+        chosen: move_id.clone(),
         move_id,
         mv,
         out: Outcome::default(),
@@ -1958,7 +1962,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
                         b.mons[r.actor].last_move =
-                            Some(if r.obeys && !r.chosen_unavailable { r.move_id.clone() } else { MOVE_UNAVAILABLE.into() });
+                            Some(if r.obeys && !r.chosen_unavailable { r.chosen.clone() } else { MOVE_UNAVAILABLE.into() });
                         // The same step (4262-4280): the target's gLastHitBy (unless it fainted), and its
                         // gLastLandedMoves and gLastHitByType when the move obeyed and had effect, else
                         // MOVE_UNAVAILABLE. A move at its own user lands on the user, whose record its own
@@ -1996,7 +2000,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         if r.obeys && band && r.move_id != battle::STRUGGLE && b.choiced_move[actor].is_none()
                             && !(r.mv.effect == "EFFECT_BATON_PASS" && r.out.result & FAILED == 0)
                         {
-                            b.choiced_move[actor] = Some(r.move_id.clone());
+                            b.choiced_move[actor] = Some(r.chosen.clone());
                         }
                         if b.choiced_move[actor].as_ref().is_some_and(|c| !b.mons[actor].moves.contains(c)) {
                             b.choiced_move[actor] = None;
@@ -2970,6 +2974,32 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.buff1 = TYPE_SHORT_NAMES.get(usize::from(t)).copied().unwrap_or("???").into();
                 }
             }
+            // Cmd_callterrainattack (8718-8725, NATURE POWER): gCurrentMove becomes the battle's rule ground's move
+            // (sNaturePowerMoves 741-753: STUN SPORE, RAZOR LEAF, EARTHQUAKE, HYDRO PUMP, SURF, BUBBLEBEAM, ROCK SLIDE,
+            // SHADOW BALL, SWIFT for a building or plain ground), its "used" line may be said again, and its script is
+            // pushed, to run at NATURE POWER's `return`. gChosenMove stays NATURE POWER. One Pokemon a side: every
+            // called move's target is the foe.
+            "callterrainattack" => {
+                use crate::ground::*;
+                let called = match b.ground {
+                    GRASS => "MOVE_STUN_SPORE",
+                    LONG_GRASS => "MOVE_RAZOR_LEAF",
+                    SAND => "MOVE_EARTHQUAKE",
+                    UNDERWATER => "MOVE_HYDRO_PUMP",
+                    WATER => "MOVE_SURF",
+                    POND => "MOVE_BUBBLE_BEAM",
+                    MOUNTAIN => "MOVE_ROCK_SLIDE",
+                    CAVE => "MOVE_SHADOW_BALL",
+                    _ => "MOVE_SWIFT",
+                };
+                r.hit_marker &= !hit_marker_bit("HITMARKER_ATTACKSTRING_PRINTED").unwrap_or(0);
+                let script = data.script_of(called).ok_or_else(|| format!("{called} has no script"))?;
+                let pc = *data.labels.get(script).ok_or_else(|| format!("no label {script}"))?;
+                r.move_id = called.into();
+                r.mv = move_of(data, called)?;
+                r.foe = 1 - actor;
+                r.stack.push(pc);
+            }
             // Cmd_getsecretpowereffect (9226-9259, SECRET POWER): the hit's added effect by the battle's rule ground:
             // GRASS poison, LONG GRASS sleep, SAND accuracy -1, UNDERWATER Defense -1, WATER Attack -1, POND Speed -1,
             // MOUNTAIN confusion, CAVE flinch, anything else paralysis (its 30% chance is the move's own).
@@ -3866,6 +3896,8 @@ const BUILT: &[&str] = &[
     "settypetoterrain",
     // Engine tail: SECRET POWER (the same ground).
     "getsecretpowereffect",
+    // Engine tail: NATURE POWER (calls the ground's move).
+    "callterrainattack",
     // Engine tail: ROLE PLAY, SKILL SWAP.
     "trycopyability", "tryswapabilities",
     // M3: LEECH SEED and the trap's turns.
@@ -8365,6 +8397,43 @@ old {:?}", new.log, old.log);
         assert!(acc[0] > 0 && par[0] == 0 && flinch[0] == 0, "SAND {acc:?} {par:?} {flinch:?}");
         assert!(par[1] > 0 && acc[1] == 0 && flinch[1] == 0, "PLAIN {acc:?} {par:?} {flinch:?}");
         assert!(flinch[2] > 0 && acc[2] == 0 && par[2] == 0, "CAVE {acc:?} {par:?} {flinch:?}");
+    }
+
+    /// Engine tail: NATURE POWER (Cmd_callterrainattack 8718-8725) turns into the ground's move with FireRed's lines
+    /// ("used NATURE POWER!", "NATURE POWER turned into SWIFT!", "used SWIFT!"), the called move does its work (SWIFT
+    /// hits), one PP comes off NATURE POWER's slot, and gLastMoves stays NATURE POWER (gChosenMove, F1 case b) while
+    /// gLastResultingMoves is the called move. Every called move's script is built.
+    #[test]
+    fn nature_power_calls_the_grounds_move() {
+        let (d, all) = data();
+        for m in ["MOVE_NATURE_POWER", "MOVE_STUN_SPORE", "MOVE_EARTHQUAKE", "MOVE_SURF", "MOVE_BUBBLE_BEAM", "MOVE_ROCK_SLIDE", "MOVE_SHADOW_BALL", "MOVE_SWIFT"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let nature = |ground: u8| {
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_NATURE_POWER"], &all);
+            b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_GROWL"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.ground = ground;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        use crate::ground::*;
+        let b = nature(PLAIN);
+        let log = lines(&b);
+        for want in ["RATTATA used NATURE POWER!", "NATURE POWER turned into SWIFT!", "RATTATA used SWIFT!"] {
+            assert!(log.iter().any(|l| l == want), "{want}: {log:?}");
+        }
+        assert!(b.mons[1].hp < 999, "{log:?}");
+        assert_eq!(b.mons[0].pp[0], all.moves["MOVE_NATURE_POWER"].pp as u8 - 1);
+        assert_eq!(b.mons[0].last_move.as_deref(), Some("MOVE_NATURE_POWER"));
+        assert_eq!(b.last_resulting_move[0].as_deref(), Some("MOVE_SWIFT"));
+        for (g, called) in [(GRASS, "STUN SPORE"), (SAND, "EARTHQUAKE"), (WATER, "SURF"), (POND, "BUBBLEBEAM"), (CAVE, "SHADOW BALL"), (BUILDING, "SWIFT")] {
+            let log = lines(&nature(g));
+            assert!(log.iter().any(|l| *l == format!("NATURE POWER turned into {called}!")), "{called}: {log:?}");
+        }
     }
 
     /// F4 (engine-tail review): SWALLOW (Cmd_stockpiletohpheal 6612-6641) heals most HP / 2^(3 - count): a quarter
