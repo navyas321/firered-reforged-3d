@@ -11,6 +11,14 @@
 //! tile closed from that direction), [`ELEVATION_MISMATCH`] (against the trainer's height) and [`OBJECT`] (any
 //! other object standing on, or just leaving, the tile: the player counts, at the tile they step onto and at
 //! the tile they leave).
+//!
+//! Owed with T-b (when movement types are wired): the run quirk here is RUNFOLLOW_ANY only (look-around and
+//! rotating trainers). A trainer whose movement type limits its facings uses one of the limited forms of
+//! gGetVectorDirectionFuncs (src/data/object_events/movement_type_func_tables.h 185-197: south-north, west-east,
+//! west-north, ..., south-west-east), chosen by its movement type in event_object_movement.c (3274, 3326, ...).
+//! Kept as the original, and tested: the tile the player is leaving still counts as an object, so a player
+//! stepping away along a trainer's line is not seen on that step. TRAINER_TYPE_SEE_ALL_DIRECTIONS and BURIED
+//! are on no FireRed map; their branches are kept for fidelity.
 
 /// A facing, in the original's numbering (DIR_SOUTH 1 to DIR_EAST 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
