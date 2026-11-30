@@ -34,7 +34,11 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # BL-2916 / BL-3010: every kind a battle-ready kind evolves into by level (N-11).
                      'Ivysaur', 'Venusaur', 'Charmeleon', 'Charizard', 'Wartortle', 'Blastoise', 'Pidgeot', 'Fearow',
                      'Arbok', 'Sandslash', 'Nidorina', 'Nidorino', 'Golbat', 'Gloom', 'Weepinbell', 'Parasect', 'Primeape',
-                     'Graveler', 'Seadra', 'Seaking']
+                     'Graveler', 'Seadra', 'Seaking',
+                     # D-371/D-376, area by area: Mt. Moon's trainers (JOVAN, MIGUEL, the ROCKETS) and Route 4's water, with
+                     # their level evolutions (N-11); their abilities are whole (D-376's batches).
+                     'Grimer', 'Muk', 'Koffing', 'Weezing', 'Magnemite', 'Magneton', 'Voltorb', 'Electrode',
+                     'Tentacool', 'Tentacruel']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
