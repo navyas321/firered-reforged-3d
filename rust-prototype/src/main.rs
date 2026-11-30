@@ -60,6 +60,9 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod name_entry;
+// Oak's welcome (0.10.0 S-3): the logic; its screen comes in the next piece.
+#[allow(dead_code)]
+mod welcome;
 mod option_screen;
 mod pokedex_screen;
 mod pokemon_screen;
