@@ -7,6 +7,10 @@
 //!   CURE_BRN, CURE_FRZ, CURE_SLP, CURE_CONFUSION, CURE_STATUS, CURE_ATTRACT;
 //! - ItemBattleEffects ITEMEFFECT_MOVE_END (battle_util.c 2847-2992): the same cures after every move.
 //!
+//! Part 2: the four held effects part 1 left of the twenty FireRed's trainers and wild Pokemon hold (THICK_CLUB,
+//! METAL_POWDER, FOCUS_BAND, LUCKY_EGG), the rest of the damage formula's item boosts (LIGHT_BALL, DEEP_SEA_TOOTH,
+//! DEEP_SEA_SCALE, SOUL_DEW; CHOICE_BAND's Attack, whose move lock is not built yet), and LEFTOVERS.
+//!
 //! Where the original asks them (for the engine's calls):
 //! - ITEMEFFECT_NORMAL with moveTurn FALSE at ENDTURN_ITEMS1 (battle_util.c 779-783), with moveTurn TRUE at
 //!   ENDTURN_ITEMS2 (784-788) and in the fainted-actions state 6 (1211). moveTurn TRUE skips the HP and PP berries.
@@ -37,6 +41,10 @@ pub const BUILT: &[&str] = &[
     "HOLD_EFFECT_RESTORE_HP", "HOLD_EFFECT_RESTORE_PP", "HOLD_EFFECT_CURE_PAR", "HOLD_EFFECT_CURE_PSN",
     "HOLD_EFFECT_CURE_BRN", "HOLD_EFFECT_CURE_FRZ", "HOLD_EFFECT_CURE_SLP", "HOLD_EFFECT_CURE_CONFUSION",
     "HOLD_EFFECT_CURE_STATUS", "HOLD_EFFECT_CURE_ATTRACT",
+    // Part 2. CHOICE_BAND is not here: its Attack is (stat_items) but its move lock is not.
+    "HOLD_EFFECT_THICK_CLUB", "HOLD_EFFECT_METAL_POWDER", "HOLD_EFFECT_LIGHT_BALL", "HOLD_EFFECT_DEEP_SEA_TOOTH",
+    "HOLD_EFFECT_DEEP_SEA_SCALE", "HOLD_EFFECT_SOUL_DEW", "HOLD_EFFECT_FOCUS_BAND", "HOLD_EFFECT_LUCKY_EGG",
+    "HOLD_EFFECT_LEFTOVERS",
 ];
 
 /// Whether a held item's effect is built (the gate's question); no item or HOLD_EFFECT_NONE is.
@@ -90,6 +98,71 @@ pub fn type_boost(held: Option<&Held>, move_type: u8, attack: u16, sp_attack: u1
     }
     let boost = |s: u16| (u32::from(s) * (u32::from(h.param) + 100) / 100) as u16;
     if move_type < 9 { (boost(attack), sp_attack) } else { (attack, boost(sp_attack)) }
+}
+
+/// The four stats the damage formula reads, after the held items' boosts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stats {
+    pub attack: u16,
+    pub defense: u16,
+    pub sp_attack: u16,
+    pub sp_defense: u16,
+}
+
+/// CalculateBaseDamage's item boosts after the type boost (pokemon.c 2463-2477), in the original's order, for an
+/// attacker and a defender by their kinds' names: CHOICE_BAND's Attack x1.5; SOUL_DEW x1.5 to a LATIAS's or LATIOS's
+/// Sp. Atk (attacking) and Sp. Def (defending), not in the Battle Tower; DEEP_SEA_TOOTH doubles a CLAMPERL's Sp. Atk;
+/// DEEP_SEA_SCALE a CLAMPERL's Sp. Def; LIGHT_BALL a PIKACHU's Sp. Atk; METAL_POWDER a DITTO's Defense; THICK_CLUB a
+/// CUBONE's or MAROWAK's Attack. Each x1.5 is (150 * stat) / 100, rounded down; the stats are u16 as there.
+pub fn stat_items(attacker: (Option<&Held>, &str), defender: (Option<&Held>, &str), battle_tower: bool, s: Stats) -> Stats {
+    let is = |h: Option<&Held>, e: &str| h.is_some_and(|h| h.effect == e);
+    let kind = |name: &str, k: &[&str]| k.iter().any(|x| name.eq_ignore_ascii_case(x));
+    let half_more = |v: u16| (150 * u32::from(v) / 100) as u16;
+    let (ah, ak) = attacker;
+    let (dh, dk) = defender;
+    let mut s = s;
+    if is(ah, "HOLD_EFFECT_CHOICE_BAND") {
+        s.attack = half_more(s.attack);
+    }
+    if is(ah, "HOLD_EFFECT_SOUL_DEW") && !battle_tower && kind(ak, &["LATIAS", "LATIOS"]) {
+        s.sp_attack = half_more(s.sp_attack);
+    }
+    if is(dh, "HOLD_EFFECT_SOUL_DEW") && !battle_tower && kind(dk, &["LATIAS", "LATIOS"]) {
+        s.sp_defense = half_more(s.sp_defense);
+    }
+    if is(ah, "HOLD_EFFECT_DEEP_SEA_TOOTH") && kind(ak, &["CLAMPERL"]) {
+        s.sp_attack = s.sp_attack.wrapping_mul(2);
+    }
+    if is(dh, "HOLD_EFFECT_DEEP_SEA_SCALE") && kind(dk, &["CLAMPERL"]) {
+        s.sp_defense = s.sp_defense.wrapping_mul(2);
+    }
+    if is(ah, "HOLD_EFFECT_LIGHT_BALL") && kind(ak, &["PIKACHU"]) {
+        s.sp_attack = s.sp_attack.wrapping_mul(2);
+    }
+    if is(dh, "HOLD_EFFECT_METAL_POWDER") && kind(dk, &["DITTO"]) {
+        s.defense = s.defense.wrapping_mul(2);
+    }
+    if is(ah, "HOLD_EFFECT_THICK_CLUB") && kind(ak, &["CUBONE", "MAROWAK"]) {
+        s.attack = s.attack.wrapping_mul(2);
+    }
+    s
+}
+
+/// FOCUS_BAND (Cmd_adjustnormaldamage and its two siblings, battle_script_commands.c 1596-1600, 1639-1643,
+/// 5619-5623): whether the band holds this hit. The original draws Random() % 100 ONLY when the target's effect is
+/// FOCUS_BAND (the && short-circuits), so the caller draws `roll` only when `holds_focus_band` says so. A band that
+/// holds leaves the target at 1 HP when the hit would faint it (not through a SUBSTITUTE): the caller's part.
+pub fn holds_focus_band(held: Option<&Held>) -> bool {
+    held.is_some_and(|h| h.effect == "HOLD_EFFECT_FOCUS_BAND")
+}
+pub fn focus_band(held: &Held, roll: u16) -> bool {
+    held.effect == "HOLD_EFFECT_FOCUS_BAND" && roll < u16::from(held.param)
+}
+
+/// LUCKY_EGG (Cmd_getexp, battle_script_commands.c 3232-3233): the experience x1.5, rounded down, after EXP. SHARE's
+/// part is added and before the trainer battle's own x1.5.
+pub fn lucky_egg(held: Option<&Held>, exp: u32) -> u32 {
+    if held.is_some_and(|h| h.effect == "HOLD_EFFECT_LUCKY_EGG") { exp * 150 / 100 } else { exp }
 }
 
 // The status bits (include/constants/battle.h 91-127).
@@ -150,6 +223,14 @@ pub fn normal(mon: &mut Mon, held: &Held, move_turn: bool, max_pp: impl Fn(usize
                 mon.pp[slot] = to;
             }
             Some(Used { pp: Some((slot, to)), ..Used::script("BattleScript_BerryPPHealEnd2") })
+        }
+        // 2620-2631: below full HP, not on a move's turn: a sixteenth of the most HP (at least 1), no more than is
+        // missing. Its script keeps the item (BattleScript_ItemHealHP_End2 has no removeitem); the original also
+        // records it for the AI (RecordItemEffectBattle).
+        "HOLD_EFFECT_LEFTOVERS" if mon.hp < max_hp && !move_turn => {
+            let heal = (max_hp / 16).max(1).min(max_hp - mon.hp);
+            mon.hp += heal;
+            Some(Used { healed: heal, ..Used::script("BattleScript_ItemHealHP_End2") })
         }
         _ => cure(mon, held, true),
     }
@@ -275,9 +356,10 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), BUILT.len());
-        assert_eq!(BUILT.len(), 27);
+        assert_eq!(BUILT.len(), 36);
+        assert!(!BUILT.contains(&"HOLD_EFFECT_CHOICE_BAND"), "its move lock is not built");
         assert!(built(None) && built(Some(&h("HOLD_EFFECT_FIGHTING_POWER", 10))));
-        assert!(!built(Some(&h("HOLD_EFFECT_LEFTOVERS", 0))));
+        assert!(!built(Some(&h("HOLD_EFFECT_SHELL_BELL", 0))));
     }
 
     /// pokemon.c 2450-2461: BLACK BELT (10) raises Attack by a tenth for a FIGHTING move only, rounding down; a
@@ -296,6 +378,64 @@ mod tests {
         let mut types: Vec<u8> = TYPE_BOOSTS.iter().map(|(_, t)| *t).collect();
         types.sort();
         assert_eq!(types, (0..=17).filter(|&t| t != 9).collect::<Vec<_>>(), "every type but MYSTERY, once");
+    }
+
+    /// pokemon.c 2463-2477: each kind's own item doubles its stat (x1.5 for SOUL DEW and CHOICE BAND), only for that
+    /// kind and only on its side (the attacker's or the defender's); SOUL DEW not in the Battle Tower.
+    #[test]
+    fn the_kinds_own_items_in_the_damage_formula() {
+        let s = Stats { attack: 101, defense: 80, sp_attack: 51, sp_defense: 60 };
+        let none = (None, "BULBASAUR");
+        let club = h("HOLD_EFFECT_THICK_CLUB", 0);
+        assert_eq!(stat_items((Some(&club), "MAROWAK"), none, false, s).attack, 202);
+        assert_eq!(stat_items((Some(&club), "Cubone"), none, false, s).attack, 202, "the kind's name in any case");
+        assert_eq!(stat_items((Some(&club), "MACHOP"), none, false, s), s, "another kind: nothing");
+        assert_eq!(stat_items(none, (Some(&club), "MAROWAK"), false, s), s, "a defender's club: nothing");
+        assert_eq!(stat_items((None, "MAROWAK"), (Some(&club), "BULBASAUR"), false, s), s, "the club is the attacker's own");
+        let powder = h("HOLD_EFFECT_METAL_POWDER", 0);
+        assert_eq!(stat_items(none, (Some(&powder), "DITTO"), false, s).defense, 160);
+        assert_eq!(stat_items((Some(&powder), "DITTO"), none, false, s), s, "the attacker's powder: nothing");
+        let ball = h("HOLD_EFFECT_LIGHT_BALL", 0);
+        assert_eq!(stat_items((Some(&ball), "PIKACHU"), none, false, s).sp_attack, 102);
+        let tooth = h("HOLD_EFFECT_DEEP_SEA_TOOTH", 0);
+        let scale = h("HOLD_EFFECT_DEEP_SEA_SCALE", 0);
+        assert_eq!(stat_items((Some(&tooth), "CLAMPERL"), (Some(&scale), "CLAMPERL"), false, s), Stats { sp_attack: 102, sp_defense: 120, ..s });
+        let dew = h("HOLD_EFFECT_SOUL_DEW", 0);
+        assert_eq!(stat_items((Some(&dew), "LATIOS"), (Some(&dew), "LATIAS"), false, s), Stats { sp_attack: 76, sp_defense: 90, ..s }, "51*150/100 = 76");
+        assert_eq!(stat_items((Some(&dew), "LATIOS"), none, true, s), s, "not in the Battle Tower");
+        let band = h("HOLD_EFFECT_CHOICE_BAND", 0);
+        assert_eq!(stat_items((Some(&band), "MAROWAK"), none, false, s).attack, 151, "101*150/100");
+    }
+
+    /// battle_script_commands.c 1596: FOCUS BAND (10) holds on a roll below its parameter; the roll is drawn only
+    /// for a FOCUS BAND holder. 3232: LUCKY EGG gives x1.5 experience, rounded down.
+    #[test]
+    fn focus_band_and_lucky_egg() {
+        let band = h("HOLD_EFFECT_FOCUS_BAND", 10);
+        assert!(holds_focus_band(Some(&band)) && !holds_focus_band(None) && !holds_focus_band(Some(&h("HOLD_EFFECT_LEFTOVERS", 0))));
+        assert!(focus_band(&band, 9) && !focus_band(&band, 10), "Random() % 100 < 10");
+        let egg = h("HOLD_EFFECT_LUCKY_EGG", 0);
+        assert_eq!((lucky_egg(Some(&egg), 101), lucky_egg(None, 101)), (151, 101));
+    }
+
+    /// battle_util.c 2620-2631: LEFTOVERS heals a sixteenth (at least 1) below full HP, not on a move's turn, no
+    /// more than is missing, and keeps the item.
+    #[test]
+    fn leftovers_heals_a_sixteenth() {
+        let left = h("HOLD_EFFECT_LEFTOVERS", 0);
+        let mut m = holder(1000);
+        m.stats[0] = 100;
+        m.hp = 50;
+        let used = normal(&mut m, &left, false, |_| 0, |_| true).unwrap();
+        assert_eq!((used.healed, m.hp, used.script), (6, 56, "BattleScript_ItemHealHP_End2"));
+        m.hp = 98;
+        assert_eq!(normal(&mut m, &left, false, |_| 0, |_| true).unwrap().healed, 2, "no more than is missing");
+        assert_eq!(normal(&mut m, &left, false, |_| 0, |_| true), None, "at full HP");
+        m.hp = 50;
+        assert_eq!(normal(&mut m, &left, true, |_| 0, |_| true), None, "not on a move's turn");
+        m.stats[0] = 10;
+        m.hp = 5;
+        assert_eq!(normal(&mut m, &left, false, |_| 0, |_| true).unwrap().healed, 1, "at least 1");
     }
 
     /// battle_util.c 2558-2569: an HP berry acts at half HP or below, not on a move's turn, and heals its parameter
