@@ -426,6 +426,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
     (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (YAWN not built: nobody can be drowsy; build both with it), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
+    (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463)"),
     (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386"),
     (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
     (50, "RUN AWAY: battle_main.c 3015 (IsRunningFromBattleImpossible), 4246 (TryRunFromBattle)"),
@@ -893,7 +894,7 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
 /// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
 /// stops the move sends the script to its own; asleep-but-waking, a thaw and confusion without a hit come back to
 /// attackcanceler (BattleScriptPushCursor) and the next step. Not built yet, as nothing can set them: DISABLE,
-/// TAUNT, IMPRISON, love, a Pokémon Tower GHOST, and the flags step's DESTINY BOND and GRUDGE.
+/// TAUNT, IMPRISON, a Pokémon Tower GHOST, and the flags step's DESTINY BOND and GRUDGE.
 fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then> {
     const END: u8 = 15;
     let a = r.actor;
@@ -984,6 +985,17 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             10 if mon.status & (1 << 6) != 0 && b.rng.next() % 4 == 0 => {
                 b.unable[a] = true;
                 return Some(Then::Goto("BattleScript_MoveUsedIsParalyzed"));
+            }
+            // CANCELLER_IN_LOVE (battle_util.c 1463-1482): "is in love with X!", then half the time "immobilized by
+            // love!" and the move ends (a locked move with it); else the move goes on.
+            12 if mon.status2 & 0xf_0000 != 0 => {
+                r.scr = ((mon.status2 & 0xf_0000) >> 16).trailing_zeros() as usize;
+                if b.rng.next() & 1 != 0 {
+                    return Some(Then::CursorCall("BattleScript_MoveUsedIsInLove"));
+                }
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::PushGoto("BattleScript_MoveUsedIsInLoveCantAttack".into(), "BattleScript_MoveUsedIsInLove"));
             }
             // CANCELLER_BIDE: a turn less; still storing ("is storing energy!"); at the end, twice the damage
             // taken back at whoever gave it, or "But it failed!" when there was none.
@@ -1096,7 +1108,7 @@ fn statused_by(r: &mut Run) -> usize {
 /// on a contact move that had an effect and damaged the target in this action, the user still standing and not hit by
 /// itself in confusion. The draws only once the rest holds, in the source's order. Sets the effect on the user
 /// with the ability's marker; COLOR CHANGE, ROUGH SKIN and CUTE CHARM are not built (not on ABILITIES_WHOLE).
-fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
+fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&'static str> {
     let (a, t) = (r.actor, r.foe);
     let contact = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT"));
     let holds = r.out.result & NO_EFFECT == 0
@@ -1105,7 +1117,19 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
         && r.damaged[t]
         && contact;
     if !holds {
-        return false;
+        return None;
+    }
+    // CUTE CHARM (2065-2083): the target still standing, one in three, then the user not OBLIVIOUS, the two of
+    // different genders, neither genderless, the user not in love already: the user falls in love with it.
+    if b.mons[t].ability == 56 {
+        if b.mons[t].hp != 0 && b.rng.next() % 3 == 0 && b.mons[a].ability != 12 {
+            let (ga, gt) = (gender(data, &b.mons[a]), gender(data, &b.mons[t]));
+            if ga != gt && b.mons[a].status2 & 0xf_0000 == 0 && ga != 255 && gt != 255 {
+                b.mons[a].status2 |= 1 << (16 + t);
+                return Some("BattleScript_CuteCharmActivates");
+            }
+        }
+        return None;
     }
     let effect = match b.mons[t].ability {
         27 if b.rng.next() % 10 == 0 => {
@@ -1119,11 +1143,29 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
         38 if b.rng.next() % 3 == 0 => 2,
         9 if b.rng.next() % 3 == 0 => 5,
         49 if b.rng.next() % 3 == 0 => 3,
-        _ => return false,
+        _ => return None,
     };
     r.effect = effect | AFFECTS_USER;
     r.hit_marker |= hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
-    true
+    Some("BattleScript_ApplySecondaryEffect")
+}
+
+/// GetGenderFromSpeciesAndPersonality (pokemon.c 2733-2747): 0 male, 254 female, 255 genderless. A kind that is
+/// all male, all female or genderless is so; else female when its ratio (PERCENT_FEMALE(p), species_info.h 3:
+/// min(254, p * 255 / 100), so 12.5 gives 31) is above the personality's low byte. A kind not found reads as
+/// genderless (no infatuation).
+fn gender(data: &BattleData, m: &battle::Mon) -> u8 {
+    let ratio = species_of(data, m).and_then(|s| s.get("genderRatio")?.as_str().map(str::to_string)).unwrap_or_default();
+    let threshold = match ratio.as_str() {
+        "MON_MALE" => return 0,
+        "MON_FEMALE" => return 254,
+        "MON_GENDERLESS" => return 255,
+        p => match p.strip_prefix("PERCENT_FEMALE(").and_then(|x| x.strip_suffix(')')).and_then(|x| x.parse::<f64>().ok()) {
+            Some(percent) => (percent * 255.0 / 100.0).min(254.0) as u8,
+            None => return 255,
+        },
+    };
+    if threshold > (m.personality & 0xff) as u8 { 254 } else { 0 }
 }
 
 fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) -> Result<Then, String> {
@@ -1464,7 +1506,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !std::mem::take(&mut r.moveend_again) {
                     r.moveend_state = start;
                 }
-                let (mut shown, mut cured, mut contact, mut synced) = (false, false, false, false);
+                let (mut shown, mut cured, mut synced) = (false, false, false);
+                let mut contact: Option<&'static str> = None;
                 while r.moveend_state != MOVEEND_COUNT && !shown {
                     // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
                     let t = r.foe;
@@ -1492,8 +1535,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         (shown, synced) = (true, true);
                     }
                     // MOVEEND_ON_DAMAGE_ABILITIES (4126-4130): the target's contact ability, the state going on.
-                    if r.moveend_state == 3 && on_damage_ability(b, data, &mut r) {
-                        (shown, contact) = (true, true);
+                    if r.moveend_state == 3 {
+                        if let Some(label) = on_damage_ability(b, data, &mut r) {
+                            (shown, contact) = (true, Some(label));
+                        }
                     }
                     // MOVEEND_IMMUNITY_ABILITIES (battle_script_commands.c 4131-4136): a cure shows its line and the
                     // case runs again (the state stays), until no battler has one.
@@ -1518,8 +1563,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         &mut r,
                         if cured {
                             "BattleScript_AbilityCuredStatus"
-                        } else if contact {
-                            "BattleScript_ApplySecondaryEffect"
+                        } else if let Some(label) = contact {
+                            label
                         } else if synced {
                             "BattleScript_SynchronizeActivates"
                         } else {
@@ -3833,7 +3878,7 @@ old {:?}", new.log, old.log);
                 let mut r = new_run(0, 0, "MOVE_TACKLE".into(), move_of(&all, "MOVE_TACKLE").unwrap(), false);
                 r.foe = 1;
                 r.damaged[1] = now;
-                given[usize::from(now)] += usize::from(on_damage_ability(&mut b, &all, &mut r));
+                given[usize::from(now)] += usize::from(on_damage_ability(&mut b, &all, &mut r).is_some());
             }
         }
         assert_eq!(given[0], 0, "no damage in this action, no STATIC");
@@ -3863,6 +3908,66 @@ old {:?}", new.log, old.log);
             assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
             assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
         }
+    }
+
+    /// CUTE CHARM: a contact hit on it makes a user of the other gender fall in love one time in three, with the
+    /// ability's line; never one of the same gender, a genderless one or an OBLIVIOUS one. In love, the user is
+    /// "in love with" the holder each turn and half the time "immobilized by love!" with its move lost.
+    #[test]
+    fn cute_charm_and_love() {
+        let (d, all) = data();
+        assert_eq!(gender(&all, &mon(&d, "Staryu", 10, &["MOVE_TACKLE"], &all)), 255);
+        // RATTATA is PERCENT_FEMALE(50) = 127: female while the low byte is below it.
+        let rattata = |low: u32| {
+            let mut m = mon(&d, "Rattata", 10, &["MOVE_TACKLE"], &all);
+            m.personality = (m.personality & !0xff) | low;
+            gender(&all, &m)
+        };
+        assert_eq!((rattata(126), rattata(127)), (254, 0));
+        let go = |seed: u32, user_low: u32, user_ability: u8, user: &str| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, user, 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = user_ability;
+            b.mons[0].personality = (b.mons[0].personality & !0xff) | user_low;
+            b.mons[1] = mon(&d, "Jigglypuff", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 56;
+            b.mons[1].personality &= !0xff; // 0: female (JIGGLYPUFF is 75% female, 191)
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let count = |user_low: u32, ability: u8, user: &str| (1..=600).filter(|s| go(*s, user_low, ability, user).mons[0].status2 & 0xf_0000 != 0).count();
+        // RATTATA is 50% female (127): a low byte of 200 is male, 0 female.
+        let male = count(200, 0, "Rattata");
+        assert!((140..260).contains(&male), "{male} of 600");
+        assert_eq!(count(0, 0, "Rattata"), 0, "same gender");
+        assert_eq!(count(200, 12, "Rattata"), 0, "OBLIVIOUS");
+        assert_eq!(count(200, 0, "Staryu"), 0, "genderless");
+        let b = (1..600).map(|s| go(s, 200, 0, "Rattata")).find(|b| b.mons[0].status2 & 0xf_0000 != 0).unwrap();
+        assert_eq!(b.mons[0].status2 & 0xf_0000, 1 << 17, "in love with side 1");
+        assert_eq!(b.log.last().map(|l| l.replace('\n', " ")), Some("Foe JIGGLYPUFF's CUTE CHARM infatuated RATTATA!".to_string()));
+        // In love: every move says so; about half are lost.
+        let mut lost = 0;
+        for seed in 1..=400 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].status2 |= 1 << 17;
+            b.mons[1] = mon(&d, "Jigglypuff", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            assert_eq!(log.first().map(String::as_str), Some("RATTATA is in love with Foe JIGGLYPUFF!"), "{log:?}");
+            if log.iter().any(|l| l == "RATTATA is immobilized by love!") {
+                assert_eq!(b.mons[1].hp, 999, "{log:?}");
+                lost += 1;
+            }
+        }
+        assert!((160..240).contains(&lost), "{lost} of 400");
     }
 
     /// SYNCHRONIZE: a holder poisoned, burned or paralysed by a move gives the same back to its user, with the
