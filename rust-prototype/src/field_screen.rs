@@ -699,10 +699,28 @@ fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::
     }
 }
 
+/// E-1b HEAL BELL and AROMATHERAPY (Cmd_healpartystatus): the party slots the engine cured this turn
+/// (Battle::party_healed, by party index) lose their status in the team, the player's and the trainer's bench; the one
+/// in battle goes back with the battle's own state. Then the record is cleared.
+fn party_heal_back(field: &mut Field, battle: &mut firered_native_prototype::battle::Battle, state: &mut firered_native_prototype::core::State) {
+    let healed = std::mem::take(&mut battle.party_healed);
+    for (i, p) in state.party.iter_mut().enumerate() {
+        if healed[0] & (1 << i) != 0 && i != field.wild_party_slot {
+            p.status = 0;
+        }
+    }
+    for (m, i) in field.trainer_bench.iter_mut().zip(field.trainer_bench_index.iter()) {
+        if healed[1] & (1 << i) != 0 {
+            m.status = 0;
+        }
+    }
+}
+
 fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
     let screen = &mut *battle;
     let Session { data, state, .. } = &mut *session;
     forced_switch_back(field, &mut screen.battle, state, data);
+    party_heal_back(field, &mut screen.battle, state);
     screen.party_slot = field.wild_party_slot;
     keep_parties(field, &mut screen.battle, &state.party, data, &screen.data, state.rules().exp_share());
     let current = field.wild_party_slot;

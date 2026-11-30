@@ -1965,6 +1965,10 @@ pub struct Battle {
     /// the one that left back to its party slot with the same function a chosen switch uses, then clears this.
     #[serde(skip)]
     pub forced_switch: [Option<usize>; 2],
+    /// E-1b HEAL BELL and AROMATHERAPY (Cmd_healpartystatus): the party slots (by party index, each side) whose status
+    /// the engine cured; the field writes them to the team and clears this.
+    #[serde(skip)]
+    pub party_healed: [u8; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2354,6 +2358,7 @@ impl Battle {
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
+            party_healed: [0; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2467,6 +2472,7 @@ impl Battle {
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
+            party_healed: [0; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2567,6 +2573,7 @@ impl Battle {
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
+            party_healed: [0; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3852,6 +3859,7 @@ impl Battle {
         self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
         self.chosen_move = [None, Some(id.clone())];
+        crate::engine::turn_starts(self)?;
         let mv = &data.move_data(&id).ok_or_else(|| format!("no data for {id}"))?;
         // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
         // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
@@ -4107,6 +4115,7 @@ impl Battle {
         if self.mons[0].moves.last().map(String::as_str) == Some(STRUGGLE) {
             self.log.push(format!("{} has no\nmoves left!", self.mons[0].name.to_uppercase()));
         }
+        crate::engine::turn_starts(self)?;
         let p_mv = &self.mons[0].moves[slots[0]];
         let e_mv = &self.mons[1].moves[slots[1]];
         // Today's rules know one priority move, QUICK ATTACK; with the new engine on, every move has FireRed's
