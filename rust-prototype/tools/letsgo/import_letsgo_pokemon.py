@@ -143,6 +143,9 @@ def main(romfs, only=None):
     print('pokemon: %d of %d Pokemon added%s; %.1f MB of models; %.0f s' % (
         len(todo) - len(failed), len(todo), (' (not added: ' + ', '.join(failed) + ')') if failed else '',
         sizes / 1e6, time.time() - started), flush=True)
+    # The fine-tune step's rows, by kind of correction (D-278, FT-5).
+    import model_tuning
+    print('pokemon: fine-tune rows %s (table %s)' % (model_tuning.report() or '{}', model_tuning.checksum()), flush=True)
     # The unpacked Pokemon textures are inside the models now; the other importers' textures stay.
     work = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex')
     for k in todo:

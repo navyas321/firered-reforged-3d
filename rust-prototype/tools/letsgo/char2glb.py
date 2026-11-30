@@ -175,12 +175,26 @@ def _wrap(c, mode):
     return np.mod(c, 1.0)
 
 
+# The pack being converted (its file name without .gfpak), for the fine-tune table's rows (D-278).
+CURRENT_PACK = None
+
+
 def eye_rest_translate(mat, raw_uv):
     """The colour translate an eye rests at (EY-4, MODELS-import-faults-and-fixes.md section 3): per axis, the
     material's ColorUVTranslate, or that plus ColorBase, whichever puts the eye's raw UV range inside one frame of
     its sheet (no frame boundary and no mirror edge crossed); the translate itself when both or neither do.
     Layer1Base is not used at rest. An inference from the files over all 122 iris eyes (the eye inside one frame
-    for 115, the iris shown for 85, against 85/61 without the base and 113/84 always with it), not the shader read."""
+    for 115, the iris shown for 85, against 85/61 without the base and 113/84 always with it), not the shader read.
+    A row of the fine-tune table (model_tuning.json, FT-7) for this pack's eye replaces the rule's choice."""
+    import model_tuning
+    row = model_tuning.find(CURRENT_PACK, mat['name'], 'eye_rest_translate') if CURRENT_PACK else None
+    if row is not None:
+        return tuple(row)
+    return eye_rest_translate_by_rule(mat, raw_uv)
+
+
+def eye_rest_translate_by_rule(mat, raw_uv):
+    """EY-4's rule alone, without the fine-tune table."""
     v = mat['values']
     out = []
     for k, (sk, tk, bk) in enumerate((('ColorUVScaleU', 'ColorUVTranslateU', 'ColorBaseU'), ('ColorUVScaleV', 'ColorUVTranslateV', 'ColorBaseV'))):
@@ -291,6 +305,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     body) to the height to draw; overrides target_height (decision D-33).
     walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
     for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking)."""
+    global CURRENT_PACK
+    CURRENT_PACK = os.path.basename(pack)[:-6]
     files = gfpak.read(pack)
     texdir = texdir or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'work', 'tex', os.path.basename(pack)[:-6])
     if not os.path.isdir(texdir):
