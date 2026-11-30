@@ -18,7 +18,7 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 /// Render layers 24 to 29 hold the six team models, and 30 RED's for the Trainer Card (BL-3025 point 4).
 pub const LAYER_BASE: usize = 24;
 /// Picture size in pixels: a card draws it at 86 px at 720p (172 at 1440p), the big disc at 274 (548).
-const SIZE: u32 = 512;
+pub(super) const SIZE: u32 = 512;
 /// Frames drawn before each copy (textures and the material swap take a few frames after the scene is
 /// ready; a moved camera needs a frame or two).
 const FRAMES: u32 = 30;
@@ -93,6 +93,8 @@ pub(super) struct Portraits {
     pub done: bool,
     /// Each model's framing (for the style sheet's result file).
     pub framing: Vec<String>,
+    /// The first (wide) pass's last copy of each drawn picture, RGBA8 (for the style sheet's checks).
+    first: Vec<Vec<u8>>,
 }
 
 /// The player's model key (the Trainer Card's picture).
@@ -187,6 +189,14 @@ impl Portraits {
         (0..self.team).map(|i| self.picture(i)).collect()
     }
 
+    /// The kind in team slot `i`, its first (wide) pass's picture (RGBA8, `SIZE` square) when it was drawn,
+    /// and whether its final picture came out with nothing drawn (the style sheet's every-kind check, BL-3112).
+    pub fn first_pass(&self, i: usize) -> (Option<&str>, Option<&[u8]>, bool) {
+        let d = self.slots.iter().position(|s| *s == i);
+        let first = d.and_then(|d| self.first.get(d)).filter(|v| !v.is_empty()).map(Vec::as_slice);
+        (self.keys.get(i).map(String::as_str), first, d.is_some_and(|d| self.blank[d]))
+    }
+
     /// RED's picture for the Trainer Card, once his model has been drawn (None without it).
     pub fn trainer(&self) -> Option<Portrait> {
         (self.keys.len() > self.team).then(|| self.picture(self.team)).filter(|p| matches!(p, Portrait::Model(_)))
@@ -277,7 +287,7 @@ pub(super) fn update(
     children: Query<&Children>,
     meshes: Query<(&Aabb, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
-    (server, scenes): (Res<AssetServer>, Query<&SceneRoot>),
+    (server, scenes, globals): (Res<AssetServer>, Query<&SceneRoot>, Query<&GlobalTransform>),
 ) {
     if portraits.done || portraits.models.is_empty() || portraits.redraw {
         return;
@@ -323,6 +333,9 @@ pub(super) fn update(
                     *t = Transform::from_translation(centre + VIEW.normalize() * STAND_OFF).looking_at(centre, Vec3::Y);
                     *p = view(span);
                     portraits.aim[i] = (centre, span);
+                    let root = globals.get(portraits.models[i]).map_or(Vec3::NAN, |g| g.translation());
+                    let key = portraits.keys[portraits.slots[i]].clone();
+                    portraits.framing.push(format!("{key}: first view from the mesh boxes: lo {lo:.3} hi {hi:.3}, aim {centre:.3}, view {span:.3} m; model origin {root:.3}"));
                 }
             }
             portraits.frames += 1;
@@ -354,7 +367,16 @@ pub(super) fn update(
                     *t = Transform::from_translation(new_aim + VIEW.normalize() * STAND_OFF).looking_at(new_aim, Vec3::Y);
                     *p = view(new_span);
                 }
-                portraits.framing.push(format!("slot {i}: first pass drawn box {drawn:?} of {SIZE}, view {span:.2} m -> {new_span:.2} m"));
+                // Where the posed model's parts (its joints and meshes) are, against the views' aims.
+                let (mut plo, mut phi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+                for e in children.iter_descendants(portraits.models[i]) {
+                    if let Ok(g) = globals.get(e) {
+                        plo = plo.min(g.translation());
+                        phi = phi.max(g.translation());
+                    }
+                }
+                let key = portraits.keys[portraits.slots[i]].clone();
+                portraits.framing.push(format!("{key}: first pass drawn box {drawn:?} of {SIZE}, view {span:.3} m -> {new_span:.3} m, aim {aim:.3} -> {new_aim:.3}; posed parts lo {plo:.3} hi {phi:.3}"));
             }
             portraits.phase = Phase::Reframed;
             portraits.frames = 0;
@@ -378,6 +400,10 @@ fn copied(event: On<ScreenshotCaptured>, mut c: Commands, mut portraits: ResMut<
     let data = copy.data.clone().unwrap_or_default();
     if portraits.phase == Phase::Measuring {
         portraits.drawn[slot] = drawn_box(&data, SIZE);
+        if portraits.first.len() <= slot {
+            portraits.first.resize(slot + 1, Vec::new());
+        }
+        portraits.first[slot] = data;
     } else {
         // The final picture's own drawn box (BL-3106): a drawn pixel on the picture's edge means the model is cut.
         let team = portraits.slots[slot];
