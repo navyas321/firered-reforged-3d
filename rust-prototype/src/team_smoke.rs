@@ -866,7 +866,7 @@ pub(super) fn drive(
             sm.wait = 10;
         }
         311 => {
-            sm.check("Down moves the chooser's cursor", team.cursor == 1, format!("cursor {}", team.cursor));
+            sm.check("Down moves the chooser's cursor", team.cursor == 1, format!("cursor {}, open {}, item {:?}, mode {:?}, note {:?}, bag {:?} hidden {}", team.cursor, team.open, team.item, team.mode, team.note, bag.mode, bag.hidden));
             keys.press(KeyCode::ArrowUp);
             sm.step = 312;
             sm.wait = 10;

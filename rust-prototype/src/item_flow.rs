@@ -324,6 +324,13 @@ mod tests {
         assert_eq!(lines(&team), vec!["It won't have any effect.".to_string()]);
         assert!(state.bag.has(&data, potion, 1));
         assert_eq!(press(&mut team, Press::Back, &mut state, &data, &run), Then::Left);
+        // A second time: the cursor moves with Down and Up.
+        begin(&mut team, &mut state, &data, potion);
+        press(&mut team, Press::Down, &mut state, &data, &run);
+        assert_eq!(team.cursor, 1);
+        press(&mut team, Press::Up, &mut state, &data, &run);
+        assert_eq!(team.cursor, 0);
+        press(&mut team, Press::Back, &mut state, &data, &run);
         // B at the chooser leaves with nothing used.
         begin(&mut team, &mut state, &data, potion);
         assert_eq!(press(&mut team, Press::Back, &mut state, &data, &run), Then::Left);
