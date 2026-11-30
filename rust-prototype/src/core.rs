@@ -1822,7 +1822,7 @@ mod trainer_tests {
         // The old one-Pokémon fixtures' prizes come out the same (BL-2951).
         assert_eq!(data.trainer(104).unwrap().prize(), 108);
         assert_eq!(data.trainer(326).unwrap().prize(), 80);
-        assert_eq!(data.trainer(326).unwrap().label("BLUE"), "RIVAL BLUE");
+        assert_eq!(data.trainer(326).unwrap().label("BLUE"), "RIVAL BLUE", "FireRed names a RIVAL class by the rival's name");
         assert_eq!(super::gba_char('A'), 0xBB);
         assert_eq!(rick.personalities(|_| "A".into()).len(), 2);
     }

@@ -14,6 +14,8 @@ if (!(Test-Path $reference)) {
 $pinned = @(Select-String -Path (Join-Path $PSScriptRoot 'import_modern.py') -Pattern "^\s*'(data/[^']+)':\s*'[0-9a-f]{64}'" |
     ForEach-Object { '/' + $_.Matches[0].Groups[1].Value })
 if ($pinned.Count -lt 3) { throw "fetch-modern.ps1: found only $($pinned.Count) pinned paths in import_modern.py" }
+# Showdown's own LICENSE (MIT) travels with Modern's tables in the game's licences (make_payload.py).
+$pinned += '/LICENSE'
 git -C $reference sparse-checkout set --no-cone @pinned
 if ($LASTEXITCODE) { throw 'Showdown sparse checkout failed' }
 git -C $reference checkout --detach $revision

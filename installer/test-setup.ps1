@@ -85,6 +85,11 @@ try {
     Test-Check 'exactly the shipped asset folders' ($assetSet -eq 'shaders,textures') "($assetSet)"
     Test-Check 'the project licence and its map installed' ((Test-Path (Join-Path $dir 'licenses\FireRed-Reforged-3D-LICENSE.txt')) -and (Test-Path (Join-Path $dir 'licenses\FireRed-Reforged-3D-LICENSING.md')))
     Test-Check 'licences and notices installed' ((Test-Path (Join-Path $dir 'licenses\THIRD-PARTY-NOTICES.txt')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\LICENSE')) -and (Test-Path (Join-Path $dir 'licenses\gba-audio-tools-source\BUILD.txt')) -and (Test-Path (Join-Path $dir 'licenses\Poppins-OFL.txt')))
+    # Modern's tables are made from Pokemon Showdown's data (MIT): its notice travels with data\modern.json.
+    if (Test-Path (Join-Path $dir 'data\modern.json')) {
+        $notices = Get-Content (Join-Path $dir 'licenses\THIRD-PARTY-NOTICES.txt') -Raw -ErrorAction SilentlyContinue
+        Test-Check 'Pokemon Showdown MIT notice with its data' ((Test-Path (Join-Path $dir 'licenses\pokemon-showdown-LICENSE.txt')) -and ($notices -match 'Pokemon Showdown'))
+    }
     $crates = Get-Content (Join-Path $dir 'licenses\rust-crates.txt') -Raw -ErrorAction SilentlyContinue
     Test-Check 'Rust crate notices for the game and setup' ($crates -match '(?m)^bevy \S+ .*\bgame\b' -and $crates -match '(?m)^eframe \S+ .*\bsetup\b' -and $crates -match 'Apache License')
     Test-Check 'MinGW runtime licences and versions' ((Test-Path (Join-Path $dir 'licenses\mingw-runtime\libgcc\COPYING.RUNTIME')) -and (Test-Path (Join-Path $dir 'licenses\mingw-runtime\libwinpthread')) -and ((Get-Content (Join-Path $dir 'licenses\mingw-runtime\README.txt') -Raw) -match 'mingw-w64-x86_64-libstdc\+\+ '))
