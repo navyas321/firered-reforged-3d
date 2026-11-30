@@ -117,6 +117,10 @@ pub struct Vm {
     pub battle_mode: u8,
     pub battle_trainer: u16,
     pub battle_flags: u16,
+    /// The trainerbattle command's texts (their addresses): the trainer's line when it loses (STRINGID_TRAINER1LOSETEXT,
+    /// gTrainerDefeatSpeech_A) and, for an early rival, when it wins (STRINGID_TRAINER1WINTEXT). 0 when none.
+    pub battle_defeat_text: u32,
+    pub battle_victory_text: u32,
     /// A text the script shows in place of an original one (its address), as raw script text: Oak's aide's last line
     /// under the EXP. SHARE row ON (D-297, A-149). None otherwise.
     pub text_override: Option<(u32, String)>,
@@ -172,6 +176,8 @@ impl Vm {
             battle_mode: 0,
             battle_trainer: 0,
             battle_flags: 0,
+            battle_defeat_text: 0,
+            battle_victory_text: 0,
             text_override: None,
         })
     }
@@ -714,6 +720,11 @@ impl Vm {
                     crate::core::OtId::Player,
                     state.trainer_id,
                 )?;
+                // MA-W (E-1c's gate): under MODERN BATTLES a gift takes Let's Go's list, and a move on it the engine
+                // does not claim yet is owed, as for a wild one. FireRed's rules leave the gift as it was.
+                if state.rules().split {
+                    crate::encounter::owe_unclaimed_moves(core, &mut mon, true);
+                }
                 if item != 0 {
                     mon.held_item = item;
                 }
@@ -824,24 +835,27 @@ impl Vm {
                 self.battle_mode = mode;
                 match mode {
                     9 => {
-                        let _defeat = self.word(data)?;
-                        let _victory = self.word(data)?;
+                        self.battle_defeat_text = self.word(data)?;
+                        self.battle_victory_text = self.word(data)?;
                         self.battle_trainer = trainer;
                         self.battle_flags = flags;
                         self.post_battle_pc = self.pc;
                         self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
+                    // trainerbattle_single (asm/macros/event.inc 739-747): the intro text, then the loss text.
                     0 | 4 => {
-                        let _defeat = self.word(data)?;
-                        let _extra = if mode == 0 { self.word(data)? } else { 0 };
+                        let _intro = self.word(data)?;
+                        self.battle_defeat_text = if mode == 0 { self.word(data)? } else { 0 };
+                        self.battle_victory_text = 0;
                         self.battle_trainer = trainer;
                         self.battle_flags = flags;
                         self.post_battle_pc = self.pc;
                         self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
                     }
                     1 | 2 => {
-                        let _defeat = self.word(data)?;
-                        let _victory = self.word(data)?;
+                        let _intro = self.word(data)?;
+                        self.battle_defeat_text = self.word(data)?;
+                        self.battle_victory_text = 0;
                         let post = self.word(data)?;
                         self.battle_trainer = trainer;
                         self.battle_flags = flags;

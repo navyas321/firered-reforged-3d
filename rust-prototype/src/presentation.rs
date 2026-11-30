@@ -1874,6 +1874,7 @@ pub(super) fn rebuild(
     mut scenes: Query<(Entity, &LetsGoScene, &mut Transform)>,
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
+    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
 ) {
     if !s.dirty {
         return;
@@ -1992,6 +1993,23 @@ pub(super) fn rebuild(
         eprintln!("[S1] crossed into {}: {} map(s) kept, {} made, {ms:.1} ms", m.id, drawn.len(), maps.len() - drawn.len().min(maps.len()));
     } else if !inside {
         eprintln!("[S1] full rebuild at {}: {} map(s) made, {ms:.1} ms", m.id, maps.len());
+    }
+    // RC-10 (BL-3140): the people of every drawn neighbouring map stand at their places (world_fill::people_in_view);
+    // they move once the player is in their map. Drawn with no id, so nothing moves them.
+    // By the hide flag as it stands with MAP SCENES on; everyone of the exploration fixture with it off.
+    let flag = |f: u16| session.state.events.flag_get(f);
+    let scenes = preferences.actor_scenes && preferences.field_scripts;
+    let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
+    for p in super::world_fill::people_in_view(&s.world, &m.id, &maps, &seen).into_iter().filter(|p| p.map != m.id) {
+        let at = Vec3::new(p.at.0 as f32, 0., p.at.1 as f32);
+        let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
+        let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
+        let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
+            let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift));
+            c.entity(entity).insert(Geometry);
+            entity
+        });
+        character(&mut c, &a, at, false, 0, model);
     }
     for n in &m.npcs {
         if n.invisible {

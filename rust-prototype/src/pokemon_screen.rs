@@ -207,14 +207,15 @@ fn panel_lines(team: &Team, data: &Data, m: &Pokemon) -> Vec<String> {
     out
 }
 
-/// A move's category chip under the split (BL-2989 G2): its word and colour, or none with the split off.
-fn category_chip(data: &Data, battle: &firered_native_prototype::battle::Data, id: u16, split: bool) -> Option<(&'static str, Color)> {
+/// A move's category chip under the split (BL-2989 G2): its word and colour, or none with the split off. E-2b: the
+/// class is the rules' own (Modern's table, battle::category, as the battle plays it), whatever battle came before.
+fn category_chip(data: &Data, id: u16, split: bool) -> Option<(&'static str, Color)> {
     use firered_native_prototype::battle::Category;
     if !split {
         return None;
     }
     let key = data.ids.iter().find(|(k, v)| **v == id && k.starts_with("MOVE_")).map(|(k, _)| k.clone())?;
-    Some(match battle.moves.get(&key)?.category? {
+    Some(match firered_native_prototype::battle::category(&key)? {
         Category::Physical => ("PHYSICAL", t::CATEGORY_PHYSICAL),
         Category::Special => ("SPECIAL", t::CATEGORY_SPECIAL),
         Category::Status => ("STATUS", t::CATEGORY_STATUS),
@@ -273,7 +274,7 @@ pub(super) fn draw(
         c.entity(root).despawn();
     }
     screen.drawn = Some(state);
-    let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data);
+    let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
     let rules = session.state.rules();
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Flame;
@@ -381,7 +382,7 @@ pub(super) fn draw(
                                         let id = m.moves[*slot];
                                         low.spawn(Node { align_items: AlignItems::Center, column_gap: px(t::CHIP_GAP), ..default() }).with_children(|r| {
                                             parts::type_chip(r, &kit, move_type(data, id));
-                                            if let Some((word, colour)) = category_chip(data, &battle.data, id, rules.split) {
+                                            if let Some((word, colour)) = category_chip(data, id, rules.split) {
                                                 parts::small_chip(r, &kit, word, colour);
                                             }
                                             r.spawn(kit.text(t::ROW_NAME, move_name(data, id), t::INK));
@@ -409,7 +410,7 @@ pub(super) fn draw(
                                     }
                                     for (k, id) in list.iter().enumerate() {
                                         let can = runnable.contains(id);
-                                        let word = category_chip(data, &battle.data, *id, rules.split).map(|(w, _)| format!("{w}  ")).unwrap_or_default();
+                                        let word = category_chip(data, *id, rules.split).map(|(w, _)| format!("{w}  ")).unwrap_or_default();
                                         let count = if can { format!("{word}PP {}", data.moves.get(id).map_or(0, |x| x.pp)) } else { "NOT YET".into() };
                                         parts::list_row(low, &kit, super::ui_icons::Icon::Tm, &move_name(data, *id), &count, k == cursor, accent, t::REMEMBER_ROW_W);
                                     }
@@ -472,6 +473,66 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// E-2b point 2 (D-360): the Summary and the moves screen show the rules' own numbers: a kind's types, a move's
+    /// type, power, accuracy and class, from the data the save's MODERN BATTLES row chose (core::Data::use_modern_numbers,
+    /// as Session::follow_rules sets it), and FireRed's again with the row off. PP stays FireRed's (MP-1 is 0.8.1's).
+    #[test]
+    fn the_summary_and_moves_screen_show_the_rules_numbers() {
+        let mut data = Data::source();
+        let id = |k: &str| data.ids[k];
+        let (clefairy, future, charm, bite, thunderbolt) =
+            (id("SPECIES_CLEFAIRY"), id("MOVE_FUTURE_SIGHT"), id("MOVE_CHARM"), id("MOVE_BITE"), id("MOVE_THUNDERBOLT"));
+        let firered = |data: &Data| {
+            assert_eq!(types(data, clefairy), vec![0], "CLEFAIRY NORMAL");
+            assert_eq!(power_accuracy(data, future), ("80".to_string(), "90".to_string()));
+            assert_eq!(move_type(data, charm), 0, "CHARM NORMAL");
+            assert_eq!(category_chip(data, bite, false), None, "no class without the split");
+            assert_eq!(data.moves[&future].pp, 15);
+        };
+        firered(&data);
+        data.use_modern_numbers(true);
+        assert_eq!(types(&data, clefairy), vec![18], "CLEFAIRY FAIRY");
+        assert_eq!(power_accuracy(&data, future), ("120".to_string(), "100".to_string()));
+        assert_eq!(move_type(&data, charm), 18, "CHARM FAIRY");
+        assert_eq!(category_chip(&data, bite, true).map(|c| c.0), Some("PHYSICAL"), "BITE is physical under the split");
+        assert_eq!(category_chip(&data, thunderbolt, true).map(|c| c.0), Some("SPECIAL"));
+        assert_eq!(category_chip(&data, charm, true).map(|c| c.0), Some("STATUS"));
+        assert_eq!(data.moves[&future].pp, 15, "PP stays FireRed's");
+        data.use_modern_numbers(false);
+        firered(&data);
+    }
+
+    /// MA-W point 4: the Summary, the moves screen and the team screen show an added move's name, type, power,
+    /// accuracy, PP, class and line from the shipped table, as they show FireRed's: the same numbers under either rule
+    /// set (an added move has no FireRed numbers), the class with the split only, as for every move.
+    #[test]
+    fn an_added_move_shows_on_the_team_screens_under_both_rules() {
+        let mut data = Data::source();
+        let id = |d: &Data, k: &str| d.ids[k];
+        let (air, moon, plot) = (id(&data, "MOVE_AIR_SLASH"), id(&data, "MOVE_MOONBLAST"), id(&data, "MOVE_NASTY_PLOT"));
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut p = Pokemon::create(&data, &mut rng, id(&data, "SPECIES_PIDGEY"), 30, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        p.moves = [air, moon, plot, 0];
+        p.pp_bonuses = 0b00_00_00_01;
+        for modern in [false, true] {
+            data.use_modern_numbers(modern);
+            assert_eq!(move_name(&data, air), "AIR SLASH");
+            assert_eq!(move_type(&data, air), 2, "FLYING");
+            assert_eq!(power_accuracy(&data, air), ("75".to_string(), "95".to_string()));
+            assert_eq!(max_pp(&data, &p, 0), 18, "15 and one PP UP");
+            assert_eq!(move_type(&data, moon), 18, "MOONBLAST FAIRY");
+            assert_eq!(power_accuracy(&data, plot), ("---".to_string(), "---".to_string()));
+            assert_eq!(max_pp(&data, &p, 2), 20);
+            assert!(data.text.move_description(air).is_some_and(|l| !l.is_empty()));
+            let class = |m| category_chip(&data, m, modern).map(|c| c.0);
+            if modern {
+                assert_eq!((class(air), class(moon), class(plot)), (Some("SPECIAL"), Some("SPECIAL"), Some("STATUS")));
+            } else {
+                assert_eq!((class(air), class(plot)), (None, None), "no class without the split");
+            }
+        }
+    }
 
     /// SKILLS as label and number pairs (BL-3025 point 1): HP first, eight in all for two even columns.
     #[test]

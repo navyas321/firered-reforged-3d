@@ -354,7 +354,7 @@ fn remember_press(team: &mut Team, press: Press, session: &mut persistence::Sess
     if team.note.take().is_some() && matches!(press, Press::Confirm | Press::Back) {
         return;
     }
-    let runnable = battle_screen::runnable_moves(&session.data, &battle.data);
+    let runnable = battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
     let persistence::Session { data, state, .. } = session;
     let Some(m) = state.party.get_mut(team.cursor) else {
         team.mode = Mode::Summary(2);

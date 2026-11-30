@@ -54,7 +54,7 @@ pub(super) struct Field {
     last_page: String,
     comparison: u8,
     pub actors: Actors,
-    actor_data: ActorData,
+    pub(super) actor_data: ActorData,
     fixture: Option<firered_native_prototype::World>,
     entry: std::collections::VecDeque<u8>,
     /// FireRed's after-whiteout script, started once the whiteout's lines are read (BL-2959).
@@ -75,12 +75,21 @@ pub(super) struct Field {
     participants: u8,
     /// The benched participants' experience for the foe has been credited.
     exp_credited: bool,
+    /// The battle's end has been said (say_battle_end): once per battle.
+    end_said: bool,
     /// The one in battle has been offered its level-up moves at the battle's end (BL-2967).
     learned: bool,
     trainer_party_slot: usize,
     /// A trainer battle (BL-2951): the trainer's Pokémon still to come, in party order, and the trainer's
     /// name as the battle text shows it.
     trainer_bench: std::collections::VecDeque<firered_native_prototype::battle::Mon>,
+    /// The trainer's party order (ROAR and WHIRLWIND draw over it): each benched Pokemon's party index, in step with
+    /// trainer_bench; the party index of the one in battle; the party's size (the fainted ones keep their places).
+    trainer_bench_index: std::collections::VecDeque<usize>,
+    trainer_active_index: usize,
+    trainer_party_len: usize,
+    /// The trainer's fainted Pokemon with their party indexes (ASSIST draws from their moves too).
+    trainer_fainted: Vec<(usize, firered_native_prototype::battle::Mon)>,
     trainer_label: String,
     /// BATTLE STYLE SHIFT (N-7): the question is up after a trainer's Pokémon fainted; its next one waits
     /// until the player has switched or kept theirs.
@@ -117,9 +126,14 @@ impl Field {
             wild_party_slot: 0,
             participants: 0,
             exp_credited: false,
+            end_said: false,
             learned: false,
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
+            trainer_bench_index: Default::default(),
+            trainer_active_index: 0,
+            trainer_party_len: 0,
+            trainer_fainted: Vec::new(),
             trainer_label: String::new(),
             shift_pending: false,
         }
@@ -183,6 +197,14 @@ impl Field {
                 self.actors = Actors::default();
                 self.entry.clear();
             }
+            // MAP SCENES off: no map script, trigger or trainer starts by itself, but the people still
+            // move by their own movement types (PA-5, 0.9.0 C-3).
+            let map = simulation.game.map.clone();
+            if self.actors.map != map || !self.actors.fixture {
+                self.actors.send_home(&mut simulation.world);
+                self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
+                simulation.dirty = true;
+            }
             return Ok(());
         }
         if self.fixture.is_none() {
@@ -196,7 +218,9 @@ impl Field {
             session.actor_initialized = true;
         }
         let map = simulation.game.map.clone();
-        if self.actors.map != map {
+        if self.actors.map != map || self.actors.fixture {
+            // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
+            self.actors.send_home(&mut simulation.world);
             self.actors.load(
                 &self.actor_data,
                 &map,
@@ -359,18 +383,33 @@ pub(super) fn trainer_foes(
         let index = battle_data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&key)).ok_or_else(|| format!("Trainer {trainer}'s {key} is not battle-ready"))?;
         let fixed = u16::from(*iv) * 31 / 255;
         let mut mon = firered_native_prototype::battle::Mon::create_at_level(battle_data, index, u16::from(*level), [fixed; 6], [0; 6], personality);
-        if !moves.is_empty() {
-            let names: Vec<String> = moves.iter().filter_map(|m| data.ids.iter().find(|(k, v)| **v == *m && k.starts_with("MOVE_")).map(|(k, _)| k.clone())).collect();
-            if names.iter().any(|m| !battle_data.moves.contains_key(m)) {
-                return Err(format!("Trainer {trainer}'s moves are not battle-ready"));
-            }
-            mon.pp = names.iter().map(|m| battle_data.moves[m].pp).collect();
+        // E-1c (D-362 points 1 and 2): the trainer's own moves, else FireRed's for its kind and level
+        // (GiveMonInitialMoveset, core::Data::initial_moves), each through the one gate: a move the engine claims
+        // under the battle's rules. One it does not claim yet stays out (it opens with its script); none at all keeps
+        // the battle data's list.
+        let claimed = |m: &str| battle_data.moves.contains_key(m) || firered_native_prototype::engine::active().is_some_and(|all| firered_native_prototype::engine::claims(all, m, battle_data.modern_numbers));
+        let name = |m: u16| data.ids.iter().find(|(k, v)| **v == m && k.starts_with("MOVE_")).map(|(k, _)| k.clone());
+        // Point 6 (D-364): with no set moves, the last four OPEN moves of its level-up list; a set move not open yet is
+        // left out; STRUGGLE only if none is left. No trainer is ever "cannot be fought".
+        let own: Vec<u16> = if moves.is_empty() {
+            data.initial_moves_where(*kind, *level, |m| name(m).is_some_and(|n| claimed(&n))).into_iter().filter(|&m| m != 0).collect()
+        } else {
+            moves.clone()
+        };
+        let names: Vec<String> = own.iter().filter_map(|&m| name(m)).filter(|m| claimed(m)).collect();
+        if names.is_empty() {
+            mon.moves = vec![firered_native_prototype::battle::STRUGGLE.to_string()];
+            mon.pp = vec![1];
+        } else {
+            mon.pp = names.iter().map(|m| battle_data.move_data(m).map_or(0, |mv| mv.pp)).collect();
             mon.moves = names;
         }
         // The trainer's own held item (CreateNPCTrainerParty: MON_DATA_HELD_ITEM from the party's heldItem).
         mon.held_item = (*item != 0)
             .then(|| data.ids.iter().find(|(k, v)| **v == *item && k.starts_with("ITEM_")).map(|(k, _)| k.clone()))
             .flatten();
+        mon.held_item_id = *item;
+        mon.held_item_name = data.items.get(item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string();
         foes.push_back(mon);
     }
     Ok((t, foes))
@@ -402,21 +441,39 @@ pub(super) fn practice_rival(
     let trainer = firered_native_prototype::starter::rival_trainer(data, state).unwrap_or(326);
     let (_, mut foes) = trainer_foes(battle_data, data, trainer)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
-    let (_, player_mon) = first_usable(battle_data, data, &state.party)?;
+    let (slot, player_mon) = first_usable(battle_data, data, &state.party)?;
+    // Both parties in party order, so ROAR and WHIRLWIND work here as in the story; nothing is written back (RB-3).
+    let order: Vec<firered_native_prototype::battle::Mon> =
+        state.party.iter().map(|p| firered_native_prototype::battle::Mon::from_pokemon(battle_data, data, p).unwrap_or_else(|_| {
+            let mut m = player_mon.clone();
+            m.hp = 0;
+            m
+        })).collect();
+    let rival: Vec<firered_native_prototype::battle::Mon> = std::iter::once(first.clone()).chain(foes).collect();
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
-    battle.split = state.rules().split;
+    // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
+    battle.set_modern_rules(battle_data.modern_numbers);
     battle.flags = 0;
+    battle.first_battle = true;
+    battle.party_order = [order, rival];
+    battle.party_active = [slot, 0];
     Ok(battle)
 }
 /// RB-3's line: no team Pokémon can battle, so no practice battle opens.
 pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team that can battle.";
 
+/// The battle's rule ground for a battle starting where the player stands (BattleSetup_GetTerrainId; design
+/// BATTLE-B0 section 1): CAMOUFLAGE, NATURE POWER and SECRET POWER read it.
+fn rule_ground(simulation: &Simulation) -> u8 {
+    simulation.world.map(&simulation.game.map).battle_ground(simulation.game.position)
+}
 fn start_trainer_battle(
     field: &mut Field,
     battle: &mut super::battle_screen::Screen,
     session: &mut Session,
     trainer: u16,
 ) -> Result<(), String> {
+    battle.follow_rules(session.state.rules().split);
     let (t, mut foes) = trainer_foes(&battle.data, &session.data, trainer)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
@@ -427,13 +484,14 @@ fn start_trainer_battle(
         first,
         session.state.rng.state,
     );
-    battle.battle.split = session.state.rules().split;
+    battle.battle.set_modern_rules(battle.modern);
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
     if matches!(trainer, 326..=328) {
         battle.battle.flags = 0;
+        battle.battle.first_battle = true;
     }
-    battle.battle.begin();
+    battle.battle.begin()?;
     battle.active = true;
     battle.integrated = true;
     battle.party_slot = party_slot;
@@ -441,9 +499,15 @@ fn start_trainer_battle(
     field.wild_party_slot = party_slot;
     field.participants = 1 << party_slot;
     field.exp_credited = false;
+    field.end_said = false;
     field.learned = false;
+    field.trainer_party_len = foes.len() + 1;
+    field.trainer_active_index = 0;
+    field.trainer_bench_index = (1..field.trainer_party_len).collect();
+    field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label();
+    battle.opening = super::battle_director::opening_lines(Some(&field.trainer_label), &battle.battle.mons[1].name);
     battle.learn.clear();
     Ok(())
 }
@@ -482,6 +546,85 @@ pub(super) fn send_in(
         field.trainer_party_slot = field.wild_party_slot;
         next_foe(&mut field, &mut battle, &mut session, !prefs.battle_set);
     }
+    say_battle_end(&mut field, &mut battle, &session);
+}
+
+/// OAK in the first battle (battle_message.c 514-515, battle_controller_oak_old_man.c 1774-1781): after the prize line
+/// when the player wins (gText_WinEarnsPrizeMoney), after the rival's victory text when the player loses
+/// (gText_HowDissapointing, OAK pays). One entry a page ("\p"), "{B_PLAYER_NAME}" filled in.
+const OAK_WIN_EARNS_PRIZE_MONEY: [&str; 3] = [
+    "OAK: Hm! Excellent!",
+    "If you win, you earn prize money,\nand your POKéMON will grow!",
+    "Battle other TRAINERS and make\nyour POKéMON strong!",
+];
+const OAK_HOW_DISAPPOINTING: [&str; 6] = [
+    "OAK: Hm…\nHow disappointing…",
+    "If you win, you earn prize money,\nand your POKéMON grow.",
+    "But if you lose, {B_PLAYER_NAME}, you end\nup paying prize money…",
+    "However, since you had no warning\nthis time, I'll pay for you.",
+    "But things won't be this way once\nyou step outside these doors.",
+    "That's why you must strengthen your\nPOKéMON by battling wild POKéMON.",
+];
+
+/// The battle's end in FireRed's words, said while the battle is still on screen (the field settles the money and the
+/// whiteout after it closes), once per battle:
+/// - Won against a trainer, its last Pokémon down (BattleScript_LocalTrainerBattleWon, battle_scripts_1.s 2911-2923):
+///   STRINGID_PLAYERDEFEATEDTRAINER1 ("Player defeated\n{class} {name}!", sText_PlayerDefeatedLinkTrainerTrainer1, as
+///   FireRed's own text has it), the trainer's loss text (B_TRAINER1_LOSE_TEXT: the script's trainerbattle text),
+///   STRINGID_PLAYERGOTMONEY ("{player} got ¥{prize}\nfor winning!") and, in the first battle, OAK's lesson; then, for a
+///   wild win too, givepaydaymoney's line (BattleScript_PayDayMoneyAndPickUpItems).
+/// - Lost (BattleScript_LocalBattleLost 2925-2937): an early rival (trainerbattle mode 9) says its victory text
+///   (STRINGID_TRAINER1WINTEXT) and, in the first battle, OAK pays; any other loss says "{player} is out of\nusable
+///   POKéMON!" (STRINGID_PLAYERWHITEOUT) and, against a trainer, "Player lost against\n{class} {name}!"
+///   (sText_PlayerWhiteoutAgainstTrainer); the field's whiteout follows with its own lines.
+fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &Session) {
+    if field.end_said || !battle.learn.is_empty() || battle.battle.caught || battle.battle.fled {
+        return;
+    }
+    let (trainer, mode) = match field.waiting {
+        Some(Host::TrainerBattle { trainer, mode, .. }) => (Some(trainer), mode),
+        Some(Host::WildBattle) => (None, 0),
+        _ => return,
+    };
+    let player = firered_native_prototype::battle::PLAYER_NAME;
+    let script_text = |field: &Field, address: u32| if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default() };
+    let mut lines = Vec::new();
+    match battle.battle.winner {
+        Some(0) => {
+            // A trainer's next Pokemon is still to come (next_foe sends it in).
+            if trainer.is_some() && !field.trainer_bench.is_empty() {
+                return;
+            }
+            if let Some(trainer) = trainer {
+                lines.push(format!("Player defeated\n{}!", field.trainer_label));
+                lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
+                let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
+                let prize = if battle.battle.prize_doubled { base * 2 } else { base };
+                lines.push(format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)));
+                if battle.battle.first_battle {
+                    lines.extend(OAK_WIN_EARNS_PRIZE_MONEY.iter().map(|l| l.to_string()));
+                }
+            }
+            lines.extend(battle.battle.payday_line());
+        }
+        Some(1) => {
+            // Still the winner after team_in_battle: no one is left to send in (it clears the winner otherwise).
+            if trainer.is_some() && mode == 9 {
+                lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_victory_text)));
+                if battle.battle.first_battle {
+                    lines.extend(OAK_HOW_DISAPPOINTING.iter().map(|l| l.replace("{B_PLAYER_NAME}", player)));
+                }
+            } else {
+                lines.push(format!("{player} is out of\nusable POKéMON!"));
+                if trainer.is_some() {
+                    lines.push(format!("Player lost against\n{}!", field.trainer_label));
+                }
+            }
+        }
+        _ => return,
+    }
+    field.end_said = true;
+    battle.battle.log.extend(lines);
 }
 
 /// The battle-flow smoke's trainer battle (BL-2951): started as a script's trainerbattle would start it
@@ -499,6 +642,7 @@ pub(super) fn begin_trainer_battle_for_smoke(
     field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
     simulation.game.script_locked = true;
     start_trainer_battle(field, battle, session, trainer)?;
+    battle.battle.ground = rule_ground(simulation);
     if weak {
         battle.battle.mons[1].hp = 1;
         for m in &mut field.trainer_bench {
@@ -525,10 +669,6 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         return;
     }
     let b = &mut battle.battle;
-    let fainted = b.mons[1].name.clone();
-    if let Some(last) = b.log.iter_mut().rev().find(|l| l.starts_with(&format!("{fainted} fainted."))) {
-        *last = format!("{} fainted!", fainted.to_uppercase());
-    }
     let current = field.wild_party_slot;
     let healthy = session.state.party.iter().enumerate().find(|(i, m)| *i != current && m.hp > 0).map(|(i, _)| i);
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.front()) {
@@ -536,7 +676,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         b.log.push("Will RED change POKéMON?".into());
         b.winner = None;
         field.shift_pending = true;
-        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None });
+        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None });
         return;
     }
     bring_next_foe(field, battle, session);
@@ -545,14 +685,25 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
 /// The trainer's next Pokémon comes in.
 fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
     let Some(next) = field.trainer_bench.pop_front() else { return };
+    field.trainer_fainted.push((field.trainer_active_index, battle.battle.mons[1].clone()));
+    if let Some(index) = field.trainer_bench_index.pop_front() {
+        field.trainer_active_index = index;
+    }
     let b = &mut battle.battle;
     let kind = session.data.ids.get(&format!("SPECIES_{}", next.species.to_ascii_uppercase())).copied();
     if let Some(kind) = kind {
         let _ = session.state.pokedex.set_seen(kind, next.personality);
     }
     b.log.push(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()));
-    b.send_in(1, next);
+    // The faint before is resolved; a newcomer that faints on SPIKES as it comes in is a faint again (E-1b).
     b.winner = None;
+    if let Err(e) = b.send_in(&battle.data, 1, next) {
+        battle.error = e;
+    }
+    // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
+    if let Err(e) = b.after_replacement(&battle.data) {
+        battle.error = e;
+    }
     b.exp_share = 0;
     let current = field.wild_party_slot;
     field.participants = 1 << current;
@@ -563,8 +714,36 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
 /// The team in a world battle, wild or trainer (see `send_in`).
 /// The rest of each side's party for the trainers' decisions (Battle::party_others): the player's party but the
 /// one in battle, the trainer's bench (empty for a wild Pokémon).
-fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Battle, party: &[firered_native_prototype::core::Pokemon], data: &firered_native_prototype::core::Data, rules_exp_share: bool) {
+fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Battle, party: &[firered_native_prototype::core::Pokemon], data: &firered_native_prototype::core::Data, battle_data: &firered_native_prototype::battle::Data, rules_exp_share: bool) {
     let current = field.wild_party_slot;
+    // Each side's party in party order for ROAR and WHIRLWIND (Battle::party_order): the player's team as battle-ready
+    // Mons (one that cannot be made stands in as a fainted copy, so the slots keep their places), and the trainer's
+    // party with its fainted ones at HP 0 in their places. The entry of the one in battle is not read.
+    let fainted_copy = |b: &firered_native_prototype::battle::Battle, side: usize| {
+        let mut m = b.mons[side].clone();
+        m.hp = 0;
+        m
+    };
+    battle.party_order[0] = party
+        .iter()
+        .take_while(|p| p.species != 0)
+        .map(|p| firered_native_prototype::battle::Mon::from_pokemon(battle_data, data, p).unwrap_or_else(|_| fainted_copy(battle, 0)))
+        .collect();
+    battle.set_active(0, current);
+    if battle.is_wild || field.trainer_party_len == 0 {
+        battle.party_order[1].clear();
+        battle.set_active(1, 0);
+    } else {
+        battle.party_order[1] = (0..field.trainer_party_len)
+            .map(|i| match field.trainer_bench_index.iter().position(|&x| x == i) {
+                Some(p) => field.trainer_bench[p].clone(),
+                // The one in battle as it came in (Battle::came_in): the order never holds what the battle changed.
+                None if i == field.trainer_active_index => battle.came_in[1].clone().unwrap_or_else(|| battle.mons[1].clone()),
+                None => field.trainer_fainted.iter().find(|(x, _)| *x == i).map_or_else(|| fainted_copy(battle, 1), |(_, m)| m.clone()),
+            })
+            .collect();
+        battle.set_active(1, field.trainer_active_index);
+    }
     // Who shares the next foe's experience (Cmd_getexp): participants on the bench still standing, and standing team
     // members holding an EXP SHARE (D-275), as the team stands now.
     let bench = || party.iter().enumerate().filter(|(i, p)| *i != current && p.species != 0 && p.hp > 0);
@@ -580,10 +759,65 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
     battle.party_others[1] = if battle.is_wild { Vec::new() } else { field.trainer_bench.iter().map(|m| (m.hp, m.status)).collect() };
 }
 
+/// A forced switch the engine made this turn (ROAR, WHIRLWIND; Battle::forced_switch). The player's side: the one that
+/// left goes back to its party slot by the write-back a chosen switch uses (Mon::sync_to_pokemon: HP, status, PP, the
+/// held item as it is now, experience and EVs; nothing FireRed resets on a switch), and the one dragged in is the one in
+/// battle and a participant. The trainer's side: the one that left goes back on the bench in its party place, the one
+/// dragged in leaves it (and is seen). Not called for the rival practice battle: it has both parties in order
+/// (practice_rival), so ROAR and WHIRLWIND switch there inside the battle (the engine's switchindataupdate), and nothing
+/// is written back (RB-3); its battle has no team chooser, and the next battle starts with no switch drawn.
+fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::battle::Battle, state: &mut firered_native_prototype::core::State, data: &firered_native_prototype::core::Data) {
+    if let Some(slot) = battle.forced_switch[0].take() {
+        let old = field.wild_party_slot;
+        if let (Some(out), Some(pmon)) = (battle.party_order[0].get(old), state.party.get_mut(old)) {
+            out.sync_to_pokemon(pmon);
+        }
+        field.wild_party_slot = slot;
+        field.participants |= 1 << slot;
+    }
+    if let Some(slot) = battle.forced_switch[1].take() {
+        let old = field.trainer_active_index;
+        if let Some(p) = field.trainer_bench_index.iter().position(|&x| x == slot) {
+            field.trainer_bench.remove(p);
+            field.trainer_bench_index.remove(p);
+        }
+        if let Some(out) = battle.party_order[1].get(old).cloned().filter(|m| m.hp != 0) {
+            let at = field.trainer_bench_index.iter().position(|&x| x > old).unwrap_or(field.trainer_bench_index.len());
+            field.trainer_bench.insert(at, out);
+            field.trainer_bench_index.insert(at, old);
+        }
+        field.trainer_active_index = slot;
+        let kind = data.ids.get(&format!("SPECIES_{}", battle.mons[1].species.to_ascii_uppercase())).copied();
+        if let Some(kind) = kind {
+            let _ = state.pokedex.set_seen(kind, battle.mons[1].personality);
+        }
+    }
+}
+
+/// E-1b HEAL BELL and AROMATHERAPY (Cmd_healpartystatus): the party slots the engine cured this turn
+/// (Battle::party_healed, by party index) lose their status in the team, the player's and the trainer's bench; the one
+/// in battle goes back with the battle's own state. Then the record is cleared.
+fn party_heal_back(field: &mut Field, battle: &mut firered_native_prototype::battle::Battle, state: &mut firered_native_prototype::core::State) {
+    let healed = std::mem::take(&mut battle.party_healed);
+    for (i, p) in state.party.iter_mut().enumerate() {
+        if healed[0] & (1 << i) != 0 && i != field.wild_party_slot {
+            p.status = 0;
+        }
+    }
+    for (m, i) in field.trainer_bench.iter_mut().zip(field.trainer_bench_index.iter()) {
+        if healed[1] & (1 << i) != 0 {
+            m.status = 0;
+        }
+    }
+}
+
 fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
     let screen = &mut *battle;
     let Session { data, state, .. } = &mut *session;
-    keep_parties(field, &mut screen.battle, &state.party, data, state.rules().exp_share());
+    forced_switch_back(field, &mut screen.battle, state, data);
+    party_heal_back(field, &mut screen.battle, state);
+    screen.party_slot = field.wild_party_slot;
+    keep_parties(field, &mut screen.battle, &state.party, data, &screen.data, state.rules().exp_share());
     let current = field.wild_party_slot;
     if let Some((next, forced)) = screen.switch_to.take() {
         if let Some(incoming) = state
@@ -606,18 +840,24 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // A switch by choice that costs the turn comes before this turn's countdown of isFirstTurn
             // (Battle::switch_in); a forced one or BATTLE STYLE SHIFT's is between turns.
             if !forced && !field.shift_pending {
-                screen.battle.switch_in(0, incoming);
-            } else {
-                screen.battle.send_in(0, incoming);
+                if let Err(e) = screen.battle.switch_in(&screen.data, 0, incoming) {
+                    screen.error = e;
+                }
+            } else if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+                screen.error = e;
             }
             screen.battle.log.push(format!("Go! {name}!"));
+            // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
+            if let Err(e) = screen.battle.after_replacement(&screen.data) {
+                screen.error = e;
+            }
             field.wild_party_slot = next;
             screen.party_slot = next;
             field.participants |= 1 << next;
             // A switch by choice costs the turn: the foe moves, against the newcomer. Not from BATTLE STYLE
             // SHIFT's question: the foe's next Pokémon is not in yet.
             if !forced && !field.shift_pending {
-                keep_parties(field, &mut screen.battle, &state.party, data, state.rules().exp_share());
+                keep_parties(field, &mut screen.battle, &state.party, data, &screen.data, state.rules().exp_share());
                 if let Err(e) = screen.battle.enemy_turn(&screen.data) {
                     screen.error = e;
                 }
@@ -641,19 +881,15 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             if let Some(pmon) = state.party.get_mut(current) {
                 screen.battle.mons[0].sync_to_pokemon(pmon);
             }
-            let fainted = screen.battle.mons[0].name.clone();
+            // The faint ended the battle (winner 1): with someone left to send in, it goes on instead.
             let b = &mut screen.battle;
-            // The rules ended the battle with "X fainted. Wild Pokémon won!": it goes on instead.
-            if let Some(last) = b.log.iter_mut().rev().find(|l| l.starts_with(&format!("{fainted} fainted."))) {
-                *last = format!("{} fainted!", fainted.to_uppercase());
-            }
             b.winner = None;
             if healthy.len() == 1 {
                 screen.switch_to = Some((first, true));
                 // Sent in at once, below, in this same frame.
                 return send_now(field, screen, state, data);
             }
-            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None });
+            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None });
         }
     }
     // The foe fainted: the one in battle is offered its level-up moves (BL-2967), then the benched
@@ -668,7 +904,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         let (share, share_exp, items) = (screen.battle.exp_share, screen.battle.exp_share_holder, screen.battle.exp_items);
         let trainer = !screen.battle.is_wild;
         let team_share = state.rules().exp_share();
-        let runnable = super::battle_screen::runnable_moves(data, &screen.data);
+        let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
         let mut shared = false;
         for slot in 0..state.party.len() {
             if slot == current || state.party[slot].hp == 0 {
@@ -694,7 +930,8 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 continue;
             }
             let name = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[slot])
-                .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name);
+                .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name)
+                .to_uppercase();
             let m = &mut state.party[slot];
             m.experience += gain;
             // Effort values as for the one in battle (MonGainEVs for each Pokemon that gains experience).
@@ -716,14 +953,14 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     shared = true;
                 }
             } else {
-                screen.battle.log.push(format!("{name} gained {gain} experience points!"));
+                screen.battle.log.push(firered_native_prototype::battle::gained_exp_line(&name, gain));
             }
             // Plain levelling (D-44): the level from experience, stats and HP with it; then its new
             // moves (BL-2967).
             let before = m.level;
             if m.recalculate(data).is_ok() {
                 for level in before + 1..=m.level {
-                    screen.battle.log.push(format!("{name} grew to level {level}!"));
+                    screen.battle.log.push(firered_native_prototype::battle::grew_line(&name, u16::from(level)));
                 }
                 if m.level > before {
                     screen.evolve_after.push(slot);
@@ -766,7 +1003,7 @@ fn learn_in_battle(
     }
     screen.battle.mons[0].sync_to_pokemon(m);
     screen.evolve_after.push(slot);
-    let runnable = super::battle_screen::runnable_moves(data, &screen.data);
+    let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
     let name = screen.battle.mons[0].name.clone();
     match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
         Ok(steps) => {
@@ -803,8 +1040,13 @@ fn send_now(
         return;
     };
     let name = incoming.name.to_uppercase();
-    screen.battle.send_in(0, incoming);
+    if let Err(e) = screen.battle.send_in(&screen.data, 0, incoming) {
+        screen.error = e;
+    }
     screen.battle.log.push(format!("Go! {name}!"));
+    if let Err(e) = screen.battle.after_replacement(&screen.data) {
+        screen.error = e;
+    }
     field.wild_party_slot = next;
     screen.party_slot = next;
     field.participants |= 1 << next;
@@ -850,6 +1092,7 @@ pub(super) fn begin_wild_battle(
     session: &mut Session,
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
+    battle.follow_rules(session.state.rules().split);
     if !battle
         .data
         .species
@@ -897,8 +1140,10 @@ pub(super) fn begin_wild_battle(
         state.rng.state,
     );
     battle.battle.set_catch_context(catch_context);
-    battle.battle.split = state.rules().split;
-    battle.battle.begin();
+    battle.battle.ground = rule_ground(simulation);
+    battle.battle.set_modern_rules(battle.modern);
+    battle.battle.begin()?;
+    battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.
@@ -907,6 +1152,7 @@ pub(super) fn begin_wild_battle(
     field.wild_party_slot = party_slot;
     field.participants = 1 << party_slot;
     field.exp_credited = false;
+    field.end_said = false;
     field.learned = false;
     battle.learn.clear();
     battle.party_slot = party_slot;
@@ -1032,8 +1278,13 @@ pub(super) fn update(
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            // A script or words on screen hold everyone still (lock / lockall).
+            let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
+            let selected = field.selected;
             let Field { data, actors, .. } = &mut *field;
-            actors.tick(data, &mut simulation.game)?;
+            let sim = &mut *simulation;
+            let around = firered_native_prototype::actors::Around { world: &sim.world, frozen, selected };
+            actors.tick(data, &mut sim.game, &around)?;
         }
         Ok(())
     })();
@@ -1051,11 +1302,19 @@ pub(super) fn update(
             // many calls it made so the persistent field stream can resume exactly
             // where the resolved battle left it.
             state.rng.state = battle.battle.rng.state;
+            // E-1b (#97's read): a HEAL BELL on the battle's last turn still reaches the team.
+            party_heal_back(&mut field, &mut battle.battle, state);
             state.rng.calls = state
                 .rng
                 .calls
                 .wrapping_add(u64::from(battle.battle.rng.calls));
             if winner == 0 {
+                // PAY DAY's coins at a won battle (BattleScript_PayDayMoneyAndPickUpItems); a catch ends by the ball's
+                // own script, which gives none.
+                if !battle.battle.caught {
+                    let coins = battle.battle.give_payday();
+                    state.add_money(coins);
+                }
                 if let Some(pmon) = state.party.get_mut(field.wild_party_slot) {
                     battle.battle.mons[0].sync_to_pokemon(pmon);
                 }
@@ -1332,6 +1591,8 @@ pub(super) fn update(
                     }
                     if let Some(winner) = battle.battle.winner {
                         session.state.rng.state = battle.battle.rng.state;
+                        // E-1b (#97's read): a HEAL BELL on the battle's last turn still reaches the team.
+                        party_heal_back(&mut field, &mut battle.battle, &mut session.state);
                         session.state.rng.calls = session
                             .state
                             .rng
@@ -1348,6 +1609,9 @@ pub(super) fn update(
                             // gBattleStruct->moneyMultiplier: an AMULET COIN that came in at any point, either side.
                             let prize = if battle.battle.prize_doubled { base * 2 } else { base };
                             session.state.add_money(prize);
+                            // Then PAY DAY's coins (BattleScript_LocalTrainerBattleWon -> PayDayMoneyAndPickUpItems).
+                            let coins = battle.battle.give_payday();
+                            session.state.add_money(coins);
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session
@@ -1386,6 +1650,11 @@ pub(super) fn update(
                     }
                 }
                 Host::WildBattle => {}
+                Host::Lock(_) => {
+                    if field.actors.stepping(field.selected) {
+                        return Ok(());
+                    }
+                }
                 _ => return Err("Unimplemented field wait adapter".into()),
             }
             field.waiting = None;
@@ -1427,7 +1696,7 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
-                        if field.actors.map.is_empty() {
+                        if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
                             // and bows are left out. With the scripts on, movement is the story.
@@ -1440,7 +1709,7 @@ pub(super) fn update(
                     }
                     Host::WaitMovement { id, map } => {
                         field.target(map)?;
-                        if !(field.actors.map.is_empty() && !prefs.field_scripts) {
+                        if !(!field.actors.scripted() && !prefs.field_scripts) {
                             field.waiting = Some(Host::WaitMovement { id, map });
                             return Ok(());
                         }
@@ -1455,7 +1724,7 @@ pub(super) fn update(
                         map,
                     } => {
                         field.target(map)?;
-                        if field.actors.map.is_empty() {
+                        if !field.actors.scripted() {
                             return Err("Original actor subsystem disabled".into());
                         }
                         if id == 0xff && command == "turnobject" {
@@ -1465,9 +1734,7 @@ pub(super) fn update(
                             match command.as_str() {
                                 "addobject" | "addobjectat" => {
                                     a.present = true;
-                                    a.at = a.object.at;
-                                    a.facing =
-                                        firered_native_prototype::actors::facing(a.object.movement);
+                                    a.reset();
                                 }
                                 "removeobject" | "removeobjectat" => a.present = false,
                                 "hideobjectat" => a.visible = false,
@@ -1476,7 +1743,8 @@ pub(super) fn update(
                                     a.at = firered_native_prototype::Cell(
                                         values[0] as i16 as i32,
                                         values[1] as i16 as i32,
-                                    )
+                                    );
+                                    a.walk = Default::default();
                                 }
                                 "setobjectxyperm" => {
                                     a.object.at = firered_native_prototype::Cell(
@@ -1492,10 +1760,7 @@ pub(super) fn update(
                                 }
                                 "setobjectmovementtype" => {
                                     a.object.movement = values[0] as u8;
-                                    a.original =
-                                        firered_native_prototype::actors::facing(a.object.movement);
-                                    a.facing = a.original;
-                                    a.at = a.object.at;
+                                    a.reset();
                                 }
                                 _ => return Err("Unsupported actor operation".into()),
                             }
@@ -1509,7 +1774,14 @@ pub(super) fn update(
                             a.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
                         }
                     }
-                    Host::Lock(_) | Host::Release(_) | Host::Sound(_, _) | Host::WaitSound(_) => {}
+                    Host::Lock(all) => {
+                        // FreezeObjects_WaitForPlayerAndSelected: the person spoken to ends its step first.
+                        if field.actors.stepping(field.selected) {
+                            field.waiting = Some(Host::Lock(all));
+                            return Ok(());
+                        }
+                    }
+                    Host::Release(_) | Host::Sound(_, _) | Host::WaitSound(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
@@ -1585,6 +1857,7 @@ pub(super) fn update(
                             let Field {
                                 actors, actor_data, ..
                             } = &mut *field;
+                            actors.send_home(&mut simulation.world);
                             actors.load(
                                 actor_data,
                                 &target_map,
@@ -1604,6 +1877,7 @@ pub(super) fn update(
                         flags,
                     } => {
                         start_trainer_battle(&mut field, &mut battle, &mut session, trainer)?;
+                        battle.battle.ground = rule_ground(&simulation);
                         field.waiting = Some(Host::TrainerBattle {
                             mode,
                             trainer,
@@ -1767,7 +2041,16 @@ pub(super) fn update(
             0,
         ));
     }
-    if !field.actors.map.is_empty() {
+    if field.actors.fixture {
+        // Words with no script (story scripts off): the person spoken to turns to the player.
+        if simulation.game.dialogue.is_some() && field.vm.is_none() {
+            let game = simulation.game.clone();
+            let ahead = game.position.offset(game.facing);
+            let counter = simulation.world.map(&game.map).behavior(ahead) == firered_native_prototype::MB_COUNTER;
+            field.actors.face_talker(&game, counter);
+        }
+        field.actors.sync_fixture(&mut simulation.world);
+    } else if !field.actors.map.is_empty() {
         let old: Vec<_> = simulation
             .world
             .map(&simulation.game.map)
@@ -1795,6 +2078,33 @@ pub(super) fn update(
             simulation.free = firered_native_prototype::free::Controller::new(&simulation.game);
         }
     }
+}
+
+/// E-1d (D-370), packaged --check: the game plays a battle on the engine. The Oak-lab rival battle (trainer 326) starts
+/// as the field starts it, as FireRed's first battle, and one turn of SCRATCH plays on the engine with OAK's own line.
+/// Without the engine's data (battle_all.json) it fails, so an install that cannot battle fails Setup's update test.
+pub(super) fn check_first_battle(world: &firered_native_prototype::World) -> Result<(), String> {
+    use firered_native_prototype::core::{OtId, Pokemon};
+    if firered_native_prototype::engine::active().is_none() {
+        return Err("the battle engine's data (battle_all.json) is not loaded".into());
+    }
+    let mut game = firered_native_prototype::Game::new(world, "route1");
+    let mut session = Session::open(Default::default(), false, &mut game, world);
+    let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id)?;
+    session.state.party.push(mon);
+    let mut field = Field::new(0);
+    let mut screen = super::battle_screen::Screen::new(false);
+    start_trainer_battle(&mut field, &mut screen, &mut session, 326)?;
+    let b = &mut screen.battle;
+    if !(b.first_battle && b.flags == 0 && firered_native_prototype::engine::abilities_whole(b)) {
+        return Err(format!("the Oak-lab battle is not FireRed's first battle on the engine (flags {})", b.flags));
+    }
+    let slot = b.mons[0].moves.iter().position(|m| m == "MOVE_SCRATCH").ok_or("CHARMANDER does not know SCRATCH")?;
+    b.play(&screen.data, slot)?;
+    if !screen.battle.log.iter().any(|l| l == firered_native_prototype::engine::OAK_INFLICTING_DAMAGE) {
+        return Err(format!("no OAK lesson after the first hit: {:?}", screen.battle.log));
+    }
+    Ok(())
 }
 
 /// BL-2926, packaged --check: white out on Route 1 in free movement (the default), then the
@@ -2016,14 +2326,21 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
                 assert!(!session.state.pokedex.caught(4));
                 (session.state.rng.state, session.state.rng.calls)
             };
-            assert_eq!(
-                app.world()
-                    .resource::<super::battle_screen::Screen>()
-                    .battle
-                    .rng
-                    .state,
-                world_rng_state
-            );
+            // The battle continues the world's stream (seeded with its state), then its start draws as FireRed's
+            // TryDoEventsBeforeFirstTurn does on the engine (E-1d): gRandomTurnNumber, and the speed tie's draw first
+            // when there is one; nothing else.
+            let start = app.world().resource::<super::battle_screen::Screen>().battle.rng;
+            let draws = start.calls; // seeded with the world's state, its own count from 0
+            let mut replay = firered_native_prototype::battle::Rng { state: world_rng_state, calls: 0 };
+            for _ in 0..draws.min(8) {
+                replay.next();
+            }
+            if !(1..=2).contains(&draws) || replay.state != start.state {
+                return Err(format!(
+                    "the wild battle's random stream does not continue the world's: {draws} draws at its start, state {} not {}",
+                    start.state, replay.state
+                ));
+            }
             {
                 let mut session = app.world_mut().resource_mut::<Session>();
                 let template = session.state.party[0].clone();
@@ -2493,6 +2810,82 @@ mod trainer_battle_tests {
     use super::*;
     use firered_native_prototype::core::{OtId, Pokemon};
 
+    /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
+    /// the prize line, once; in the first battle OAK's lesson follows; a loss says the player is out of usable POKéMON
+    /// and whom they lost against; an early rival's loss in the first battle has OAK pay.
+    #[test]
+    fn the_battle_end_is_said_in_firered_s_words() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let start = |trainer: u16, mode: u8| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            session.state.party.push(mon);
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            field.waiting = Some(Host::TrainerBattle { mode, trainer, flags: 0 });
+            field.trainer_bench.clear();
+            (field, screen, session)
+        };
+        let said = |screen: &super::super::battle_screen::Screen, line: &str| screen.battle.log.iter().any(|l| l == line);
+        // Won against BUG CATCHER RICK: the defeat line and the prize, once.
+        let (mut field, mut screen, session) = start(102, 0);
+        screen.battle.winner = Some(0);
+        say_battle_end(&mut field, &mut screen, &session);
+        say_battle_end(&mut field, &mut screen, &session);
+        let prize = session.data.trainer(102).unwrap().prize();
+        assert!(said(&screen, "Player defeated\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
+        let got = format!("RED got {}\nfor winning!", firered_native_prototype::money(prize));
+        assert_eq!(screen.battle.log.iter().filter(|l| **l == got).count(), 1, "{:?}", screen.battle.log);
+        assert!(!said(&screen, "OAK: Hm! Excellent!"));
+        // The first battle (the Oak-lab rival) won: OAK's lesson after the prize.
+        let (mut field, mut screen, session) = start(326, 9);
+        screen.battle.winner = Some(0);
+        say_battle_end(&mut field, &mut screen, &session);
+        let at = |screen: &super::super::battle_screen::Screen, p: &str| screen.battle.log.iter().position(|l| l.starts_with(p));
+        assert!(at(&screen, "RED got ").is_some() && at(&screen, "RED got ") < at(&screen, "OAK: Hm! Excellent!"), "{:?}", screen.battle.log);
+        // Lost against RICK: out of usable POKéMON, then whom to.
+        let (mut field, mut screen, session) = start(102, 0);
+        screen.battle.winner = Some(1);
+        say_battle_end(&mut field, &mut screen, &session);
+        assert!(said(&screen, "RED is out of\nusable POKéMON!") && said(&screen, "Player lost against\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
+        // The first battle lost: OAK pays (his last page), no whiteout line.
+        let (mut field, mut screen, session) = start(326, 9);
+        screen.battle.winner = Some(1);
+        say_battle_end(&mut field, &mut screen, &session);
+        assert!(said(&screen, "However, since you had no warning\nthis time, I'll pay for you."), "{:?}", screen.battle.log);
+        assert!(!said(&screen, "RED is out of\nusable POKéMON!"));
+    }
+
+    /// E-1d part 1: the Oak-lab rival battle (trainers 326-328) starts as FireRed's first battle and plays on the
+    /// engine: the player's first damaging move is followed by OAK's own line, not today's rules' words.
+    #[test]
+    fn the_oak_lab_rival_battle_is_the_first_battle_on_the_engine() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        check_first_battle(&world).unwrap();
+    }
+
+    /// E-1b HEAL BELL and AROMATHERAPY (#97's read): the slots the engine cured lose their status in the team, the one
+    /// in battle goes back with the battle's own state; the record is cleared, so the battle's end may run it again.
+    #[test]
+    fn a_party_cure_reaches_the_team() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        for _ in 0..2 {
+            let mut mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            mon.status = 1 << 3;
+            session.state.party.push(mon);
+        }
+        let mut field = Field::new(0);
+        field.wild_party_slot = 0;
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        screen.battle.party_healed = [0b11, 0];
+        party_heal_back(&mut field, &mut screen.battle, &mut session.state);
+        assert_eq!((session.state.party[0].status, session.state.party[1].status, screen.battle.party_healed), (1 << 3, 0, [0, 0]));
+    }
+
     /// A two-Pokémon trainer (Bug Catcher Rick: Weedle, Caterpie; BL-2951) sends in the second when the
     /// first faints, and only the last one fainting wins the battle.
     #[test]
@@ -2507,18 +2900,43 @@ mod trainer_battle_tests {
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         assert_eq!(screen.battle.mons[1].species.to_uppercase(), "WEEDLE");
         assert_eq!(field.trainer_bench.len(), 1);
-        let first = screen.battle.mons[1].name.clone();
         screen.battle.mons[1].hp = 0;
         screen.battle.winner = Some(0);
-        screen.battle.log.push(format!("{first} fainted. You won!"));
+        // The rules' own faint line (resolve_faint: FireRed's sText_TargetFainted).
+        let line = screen.battle.fainted_line(1);
+        screen.battle.log.push(line);
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, None);
-        assert!(screen.battle.log.iter().any(|l| l == "WEEDLE fainted!"), "{:?}", screen.battle.log);
+        assert!(screen.battle.log.iter().any(|l| l == "Foe WEEDLE\nfainted!"), "{:?}", screen.battle.log);
         assert!(screen.battle.log.iter().any(|l| l == "BUG CATCHER RICK sent out CATERPIE!"), "{:?}", screen.battle.log);
         assert!(session.state.pokedex.seen(session.data.ids["SPECIES_CATERPIE"]));
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, Some(0), "the last one fainting wins");
+    }
+
+    /// E-1b SPIKES (#98's read): the trainer's next Pokemon fainting on SPIKES as it comes in takes the faint path: with
+    /// no one left on the bench the battle is won.
+    #[test]
+    fn a_pokemon_fainting_on_spikes_as_it_comes_in_is_a_faint() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        screen.battle.spikes[1] = 3;
+        field.trainer_bench[0].hp = 1;
+        let first = screen.battle.mons[1].name.clone();
+        screen.battle.mons[1].hp = 0;
+        screen.battle.winner = Some(0);
+        screen.battle.log.push(format!("{first} fainted. You won!"));
+        next_foe(&mut field, &mut screen, &mut session, false);
+        assert_eq!(screen.battle.mons[1].species.to_uppercase(), "CATERPIE");
+        assert_eq!((screen.battle.mons[1].hp, screen.battle.winner), (0, Some(0)), "{:?}", screen.battle.log);
+        assert!(screen.battle.log.iter().any(|l| l.contains("hurt by SPIKES")), "{:?}", screen.battle.log);
     }
 
     /// D-275 held items: a trainer's Pokemon comes into battle holding the item its party gives it
@@ -2537,6 +2955,69 @@ mod trainer_battle_tests {
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         assert_eq!(screen.battle.mons[1].held_item.as_deref(), Some("ITEM_BLACK_BELT"));
         assert_eq!(field.trainer_bench[0].held_item, None, "CATERPIE holds nothing");
+    }
+
+    /// ROAR and WHIRLWIND (the planning ruling of 2026-11-30, point 2): a forced switch writes the one that left back
+    /// to its party slot exactly as a switch made in the battle's own flow does (one write-back, Mon::sync_to_pokemon):
+    /// the same party record either way, and the one dragged in is the one in battle. On the trainer's side the one
+    /// that left goes back on the bench in its party place and the dragged-in one leaves the bench.
+    #[test]
+    fn a_forced_switch_writes_back_as_a_chosen_one() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let run = |dragged: bool| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            for _ in 0..2 {
+                let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+                session.state.party.push(mon);
+            }
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+            team_in_battle(&mut field, &mut screen, &mut session);
+            assert_eq!((screen.battle.party_order[0].len(), screen.battle.party_order[1].len()), (2, 2), "both parties in order");
+            // The one in battle took a hit and spent PP.
+            screen.battle.mons[0].hp -= 3;
+            screen.battle.mons[0].pp[0] -= 1;
+            if dragged {
+                // As the engine's switchindataupdate leaves it: the one that left in its party place, the other in.
+                let incoming = screen.battle.party_order[0][1].clone();
+                screen.battle.party_order[0][0] = screen.battle.mons[0].clone();
+                screen.battle.enter(0, incoming);
+                screen.battle.party_active[0] = 1;
+                screen.battle.forced_switch[0] = Some(1);
+            } else {
+                screen.switch_to = Some((1, true));
+            }
+            team_in_battle(&mut field, &mut screen, &mut session);
+            // Each run opens its own save with its own trainer id: that number is set aside, the rest compared.
+            let mut out = session.state.party[0].clone();
+            out.ot_id = 0;
+            (format!("{out:?}"), field.wild_party_slot, screen.party_slot, screen.battle.forced_switch)
+        };
+        let (forced, chosen) = (run(true), run(false));
+        assert_eq!(forced.0, chosen.0, "one write-back: the same party record");
+        assert_eq!((forced.1, forced.2, forced.3), (1, 1, [None, None]));
+        assert_eq!((chosen.1, chosen.2), (1, 1));
+        // The trainer's side: RICK's CATERPIE dragged in (party index 1), WEEDLE back on the bench in its place.
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        team_in_battle(&mut field, &mut screen, &mut session);
+        let first = screen.battle.mons[1].species.clone();
+        let incoming = screen.battle.party_order[1][1].clone();
+        screen.battle.party_order[1][0] = screen.battle.mons[1].clone();
+        screen.battle.enter(1, incoming);
+        screen.battle.party_active[1] = 1;
+        screen.battle.forced_switch[1] = Some(1);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!((field.trainer_active_index, field.trainer_bench_index.iter().copied().collect::<Vec<_>>()), (1, vec![0]));
+        assert_eq!(field.trainer_bench[0].species, first);
+        assert_eq!(screen.battle.party_order[1][1].species, screen.battle.mons[1].species, "the order is rebuilt with it in battle");
     }
 
     /// Held items part 5 (D-275), Cmd_getexp case 2 on the field's side: a team member on the bench that holds an EXP.
@@ -2570,7 +3051,7 @@ mod trainer_battle_tests {
         };
         let (holder, other, log) = run(true);
         assert_eq!((holder, other), (9, 0), "6 x1.5 for the holder; nothing for the one that neither fought nor holds");
-        assert!(log.iter().any(|l| l.ends_with("gained 9 experience points!")), "{log:?}");
+        assert!(log.iter().any(|l| l.ends_with("gained\n9 EXP. Points!")), "{log:?}");
         assert_eq!(run(false).0, 0, "not the engine's battle: no item");
     }
 

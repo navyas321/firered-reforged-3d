@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 pub mod actors;
+pub mod added_moves;
 pub mod battle;
 pub mod battle_data;
 pub mod engine;
@@ -46,6 +47,10 @@ pub struct Prop {
 pub struct Npc {
     #[serde(default)]
     pub local_id: u16,
+    /// While the person steps: the other cell it covers (the one it leaves, or the one a script walks it to).
+    /// FireRed keeps both taken until the step ends (event_object_movement.c DoesObjectCollideWithObjectAt).
+    #[serde(default)]
+    pub leaving: Option<Cell>,
     #[serde(default)]
     pub invisible: bool,
     pub at: Cell,
@@ -188,6 +193,19 @@ pub struct Connection {
     pub offset: i32,
     pub map: String,
 }
+/// FireRed's battle terrain values as the rule ground (BATTLE_TERRAIN_*, include/constants/battle.h 287-296).
+pub mod ground {
+    pub const GRASS: u8 = 0;
+    pub const LONG_GRASS: u8 = 1;
+    pub const SAND: u8 = 2;
+    pub const UNDERWATER: u8 = 3;
+    pub const WATER: u8 = 4;
+    pub const POND: u8 = 5;
+    pub const MOUNTAIN: u8 = 6;
+    pub const CAVE: u8 = 7;
+    pub const BUILDING: u8 = 8;
+    pub const PLAIN: u8 = 9;
+}
 #[derive(Clone, Debug, Deserialize)]
 pub struct Map {
     pub id: String,
@@ -198,6 +216,10 @@ pub struct Map {
     pub behaviors: Vec<u16>,
     pub encounter_types: Vec<u8>,
     pub indoor: bool,
+    /// FireRed's map type (MAP_TYPE_TOWN, ROUTE, UNDERGROUND, INDOOR...): the battle's rule ground reads it
+    /// (BattleSetup_GetTerrainId). Empty for an import from before 0.8.0.
+    #[serde(default)]
+    pub map_type: String,
     pub allow_running: bool,
     /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
     #[serde(default)]
@@ -366,6 +388,58 @@ impl Map {
             0
         }
     }
+    /// The battle's rule ground for a battle that starts with the player on `p` (BattleSetup_GetTerrainId,
+    /// battle_setup.c 466-515; design BATTLE-B0 section 1): CAMOUFLAGE, NATURE POWER and SECRET POWER read it.
+    /// The tile first (tall grass, sand or shallow water), then the map's type; FireRed's long-grass and bridge
+    /// questions always say no, and no FireRed map is underwater or an ocean route. An import without map types
+    /// (before 0.8.0) is read as indoor or a route.
+    pub fn battle_ground(&self, p: Cell) -> u8 {
+        use ground::*;
+        let b = self.behavior(p);
+        const MB_TALL_GRASS: u16 = 0x02;
+        const MB_INDOOR_ENCOUNTER: u16 = 0x0B;
+        const MB_MOUNTAIN_TOP: u16 = 0x0C;
+        const MB_FAST_WATER: u16 = 0x11;
+        const MB_DEEP_WATER: u16 = 0x12;
+        const MB_OCEAN_WATER: u16 = 0x15;
+        const MB_SHALLOW_WATER: u16 = 0x17;
+        const MB_SAND: u16 = 0x21;
+        const MB_CYCLING_ROAD_PULL_DOWN_GRASS: u16 = 0xD1;
+        // sBehaviorSurfable (metatile_behavior.c 5-17): POND, FAST, DEEP water, WATERFALL, OCEAN, UNUSED, CYCLING
+        // ROAD water and the four currents.
+        let surfable = matches!(b, 0x10 | 0x11 | 0x12 | 0x13 | 0x15 | 0x1A | 0x1B | 0x50..=0x53);
+        if b == MB_TALL_GRASS || b == MB_CYCLING_ROAD_PULL_DOWN_GRASS {
+            return GRASS;
+        }
+        if b == MB_SAND || b == MB_SHALLOW_WATER {
+            return SAND;
+        }
+        let map_type = if self.map_type.is_empty() && self.indoor { "MAP_TYPE_INDOOR" } else { self.map_type.as_str() };
+        match map_type {
+            "MAP_TYPE_UNDERGROUND" => {
+                return if b == MB_INDOOR_ENCOUNTER {
+                    BUILDING
+                } else if surfable {
+                    POND
+                } else {
+                    CAVE
+                };
+            }
+            "MAP_TYPE_INDOOR" | "MAP_TYPE_SECRET_BASE" => return BUILDING,
+            "MAP_TYPE_UNDERWATER" => return UNDERWATER,
+            "MAP_TYPE_OCEAN_ROUTE" => return if surfable { WATER } else { PLAIN },
+            _ => {}
+        }
+        if (MB_FAST_WATER..=MB_DEEP_WATER).contains(&b) || b == MB_OCEAN_WATER {
+            WATER
+        } else if surfable {
+            POND
+        } else if b == MB_MOUNTAIN_TOP {
+            MOUNTAIN
+        } else {
+            PLAIN
+        }
+    }
     pub fn elevation(&self, p: Cell) -> u8 {
         (self.cell(p) >> 12) as u8
     }
@@ -393,6 +467,7 @@ impl Map {
             behaviors: vec![0; width * height],
             encounter_types,
             indoor: false,
+            map_type: String::new(),
             allow_running: true,
             music: 0,
             props: vec![],
@@ -521,7 +596,7 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     }
     if m.npcs
         .iter()
-        .any(|n| n.at == q && (elevation == 0 || n.elevation == 0 || n.elevation == elevation))
+        .any(|n| (n.at == q || n.leaving == Some(q)) && (elevation == 0 || n.elevation == 0 || n.elevation == elevation))
     {
         return Collision::Npc;
     }
@@ -813,6 +888,37 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+    /// BattleSetup_GetTerrainId (design BATTLE-B0 section 1): the tile first (tall grass, sand or shallow water),
+    /// then the map's type (a cave is CAVE whatever its floor, its water POND; indoor is BUILDING), then deep water
+    /// WATER, other surfable water POND, a mountain top MOUNTAIN, else PLAIN. An import without map types reads
+    /// indoor maps as BUILDING and the rest as routes.
+    #[test]
+    fn battle_ground_follows_firered() {
+        let mut m = Map::test_grid(4, 1, |_| false);
+        let at = |m: &mut Map, behavior: u16, map_type: &str| {
+            m.behaviors[0] = behavior;
+            m.map_type = map_type.into();
+            m.battle_ground(Cell(0, 0))
+        };
+        assert_eq!(at(&mut m, 0x02, "MAP_TYPE_ROUTE"), ground::GRASS);
+        assert_eq!(at(&mut m, 0x02, "MAP_TYPE_UNDERGROUND"), ground::GRASS);
+        assert_eq!(at(&mut m, 0x21, "MAP_TYPE_CITY"), ground::SAND);
+        assert_eq!(at(&mut m, 0x17, "MAP_TYPE_ROUTE"), ground::SAND);
+        assert_eq!(at(&mut m, 0x00, "MAP_TYPE_UNDERGROUND"), ground::CAVE);
+        assert_eq!(at(&mut m, 0x12, "MAP_TYPE_UNDERGROUND"), ground::POND);
+        assert_eq!(at(&mut m, 0x0B, "MAP_TYPE_UNDERGROUND"), ground::BUILDING);
+        assert_eq!(at(&mut m, 0x12, "MAP_TYPE_INDOOR"), ground::BUILDING);
+        assert_eq!(at(&mut m, 0x12, "MAP_TYPE_ROUTE"), ground::WATER);
+        assert_eq!(at(&mut m, 0x15, "MAP_TYPE_TOWN"), ground::WATER);
+        assert_eq!(at(&mut m, 0x10, "MAP_TYPE_ROUTE"), ground::POND);
+        assert_eq!(at(&mut m, 0x0C, "MAP_TYPE_ROUTE"), ground::MOUNTAIN);
+        assert_eq!(at(&mut m, 0x00, "MAP_TYPE_TOWN"), ground::PLAIN);
+        // An older import: no map type.
+        m.indoor = true;
+        assert_eq!(at(&mut m, 0x00, ""), ground::BUILDING);
+        m.indoor = false;
+        assert_eq!(at(&mut m, 0x00, ""), ground::PLAIN);
     }
     /// The ways-through audit, data part (BL-2859 section 6, step W1): every one of FireRed's ways through
     /// on all 180 maps leads to a map that exists, onto a tile in it where the player can stand (after the

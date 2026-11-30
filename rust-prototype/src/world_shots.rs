@@ -7,7 +7,9 @@
 //! shots.json: `[{"name": "seam-top", "map": "pallet", "x": 12.5, "z": 0.5, "look": 0, "pitch": 1.5, "boom": 9}]`
 //! - `look`: the compass direction the camera looks in, in degrees: 0 north, 90 east, 180 south, 270 west;
 //! - `pitch`: radians above the horizon (the game's own is 0.42; the player can reach 0.05 to 1.2);
-//! - `boom`: optional, the camera's distance from the player in tiles (the game's own is 4.6).
+//! - `boom`: optional, the camera's distance from the player in tiles (the game's own is 4.6);
+//! - `wait`: optional, seconds before the picture of a shot on the same map as the one before (people walking:
+//!   pictures about a second apart, 0.9.0 C-3); otherwise the camera's settling time.
 //!
 //! `--sky-probe` (with `--shots`): wherever nothing of the world is drawn the picture is pure magenta (the clear
 //! colour; the sky dome hidden; no fog, bloom or edge smoothing to blend it), so tools/sky_probe.py can count the
@@ -34,6 +36,7 @@ pub(super) struct Shot {
     pub look: f32,
     pub pitch: f32,
     pub boom: Option<f32>,
+    pub wait: Option<f32>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -73,6 +76,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 look: num("look")?,
                 pitch: num("pitch")?,
                 boom: s["boom"].as_f64().map(|v| v as f32),
+                wait: s["wait"].as_f64().map(|v| v as f32),
             })
         })
         .collect()
@@ -144,7 +148,7 @@ pub(super) fn drive(
         // The player faces the way the camera looks, as when walking away from it.
         s.free.yaw = p.angle + std::f32::consts::PI;
         view.boom = shot.boom;
-        w.wait = if w.first { FIRST } else if new_map { NEW_MAP } else { SAME_MAP };
+        w.wait = if w.first { FIRST } else if new_map { NEW_MAP } else { shot.wait.unwrap_or(SAME_MAP) };
         w.first = false;
         w.placed = true;
         w.taken = false;
@@ -175,6 +179,8 @@ mod tests {
         assert_eq!(shots.len(), 2);
         assert_eq!(shots[0].boom, Some(9.));
         assert_eq!(shots[1].boom, None);
+        assert_eq!(shots[1].wait, None);
+        assert_eq!(parse(r#"[{"name": "c", "map": "pallet", "x": 1, "z": 2, "look": 0, "pitch": 1, "wait": 0.4}]"#).unwrap()[0].wait, Some(0.4));
         assert!(parse(r#"[{"name": "a"}]"#).is_err());
         // Looking north the eye is south of the player (+z), looking east it is west (-x).
         let eye = |look: f32| {

@@ -67,9 +67,9 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 | Viridian Forest | Yes | Not yet | Yes | None | Not yet |
 | Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
 | Route 3 | Yes | Not yet | Yes | None | Not yet |
-| Mt. Moon | Yes | Not yet | In part | None | Not yet |
+| Mt. Moon | Yes | Not yet | Yes | None | Not yet |
 | Route 4 | Yes | Not yet | Yes | Yes, with a Pokémon Center | Not yet |
-| The rest of Kanto | Most of it | Not yet | Not yet | Yes, with a Pokémon Center and Mart | Not yet |
+| The rest of Kanto | Most of it | Not yet | In part | Yes, with a Pokémon Center and Mart | Not yet |
 
 "Most of it": Saffron City isn't in the game yet, and the Power Plant and the north and west of the Safari Zone can't be reached. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Buildings open everywhere, with simple stand-in furniture for now, and their doors, stairs and exits are marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes, and Mart clerks give you Poké Balls.
 
@@ -182,6 +182,7 @@ FireRed Reforged 3D builds on:
 - [mstan/gbarecomp](https://github.com/mstan/gbarecomp), [FireRedLeafGreenRecomp](https://github.com/mstan/FireRedLeafGreenRecomp) and [mstan/recomp-ui](https://github.com/mstan/recomp-ui)
 - [Bevy](https://bevyengine.org/), the game engine, and [egui](https://github.com/emilk/egui), used for the setup window
 - [gba-audio-tools](https://github.com/mudassarzahid/gba-audio-tools) for the music and [hactool](https://github.com/SciresM/hactool) for opening the Let's Go files you choose
+- [Pokémon Showdown](https://github.com/smogon/pokemon-showdown)'s data (MIT), read to make the Modern rules' tables; its licence is in the game's licences folder
 
 This is an unofficial fan project and is not for sale. Pokémon is © Nintendo / Creatures Inc. / Game Freak / The Pokémon Company. This project is not affiliated with or endorsed by them. No copyrighted game files are included; screenshots are shown for documentation only.
 

@@ -414,15 +414,13 @@ fn main() {
             std::process::exit(1)
         }
     };
-    // `--new-engine` (hidden, BL-3039 M2 to M4): moves whose whole FireRed script is built run on the new
-    // battle engine; the rest still on today's rules. Off unless asked for.
-    if args.iter().any(|a| a == "--new-engine") {
-        match firered_native_prototype::battle_data::BattleData::load(&path.with_file_name("battle_all.json")) {
-            Ok(all) => {
-                eprintln!("[engine] the new battle engine is on");
-                firered_native_prototype::engine::enable(all);
-            }
-            Err(e) => eprintln!("[engine] not on: {e}"),
+    // E-1d (D-370): every battle is the battle engine's, on FireRed's own scripts (battle_all.json beside
+    // world.json). Without it there is no battle, so the game stops here as for the world's data.
+    match firered_native_prototype::battle_data::BattleData::load(&path.with_file_name("battle_all.json")) {
+        Ok(all) => firered_native_prototype::engine::enable(all),
+        Err(e) => {
+            eprintln!("Battle data error: {e}");
+            std::process::exit(1)
         }
     }
     let asset_root = if base.join("assets").is_dir() {
@@ -434,6 +432,7 @@ fn main() {
         persistence::check_world(&world, &base).expect("Native field startup/integration");
         field_screen::check_walking(&world).expect("Native walking encounters/Repel integration");
         field_screen::check_whiteout(&world).expect("Whiteout: the player can walk again (BL-2926)");
+        field_screen::check_first_battle(&world).expect("A battle on the engine: the Oak-lab rival's first turn (E-1d)");
         firered_native_prototype::actors::check(&world).expect("Native actors startup/integration");
         for file in world
             .maps
@@ -602,6 +601,11 @@ fn main() {
     } else {
         persistence::Session::open_with_seed(files::path(&saves, start_save), !qa || save_report.is_some() || launcher_smoke, &mut game, &world, persistence::new_game_seed(&args))
     };
+    // E-2b (D-360): a test run on FireRed original's rules (a new game starts on Modern), so a smoke such as
+    // --battle-flow-smoke runs once under each preset. Test runs only; a player's save keeps its own rules.
+    if test_run(&args) && args.iter().any(|a| a == "--rules-firered") {
+        persistence.state.rules = Some(firered_native_prototype::core::Rules::firered());
+    }
     if let Some(out) = save_report {
         let mut report = persistence.report(&game);
         if args.iter().any(|a| a == "--save-now") {
@@ -1072,6 +1076,8 @@ fn main() {
         .add_systems(Update, roam_smoke::check)
         .add_systems(Update, model_sheet::run.after(models::update))
         .add_systems(Last, persistence::on_exit)
+        // E-2: the base stats follow the rules before anything this frame reads a Pokemon's stats.
+        .add_systems(PreUpdate, persistence::follow_rules)
         .init_resource::<models::ModelCache>()
         .init_resource::<menu_repeat::MenuRepeat>()
         .init_resource::<dex_model::DexModel>()

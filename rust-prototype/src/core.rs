@@ -43,9 +43,12 @@ impl Trainer {
         let last = self.party.last().map_or(0, |m| u32::from(m.1));
         u32::from(self.money) * last * 4 * if self.double { 2 } else { 1 }
     }
-    /// The battle text's name for the trainer ("BUG CATCHER RICK"); the rival is the player's rival, BLUE.
+    /// The battle text's name for the trainer, {B_TRAINER1_CLASS} {B_TRAINER1_NAME} ("BUG CATCHER RICK"). A RIVAL or
+    /// CHAMPION class is named by the player's rival, not by its own data (battle_message.c 2077-2081:
+    /// PLACEHOLDER_ID_RIVAL): "RIVAL BLUE".
     pub fn label(&self) -> String {
-        if self.cls == "RIVAL" { "BLUE".into() } else { format!("{} {}", self.cls, self.name) }
+        let name = if matches!(self.cls.as_str(), "RIVAL" | "CHAMPION") { "BLUE" } else { self.name.as_str() };
+        format!("{} {}", self.cls, name)
     }
     /// The party's personalities as CreateNPCTrainerParty makes them: 0x88 (0x78 for a female trainer)
     /// plus, shifted left 8, a hash of the trainer's name and every kind's name so far, in FireRed's
@@ -106,6 +109,18 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
+    /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power and accuracy
+    /// are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
+    #[serde(skip)]
+    pub modern_numbers: bool,
+    #[serde(skip)]
+    firered_species: HashMap<u16, ([u16; 6], Option<String>)>,
+    #[serde(skip)]
+    firered_moves: HashMap<u16, Vec<(String, Option<String>)>>,
+    /// MA-W (MM-13): Let's Go's level-up lists for the kinds numbered 1 to 151 (added_moves::add_to), read under MODERN
+    /// BATTLES only (`level_up_moves`).
+    #[serde(skip)]
+    pub modern_learnsets: HashMap<u16, Vec<[u16; 2]>>,
 }
 /// FireRed's names and descriptions: moves by id (as a string key, as JSON keeps them), abilities and
 /// natures by index.
@@ -137,7 +152,103 @@ impl Text {
 }
 impl Data {
     pub fn source() -> Self {
-        serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables")
+        let mut data: Self = serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables");
+        // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
+        crate::added_moves::add_to(&mut data).expect("Modern's added moves");
+        data
+    }
+    /// MA-W (MM-13): a kind's level-up list under the rules this data follows (`modern_numbers`, the save's MODERN
+    /// BATTLES row, Session::follow_rules): under MODERN BATTLES a kind numbered 1 to 151 learns by Let's Go's list;
+    /// otherwise, and for every other kind, FireRed's own list, unchanged. In the list's order, by level.
+    pub fn level_up_moves(&self, species: u16) -> &[[u16; 2]] {
+        if self.modern_numbers {
+            if let Some(list) = self.modern_learnsets.get(&species) {
+                return list;
+            }
+        }
+        self.species.get(&species).map_or(&[], |s| s.learnset.as_slice())
+    }
+    /// E-2 and E-2b (D-308 point 2, D-360): Modern's numbers from Modern's table, or FireRed's, as a game's rules say:
+    /// every kind's base stats and types (battle::modern_base, modern_kind_types), every move's type, power and
+    /// accuracy (battle::modern_numbers; a power its effect works out stays FireRed's, as in Data::with_modern_numbers).
+    /// So the stats a Pokemon is given (Pokemon::recalculate), the Summary and the moves screen are the rules' own. PP
+    /// stays FireRed's here (MP-1, PP following the rules, is 0.8.1's). A kind or move Modern's table does not hold
+    /// (FireRed's placeholders between CELEBI and TREECKO, the egg) keeps FireRed's.
+    pub fn use_modern_numbers(&mut self, modern: bool) {
+        if modern == self.modern_numbers {
+            return;
+        }
+        if modern {
+            let names: HashMap<u16, &str> = self.ids.iter().filter_map(|(k, v)| k.strip_prefix("SPECIES_").map(|n| (*v, n))).collect();
+            for (id, species) in &mut self.species {
+                let Some(name) = names.get(id) else { continue };
+                let (Some(base), Some(types)) = (crate::battle::modern_base(name), crate::battle::modern_kind_types(name)) else { continue };
+                self.firered_species.insert(*id, (species.base, species.fields.get("types").cloned()));
+                species.base = base;
+                species.fields.insert("types".into(), format!("{{{}, {}}}", types[0], types[1]));
+            }
+            let moves: HashMap<u16, &str> = self.ids.iter().filter(|(k, _)| k.starts_with("MOVE_")).map(|(k, v)| (*v, k.as_str())).collect();
+            for (id, mv) in &mut self.moves {
+                let Some((power, accuracy, _, move_type, _)) = moves.get(id).filter(|k| **k != "MOVE_NONE").and_then(|k| crate::battle::modern_numbers(k)) else { continue };
+                let keys = ["type", "power", "accuracy"];
+                self.firered_moves.insert(*id, keys.iter().map(|k| (k.to_string(), mv.fields.get(*k).cloned())).collect());
+                let firered_power = mv.fields.get("power").and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0);
+                let power = if power == 0 && firered_power != 0 { firered_power } else { power };
+                mv.fields.insert("power".into(), power.to_string());
+                mv.fields.insert("accuracy".into(), accuracy.to_string());
+                if let Some(t) = move_type {
+                    mv.fields.insert("type".into(), t.to_string());
+                }
+            }
+        } else {
+            for (id, (base, types)) in self.firered_species.drain() {
+                if let Some(species) = self.species.get_mut(&id) {
+                    species.base = base;
+                    match types {
+                        Some(t) => species.fields.insert("types".into(), t),
+                        None => species.fields.remove("types"),
+                    };
+                }
+            }
+            for (id, fields) in self.firered_moves.drain() {
+                if let Some(mv) = self.moves.get_mut(&id) {
+                    for (k, v) in fields {
+                        match v {
+                            Some(v) => mv.fields.insert(k, v),
+                            None => mv.fields.remove(&k),
+                        };
+                    }
+                }
+            }
+        }
+        self.modern_numbers = modern;
+    }
+    /// GiveBoxMonInitialMoveset (pokemon.c): the moves a Pokemon of this kind gets when made at this level, the
+    /// kind's level-up moves up to it in the source's order, each once, the oldest pushed out past four. Used for a
+    /// trainer's Pokemon with no moves of its own (CreateNPCTrainerParty, E-1c point 2), as Pokemon::create uses it.
+    pub fn initial_moves(&self, species: u16, level: u8) -> [u16; 4] {
+        self.initial_moves_where(species, level, |_| true)
+    }
+    /// The same over the moves `open` lets through (E-1c point 6, D-364): a Pokemon whose FireRed moves include one
+    /// the battles cannot run yet knows the last four OPEN moves of its level-up list.
+    pub fn initial_moves_where(&self, species: u16, level: u8, open: impl Fn(u16) -> bool) -> [u16; 4] {
+        let mut moves = [0u16; 4];
+        for &[learn_level, move_id] in self.level_up_moves(species) {
+            if learn_level > u16::from(level) {
+                break;
+            }
+            if moves.contains(&move_id) || !open(move_id) {
+                continue;
+            }
+            match moves.iter().position(|&m| m == 0) {
+                Some(slot) => moves[slot] = move_id,
+                None => {
+                    moves.rotate_left(1);
+                    moves[3] = move_id;
+                }
+            }
+        }
+        moves
     }
     /// The kind a Pokémon of this kind and level evolves into by level now (FireRed's EVO_LEVEL, the only
     /// method 0.6.0 acts on; design 0.6.0-growing-team section 3).
@@ -331,8 +442,8 @@ impl Pokemon {
             owed_moves: Vec::new(),
             forgotten: Vec::new(),
         };
-        // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order.
-        for &[learn_level, move_id] in &info.learnset {
+        // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
+        for &[learn_level, move_id] in data.level_up_moves(species) {
             if learn_level > u16::from(level) {
                 break;
             }
@@ -869,7 +980,9 @@ pub struct Rules {
     pub boxes_from_menu: bool,
     /// REMEMBER MOVES on the Summary (BL-3012).
     pub remember_moves: bool,
-    /// The physical / special split (BL-2989 G2): a move is physical or special by itself, not its type.
+    /// MODERN BATTLES (BL-2989 G2; E-2, D-308 point 2): battles under the newest games' rules, all at once: the
+    /// physical / special split by the move (the row's first rule), Modern's numbers, types and base stats, and MB-3 to
+    /// MB-8 (Battle::set_modern_rules, battle_screen::Screen::follow_rules, Session::follow_rules). Off: FireRed's.
     #[serde(default = "yes")]
     pub split: bool,
     /// AUTOSAVE (the launcher design v2, H-16): on in Modern, off in FireRed original. Missing from a save
@@ -1665,7 +1778,7 @@ mod trainer_tests {
         // The old one-Pokémon fixtures' prizes come out the same (BL-2951).
         assert_eq!(data.trainer(104).unwrap().prize(), 108);
         assert_eq!(data.trainer(326).unwrap().prize(), 80);
-        assert_eq!(data.trainer(326).unwrap().label(), "BLUE");
+        assert_eq!(data.trainer(326).unwrap().label(), "RIVAL BLUE", "FireRed names a RIVAL class by the rival's name");
         assert_eq!(super::gba_char('A'), 0xBB);
         assert_eq!(rick.personalities(|_| "A".into()).len(), 2);
     }
@@ -1674,6 +1787,40 @@ mod trainer_tests {
 #[cfg(test)]
 mod rules_tests {
     use super::{Data, Preset, Rules, State};
+
+    /// E-2 (D-308 point 2): Modern's base stats in place of FireRed's for every kind Modern's table holds, and back
+    /// to FireRed's exactly; a Pokemon worked out again keeps the damage it had taken (CalculateMonStats).
+    #[test]
+    fn modern_numbers_and_back() {
+        let firered = Data::source();
+        let mut data = Data::source();
+        let pikachu = data.ids["SPECIES_PIKACHU"];
+        data.use_modern_numbers(true);
+        assert_eq!(data.species[&pikachu].base, [35, 55, 40, 90, 50, 50]);
+        // E-2b: the kinds' types and the moves' numbers are Modern's too (CLEFAIRY FAIRY; TACKLE 40 / 100; FUTURE SIGHT
+        // 120 / 100; CHARM FAIRY); PP stays FireRed's (MP-1 is 0.8.1's: FUTURE SIGHT keeps 15).
+        let (clefairy, tackle, future, charm) = (data.ids["SPECIES_CLEFAIRY"], data.ids["MOVE_TACKLE"], data.ids["MOVE_FUTURE_SIGHT"], data.ids["MOVE_CHARM"]);
+        assert_eq!(data.species[&clefairy].fields["types"], "{18, 18}");
+        let f = |m: u16, k: &str| data.moves[&m].fields[k].clone();
+        assert_eq!((f(tackle, "power"), f(tackle, "accuracy")), ("40".to_string(), "100".to_string()));
+        assert_eq!((f(future, "power"), f(future, "accuracy"), data.moves[&future].pp), ("120".to_string(), "100".to_string(), 15));
+        assert_eq!(f(future, "pp"), firered.moves[&future].fields["pp"]);
+        assert_eq!(f(charm, "type"), "18");
+        let changed = data.species.iter().filter(|(id, s)| s.base != firered.species[*id].base).count();
+        assert!(changed > 20, "kinds whose base stats Modern changes: {changed}");
+        let mut rng = super::Rng { state: 1, calls: 0 };
+        let mut mon = super::Pokemon::create(&firered, &mut rng, pikachu, 50, 31, Some(0), super::OtId::Player, 1).unwrap();
+        let before = mon.stats;
+        mon.hp -= 10;
+        mon.recalculate(&data).unwrap();
+        assert!(mon.stats[2] > before[2] && mon.stats[5] > before[5] && mon.stats[1] == before[1], "{before:?} -> {:?}", mon.stats);
+        assert_eq!(mon.stats[0] - mon.hp, 10, "the damage taken is kept");
+        data.use_modern_numbers(false);
+        assert!(data.species.iter().all(|(id, s)| s.base == firered.species[id].base && s.fields == firered.species[id].fields));
+        assert!(data.moves.iter().all(|(id, m)| m.pp == firered.moves[id].pp && m.fields == firered.moves[id].fields), "every move back to FireRed's exactly");
+        mon.recalculate(&data).unwrap();
+        assert_eq!(mon.stats, before);
+    }
 
     #[test]
     fn presets_set_every_row_and_one_change_is_custom() {
