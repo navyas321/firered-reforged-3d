@@ -1318,6 +1318,10 @@ pub(super) fn update(
                 if let Some(pmon) = state.party.get_mut(field.wild_party_slot) {
                     battle.battle.mons[0].sync_to_pokemon(pmon);
                 }
+                // Then pickup (BattleScript_PayDayMoneyAndPickUpItems), on the party as it leaves the battle.
+                if !battle.battle.caught {
+                    state.pickup(core_data);
+                }
                 if battle.battle.caught {
                     if let Some(mut captured) = field.wild_mon.take() {
                         battle.battle.mons[1].sync_to_pokemon(&mut captured);
@@ -1612,6 +1616,9 @@ pub(super) fn update(
                             // Then PAY DAY's coins (BattleScript_LocalTrainerBattleWon -> PayDayMoneyAndPickUpItems).
                             let coins = battle.battle.give_payday();
                             session.state.add_money(coins);
+                            // Then pickup, the script's next command.
+                            let Session { data, state, .. } = &mut *session;
+                            state.pickup(data);
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session
