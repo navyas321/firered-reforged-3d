@@ -1064,8 +1064,10 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                         result = if result == "MOVE_NONE" {
                             "0".into()
                         } else {
-                            data.moves
-                                .get(&result)
+                            // Through move_data: the target's last move may be STRUGGLE (power 50, NORMAL,
+                            // battle_moves.h 2148-2152), which AI_CV_DefenseUp4, AI_CV_SpDefUp4, AI_CV_Disable and
+                            // AI_CV_MirrorCoat3 read (battle_ai_scripts.s 943-946, 1023-1026, 1711-1714, 2257-2260).
+                            data.move_data(&result)
                                 .ok_or("AI result references an unsupported move")?
                                 .power
                                 .to_string()
@@ -1075,8 +1077,7 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                         result = if result == "MOVE_NONE" {
                             "0".into()
                         } else {
-                            data.moves
-                                .get(&result)
+                            data.move_data(&result)
                                 .ok_or("AI result references an unsupported move")?
                                 .move_type
                                 .to_string()
@@ -2160,7 +2161,8 @@ impl Battle {
     }
     /// STRUGGLE's recoil on today's rules (BattleScript_EffectRecoil, MOVE_EFFECT_RECOIL_25: a quarter of what it
     /// dealt, at least 1; ROCK HEAD does not stop it for STRUGGLE): "is hit with recoil!"; the battle ends if a
-    /// side faints (the target first). True when it ended.
+    /// side faints: the user's own faint is checked first (the recoil script's tryfaintmon for the user runs before
+    /// the target's), and both down is a loss. True when it ended.
     fn struggle_recoil(&mut self, data: &Data, actor: usize, dealt: u16) -> bool {
         let foe = actor ^ 1;
         let recoil = (dealt / 4).max(1).min(self.mons[actor].hp);
@@ -4482,9 +4484,86 @@ mod tests {
         m
     }
 
-    /// BL-3091: with every move out of PP, the player is told it has no moves left and STRUGGLES, a trainer's
-    /// Pokemon STRUGGLES without being asked, each hit typeless with a quarter of the damage back; the battle goes
-    /// on to its end and STRUGGLE's slot never stays.
+    /// PR #69 review: after a STRUGGLE, a trainer's decision scripts read the target's last move (AI_CV_DefenseUp4
+    /// and the like): STRUGGLE is a move there (power 50, NORMAL), not an unknown one that stops the turn. A trainer's
+    /// METAPOD with HARDEN, the viability script on, against a player out of PP, to the battle's end.
+    #[test]
+    fn a_trainer_decides_after_a_struggle() {
+        let data = Data::source();
+        // AI_CV_DefenseUp3 to 4 (battle_ai_scripts.s 938-949): the user under 70% HP and from 40%, the target's
+        // last move read for its power and type.
+        // HARDEN is EFFECT_DEFENSE_UP, which AI_CheckViability sends to AI_CV_DefenseUp (DEFENSE CURL reaches only
+        // the bad-move check): a trainer's METAPOD or KAKUNA.
+        let mut user = kind(&data, "Metapod", 12, &["MOVE_HARDEN", "MOVE_TACKLE"]);
+        user.hp = user.stats[0] / 2;
+        let mut foe = kind(&data, "Rattata", 14, &["MOVE_TACKLE"]);
+        foe.last_move = Some(STRUGGLE.into());
+        for seed in 1..=20 {
+            let mut rng = Rng { state: seed, calls: 0 };
+            choose_as(&data, &user, &foe, &mut rng, false).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        }
+        // And a whole battle: a trainer's GEODUDE against a player out of PP, to its end.
+        for seed in 1..=6 {
+            let mut b = Battle::new(&data, seed);
+            b.flags = 3;
+            b.is_wild = false;
+            b.mons[0] = kind(&data, "Rattata", 14, &["MOVE_TACKLE"]);
+            b.mons[0].pp = vec![0];
+            b.mons[1] = kind(&data, "Metapod", 12, &["MOVE_HARDEN", "MOVE_TACKLE"]);
+            let mut turns = 0;
+            while b.winner.is_none() && turns < 200 {
+                b.play(&data, 0).unwrap_or_else(|e| panic!("seed {seed}, turn {turns}: {e}"));
+                turns += 1;
+            }
+            assert!(b.winner.is_some(), "seed {seed}: no end in {turns} turns");
+        }
+    }
+
+    /// BL-3091: with a move that still has PP the player does not STRUGGLE (a slot at 0 PP is refused, the other
+    /// used); STRUGGLE's recoil is a quarter of the damage dealt, at least 1; a wild foe out of PP STRUGGLES too.
+    #[test]
+    fn struggle_only_without_pp_with_a_quarter_back_and_for_a_wild_foe() {
+        let data = Data::source();
+        let mut b = Battle::new(&data, 4);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = kind(&data, "Rattata", 15, &["MOVE_TACKLE", "MOVE_TAIL_WHIP"]);
+        b.mons[0].pp = vec![0, 30];
+        b.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
+        assert_eq!(b.play(&data, 0).unwrap_err(), "That move has no PP");
+        b.play(&data, 1).unwrap();
+        assert!(!b.log.iter().any(|l| l.contains("STRUGGLE") || l.contains("no moves left")), "{:?}", b.log);
+        // The recoil: a quarter of what was dealt, at least 1.
+        let mut r = Battle::new(&data, 9);
+        r.flags = 3;
+        r.is_wild = true;
+        r.mons[0] = kind(&data, "Rattata", 30, &["MOVE_TACKLE"]);
+        r.mons[0].pp = vec![0];
+        r.mons[1] = kind(&data, "Pidgey", 30, &["MOVE_GROWL"]);
+        r.mons[1].stats[0] = 999;
+        r.mons[1].hp = 999;
+        let (foe_before, mine_before) = (r.mons[1].hp, r.mons[0].hp);
+        r.play(&data, 0).unwrap();
+        let dealt = foe_before - r.mons[1].hp;
+        if dealt > 0 {
+            let recoil = r.log.iter().find_map(|l| l.split("is hit with recoil! ").nth(1)).and_then(|t| t.split(' ').next()).and_then(|n| n.parse::<u16>().ok());
+            assert_eq!(recoil, Some((dealt / 4).max(1)), "{:?}", r.log);
+            assert!(r.mons[0].hp <= mine_before - (dealt / 4).max(1));
+        }
+        // A wild foe with no PP left STRUGGLES.
+        let mut w = Battle::new(&data, 5);
+        w.flags = 3;
+        w.is_wild = true;
+        w.mons[0] = kind(&data, "Rattata", 15, &["MOVE_TAIL_WHIP"]);
+        w.mons[1] = kind(&data, "Pidgey", 15, &["MOVE_GROWL"]);
+        w.mons[1].pp = vec![0];
+        w.play(&data, 0).unwrap();
+        assert!(w.log.iter().any(|l| l.contains("used STRUGGLE!")), "{:?}", w.log);
+        assert_eq!(w.mons[1].moves.len(), 1, "STRUGGLE's slot does not stay");
+    }
+
+    /// BL-3091: a STRUGGLE whose recoil downs the user as its hit downs the last foe is a loss, both faints said,
+    /// the user's first.
     #[test]
     fn struggle_that_downs_both_is_a_loss_with_both_faints_mover_first() {
         let data = Data::source();
@@ -4503,6 +4582,9 @@ mod tests {
         assert_eq!(b.winner, Some(1));
     }
 
+    /// BL-3091: with every move out of PP, the player is told it has no moves left and STRUGGLES, a trainer's
+    /// Pokemon STRUGGLES without being asked, each hit typeless with a quarter of the damage back; the battle goes
+    /// on to its end and STRUGGLE's slot never stays.
     #[test]
     fn out_of_pp_either_side_struggles_to_the_end() {
         let data = Data::source();

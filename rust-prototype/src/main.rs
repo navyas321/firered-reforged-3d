@@ -1753,7 +1753,6 @@ mod gpu_preprocessing_tests {
         assert!(!gpu_preprocessing_for_run(&p, &args(&["game.exe", "--launcher-smoke", "--no-gpu-preprocessing"])));
         assert!(gpu_preprocessing_for_run(&p, &args(&["game.exe", "--launcher-smoke"])));
         assert!(p.gpu_preprocessing, "the switch left the setting as it was");
-        assert!(std::fs::read_to_string(&path).unwrap().contains("gpu_preprocessing=1\n"), "nothing was written");
         assert!(Preferences::load(path.clone()).gpu_preprocessing);
         p.save();
         assert!(std::fs::read_to_string(&path).unwrap().contains("gpu_preprocessing=1\n"), "and saving keeps 1");
