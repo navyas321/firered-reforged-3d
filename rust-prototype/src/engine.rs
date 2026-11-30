@@ -2985,8 +2985,14 @@ old {:?}", new.log, old.log);
         for seed in 1..=24 {
             let mut b = Battle::new(&d, seed);
             b.flags = 3;
+            // BLAZE and KEEN EYE are built whole (D-222): the battle is the engine's, or the test compares today's
+            // rules with themselves.
             b.mons[0] = mon(&d, "Charmander", 14, &["MOVE_EMBER", "MOVE_CONFUSION"], &all);
-            b.mons[1] = mon(&d, "Rattata", 13, &["MOVE_POISON_STING", "MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_POISON_STING", "MOVE_THUNDER_SHOCK"], &all);
+            assert!(abilities_whole(&b), "seed {seed}: {} {}", b.mons[0].ability, b.mons[1].ability);
+            for m in ["MOVE_EMBER", "MOVE_CONFUSION", "MOVE_POISON_STING", "MOVE_THUNDER_SHOCK"] {
+                assert!(claims(&all, m, b.split), "{m}");
+            }
             let states = turn_by_turn(&d, b, &[0, 1], 40, &format!("seed {seed}"));
             any += usize::from(states.iter().any(|b| b.mons.iter().any(|m| m.status != 0 || m.status2 & 7 != 0)));
         }

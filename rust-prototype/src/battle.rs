@@ -2267,7 +2267,8 @@ impl Battle {
     fn end_turn_status_damage(&mut self, data: &Data) {
         // M3 (hidden switch): the engine's end of the turn, in the source's order (engine::end_of_turn); then the
         // faints, the first in that order resolved (M4 note 10 for both at once).
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3) {
+        // D-222: only in a battle whose Pokémon all have abilities built whole, as at the two move seams.
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self)) {
             match crate::engine::end_of_turn(self, all) {
                 Ok(()) => {
                     if self.mons[0].hp == 0 {
