@@ -1298,6 +1298,22 @@ fn accuracy_roll_with(
     true
 }
 
+/// The player's name in FireRed's lines ({B_PLAYER_NAME}). The save keeps no name yet (there is no naming screen),
+/// so every line says FireRed's default, from this one place.
+pub const PLAYER_NAME: &str = "RED";
+
+/// sText_PkmnGainedEXP (battle_message.c 53), Cmd_getexp's line for each Pokémon given experience: "{B_BUFF1}
+/// gained{B_BUFF2}\n{B_BUFF3} EXP. Points!". B_BUFF2 is " a boosted" for a traded one (STRINGID_ABOOSTED); every
+/// Pokémon here is the player's own, so it is empty (STRINGID_EMPTYSTRING4).
+pub fn gained_exp_line(name: &str, exp: u32) -> String {
+    format!("{name} gained\n{exp} EXP. Points!")
+}
+
+/// sText_PkmnGrewToLv (battle_message.c 56): "{B_BUFF1} grew to\nLV. {B_BUFF2}!".
+pub fn grew_line(name: &str, level: u16) -> String {
+    format!("{name} grew to\nLV. {level}!")
+}
+
 /// The engine's data for a battle (E-1d, D-370: every battle is the engine's). Err, said on the battle screen, only
 /// when it could not be loaded.
 fn engine_data() -> Result<&'static crate::battle_data::BattleData, String> {
@@ -2973,11 +2989,13 @@ impl Battle {
     /// PickUpItems): PAY DAY's coins times gBattleStruct->moneyMultiplier (an AMULET COIN's two), with FireRed's line,
     /// once. The money to add; 0 when none was scattered.
     pub fn give_payday(&mut self) -> u32 {
-        let coins = u32::from(std::mem::take(&mut self.payday_money)) * if self.prize_doubled { 2 } else { 1 };
-        if coins != 0 {
-            self.log.push(format!("RED picked up {}!", crate::money(coins)));
-        }
-        coins
+        u32::from(std::mem::take(&mut self.payday_money)) * if self.prize_doubled { 2 } else { 1 }
+    }
+    /// givepaydaymoney's line (sText_PlayerPickedUpMoney, "{B_PLAYER_NAME} picked up ¥{B_BUFF1}!"), said at the win
+    /// while the battle is on screen (the field's say_battle_end); give_payday pays it after. None when none scattered.
+    pub fn payday_line(&self) -> Option<String> {
+        let coins = u32::from(self.payday_money) * if self.prize_doubled { 2 } else { 1 };
+        (coins != 0).then(|| format!("{PLAYER_NAME} picked up {}!", crate::money(coins)))
     }
     /// The player's action that is not a move (a run that failed, a ball thrown): ClearFuryCutterDestinyBondGrudge
     /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing
@@ -3339,30 +3357,27 @@ impl Battle {
         }
         Ok(())
     }
-    fn resolve_both_down(&mut self, data: &Data, first: usize) {
-        self.log.push(format!("{} fainted.", self.mons[first].name));
-        if first == 1 {
-            self.resolve_faint(data, 1);
-        } else {
-            self.winner = Some(1);
-            let won = if self.is_wild { "Wild Pokémon won!" } else { "RIVAL won!" };
-            self.log.push(format!("{} fainted. {won}", self.mons[1].name));
-        }
+    /// Both down in one move: the first's faint, then the other's (FireRed's tryfaintmon order); DREW is a loss.
+    fn resolve_both_down(&mut self, _data: &Data, first: usize) {
+        let lines = [self.fainted_line(first), self.fainted_line(first ^ 1)];
+        self.log.extend(lines);
+        self.winner = Some(1);
+    }
+    /// FireRed's B_ATK_NAME_WITH_PREFIX / B_DEF_NAME_WITH_PREFIX: the player's Pokémon by its name, the other side's
+    /// with "Wild " or "Foe " before it (battle_message.c's prefixes), in capitals as the game's buffers hold them.
+    pub fn name_with_prefix(&self, side: usize) -> String {
+        let n = self.mons[side].name.to_uppercase();
+        if side == 0 { n } else if self.is_wild { format!("Wild {n}") } else { format!("Foe {n}") }
+    }
+    /// sText_AttackerFainted / sText_TargetFainted (battle_message.c 71-72): "{name}\nfainted!".
+    pub fn fainted_line(&self, side: usize) -> String {
+        format!("{}\nfainted!", self.name_with_prefix(side))
     }
     fn resolve_faint(&mut self, data: &Data, winner: usize) {
         let fainted = winner ^ 1;
         self.winner = Some(winner);
-        self.log.push(format!(
-            "{} fainted. {}",
-            self.mons[fainted].name,
-            if winner == 0 {
-                "You won!"
-            } else if self.is_wild {
-                "Wild Pokémon won!"
-            } else {
-                "RIVAL won!"
-            }
-        ));
+        let line = self.fainted_line(fainted);
+        self.log.push(line);
         if winner != 0 {
             return;
         }
@@ -3405,11 +3420,10 @@ impl Battle {
                 self.mons[0].evs[i] += yields[i];
             }
         }
-        let p_name = self.mons[0].name.clone();
-        self.log
-            .push(format!("{p_name} gained {gain} experience points!"));
+        let p_name = self.mons[0].name.to_uppercase();
+        self.log.push(gained_exp_line(&p_name, gain));
         for level in self.mons[0].gain_levels(data, player_idx) {
-            self.log.push(format!("{p_name} grew to level {level}!"));
+            self.log.push(grew_line(&p_name, level));
         }
     }
     /// The end of the turn (engine::end_of_turn, in FireRed's order); then the faints, the first in that order resolved
@@ -4435,8 +4449,8 @@ mod tests {
         b.mons[0].hp = 1;
         b.mons[1].hp = 1;
         b.play(&data, 0).unwrap();
-        let mine = b.log.iter().position(|l| *l == format!("{} fainted.", b.mons[0].name));
-        let foe = b.log.iter().position(|l| l.starts_with(&format!("{} fainted. ", b.mons[1].name)));
+        let mine = b.log.iter().position(|l| *l == b.fainted_line(0));
+        let foe = b.log.iter().position(|l| *l == b.fainted_line(1));
         assert!(mine.is_some() && mine < foe, "{:?}", b.log);
         assert_eq!(b.winner, Some(1));
     }

@@ -627,18 +627,19 @@ pub(super) fn drive(
             // Design A5 test 3: a step within a second of being back (a turn to face down first).
             if moved || sm.step_secs > 1.0 {
                 // Expected lines per ending (design A3).
-                let has = |p: &str| sm.lines.iter().any(|l| l.contains(p));
+                // FireRed's lines break with \n (sText_TargetFainted, sText_PkmnGainedEXP): read as one line.
+                let has = |p: &str| sm.lines.iter().any(|l| l.replace('\n', " ").contains(p));
                 let lines_ok = match case {
-                    Case::Win => has("fainted. You won!") && has("experience points"),
+                    Case::Win => has(" fainted!") && has("EXP. Points!"),
                     // Every line of the winning turn was played, after the first turn's.
-                    Case::TwoTurns => has("fainted. You won!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
+                    Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("was added to your team."),
                     Case::FailCatch => sm.lines.iter().any(|l| battle_director::catch_shakes(l).is_some_and(|n| n < 4)) && has("Got away safely!"),
                     Case::Run => has("Got away safely!"),
                     Case::FailRun => has("Can't escape!") && has("Got away safely!"),
                     // The lead faints, the next goes in, and the battle is won.
                     // With one healthy left no chooser comes up (D-42 3b).
-                    Case::SendIn => has("BULBASAUR fainted!") && has("Go! PIDGEY!") && has("fainted. You won!") && !sm.chooser_seen,
+                    Case::SendIn => has("BULBASAUR fainted!") && has("Go! PIDGEY!") && has("EXP. Points!") && !sm.chooser_seen,
                     Case::Switch => {
                         // The foe moved against the newcomer, and both shared the experience equally.
                         let go = sm.lines.iter().position(|l| l == "Go! SKY!");
@@ -654,8 +655,8 @@ pub(super) fn drive(
                         sm.asked
                             && has("BULBASAUR, come back!")
                             && foe_moved
-                            && has("fainted. You won!")
-                            && has("Bulbasaur gained")
+                            && has("EXP. Points!")
+                            && has("BULBASAUR gained")
                             && has("SKY gained")
                             && gains.len() == 2
                             && gains[0] > 0
@@ -673,15 +674,15 @@ pub(super) fn drive(
                             && has("BULBASAUR fainted!")
                             && !has("come back")
                             && has("Go! SKY!")
-                            && has("fainted. You won!")
+                            && has("EXP. Points!")
                     }
                     Case::LevelUp => {
                         let lead = session.state.party.first();
-                        let up = |n: u8| sm.lines.iter().any(|l| l == &format!("Bulbasaur grew to level {n}!"));
+                        let up = |n: u8| sm.lines.iter().any(|l| l.replace('\n', " ") == format!("BULBASAUR grew to LV. {n}!"));
                         up(sm.level_before + 1)
                             && up(sm.level_before + 2)
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
-                            && has("fainted. You won!")
+                            && has("EXP. Points!")
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
                             && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("Bulbasaur learned LEECH SEED!"))
                     }
@@ -702,7 +703,7 @@ pub(super) fn drive(
                                     && exact("Bulbasaur learned VINE WHIP!")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[3] == d.moves[&id("MOVE_VINE_WHIP")].pp)
-                                    && has("fainted. You won!")
+                                    && has("EXP. Points!")
                             }
                             // Three presses, not one: the first press of a move's button forgets nothing.
                             Case::Jump => {
@@ -714,7 +715,7 @@ pub(super) fn drive(
                                     && exact("Bulbasaur learned VINE WHIP!")
                                     && moves(["MOVE_TACKLE", "MOVE_VINE_WHIP", "MOVE_LEECH_SEED", "MOVE_TAIL_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[1] == d.moves[&id("MOVE_VINE_WHIP")].pp)
-                                    && has("fainted. You won!")
+                                    && has("EXP. Points!")
                             }
                             Case::Keep => {
                                 asked_lines
@@ -737,14 +738,14 @@ pub(super) fn drive(
                             && has("Go! SKY!")
                             && has("SKY fainted!")
                             && has("Go! BULBASAUR!")
-                            && has("fainted. Wild Pokémon won!")
+                            && has("is out of usable POKéMON!")
                     }
-                    Case::Lose => has("fainted. Wild Pokémon won!"),
+                    Case::Lose => has("is out of usable POKéMON!"),
                     Case::Trainer => {
-                        has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("fainted. You won!") && session.state.money == sm.money_before + 72
+                        has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
                     }
                 };
-                let opening = case == Case::Trainer || sm.lines.first().is_some_and(|l| l == "A wild PIDGEY appeared!");
+                let opening = case == Case::Trainer || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
                 let ok = moved && lines_ok && opening;
                 if !ok {
                     sm.failures.push(format!("{tag}: moved {moved}, lines ok {lines_ok}, opening {opening}: {:?}", sm.lines));

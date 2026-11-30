@@ -75,6 +75,8 @@ pub(super) struct Field {
     participants: u8,
     /// The benched participants' experience for the foe has been credited.
     exp_credited: bool,
+    /// The battle's end has been said (say_battle_end): once per battle.
+    end_said: bool,
     /// The one in battle has been offered its level-up moves at the battle's end (BL-2967).
     learned: bool,
     trainer_party_slot: usize,
@@ -124,6 +126,7 @@ impl Field {
             wild_party_slot: 0,
             participants: 0,
             exp_credited: false,
+            end_said: false,
             learned: false,
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
@@ -486,6 +489,7 @@ fn start_trainer_battle(
     field.wild_party_slot = party_slot;
     field.participants = 1 << party_slot;
     field.exp_credited = false;
+    field.end_said = false;
     field.learned = false;
     field.trainer_party_len = foes.len() + 1;
     field.trainer_active_index = 0;
@@ -493,6 +497,7 @@ fn start_trainer_battle(
     field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label();
+    battle.opening = super::battle_director::opening_lines(Some(&field.trainer_label), &battle.battle.mons[1].name);
     battle.learn.clear();
     Ok(())
 }
@@ -531,6 +536,85 @@ pub(super) fn send_in(
         field.trainer_party_slot = field.wild_party_slot;
         next_foe(&mut field, &mut battle, &mut session, !prefs.battle_set);
     }
+    say_battle_end(&mut field, &mut battle, &session);
+}
+
+/// OAK in the first battle (battle_message.c 514-515, battle_controller_oak_old_man.c 1774-1781): after the prize line
+/// when the player wins (gText_WinEarnsPrizeMoney), after the rival's victory text when the player loses
+/// (gText_HowDissapointing, OAK pays). One entry a page ("\p"), "{B_PLAYER_NAME}" filled in.
+const OAK_WIN_EARNS_PRIZE_MONEY: [&str; 3] = [
+    "OAK: Hm! Excellent!",
+    "If you win, you earn prize money,\nand your POKéMON will grow!",
+    "Battle other TRAINERS and make\nyour POKéMON strong!",
+];
+const OAK_HOW_DISAPPOINTING: [&str; 6] = [
+    "OAK: Hm…\nHow disappointing…",
+    "If you win, you earn prize money,\nand your POKéMON grow.",
+    "But if you lose, {B_PLAYER_NAME}, you end\nup paying prize money…",
+    "However, since you had no warning\nthis time, I'll pay for you.",
+    "But things won't be this way once\nyou step outside these doors.",
+    "That's why you must strengthen your\nPOKéMON by battling wild POKéMON.",
+];
+
+/// The battle's end in FireRed's words, said while the battle is still on screen (the field settles the money and the
+/// whiteout after it closes), once per battle:
+/// - Won against a trainer, its last Pokémon down (BattleScript_LocalTrainerBattleWon, battle_scripts_1.s 2911-2923):
+///   STRINGID_PLAYERDEFEATEDTRAINER1 ("Player defeated\n{class} {name}!", sText_PlayerDefeatedLinkTrainerTrainer1, as
+///   FireRed's own text has it), the trainer's loss text (B_TRAINER1_LOSE_TEXT: the script's trainerbattle text),
+///   STRINGID_PLAYERGOTMONEY ("{player} got ¥{prize}\nfor winning!") and, in the first battle, OAK's lesson; then, for a
+///   wild win too, givepaydaymoney's line (BattleScript_PayDayMoneyAndPickUpItems).
+/// - Lost (BattleScript_LocalBattleLost 2925-2937): an early rival (trainerbattle mode 9) says its victory text
+///   (STRINGID_TRAINER1WINTEXT) and, in the first battle, OAK pays; any other loss says "{player} is out of\nusable
+///   POKéMON!" (STRINGID_PLAYERWHITEOUT) and, against a trainer, "Player lost against\n{class} {name}!"
+///   (sText_PlayerWhiteoutAgainstTrainer); the field's whiteout follows with its own lines.
+fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &Session) {
+    if field.end_said || !battle.learn.is_empty() || battle.battle.caught || battle.battle.fled {
+        return;
+    }
+    let (trainer, mode) = match field.waiting {
+        Some(Host::TrainerBattle { trainer, mode, .. }) => (Some(trainer), mode),
+        Some(Host::WildBattle) => (None, 0),
+        _ => return,
+    };
+    let player = firered_native_prototype::battle::PLAYER_NAME;
+    let script_text = |field: &Field, address: u32| if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default() };
+    let mut lines = Vec::new();
+    match battle.battle.winner {
+        Some(0) => {
+            // A trainer's next Pokemon is still to come (next_foe sends it in).
+            if trainer.is_some() && !field.trainer_bench.is_empty() {
+                return;
+            }
+            if let Some(trainer) = trainer {
+                lines.push(format!("Player defeated\n{}!", field.trainer_label));
+                lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_defeat_text)));
+                let base = session.data.trainer(trainer).map_or(0, |t| t.prize());
+                let prize = if battle.battle.prize_doubled { base * 2 } else { base };
+                lines.push(format!("{player} got {}\nfor winning!", firered_native_prototype::money(prize)));
+                if battle.battle.first_battle {
+                    lines.extend(OAK_WIN_EARNS_PRIZE_MONEY.iter().map(|l| l.to_string()));
+                }
+            }
+            lines.extend(battle.battle.payday_line());
+        }
+        Some(1) => {
+            // Still the winner after team_in_battle: no one is left to send in (it clears the winner otherwise).
+            if trainer.is_some() && mode == 9 {
+                lines.extend(script_text(field, field.vm.as_ref().map_or(0, |vm| vm.battle_victory_text)));
+                if battle.battle.first_battle {
+                    lines.extend(OAK_HOW_DISAPPOINTING.iter().map(|l| l.replace("{B_PLAYER_NAME}", player)));
+                }
+            } else {
+                lines.push(format!("{player} is out of\nusable POKéMON!"));
+                if trainer.is_some() {
+                    lines.push(format!("Player lost against\n{}!", field.trainer_label));
+                }
+            }
+        }
+        _ => return,
+    }
+    field.end_said = true;
+    battle.battle.log.extend(lines);
 }
 
 /// The battle-flow smoke's trainer battle (BL-2951): started as a script's trainerbattle would start it
@@ -575,10 +659,6 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         return;
     }
     let b = &mut battle.battle;
-    let fainted = b.mons[1].name.clone();
-    if let Some(last) = b.log.iter_mut().rev().find(|l| l.starts_with(&format!("{fainted} fainted."))) {
-        *last = format!("{} fainted!", fainted.to_uppercase());
-    }
     let current = field.wild_party_slot;
     let healthy = session.state.party.iter().enumerate().find(|(i, m)| *i != current && m.hp > 0).map(|(i, _)| i);
     if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.front()) {
@@ -791,12 +871,8 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             if let Some(pmon) = state.party.get_mut(current) {
                 screen.battle.mons[0].sync_to_pokemon(pmon);
             }
-            let fainted = screen.battle.mons[0].name.clone();
+            // The faint ended the battle (winner 1): with someone left to send in, it goes on instead.
             let b = &mut screen.battle;
-            // The rules ended the battle with "X fainted. Wild Pokémon won!": it goes on instead.
-            if let Some(last) = b.log.iter_mut().rev().find(|l| l.starts_with(&format!("{fainted} fainted."))) {
-                *last = format!("{} fainted!", fainted.to_uppercase());
-            }
             b.winner = None;
             if healthy.len() == 1 {
                 screen.switch_to = Some((first, true));
@@ -844,7 +920,8 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 continue;
             }
             let name = firered_native_prototype::battle::Mon::from_pokemon(&screen.data, data, &state.party[slot])
-                .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name);
+                .map_or_else(|_| super::battle_screen::party_name_of(data, &state.party[slot]), |m| m.name)
+                .to_uppercase();
             let m = &mut state.party[slot];
             m.experience += gain;
             // Effort values as for the one in battle (MonGainEVs for each Pokemon that gains experience).
@@ -866,14 +943,14 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     shared = true;
                 }
             } else {
-                screen.battle.log.push(format!("{name} gained {gain} experience points!"));
+                screen.battle.log.push(firered_native_prototype::battle::gained_exp_line(&name, gain));
             }
             // Plain levelling (D-44): the level from experience, stats and HP with it; then its new
             // moves (BL-2967).
             let before = m.level;
             if m.recalculate(data).is_ok() {
                 for level in before + 1..=m.level {
-                    screen.battle.log.push(format!("{name} grew to level {level}!"));
+                    screen.battle.log.push(firered_native_prototype::battle::grew_line(&name, u16::from(level)));
                 }
                 if m.level > before {
                     screen.evolve_after.push(slot);
@@ -1056,6 +1133,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.begin()?;
+    battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
     battle.active = true;
     battle.integrated = true;
     // Persistence must wait for the world-party battle result.
@@ -1064,6 +1142,7 @@ pub(super) fn begin_wild_battle(
     field.wild_party_slot = party_slot;
     field.participants = 1 << party_slot;
     field.exp_credited = false;
+    field.end_said = false;
     field.learned = false;
     battle.learn.clear();
     battle.party_slot = party_slot;
@@ -2698,6 +2777,54 @@ mod trainer_battle_tests {
     use super::*;
     use firered_native_prototype::core::{OtId, Pokemon};
 
+    /// The battle's end in FireRed's words (say_battle_end): a trainer beaten says "Player defeated\n{class} {name}!" and
+    /// the prize line, once; in the first battle OAK's lesson follows; a loss says the player is out of usable POKéMON
+    /// and whom they lost against; an early rival's loss in the first battle has OAK pay.
+    #[test]
+    fn the_battle_end_is_said_in_firered_s_words() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let start = |trainer: u16, mode: u8| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+            session.state.party.push(mon);
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            start_trainer_battle(&mut field, &mut screen, &mut session, trainer).unwrap();
+            field.waiting = Some(Host::TrainerBattle { mode, trainer, flags: 0 });
+            field.trainer_bench.clear();
+            (field, screen, session)
+        };
+        let said = |screen: &super::super::battle_screen::Screen, line: &str| screen.battle.log.iter().any(|l| l == line);
+        // Won against BUG CATCHER RICK: the defeat line and the prize, once.
+        let (mut field, mut screen, session) = start(102, 0);
+        screen.battle.winner = Some(0);
+        say_battle_end(&mut field, &mut screen, &session);
+        say_battle_end(&mut field, &mut screen, &session);
+        let prize = session.data.trainer(102).unwrap().prize();
+        assert!(said(&screen, "Player defeated\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
+        let got = format!("RED got {}\nfor winning!", firered_native_prototype::money(prize));
+        assert_eq!(screen.battle.log.iter().filter(|l| **l == got).count(), 1, "{:?}", screen.battle.log);
+        assert!(!said(&screen, "OAK: Hm! Excellent!"));
+        // The first battle (the Oak-lab rival) won: OAK's lesson after the prize.
+        let (mut field, mut screen, session) = start(326, 9);
+        screen.battle.winner = Some(0);
+        say_battle_end(&mut field, &mut screen, &session);
+        let at = |screen: &super::super::battle_screen::Screen, p: &str| screen.battle.log.iter().position(|l| l.starts_with(p));
+        assert!(at(&screen, "RED got ").is_some() && at(&screen, "RED got ") < at(&screen, "OAK: Hm! Excellent!"), "{:?}", screen.battle.log);
+        // Lost against RICK: out of usable POKéMON, then whom to.
+        let (mut field, mut screen, session) = start(102, 0);
+        screen.battle.winner = Some(1);
+        say_battle_end(&mut field, &mut screen, &session);
+        assert!(said(&screen, "RED is out of\nusable POKéMON!") && said(&screen, "Player lost against\nBUG CATCHER RICK!"), "{:?}", screen.battle.log);
+        // The first battle lost: OAK pays (his last page), no whiteout line.
+        let (mut field, mut screen, session) = start(326, 9);
+        screen.battle.winner = Some(1);
+        say_battle_end(&mut field, &mut screen, &session);
+        assert!(said(&screen, "However, since you had no warning\nthis time, I'll pay for you."), "{:?}", screen.battle.log);
+        assert!(!said(&screen, "RED is out of\nusable POKéMON!"));
+    }
+
     /// E-1d part 1: the Oak-lab rival battle (trainers 326-328) starts as FireRed's first battle and plays on the
     /// engine: the player's first damaging move is followed by OAK's own line, not today's rules' words.
     #[test]
@@ -2740,13 +2867,14 @@ mod trainer_battle_tests {
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         assert_eq!(screen.battle.mons[1].species.to_uppercase(), "WEEDLE");
         assert_eq!(field.trainer_bench.len(), 1);
-        let first = screen.battle.mons[1].name.clone();
         screen.battle.mons[1].hp = 0;
         screen.battle.winner = Some(0);
-        screen.battle.log.push(format!("{first} fainted. You won!"));
+        // The rules' own faint line (resolve_faint: FireRed's sText_TargetFainted).
+        let line = screen.battle.fainted_line(1);
+        screen.battle.log.push(line);
         next_foe(&mut field, &mut screen, &mut session, false);
         assert_eq!(screen.battle.winner, None);
-        assert!(screen.battle.log.iter().any(|l| l == "WEEDLE fainted!"), "{:?}", screen.battle.log);
+        assert!(screen.battle.log.iter().any(|l| l == "Foe WEEDLE\nfainted!"), "{:?}", screen.battle.log);
         assert!(screen.battle.log.iter().any(|l| l == "BUG CATCHER RICK sent out CATERPIE!"), "{:?}", screen.battle.log);
         assert!(session.state.pokedex.seen(session.data.ids["SPECIES_CATERPIE"]));
         screen.battle.winner = Some(0);
@@ -2890,7 +3018,7 @@ mod trainer_battle_tests {
         };
         let (holder, other, log) = run(true);
         assert_eq!((holder, other), (9, 0), "6 x1.5 for the holder; nothing for the one that neither fought nor holds");
-        assert!(log.iter().any(|l| l.ends_with("gained 9 experience points!")), "{log:?}");
+        assert!(log.iter().any(|l| l.ends_with("gained\n9 EXP. Points!")), "{log:?}");
         assert_eq!(run(false).0, 0, "not the engine's battle: no item");
     }
 
