@@ -3,75 +3,54 @@
 //! handler for an uncaptured error panics with the message only (Bevy sets neither): here both are written down
 //! first, with their kind and the milliseconds since the game started.
 //!
-//! D-216, what a loss does:
-//! - in the first ten seconds of a player's game (nothing played, nothing unsaved): the game ends at once without
-//!   panic text and starts itself again, once, with the same arguments and a marker on its command line;
-//! - a game that carries the marker and loses the device again ends with the plain line and starts nothing;
-//! - a test run or a game in a hidden window never starts anything: it ends at once with the plain line and exit
-//!   code 3, which the runner reads;
-//! - a loss later in play ends as it always has (a restart could hide unsaved progress).
+//! The cause is not shown yet (D-237). What a loss does:
+//! - a test run or a game in a hidden window, in its first ten seconds: it ends at once with the plain line and
+//!   exit code 3, which the runner reads (and starts the run once more);
+//! - a player's game, or any loss later: it ends as it did in 0.7.2, after the lines above. The game does not
+//!   start itself again (0.7.3's restart, D-216, is taken out).
 use bevy::prelude::*;
 use bevy::render::renderer::RenderDevice;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// The marker a restarted game carries.
-pub const MARKER: &str = "--restarted-after-device-loss";
 /// The hidden test switch: fire the lost-device path at this many milliseconds after start (a test flag).
 pub const FORCE: &str = "--force-device-loss-at-ms";
-/// Losses later than this are not restarted.
+/// A test run's losses later than this end as a player's do.
 const EARLY_MS: u128 = 10_000;
 /// The exit code of a game ended by a lost device.
 pub const EXIT_LOST: i32 = 3;
 
 struct Start {
     at: Instant,
-    args: Vec<String>,
     test_or_hidden: bool,
-    restarted: bool,
 }
 static START: OnceLock<Start> = OnceLock::new();
 /// Set once a loss is being handled: other threads' panics stay quiet while this one ends the game.
 static ENDING: AtomicBool = AtomicBool::new(false);
 
-/// Marks the game's start, first thing in main: its arguments (without the program), whether it is a test run
-/// (main's `test_run`), and whether its window was started hidden.
-pub fn mark_start(args: &[String], test: bool) {
-    let args: Vec<String> = args.iter().skip(1).cloned().collect();
-    let restarted = args.iter().any(|a| a == MARKER);
-    let _ = START.set(Start { at: Instant::now(), args, test_or_hidden: test || started_hidden(), restarted });
+/// Marks the game's start, first thing in main: whether it is a test run (main's `test_run`) and whether its
+/// window was started hidden.
+pub fn mark_start(test: bool) {
+    let _ = START.set(Start { at: Instant::now(), test_or_hidden: test || started_hidden() });
 }
 
 fn since_start() -> u128 {
     START.get().map_or(0, |s| s.at.elapsed().as_millis())
 }
 
-/// What a lost device does (D-216).
+/// What a lost device does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnLoss {
-    /// A player's game in its first seconds: end and start again, once.
-    Restart,
-    /// A test run or a hidden window: end, start nothing.
+    /// A test run or a hidden window in its first seconds: end with exit code 3.
     EndTest,
-    /// Already restarted once: end, start nothing.
-    EndAgain,
-    /// Later in play: as it always was (the errors that follow end the game).
+    /// A player's game, or later: as it was in 0.7.2 (the errors that follow end the game).
     AsBefore,
 }
 
-/// The decision as a pure function: the milliseconds since start, whether this game is a restart, whether it is
-/// a test run or hidden.
-pub fn decide(ms: u128, restarted: bool, test_or_hidden: bool) -> OnLoss {
-    if ms > EARLY_MS {
-        OnLoss::AsBefore
-    } else if test_or_hidden {
-        OnLoss::EndTest
-    } else if restarted {
-        OnLoss::EndAgain
-    } else {
-        OnLoss::Restart
-    }
+/// The decision as a pure function: the milliseconds since start, whether it is a test run or hidden.
+pub fn decide(ms: u128, test_or_hidden: bool) -> OnLoss {
+    if ms <= EARLY_MS && test_or_hidden { OnLoss::EndTest } else { OnLoss::AsBefore }
 }
 
 /// Whether another thread is ending the game for a lost device (main's panic hook stays quiet then).
@@ -80,31 +59,12 @@ pub fn ending() -> bool {
 }
 
 /// A lost device (or the test switch): log it, then do what `decide` says.
-fn on_loss(reason: &str, forced: bool) {
+fn on_loss(reason: &str) {
     let ms = since_start();
     eprintln!("[gpu] device lost at {ms} ms: {reason}");
     let Some(start) = START.get() else { return };
-    let decision = decide(ms, start.restarted, start.test_or_hidden);
-    let exe = std::env::current_exe().ok();
-    let mut again = start.args.clone();
-    again.push(MARKER.into());
-    if forced {
-        // The test switch shows the command line a player's game would start.
-        eprintln!("BL-3081: would start: {} {}", exe.as_ref().map_or(String::new(), |e| e.display().to_string()), again.join(" "));
-    }
-    match decision {
-        OnLoss::AsBefore => {}
-        OnLoss::EndTest => end(&format!("BL-3081: device lost at {ms} ms; ended, nothing restarted (test run)")),
-        OnLoss::EndAgain => end(&format!("BL-3081: device lost at {ms} ms; ended (already restarted once)")),
-        OnLoss::Restart => {
-            ENDING.store(true, Ordering::SeqCst);
-            eprintln!("BL-3081: device lost at {ms} ms; restarting once");
-            if let Some(exe) = exe {
-                let _ = std::process::Command::new(exe).args(&again).spawn();
-            }
-            // This one ends now, before the new one has a window.
-            std::process::exit(EXIT_LOST);
-        }
+    if decide(ms, start.test_or_hidden) == OnLoss::EndTest {
+        end(&format!("BL-3081: device lost at {ms} ms; ended (test run)"));
     }
 }
 
@@ -118,7 +78,7 @@ fn end(line: &str) {
 pub fn watch(device: Option<Res<RenderDevice>>) {
     let Some(device) = device else { return };
     let device = device.wgpu_device();
-    device.set_device_lost_callback(|reason, message| on_loss(&format!("{reason:?}: {message}"), false));
+    device.set_device_lost_callback(|reason, message| on_loss(&format!("{reason:?}: {message}")));
     device.on_uncaptured_error(Box::new(|error| {
         // wgpu::Error's variant (OutOfMemory, Validation, Internal) is the first word of its Debug form.
         let debug = format!("{error:?}");
@@ -195,7 +155,7 @@ fn log_compute_pipelines(cache: Res<bevy::render::render_resource::PipelineCache
 pub fn force(args: Res<Forced>) {
     if let Some(at) = args.0 {
         if since_start() >= at && !ending() {
-            on_loss("forced by --force-device-loss-at-ms", true);
+            on_loss("forced by --force-device-loss-at-ms");
         }
     }
 }
@@ -248,15 +208,14 @@ fn started_hidden() -> bool {
 mod tests {
     use super::*;
 
-    /// D-216: only in the first ten seconds, once, never in a test run or hidden.
+    /// D-237: a test run or hidden window ends at once in its first ten seconds (exit code 3); a player's game
+    /// never starts itself again (0.7.3's restart is out) and ends as it did in 0.7.2.
     #[test]
-    fn a_lost_device_is_restarted_once_early_and_never_in_a_test() {
-        assert_eq!(decide(1_330, false, false), OnLoss::Restart);
-        assert_eq!(decide(1_330, true, false), OnLoss::EndAgain);
-        assert_eq!(decide(1_330, false, true), OnLoss::EndTest);
-        assert_eq!(decide(1_330, true, true), OnLoss::EndTest);
-        assert_eq!(decide(10_000, false, false), OnLoss::Restart);
-        assert_eq!(decide(10_001, false, false), OnLoss::AsBefore);
-        assert_eq!(decide(60_000, false, true), OnLoss::AsBefore);
+    fn a_lost_device_ends_a_test_early_and_never_restarts() {
+        assert_eq!(decide(1_330, true), OnLoss::EndTest);
+        assert_eq!(decide(10_000, true), OnLoss::EndTest);
+        assert_eq!(decide(10_001, true), OnLoss::AsBefore);
+        assert_eq!(decide(1_330, false), OnLoss::AsBefore);
+        assert_eq!(decide(60_000, false), OnLoss::AsBefore);
     }
 }

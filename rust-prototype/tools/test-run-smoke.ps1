@@ -26,12 +26,12 @@ switch ($Do) {
     'elsewhere' { Save (Join-Path $Elsewhere 'team-smoke-result.json') $Commit $now; exit 0 }
     'pass' { Save $Result $Commit $now; exit 0 }
     # BL-3081: the graphics device lost at start. A test run ends with exit code 3 and this line.
-    'lost-twice' { [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended, nothing restarted (test run)'); exit 3 }
+    'lost-twice' { [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended (test run)'); exit 3 }
     'lost-once' {
         $mark = Join-Path $Elsewhere 'lost-once.mark'
         if (Test-Path $mark) { Remove-Item $mark; Save $Result $Commit $now; exit 0 }
         Set-Content -Encoding ascii $mark 'x'
-        [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended, nothing restarted (test run)'); exit 3
+        [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended (test run)'); exit 3
     }
     # Exit code 3 for another reason is not a lost device: no second try.
     'three' { exit 3 }

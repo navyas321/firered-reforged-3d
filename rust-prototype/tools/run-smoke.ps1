@@ -240,10 +240,10 @@ while (!$slot) {
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
-# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081, D-216: the
-# driver refuses a shader launch; about one start in fifteen under load, none on an idle card). A test run
-# then ends at once with exit code 3 and the line "BL-3081: device lost at N ms; ..." and starts nothing
-# itself. The runner starts that run again, once, keeps the first try's output, and says so in the result
+# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081: the
+# driver refuses a compute-shader launch; about one start in forty under load, none on an idle card; the cause
+# is not shown yet). A test run then ends at once with exit code 3 and the line "BL-3081: device lost at N ms;
+# ended (test run)". The runner starts that run again, once, keeps the first try's output, and says so in the result
 # (device_lost_retries). A second loss in the same run is a failure like any other.
 $deviceLostRetries = 0
 try {
