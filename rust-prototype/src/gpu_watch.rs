@@ -138,6 +138,17 @@ pub fn watch(device: Option<Res<RenderDevice>>) {
     }));
 }
 
+/// The hidden measurement switch of BL-3081's arm C: GPU preprocessing stays on, but every camera draws without
+/// indirect draws (`NoIndirectDrawing`, bevy_render view/mod.rs 722: GpuPreprocessingMode::PreprocessingOnly, no
+/// GPU culling), to see whether the fault needs the culling pass or the whole preprocessing pass.
+pub const NO_INDIRECT: &str = "--no-indirect-drawing";
+/// PostUpdate, with NO_INDIRECT only: each new camera gets NoIndirectDrawing before its first extraction.
+pub fn no_indirect_drawing(mut commands: Commands, cameras: Query<Entity, Added<Camera>>) {
+    for camera in &cameras {
+        commands.entity(camera).insert(bevy::render::view::NoIndirectDrawing);
+    }
+}
+
 /// The hidden test switch (`--force-device-loss-at-ms N`): fires the lost-device path once at N ms.
 pub fn force(args: Res<Forced>) {
     if let Some(at) = args.0 {

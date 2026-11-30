@@ -945,6 +945,10 @@ fn main() {
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
         .add_systems(Update, gpu_watch::force)
+        .add_systems(PostUpdate, gpu_watch::no_indirect_drawing.run_if({
+            let on = args.iter().any(|a| a == gpu_watch::NO_INDIRECT);
+            move || on
+        }))
         .add_systems(Startup, presentation::setup)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)
