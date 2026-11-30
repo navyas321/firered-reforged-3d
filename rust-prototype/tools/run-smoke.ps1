@@ -42,7 +42,9 @@ param(
     # Leave Windows' Auto HDR alone for this run's copy of the game (a measurement that wants it on).
     [switch]$KeepAutoHdr,
     # Tests only: turn Auto HDR off for this program path, print the stored value, and stop.
-    [string]$AutoHdrOffFor
+    [string]$AutoHdrOffFor,
+    # Tests only: forget the preference again as the end of a run does, and stop.
+    [string]$AutoHdrForget
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -55,13 +57,24 @@ $root = Split-Path $PSScriptRoot -Parent
 # game, whose Auto HDR stays the player's choice. Other fields of the preference are kept.
 function Set-AutoHdrOff([string]$Path) {
     $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
-    if (!(Test-Path $prefs)) { return $null }
+    # A PC that has never stored such a preference has no key yet: without one the first start would still
+    # switch the display.
+    if (!(Test-Path $prefs)) { New-Item -Path $prefs -Force | Out-Null }
     $old = [string](Get-ItemProperty -Path $prefs -Name $Path -ErrorAction SilentlyContinue).$Path
     $new = if ($old -match 'AutoHDREnable=\d+;') { $old -replace 'AutoHDREnable=\d+;', 'AutoHDREnable=2096;' } else { $old + 'AutoHDREnable=2096;' }
     if ($new -ne $old) { New-ItemProperty -Path $prefs -Name $Path -Value $new -PropertyType String -Force | Out-Null }
     return $new
 }
+# When the run's game has ended its entry goes again, so the list does not grow by one per run (Windows had
+# made 1009 for test copies). Only an entry that holds nothing but this switch: one with other fields stays.
+function Remove-AutoHdrOff([string]$Path) {
+    $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    if (!(Test-Path $prefs)) { return }
+    $now = [string](Get-ItemProperty -Path $prefs -Name $Path -ErrorAction SilentlyContinue).$Path
+    if ($now -eq 'AutoHDREnable=2096;') { Remove-ItemProperty -Path $prefs -Name $Path -ErrorAction SilentlyContinue }
+}
 if ($AutoHdrOffFor) { Set-AutoHdrOff $AutoHdrOffFor; return }
+if ($AutoHdrForget) { Remove-AutoHdrOff $AutoHdrForget; return }
 
 # The commit the game is stamped with when built now: as build.rs works it out, from the same files.
 function Get-BuildCommit([string]$repo) {
@@ -281,6 +294,7 @@ try {
   }
 } finally {
     if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }
+    if (!$InPlace -and !$KeepAutoHdr -and $game) { try { Remove-AutoHdrOff $game } catch { } }
 }
 if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started without a free slot after waiting $slotWaited s: more than $slotCount games may have run at once" -Encoding ascii }
 

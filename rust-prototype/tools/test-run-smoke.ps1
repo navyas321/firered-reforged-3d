@@ -121,22 +121,30 @@ Remove-Item $mine -Force
     # Auto HDR off for a run's own copy only: the stored preference gets AutoHDREnable=2096, an entry Windows
     # made keeps its other fields, and the stand-in program the cases above ran in place was never touched.
     $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
-    if (Test-Path $prefs) {
-        $fake = Join-Path $top 'auto-hdr\game.exe'
-        try {
-            New-ItemProperty -Path $prefs -Name $fake -Value 'AppStatus=1;AutoHDREnable=2097;' -PropertyType String -Force | Out-Null
-            $said = & $runner -Mode check -AutoHdrOffFor $fake
-            $stored = [string](Get-ItemProperty -Path $prefs -Name $fake).$fake
-            $ok = $stored -eq 'AppStatus=1;AutoHDREnable=2096;' -and $said -eq $stored
-            $inPlace = [string](Get-ItemProperty -Path $prefs -Name $shell -ErrorAction SilentlyContinue).$shell
-            if ($inPlace -match 'AutoHDREnable=2096') { $ok = $false }
-            Write-Output ('{0,-12} {1}' -f 'auto hdr', $(if ($ok) { 'off for the copy, other fields kept' } else { "WRONG: stored '$stored', in place '$inPlace'" }))
-            if (!$ok) { $wrong += "Auto HDR was not turned off for a run's copy only (stored '$stored', in place '$inPlace')" }
-        } finally {
-            Remove-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue
-        }
-    } else {
-        Write-Output ('{0,-12} {1}' -f 'auto hdr', 'no preference store on this machine: not tested')
+    $fake = Join-Path $top 'auto-hdr\game.exe'
+    $bare = Join-Path $top 'auto-hdr-bare\game.exe'
+    try {
+        if (!(Test-Path $prefs)) { New-Item -Path $prefs -Force | Out-Null }
+        New-ItemProperty -Path $prefs -Name $fake -Value 'AppStatus=1;AutoHDREnable=2097;' -PropertyType String -Force | Out-Null
+        $said = & $runner -Mode check -AutoHdrOffFor $fake
+        $stored = [string](Get-ItemProperty -Path $prefs -Name $fake).$fake
+        $ok = $stored -eq 'AppStatus=1;AutoHDREnable=2096;' -and $said -eq $stored
+        $inPlace = [string](Get-ItemProperty -Path $prefs -Name $shell -ErrorAction SilentlyContinue).$shell
+        if ($inPlace -match 'AutoHDREnable=2096') { $ok = $false }
+        # The end of a run forgets an entry that holds only the switch, and keeps one with other fields.
+        $null = & $runner -Mode check -AutoHdrOffFor $bare
+        $bareSet = [string](Get-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue).$bare
+        & $runner -Mode check -AutoHdrForget $bare
+        & $runner -Mode check -AutoHdrForget $fake
+        $bareLeft = [string](Get-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue).$bare
+        $fakeLeft = [string](Get-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue).$fake
+        if ($bareSet -ne 'AutoHDREnable=2096;' -or $bareLeft -or $fakeLeft -ne 'AppStatus=1;AutoHDREnable=2096;') { $ok = $false }
+        $seen = "stored '$stored', in place '$inPlace', bare '$bareSet' then '$bareLeft', kept '$fakeLeft'"
+        Write-Output ('{0,-12} {1}' -f 'auto hdr', $(if ($ok) { 'off for the copy, other fields kept, forgotten after the run' } else { "WRONG: $seen" }))
+        if (!$ok) { $wrong += "Auto HDR for a run's copy: $seen" }
+    } finally {
+        Remove-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue
     }
 } finally {
     Remove-Item -Recurse -Force $top
