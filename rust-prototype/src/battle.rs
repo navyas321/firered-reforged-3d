@@ -2055,6 +2055,10 @@ pub struct Battle {
     /// SKETCH; none since it came in.
     #[serde(default)]
     pub last_printed: [Option<String>; 2],
+    /// BATON PASS's incoming party slot as the player chose it on choosing the move (the battle screen's team chooser);
+    /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
+    #[serde(skip)]
+    pub baton_target: [Option<usize>; 2],
     /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
@@ -2422,6 +2426,7 @@ impl Battle {
             knocked_off_slots: [0; 2],
             payday_money: 0,
             last_printed: [None, None],
+            baton_target: [None, None],
             end_turn_owed: false,
             came_in: [None, None],
             bounce_move: [false; 2],
@@ -2537,6 +2542,7 @@ impl Battle {
             knocked_off_slots: [0; 2],
             payday_money: 0,
             last_printed: [None, None],
+            baton_target: [None, None],
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2639,6 +2645,7 @@ impl Battle {
             knocked_off_slots: [0; 2],
             payday_money: 0,
             last_printed: [None, None],
+            baton_target: [None, None],
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -3331,6 +3338,23 @@ impl Battle {
     }
     /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
     /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
+    /// SwitchInClearSetData after BATON PASS (battle_main.c 2380-2440): the newcomer keeps the stat stages, CONFUSION,
+    /// FOCUS ENERGY, SUBSTITUTE, ESCAPE_PREVENTION and CURSED of status2, and LEECH SEED (with its battler), the sure hit,
+    /// PERISH SONG, ROOTED, MUD SPORT and WATER SPORT of status3; a foe's sure hit on it lasts its turn out
+    /// (STATUS3_ALWAYS_HITS_TURN(2)) instead of ending. Everything else is a plain coming in (Battle::enter).
+    pub fn enter_passing(&mut self, side: usize, mon: Mon) {
+        let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
+        let foe_aims = self.sure_hit_by[side ^ 1] == Some(side) && self.mons[side ^ 1].status3 & (0b11 << 3) != 0;
+        self.enter(side, mon);
+        let new = &mut self.mons[side];
+        new.stages = stages;
+        new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
+        new.status3 = status3 & (0b11 | 1 << 2 | 0b11 << 3 | 1 << 5 | 1 << 10 | 1 << 16 | 1 << 17);
+        if foe_aims {
+            self.mons[side ^ 1].status3 = (self.mons[side ^ 1].status3 & !(0b11 << 3)) | (2 << 3);
+            self.sure_hit_by[side ^ 1] = Some(side);
+        }
+    }
     pub fn enter(&mut self, side: usize, mon: Mon) {
         self.came_in[side] = Some(mon.clone());
         self.last_printed[side] = None;

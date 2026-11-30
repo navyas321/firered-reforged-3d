@@ -28,9 +28,8 @@ pub fn enable(data: BattleData) {
     let _ = DATA.set(data);
     ON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
-/// Tests only: the data loaded and the global switch left alone (each test turns the engine on for its own
-/// thread with `set_on`, so tests running side by side never see it on).
-#[cfg(test)]
+/// Tests only (the library's and the game's): the data loaded and the global switch left alone (each test turns the
+/// engine on for its own thread with `set_on`, so tests running side by side never see it on).
 pub fn load_for_tests(data: BattleData) {
     let _ = DATA.set(data);
 }
@@ -3226,6 +3225,33 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // and MIMIC slots end, and it takes the target's kind, its five stats (not HP), moves, IVs, stat stages,
             // ability and types, each move's PP at most 5 (B_MSG_TRANSFORMED, gBattleTextBuff1 the kind). Nothing of it
             // reaches the party: its own PP as it was are kept (Mon::transform_pp), and a switch ends it (left_field).
+            // BATON PASS (BattleScript_EffectBatonPass): Cmd_jumpifcantswitch (no other party Pokemon able to come in ->
+            // jump; SWITCH_IGNORE_ESCAPE_PREVENTION: being trapped does not stop it); Cmd_openpartyscreen: the player's
+            // choice (Battle::baton_target, made on choosing the move) or a trainer's next able one in party order (the
+            // field's own rule for a trainer's next Pokemon; FireRed's GetMostSuitableMonToSwitchInto is not built), set
+            // as the switch (Battle::forced_switch, written back by the field as ROAR's is); none -> jump.
+            // switchhandleorder and hpthresholds change nothing in a single battle (turn order, the HP bar's colour).
+            "jumpifcantswitch" => {
+                let side = actor;
+                let able = |b: &Battle, i: usize| i != b.party_active[side] && b.party_order[side].get(i).is_some_and(|m| m.hp != 0);
+                if !(0..b.party_order[side].len()).any(|i| able(b, i)) {
+                    jump(&mut r, arg(1))?;
+                }
+            }
+            "openpartyscreen" => {
+                let side = who(&r, arg(0));
+                let able = |b: &Battle, i: usize| i != b.party_active[side] && b.party_order[side].get(i).is_some_and(|m| m.hp != 0);
+                let slot = if side == 0 {
+                    b.baton_target[0].take().filter(|&i| able(b, i))
+                } else {
+                    (0..b.party_order[side].len()).find(|&i| able(b, i))
+                };
+                match slot {
+                    Some(slot) => b.forced_switch[side] = Some(slot),
+                    None => jump(&mut r, arg(1))?,
+                }
+            }
+            "switchhandleorder" | "hpthresholds" => {}
             "transformdataexecution" => {
                 r.chosen_unavailable = true;
                 let t = r.foe;
@@ -3453,7 +3479,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if let Some(o) = b.party_order[side].get_mut(old) {
                     *o = b.mons[side].left_field(came.as_ref().unwrap_or(&*o));
                 }
-                b.enter(side, incoming);
+                // BATON PASS's switch keeps what SwitchInClearSetData keeps for it (Battle::enter_passing).
+                if r.mv.effect == "EFFECT_BATON_PASS" {
+                    b.enter_passing(side, incoming);
+                } else {
+                    b.enter(side, incoming);
+                }
                 // A switch in the middle of the turn, as a chosen one (Battle::switch_in's note).
                 b.first_turn[side] = 3;
                 b.set_active(side, slot);
@@ -4352,7 +4383,8 @@ const BUILT: &[&str] = &[
     "stockpile", "stockpiletobasedamage", "stockpiletohpheal",
     // Engine tail: ROAR and WHIRLWIND (the forced switch, the planning ruling of 2026-11-30).
     "trydobeatup", "trysetfutureattack", "assistattackselect", "jumptocalledmove", "setforcedtarget", "trysethelpinghand",
-    "tryswapitems", "copymovepermanently", "transformdataexecution",
+    "tryswapitems", "copymovepermanently", "transformdataexecution", "jumpifcantswitch", "openpartyscreen",
+    "switchhandleorder", "hpthresholds",
     "forcerandomswitch", "switchoutabilities", "returntoball", "getswitchedmondata", "switchindataupdate", "switchinanim", "switchineffects", "jumpifstatus3", "finishaction",
     // Engine tail: CAMOUFLAGE (the battle's rule ground).
     "settypetoterrain",
@@ -9620,6 +9652,42 @@ old {:?}", new.log, old.log);
         (b.last_landed[0], b.last_hit_type[0]) = (Some("MOVE_TACKLE".into()), 1);
         let _ = b.catch(4);
         assert_eq!((b.mons[0].status3 & STATUS3_GRUDGE, b.last_landed[0].clone(), b.last_hit_type[0]), (0, None, 0));
+    }
+
+    /// E-1b, BATON PASS (BattleScript_EffectBatonPass; SwitchInClearSetData's keep branch): the player's chosen slot comes
+    /// in keeping the stat stages and CONFUSION; with no other able Pokemon it fails; a trainer passes to its next able
+    /// one in party order.
+    #[test]
+    fn baton_pass_passes_the_stages_to_the_chosen_one() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_BATON_PASS"), "{:?}", missing(&all, "MOVE_BATON_PASS", BUILT));
+        let fresh = |bench: bool| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.is_wild = false;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_BATON_PASS"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_BATON_PASS"], &all);
+            let mut order0 = vec![b.mons[0].clone()];
+            let mut order1 = vec![b.mons[1].clone()];
+            if bench {
+                order0.push(mon(&d, "Pidgey", 18, &["MOVE_GUST"], &all));
+                order1.push(mon(&d, "Spearow", 18, &["MOVE_PECK"], &all));
+            }
+            b.party_order = [order0, order1];
+            b.party_active = [0, 0];
+            b
+        };
+        let mut b = fresh(true);
+        (b.mons[0].stages[0], b.mons[0].status2) = (8, 2);
+        b.baton_target[0] = Some(1);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].species.as_str(), b.mons[0].stages[0], b.mons[0].status2 & 7, b.forced_switch[0]), ("Pidgey", 8, 1, Some(1)), "the confusion as passed (its count went down as the move was used): {:?}", b.log);
+        let mut b = fresh(false);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l.contains("But it failed")), "no one to pass to: {:?}", b.log);
+        let mut b = fresh(true);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!((b.mons[1].species.as_str(), b.forced_switch[1]), ("Spearow", Some(1)), "{:?}", b.log);
     }
 
     /// E-1b, TRANSFORM (Cmd_transformdataexecution 7398-7440): the user takes the target's kind, five stats (not HP),
