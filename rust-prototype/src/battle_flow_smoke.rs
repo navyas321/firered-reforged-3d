@@ -46,8 +46,8 @@ enum Case {
     Jump,
     /// BL-2967: the same question; B moves the cursor to "Do not learn", A: the moves stay as they were.
     Keep,
-    /// BL-2967, D-57: level 25 teaches SWEET SCENT, which the battles can't run yet: one line, remembered
-    /// on the Pokémon, no question. (Each move batch, BL-2968, moves this case to a move still not run.)
+    /// BL-2967, D-57: level 25 teaches SWEET SCENT. Every FireRed move runs since E-1d, so none is owed any
+    /// more: it is asked like any other, B keeps the four moves, and nothing is remembered for later.
     Owed,
     Lose,
     /// BL-2951: Bug Catcher Rick (Weedle, Caterpie): "WEEDLE fainted!", "BUG CATCHER RICK sent out
@@ -696,7 +696,7 @@ pub(super) fn drive(
                             && lead.is_some_and(|m| m.level == sm.level_before + 2 && m.stats[0] > sm.max_hp_before)
                             && has("EXP. Points!")
                             // Bulbasaur learns LEECH SEED at 7 into its free slot (BL-2967).
-                            && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("Bulbasaur learned LEECH SEED!"))
+                            && (!(sm.level_before < 7 && sm.level_before + 2 >= 7) || has("BULBASAUR learned LEECH SEED!"))
                     }
                     Case::Forget | Case::Jump | Case::Keep | Case::Owed => {
                         let d = &session.data;
@@ -704,15 +704,15 @@ pub(super) fn drive(
                         let lead = session.state.party.first();
                         let moves = |names: [&str; 4]| lead.is_some_and(|m| m.moves == names.map(id));
                         let exact = |l: &str| sm.lines.iter().any(|x| x == l);
-                        let asked_lines = exact("Bulbasaur is trying to learn VINE WHIP.") && exact("But Bulbasaur can't learn more than four moves.");
+                        let asked_lines = exact("BULBASAUR is trying to learn VINE WHIP.") && exact("But BULBASAUR can't learn more than four moves.");
                         match case {
                             Case::Forget => {
                                 asked_lines
                                     && sm.forget_asked
                                     && exact("1, 2, and... ... ... Poof!")
-                                    && exact("Bulbasaur forgot TAIL WHIP.")
+                                    && exact("BULBASAUR forgot TAIL WHIP.")
                                     && exact("And...")
-                                    && exact("Bulbasaur learned VINE WHIP!")
+                                    && exact("BULBASAUR learned VINE WHIP!")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[3] == d.moves[&id("MOVE_VINE_WHIP")].pp)
                                     && has("EXP. Points!")
@@ -722,9 +722,9 @@ pub(super) fn drive(
                                 asked_lines
                                     && sm.forget_asked
                                     && sm.forget_keys == 3
-                                    && exact("Bulbasaur forgot GROWL.")
-                                    && !exact("Bulbasaur forgot TAIL WHIP.")
-                                    && exact("Bulbasaur learned VINE WHIP!")
+                                    && exact("BULBASAUR forgot GROWL.")
+                                    && !exact("BULBASAUR forgot TAIL WHIP.")
+                                    && exact("BULBASAUR learned VINE WHIP!")
                                     && moves(["MOVE_TACKLE", "MOVE_VINE_WHIP", "MOVE_LEECH_SEED", "MOVE_TAIL_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10 && m.pp[1] == d.moves[&id("MOVE_VINE_WHIP")].pp)
                                     && has("EXP. Points!")
@@ -732,16 +732,18 @@ pub(super) fn drive(
                             Case::Keep => {
                                 asked_lines
                                     && sm.forget_asked
-                                    && exact("Bulbasaur did not learn VINE WHIP.")
+                                    && exact("BULBASAUR did not learn VINE WHIP.")
                                     && !has("forgot")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_TAIL_WHIP"])
                                     && lead.is_some_and(|m| m.level == 10)
                             }
                             _ => {
-                                !sm.forget_asked
-                                    && exact("Bulbasaur can't learn SWEET SCENT in this version yet. It will be offered later.")
+                                exact("BULBASAUR is trying to learn SWEET SCENT.")
+                                    && exact("But BULBASAUR can't learn more than four moves.")
+                                    && exact("BULBASAUR did not learn SWEET SCENT.")
+                                    && !has("can't learn SWEET SCENT in this version yet")
                                     && moves(["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED", "MOVE_VINE_WHIP"])
-                                    && lead.is_some_and(|m| m.level == 25 && m.owed_moves == vec![[id("MOVE_SWEET_SCENT"), 25]])
+                                    && lead.is_some_and(|m| m.level == 25 && m.owed_moves.is_empty())
                             }
                         }
                     }
