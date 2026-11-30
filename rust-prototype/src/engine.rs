@@ -142,6 +142,8 @@ fn sure_hit(b: &Battle, r: &Run) -> bool {
 
 /// STATUS3_ROOTED (include/constants/battle.h).
 const STATUS3_ROOTED: u32 = 1 << 10;
+/// STATUS3_GRUDGE (include/constants/battle.h): GRUDGE's user, until it moves again.
+const STATUS3_GRUDGE: u32 = 1 << 14;
 /// STATUS3_YAWN (bits 11-12: the turns left before the drowsy one falls asleep) and STATUS3_YAWN_TURN(1).
 const STATUS3_YAWN: u32 = 0b11 << 11;
 const STATUS3_YAWN_TURN: u32 = 1 << 11;
@@ -961,7 +963,7 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
 }
 
 /// TrySetDestinyBondToHappen (battle_script_commands.c 7910-7919): a target under DESTINY BOND on the other side
-/// arms HITMARKER_DESTINYBOND (no GRUDGE is built). From JumpIfMoveFailed (913-929) only when the move had effect.
+/// arms HITMARKER_DESTINYBOND. From JumpIfMoveFailed (913-929) only when the move had effect.
 fn arm_destiny_bond(b: &Battle, r: &mut Run, only_with_effect: bool) {
     if only_with_effect && r.out.result & NO_EFFECT != 0 {
         return;
@@ -974,7 +976,7 @@ fn arm_destiny_bond(b: &Battle, r: &mut Run, only_with_effect: bool) {
 /// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
 /// stops the move sends the script to its own; asleep-but-waking, a thaw and confusion without a hit come back to
 /// attackcanceler (BattleScriptPushCursor) and the next step. Not built yet, as nothing can set them: DISABLE,
-/// TAUNT, IMPRISON, a Pokémon Tower GHOST, and the flags step's DESTINY BOND and GRUDGE.
+/// TAUNT, IMPRISON, a Pokémon Tower GHOST.
 fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then> {
     const END: u8 = 15;
     let a = r.actor;
@@ -983,9 +985,11 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
         r.canceller += 1;
         let mon = &mut b.mons[a];
         match step {
-            // CANCELLER_FLAGS (battle_util.c 1260-1264): the user's DESTINY BOND ends as it moves again (GRUDGE is
-            // not built).
-            0 => mon.status2 &= !STATUS2_DESTINY_BOND,
+            // CANCELLER_FLAGS (battle_util.c 1260-1264): the user's DESTINY BOND and GRUDGE end as it moves again.
+            0 => {
+                mon.status2 &= !STATUS2_DESTINY_BOND;
+                mon.status3 &= !STATUS3_GRUDGE;
+            }
             // CANCELLER_ASLEEP: an UPROAR wakes it (not SOUNDPROOF), else one turn less (EARLY BIRD two).
             1 if mon.status & 7 != 0 => {
                 let uproar = mon.ability != 43 && b.mons.iter().any(|m| m.status2 & 0x70 != 0);
@@ -1670,8 +1674,9 @@ fn script_run(data: &BattleData, label: &str, attacker: usize, damage: i64) -> R
     let mut r = new_run(pc, attacker, "MOVE_NONE".into(), move_of(data, "MOVE_NONE")?, false);
     r.damage = damage;
     // DoBattlerEndTurnEffects sets HITMARKER_SKIP_DMG_TRACK before each step: what the end of the turn takes does
-    // not count for BIDE (the first datahpupdate clears it).
-    r.hit_marker |= hit_marker_bit("HITMARKER_SKIP_DMG_TRACK").unwrap_or(0);
+    // not count for BIDE (the first datahpupdate clears it). It sets HITMARKER_GRUDGE with it (battle_util.c 748,
+    // 1066): a faint at the end of the turn never sets off a GRUDGE.
+    r.hit_marker |= hit_marker_bit("HITMARKER_SKIP_DMG_TRACK").unwrap_or(0) | hit_marker_bit("HITMARKER_GRUDGE").unwrap_or(0);
     Ok(r)
 }
 
@@ -3456,6 +3461,32 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         r.stack.push(r.pc);
                         jump(&mut r, "BattleScript_DestinyBondTakesLife")?;
                     }
+                    // Cmd_tryfaintmon (2894-2909): the fainted one's GRUDGE (no end-of-turn faint, the other side, the
+                    // user still standing, not STRUGGLE) takes every PP of the move its foe chose, its name in
+                    // gBattleTextBuff1 (BattleScript_GrudgeTakesPp, before a DESTINY BOND's script it pushes).
+                    let grudge_marker = hit_marker_bit("HITMARKER_GRUDGE").unwrap_or(0);
+                    if b.mons[r.foe].status3 & STATUS3_GRUDGE != 0
+                        && r.hit_marker & grudge_marker == 0
+                        && r.foe != actor
+                        && b.mons[actor].hp != 0
+                        && r.move_id != "MOVE_STRUGGLE"
+                    {
+                        if let Some(pp) = b.mons[actor].pp.get_mut(slot) {
+                            *pp = 0;
+                        }
+                        let chosen = b.mons[actor].moves.get(slot).cloned().unwrap_or_default();
+                        r.buff1 = data.move_names.get(&chosen).cloned().unwrap_or_else(|| chosen.trim_start_matches("MOVE_").replace('_', " "));
+                        r.stack.push(r.pc);
+                        jump(&mut r, "BattleScript_GrudgeTakesPp")?;
+                    }
+                }
+            }
+            // Cmd_trysetgrudge (9061-9072): GRUDGE on its user, or it jumps (fails) when one is up already.
+            "trysetgrudge" => {
+                if b.mons[actor].status3 & STATUS3_GRUDGE != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    b.mons[actor].status3 |= STATUS3_GRUDGE;
                 }
             }
             other => return Err(format!("{}: the command {other} is not built yet", r.move_id)),
@@ -3539,7 +3570,7 @@ const BUILT: &[&str] = &[
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
     // M3: DESTINY BOND, TAUNT, TORMENT, ENCORE.
-    "setdestinybond", "settaunt", "settorment", "trysetencore",
+    "setdestinybond", "trysetgrudge", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
@@ -5816,6 +5847,48 @@ old {:?}", new.log, old.log);
         run_move(&mut b2, &all, 0, 0).unwrap();
         run_move(&mut b2, &all, 1, 0).unwrap();
         assert!(b2.mons[1].hp > 0);
+    }
+
+    /// Engine tail: GRUDGE (Cmd_trysetgrudge, Cmd_tryfaintmon 2894-2909): set on its user (a second use fails), ended
+    /// by the user's next move; the foe whose move faints the user loses every PP of that move, not with STRUGGLE.
+    #[test]
+    fn grudge_takes_the_fainting_moves_pp_and_ends_on_the_next_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_GRUDGE"), "{:?}", missing(&all, "MOVE_GRUDGE", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_GRUDGE", "MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE", "MOVE_STRUGGLE"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_ne!(b.mons[0].status3 & STATUS3_GRUDGE, 0);
+        assert!(b.log.iter().any(|l| l == "RATTATA wants the opponent to bear a GRUDGE!"), "{:?}", b.log);
+        // A second GRUDGE while one is up fails (its CANCELLER_FLAGS clears it first, so it is set again: FireRed's
+        // test can never pass from the user's own move; the flag is simply set once more).
+        let mut again = b.clone();
+        run_move(&mut again, &all, 0, 0).unwrap();
+        assert_ne!(again.mons[0].status3 & STATUS3_GRUDGE, 0);
+        // Its next move ends it.
+        let mut later = b.clone();
+        run_move(&mut later, &all, 0, 1).unwrap();
+        assert_eq!(later.mons[0].status3 & STATUS3_GRUDGE, 0);
+        // The foe's TACKLE that faints it loses all its PP, with FireRed's line.
+        let mut hit = b.clone();
+        hit.mons[0].hp = 1;
+        hit.log.clear();
+        let before = hit.mons[1].pp[0];
+        assert!(before > 0);
+        run_move(&mut hit, &all, 1, 0).unwrap();
+        assert_eq!(hit.mons[0].hp, 0, "{:?}", hit.log);
+        assert_eq!(hit.mons[1].pp[0], 0, "{:?}", hit.log);
+        assert!(hit.log.iter().any(|l| l.contains("TACKLE lost all its PP due to the GRUDGE!")), "{:?}", hit.log);
+        // STRUGGLE is never touched.
+        let mut struggle = b.clone();
+        struggle.mons[0].hp = 1;
+        struggle.log.clear();
+        run_move(&mut struggle, &all, 1, 1).unwrap();
+        assert_eq!(struggle.mons[0].hp, 0, "{:?}", struggle.log);
+        assert!(!struggle.log.iter().any(|l| l.contains("GRUDGE")), "{:?}", struggle.log);
     }
 
     /// M3: REST (full HP back, asleep for 3 turns; fails at full HP), ATTRACT (love of the other gender;
