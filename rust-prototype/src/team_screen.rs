@@ -328,9 +328,13 @@ pub(super) fn controls(
             let persistence::Session { data, state, .. } = &mut *session;
             match super::item_flow::press(&mut team, press, state, data, &runnable) {
                 super::item_flow::Then::Stay => {}
-                super::item_flow::Then::Left => bag.hidden = false,
+                super::item_flow::Then::Left => {
+                    bag.hidden = false;
+                    bag.skip_keys = true;
+                }
                 super::item_flow::Then::Evolve(slot, into) => {
                     bag.hidden = false;
+                    bag.skip_keys = true;
                     let name = super::battle_screen::party_name_of(data, &state.party[slot]);
                     evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.) });
                 }
