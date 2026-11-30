@@ -1046,8 +1046,9 @@ pub(super) fn update(
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
             let selected = field.selected;
             let Field { data, actors, .. } = &mut *field;
-            let around = firered_native_prototype::actors::Around { world: &simulation.world, frozen, selected };
-            actors.tick(data, &mut simulation.game, &around)?;
+            let sim = &mut *simulation;
+            let around = firered_native_prototype::actors::Around { world: &sim.world, frozen, selected };
+            actors.tick(data, &mut sim.game, &around)?;
         }
         Ok(())
     })();
