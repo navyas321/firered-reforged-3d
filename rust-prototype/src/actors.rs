@@ -137,6 +137,19 @@ pub fn object_command(a: &mut Actor, command: &str, values: &[u16], events: &mut
     Ok(())
 }
 
+/// After a map's ON_TRANSITION script (SO-5): in the original the objects spawn only after that script has run
+/// (overworld.c 797-807, then TrySpawnObjectEvents 2147), so the script's setobjectxyperm and setflag decide where
+/// each object appears and whether it does. Here the actors are made first, so each one that is not moving is
+/// placed again from its template: its place, its facing from its movement, its presence by the rule.
+pub fn respawn_from_templates(actors: &mut [Actor], events: &crate::core::Events) {
+    for a in actors.iter_mut().filter(|a| a.task.is_none()) {
+        a.at = a.object.at;
+        a.original = facing(a.object.movement);
+        a.facing = a.original;
+        a.present = a.object.flag == 0 || !events.flag_get(a.object.flag);
+    }
+}
+
 pub fn direction(n: u8) -> Result<Cell, String> {
     match n {
         1 => Ok(Cell(0, 1)),
@@ -545,6 +558,20 @@ mod object_command_tests {
         let mut b = actor(0);
         object_command(&mut b, "removeobject", &[], &mut ev).unwrap();
         assert!(!b.present && ev.flags.iter().all(|x| *x == 0));
+    }
+
+    /// SO-5: a transition script's setobjectxyperm and setflag take effect as the objects are placed again (the
+    /// original spawns them after the script: overworld.c 807, 2147). The sign lady's case.
+    #[test]
+    fn a_transition_script_decides_place_and_presence() {
+        let mut ev = crate::core::Events::default();
+        let mut list = vec![actor(0x60), actor(0x61)];
+        object_command(&mut list[0], "setobjectxyperm", &[5, 15], &mut ev).unwrap();
+        ev.flag_set(0x61);
+        assert_eq!(list[0].at, Cell(5, 5), "only the template moved");
+        respawn_from_templates(&mut list, &ev);
+        assert_eq!(list[0].at, Cell(5, 15));
+        assert!(list[0].present && !list[1].present);
     }
 
     /// setobjectxy moves it now; setobjectxyperm and copyobjectxytoperm change the map's copy only.
