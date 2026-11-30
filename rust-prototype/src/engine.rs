@@ -74,6 +74,8 @@ pub const NO_EFFECT: u8 = MISSED | DOESNT_AFFECT_FOE | FAILED;
 /// FireRed's move effects a hit can carry (include/constants/battle.h), as far as M3 has built them.
 const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_REMOVE_PARALYSIS", 36),
+    ("MOVE_EFFECT_PREVENT_ESCAPE", 32),
+    ("MOVE_EFFECT_NIGHTMARE", 33),
     ("MOVE_EFFECT_SLEEP", 1),
     ("MOVE_EFFECT_POISON", 2),
     ("MOVE_EFFECT_BURN", 3),
@@ -535,6 +537,9 @@ fn status2_bits(arg: &str) -> Option<u32> {
         "STATUS2_SUBSTITUTE" => Some(1 << 24),
         "STATUS2_CONFUSION" => Some(7),
         "STATUS2_MULTIPLETURNS" => Some(1 << 12),
+        "STATUS2_FOCUS_ENERGY" => Some(1 << 20),
+        "STATUS2_ESCAPE_PREVENTION" => Some(1 << 26),
+        "STATUS2_NIGHTMARE" => Some(1 << 27),
         _ => None,
     }
 }
@@ -1367,6 +1372,16 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         34 => return Ok(Then::Call("BattleScript_AllStatsUp")),
         // RAPIDSPIN (2686): its script, rapidspinfree.
         35 => return Ok(Then::Call("BattleScript_RapidSpinAway")),
+        // PREVENT_ESCAPE (MEAN LOOK, BLOCK, SPIDER WEB; 2673-2677): the target cannot run or switch (the user
+        // leaving lifts it, send_in); NIGHTMARE (2678-2681): the target's nightmare.
+        32 => {
+            b.mons[r.foe].status2 |= 1 << 26;
+            return Ok(Then::Next);
+        }
+        33 => {
+            b.mons[r.foe].status2 |= 1 << 27;
+            return Ok(Then::Next);
+        }
         // REMOVE_PARALYSIS (SMELLING SALT, battle_script_commands.c 2690-2706): the target's paralysis healed, with
         // its line; nothing without one.
         36 => {
@@ -2641,6 +2656,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     _ => jump(&mut r, arg(0))?,
                 }
             }
+            // Cmd_setfocusenergy (battle_script_commands.c 7383-7396): pumped, or FAILED with "But it failed!".
+            "setfocusenergy" => {
+                if b.mons[actor].status2 & (1 << 20) != 0 {
+                    r.out.result |= FAILED;
+                    r.chooser = 1; // B_MSG_FOCUS_ENERGY_FAILED
+                } else {
+                    b.mons[actor].status2 |= 1 << 20;
+                    r.chooser = 0; // B_MSG_GETTING_PUMPED
+                }
+            }
             // Cmd_trysetrest (battle_script_commands.c 6480-6502): at full HP to the label; else asleep for 3 turns
             // (B_MSG_REST_STATUSED when it had another status) and all its HP back (the heal script that follows).
             "trysetrest" => {
@@ -2892,6 +2917,8 @@ const BUILT: &[&str] = &[
     "setalwayshitflag",
     // M3: MINIMIZE, CHARGE, DISABLE, REST, ATTRACT, SPITE.
     "setminimize", "setcharge", "disablelastusedattack", "trysetrest", "tryinfatuating", "tryspiteppreduce",
+    // M3: FOCUS ENERGY.
+    "setfocusenergy",
     // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
     "damagetohalftargethp", "cureifburnedparalysedorpoisoned", "copyfoestats",
     // M3: SWAGGER, FLATTER.
@@ -2957,7 +2984,6 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // A status whose end-of-turn step is not built yet.
     for (side, mon) in b.mons.iter().enumerate() {
         let unbuilt = [
-            (mon.status2 & (1 << 27), "a nightmare"),
             (mon.status2 & (1 << 28), "a curse"),
         ];
         if let Some((_, what)) = unbuilt.iter().find(|(bits, _)| *bits != 0) {
@@ -3114,6 +3140,15 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         }
         if b.mons[side].status & (1 << 4) != 0 && b.mons[side].hp != 0 {
             run_script(b, data, "BattleScript_BurnTurnDmg", side, (max / 8).max(1))?;
+        }
+        // ENDTURN_NIGHTMARES (battle_util.c 841-860): asleep, a quarter (at least 1) with its line; awake, the
+        // nightmare ends.
+        if b.mons[side].status2 & (1 << 27) != 0 && b.mons[side].hp != 0 {
+            if b.mons[side].status & 7 != 0 {
+                run_script(b, data, "BattleScript_NightmareTurnDmg", side, (max / 4).max(1))?;
+            } else {
+                b.mons[side].status2 &= !(1 << 27);
+            }
         }
         // ENDTURN_WRAP (after nightmares and curse): one turn less; still trapped, a sixteenth; else freed.
         if b.mons[side].status2 & (0b111 << 13) != 0 && b.mons[side].hp != 0 {
@@ -4092,8 +4127,8 @@ old {:?}", new.log, old.log);
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.rng.calls - calls, 2);
         // What is not built yet is named.
-        b.mons[1].status2 |= 1 << 27;
-        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("a nightmare"));
+        b.mons[1].status2 |= 1 << 28;
+        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("a curse"));
     }
 
     /// M3: WRAP traps for three to six turns from one draw, with the trapping move's line; each end of turn takes
@@ -4353,6 +4388,45 @@ old {:?}", new.log, old.log);
         b.log.clear();
         end_of_turn(&mut b, &all).unwrap();
         assert!(b.disabled_move[1].is_none() && flat(&b.log).contains(&"Foe PIDGEY is disabled no more!".to_string()), "{:?}", b.log);
+    }
+
+    /// M3: MEAN LOOK keeps the target from running (once; "can't escape now!"), FOCUS ENERGY pumps once,
+    /// NIGHTMARE only works on a sleeper and costs it a quarter of its HP at each end of turn while it sleeps.
+    #[test]
+    fn mean_look_focus_energy_and_nightmare() {
+        let (d, all) = data();
+        for m in ["MOVE_MEAN_LOOK", "MOVE_BLOCK", "MOVE_SPIDER_WEB", "MOVE_FOCUS_ENERGY", "MOVE_NIGHTMARE"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let fight = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.clone();
+            (b, log)
+        };
+        let (b, log) = fight("MOVE_MEAN_LOOK", &|_| {});
+        assert!(b.mons[1].status2 & (1 << 26) != 0, "{log:?}");
+        let (_, log) = fight("MOVE_MEAN_LOOK", &|b| b.mons[1].status2 |= 1 << 26);
+        assert_eq!(log.last().map(String::as_str), Some("But it failed!"));
+        let (b, _) = fight("MOVE_FOCUS_ENERGY", &|_| {});
+        assert!(b.mons[0].status2 & (1 << 20) != 0);
+        let (_, log) = fight("MOVE_FOCUS_ENERGY", &|b| b.mons[0].status2 |= 1 << 20);
+        assert_eq!(log.last().map(String::as_str), Some("But it failed!"));
+        let (_, log) = fight("MOVE_NIGHTMARE", &|_| {});
+        assert_eq!(log.last().map(String::as_str), Some("But it failed!"), "awake");
+        let (mut b, log) = fight("MOVE_NIGHTMARE", &|b| b.mons[1].status = 3);
+        assert!(b.mons[1].status2 & (1 << 27) != 0, "{log:?}");
+        let (hp, quarter) = (b.mons[1].hp, (b.mons[1].stats[0] / 4).max(1));
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].hp, hp - quarter);
+        b.mons[1].status = 0;
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].status2 & (1 << 27), 0, "awake, the nightmare ends");
     }
 
     /// M3: REST (full HP back, asleep for 3 turns; fails at full HP), ATTRACT (love of the other gender;
