@@ -32,9 +32,15 @@ pub(super) fn white_out(
     // BL-2959: after the two lines, the nurse (or Mom at home) plays FireRed's own scene
     // (white_out.inc), run by the same script engine as talking to her.
     field.after_whiteout = Some(if home { "EventScript_AfterWhiteOutMomHeal" } else { "EventScript_AfterWhiteOutHeal" }.into());
+    // The player's own name, as every line says it (#114): the save's, RED only by default.
+    let player = state.player_name().to_string();
     let pages = vec![
-        format!("RED paid {} as prize money… RED whited out!", firered_native_prototype::money(loss)),
-        if home { "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…" } else { "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…" }.into(),
+        format!("{player} paid {} as prize money… {player} whited out!", firered_native_prototype::money(loss)),
+        if home {
+            format!("{player} scurried back home, protecting the exhausted and fainted Pokémon from further harm…")
+        } else {
+            format!("{player} scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…")
+        },
     ];
     (pages, problem)
 }
