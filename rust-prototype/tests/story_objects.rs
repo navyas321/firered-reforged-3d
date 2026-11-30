@@ -126,6 +126,53 @@ fn every_local_id_a_script_names_is_imported() {
     assert!(missing.is_empty(), "named but not imported: {missing:?}");
 }
 
+/// The body of a script label: its lines up to the next label.
+fn label_body(text: &str, label: &str) -> Option<String> {
+    let start = text.find(&format!("\n{label}::"))? + 1;
+    let rest = &text[start..];
+    let body: Vec<&str> = rest.lines().skip(1).take_while(|l| !(l.ends_with("::") && !l.starts_with(char::is_whitespace))).collect();
+    Some(body.join("\n"))
+}
+
+/// TRAINERS-who-see-you.md T-a: the report's trainers (TRAINER_TYPE_NORMAL objects) by sight, the ones with sight
+/// 0, and the pairs (a script that starts a double battle, in the map's scripts.inc or the shared trainers.inc),
+/// recounted here from the original's files.
+#[test]
+fn the_report_lists_trainers_by_sight_and_the_pairs() {
+    let world = world();
+    let report = read(Path::new("data/world-report.json"));
+    let shared = std::fs::read_to_string("reference/pokefirered/data/scripts/trainers.inc").unwrap();
+    let mut pairs_total = BTreeSet::new();
+    for m in list(&world, "maps") {
+        let id = s(&m["id"]);
+        let source = s(&m["source"]);
+        let own = std::fs::read_to_string(Path::new(MAPS).join(&source).join("scripts.inc")).unwrap_or_default();
+        let (mut by_sight, mut zero, mut pairs) = (BTreeMap::<String, u64>::new(), Vec::new(), Vec::new());
+        for e in list(&original(&source), "object_events").iter().filter(|e| !is_clone(e) && e["trainer_type"] == "TRAINER_TYPE_NORMAL") {
+            let sight = s(&e["trainer_sight_or_berry_tree_id"]);
+            *by_sight.entry(sight.clone()).or_default() += 1;
+            let script = s(&e["script"]);
+            if sight == "0" {
+                zero.push(script.clone());
+            }
+            let body = label_body(&own, &script).or_else(|| label_body(&shared, &script)).unwrap_or_default();
+            let double = body.lines().map(str::trim).find(|l| l.starts_with("trainerbattle_double ") || l.starts_with("trainerbattle_rematch_double "));
+            if let Some(line) = double {
+                let trainer = line.split_whitespace().nth(1).unwrap().trim_end_matches(',').to_string();
+                pairs.push((script, trainer.clone()));
+                pairs_total.insert(trainer);
+            }
+        }
+        let r = &report["maps"][id.as_str()]["trainers"];
+        let kept: BTreeMap<String, u64> = r["by_sight"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), v.as_u64().unwrap())).collect();
+        assert_eq!(kept, by_sight, "{id}: trainers by sight");
+        assert_eq!(list(r, "sight_zero").iter().map(s).collect::<Vec<_>>(), zero, "{id}: sight 0");
+        let listed: Vec<(String, String)> = list(r, "pairs").iter().map(|p| (s(&p["script"]), s(&p["trainer"]))).collect();
+        assert_eq!(listed, pairs, "{id}: pairs");
+    }
+    assert_eq!(report["totals"]["trainers"]["pairs"].as_u64().unwrap() as usize, pairs_total.len());
+}
+
 /// SO-3, test 4: clones stay out, and each clone's own object exists in its map (and is imported where that map
 /// is).
 #[test]

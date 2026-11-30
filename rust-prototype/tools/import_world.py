@@ -589,12 +589,39 @@ def count(m):
     return dict(objects=len(m['objects']),clones=len(m['clones']),flagged=sum(o['flag']!='0' for o in m['objects']),
                 flags=len({o['flag'] for o in m['objects'] if o['flag']!='0'}),hidden_items=len(m['hidden_items']),
                 coord_events=len(m['coord_events']),signs=len(m['signs']))
-report={m['id']:count(m) for m in maps}
+# Trainers (TRAINERS-who-see-you.md, T-a): every TRAINER_TYPE_NORMAL object by its sight, those with sight 0
+# (they battle only when spoken to), and every pair: a trainer whose script starts a double battle
+# (trainerbattle_double or trainerbattle_rematch_double), with the trainer's number from opponents.h. The pairs
+# tell which release first needs the two-against-two battle (TS-9). Read for this report only, so the file is
+# not hashed into provenance.json.
+TRAINER_NUMBERS={m.group(1):int(m.group(2)) for m in re.finditer(r'#define\s+(TRAINER_\w+)\s+(\d+)',(REF/'include/constants/opponents.h').read_text())}
+# Most trainers' scripts are in the shared data/scripts/trainers.inc, not in their map's scripts.inc.
+TRAINER_SCRIPTS=labels((REF/'data/scripts/trainers.inc').read_text())
+def trainers(m):
+    out=dict(by_sight={},sight_zero=[],pairs=[])
+    for o in m['objects']:
+        if o['trainer_type']!='TRAINER_TYPE_NORMAL':continue
+        sight=str(o['trainer_sight']);out['by_sight'][sight]=out['by_sight'].get(sight,0)+1
+        if sight=='0':out['sight_zero'].append(o['script'])
+        body=scripts.get(o['script']) or TRAINER_SCRIPTS.get(o['script'],'')
+        b=re.search(r'trainerbattle_(?:rematch_)?double\s+(\w+)',body)
+        if b:out['pairs'].append(dict(script=o['script'],trainer=b.group(1),number=TRAINER_NUMBERS[b.group(1)],at=o['at']))
+    out['by_sight']=dict(sorted(out['by_sight'].items(),key=lambda kv:int(kv[0])))
+    return out
+report={m['id']:dict(count(m),trainers=trainers(m)) for m in maps}
 totals={k:sum(r[k] for r in report.values()) for k in ['objects','clones','flagged','hidden_items','coord_events','signs']}
 totals['flags']=len({o['flag'] for m in maps for o in m['objects'] if o['flag']!='0'})
+by_sight={}
+for r in report.values():
+    for s,n in r['trainers']['by_sight'].items():by_sight[s]=by_sight.get(s,0)+n
+totals['trainers']=dict(count=sum(by_sight.values()),by_sight=dict(sorted(by_sight.items(),key=lambda kv:int(kv[0]))),
+                        sight_zero=sum(len(r['trainers']['sight_zero']) for r in report.values()),
+                        pair_objects=sum(len(r['trainers']['pairs']) for r in report.values()),
+                        pairs=len({p['number'] for r in report.values() for p in r['trainers']['pairs']}))
 (ROOT/'data/world-report.json').write_text(json.dumps(dict(totals=totals,maps=report),indent=2)+'\n',encoding='utf-8')
 print('Kept',totals['objects'],'objects (',totals['flagged'],'with a flag,',totals['flags'],'flags),',totals['clones'],'clones left out,',
-      totals['hidden_items'],'hidden items,',totals['coord_events'],'coord events')
+      totals['hidden_items'],'hidden items,',totals['coord_events'],'coord events;',totals['trainers']['count'],'trainers',
+      totals['trainers']['by_sight'],'(',totals['trainers']['sight_zero'],'with sight 0,',totals['trainers']['pairs'],'pairs in',totals['trainers']['pair_objects'],'objects)')
 (ROOT/'data/provenance.json').write_text(json.dumps(dict(repository='https://github.com/pret/pokefirered',revision=REV,
     rom_sha1=hashlib.sha1(rom).hexdigest() if rom else None,rom_verified_maps=[m['id'] for m in maps] if rom else [],source_hashes=source_hashes,
     checkpoint='Post-intro exploration; running shoes granted; sign-lady scene complete. Static NPC snapshots; scripted progression and battles not yet ported.'),indent=2))
