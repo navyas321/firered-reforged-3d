@@ -51,6 +51,64 @@ def expect(first_samples, indexes, size):
     return out[:size]
 
 
+def midi_seconds(path):
+    """The length of a standard MIDI file in seconds (its last event, at its tempo changes)."""
+    b = path.read_bytes()
+    div, ntr = struct.unpack('>H', b[12:14])[0], struct.unpack('>H', b[10:12])[0]
+    at, tempos, last = 14, [], 0
+    for _ in range(ntr):
+        ln = struct.unpack('>I', b[at + 4:at + 8])[0]
+        p, end, t, run = at + 8, at + 8 + ln, 0, 0
+        while p < end:
+            v = 0
+            while True:
+                c = b[p]
+                p += 1
+                v = (v << 7) | (c & 127)
+                if not c & 128:
+                    break
+            t += v
+            st = b[p]
+            if st == 0xFF:
+                ty = b[p + 1]
+                p += 2
+                n = 0
+                while True:
+                    c = b[p]
+                    p += 1
+                    n = (n << 7) | (c & 127)
+                    if not c & 128:
+                        break
+                if ty == 0x51:
+                    tempos.append((t, int.from_bytes(b[p:p + 3], 'big')))
+                p += n
+            elif st in (0xF0, 0xF7):
+                p += 1
+                n = 0
+                while True:
+                    c = b[p]
+                    p += 1
+                    n = (n << 7) | (c & 127)
+                    if not c & 128:
+                        break
+                p += n
+            else:
+                if st & 128:
+                    run = st
+                    p += 1
+                p += 1 if (run & 0xF0) in (0xC0, 0xD0) else 2
+        last = max(last, t)
+        at = end
+    tempos.sort()
+    cur, prev, sec = 500000, 0, 0.0
+    for t, tp in tempos:
+        if t > last:
+            break
+        sec += (t - prev) * cur / div / 1e6
+        prev, cur = t, tp
+    return sec + (last - prev) * cur / div / 1e6
+
+
 def test_unpack():
     rnd = random.Random(7)
     for size in (64, 65, 100, 130, 1000, 8184):
@@ -101,6 +159,30 @@ def test_owner_file():
         assert len(p['cries']) == 388 and not p['failed'], p['failed']
         assert len(p['effects']) == 273, len(p['effects'])
         assert len(p['counts']['silent_in_the_original']) <= 1, p['counts']
+        # Ruling 3 of the 0.11.0 cut: each rendered effect's and fanfare's length against the decomposition's own table.
+        decomp = ref.parent
+        songs = [l.split()[1].rstrip(',') for l in (ref / 'song_table.inc').read_text().splitlines() if l.strip().startswith('song')]
+        table = {}
+        for m in re.finditer(r'\{\s*(MUS_\w+),\s*(\d+)\s*\}', (decomp / 'src/sound.c').read_text()):
+            table[m.group(1).lower()] = int(m.group(2)) / 60
+        assert len(table) == 14, table
+        seconds = {int(n): v['seconds'] for n, v in p['effects'].items()}
+        by_name = {songs[n]: sec for n, sec in seconds.items()}
+        for name, wait in table.items():
+            # The wait is the table's number; the song sounds for about as long (a sound's tail may run over it, and the
+            # last notes may be shorter), never more than 0.6 s short of it or 0.3 s over it.
+            assert -0.3 <= wait - by_name[name] <= 0.6, (name, wait, by_name[name])
+        # The decomposition's MIDI of each entry gives every effect a length (the music was written to it).
+        checked = 0
+        for n, sec in seconds.items():
+            mid = decomp / 'sound/songs/midi' / (songs[n] + '.mid')
+            if mid.exists():
+                checked += 1
+                written = midi_seconds(mid)
+                # Never longer than it was written (plus a release tail); never more than 1.5 s shorter, unless it was
+                # written longer than 10 s (a long song may end in silence, which Setup cuts: the Poke Flute's 51 s).
+                assert sec - written <= 0.5 and (written > 10 or written - sec <= 1.5), (songs[n], sec, written)
+        print(f'lengths compared: {len(table)} of {len(seconds)} against the fanfare table, {checked} of {len(seconds)} against the decomposition MIDI files')
         names = re.findall(r'(Cry_\w+)::\s*\.incbin "sound/direct_sound_samples/cries/(\w+)\.bin"', (ref / 'direct_sound_data.inc').read_text())
         order = [l.split()[1] for l in (ref / 'cry_tables.inc').read_text().splitlines() if l.strip().startswith('cry ')][:388]
         wav_of = dict(names)

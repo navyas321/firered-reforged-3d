@@ -715,8 +715,9 @@ impl Vm {
             "signmsg" | "normalmsg" => {}
             // A cry, and the wait for it (ScrCmd_playmoncry: VarGet(species), the mode as written; SOUND-cries.md CR-4).
             "playmoncry" => {
+                // ScrCmd_playmoncry: both operands go through VarGet.
                 let species = self.value(data, state)?;
-                let mode = self.half(data)?;
+                let mode = self.value(data, state)?;
                 return Ok(Some(Host::PlayCry { species, mode }));
             }
             "waitmoncry" => return Ok(Some(Host::WaitCry)),
@@ -1089,6 +1090,33 @@ mod tests {
             }
         }
         panic!("Rival script did not reach dotrainerbattle");
+    }
+
+    /// ScrCmd_playmoncry reads its species and its mode through VarGet: a script that passes a variable for each (as
+    /// FireRed's do for the species, and may for the mode) gets the variables' values.
+    #[test]
+    fn playmoncry_reads_its_species_and_its_mode_through_the_variables() {
+        let mut field = Data::source();
+        let core = crate::core::Data::source();
+        let opcode = |name: &str| field.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(name)).unwrap_or_else(|| panic!("no {name}")) as u8;
+        let (cry, end) = (opcode("playmoncry"), opcode("end"));
+        let at = field.bytes.len() as u32;
+        // playmoncry VAR_0x8005, VAR_0x8004; playmoncry SPECIES 25 (a plain number), 1; end
+        field.bytes.extend([cry, 0x05, 0x80, 0x04, 0x80, cry, 25, 0, 1, 0, end]);
+        field.labels.insert("TestPlayCry".into(), at);
+        let mut state = State::new(&core, 42, 1234);
+        state.events.var_set(0x8005, 7).unwrap();
+        state.events.var_set(0x8004, 2).unwrap();
+        let mut vm = Vm::start(&field, "TestPlayCry").unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(h) => seen.push(h),
+                Step::Budget => {}
+            }
+        }
+        assert_eq!(seen, [Host::PlayCry { species: 7, mode: 2 }, Host::PlayCry { species: 25, mode: 1 }]);
     }
 
     /// S-2: the commands the runner lacked, each reached in a FireRed script of the first part (with its arguments

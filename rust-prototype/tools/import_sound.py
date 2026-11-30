@@ -7,7 +7,7 @@ song table (never by FireRed's name): assets/music/sound/se-<number>.wav, 32,768
 Cries: each of the 388 samples in gCryTable is stored delta-packed (64 samples in 33 bytes, each step a
 4-bit index into a table of 16); this unpacks them to assets/music/sound/cry-<number>.wav, mono 16-bit at the
 sample's own rate. Nothing is shipped and nothing is invented: a sound that cannot be made is listed in
-data/sound-provenance.json and is silent in the game."""
+data/rom-check-sound.json (untracked: it holds the file's hash and the hashes of what was made from it) and is silent in the game."""
 import argparse, array, hashlib, json, os, pathlib, struct, subprocess, sys, wave
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 TOOL=ROOT/'reference/gba-audio-tools'
@@ -58,7 +58,7 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('--rom',default=str(ROOT/'rom/firered_usa.gba'),help="the player's FireRed file (Setup copies it to rom/)")
     ap.add_argument('--out',default=str(ROOT/'assets/music/sound'))
-    ap.add_argument('--provenance',default=str(ROOT/'data/sound-provenance.json'))
+    ap.add_argument('--provenance',default=str(ROOT/'data/rom-check-sound.json'),help="what is learned from the player's own file (BL-3157): untracked, named rom-check-*")
     args=ap.parse_args()
     rom=pathlib.Path(args.rom).read_bytes()
     sha=hashlib.sha1(rom).hexdigest()
