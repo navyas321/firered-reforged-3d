@@ -1583,6 +1583,11 @@ fn items_normal(b: &mut Battle, data: &BattleData, side: usize, move_turn: bool)
     }
 }
 
+/// A battler's held item when its effect is built (the gate's rule, D-275); None for none or one not built yet.
+fn built_held(b: &Battle, data: &BattleData, side: usize) -> Option<crate::engine_items::Held> {
+    held_of(b, data, side).filter(|h| crate::engine_items::built(Some(h)))
+}
+
 /// ItemBattleEffects(ITEMEFFECT_MOVE_END) over the battlers in order (battle_util.c 2847-2992): the first built held
 /// item that acts (a status berry, WHITE HERB), with what it did; the holder's state is changed. None when none acts.
 fn items_move_end(b: &mut Battle, data: &BattleData) -> Option<(usize, crate::engine_items::Used)> {
@@ -2163,7 +2168,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 // REFLECT halves the physical branch, LIGHT SCREEN the special (by the split's branch, RULES s3).
                 let screen = if physical { b.reflect_turns[r.foe] != 0 } else { b.light_screen_turns[r.foe] != 0 };
-                let base = battle::base_damage_screened(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen);
+                // CalculateBaseDamage's held items (pokemon.c 2450-2477), on the raw stats before GUTS: the attacker's
+                // type boost, then each kind's own item and CHOICE BAND's Attack (the in-battle kinds; built items
+                // only, D-275). The formula then reads copies with those stats.
+                let (ah, dh) = (built_held(b, data, actor), built_held(b, data, r.foe));
+                let (mut atk, mut def) = (b.mons[actor].clone(), b.mons[r.foe].clone());
+                let (attack, sp_attack) = crate::engine_items::type_boost(ah.as_ref(), r.mv.move_type, atk.stats[1], atk.stats[4]);
+                let held_stats = crate::engine_items::Stats { attack, defense: def.stats[2], sp_attack, sp_defense: def.stats[5] };
+                let s = crate::engine_items::stat_items((ah.as_ref(), &atk.species), (dh.as_ref(), &def.species), false, held_stats);
+                (atk.stats[1], atk.stats[4], def.stats[2], def.stats[5]) = (s.attack, s.sp_attack, s.defense, s.sp_defense);
+                let base = battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen);
                 r.damage = i64::from(base) * i64::from(r.multiplier);
                 // CHARGE doubles the user's ELECTRIC move (1217-1218).
                 if b.mons[actor].status3 & STATUS3_CHARGED_UP != 0 && r.mv.move_type == 13 {
@@ -3681,6 +3695,36 @@ mod tests {
         assert_eq!(b.mons[1].status & crate::engine_items::STATUS1_PARALYSIS, 0, "cured");
         assert_eq!((b.mons[1].held_item.clone(), b.used_held_item[1].as_deref()), (None, Some("ITEM_CHERI_BERRY")));
         assert!(!b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
+    }
+
+    /// D-275 hooks in CalculateBaseDamage: a PIKACHU's LIGHT BALL doubles its Sp. Atk (THUNDERSHOCK about twice as hard
+    /// on the same draws), a MAGNET gives an ELECTRIC move a tenth more, a CHARCOAL nothing; none changes the draws.
+    #[test]
+    fn held_items_in_the_damage_formula() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let hit = |item: Option<&str>| {
+            let mut b = Battle::new(&d, 11);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 40, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 40, &["MOVE_TAIL_WHIP"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.mons[0].held_item = item.map(str::to_string);
+            set_on(true);
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            (999 - b.mons[1].hp, b.rng.calls)
+        };
+        let (plain, calls) = hit(None);
+        let (club, club_calls) = hit(Some("ITEM_LIGHT_BALL"));
+        let (magnet, _) = hit(Some("ITEM_MAGNET"));
+        let (charcoal, charcoal_calls) = hit(Some("ITEM_CHARCOAL"));
+        // Doubled before the formula, whose flat +2 is not doubled: a little under twice (57 to 109 here).
+        assert!(plain > 0 && club * 10 > plain * 18 && club <= 2 * plain, "{plain} {club}");
+        assert_eq!(charcoal, plain, "a FIRE boost on an ELECTRIC move");
+        assert!(magnet > plain && magnet <= plain * 12 / 10 + 1, "{plain} {magnet}");
+        assert_eq!((club_calls, charcoal_calls), (calls, calls), "no draw added");
     }
 
     /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the
