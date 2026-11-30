@@ -1069,9 +1069,10 @@ fn send_now(
 pub(super) const FREE_BALLS: u16 = 10;
 
 /// Tops the bag's Poke Balls up to FREE_BALLS and returns the clerk's lines (D-41 wording).
-/// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET (0x820 + n) is set.
+/// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET is set (the flags the
+/// TRAINER CARD reads, from trainer_card::FIRST_BADGE_FLAG).
 pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
-    (0..8u16).filter(|n| state.events.flag_get(0x820 + n)).fold(0, |bits, n| bits | (1 << n))
+    (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
 }
 
 pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {

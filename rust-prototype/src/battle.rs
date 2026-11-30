@@ -1642,7 +1642,7 @@ pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
 
 /// GetWhoStrikesFirst's speed with the held items (battle_main.c 3423-3478, D-275): weather_speed, then MACHO BRACE
 /// halves it and a QUICK CLAW that draws under the turn's number (gRandomTurnNumber) makes it the highest. `held` is the
-/// built held item on the engine's path (none on today's rules); no badge boost yet.
+/// built held item on the engine's path (none on today's rules). THUNDERBADGE's boost is in weather_speed (S-8).
 pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool) -> u32 {
     let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
     if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
