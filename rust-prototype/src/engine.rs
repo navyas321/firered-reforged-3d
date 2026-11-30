@@ -28,9 +28,8 @@ pub fn enable(data: BattleData) {
     let _ = DATA.set(data);
     ON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
-/// Tests only: the data loaded and the global switch left alone (each test turns the engine on for its own
-/// thread with `set_on`, so tests running side by side never see it on).
-#[cfg(test)]
+/// Tests only (the library's and the game's): the data loaded and the global switch left alone (each test turns the
+/// engine on for its own thread with `set_on`, so tests running side by side never see it on).
 pub fn load_for_tests(data: BattleData) {
     let _ = DATA.set(data);
 }
@@ -109,6 +108,7 @@ pub const NO_EFFECT: u8 = MISSED | DOESNT_AFFECT_FOE | FAILED;
 /// FireRed's move effects a hit can carry (include/constants/battle.h), as far as M3 has built them.
 const BUILT_EFFECTS: &[(&str, u8)] = &[
     ("MOVE_EFFECT_STEAL_ITEM", 31),
+    ("MOVE_EFFECT_PAYDAY", 11),
     ("MOVE_EFFECT_KNOCK_OFF", 54),
     ("MOVE_EFFECT_REMOVE_PARALYSIS", 36),
     ("MOVE_EFFECT_PREVENT_ESCAPE", 32),
@@ -1636,6 +1636,14 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         // item (BattleScript_StickyHoldActivates); a user holding something, or a target holding nothing, an ENIGMA
         // BERRY or mail, takes nothing; else the item goes from the target to the user ("X stole Y's ITEM!") and the
         // target's CHOICE BAND hold ends.
+        // PAYDAY (PAY DAY; battle_script_commands.c 2455-2465): the player's side adds its level x 5 to gPaydayMoney (a u16,
+        // full at 0xFFFF), given at the battle's end (Cmd_givepaydaymoney: the field); both sides say the coins line.
+        11 => {
+            if r.actor == 0 {
+                b.payday_money = b.payday_money.saturating_add(b.mons[0].level.saturating_mul(5));
+            }
+            return Ok(Then::Call("BattleScript_MoveEffectPayDay"));
+        }
         31 => {
             let (a, t) = (r.actor, r.foe);
             if a == 1 || b.mons[a].knocked_off {
@@ -2238,6 +2246,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // the same (4251-4260, M4 note 17): gChosenMove when it obeyed, else MOVE_UNAVAILABLE; after MIMIC
                     // gChosenMove is MOVE_UNAVAILABLE itself. MIMIC, DISABLE, SPITE, TORMENT and the AI read it, so a
                     // turn the canceller stopped leaves nothing for them to take.
+                    // The same step (4243-4246), first: gLastPrintedMoves is gChosenMove when its "used" line was printed
+                    // (SKETCH reads it), whoever stands.
+                    if r.moveend_state == 14 && r.hit_marker & hit_marker_bit("HITMARKER_ATTACKSTRING_PRINTED").unwrap_or(0) != 0 {
+                        b.last_printed[r.actor] = Some(if r.chosen_unavailable { MOVE_UNAVAILABLE.into() } else { r.chosen.clone() });
+                    }
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
                         b.mons[r.actor].last_move =
@@ -3358,6 +3371,117 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_setforcedtarget (FOLLOW ME): the side's FOLLOW ME timer, which only a double battle reads: in a single
             // battle the move says its line and nothing more.
+            // Cmd_tryswapitems (battle_script_commands.c 8798-8881, TRICK): the opponent's side never swaps (not a link
+            // battle); nor when either slot's item was knocked off (knockedOffMons), both hold nothing, or either holds an
+            // ENIGMA BERRY or mail; a target's STICKY HOLD keeps it (BattleScript_StickyHoldActivates); else the items
+            // change hands, both CHOICE BAND holds end, gBattleTextBuff1 the user's new item and 2 its old, and the line by
+            // what moved (B_MSG_ITEM_SWAP_TAKEN 0, GIVEN 1, BOTH 2). Each is the Pokemon's own from now on (REQUEST_HELD-
+            // ITEM_BATTLE): the write-back gives the player's Pokemon the item it took. The user's takes effect at once
+            // here (FireRed's changedItems waits for MOVEEND_CHANGED_ITEMS, after this move's own steps, which read none).
+            // Cmd_transformdataexecution (7398-7440, TRANSFORM): gChosenMove MOVE_UNAVAILABLE; a target already TRANSFORMED
+            // or out of reach (DIG, FLY...) and it fails (B_MSG_TRANSFORM_FAILED); else the user is TRANSFORMED, its DISABLE
+            // and MIMIC slots end, and it takes the target's kind, its five stats (not HP), moves, IVs, stat stages,
+            // ability and types, each move's PP at most 5 (B_MSG_TRANSFORMED, gBattleTextBuff1 the kind). Nothing of it
+            // reaches the party: its own PP as it was are kept (Mon::transform_pp), and a switch ends it (left_field).
+            // BATON PASS (BattleScript_EffectBatonPass): Cmd_jumpifcantswitch (no other party Pokemon able to come in ->
+            // jump; SWITCH_IGNORE_ESCAPE_PREVENTION: being trapped does not stop it); Cmd_openpartyscreen: the player's
+            // choice (Battle::baton_target, made on choosing the move) or a trainer's next able one in party order (the
+            // field's own rule for a trainer's next Pokemon; FireRed's GetMostSuitableMonToSwitchInto is not built), set
+            // as the switch (Battle::forced_switch, written back by the field as ROAR's is); none -> jump.
+            // switchhandleorder and hpthresholds change nothing in a single battle (turn order, the HP bar's colour).
+            "jumpifcantswitch" => {
+                let side = actor;
+                let able = |b: &Battle, i: usize| i != b.party_active[side] && b.party_order[side].get(i).is_some_and(|m| m.hp != 0);
+                if !(0..b.party_order[side].len()).any(|i| able(b, i)) {
+                    jump(&mut r, arg(1))?;
+                }
+            }
+            "openpartyscreen" => {
+                let side = who(&r, arg(0));
+                let able = |b: &Battle, i: usize| i != b.party_active[side] && b.party_order[side].get(i).is_some_and(|m| m.hp != 0);
+                let slot = if side == 0 {
+                    b.baton_target[0].take().filter(|&i| able(b, i))
+                } else {
+                    (0..b.party_order[side].len()).find(|&i| able(b, i))
+                };
+                match slot {
+                    Some(slot) => b.forced_switch[side] = Some(slot),
+                    None => jump(&mut r, arg(1))?,
+                }
+            }
+            "switchhandleorder" | "hpthresholds" => {}
+            "transformdataexecution" => {
+                r.chosen_unavailable = true;
+                let t = r.foe;
+                if b.mons[t].status2 & (1 << 21) != 0 || b.mons[t].status3 & battle::SEMI_INVULNERABLE != 0 {
+                    r.out.result |= FAILED;
+                    r.chooser = 1;
+                } else {
+                    let target = b.mons[t].clone();
+                    let pp = target.moves.iter().map(|m| move_of(data, m).map(|mv| mv.pp.min(5))).collect::<Result<Vec<_>, _>>()?;
+                    (b.disabled_move[actor], b.disable_timer[actor]) = (None, 0);
+                    r.buff1 = target.species.to_uppercase();
+                    let user = &mut b.mons[actor];
+                    if user.status2 & (1 << 21) == 0 {
+                        user.transform_pp = Some(user.pp.clone());
+                    }
+                    user.status2 |= 1 << 21;
+                    user.mimicked = 0;
+                    user.species = target.species;
+                    user.stats[1..].copy_from_slice(&target.stats[1..]);
+                    (user.moves, user.ivs, user.stages, user.ability, user.types, user.pp) = (target.moves, target.ivs, target.stages, target.ability, target.types, pp);
+                    r.chooser = 0;
+                }
+            }
+            // Cmd_copymovepermanently (7768-7819, SKETCH): gChosenMove MOVE_UNAVAILABLE; a TRANSFORMED user, or a target
+            // whose last printed move is none, STRUGGLE, SKETCH or MOVE_UNAVAILABLE, or one the user already knows in
+            // another slot, and it fails; else SKETCH's slot becomes that move with its full PP, for good: the party
+            // Pokemon keeps it (REQUEST_MOVES_PP_BATTLE; Mon::sync_to_pokemon writes a sketched slot's move).
+            "copymovepermanently" => {
+                r.chosen_unavailable = true;
+                let m = b.last_printed[r.foe].clone().filter(|m| !matches!(m.as_str(), "MOVE_NONE" | MOVE_UNAVAILABLE | "MOVE_SKETCH") && m != battle::STRUGGLE);
+                let known = |m: &str| b.mons[actor].moves.iter().any(|x| x != "MOVE_SKETCH" && x == m);
+                match m.filter(|m| b.mons[actor].status2 & (1 << 21) == 0 && !known(m)) {
+                    Some(m) if slot < b.mons[actor].moves.len() => {
+                        let pp = move_of(data, &m)?.pp;
+                        r.buff1 = data.move_names.get(&m).cloned().unwrap_or_else(|| m.trim_start_matches("MOVE_").replace('_', " "));
+                        let user = &mut b.mons[actor];
+                        user.moves[slot] = m;
+                        if let Some(p) = user.pp.get_mut(slot) {
+                            *p = pp;
+                        }
+                        user.sketched |= 1 << slot;
+                        user.sketched_moves[slot] = Some(user.moves[slot].clone());
+                        user.mimicked &= !(1 << slot);
+                    }
+                    _ => jump(&mut r, arg(0))?,
+                }
+            }
+            "tryswapitems" => {
+                let (a, t) = (actor, r.foe);
+                let knocked = |b: &Battle, side: usize| b.knocked_off_slots[side] & (1 << b.party_active[side].min(7)) != 0;
+                let unswappable = |i: &Option<String>| i.as_deref().is_some_and(|i| i == "ITEM_ENIGMA_BERRY" || i.ends_with("_MAIL"));
+                let (ia, it) = (b.mons[a].held_item.clone(), b.mons[t].held_item.clone());
+                if a == 1 || knocked(b, a) || knocked(b, t) || (ia.is_none() && it.is_none()) || unswappable(&ia) || unswappable(&it) {
+                    jump(&mut r, arg(0))?;
+                } else if b.mons[t].ability == 60 {
+                    record_ability(b, t, 60);
+                    r.with_ability = t;
+                    jump(&mut r, "BattleScript_StickyHoldActivates")?;
+                } else {
+                    let old = (b.mons[a].held_item.take(), std::mem::take(&mut b.mons[a].held_item_name), std::mem::take(&mut b.mons[a].held_item_id));
+                    let new = (b.mons[t].held_item.take(), std::mem::take(&mut b.mons[t].held_item_name), std::mem::take(&mut b.mons[t].held_item_id));
+                    r.chooser = match (old.0.is_some(), new.0.is_some()) {
+                        (true, true) => 2,
+                        (false, true) => 0,
+                        _ => 1,
+                    };
+                    (r.buff1, r.buff2) = (new.1.clone(), old.1.clone());
+                    (b.mons[a].held_item, b.mons[a].held_item_name, b.mons[a].held_item_id) = new;
+                    (b.mons[t].held_item, b.mons[t].held_item_name, b.mons[t].held_item_id) = old;
+                    b.choiced_move = [None, None];
+                }
+            }
             // Cmd_setforcedtarget: in a single battle FOLLOW ME draws nothing that was not already coming. MB-8: the
             // newest games fail it outside a double battle (Showdown followme onTry: activePerHalf > 1).
             "setforcedtarget" => {
@@ -3513,7 +3637,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if let Some(o) = b.party_order[side].get_mut(old) {
                     *o = b.mons[side].left_field(came.as_ref().unwrap_or(&*o));
                 }
-                b.enter(side, incoming);
+                // BATON PASS's switch keeps what SwitchInClearSetData keeps for it (Battle::enter_passing).
+                if r.mv.effect == "EFFECT_BATON_PASS" {
+                    b.enter_passing(side, incoming);
+                } else {
+                    b.enter(side, incoming);
+                }
                 // A switch in the middle of the turn, as a chosen one (Battle::switch_in's note).
                 b.first_turn[side] = 3;
                 b.set_active(side, slot);
@@ -4559,6 +4688,8 @@ const BUILT: &[&str] = &[
     "stockpile", "stockpiletobasedamage", "stockpiletohpheal",
     // Engine tail: ROAR and WHIRLWIND (the forced switch, the planning ruling of 2026-11-30).
     "trydobeatup", "trysetfutureattack", "assistattackselect", "jumptocalledmove", "setforcedtarget", "trysethelpinghand",
+    "tryswapitems", "copymovepermanently", "transformdataexecution", "jumpifcantswitch", "openpartyscreen",
+    "switchhandleorder", "hpthresholds",
     "forcerandomswitch", "switchoutabilities", "returntoball", "getswitchedmondata", "switchindataupdate", "switchinanim", "switchineffects", "jumpifstatus3", "finishaction",
     // Engine tail: CAMOUFLAGE (the battle's rule ground).
     "settypetoterrain",
@@ -10045,6 +10176,179 @@ old {:?}", new.log, old.log);
         assert_eq!((b.mons[0].status3 & STATUS3_GRUDGE, b.last_landed[0].clone(), b.last_hit_type[0]), (0, None, 0));
     }
 
+    /// E-1b, BATON PASS (BattleScript_EffectBatonPass; SwitchInClearSetData's keep branch): the player's chosen slot comes
+    /// in keeping the stat stages and CONFUSION; with no other able Pokemon it fails; a trainer passes to its next able
+    /// one in party order.
+    #[test]
+    fn baton_pass_passes_the_stages_to_the_chosen_one() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_BATON_PASS"), "{:?}", missing(&all, "MOVE_BATON_PASS", BUILT));
+        let fresh = |bench: bool| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.is_wild = false;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_BATON_PASS"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_BATON_PASS"], &all);
+            let mut order0 = vec![b.mons[0].clone()];
+            let mut order1 = vec![b.mons[1].clone()];
+            if bench {
+                order0.push(mon(&d, "Pidgey", 18, &["MOVE_GUST"], &all));
+                order1.push(mon(&d, "Spearow", 18, &["MOVE_PECK"], &all));
+            }
+            b.party_order = [order0, order1];
+            b.party_active = [0, 0];
+            b
+        };
+        let mut b = fresh(true);
+        (b.mons[0].stages[0], b.mons[0].status2) = (8, 2);
+        b.baton_target[0] = Some(1);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].species.as_str(), b.mons[0].stages[0], b.mons[0].status2 & 7, b.forced_switch[0]), ("Pidgey", 8, 1, Some(1)), "the confusion as passed (its count went down as the move was used): {:?}", b.log);
+        let mut b = fresh(false);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l.contains("But it failed")), "no one to pass to: {:?}", b.log);
+        let mut b = fresh(true);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!((b.mons[1].species.as_str(), b.forced_switch[1]), ("Spearow", Some(1)), "{:?}", b.log);
+    }
+
+    /// E-1b, TRANSFORM (Cmd_transformdataexecution 7398-7440): the user takes the target's kind, five stats (not HP),
+    /// moves (PP at most 5), stages, ability and types; nothing of it reaches the party Pokemon (its own stats, moves and
+    /// PP stay); a TRANSFORMED target fails it.
+    #[test]
+    fn transform_copies_the_target_for_the_battle_only() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_TRANSFORM"), "{:?}", missing(&all, "MOVE_TRANSFORM", BUILT));
+        let mut b = Battle::new(&d, 4);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TRANSFORM", "MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 25, &["MOVE_GUST", "MOVE_GROWL"], &all);
+        b.mons[1].stages[0] = 8;
+        let (own_hp, own_pp) = (b.mons[0].stats[0], b.mons[0].pp.clone());
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let (u, t) = (&b.mons[0], &b.mons[1]);
+        assert!(u.status2 & (1 << 21) != 0, "{:?}", b.log);
+        assert_eq!((u.species.as_str(), u.types, u.ability, u.stages[0]), (t.species.as_str(), t.types, t.ability, 8));
+        assert_eq!((u.moves.clone(), u.pp.clone()), (t.moves.clone(), vec![5, 5]));
+        assert_eq!((u.stats[0], &u.stats[1..]), (own_hp, &t.stats[1..]));
+        let core = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 1, calls: 0 };
+        let mut party = crate::core::Pokemon::create(&core, &mut rng, core.ids["SPECIES_RATTATA"], 20, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        let (moves, stats) = (party.moves, party.stats);
+        b.mons[0].sync_to_pokemon(&mut party);
+        assert_eq!((party.moves, party.stats), (moves, stats), "the party keeps its own");
+        // ppreduce comes before transformdataexecution, so TRANSFORM's own PP is spent first and kept.
+        assert_eq!((party.pp[0], party.pp[1]), (own_pp[0] - 1, own_pp[1]), "its own PP as it was when it transformed");
+        let mut b2 = Battle::new(&d, 4);
+        b2.flags = 3;
+        b2.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TRANSFORM"], &all);
+        b2.mons[1] = mon(&d, "Pidgey", 25, &["MOVE_GUST"], &all);
+        b2.mons[1].status2 |= 1 << 21;
+        run_move(&mut b2, &all, 0, 0).unwrap();
+        assert!(b2.mons[0].status2 & (1 << 21) == 0, "a TRANSFORMED target: {:?}", b2.log);
+    }
+
+    /// E-1b, SKETCH (Cmd_copymovepermanently 7768-7819): SKETCH's slot becomes the target's last printed move with its
+    /// full PP for good: the write-back gives the party Pokemon the move, and a switch keeps it; STRUGGLE or nothing
+    /// printed fails it.
+    #[test]
+    fn sketch_copies_the_last_printed_move_for_good() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_SKETCH"), "{:?}", missing(&all, "MOVE_SKETCH", BUILT));
+        let fresh = |last: Option<&str>| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_SKETCH", "MOVE_TACKLE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.last_printed[1] = last.map(str::to_string);
+            b
+        };
+        let mut b = fresh(Some("MOVE_GROWL"));
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].moves[0].as_str(), b.mons[0].sketched), ("MOVE_GROWL", 1), "{:?}", b.log);
+        assert_eq!(b.mons[0].pp[0], move_of(&all, "MOVE_GROWL").unwrap().pp);
+        let core = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 1, calls: 0 };
+        let mut party = crate::core::Pokemon::create(&core, &mut rng, core.ids["SPECIES_RATTATA"], 20, 31, Some(0), crate::core::OtId::Player, 1).unwrap();
+        b.mons[0].sync_to_pokemon(&mut party);
+        assert_eq!(party.moves[0], core.ids["MOVE_GROWL"], "the party Pokemon keeps the sketched move");
+        let came = mon(&d, "Rattata", 20, &["MOVE_SKETCH", "MOVE_TACKLE"], &all);
+        assert_eq!(b.mons[0].left_field(&came).moves[0], "MOVE_GROWL", "a switch keeps it");
+        for last in [Some("MOVE_STRUGGLE"), None] {
+            let mut b = fresh(last);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!(b.mons[0].moves[0], "MOVE_SKETCH", "{last:?}");
+        }
+    }
+
+    /// E-1b, TRICK (Cmd_tryswapitems 8798-8881): the player's TRICK swaps the two items (their ids too, so the write-back
+    /// gives the Pokemon the one it took) with "obtained" lines; the foe's fails; STICKY HOLD keeps the target's; a slot
+    /// whose item was knocked off cannot swap.
+    #[test]
+    fn trick_swaps_the_items() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_TRICK"), "{:?}", missing(&all, "MOVE_TRICK", BUILT));
+        let fresh = || {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.is_wild = false;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TRICK"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TRICK"], &all);
+            (b.mons[0].held_item, b.mons[0].held_item_name, b.mons[0].held_item_id) = (Some("ITEM_ORAN_BERRY".into()), "ORAN BERRY".into(), 139);
+            (b.mons[1].held_item, b.mons[1].held_item_name, b.mons[1].held_item_id) = (Some("ITEM_LEFTOVERS".into()), "LEFTOVERS".into(), 200);
+            b
+        };
+        let hit = || battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true))]));
+        let mut b = fresh();
+        hit();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!((b.mons[0].held_item.as_deref(), b.mons[0].held_item_id, b.mons[1].held_item.as_deref(), b.mons[1].held_item_id), (Some("ITEM_LEFTOVERS"), 200, Some("ITEM_ORAN_BERRY"), 139), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("LEFTOVERS")), "{:?}", b.log);
+        let mut b = fresh();
+        hit();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!(b.mons[1].held_item.as_deref(), Some("ITEM_LEFTOVERS"), "the foe's TRICK fails");
+        let mut b = fresh();
+        b.mons[1].ability = 60;
+        hit();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!(b.mons[1].held_item.as_deref(), Some("ITEM_LEFTOVERS"), "STICKY HOLD");
+        let mut b = fresh();
+        b.knocked_off_slots[1] = 1;
+        hit();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!(b.mons[0].held_item.as_deref(), Some("ITEM_ORAN_BERRY"), "a knocked-off slot cannot swap");
+    }
+
+    /// E-1b, PAY DAY (MOVE_EFFECT_PAYDAY, battle_script_commands.c 2455-2465; Cmd_givepaydaymoney 7064-7080): the
+    /// player's PAY DAY scatters its level x 5 with FireRed's line, the foe's only the line; the coins are given once at the
+    /// battle's end, twice over with an AMULET COIN.
+    #[test]
+    fn pay_day_scatters_coins_for_the_player() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_PAY_DAY"), "{:?}", missing(&all, "MOVE_PAY_DAY", BUILT));
+        let mut b = Battle::new(&d, 4);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_PAY_DAY"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_PAY_DAY"], &all);
+        (b.mons[1].stats[0], b.mons[1].hp, b.mons[0].stats[0], b.mons[0].hp) = (999, 999, 999, 999);
+        let rolls = || battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high"))]));
+        rolls();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.log.iter().any(|l| l.replace('\n', " ") == "Coins scattered everywhere!"), "{:?}", b.log);
+        assert_eq!(b.payday_money, 200, "two of the player's at level 20, none of the foe's");
+        b.prize_doubled = true;
+        assert_eq!(b.give_payday(), 400);
+        assert_eq!(b.give_payday(), 0, "given once");
+    }
+
     /// F4 (engine-tail review): SWALLOW (Cmd_stockpiletohpheal 6612-6641) heals most HP / 2^(3 - count): a quarter
     /// with one, all of it with three, the count spent; with none it fails with its line; at full HP the count is
     /// spent and it fails with "HP is full".
@@ -11248,12 +11552,12 @@ old {:?}", new.log, old.log);
     fn a_command_not_built_yet_is_named_not_guessed() {
         let (d, all) = data();
         assert!(runs_today(&all, "MOVE_TACKLE") && runs_today(&all, "MOVE_POUND"));
-        assert!(!runs_today(&all, "MOVE_TRANSFORM"));
+        assert!(!runs_today(&all, "MOVE_METRONOME"));
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
-        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_TRANSFORM"], &all);
+        b.mons[0] = mon(&d, "Bulbasaur", 10, &["MOVE_METRONOME"], &all);
         let err = run_move(&mut b, &all, 0, 0).unwrap_err();
-        assert!(err.contains("MOVE_TRANSFORM") && err.contains("not built yet"), "{err}");
+        assert!(err.contains("MOVE_METRONOME") && err.contains("not built yet"), "{err}");
         let count = all.moves.keys().filter(|m| runs_today(&all, m)).count();
         println!("M3: {count} of 354 moves run on the new engine");
         assert!(count >= 150, "{count} moves run on the new engine");

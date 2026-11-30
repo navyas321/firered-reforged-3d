@@ -584,7 +584,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
         b.log.push("Will RED change POKéMON?".into());
         b.winner = None;
         field.shift_pending = true;
-        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None });
+        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None });
         return;
     }
     bring_next_foe(field, battle, session);
@@ -796,7 +796,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 // Sent in at once, below, in this same frame.
                 return send_now(field, screen, state, data);
             }
-            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None });
+            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None });
         }
     }
     // The foe fainted: the one in battle is offered its level-up moves (BL-2967), then the benched
@@ -1204,6 +1204,12 @@ pub(super) fn update(
                 .calls
                 .wrapping_add(u64::from(battle.battle.rng.calls));
             if winner == 0 {
+                // PAY DAY's coins at a won battle (BattleScript_PayDayMoneyAndPickUpItems); a catch ends by the ball's
+                // own script, which gives none.
+                if !battle.battle.caught {
+                    let coins = battle.battle.give_payday();
+                    state.add_money(coins);
+                }
                 if let Some(pmon) = state.party.get_mut(field.wild_party_slot) {
                     battle.battle.mons[0].sync_to_pokemon(pmon);
                 }
@@ -1496,6 +1502,9 @@ pub(super) fn update(
                             // gBattleStruct->moneyMultiplier: an AMULET COIN that came in at any point, either side.
                             let prize = if battle.battle.prize_doubled { base * 2 } else { base };
                             session.state.add_money(prize);
+                            // Then PAY DAY's coins (BattleScript_LocalTrainerBattleWon -> PayDayMoneyAndPickUpItems).
+                            let coins = battle.battle.give_payday();
+                            session.state.add_money(coins);
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session

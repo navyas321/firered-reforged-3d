@@ -285,6 +285,12 @@ impl Data {
         self.moves.get(id).cloned().or_else(|| crate::engine::active().and_then(|all| crate::engine::move_of(all, id).ok()))
     }
 }
+/// A move's id in the core data by its name (MOVE_...), for the write-back of a sketched move (Mon::sync_to_pokemon has
+/// no core data at hand); made once from the core data's ids.
+fn core_move_id(name: &str) -> Option<u16> {
+    static IDS: std::sync::OnceLock<HashMap<String, u16>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| crate::core::Data::source().ids.into_iter().filter(|(k, _)| k.starts_with("MOVE_")).collect()).get(name).copied()
+}
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Rng {
     pub state: u32,
@@ -409,6 +415,17 @@ pub struct Mon {
     /// gDisableStructs[].mimickedMoves: the slots MIMIC filled this battle. Their move and PP are the battle's
     /// only: the party Pokemon keeps its own (FireRed never writes a mimicked slot back, ppreduce 7972).
     pub mimicked: u8,
+    /// The slots SKETCH filled this battle: their move and PP are the party Pokemon's for good (Cmd_copymovepermanently
+    /// sends REQUEST_MOVES_PP_BATTLE), so the write-back and a switch keep them.
+    #[serde(default)]
+    pub sketched: u8,
+    /// The moves SKETCH wrote to those slots, by slot (kept apart from `moves`, which a TRANSFORM replaces).
+    #[serde(default)]
+    pub sketched_moves: [Option<String>; 4],
+    /// A TRANSFORMED Pokemon's own PP as it was when it transformed: the party keeps that, never the copied five
+    /// (ppreduce writes no PP of a TRANSFORMED Pokemon, battle_script_commands.c 1135-1150).
+    #[serde(skip)]
+    pub transform_pp: Option<Vec<u8>>,
     /// SetMoveEffect: Poison/Steel typing or Immunity blocks poison status.
     pub poison_immune: bool,
     pub last_move: Option<String>,
@@ -511,6 +528,9 @@ impl Mon {
             smoke_ball: false,
             double_prize: false,
             mimicked: 0,
+            sketched: 0,
+            sketched_moves: [None, None, None, None],
+            transform_pp: None,
             poison_immune: ability == 17
                 || species.types.contains(&3)
                 || species.types.contains(&8),
@@ -652,6 +672,9 @@ impl Mon {
             smoke_ball,
             double_prize,
             mimicked: 0,
+            sketched: 0,
+            sketched_moves: [None, None, None, None],
+            transform_pp: None,
             poison_immune,
             last_move: None,
             friendship: Some(pokemon.friendship),
@@ -679,13 +702,22 @@ impl Mon {
         (m.experience, m.evs) = (self.experience, self.evs);
         if !transformed {
             (m.level, m.stats) = (self.level, self.stats);
-            for (i, pp) in m.pp.iter_mut().enumerate() {
-                if self.mimicked & (1 << i) == 0 {
-                    *pp = self.pp.get(i).copied().unwrap_or(*pp);
-                }
+        }
+        // Its own PP: now, or as it was when it transformed (a TRANSFORMED Pokemon's PP never reach the party).
+        let own_pp = if transformed { self.transform_pp.clone().unwrap_or_else(|| m.pp.clone()) } else { self.pp.clone() };
+        for (i, pp) in m.pp.iter_mut().enumerate() {
+            if self.mimicked & (1 << i) == 0 {
+                *pp = own_pp.get(i).copied().unwrap_or(*pp);
             }
         }
         m.mimicked = 0;
+        // A sketched move is the party Pokemon's already (SKETCH writes it to the party at once).
+        for (i, sketched) in self.sketched_moves.iter().enumerate() {
+            if let (Some(mv), Some(slot)) = (sketched, m.moves.get_mut(i)) {
+                *slot = mv.clone();
+            }
+        }
+        (m.sketched, m.sketched_moves, m.transform_pp) = (self.sketched, self.sketched_moves.clone(), None);
         m.last_move = None;
         m
     }
@@ -693,15 +725,26 @@ impl Mon {
         pokemon.experience = self.experience;
         pokemon.level = self.level as u8;
         pokemon.hp = self.hp;
-        pokemon.stats = self.stats;
+        // A TRANSFORMED Pokemon's stats and PP are the copy's: the party keeps its own.
+        let transformed = self.status2 & (1 << 21) != 0;
+        if !transformed {
+            pokemon.stats = self.stats;
+        }
         pokemon.status = self.status;
         pokemon.poke_ball = self.poke_ball;
         for i in 0..6 {
             pokemon.evs[i] = self.evs[i] as u8;
         }
-        for (i, &p) in self.pp.iter().enumerate() {
+        let own_pp = if transformed { self.transform_pp.as_deref() } else { Some(self.pp.as_slice()) };
+        for (i, &p) in own_pp.unwrap_or(&[]).iter().enumerate() {
             if i < 4 && self.mimicked & (1 << i) == 0 {
                 pokemon.pp[i] = p;
+            }
+        }
+        // A sketched slot's move is the party Pokemon's from now on (SKETCH, REQUEST_MOVES_PP_BATTLE).
+        for (i, m) in self.sketched_moves.iter().enumerate() {
+            if let Some(id) = m.as_deref().and_then(core_move_id) {
+                pokemon.moves[i] = id;
             }
         }
         // An item used up in battle is gone from the party Pokemon too: removeitem sends REQUEST_HELDITEM_BATTLE
@@ -2008,6 +2051,18 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// gPaydayMoney: PAY DAY's coins the player's side scattered (a u16, full at 0xFFFF), given at the battle's end by
+    /// the field (Cmd_givepaydaymoney, times the AMULET COIN's two).
+    #[serde(default)]
+    pub payday_money: u16,
+    /// gLastPrintedMoves: the move each side's last "used" line named (MOVE_UNAVAILABLE after MIMIC, SKETCH...), for
+    /// SKETCH; none since it came in.
+    #[serde(default)]
+    pub last_printed: [Option<String>; 2],
+    /// BATON PASS's incoming party slot as the player chose it on choosing the move (the battle screen's team chooser);
+    /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
+    #[serde(skip)]
+    pub baton_target: [Option<usize>; 2],
     /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
@@ -2374,6 +2429,9 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            payday_money: 0,
+            last_printed: [None, None],
+            baton_target: [None, None],
             end_turn_owed: false,
             came_in: [None, None],
             bounce_move: [false; 2],
@@ -2488,6 +2546,9 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            payday_money: 0,
+            last_printed: [None, None],
+            baton_target: [None, None],
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2589,6 +2650,9 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            payday_money: 0,
+            last_printed: [None, None],
+            baton_target: [None, None],
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -3242,6 +3306,16 @@ impl Battle {
             }
         }
     }
+    /// Cmd_givepaydaymoney (battle_script_commands.c 7064-7080), at a battle the player won (BattleScript_PayDayMoneyAnd
+    /// PickUpItems): PAY DAY's coins times gBattleStruct->moneyMultiplier (an AMULET COIN's two), with FireRed's line,
+    /// once. The money to add; 0 when none was scattered.
+    pub fn give_payday(&mut self) -> u32 {
+        let coins = u32::from(std::mem::take(&mut self.payday_money)) * if self.prize_doubled { 2 } else { 1 };
+        if coins != 0 {
+            self.log.push(format!("RED picked up {}!", crate::money(coins)));
+        }
+        coins
+    }
     /// The player's action that is not a move (a run that failed, a ball thrown): ClearFuryCutterDestinyBondGrudge
     /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing
     /// of what last landed on the user and its type (battle_main.c 4467-4468).
@@ -3271,8 +3345,26 @@ impl Battle {
     }
     /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
     /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
+    /// SwitchInClearSetData after BATON PASS (battle_main.c 2380-2440): the newcomer keeps the stat stages, CONFUSION,
+    /// FOCUS ENERGY, SUBSTITUTE, ESCAPE_PREVENTION and CURSED of status2, and LEECH SEED (with its battler), the sure hit,
+    /// PERISH SONG, ROOTED, MUD SPORT and WATER SPORT of status3; a foe's sure hit on it lasts its turn out
+    /// (STATUS3_ALWAYS_HITS_TURN(2)) instead of ending. Everything else is a plain coming in (Battle::enter).
+    pub fn enter_passing(&mut self, side: usize, mon: Mon) {
+        let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
+        let foe_aims = self.sure_hit_by[side ^ 1] == Some(side) && self.mons[side ^ 1].status3 & (0b11 << 3) != 0;
+        self.enter(side, mon);
+        let new = &mut self.mons[side];
+        new.stages = stages;
+        new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
+        new.status3 = status3 & (0b11 | 1 << 2 | 0b11 << 3 | 1 << 5 | 1 << 10 | 1 << 16 | 1 << 17);
+        if foe_aims {
+            self.mons[side ^ 1].status3 = (self.mons[side ^ 1].status3 & !(0b11 << 3)) | (2 << 3);
+            self.sure_hit_by[side ^ 1] = Some(side);
+        }
+    }
     pub fn enter(&mut self, side: usize, mon: Mon) {
         self.came_in[side] = Some(mon.clone());
+        self.last_printed[side] = None;
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
