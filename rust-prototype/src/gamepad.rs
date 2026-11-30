@@ -1198,8 +1198,41 @@ pub(super) fn pad_smoke(
             out.push(b(B::RightTrigger, 1.0));
             t.wait = 3;
         }
+        // On RULES' first row after RB: the EXP. SHARE row with the controller alone (D-297 BL-3114): up wraps to the
+        // group's last row, EXP. SHARE; right flips it and the preset row turns CUSTOM; right again puts both back.
         22 => {
-            out.push(b(B::RightTrigger, 0.0));
+            let rules = session.state.rules();
+            let preset = format!("{:?}", rules.preset());
+            match t.mark_n {
+                0 => {
+                    out.push(b(B::RightTrigger, 0.0));
+                    out.push(b(B::DPadUp, 1.0));
+                }
+                1 => {
+                    out.push(b(B::DPadUp, 0.0));
+                    let row = super::option_screen::at(pad.row);
+                    t.check("up from RULES' first row wraps to EXP. SHARE", row.label == "EXP. SHARE", format!("row {} ({})", pad.row, row.label));
+                    t.mark = format!("{} {preset}", rules.exp_share());
+                    out.push(b(B::DPadRight, 1.0));
+                }
+                2 => {
+                    out.push(b(B::DPadRight, 0.0));
+                    let was_on = t.mark.starts_with("true");
+                    t.check("right flips EXP. SHARE and the preset shows CUSTOM", rules.exp_share() != was_on && preset == "Custom", format!("{} -> {} {preset}", t.mark, rules.exp_share()));
+                    out.push(b(B::DPadRight, 1.0));
+                }
+                _ => {
+                    out.push(b(B::DPadRight, 0.0));
+                    let back = format!("{} {preset}", rules.exp_share());
+                    t.check("right again puts EXP. SHARE and the preset back", back == t.mark, format!("{} -> {back}", t.mark));
+                }
+            }
+            if t.mark_n < 3 {
+                t.mark_n += 1;
+                t.step = 22;
+            } else {
+                t.mark_n = 0;
+            }
             t.wait = 3;
         }
         23 => {
@@ -1669,6 +1702,29 @@ mod tests {
         assert_eq!(keys_for(Ctx::Menu, Source::Button(B::DPadRight), true, &mut row), [KeyCode::F13]);
         assert!(keys_for(Ctx::Menu, Source::Button(B::LeftTrigger), true, &mut row).is_empty());
         assert_eq!(row, 0);
+    }
+
+    /// D-297 (BL-3114) with a controller alone: from OPTION's first row, RB to RULES, up wraps to its last row, EXP.
+    /// SHARE, and left, right and A each change it (F25); one change from a preset shows CUSTOM, a second puts it back.
+    #[test]
+    fn the_exp_share_row_with_a_controller_alone() {
+        use super::super::option_screen::at;
+        use firered_native_prototype::core::{Preset, Rules};
+        let mut row = 0;
+        assert!(keys_for(Ctx::Menu, Source::Button(B::RightTrigger), true, &mut row).is_empty());
+        assert_eq!(at(row).key, KeyCode::F13, "RULES' first row");
+        keys_for(Ctx::Menu, Source::Button(B::DPadUp), true, &mut row);
+        assert_eq!(at(row).label, "EXP. SHARE");
+        for button in [B::DPadRight, B::DPadLeft, B::South] {
+            let mut r = row;
+            assert_eq!(keys_for(Ctx::Menu, Source::Button(button), true, &mut r), [KeyCode::F25], "{button:?}");
+        }
+        // What F25 does (main.rs): flip the row; from Modern that is Custom, flipped again Modern.
+        let mut rules = Rules::modern();
+        rules.exp_share = Some(!rules.exp_share());
+        assert_eq!(rules.preset(), Preset::Custom);
+        rules.exp_share = Some(!rules.exp_share());
+        assert_eq!(rules.preset(), Preset::Modern);
     }
 
     #[test]
