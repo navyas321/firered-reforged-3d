@@ -63,75 +63,112 @@ ARROWS = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
 MB_WARP_DOOR = 0x69
 
 
+def way_in(m, x, z):
+    """world_fill.rs way_in: the way the player walks into a warp's tile, or None."""
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    def tile(x, z):
+        return m['tiles'][z][x] if 0 <= x < w and 0 <= z < h else '#'
+    b = m['behaviors'][z * w + x]
+    if b in ARROWS:
+        return ARROWS[b]
+    if b == MB_WARP_DOOR:
+        return (0, -1)
+    if tile(x, z) == 'X':
+        # A blocked entry: walked into from its open side (south first, as a door is).
+        return next(((-dx, -dz) for dx, dz in ((0, 1), (0, -1), (-1, 0), (1, 0)) if tile(x + dx, z + dz) not in 'XW#'), None)
+    # An open entry against the building: walked in towards it (north first).
+    return next(((dx, dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)) if tile(x + dx, z + dz) == 'X'), None)
+
+
 def kit_doors(m, maps):
-    """world_fill.rs kit_doors, the door table of a map dressed with kit pieces (WR-10 to WR-12): for every way into a
-    building (a warp to an indoor map) not under a house or lab prop (those draw their own door), the way the player
-    walks in (`into`), the face of the entry tile the player crosses (`face`: the cell's centre less half a step), and
-    whether FireRed draws a door there (MB_WARP_DOOR) or an open doorway. A warp the rule finds no way into has no
-    row (and the checks fail for it)."""
+    """world_fill.rs kit_doors, the door table of a map dressed with kit pieces (WR-10 to WR-12, WR-17): one row per
+    doorway into a building not under a house or lab prop. Warps to the same place (map and arrival tile) within one
+    tile of each other, diagonals counted, link by link, are one doorway; it is drawn on the face crossed walking into
+    its first member one can enter from (open ground or FireRed's door), spanning the members beside it walked into
+    the same way; a blocked member one only arrives on gets no door. Row: `tile` (that first member), `into`, `face`
+    (the middle of the drawn face), `door`, `span` (the tiles the door spans), `members` (every warp of the doorway)."""
     w, h = len(m['tiles'][0]), len(m['tiles'])
     props = [p for p in m.get('props', []) if p.get('kind') in ('house', 'lab')]
     def tile(x, z):
         return m['tiles'][z][x] if 0 <= x < w and 0 <= z < h else '#'
-    out = []
-    for wp in m['warps']:
-        if not maps.get(wp['map'], {}).get('indoor'):
+    warps = [wp for wp in m['warps'] if maps.get(wp['map'], {}).get('indoor') and not any(
+        p['at'][0] <= wp['at'][0] < p['at'][0] + p['size'][0] and p['at'][1] <= wp['at'][1] < p['at'][1] + p['size'][1] for p in props)]
+    done, out = set(), []
+    for i in range(len(warps)):
+        if i in done:
             continue
-        x, z = wp['at']
-        if any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props):
-            continue
-        b = m['behaviors'][z * w + x]
-        if b in ARROWS:
-            into = ARROWS[b]
-        elif b == MB_WARP_DOOR:
-            into = (0, -1)
-        elif tile(x, z) == 'X':
-            # A blocked entry: walked into from its open side (south first, as a door is).
-            into = next(((-dx, -dz) for dx, dz in ((0, 1), (0, -1), (-1, 0), (1, 0)) if tile(x + dx, z + dz) not in 'XW#'), None)
-        else:
-            # An open entry against the building: walked in towards it (north first).
-            into = next(((dx, dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)) if tile(x + dx, z + dz) == 'X'), None)
-        if into is None:
-            continue
-        out.append(dict(tile=[x, z], to=wp['map'], into=list(into), face=[x - into[0] / 2, z - into[1] / 2],
-                        door=b == MB_WARP_DOOR))
+        group, k = [i], 0
+        done.add(i)
+        while k < len(group):
+            a = warps[group[k]]
+            for j, b in enumerate(warps):
+                if j not in done and b['map'] == a['map'] and b['to'] == a['to'] and abs(a['at'][0] - b['at'][0]) <= 1 and abs(a['at'][1] - b['at'][1]) <= 1:
+                    done.add(j)
+                    group.append(j)
+            k += 1
+        members = [list(warps[j]['at']) for j in sorted(group)]
+        def enters(c):
+            return tile(*c) != 'X' or m['behaviors'][c[1] * w + c[0]] == MB_WARP_DOOR
+        left = [c for c in members if enters(c)] if len(members) > 1 and any(enters(c) for c in members) else list(members)
+        while left:
+            first = left.pop(0)
+            into = way_in(m, *first)
+            if into is None:
+                continue
+            side = (abs(into[1]), abs(into[0]))
+            span = [first]
+            while True:
+                nxt = next((c for c in left if way_in(m, *c) == into and any(
+                    (s[0] + side[0], s[1] + side[1]) == tuple(c) or (s[0] - side[0], s[1] - side[1]) == tuple(c) for s in span)), None)
+                if nxt is None:
+                    break
+                left.remove(nxt)
+                span.append(nxt)
+            span.sort()
+            n = len(span)
+            face = [sum(c[0] for c in span) / n - into[0] / 2, sum(c[1] for c in span) / n - into[1] / 2]
+            out.append(dict(tile=first, to=warps[group[0]]['map'], into=list(into), face=face, span=span, members=members,
+                            door=m['behaviors'][first[1] * w + first[0]] == MB_WARP_DOOR))
     return out
 
 
 def porch_walls(m, doors):
-    """world_fill.rs porch_walls (WR-16): [(entry tile, side)] for each side face of an open entry tile that has no
-    blocked cell beside it and is not the same doorway (an open entry tile walked into the same way)."""
+    """world_fill.rs porch_walls (WR-16): [(entry tile, side)] for each side face of an open tile a door row spans that
+    has no blocked cell beside it and whose neighbour is not the same doorway (its span or its other warps)."""
     w, h = len(m['tiles'][0]), len(m['tiles'])
     def tile(x, z):
         return m['tiles'][z][x] if 0 <= x < w and 0 <= z < h else 'X'
     out = []
     for d in doors:
-        (x, z), (ix, iz) = d['tile'], d['into']
-        if tile(x, z) == 'X':
-            continue
-        for sx, sz in ((iz, ix), (-iz, -ix)):
-            n = [x + sx, z + sz]
-            same = any(e['tile'] == n and e['into'] == d['into'] and tile(*n) != 'X' for e in doors)
-            if tile(*n) != 'X' and not same:
-                out.append(((x, z), (sx, sz)))
+        ix, iz = d['into']
+        for x, z in d['span']:
+            if tile(x, z) == 'X':
+                continue
+            for sx, sz in ((iz, ix), (-iz, -ix)):
+                n = [x + sx, z + sz]
+                doorway = n in d['members'] or any(e['into'] == d['into'] and n in e['span'] for e in doors)
+                if tile(*n) != 'X' and not doorway:
+                    out.append(((x, z), (sx, sz)))
     return out
 
 
 def free_faces(m, doors, walls):
-    """WR-16's measure: side faces of open entry tiles with nothing blocking beside them, not the same doorway and
-    no wall."""
+    """WR-16's measure: side faces of open tiles a door row spans with nothing blocking beside them, not the same
+    doorway and no wall."""
     w, h = len(m['tiles'][0]), len(m['tiles'])
     def tile(x, z):
         return m['tiles'][z][x] if 0 <= x < w and 0 <= z < h else 'X'
     out = []
     for d in doors:
-        (x, z), (ix, iz) = d['tile'], d['into']
-        if tile(x, z) == 'X':
-            continue
-        for sx, sz in ((iz, ix), (-iz, -ix)):
-            n = [x + sx, z + sz]
-            if tile(*n) != 'X' and not any(e['tile'] == n and e['into'] == d['into'] for e in doors) and ((x, z), (sx, sz)) not in walls:
-                out.append(dict(tile=[x, z], side=[sx, sz]))
+        ix, iz = d['into']
+        for x, z in d['span']:
+            if tile(x, z) == 'X':
+                continue
+            for sx, sz in ((iz, ix), (-iz, -ix)):
+                n = [x + sx, z + sz]
+                doorway = n in d['members'] or any(e['into'] == d['into'] and n in e['span'] for e in doors)
+                if tile(*n) != 'X' and not doorway and ((x, z), (sx, sz)) not in walls:
+                    out.append(dict(tile=[x, z], side=[sx, sz]))
     return out
 
 
@@ -548,23 +585,30 @@ def main(argv=None):
         found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if '/inndoor' in p]) if i in lg else []
         # The kit's door table (world_fill.rs kit_doors), on a map dressed with kit pieces whose area draws no door.
         rows = kit_doors(m, maps) if kit_pass and not found else []
-        table = {tuple(d['tile']): d for d in rows}
         walls = porch_walls(m, rows)
         entries = []
         for wp in m['warps']:
             if maps.get(wp['map'], {}).get('indoor'):
                 e = dict(tile=wp['at'], to=wp['map'])
-                row = table.get(tuple(wp['at']))
+                row = next((d for d in rows if list(wp['at']) in d['span']), None)
+                arrival = next((d for d in rows if list(wp['at']) in d['members']), None)
                 if row:
-                    # The door is drawn on the face the table gives; the player crosses the entry tile's face on the
-                    # side it is walked into from, coming from the tile before it (which must be open ground).
+                    # The door is drawn across the span's faces; this tile's part is its own edge on the side it is
+                    # walked into from, coming from the tile before it (which must be open ground). Off: how far this
+                    # tile's part lies off the drawn face's line, or past its ends.
                     opening = {(0, -1): 'down', (0, 1): 'up', (1, 0): 'left', (-1, 0): 'right'}[tuple(row['into'])]
                     tx, tz = world_fit.tile_face(tuple(wp['at']), opening)
-                    ax, az = wp['at'][0] - row['into'][0], wp['at'][1] - row['into'][1]
+                    ix, iz = row['into']
+                    across = abs((tx - row['face'][0]) * ix + (tz - row['face'][1]) * iz)
+                    along = abs((tx - row['face'][0]) * iz + (tz - row['face'][1]) * ix)
+                    ax, az = wp['at'][0] - ix, wp['at'][1] - iz
                     w = len(m['tiles'][0])
                     e.update(door=row['face'], opening=opening, face=[tx, tz], kit=True, kind='door' if row['door'] else 'opening',
-                             tiles_off=round(math.hypot(row['face'][0] - tx, row['face'][1] - tz), 2),
+                             span=len(row['span']), tiles_off=round(across + max(0.0, along - (len(row['span']) - 1) / 2), 2),
                              approach_open=0 <= ax < w and 0 <= az < len(m['tiles']) and m['tiles'][az][ax] not in 'XW')
+                elif arrival:
+                    # WR-17: a tile one only arrives on, coming out of its doorway's building; drawn with that doorway.
+                    e.update(door=arrival['face'], kit=True, kind='arrival', doorway=arrival['span'], tiles_off=0.0, approach_open=True)
                 elif found:
                     d = min(found, key=lambda p: math.hypot(p['centre'][0] - wp['at'][0], p['centre'][1] - wp['at'][1]))
                     fx, fz = world_fit.door_face(d)
@@ -736,7 +780,8 @@ def write_markdown(r, out):
         known = [d for d in m['doors'] if isinstance(d['door'], list)]
         unknown = [d for d in m['doors'] if not isinstance(d['door'], list)]
         if m['doors']:
-            L.append(f"- **{i}**: " + "; ".join(f"{d['tile']} -> {d['to']}: {d.get('kind', 'door')} {d['door']} against the tile's face {d['face']}, {d['tiles_off']} tiles off" for d in known)
+            L.append(f"- **{i}**: " + "; ".join((f"{d['tile']} -> {d['to']}: arrives only, drawn with its doorway {d['doorway']}" if d.get('kind') == 'arrival' else
+                                             f"{d['tile']} -> {d['to']}: {d.get('kind', 'door')} {d['door']} against the tile's face {d['face']}, {d['tiles_off']} tiles off") for d in known)
                      + (("; " if known else "") + f"{len(unknown)} door not known from the file" if unknown else ""))
     L += ["", "## (d) Ledges (drop across the south edge; lip drawn)", ""]
     for i, m in r['maps'].items():

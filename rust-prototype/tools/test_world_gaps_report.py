@@ -63,7 +63,8 @@ def test_kit_doors_stand_on_the_face_one_walks_through():
     tiles = ['XXX', '...', '...']
     m = dict(id='t', tiles=tiles, cells=[1 << 10] * 3 + [1] * 6, behaviors=[0, r.MB_WARP_DOOR, 0, 0x65, 0, 0x60, 0, 0, 0],
              props=[], connections=[], indoor=False,
-             warps=[dict(at=[1, 0], map='in'), dict(at=[0, 1], map='in'), dict(at=[2, 1], map='in'), dict(at=[1, 2], map='out')])
+             warps=[dict(at=[1, 0], map='in', to=[1, 0]), dict(at=[0, 1], map='in', to=[0, 1]), dict(at=[2, 1], map='in', to=[2, 1]),
+                    dict(at=[1, 2], map='out', to=[0, 0])])
     maps = {'in': dict(indoor=True), 'out': dict(indoor=False)}
     rows = {tuple(d['tile']): d for d in r.kit_doors(m, maps)}
     assert set(rows) == {(1, 0), (0, 1), (2, 1)}, 'only ways into buildings'
@@ -82,12 +83,27 @@ def test_an_open_entry_tile_gets_walls_on_its_free_sides():
     beh = [0] * 12
     beh[5] = beh[6] = 0x65
     m = dict(id='t', tiles=tiles, cells=[1] * 7 + [1 << 10] * 5, behaviors=beh, props=[], connections=[], indoor=False,
-             warps=[dict(at=[1, 1], map='in'), dict(at=[2, 1], map='in')])
+             warps=[dict(at=[1, 1], map='in', to=[4, 1]), dict(at=[2, 1], map='in', to=[4, 1])])
     rows = r.kit_doors(m, {'in': dict(indoor=True)})
     walls = r.porch_walls(m, rows)
     assert walls == [((1, 1), (-1, 0))]
     assert r.free_faces(m, rows, walls) == []
     assert r.free_faces(m, rows, []) == [dict(tile=[1, 1], side=[-1, 0])]
+
+
+def test_warps_to_one_place_side_by_side_are_one_doorway():
+    # The same made-up map as world_fill.rs (WR-17): an open arrow tile (1, 0) one enters by and blocked tiles (0, 1),
+    # (2, 1) one arrives on, all to one place: one row on (1, 0). (4, 1), two tiles off, is a doorway of its own.
+    tiles = ['.....', 'XXXXX']
+    beh = [0] * 10
+    beh[1] = 0x65
+    to = [2, 1]
+    m = dict(id='t', tiles=tiles, cells=[1] * 5 + [1 << 10] * 5, behaviors=beh, props=[], connections=[], indoor=False,
+             warps=[dict(at=[0, 1], map='in', to=to), dict(at=[1, 0], map='in', to=to), dict(at=[2, 1], map='in', to=to),
+                    dict(at=[4, 1], map='in', to=to)])
+    rows = r.kit_doors(m, {'in': dict(indoor=True)})
+    assert [(d['tile'], d['span'], d['face']) for d in rows] == [([1, 0], [[1, 0]], [1, -0.5]), ([4, 1], [[4, 1]], [4, 0.5])]
+    assert rows[0]['members'] == [[0, 1], [1, 0], [2, 1]]
 
 
 if __name__ == '__main__':
