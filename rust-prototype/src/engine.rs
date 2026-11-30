@@ -2950,6 +2950,44 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     b.stockpile[actor] = 0;
                 }
             }
+            // Cmd_settypetoterrain (9389-9402, CAMOUFLAGE): the type of the battle's rule ground (sTerrainToType 793-805:
+            // GRASS for grass, GROUND for sand, WATER for water, pond and underwater, ROCK for mountain and cave,
+            // NORMAL for a building or plain ground); when the user already has it as either type it fails, else both
+            // its types become it, the type's name in gBattleTextBuff1.
+            "settypetoterrain" => {
+                use crate::ground::*;
+                let t: u8 = match b.ground {
+                    GRASS | LONG_GRASS => 12,
+                    SAND => 4,
+                    UNDERWATER | WATER | POND => 11,
+                    MOUNTAIN | CAVE => 5,
+                    _ => 0,
+                };
+                if b.mons[actor].types.contains(&t) {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    b.mons[actor].types = [t, t];
+                    r.buff1 = TYPE_SHORT_NAMES.get(usize::from(t)).copied().unwrap_or("???").into();
+                }
+            }
+            // Cmd_getsecretpowereffect (9226-9259, SECRET POWER): the hit's added effect by the battle's rule ground:
+            // GRASS poison, LONG GRASS sleep, SAND accuracy -1, UNDERWATER Defense -1, WATER Attack -1, POND Speed -1,
+            // MOUNTAIN confusion, CAVE flinch, anything else paralysis (its 30% chance is the move's own).
+            "getsecretpowereffect" => {
+                use crate::ground::*;
+                let name = match b.ground {
+                    GRASS => "MOVE_EFFECT_POISON",
+                    LONG_GRASS => "MOVE_EFFECT_SLEEP",
+                    SAND => "MOVE_EFFECT_ACC_MINUS_1",
+                    UNDERWATER => "MOVE_EFFECT_DEF_MINUS_1",
+                    WATER => "MOVE_EFFECT_ATK_MINUS_1",
+                    POND => "MOVE_EFFECT_SPD_MINUS_1",
+                    MOUNTAIN => "MOVE_EFFECT_CONFUSION",
+                    CAVE => "MOVE_EFFECT_FLINCH",
+                    _ => "MOVE_EFFECT_PARALYSIS",
+                };
+                r.effect = effect_byte(name).ok_or_else(|| format!("{}: the move effect {name} is not built yet", r.move_id))?;
+            }
             // Cmd_stockpiletohpheal (6612-6641, SWALLOW): with none stockpiled it fails (B_MSG_SWALLOW_FAILED); at full
             // HP the count is spent and it fails with B_MSG_SWALLOW_FULL_HP; else the user gets back most HP / 2^(3 -
             // count) (at least 1: a quarter, a half, all of it) and the count is spent. The user is the target.
@@ -3824,6 +3862,10 @@ const BUILT: &[&str] = &[
     "tryrecycleitem", "trywish",
     // Engine tail: STOCKPILE, SPIT UP.
     "stockpile", "stockpiletobasedamage", "stockpiletohpheal",
+    // Engine tail: CAMOUFLAGE (the battle's rule ground).
+    "settypetoterrain",
+    // Engine tail: SECRET POWER (the same ground).
+    "getsecretpowereffect",
     // Engine tail: ROLE PLAY, SKILL SWAP.
     "trycopyability", "tryswapabilities",
     // M3: LEECH SEED and the trap's turns.
@@ -8261,6 +8303,68 @@ old {:?}", new.log, old.log);
         let mut b = fresh();
         run_move(&mut b, &all, 0, 1).unwrap();
         assert_eq!((b.mons[1].hp, lines(&b).last().map(String::as_str)), (999, Some("But it failed to SPIT UP a thing!")));
+    }
+
+    /// Engine tail: CAMOUFLAGE (Cmd_settypetoterrain 9389-9402) makes the user the type of the battle's rule ground
+    /// (GROUND on sand, WATER on water, ROCK in a cave, NORMAL on plain ground) with FireRed's line; a user that has
+    /// the type already (BULBASAUR in grass) fails.
+    #[test]
+    fn camouflage_takes_the_type_of_the_ground() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_CAMOUFLAGE"), "{:?}", missing(&all, "MOVE_CAMOUFLAGE", BUILT));
+        let camo = |ground: u8| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_CAMOUFLAGE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.ground = ground;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (b.mons[0].types, b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>())
+        };
+        use crate::ground::*;
+        for (g, t, name) in [(SAND, 4, "GROUND"), (WATER, 11, "WATER"), (POND, 11, "WATER"), (CAVE, 5, "ROCK"), (PLAIN, 0, "NORMAL"), (BUILDING, 0, "NORMAL")] {
+            let (types, log) = camo(g);
+            assert_eq!(types, [t, t], "{log:?}");
+            assert!(log.iter().any(|l| *l == format!("BULBASAUR transformed into the {name} type!")), "{log:?}");
+        }
+        let (types, log) = camo(GRASS);
+        assert_eq!(types, [12, 3]);
+        assert!(log.iter().any(|l| l == "But it failed!"), "{log:?}");
+    }
+
+    /// Engine tail: SECRET POWER (Cmd_getsecretpowereffect 9226-9259): over many seeds, on SAND its 30% effect lowers
+    /// the foe's accuracy and never paralyses; on PLAIN ground it paralyses and never touches accuracy; in a CAVE it
+    /// makes the foe flinch (status2 bit 3) and nothing else.
+    #[test]
+    fn secret_power_effect_follows_the_ground() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_SECRET_POWER"), "{:?}", missing(&all, "MOVE_SECRET_POWER", BUILT));
+        let hit = |ground: u8, seed: u32| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_SECRET_POWER"], &all);
+            // RATTATA: no ability that keeps its accuracy (PIDGEY's KEEN EYE would); the move runs first in the turn,
+            // so a flinch can take (SetMoveEffect flinches only a battler that moves later).
+            b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_GROWL"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.ground = ground;
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            // stages: ATK, DEF, SPD, SP_ATK, SP_DEF, ACC, EVS (6 is neutral).
+            (b.mons[1].stages[5], b.mons[1].status & (1 << 6) != 0, b.mons[1].status2 & (1 << 3) != 0)
+        };
+        use crate::ground::*;
+        let (mut acc, mut par, mut flinch) = ([0u32; 3], [0u32; 3], [0u32; 3]);
+        for seed in 1..200 {
+            for (i, g) in [SAND, PLAIN, CAVE].into_iter().enumerate() {
+                let (accuracy, paralysed, flinched) = hit(g, seed);
+                acc[i] += u32::from(accuracy < 6);
+                par[i] += u32::from(paralysed);
+                flinch[i] += u32::from(flinched);
+            }
+        }
+        assert!(acc[0] > 0 && par[0] == 0 && flinch[0] == 0, "SAND {acc:?} {par:?} {flinch:?}");
+        assert!(par[1] > 0 && acc[1] == 0 && flinch[1] == 0, "PLAIN {acc:?} {par:?} {flinch:?}");
+        assert!(flinch[2] > 0 && acc[2] == 0 && par[2] == 0, "CAVE {acc:?} {par:?} {flinch:?}");
     }
 
     /// F4 (engine-tail review): SWALLOW (Cmd_stockpiletohpheal 6612-6641) heals most HP / 2^(3 - count): a quarter

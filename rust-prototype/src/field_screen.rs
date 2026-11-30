@@ -406,6 +406,11 @@ pub(super) fn practice_rival(
 /// RB-3's line: no team Pokémon can battle, so no practice battle opens.
 pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team that can battle.";
 
+/// The battle's rule ground for a battle starting where the player stands (BattleSetup_GetTerrainId; design
+/// BATTLE-B0 section 1): CAMOUFLAGE, NATURE POWER and SECRET POWER read it.
+fn rule_ground(simulation: &Simulation) -> u8 {
+    simulation.world.map(&simulation.game.map).battle_ground(simulation.game.position)
+}
 fn start_trainer_battle(
     field: &mut Field,
     battle: &mut super::battle_screen::Screen,
@@ -494,6 +499,7 @@ pub(super) fn begin_trainer_battle_for_smoke(
     field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
     simulation.game.script_locked = true;
     start_trainer_battle(field, battle, session, trainer)?;
+    battle.battle.ground = rule_ground(simulation);
     if weak {
         battle.battle.mons[1].hp = 1;
         for m in &mut field.trainer_bench {
@@ -864,6 +870,7 @@ pub(super) fn begin_wild_battle(
         state.rng.state,
     );
     battle.battle.set_catch_context(catch_context);
+    battle.battle.ground = rule_ground(simulation);
     battle.battle.split = state.rules().split;
     battle.battle.begin();
     battle.active = true;
@@ -1571,6 +1578,7 @@ pub(super) fn update(
                         flags,
                     } => {
                         start_trainer_battle(&mut field, &mut battle, &mut session, trainer)?;
+                        battle.battle.ground = rule_ground(&simulation);
                         field.waiting = Some(Host::TrainerBattle {
                             mode,
                             trainer,

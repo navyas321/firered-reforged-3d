@@ -1870,6 +1870,10 @@ pub struct Battle {
     pub bench_exp_shares: u32,
     /// From the last foe that fainted, for the field to credit the team: each standing sent-in Pokemon's share before
     /// any multiplier (Cmd_getexp's *exp), and an EXP SHARE holder's (gExpShareExp; 0 with no holder).
+    /// The rule ground (BATTLE_TERRAIN_*, crate::ground): where the battle started, from the tile and the map's
+    /// type (Map::battle_ground); CAMOUFLAGE, NATURE POWER and SECRET POWER read it. PLAIN until the field says.
+    #[serde(default = "plain_ground")]
+    pub ground: u8,
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2070,6 +2074,9 @@ pub struct Battle {
     #[serde(default)]
     pub modern_sports: [u8; 2],
 }
+fn plain_ground() -> u8 {
+    crate::ground::PLAIN
+}
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
         // CalculateBaseDamage changes gBattleMovePower before the ordinary
@@ -2210,6 +2217,7 @@ impl Battle {
             modern_details: false,
             modern_sports: [0; 2],
             benched_standing: 0,
+            ground: crate::ground::PLAIN,
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2307,6 +2315,7 @@ impl Battle {
             modern_details: false,
             modern_sports: [0; 2],
             benched_standing: 0,
+            ground: crate::ground::PLAIN,
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2392,6 +2401,7 @@ impl Battle {
             modern_details: false,
             modern_sports: [0; 2],
             benched_standing: 0,
+            ground: crate::ground::PLAIN,
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
