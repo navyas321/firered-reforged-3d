@@ -4946,6 +4946,61 @@ old {:?}", new.log, old.log);
         }
     }
 
+    /// STRUGGLE's recoil faints its user as its hit faints the last foe: the recoil's tryfaintmon runs first, so
+    /// the user's line comes first, then the foe's; checkteamslost gives DREW, a loss (battle_script_commands.c
+    /// 3385-3413, battle_main.c 585). The same on today's rules and on the engine's path.
+    #[test]
+    fn struggle_recoil_with_both_down_is_the_user_first_and_a_loss() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for engine in [false, true] {
+            let mut hit = 0;
+            for seed in 1..=8 {
+                let mut b = Battle::new(&d, seed);
+                b.flags = 3;
+                b.is_wild = true;
+                b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+                b.mons[0].pp = vec![0];
+                b.mons[0].hp = 1;
+                b.mons[1] = mon(&d, "Pidgey", 2, &["MOVE_TACKLE"], &all);
+                b.mons[1].hp = 1;
+                set_on(engine);
+                let _ = b.play(&d, 0);
+                set_on(false);
+                if b.mons[1].hp != 0 {
+                    continue; // STRUGGLE missed: the foe's TACKLE ends it another way
+                }
+                hit += 1;
+                let at = |p: &dyn Fn(&str) -> bool| b.log.iter().position(|l| p(l));
+                // The script's own lines print the name in capitals (FireRed's buffer); the test's Pokemon is "Rattata".
+                let recoil = at(&|l| l.to_uppercase().starts_with(&format!("{} IS HIT WITH RECOIL!", b.mons[0].name.to_uppercase())));
+                let mine = at(&|l| l == format!("{} fainted.", b.mons[0].name));
+                let foe = at(&|l| l.starts_with(&format!("{} fainted. Wild Pokémon won!", b.mons[1].name)));
+                assert!(recoil.is_some() && recoil < mine && mine < foe, "engine {engine}, seed {seed}: {:?}", b.log);
+                assert_eq!((b.mons[0].hp, b.winner), (0, Some(1)), "engine {engine}, seed {seed}: a loss");
+            }
+            assert!(hit > 0, "engine {engine}: STRUGGLE never landed in 8 seeds");
+        }
+    }
+
+    /// HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155): throwing a BALL ends the
+    /// FURY CUTTER count and DESTINY BOND, whether the wild Pokemon is caught or the trainer blocks it.
+    #[test]
+    fn a_ball_ends_the_fury_cutter_count_and_destiny_bond() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for wild in [true, false] {
+            let mut b = Battle::new(&d, 5);
+            b.is_wild = wild;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_FURY_CUTTER"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            b.fury_cutter[0] = 3;
+            b.mons[0].status2 |= 1 << 25;
+            b.catch(4).unwrap();
+            assert_eq!((b.fury_cutter[0], b.mons[0].status2 & (1 << 25)), (0, 0), "wild {wild}");
+        }
+    }
+
     /// M3 AI (D-241): Cmd_if_type_effectiveness's numbers, with FireRed's quirks (a STAB move of plain
     /// effectiveness is 60 and matches none; LEVITATE changes nothing here); Cmd_get_how_powerful_move_is by the
     /// moves' damage; and a decision: on the engine's path a trainer never chooses a NORMAL move against a GHOST
