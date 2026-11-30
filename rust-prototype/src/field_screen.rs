@@ -592,6 +592,8 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     b.log.push(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()));
     b.send_in(1, next);
     b.winner = None;
+    // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
+    b.after_replacement(&battle.data);
     b.exp_share = 0;
     let current = field.wild_party_slot;
     field.participants = 1 << current;
@@ -625,7 +627,8 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
         battle.party_order[1] = (0..field.trainer_party_len)
             .map(|i| match field.trainer_bench_index.iter().position(|&x| x == i) {
                 Some(p) => field.trainer_bench[p].clone(),
-                None if i == field.trainer_active_index => battle.mons[1].clone(),
+                // The one in battle as it came in (Battle::came_in): the order never holds what the battle changed.
+                None if i == field.trainer_active_index => battle.came_in[1].clone().unwrap_or_else(|| battle.mons[1].clone()),
                 None => field.trainer_fainted.iter().find(|(x, _)| *x == i).map_or_else(|| fainted_copy(battle, 1), |(_, m)| m.clone()),
             })
             .collect();
@@ -714,6 +717,8 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 screen.battle.send_in(0, incoming);
             }
             screen.battle.log.push(format!("Go! {name}!"));
+            // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
+            screen.battle.after_replacement(&screen.data);
             field.wild_party_slot = next;
             screen.party_slot = next;
             field.participants |= 1 << next;
@@ -908,6 +913,7 @@ fn send_now(
     let name = incoming.name.to_uppercase();
     screen.battle.send_in(0, incoming);
     screen.battle.log.push(format!("Go! {name}!"));
+    screen.battle.after_replacement(&screen.data);
     field.wild_party_slot = next;
     screen.party_slot = next;
     field.participants |= 1 << next;
