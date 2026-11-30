@@ -219,6 +219,13 @@ pub fn exp_gained(share: u32, share_exp: u32, sent_in: bool, held: Option<&Held>
     if trainer { exp * 150 / 100 } else { exp }
 }
 
+/// The EXP. SHARE rule row ON (D-297 ES-2): a team member that did not battle, has not fainted and is below level 100
+/// gets half of what it would have got for battling (its own LUCKY EGG and the trainer battle's x1.5 counted), rounding
+/// down; one at level 100 gets none.
+pub fn team_share_gain(share: u32, held: Option<&Held>, trainer: bool, level: u8) -> u32 {
+    if level >= 100 { 0 } else { exp_gained(share, 0, true, held, trainer) / 2 }
+}
+
 /// MonGainEVs (pokemon.c 5512-5583): the defeated kind's effort yields added stat by stat in order (HP, Attack, Defense,
 /// Speed, Sp. Atk, Sp. Def), doubled by MACHO BRACE (and by POKeRUS, which is not in the game), each cut so the total
 /// stays at most 510 and each stat at most 255; it stops once the total reaches 510.
@@ -531,6 +538,15 @@ mod tests {
         m.hp = hp.min(m.stats[0]);
         m
     }
+    /// D-297 ES-2: half a battler's gain with the team's multipliers, rounding down; nothing at level 100.
+    #[test]
+    fn the_team_share_is_half() {
+        assert_eq!(team_share_gain(10, None, false, 8), 5);
+        assert_eq!(team_share_gain(10, None, true, 8), 7, "(10 x1.5) / 2");
+        assert_eq!(team_share_gain(10, Some(&h("HOLD_EFFECT_LUCKY_EGG", 0)), false, 8), 7, "its own LUCKY EGG counts");
+        assert_eq!(team_share_gain(10, None, false, 100), 0);
+    }
+
     /// Part 5c, SOOTHE BELL: a gain x1.5 rounding down (3 to 4, 5 to 7), a loss unchanged, other items nothing.
     #[test]
     fn soothe_bell_raises_gains_only() {
