@@ -398,12 +398,10 @@ pub fn plan(map: &Map) -> Plan {
             out.door_mats.push(cells);
         }
     }
-    // The room's edge where the map ends without a wall cell: a wall just outside it.
+    // The room's edge where the map ends: a wall just outside it all round (RC-14: the side walls meet the back
+    // wall with no gap, also where the map's last column is wall or a drawn top).
     let mut ring: Vec<Cell> = Vec::new();
     for &c in &cells {
-        if band(c) {
-            continue;
-        }
         for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
             let o = c.offset(d);
             if !map.in_bounds(o) && !ring.contains(&o) {
@@ -731,6 +729,8 @@ mod tests {
         let p = plan(h);
         assert_eq!(p.openings, vec![Cell(3, 9), Cell(4, 9), Cell(5, 9)], "the front door's opening in the near wall");
         assert_eq!(p.door_mats, vec![vec![Cell(4, 8), Cell(5, 8)]], "one mat on FireRed's mat cells (RC-16a)");
+        // RC-14: the side wall runs to the back wall past the stairs' drawn top, with no gap.
+        assert!(p.walls.iter().any(|b| b.height == WALL_HIGH && b.rect.covers(Cell(13, 1)) > 0.99), "the east wall beside the stairs' top");
         // RC-15: the rug under the table and the four chairs tucked against it.
         let rug = p.pieces.iter().find(|q| q.kind == "rug").expect("the rug");
         assert_eq!((rug.rect.lo, rug.rect.hi), ([3.5, 2.5], [9.5, 6.5]));
