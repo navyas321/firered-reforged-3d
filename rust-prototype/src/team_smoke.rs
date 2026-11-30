@@ -1099,7 +1099,12 @@ pub(super) fn drive(
             fight.evolve_after.push(slot);
             sm.step_frames = slot as u32;
             sm.step = 121;
-            sm.wait = 30;
+            sm.wait = 1;
+        }
+        // BL-3132: the scene runs on real time (HOLD_SECS, then the change), so wait for it to start, never a
+        // frame count: 30 frames outlasted the 1.5 s hold below 20 frames a second (seen: 13 a second under load).
+        121 if evo.run.is_none() && sm.frames < 15_000 => {
+            sm.wait = 1;
         }
         121 => {
             let ok = matches!(evo.run.as_ref().map(|r| r.phase), Some(evolution_screen::Phase::Hold(_))) && evo.shown.line.ends_with("is evolving!");
