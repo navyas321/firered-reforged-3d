@@ -247,6 +247,10 @@ impl BattleData {
             (mv.power, mv.accuracy, mv.pp, mv.priority) = (power, accuracy.into(), pp.into(), priority);
             // D-374: FireRed's own sound moves go through a SUBSTITUTE under Modern (the newest games' bypasssub).
             mv.bypass_substitute |= crate::battle::modern_table()["moves"][id.as_str()]["bypass_substitute"].as_bool().unwrap_or(false);
+            // The simulator's pulse flag (WATER PULSE), which MEGA LAUNCHER reads under Modern.
+            if crate::battle::modern_table()["moves"][id.as_str()]["pulse"].as_bool() == Some(true) && !mv.flags.iter().any(|f| f == "FLAG_PULSE") {
+                mv.flags.push("FLAG_PULSE".into());
+            }
             // A type with no number yet (FAIRY's placeholder) keeps the move's own until MB-7 (D-308 1).
             if let Some(move_type) = move_type {
                 mv.kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?.to_string();
@@ -299,6 +303,21 @@ impl BattleData {
                 let trapping = out.string_tables.entry("gTrappingMoves".into()).or_insert_with(|| FIRERED_TRAPPING.iter().map(|m| m.to_string()).collect());
                 trapping.push(id.clone());
                 out.string_tables.get_mut("gWrappedStringIds").ok_or("no gWrappedStringIds")?.push(line.to_string());
+            }
+        }
+        // D-376 step 3: the abilities the later slices' kinds bring (none is FireRed's) join the table under Modern at
+        // the simulator's own numbers, above FireRed's last (77), as an added move does; the numbers between stay unnamed.
+        if let Some(added) = crate::battle::modern_table()["added_abilities"].as_object() {
+            for (sid, a) in added {
+                let num = a["num"].as_u64().filter(|n| (78..256).contains(n)).ok_or_else(|| format!("{sid}: not a number for an added ability"))? as usize;
+                let name = a["name"].as_str().ok_or_else(|| format!("{sid}: no name"))?;
+                if out.abilities.len() <= num {
+                    out.abilities.resize(num + 1, String::new());
+                }
+                if !out.abilities[num].is_empty() {
+                    return Err(format!("{sid}: number {num} is {}'s", out.abilities[num]));
+                }
+                out.abilities[num] = format!("ABILITY_{}", name.to_uppercase().replace([' ', '-'], "_"));
             }
         }
         Ok(out)

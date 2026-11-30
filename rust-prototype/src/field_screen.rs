@@ -101,6 +101,9 @@ pub(super) struct Field {
     /// The trainer's party order (ROAR and WHIRLWIND draw over it): each benched Pokemon's party index, in step with
     /// trainer_bench; the party index of the one in battle; the party's size (the fainted ones keep their places).
     trainer_bench_index: std::collections::VecDeque<usize>,
+    /// BL-3150: the one of trainer_bench the trainer chose to send next, chosen before BATTLE STYLE SHIFT's question
+    /// names it (FireRed chooses first, then asks).
+    next_foe_pick: Option<usize>,
     trainer_active_index: usize,
     trainer_party_len: usize,
     /// The trainer's fainted Pokemon with their party indexes (ASSIST draws from their moves too).
@@ -150,6 +153,7 @@ impl Field {
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
             trainer_bench_index: Default::default(),
+            next_foe_pick: None,
             trainer_active_index: 0,
             trainer_party_len: 0,
             trainer_fainted: Vec::new(),
@@ -167,6 +171,10 @@ impl Field {
     /// A trainer's sighting scene is under way (the player has no control; no other scene starts).
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
+    }
+    /// The trainer of a sighting under way, and whether it is walking up yet (TS-4's camera follows it).
+    pub fn sighting_focus(&self) -> Option<(u16, bool)> {
+        self.sighting.as_ref().map(|s| (s.id, s.walking))
     }
     /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
     /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
@@ -512,6 +520,7 @@ fn start_trainer_battle(
     field.trainer_party_len = foes.len() + 1;
     field.trainer_active_index = 0;
     field.trainer_bench_index = (1..field.trainer_party_len).collect();
+    field.next_foe_pick = None;
     field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label(session.state.rival_name());
@@ -676,25 +685,42 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if battle.battle.winner != Some(0) || field.trainer_bench.is_empty() || !battle.learn.is_empty() {
         return;
     }
-    let b = &mut battle.battle;
     let current = field.wild_party_slot;
     let healthy = session.state.party.iter().enumerate().find(|(i, m)| *i != current && m.hp > 0).map(|(i, _)| i);
-    if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.front()) {
+    let pick = foe_pick(field, battle);
+    field.next_foe_pick = Some(pick);
+    let b = &mut battle.battle;
+    if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
         b.log.push(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
         b.log.push("Will RED change POKéMON?".into());
         b.winner = None;
         field.shift_pending = true;
-        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None });
+        battle.team = Some(super::battle_screen::TeamPick { forced: false, cursor: first, note: None, baton: None, item: None });
         return;
     }
     bring_next_foe(field, battle, session);
 }
 
-/// The trainer's next Pokémon comes in.
+/// BL-3150: which of the trainer's Pokémon still to come it sends in: FireRed's choice (engine::most_suitable_switch_in,
+/// the one in battle leaving); the first in party order when the engine's data is not there.
+fn foe_pick(field: &Field, battle: &super::battle_screen::Screen) -> usize {
+    let Some(all) = firered_native_prototype::engine::active() else { return 0 };
+    let mons: Vec<&firered_native_prototype::battle::Mon> = field.trainer_bench.iter().collect();
+    match firered_native_prototype::engine::most_suitable_switch_in(&battle.battle, all, 1, &mons) {
+        Ok(pick) => pick.unwrap_or(0),
+        Err(e) => {
+            eprintln!("[battle] the trainer's choice: {e}");
+            0
+        }
+    }
+}
+
+/// The trainer's next Pokémon comes in: the one it chose (foe_pick).
 fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
-    let Some(next) = field.trainer_bench.pop_front() else { return };
+    let pick = field.next_foe_pick.take().unwrap_or_else(|| foe_pick(field, battle));
+    let Some(next) = field.trainer_bench.remove(pick) else { return };
     field.trainer_fainted.push((field.trainer_active_index, battle.battle.mons[1].clone()));
-    if let Some(index) = field.trainer_bench_index.pop_front() {
+    if let Some(index) = field.trainer_bench_index.remove(pick) {
         field.trainer_active_index = index;
     }
     let b = &mut battle.battle;
@@ -900,7 +926,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 // Sent in at once, below, in this same frame.
                 return send_now(field, screen, state, data);
             }
-            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None });
+            screen.team = Some(super::battle_screen::TeamPick { forced: true, cursor: first, note: None, baton: None, item: None });
         }
     }
     // The foe fainted: the one in battle is offered its level-up moves (BL-2967), then the benched
@@ -1095,30 +1121,6 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     } else {
         vec!["Your BAG has no room for POKé BALLS.".into()]
     }
-}
-
-/// The Story game's net before the shop (D-378, #115's ruling): POKe BALLS given to a player with none.
-pub(super) const STORY_NET_BALLS: u16 = 5;
-
-/// A Story game's clerk before S-6's shop (D-378, #115's ruling): nothing, except five POKe BALLS to a player who has
-/// none at all, whatever their money (BL-2964 E-4's net; with the shop it becomes "none and cannot afford one").
-/// None when nothing is given: the clerk's script goes on to its own closing line.
-pub(super) fn story_ball_net(session: &mut Session) -> Option<Vec<String>> {
-    let Session { data, state, .. } = session;
-    let ball = *data.ids.get("ITEM_POKE_BALL")?;
-    let have = data
-        .pocket(ball)
-        .and_then(|p| state.bag.pockets[p].iter().find(|s| s.item == ball))
-        .map_or(0, |s| s.quantity);
-    if have > 0 {
-        return None;
-    }
-    let firered_native_prototype::core::State { bag, events, .. } = state;
-    Some(if bag.add(data, events, ball, STORY_NET_BALLS) {
-        vec![format!("You have no POKé BALLS?\nHere, take {STORY_NET_BALLS} to catch POKéMON with.")]
-    } else {
-        vec!["Your BAG has no room for POKé BALLS.".into()]
-    })
 }
 
 /// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
@@ -1359,6 +1361,7 @@ pub(super) fn update(
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
     team: Res<super::team_screen::Team>,
+    mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
@@ -1520,6 +1523,8 @@ pub(super) fn update(
                                 box_id,
                                 ..
                             }) => {
+                                // The box's own name (PokemonStorage::name), read before the save's error may be set.
+                                let box_name = state.storage.name(usize::from(box_id)).to_string();
                                 if let Err(e) =
                                     state.pokedex.set_caught(caught_species, caught_personality)
                                 {
@@ -1527,10 +1532,7 @@ pub(super) fn update(
                                 }
                                 simulation.game.dialogue = Some((
                                     "Pokémon Storage".into(),
-                                    vec![format!(
-                                        "The caught Pokémon was transferred to Box {}.",
-                                        box_id + 1
-                                    )],
+                                    vec![format!("The caught Pokémon was transferred to {box_name}.")],
                                     0,
                                 ));
                             }
@@ -1864,6 +1866,12 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // The shop is open: the script waits for it (shop_screen.rs); its close lets the script go on.
+                Host::Pokemart(_) => {
+                    if shop.shop.open {
+                        return Ok(());
+                    }
+                }
                 Host::Lock(_) => {
                     if field.actors.stepping(field.selected) {
                         return Ok(());
@@ -2102,22 +2110,25 @@ pub(super) fn update(
                             simulation.dirty = true;
                         }
                     }
-                    // The shop's screen is S-6's. Until it is in (D-378, #115's ruling): in a Story game the clerk's
-                    // script goes on to its own closing line, and only a player with no POKe BALLS is given five
-                    // (story_ball_net); Free play keeps the clerk's free top-up (Service::Balls). Either is said and
-                    // waited for as the shop would be.
-                    Host::Pokemart(_) => {
-                        let lines = if session.state.play() == firered_native_prototype::core::Play::Story {
-                            story_ball_net(&mut session)
-                        } else {
-                            Some(top_up_balls(&mut session))
-                        };
-                        if let Some(lines) = lines {
-                            simulation.game.dialogue = Some((field.name.clone(), lines, 0));
-                            field.message_ack = false;
-                            field.waiting = Some(Host::WaitButton);
+                    // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): a Story game opens FireRed's shop on the list the command
+                    // names, whichever mart it is, and the script goes on when the shop closes. Free play keeps the clerk's
+                    // free top-up (Service::Balls) as it was, said and waited for as the shop would be.
+                    Host::Pokemart(address) => {
+                        if session.state.play() == firered_native_prototype::core::Play::Story {
+                            let label = shop
+                                .shops
+                                .mart_at(&field.data, address)
+                                .map(str::to_string)
+                                .ok_or_else(|| format!("No mart's list at script address {address}"))?;
+                            shop.open(&session, &label)?;
+                            field.waiting = Some(Host::Pokemart(address));
                             return Ok(());
                         }
+                        let lines = top_up_balls(&mut session);
+                        simulation.game.dialogue = Some((field.name.clone(), lines, 0));
+                        field.message_ack = false;
+                        field.waiting = Some(Host::WaitButton);
+                        return Ok(());
                     }
                     Host::WaitState => {}
                     Host::Warp {
@@ -2336,6 +2347,18 @@ pub(super) fn update(
                         | "SetWalkingIntoSignVars"
                         | "SetHelpContextForMap"
                         | "Script_SetHelpContext"
+                        // FireRed's help system (help_system.c: Backup/RestoreHelpContext keep and give back its context id;
+                        // HelpSystem_Disable/Enable switch its L button off and on). The game has no help system, so they
+                        // change nothing, as Script_SetHelpContext above.
+                        | "BackupHelpContext"
+                        | "RestoreHelpContext"
+                        | "HelpSystem_Disable"
+                        | "HelpSystem_Enable"
+                        // Every Center's 1F resumes into CableClub_OnResume's InitUnionRoom (union_room.c 3515): the wireless
+                        // union room's task, and the game has no link play. The quest log's deferred event: the game keeps no
+                        // quest log (as the other QuestLog_ specials here).
+                        | "InitUnionRoom"
+                        | "QuestLog_StartRecordingInputsAfterDeferredEvent"
                         | "OpenMuseumFossilPic"
                         | "CloseMuseumFossilPic"
                         | "AnimatePcTurnOn"
@@ -2558,6 +2581,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     // The sound player the update asks for (a test run's: it plays nothing and opens nothing).
     .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
+    .insert_resource(super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
     .add_systems(Update, update);
@@ -3364,27 +3388,6 @@ mod trainer_battle_tests {
     /// to its party slot exactly as a switch made in the battle's own flow does (one write-back, Mon::sync_to_pokemon):
     /// the same party record either way, and the one dragged in is the one in battle. On the trainer's side the one
     /// that left goes back on the bench in its party place and the dragged-in one leaves the bench.
-    /// #115's ruling (D-378): a Story game's clerk gives five POKe BALLS only to a player with none, whatever the
-    /// money; with any, nothing (the script goes on to the clerk's closing line).
-    #[test]
-    fn a_story_clerk_gives_five_balls_only_to_a_player_with_none() {
-        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
-        let mut game = firered_native_prototype::Game::new(&world, "viridian_mart");
-        let mut session = Session::open(Default::default(), false, &mut game, &world);
-        let ball = session.data.ids["ITEM_POKE_BALL"];
-        let count = |session: &Session| {
-            let p = session.data.pocket(ball).unwrap();
-            session.state.bag.pockets[p].iter().find(|s| s.item == ball).map_or(0, |s| s.quantity)
-        };
-        for p in 0..session.state.bag.pockets.len() {
-            session.state.bag.pockets[p].retain(|s| s.item != ball);
-        }
-        session.state.money = 100_000;
-        assert!(story_ball_net(&mut session).is_some());
-        assert_eq!(count(&session), STORY_NET_BALLS);
-        assert!(story_ball_net(&mut session).is_none(), "with balls: nothing");
-        assert_eq!(count(&session), STORY_NET_BALLS);
-    }
     /// S-2: GetLeadMonFriendship's seven bands and Daisy's massage (FireRed's numbers).
     #[test]
     fn the_lead_s_friendship_bands_and_daisy_s_massage() {

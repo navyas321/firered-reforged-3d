@@ -1002,8 +1002,8 @@ pub(super) fn update(
             Role::Battle(i) => {
                 // The Pokemon the director shows on this side: a switch changes it where the ball opens, not before.
                 let key = match (directed, director.player.box_of(i)) {
-                    (true, Some(b)) => b.name.to_lowercase(),
-                    _ => battle.battle.mons[i].name.to_lowercase(),
+                    (true, Some(b)) => b.species.to_lowercase(),
+                    _ => battle.battle.mons[i].species.to_lowercase(),
                 };
                 if root.key != key {
                     c.entity(entity).despawn();
@@ -1112,8 +1112,8 @@ pub(super) fn update(
     if battle.active && p.pokemon_models {
         for (i, present) in previews.into_iter().enumerate() {
             let key = match (directed, director.player.box_of(i)) {
-                (true, Some(b)) => b.name.to_lowercase(),
-                _ => battle.battle.mons[i].name.to_lowercase(),
+                (true, Some(b)) => b.species.to_lowercase(),
+                _ => battle.battle.mons[i].species.to_lowercase(),
             };
             if !present && catalog.0.contains_key(&key) {
                 spawn(&mut c, &catalog, &key, Role::Battle(i), preview_origin(i));

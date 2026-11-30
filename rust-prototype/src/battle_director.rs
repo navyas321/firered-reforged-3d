@@ -96,7 +96,9 @@ impl Beat {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct BoxMon {
     pub side: usize,
+    /// The name the box shows (a nickname), and the kind it is (which model draws it).
     pub name: String,
+    pub species: String,
     pub level: u16,
     pub hp: u16,
     pub max: u16,
@@ -277,8 +279,8 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 beats.push(Beat::Gone(usize::from(*side)));
             }
             ShowEvent::ReturnToBall { side, ball } => beats.push(Beat::Recall(usize::from(*side), *ball)),
-            ShowEvent::SwitchInAnim { side, name, level, hp, max, status, ball, .. } => {
-                beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
+            ShowEvent::SwitchInAnim { side, name, species, level, hp, max, status, ball } => {
+                beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
             }
             ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
             ShowEvent::BallRock => beats.push(Beat::Rock),
@@ -406,11 +408,16 @@ impl Player {
     pub fn box_of(&self, side: usize) -> Option<&BoxMon> {
         self.boxes[side].as_ref()
     }
+    /// The kind of Pokemon on `side` as the director shows it, lower case: the model that stands on that side's spot
+    /// (never the nickname the box shows).
+    pub fn model_kind(&self, side: usize) -> Option<String> {
+        self.boxes[side].as_ref().map(|b| b.species.to_lowercase())
+    }
     /// The boxes show what the battle has now (the buttons are up, or a battle begins): the turn has been seen.
     pub fn snap(&mut self, battle: &firered_native_prototype::battle::Battle) {
         for side in 0..2 {
             let m = &battle.mons[side];
-            self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
+            self.boxes[side] = Some(BoxMon { side, name: m.name.clone(), species: m.species.clone(), level: m.level, hp: m.hp, max: m.stats[0], status: m.status });
             self.balls[side] = m.poke_ball;
         }
     }
@@ -983,7 +990,7 @@ mod tests {
     fn a_bar_runs_down_at_firered_s_pace_and_the_number_follows() {
         let mut p = Player::default();
         p.begin(vec![Beat::Bar { side: 1, from: 100, to: 40, max: 100 }, Beat::Line("after".into()), Beat::Choose]);
-        p.boxes[1] = Some(BoxMon { side: 1, name: "PIDGEY".into(), level: 3, hp: 100, max: 100, status: 0 });
+        p.boxes[1] = Some(BoxMon { side: 1, name: "PIDGEY".into(), species: "Pidgey".into(), level: 3, hp: 100, max: 100, status: 0 });
         let mut frames = 0;
         let mut last = 100;
         while !p.showing_line() {
@@ -1043,6 +1050,42 @@ mod tests {
                 Beat::Choose,
             ]
         );
+    }
+
+    /// After a switchinanim event the Pokemon the director puts on that side's spot is the Pokemon now in battle (its
+    /// kind, whatever its nickname), for both sides; before it, while the recall plays, it is still the old one.
+    #[test]
+    fn after_a_switch_the_kind_on_the_spot_is_the_one_now_in_battle() {
+        for side in [0u8, 1] {
+            let mut p = Player::default();
+            let old = BoxMon { side: usize::from(side), name: "BULBASAUR".into(), species: "Bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
+            let events = vec![
+                ShowEvent::ReturnToBall { side, ball: 4 },
+                ShowEvent::SwitchInAnim { side, name: "SKY".into(), species: "Pidgey".into(), level: 3, hp: 15, max: 15, status: 0, ball: 4 },
+            ];
+            p.begin(vec![Beat::Choose]);
+            p.step(0.01, false, false);
+            p.boxes[usize::from(side)] = Some(old);
+            p.chosen(turn_beats(&events, false, "", true));
+            let mut recalled = false;
+            let mut seen = Vec::new();
+            for _ in 0..600 {
+                p.step(1. / 60., false, false);
+                if p.choosing() {
+                    break;
+                }
+                if p.inside[usize::from(side)] >= 1. && p.model_kind(usize::from(side)).as_deref() == Some("bulbasaur") {
+                    recalled = true;
+                }
+                seen.push(p.model_kind(usize::from(side)));
+            }
+            assert!(recalled, "side {side}: the old Pokemon stays until the ball has it");
+            assert!(p.choosing(), "side {side}");
+            assert_eq!(p.model_kind(usize::from(side)).as_deref(), Some("pidgey"), "side {side}: {seen:?}");
+            assert_eq!(p.box_of(usize::from(side)).map(|b| b.name.as_str()), Some("SKY"), "the box keeps the nickname");
+            assert_eq!(p.inside[usize::from(side)], 0., "side {side}: out of the ball");
+            assert!(!p.gone[usize::from(side)]);
+        }
     }
 
     /// The ball counts as in play from the throw to the click or the break-out, and not after.
