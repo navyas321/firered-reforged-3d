@@ -285,6 +285,12 @@ impl Data {
         self.moves.get(id).cloned().or_else(|| crate::engine::active().and_then(|all| crate::engine::move_of(all, id).ok()))
     }
 }
+/// A move's id in the core data by its name (MOVE_...), for the write-back of a sketched move (Mon::sync_to_pokemon has
+/// no core data at hand); made once from the core data's ids.
+fn core_move_id(name: &str) -> Option<u16> {
+    static IDS: std::sync::OnceLock<HashMap<String, u16>> = std::sync::OnceLock::new();
+    IDS.get_or_init(|| crate::core::Data::source().ids.into_iter().filter(|(k, _)| k.starts_with("MOVE_")).collect()).get(name).copied()
+}
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Rng {
     pub state: u32,
@@ -409,6 +415,10 @@ pub struct Mon {
     /// gDisableStructs[].mimickedMoves: the slots MIMIC filled this battle. Their move and PP are the battle's
     /// only: the party Pokemon keeps its own (FireRed never writes a mimicked slot back, ppreduce 7972).
     pub mimicked: u8,
+    /// The slots SKETCH filled this battle: their move and PP are the party Pokemon's for good (Cmd_copymovepermanently
+    /// sends REQUEST_MOVES_PP_BATTLE), so the write-back and a switch keep them.
+    #[serde(default)]
+    pub sketched: u8,
     /// SetMoveEffect: Poison/Steel typing or Immunity blocks poison status.
     pub poison_immune: bool,
     pub last_move: Option<String>,
@@ -511,6 +521,7 @@ impl Mon {
             smoke_ball: false,
             double_prize: false,
             mimicked: 0,
+            sketched: 0,
             poison_immune: ability == 17
                 || species.types.contains(&3)
                 || species.types.contains(&8),
@@ -652,6 +663,7 @@ impl Mon {
             smoke_ball,
             double_prize,
             mimicked: 0,
+            sketched: 0,
             poison_immune,
             last_move: None,
             friendship: Some(pokemon.friendship),
@@ -686,6 +698,18 @@ impl Mon {
             }
         }
         m.mimicked = 0;
+        // A sketched move is the party Pokemon's already (SKETCH writes it to the party at once).
+        for i in 0..4 {
+            if self.sketched & (1 << i) != 0 {
+                if let (Some(mv), Some(slot)) = (self.moves.get(i), m.moves.get_mut(i)) {
+                    *slot = mv.clone();
+                }
+                if let (Some(p), Some(q)) = (self.pp.get(i), m.pp.get_mut(i)) {
+                    *q = *p;
+                }
+            }
+        }
+        m.sketched = self.sketched;
         m.last_move = None;
         m
     }
@@ -702,6 +726,14 @@ impl Mon {
         for (i, &p) in self.pp.iter().enumerate() {
             if i < 4 && self.mimicked & (1 << i) == 0 {
                 pokemon.pp[i] = p;
+            }
+        }
+        // A sketched slot's move is the party Pokemon's from now on (SKETCH, REQUEST_MOVES_PP_BATTLE).
+        for (i, m) in self.moves.iter().enumerate().take(4) {
+            if self.sketched & (1 << i) != 0 {
+                if let Some(id) = core_move_id(m) {
+                    pokemon.moves[i] = id;
+                }
             }
         }
         // An item used up in battle is gone from the party Pokemon too: removeitem sends REQUEST_HELDITEM_BATTLE
@@ -2004,6 +2036,14 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// gPaydayMoney: PAY DAY's coins the player's side scattered (a u16, full at 0xFFFF), given at the battle's end by
+    /// the field (Cmd_givepaydaymoney, times the AMULET COIN's two).
+    #[serde(default)]
+    pub payday_money: u16,
+    /// gLastPrintedMoves: the move each side's last "used" line named (MOVE_UNAVAILABLE after MIMIC, SKETCH...), for
+    /// SKETCH; none since it came in.
+    #[serde(default)]
+    pub last_printed: [Option<String>; 2],
     /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
@@ -2369,6 +2409,8 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            payday_money: 0,
+            last_printed: [None, None],
             end_turn_owed: false,
             came_in: [None, None],
             bounce_move: [false; 2],
@@ -2482,6 +2524,8 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            payday_money: 0,
+            last_printed: [None, None],
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2582,6 +2626,8 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            payday_money: 0,
+            last_printed: [None, None],
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -3235,6 +3281,16 @@ impl Battle {
             }
         }
     }
+    /// Cmd_givepaydaymoney (battle_script_commands.c 7064-7080), at a battle the player won (BattleScript_PayDayMoneyAnd
+    /// PickUpItems): PAY DAY's coins times gBattleStruct->moneyMultiplier (an AMULET COIN's two), with FireRed's line,
+    /// once. The money to add; 0 when none was scattered.
+    pub fn give_payday(&mut self) -> u32 {
+        let coins = u32::from(std::mem::take(&mut self.payday_money)) * if self.prize_doubled { 2 } else { 1 };
+        if coins != 0 {
+            self.log.push(format!("RED picked up {}!", crate::money(coins)));
+        }
+        coins
+    }
     /// The player's action that is not a move (a run that failed, a ball thrown): ClearFuryCutterDestinyBondGrudge
     /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing
     /// of what last landed on the user and its type (battle_main.c 4467-4468).
@@ -3266,6 +3322,7 @@ impl Battle {
     /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
     pub fn enter(&mut self, side: usize, mon: Mon) {
         self.came_in[side] = Some(mon.clone());
+        self.last_printed[side] = None;
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;

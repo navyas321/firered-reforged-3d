@@ -1186,6 +1186,12 @@ pub(super) fn update(
                 .calls
                 .wrapping_add(u64::from(battle.battle.rng.calls));
             if winner == 0 {
+                // PAY DAY's coins at a won battle (BattleScript_PayDayMoneyAndPickUpItems); a catch ends by the ball's
+                // own script, which gives none.
+                if !battle.battle.caught {
+                    let coins = battle.battle.give_payday();
+                    state.add_money(coins);
+                }
                 if let Some(pmon) = state.party.get_mut(field.wild_party_slot) {
                     battle.battle.mons[0].sync_to_pokemon(pmon);
                 }
@@ -1478,6 +1484,9 @@ pub(super) fn update(
                             // gBattleStruct->moneyMultiplier: an AMULET COIN that came in at any point, either side.
                             let prize = if battle.battle.prize_doubled { base * 2 } else { base };
                             session.state.add_money(prize);
+                            // Then PAY DAY's coins (BattleScript_LocalTrainerBattleWon -> PayDayMoneyAndPickUpItems).
+                            let coins = battle.battle.give_payday();
+                            session.state.add_money(coins);
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session
