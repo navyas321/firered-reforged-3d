@@ -56,6 +56,11 @@ def effect_of(m, raw_keys=()):
     """FireRed's effect that says this move's data exactly, or (None, the reason)."""
     if m.get('code'):
         return None, 'code of its own in the simulator'
+    flags = m.get('flags') or {}
+    # Through a SUBSTITUTE (the simulator's bypasssub: sound moves, PLAY NICE...): FireRed has no command for it; its
+    # damaging scripts hit the substitute and its status scripts fail on one (battle_scripts_1.s 536-538).
+    if flags.get('bypasssub'):
+        return None, 'goes through a SUBSTITUTE: FireRed has no command for it'
     other = sorted(set(raw_keys) - SAFE)
     if other:
         return None, 'fields FireRed has no command for: ' + ', '.join(other)
@@ -108,13 +113,19 @@ def effect_of(m, raw_keys=()):
     if selfv:
         return ('EFFECT_RECHARGE', None) if selfv == 'mustrecharge' else (None, f'self {selfv}')
     if vol:
-        return ('EFFECT_TRAP', None) if vol == 'partiallytrapped' else (None, f'volatile {vol}')
+        # FireRed's trap picks its line by the move (gTrappingMoves: BIND, WRAP, FIRE SPIN, CLAMP, WHIRLPOOL, SAND
+        # TOMB); an added trapping move needs a line of its own (MM-11): Class B.
+        return None, 'a trap: FireRed chooses its line by the move (gTrappingMoves); it needs its own line'
     if sec:
         if len(set(sec) - {'chance'}) != 1:
             return None, f'a secondary FireRed has no effect for ({sorted(sec)})'
         if sec.get('status'):
             if sec['status'] == 'psn' and crit:
                 return 'EFFECT_POISON_TAIL', None
+            # A move that thaws its frozen user (the simulator's defrost flag) is FLAME WHEEL's EFFECT_THAW_HIT when it
+            # burns (FireRed thaws the user only for that effect, battle_util.c 1315 and 1516); else it is left out.
+            if flags.get('defrost'):
+                return ('EFFECT_THAW_HIT', None) if sec['status'] == 'brn' else (None, 'thaws its user without a burn')
             return (STATUS_HIT[sec['status']], None) if sec['status'] in STATUS_HIT else (None, f"status {sec['status']}")
         if sec.get('volatileStatus') == 'confusion':
             return 'EFFECT_CONFUSE_HIT', None
@@ -153,6 +164,9 @@ def kings_rock_effects(fire_moves):
 def row(m, effect, sid, source, kings_rock=frozenset()):
     flags = m.get('flags') or {}
     fire = [FLAG[f] for f in sorted(flags) if f in FLAG]
+    # The sound flag is kept for SOUNDPROOF to read when it is built (FireRed lists sound moves by name).
+    if flags.get('sound'):
+        fire.append('FLAG_SOUND')
     # KING'S ROCK: as most of FireRed's own damaging moves with the same effect (MM-9: FireRed's items).
     if m.get('category') != 'Status' and effect in kings_rock:
         fire.append('FLAG_KINGS_ROCK_AFFECTED')
@@ -165,6 +179,8 @@ def row(m, effect, sid, source, kings_rock=frozenset()):
         'secondaryEffectChance': sec.get('chance', 0),
         'target': TARGET[m.get('target')], 'priority': m.get('priority') or 0,
         'flags': fire, 'showdown': sid, 'from': source,
+        # The name in the battle's lines, in capitals as FireRed writes its moves' (MM-11: the English name).
+        'name': m['name'].upper(),
     }
 
 

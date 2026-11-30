@@ -76,11 +76,11 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
     for id in p["moves"].as_array().ok_or("no moves")? {
         let id = id.as_str().unwrap_or("");
         // By Modern's table's Showdown id first (a move renamed later: HI JUMP KICK is highjumpkick), else the name.
-        let table = &battle::modern_table()["moves"];
+        let (table, added) = (&battle::modern_table()["moves"], &battle::modern_table()["added_moves"]);
         let name = all
             .moves
             .keys()
-            .find(|k| table[k.as_str()]["showdown"].as_str() == Some(id))
+            .find(|k| table[k.as_str()]["showdown"].as_str() == Some(id) || added[k.as_str()]["showdown"].as_str() == Some(id))
             .or_else(|| all.moves.keys().find(|k| norm(k.trim_start_matches("MOVE_")) == norm(id)))
             .ok_or_else(|| format!("no move {id}"))?;
         moves.push(name.clone());
@@ -162,6 +162,10 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if b.fury_cutter[s] != 0 {
         vol.insert("furycutter".into(), json!(1));
     }
+    // A recharge owed (STATUS2_RECHARGE, bit 22: HYPER BEAM's family), as the simulator's mustrecharge (MA-2).
+    if m.status2 & (1 << 22) != 0 {
+        vol.insert("mustrecharge".into(), json!(1));
+    }
     // A two-turn move between its turns (MB-8): the simulator's twoturnmove, and the move's own volatile (1 while
     // out of reach: DIG, DIVE, FLY, BOUNCE; none otherwise: SKULL BASH...).
     if let Some(id) = charging(b, s) {
@@ -212,8 +216,9 @@ fn events(lines: &[String]) -> Vec<String> {
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep).
-        // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too.
-        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") {
+        // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too, and so is a
+        // recharging turn (CANCELLER_RECHARGE: "... must recharge!", MA-2).
+        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!") {
             "cant"
         } else {
             continue;

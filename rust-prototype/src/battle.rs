@@ -80,6 +80,14 @@ pub fn modern_table() -> &'static serde_json::Value {
     TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/modern.json")).expect("Generated Modern data"))
 }
 
+/// MA-2's rows (data/modern-class-a.json, made with modern.json by tools/import_modern.py): the added moves that
+/// are one of FireRed's effects with numbers, as rows of FireRed's move table, compiled in. Modern only (MM-1):
+/// only BattleData::with_modern_numbers reads them.
+pub fn modern_class_a() -> &'static serde_json::Value {
+    static TABLE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| serde_json::from_str(include_str!("../data/modern-class-a.json")).expect("Generated Modern Class A rows"))
+}
+
 /// A move's numbers in Modern's table, as FireRed holds them: (power, accuracy, PP, type, priority). Showdown's
 /// "never misses" (accuracy null) is FireRed's accuracy 0, which the accuracy check passes without a draw
 /// (accuracy_roll_with). The type is None for a row whose type has no number yet (FAIRY's placeholder -1: CHARM,
@@ -129,7 +137,9 @@ fn modern_categories() -> &'static HashMap<String, Category> {
     static TABLE: std::sync::OnceLock<HashMap<String, Category>> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
         let mut out = HashMap::new();
-        for (id, mv) in modern_table()["moves"].as_object().expect("Modern moves") {
+        // FireRed's moves, then the added ones (MA-2: a Class A row is played under the split by its category).
+        let added = modern_table()["added_moves"].as_object().into_iter().flatten();
+        for (id, mv) in modern_table()["moves"].as_object().expect("Modern moves").iter().chain(added) {
             let category = match mv["category"].as_str() {
                 Some("Physical") => Category::Physical,
                 Some("Special") => Category::Special,
