@@ -538,6 +538,22 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
+def made(mdl, bones, stairs):
+    """RC-11n, the one place the importer decides how a part is made: its triangles (stairs without their home
+    room's wall, RC-16b), their extent, and the quarter turns that make its front (stairs: its entry) look south.
+    The side it then faces in the room is the plan's (room-plans.json), never decided here. Selection, the count and
+    the cut all call this, so the part is fitted in the frame it is made in."""
+    drop = wall_parts(mdl, bones[0]) if stairs else []
+    tris = mdl.triangles(bones, drop)
+    pts = [t[2][0][v] for t in tris for v in t[1]]
+    if not pts:
+        return tris, None, 0, drop
+    e = ([min(p[0] for p in pts), max(p[0] for p in pts)], [min(p[1] for p in pts), max(p[1] for p in pts)],
+         [min(p[2] for p in pts), max(p[2] for p in pts)])
+    q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
+    return tris, e, q, drop
+
+
 def stairs_entry(model, tris, e):
     """Quarter turns so the side one steps on from faces south: for stairs going up the lowest edge, for stairs
     going down (below the floor) the highest."""
@@ -808,6 +824,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 big = max(mine, key=lambda p: p["size"][0] * p["size"][1])
                 kinds[kind] = (big["size"][0], big["size"][1], kinds[kind][2])
         boxes = {p["kind"]: (p["group"], p["side"]) for p in laid if p.get("group")}
+        # The side each kind's largest piece faces, as the plan lays it (written to the manifest for the test).
+        sides = {}
+        for p in sorted(laid, key=lambda p: p["size"][0] * p["size"][1]):
+            sides[p["kind"]] = p["side"]
         if missing:
             log(f"rooms: {name}: not built, fixtures with no named kind: {missing}")
             continue
@@ -848,7 +868,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 e = mdl.extent([bone])
                 under = support(mdl, bone, e)
                 ext = mdl.extent([bone] + ([under] if under is not None else []))
-                sqh = squeeze(ext, front_of(mdl, ext, room_box(mdl)), want)
+                _, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs)
+                sqh = squeeze(ext_h, qh, want)
                 sc = min(sqh[0], sqh[1])
                 if info["class"] == "piece" and sc < 0.5:
                     scaled.append((name, kind, round(sqh[0], 2), round(sqh[1], 2)))  # named by hand: counted like any other
@@ -887,8 +908,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             for rank, bone, e in mdl.candidates(words, stairs, names):
                                 if e[1][0] > 150:
                                     continue
-                                q = front_of(mdl, e, box)
-                                sq = squeeze(e, q, gbox)
+                                _, e_m, q, _ = made(mdl, [bone], False)
+                                sq = squeeze(e_m, q, gbox)
                                 if not sq[2]:
                                     continue
                                 tris = turned(mdl.triangles([bone]), q, ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2))
@@ -946,8 +967,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             if info["class"] == "piece" and ext[1][0] >= 20:
                                 continue  # RC-13b: a top whose base is the room's own shell is no piece alone
                             # The orientation the piece is made in: stairs face their entry, the rest by front_of.
-                            q = stairs_entry(mdl, mdl.triangles([bone]), ext) if stairs else front_of(mdl, ext, box)
-                            sq = squeeze(ext, q, cells)
+                            _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs)
+                            if ext_m is None:
+                                continue
+                            sq = squeeze(ext_m, q, cells)
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
@@ -966,8 +989,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 if not found and nearest:
                     item, place = nearest
                     if item[6] < 0.5:
-                        e_ = item[3]
-                        q_ = front_of(item[1], e_, room_box(item[1]))
+                        _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs)
                         sx_, sz_, _ = squeeze(e_, q_, want)
                         found = item[1:] + (place + f", none fits: squeezed to width {sx_:.2f}, depth {sz_:.2f}, height kept, counted",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
@@ -1003,14 +1025,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 log(f"rooms: {name}: {kind} is drawn with {into} as one piece (RC-13)")
                 continue
             bones = [bone] + ([ch["under"]] if ch["under"] is not None else [])
-            drop = wall_parts(mdl, bone) if stairs else []
-            e = mdl.extent(bones)
-            tris = mdl.triangles(bones, drop)
+            tris, e, q, drop = made(mdl, bones, stairs)
             if drop:
-                pts = [t[2][0][v] for t in tris for v in t[1]]
-                e = ([min(p[0] for p in pts), max(p[0] for p in pts)], [min(p[1] for p in pts), max(p[1] for p in pts)], [min(p[2] for p in pts), max(p[2] for p in pts)])
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
-            q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
             tris = turned(tris, q, centre)
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
@@ -1032,6 +1049,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 hw, hd = (max(xs) - min(xs)) * 0.2, (max(zs) - min(zs)) * 0.2
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
+            item["side"] = sides.get(kind, "south")
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True

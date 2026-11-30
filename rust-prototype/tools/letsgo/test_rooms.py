@@ -131,6 +131,24 @@ class Rules(unittest.TestCase):
         self.assertFalse(fits, "squeezed past a half: not a fit, never turned to fit")
         self.assertEqual(self.R.squeeze(tv, 1, (0.92, 0.92))[:2], (min(1.0, 0.92 / 0.96), min(1.0, 0.92 / 2.05)))
 
+    def test_every_piece_is_made_for_the_side_the_plan_lays_it(self):
+        # RC-11n: over the last room import (if there is one here), every piece's side is the plan's side for its kind.
+        manifest = os.environ.get("ROOMS_MANIFEST", os.path.join(PROTO, "..", "..", "rooms-target", "import-all", "letsgo", "rooms", "rooms.json"))
+        if not os.path.exists(manifest):
+            self.skipTest("no room import here")
+        made = load("room-plans.json")["rooms"]
+        with open(manifest, encoding="utf-8") as f:
+            rooms = json.load(f)["rooms"]
+        checked = 0
+        for name, room in rooms.items():
+            for kind, item in room["pieces"].items():
+                if "joined_into" in item or kind not in [p["kind"] for p in made.get(name, [])]:
+                    continue
+                biggest = sorted((p for p in made[name] if p["kind"] == kind), key=lambda p: p["size"][0] * p["size"][1])[-1]
+                self.assertEqual(item.get("side"), biggest["side"], (name, kind))
+                checked += 1
+        self.assertGreater(checked, 100)
+
     def test_mirrored_keeps_faces_out(self):
         cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
         out = self.R.mirrored([(0, (0, 1, 2), cols, [(1.0, 0.0, 0.0)] * 3)], 0.0)
