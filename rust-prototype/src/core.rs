@@ -1252,7 +1252,7 @@ impl State {
     /// field_control_avatar.c:UpdatePoisonStepCounter and
     /// field_poison.c:DoPoisonFieldEffect/FaintFromFieldPoison. The caller
     /// supplies the map-type exclusion because map headers remain importer-owned.
-    pub fn field_poison_step(&mut self, secret_base: bool) -> Result<FieldPoison, String> {
+    pub fn field_poison_step(&mut self, data: &Data, secret_base: bool) -> Result<FieldPoison, String> {
         if secret_base {
             return Ok(FieldPoison::default());
         }
@@ -1270,9 +1270,8 @@ impl State {
             mon.hp = mon.hp.saturating_sub(1);
             result.poisoned += 1;
             if mon.hp == 0 {
-                // FRIENDSHIP_EVENT_FAINT_OUTSIDE_BATTLE = {-5, -5, -10}.
-                let loss = if mon.friendship >= 200 { 10 } else { 5 };
-                mon.friendship = mon.friendship.saturating_sub(loss);
+                // FRIENDSHIP_EVENT_FAINT_OUTSIDE_BATTLE ({-5, -5, -10}): the one rule.
+                mon.adjust_friendship(data, FriendshipEvent::FaintOutsideBattle);
                 mon.status = 0;
                 result.fainted.push(index);
             }
@@ -1754,10 +1753,10 @@ mod repel_tests {
             state.party.push(mon);
         }
         for expected in 1..=4 {
-            assert_eq!(state.field_poison_step(false).unwrap(), Default::default());
+            assert_eq!(state.field_poison_step(&data, false).unwrap(), Default::default());
             assert_eq!(state.events.var_get(0x4022).unwrap(), expected);
         }
-        let result = state.field_poison_step(false).unwrap();
+        let result = state.field_poison_step(&data, false).unwrap();
         assert_eq!(result.poisoned, 2);
         assert_eq!(result.fainted, [1]);
         assert_eq!(state.events.var_get(0x4022).unwrap(), 0);
@@ -1769,7 +1768,7 @@ mod repel_tests {
         assert_eq!(state.party[2].hp, 3);
 
         state.events.var_set(0x4022, 4).unwrap();
-        assert_eq!(state.field_poison_step(true).unwrap(), Default::default());
+        assert_eq!(state.field_poison_step(&data, true).unwrap(), Default::default());
         assert_eq!(state.events.var_get(0x4022).unwrap(), 4);
     }
 
@@ -2156,5 +2155,37 @@ mod friendship_tests {
         low.add_friendship(&data, -10);
         assert_eq!(low.friendship, 0);
         assert_eq!([3, 5, 2, -5].map(|d| soothe_bell_delta(d, true)), [4, 7, 3, -5]);
+    }
+
+    /// No place outside the core rule writes a friendship number: every change goes through `adjust_friendship` (an event's
+    /// numbers) or `add_friendship` (an item's own), which hold the SOOTHE BELL, the LUXURY BALL and the limits once.
+    /// Searches the game's source, outside its tests, for an assignment to a `.friendship` field. (A `--check`'s starting value
+    /// says so on its line.)
+    #[test]
+    fn no_place_outside_the_core_rule_writes_a_friendship_number() {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir("src").unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            // The code before the file's tests.
+            let code = text.split("#[cfg(test)]").next().unwrap_or("");
+            for (n, line) in code.lines().enumerate() {
+                let line = line.trim();
+                if line.starts_with("//") {
+                    continue;
+                }
+                let Some(at) = line.find(".friendship") else { continue };
+                let rest = line[at + ".friendship".len()..].trim_start();
+                let writes = rest.starts_with("+=") || rest.starts_with("-=") || (rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>"));
+                // A battle Mon's copy of the party's value, set when it is made (`friendship = Some(..)`), is not a change.
+                if writes && !rest.contains("Some(") && !line.contains("self.friendship = friendship.clamp(0, 255)") && !line.contains("a check's starting value") {
+                    found.push(format!("{}:{}: {line}", path.display(), n + 1));
+                }
+            }
+        }
+        assert!(found.is_empty(), "friendship written outside the core rule: {found:?}");
     }
 }

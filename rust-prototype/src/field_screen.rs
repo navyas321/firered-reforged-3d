@@ -1591,7 +1591,10 @@ pub(super) fn update(
                 return;
             }
             if !firered_native_prototype::encounter::forced_movement(behavior) {
-                let poison = match session.state.field_poison_step(secret_base) {
+                let poison = match {
+                    let Session { data, state, .. } = &mut *session;
+                    state.field_poison_step(data, secret_base)
+                } {
                     Ok(result) => result,
                     Err(e) => {
                         session.error = format!("Original field poison unavailable: {e}");
@@ -2918,7 +2921,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         session.state.party.truncate(1);
         session.state.party[0].hp = 1;
         session.state.party[0].status = 1 << 3;
-        session.state.party[0].friendship = 200;
+        session.state.party[0].friendship = 200; // a check's starting value, not a change
         session.state.money = 3000;
         session.state.respawn = 2;
         session.state.events.var_set(0x4022, 4)?;
