@@ -45,11 +45,11 @@ def wanted(table):
 
 def named_clips(pack_path):
     """The pack's clips by name; a second look of a person (tr0031_02_karate) holds none of its own and moves
-    with its first look's clips (tr0031_00_karate)."""
-    named = anim_names.resolve(gfpak.read(pack_path))
+    with its first look's clips (tr0031_00_karate). The names are the pack config's own (anim_names, BL-3124)."""
+    named = anim_names.resolve(gfpak.read(pack_path), gfpak.name_hashes(pack_path))
     base = os.path.join(os.path.dirname(pack_path), os.path.basename(pack_path)[:7] + '00' + os.path.basename(pack_path)[9:])
     if not named and base != pack_path and os.path.exists(base):
-        named = anim_names.resolve(gfpak.read(base))
+        named = anim_names.resolve(gfpak.read(base), gfpak.name_hashes(base))
     return named
 
 
