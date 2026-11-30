@@ -26,7 +26,7 @@ def test_the_table_loads():
 
 
 def test_a_missing_table_stops_the_import():
-    """BL-3134: 0.7.6's Setup carried the scripts but not model_tuning.json, and the import ran without a word with no
+    """BL-3135: 0.7.6's Setup carried the scripts but not model_tuning.json, and the import ran without a word with no
     corrections. The table's own place missing is an error; another path given that is not there still reads empty."""
     with tempfile.TemporaryDirectory() as d:
         absent = os.path.join(d, 'model_tuning.json')

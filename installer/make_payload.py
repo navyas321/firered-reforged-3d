@@ -159,7 +159,7 @@ def letsgo_files():
     """Every file of the Let's Go import that travels in Setup: the repository's own files in tools/letsgo (git's list,
     so a data file a script reads from beside itself, such as the fine-tune table model_tuning.json, cannot be left
     out by a name or a pattern), but not the Blender preview scripts (render_*), which are not part of the import.
-    0.7.6 copied only *.py and Setup's import ran without the table (BL-3134)."""
+    0.7.6 copied only *.py and Setup's import ran without the table (BL-3135)."""
     out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo'], capture_output=True, text=True, check=True).stdout
     files = [PROTO / line for line in out.splitlines() if line and '/' not in line[len('tools/letsgo/'):]]
     files = [f for f in files if not f.name.startswith('render_')]
@@ -177,7 +177,7 @@ def stage_import_tools():
     wanted = letsgo_files()
     for f in wanted:
         shutil.copy2(f, tools / 'letsgo' / f.name)
-    # The staged folder holds every one of them (BL-3134): a Setup whose import lacks a file it reads is not made.
+    # The staged folder holds every one of them (BL-3135): a Setup whose import lacks a file it reads is not made.
     staged = {f.name for f in (tools / 'letsgo').iterdir() if f.is_file()}
     lost = sorted(f.name for f in wanted if f.name not in staged)
     if lost:
