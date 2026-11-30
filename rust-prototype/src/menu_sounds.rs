@@ -6,21 +6,63 @@
 use super::*;
 use super::sound_device::SoundPlayer;
 
-/// The hook a key press on an open menu asks for: the cursor (arrows, W A S D, the group and tab keys), a confirm
-/// (Space, Enter) or a back (Escape, Tab, Backspace). None for every other key.
+/// The hook a key press on an open menu asks for: a confirm (Space, Enter) or a back (Escape, Tab, Backspace). The
+/// cursor is not here: its sound follows a changed selection (`moved`), not a key.
 pub(super) fn hook_for(key: KeyCode) -> Option<&'static str> {
     match key {
-        KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD | KeyCode::KeyQ | KeyCode::KeyE => Some("menu.cursor"),
         KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => Some("menu.confirm"),
         KeyCode::Escape | KeyCode::Tab | KeyCode::Backspace => Some("menu.back"),
         _ => None,
     }
 }
 
+/// FireRed's ListMenuChangeSelection plays the cursor sound when the selection CHANGED: a press that moves nothing (the
+/// end of a list that does not wrap, a refused move) is silent. One rule for every screen made of the menu parts: the
+/// screen's selection as text, this frame against the last, while the same windows are open, and not on the frame after
+/// a confirm or back (that press has its own sound).
+pub(super) fn moved(before: &str, now: &str, same_windows: bool, covered: bool) -> bool {
+    same_windows && !covered && before != now
+}
+
+/// What every screen has selected, as one text: the start menu, the bag (pocket, cursors, mode), the team (cursor, mode),
+/// the Pokedex (cursor, tab), the boxes, OPTION's row and the launcher.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn selection(
+    menu: &super::start_menu::StartMenu,
+    bag: &super::bag_screen::BagScreen,
+    team: &super::team_screen::Team,
+    dex: &super::pokedex_screen::PokedexScreen,
+    boxes: &super::boxes_screen::BoxesScreen,
+    row: usize,
+    launcher: &super::launcher::Launcher,
+) -> String {
+    format!(
+        "{}|{}/{:?}/{:?}|{}/{:?}/{:?}|{}/{}|{}/{:?}/{:?}|{}|{}",
+        menu.selection(),
+        bag.pocket,
+        bag.cursors,
+        bag.mode,
+        team.cursor,
+        team.picked,
+        team.mode,
+        dex.cursor,
+        dex.tab,
+        boxes.box_id,
+        boxes.cursor,
+        boxes.actions,
+        row,
+        launcher.selection()
+    )
+}
+
 /// What the system saw last frame.
 #[derive(Default)]
 pub(super) struct Seen {
     windows: bool,
+    shape: [bool; 8],
+    selection: String,
+    /// A confirm or back was pressed last frame.
+    covered: bool,
 }
 
 /// Runs ahead of the input handlers, so a screen is still open on the frame its closing key arrives.
@@ -28,6 +70,7 @@ pub(super) struct Seen {
 pub(super) fn update(
     keys: Res<ButtonInput<KeyCode>>,
     p: Res<Preferences>,
+    pad: Res<super::gamepad::Pad>,
     (menu, bag, team, card, dex, boxes, launcher): (
         Res<super::start_menu::StartMenu>,
         Res<super::bag_screen::BagScreen>,
@@ -42,36 +85,73 @@ pub(super) fn update(
 ) {
     // The windows that open on the field (the launcher is the title: FireRed's makes no opening sound).
     let windows = menu.open || bag.open || team.open || card.open || dex.open || boxes.open || p.menu;
+    let shape = [menu.open, bag.open, team.open, card.open, dex.open, boxes.open, p.menu, launcher.open];
+    let now = selection(&menu, &bag, &team, &dex, &boxes, pad.row, &launcher);
     if windows && !seen.windows {
         sound.sounds.hook("menu.open");
+    } else if moved(&seen.selection, &now, shape == seen.shape && (windows || launcher.open), seen.covered) {
+        sound.sounds.hook("menu.cursor");
     }
-    seen.windows = windows;
+    let mut pressed = false;
     if windows || launcher.open {
         for key in keys.get_just_pressed() {
             if let Some(hook) = hook_for(*key) {
                 sound.sounds.hook(hook);
+                pressed = true;
             }
         }
     }
+    seen.windows = windows;
+    seen.shape = shape;
+    seen.selection = now;
+    seen.covered = pressed;
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::bag_screen::{BagScreen, Press};
     use super::*;
 
     #[test]
-    fn the_keys_of_a_menu_are_the_cursor_a_confirm_or_a_back() {
-        for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyQ, KeyCode::KeyE] {
-            assert_eq!(hook_for(k), Some("menu.cursor"), "{k:?}");
-        }
+    fn a_confirm_or_a_back_has_its_sound_and_the_cursor_follows_the_selection() {
         for k in [KeyCode::Space, KeyCode::Enter, KeyCode::NumpadEnter] {
             assert_eq!(hook_for(k), Some("menu.confirm"), "{k:?}");
         }
         for k in [KeyCode::Escape, KeyCode::Tab, KeyCode::Backspace] {
             assert_eq!(hook_for(k), Some("menu.back"), "{k:?}");
         }
-        assert_eq!(hook_for(KeyCode::KeyZ), None);
-        assert_eq!(hook_for(KeyCode::F25), None);
+        // No key makes the cursor sound by itself.
+        for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyW, KeyCode::KeyZ, KeyCode::F25] {
+            assert_eq!(hook_for(k), None, "{k:?}");
+        }
+        assert!(moved("a", "b", true, false));
+        assert!(!moved("a", "a", true, false));
+        assert!(!moved("a", "b", false, false), "a screen opening or closing is not a move");
+        assert!(!moved("a", "b", true, true), "the frame after a confirm or back has that press's sound");
+    }
+
+    /// The rule on a real screen: a press at the end of a list that does not move the cursor changes nothing the sound
+    /// rule looks at; a real move changes it (the bag's list with one item cannot move; with three it can).
+    #[test]
+    fn a_press_that_moves_nothing_is_silent_and_a_real_move_sounds() {
+        let menu = super::super::start_menu::StartMenu::default();
+        let team = super::super::team_screen::Team::default();
+        let dex = super::super::pokedex_screen::PokedexScreen::default();
+        let launcher = super::super::launcher::Launcher::default();
+        let boxes = super::super::boxes_screen::BoxesScreen::default();
+        let mut bag = BagScreen::default();
+        bag.open_bag();
+        let item = Some(("POTION", 5));
+        let sel = |b: &BagScreen| selection(&menu, b, &team, &dex, &boxes, 0, &launcher);
+        let before = sel(&bag);
+        bag.press(Press::Down, 1, item, "");
+        assert!(!moved(&before, &sel(&bag), true, false), "one item: the cursor cannot move, nothing sounds");
+        bag.press(Press::Down, 3, item, "");
+        assert!(moved(&before, &sel(&bag), true, false), "three items: a real move sounds");
+        // The cursor sound is the table's SE_SELECT, and a move asks the player for exactly one.
+        let mut sounds = firered_native_prototype::sound::Sounds::new(None);
+        sounds.hook("menu.cursor");
+        assert_eq!(sounds.requests().len(), 1);
     }
 
     /// Every hook this module asks for is in the table and is FireRed's SE_SELECT or SE_WIN_OPEN: no sound of its own.
