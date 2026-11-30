@@ -1495,6 +1495,14 @@ impl Battle {
             special_by: [1, 0],
         }
     }
+    /// No battle: the battle screen's value while none is open, never shown (every battle the screen opens is given it:
+    /// the story's, a wild one, the rival practice battle built from the save; BL-3113). Battle::new's fixed first
+    /// pairing stays for tests only.
+    pub fn none(data: &Data) -> Self {
+        let mut b = Self::new(data, 0);
+        b.log.clear();
+        b
+    }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
         let p_name = player_mon.name.to_uppercase();
         let r_name = rival_mon.name.to_uppercase();

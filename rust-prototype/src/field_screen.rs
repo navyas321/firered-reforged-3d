@@ -336,45 +336,81 @@ pub(super) fn decode_pages(raw: &str, strings: &[String]) -> Result<Vec<String>,
         .collect())
 }
 
+/// A trainer's Pokémon as the battle takes them, in order (trainer_parties.h): its kinds at their levels with the fixed
+/// IVs and its own moves; the Oak's-lab rivals with the battle data's rival personality (their first-battle tutorial).
+/// The story's trainer battles and the rival practice battle share it (BL-3113, D-296 RB-1).
+pub(super) fn trainer_foes(
+    battle_data: &firered_native_prototype::battle::Data,
+    data: &firered_native_prototype::core::Data,
+    trainer: u16,
+) -> Result<(firered_native_prototype::core::Trainer, std::collections::VecDeque<firered_native_prototype::battle::Mon>), String> {
+    let t = data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
+    let kind_key = |id: u16| super::models::species_key(data, id);
+    let names = |id: u16| super::team_screen::species_name(data, id);
+    let personalities: Vec<u32> = if matches!(trainer, 326..=328) { vec![battle_data.rival_personality; t.party.len()] } else { t.personalities(names) };
+    let mut foes = std::collections::VecDeque::new();
+    for ((kind, level, iv, _item, moves), personality) in t.party.iter().zip(personalities) {
+        let key = kind_key(*kind);
+        let index = battle_data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&key)).ok_or_else(|| format!("Trainer {trainer}'s {key} is not battle-ready"))?;
+        let fixed = u16::from(*iv) * 31 / 255;
+        let mut mon = firered_native_prototype::battle::Mon::create_at_level(battle_data, index, u16::from(*level), [fixed; 6], [0; 6], personality);
+        if !moves.is_empty() {
+            let names: Vec<String> = moves.iter().filter_map(|m| data.ids.iter().find(|(k, v)| **v == *m && k.starts_with("MOVE_")).map(|(k, _)| k.clone())).collect();
+            if names.iter().any(|m| !battle_data.moves.contains_key(m)) {
+                return Err(format!("Trainer {trainer}'s moves are not battle-ready"));
+            }
+            mon.pp = names.iter().map(|m| battle_data.moves[m].pp).collect();
+            mon.moves = names;
+        }
+        foes.push_back(mon);
+    }
+    Ok((t, foes))
+}
+
+/// The first team Pokémon with HP above 0, as the battle takes it (its slot and battle copy).
+pub(super) fn first_usable(
+    battle_data: &firered_native_prototype::battle::Data,
+    data: &firered_native_prototype::core::Data,
+    party: &[firered_native_prototype::core::Pokemon],
+) -> Result<(usize, firered_native_prototype::battle::Mon), String> {
+    let slot = party.iter().position(|p| p.hp != 0).ok_or("Trainer battle requires a usable party Pokémon")?;
+    Ok((slot, firered_native_prototype::battle::Mon::from_pokemon(battle_data, data, &party[slot])?))
+}
+
+/// The rival practice battle ("Rival battle", B / Y; BL-3113, D-296 RB-1 to RB-3): the first team Pokémon with HP above
+/// 0 against the first Pokémon of the lab rival FireRed pairs with the recorded starter (starter::rival_trainer; trainer
+/// 326 when none is recorded), built as start_trainer_battle builds the story's, with the first battle's tutorial gates.
+/// Nothing is changed in the save: no POKeDEX mark, no random number drawn. Err with the line to show when no team
+/// Pokémon can battle.
+pub(super) fn practice_rival(
+    battle_data: &firered_native_prototype::battle::Data,
+    data: &firered_native_prototype::core::Data,
+    state: &firered_native_prototype::core::State,
+) -> Result<firered_native_prototype::battle::Battle, String> {
+    if !state.party.iter().any(|p| p.hp != 0) {
+        return Err(PRACTICE_NO_TEAM.into());
+    }
+    let trainer = firered_native_prototype::starter::rival_trainer(data, state).unwrap_or(326);
+    let (_, mut foes) = trainer_foes(battle_data, data, trainer)?;
+    let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
+    let (_, player_mon) = first_usable(battle_data, data, &state.party)?;
+    let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
+    battle.split = state.rules().split;
+    battle.flags = 0;
+    Ok(battle)
+}
+/// RB-3's line: no team Pokémon can battle, so no practice battle opens.
+pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team that can battle.";
+
 fn start_trainer_battle(
     field: &mut Field,
     battle: &mut super::battle_screen::Screen,
     session: &mut Session,
     trainer: u16,
 ) -> Result<(), String> {
-    let t = session.data.trainer(trainer).cloned().ok_or_else(|| format!("Trainer {trainer} is not in the game data"))?;
-    let kind_key = |id: u16| super::models::species_key(&session.data, id);
-    let names = |id: u16| super::team_screen::species_name(&session.data, id);
-    // The Oak's-lab rivals keep the battle data's rival personality (their first-battle tutorial).
-    let personalities: Vec<u32> = if matches!(trainer, 326..=328) { vec![battle.data.rival_personality; t.party.len()] } else { t.personalities(names) };
-    let mut foes = std::collections::VecDeque::new();
-    for ((kind, level, iv, _item, moves), personality) in t.party.iter().zip(personalities) {
-        let key = kind_key(*kind);
-        let index = battle.data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&key)).ok_or_else(|| format!("Trainer {trainer}'s {key} is not battle-ready"))?;
-        let fixed = u16::from(*iv) * 31 / 255;
-        let mut mon = firered_native_prototype::battle::Mon::create_at_level(&battle.data, index, u16::from(*level), [fixed; 6], [0; 6], personality);
-        if !moves.is_empty() {
-            let names: Vec<String> = moves.iter().filter_map(|m| session.data.ids.iter().find(|(k, v)| **v == *m && k.starts_with("MOVE_")).map(|(k, _)| k.clone())).collect();
-            if names.iter().any(|m| !battle.data.moves.contains_key(m)) {
-                return Err(format!("Trainer {trainer}'s moves are not battle-ready"));
-            }
-            mon.pp = names.iter().map(|m| battle.data.moves[m].pp).collect();
-            mon.moves = names;
-        }
-        foes.push_back(mon);
-    }
+    let (t, mut foes) = trainer_foes(&battle.data, &session.data, trainer)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
-    let party_slot = session
-        .state
-        .party
-        .iter()
-        .position(|p| p.hp != 0)
-        .ok_or("Trainer battle requires a usable party Pokémon")?;
-    let player_mon = firered_native_prototype::battle::Mon::from_pokemon(
-        &battle.data,
-        &session.data,
-        &session.state.party[party_slot],
-    )?;
+    let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
     session.state.pokedex.set_seen(t.party[0].0, first.personality)?;
     battle.battle = firered_native_prototype::battle::Battle::from_matchup(
         &battle.data,

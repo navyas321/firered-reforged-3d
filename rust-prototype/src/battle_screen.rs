@@ -109,9 +109,18 @@ pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Sess
         .collect()
 }
 impl Screen {
+    /// The rival practice battle ("Rival battle", B / Y; BL-3113, D-296 RB-1 to RB-3): opened from the save, a practice
+    /// one (not integrated: nothing gained or lost, RESTART and RETURN). With no team Pokémon able to battle it does not
+    /// open and the line to show comes back.
+    pub fn practice(session: &super::persistence::Session) -> Result<Self, String> {
+        let mut screen = Self::new(false);
+        screen.battle = super::field_screen::practice_rival(&screen.data, &session.data, &session.state)?;
+        screen.active = true;
+        Ok(screen)
+    }
     pub fn new(active: bool) -> Self {
         let data = Data::source();
-        let battle = Battle::new(&data, 0x1234);
+        let battle = Battle::none(&data);
         Self {
             active,
             integrated: false,
@@ -204,7 +213,11 @@ impl Screen {
                 if self.integrated {
                     self.error = "A world battle cannot be restarted.".into();
                 } else {
-                    self.battle = Battle::new(&self.data, 0x1234);
+                    // RESTART: the same pairing again, from the save as it stands (unchanged by the practice battle).
+                    match super::field_screen::practice_rival(&self.data, &session.data, &session.state) {
+                        Ok(battle) => self.battle = battle,
+                        Err(e) => self.error = e,
+                    }
                 }
             }
             Action::Close => {
@@ -848,8 +861,9 @@ pub(super) fn draw(
                 screen.battle.mons[1].name, screen.battle.mons[1].level
             ))
         } else {
-            "Charmander: Hardy, IVs 31 / EVs 0. Rival Squirtle: original trainer-generated stats."
-                .into()
+            // The practice battle's two Pokémon (BL-3113): the player's own, and the lab rival's.
+            let [mine, rival] = [&screen.battle.mons[0], &screen.battle.mons[1]];
+            format!("{} Lv. {}: your team's own. Rival {} Lv. {}: original trainer-generated stats.", mine.name, mine.level, rival.name, rival.level)
         };
     }
     let grey = super::ui_tokens::BATTLE_INK_OFF;
@@ -1048,6 +1062,68 @@ pub(super) fn replay(
 #[cfg(test)]
 mod tests {
     use super::{button_exists, Action};
+
+    /// A new game's session (nothing on disk) with the quick start's starter `choice` (0 BULBASAUR, 1 CHARMANDER, 2
+    /// SQUIRTLE), or none.
+    fn session(choice: Option<usize>) -> super::super::persistence::Session {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let path = std::env::temp_dir().join(format!("fr3d-practice-{}-{choice:?}-none.json", std::process::id()));
+        let mut s = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        if let Some(c) = choice {
+            super::super::slice_start::give(&mut s, c).unwrap();
+        }
+        s
+    }
+
+    /// BL-3113 (D-296 RB-1, RB-2): the "Rival battle" opens with the player's own starter against the lab rival FireRed
+    /// pairs with it, and its first line names both; RESTART builds the same pairing; nothing in the save changes.
+    #[test]
+    fn the_rival_battle_is_the_players_own_starter_against_its_rival() {
+        for (choice, mine, rival) in [(0, "BULBASAUR", "CHARMANDER"), (1, "CHARMANDER", "SQUIRTLE"), (2, "SQUIRTLE", "BULBASAUR")] {
+            let mut s = session(Some(choice));
+            let before = serde_json::to_string(&s.state).unwrap();
+            let mut screen = super::Screen::practice(&s).unwrap();
+            assert!(screen.active && !screen.integrated, "a practice battle");
+            let names = |b: &firered_native_prototype::battle::Battle| [b.mons[0].name.to_uppercase(), b.mons[1].name.to_uppercase()];
+            assert_eq!(names(&screen.battle), [mine.to_string(), rival.to_string()], "choice {choice}");
+            assert_eq!(screen.battle.log[0], format!("RIVAL sent out {rival}! Go, {mine}!"));
+            screen.battle.play(&screen.data, 0).unwrap();
+            screen.act(Action::Reset, &mut s);
+            assert!(screen.error.is_empty(), "{}", screen.error);
+            assert_eq!((names(&screen.battle), screen.battle.turn), ([mine.to_string(), rival.to_string()], 0), "RESTART: the same pairing, afresh");
+            assert_eq!(serde_json::to_string(&s.state).unwrap(), before, "nothing gained or lost");
+        }
+    }
+
+    /// RB-1, RB-3: the first team Pokémon with HP above 0 battles; with none, no battle opens and the line says so.
+    #[test]
+    fn the_first_pokemon_that_can_battle_and_none() {
+        let mut s = session(Some(1));
+        let pidgey = {
+            let super::super::persistence::Session { data, state, .. } = &mut s;
+            let mon = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, data.ids["SPECIES_PIDGEY"], 4, 32, None, firered_native_prototype::core::OtId::Player, state.trainer_id).unwrap();
+            state.give_mon(data, mon).unwrap();
+            state.party[0].hp = 0;
+            state.party[1].species
+        };
+        let screen = super::Screen::practice(&s).unwrap();
+        assert_eq!(screen.battle.mons[0].name.to_uppercase(), "PIDGEY", "{pidgey}");
+        assert_eq!(screen.battle.mons[1].name.to_uppercase(), "SQUIRTLE", "still CHARMANDER's rival");
+        s.state.party[1].hp = 0;
+        assert_eq!(super::Screen::practice(&s).err().as_deref(), Some(super::super::field_screen::PRACTICE_NO_TEAM));
+        assert_eq!(super::Screen::practice(&session(None)).err().as_deref(), Some(super::super::field_screen::PRACTICE_NO_TEAM));
+    }
+
+    /// D-296: Battle::new (the first prototype's fixed CHARMANDER against SQUIRTLE) is for tests: the battle screen
+    /// never calls it.
+    #[test]
+    fn the_battle_screen_never_builds_the_fixed_pairing() {
+        let source = include_str!("battle_screen.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        assert!(!code.contains("Battle::new("), "battle_screen.rs calls Battle::new outside its tests");
+        assert!(!include_str!("main.rs").contains("Battle::new("));
+    }
 
     /// CB-4: a direct button first moves the highlight; only the same button again forgets.
     #[test]

@@ -223,6 +223,8 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     // A save from before this version: its Pokemon are owed the moves they passed in 0.4.0 (once).
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
     let actor_data = firered_native_prototype::actors::Data::source();
+    // A save from before 0.7.4: the starter choice it never recorded is worked out, and its lab put right (BL-3113).
+    firered_native_prototype::starter::settle(data, &actor_data, &mut saved.state)?;
     for (map_id, templates) in &saved.actors {
         let definitions = actor_data.maps.get(map_id).ok_or("Unsupported saved actor map")?;
         let map = world.maps.iter().find(|m| &m.id == map_id).ok_or("Unsupported saved actor map")?;
@@ -712,6 +714,41 @@ mod tests {
 
     fn world() -> World {
         World::load(Path::new("data/world.json")).unwrap()
+    }
+
+    /// BL-3113 (D-296 RB-4, RB-5): a save made before 0.7.4 by the quick start (the choice never recorded, the rival's
+    /// ball wrong for CHARMANDER and SQUIRTLE) loads with VAR_STARTER_MON set and the lab right; a new quick start
+    /// records both itself.
+    #[test]
+    fn an_older_quick_start_save_loads_with_its_starter_recorded() {
+        use firered_native_prototype::starter::{VAR_STARTER_MON, ball_flag};
+        let world = world();
+        let actors = firered_native_prototype::actors::Data::source();
+        for (choice, var, old_rival_ball) in [(0, 0, 0x2A), (1, 2, 0x28), (2, 1, 0x29)] {
+            let save = std::env::temp_dir().join(format!("fr3d-starter-{}-{choice}.json", std::process::id()));
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 5);
+            super::super::slice_start::give(&mut session, choice).unwrap();
+            assert_eq!(session.state.events.var_get(VAR_STARTER_MON).unwrap(), var, "give() records it");
+            // As 0.7.3's quick start left it.
+            session.state.events.var_set(VAR_STARTER_MON, 0).unwrap();
+            for kind in firered_native_prototype::starter::BY_VAR {
+                session.state.events.flag_clear(ball_flag(&actors, kind).unwrap());
+            }
+            let mine = firered_native_prototype::starter::BY_VAR[usize::from(var)];
+            session.state.events.flag_set(ball_flag(&actors, mine).unwrap());
+            session.state.events.flag_set(old_rival_ball);
+            session.save_now(&game).unwrap();
+            let mut again = Game::new(&world, "pallet");
+            let loaded = Session::open(save.clone(), true, &mut again, &world);
+            assert!(loaded.error.is_empty(), "{}", loaded.error);
+            assert_eq!(loaded.state.events.var_get(VAR_STARTER_MON).unwrap(), var, "choice {choice}");
+            let rival = firered_native_prototype::starter::RIVAL_BY_VAR[usize::from(var)];
+            for kind in firered_native_prototype::starter::BY_VAR {
+                assert_eq!(loaded.state.events.flag_get(ball_flag(&actors, kind).unwrap()), kind == mine || kind == rival, "choice {choice}: {kind}");
+            }
+            let _ = std::fs::remove_file(save);
+        }
     }
 
     // Test 11: real v0.2.0 saves (format 1) still load: team, bag, Pokédex, money, position.

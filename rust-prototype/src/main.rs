@@ -1237,7 +1237,11 @@ fn input(
         p.speed_hint.left -= time.delta_secs();
     }
     if keys.just_pressed(KeyCode::KeyB) && !p.menu && p.battle_slice && !battle.active {
-        *battle = battle_screen::Screen::new(true);
+        // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
+        match battle_screen::Screen::practice(&session) {
+            Ok(practice) => *battle = practice,
+            Err(line) => session.notice = Some((line, 4.)),
+        }
     }
     let grab = p.third_person && p.captured && !p.menu && !battle.active && window.0.focused;
     window.1.visible = !grab;
