@@ -69,6 +69,15 @@ names = {
     'girl': name_list(src, 'sFemaleNameChoices', inc),
     'rival': name_list(src, 'sRivalNameChoices', inc),
 }
+# Where a new game begins (new_game.c WarpToPlayersRoom: SetWarpDestination(MAP_GROUP(m), MAP_NUM(m), -1, x, y)), the
+# map by its folder name (data/maps/<name>/map.json's "id"), as world.json's "source" names it.
+newgame = read('src/new_game.c')
+m = re.search(r'static void WarpToPlayersRoom\(void\)\s*\{\s*SetWarpDestination\(MAP_GROUP\((\w+)\), MAP_NUM\(\1\), -1, (\d+), (\d+)\);', newgame)
+assert m, 'WarpToPlayersRoom'
+start_map = next(json.loads((d / 'map.json').read_text(encoding='utf-8'))['name'] for d in (REF / 'data/maps').iterdir()
+                 if (d / 'map.json').is_file() and json.loads((d / 'map.json').read_text(encoding='utf-8'))['id'] == m.group(1))
+start = dict(source=start_map, x=int(m.group(2)), y=int(m.group(3)))
+assert start == dict(source='PalletTown_PlayersHouse_2F', x=6, y=6), start
 # PrintNameChoiceOptions (oak_speech.c): NEW NAME, then as many of the list as the rival's list holds.
 shown = len(names['rival'])
 assert names['boy'][:4] == ['RED', 'FIRE', 'ASH', 'KENE'], names['boy']
@@ -76,7 +85,7 @@ assert names['girl'][:4] == ['RED', 'FIRE', 'OMI', 'JODI'], names['girl']
 assert names['rival'] == ['GREEN', 'GARY', 'KAZ', 'TORU'], names['rival']
 wanted = [k for k in inc if k.startswith(('gOakSpeech_Text_', 'gPikachuIntro_Text_', 'gControlsGuide_Text_'))]
 wanted += ['gOtherText_NewName']
-out = dict(revision=REV, names=names, shown=shown, new_name=inc['gOtherText_NewName'].rstrip('$'), words=words,
+out = dict(revision=REV, names=names, shown=shown, new_name=inc['gOtherText_NewName'].rstrip('$'), words=words, start=start,
            texts={k: inc[k] for k in sorted(wanted)})
 (ROOT / 'data/intro.json').write_text(json.dumps(out, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
 (ROOT / 'data/intro-provenance.json').write_text(

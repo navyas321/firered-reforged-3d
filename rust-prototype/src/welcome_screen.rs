@@ -80,6 +80,10 @@ impl WelcomeScreen {
         self.welcome = Some(Welcome::new(self.intro.clone(), two_models, draw));
         self.just_changed = true;
     }
+    /// Where a Story game begins (FireRed's new_game.c, by the import).
+    pub fn start(&self, world: &firered_native_prototype::World) -> Option<(String, firered_native_prototype::Cell)> {
+        self.intro.start_in(world)
+    }
     /// The field stands still while the welcome is up, and on the frame it closes.
     pub fn blocks_field(&self) -> bool {
         self.welcome.is_some() || self.just_changed

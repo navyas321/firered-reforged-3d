@@ -1218,6 +1218,14 @@ fn input(
                 // S-3: a Story game begins with Oak's welcome, which names the player and the rival. One player
                 // model so far: no BOY or GIRL (Y-7). Its draw is FireRed's Random() for an empty player name.
                 if play == firered_native_prototype::core::Play::Story {
+                    // FireRed's new game begins in the player's room upstairs (new_game.c WarpToPlayersRoom, 2F at
+                    // 6, 6), facing down; Free play begins in Pallet Town as before.
+                    if let Some((map, cell)) = welcome.start(&world) {
+                        s.game.map = map;
+                        s.game.position = cell;
+                        s.game.facing = firered_native_prototype::Cell(0, 1);
+                        s.game.elevation = world.map(&s.game.map).elevation(cell);
+                    }
                     welcome.open(false, session.state.rng.next16());
                 }
             }

@@ -22,8 +22,18 @@ pub struct Intro {
     /// The few words of strings.c the welcome shows, by label (gText_Boy, gText_Girl, gText_Yes, gText_No,
     /// gText_YourName, gText_RivalsName).
     pub words: BTreeMap<String, String>,
+    /// Where a Story game begins: the player's room, upstairs at home.
+    pub start: Start,
     /// Each text by its label, as the source writes it ("\n", "\p", "{PLAYER}", the closing "$").
     pub texts: BTreeMap<String, String>,
+}
+
+/// Where a new game begins (new_game.c WarpToPlayersRoom): the map by its decomp name, and the cell.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Start {
+    pub source: String,
+    pub x: i32,
+    pub y: i32,
 }
 
 /// Whose name is being chosen.
@@ -41,6 +51,11 @@ impl Intro {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+    /// The start's map (by world.json's own id) and cell; None when the world has no such map.
+    pub fn start_in(&self, world: &crate::World) -> Option<(String, crate::Cell)> {
+        let m = world.maps.iter().find(|m| m.source == self.start.source)?;
+        Some((m.id.clone(), crate::Cell(self.start.x, self.start.y)))
     }
     /// A word of strings.c by its label; the label itself when the import does not hold it (the tests check
     /// every one the welcome uses is there).
@@ -108,6 +123,15 @@ mod tests {
         assert_eq!(i.default_name(Who::Boy, 0, 3), "RED");
         assert_eq!(i.default_name(Who::Boy, 19 + 5, 0), i.names.boy[5]);
         assert_eq!(i.default_name(Who::Rival, 999, 2), "KAZ");
+    }
+
+    /// A new game begins in the player's room, 2F at (6, 6) (new_game.c 82-86), a cell that can be stood on.
+    #[test]
+    fn a_new_game_begins_in_the_player_s_room() {
+        let world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (map, cell) = intro().start_in(&world).expect("the room is in the world");
+        assert_eq!((map.as_str(), cell), ("bedroom", crate::Cell(6, 6)));
+        assert!(world.map(&map).walkable(cell));
     }
 
     /// Oak's lines with the names filled in, page by page.
