@@ -44,7 +44,9 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # Routes 5 and 6: the wild MEOWTH.
                      'Meowth', 'Persian',
                      # Vermilion City and the S.S. ANNE: the trainers' GROWLITHE, PONYTA and RAICHU.
-                     'Growlithe', 'Ponyta', 'Rapidash', 'Raichu']
+                     'Growlithe', 'Ponyta', 'Rapidash', 'Raichu',
+                     # Route 11 and DIGLETT's CAVE: the wild DIGLETT and DUGTRIO, the trainers' POLIWAG and VULPIX.
+                     'Diglett', 'Dugtrio', 'Poliwag', 'Poliwhirl', 'Vulpix']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
