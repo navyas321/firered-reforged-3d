@@ -40,6 +40,10 @@ pub struct Move {
     /// An added trapping move's own line (ADDED_LINES), chosen by the move as gTrappingMoves does.
     #[serde(default)]
     pub trap_line: Option<String>,
+    /// MA-3 part 2 (MM-4: FireRed's effects given parameters): stat changes run after the move's script, each with
+    /// FireRed's own stat lines (the first change of a status move is its FireRed effect's).
+    #[serde(default)]
+    pub extra_stat_changes: Vec<StatChange>,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -87,6 +91,16 @@ pub struct BattleData {
     /// gTypeEffectiveness in its order (attacking type, defending type, TYPE_MUL_*), with the TYPE_FORESIGHT marker.
     #[serde(default)]
     pub type_effectiveness: Vec<[String; 3]>,
+}
+
+/// One of a row's extra stat changes (MA-3 part 2): FireRed's stat id (STAT_ATK 1 ... STAT_EVASION 7), the stages,
+/// the user's or the target's, and the chance in a hundred (0: every time the move works).
+#[derive(Clone, Debug, Deserialize)]
+pub struct StatChange {
+    pub stat: u8,
+    pub stages: i8,
+    pub user: bool,
+    pub chance: u8,
 }
 
 /// gTrappingMoves (src/battle_script_commands.c): the order gWrappedStringIds' lines follow.
