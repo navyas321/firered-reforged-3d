@@ -211,6 +211,19 @@ pub(super) fn read_summary(path: &Path, data: &Data, world: &World) -> Result<su
     })
 }
 
+/// starter::settle on a copy of the save's state (BL-3113, the release review of PR 70): the copy replaces the state only
+/// when it settled, so a failure changes nothing; then the line for the game's log says why.
+fn settle_starter(data: &Data, actors: &firered_native_prototype::actors::Data, state: &mut firered_native_prototype::core::State) -> Option<String> {
+    let mut settled = state.clone();
+    match firered_native_prototype::starter::settle(data, actors, &mut settled) {
+        Ok(()) => {
+            *state = settled;
+            None
+        }
+        Err(e) => Some(format!("[saves] the starter record could not be settled ({e}); the save loads as it was")),
+    }
+}
+
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -224,7 +237,10 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
     let actor_data = firered_native_prototype::actors::Data::source();
     // A save from before 0.7.4: the starter choice it never recorded is worked out, and its lab put right (BL-3113).
-    firered_native_prototype::starter::settle(data, &actor_data, &mut saved.state)?;
+    // It can never refuse the save: on any failure the save loads as it was read, with one line in the log.
+    if let Some(line) = settle_starter(data, &actor_data, &mut saved.state) {
+        eprintln!("{line}");
+    }
     for (map_id, templates) in &saved.actors {
         let definitions = actor_data.maps.get(map_id).ok_or("Unsupported saved actor map")?;
         let map = world.maps.iter().find(|m| &m.id == map_id).ok_or("Unsupported saved actor map")?;
@@ -748,6 +764,36 @@ mod tests {
                 assert_eq!(loaded.state.events.flag_get(ball_flag(&actors, kind).unwrap()), kind == mine || kind == rival, "choice {choice}: {kind}");
             }
             let _ = std::fs::remove_file(save);
+        }
+    }
+
+    /// BL-3113 (release review of PR 70): settling the starter record can never refuse a save. With lab data that has
+    /// no ball objects, an older save of each starter settles to nothing: its state byte for byte as read, and the line
+    /// for the log; with the real data it settles (the test above).
+    #[test]
+    fn a_save_loads_as_it_was_when_its_starter_cannot_be_settled() {
+        use firered_native_prototype::starter::{BY_VAR, VAR_STARTER_MON, FLAG_SYS_POKEMON_GET};
+        let world = world();
+        let mut no_balls = firered_native_prototype::actors::Data::source();
+        for m in no_balls.maps.values_mut() {
+            m.objects.retain(|o| !o.script.ends_with("Ball"));
+        }
+        for choice in 0..3 {
+            let save = std::env::temp_dir().join(format!("fr3d-unsettled-{}-{choice}.json", std::process::id()));
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::open_with_seed(save, true, &mut game, &world, 5);
+            super::super::slice_start::give(&mut session, choice).unwrap();
+            // As 0.7.3 left it: the choice not recorded.
+            session.state.events.var_set(VAR_STARTER_MON, 0).unwrap();
+            assert!(session.state.events.flag_get(FLAG_SYS_POKEMON_GET));
+            let before = serde_json::to_string(&session.state).unwrap();
+            let mut state = session.state.clone();
+            let line = settle_starter(&session.data, &no_balls, &mut state);
+            assert!(line.as_deref().is_some_and(|l| l.contains("could not be settled")), "{line:?} ({})", BY_VAR[0]);
+            assert_eq!(serde_json::to_string(&state).unwrap(), before, "choice {choice}: unchanged");
+            // The real data settles it.
+            let mut real = session.state.clone();
+            assert_eq!(settle_starter(&session.data, &firered_native_prototype::actors::Data::source(), &mut real), None);
         }
     }
 
