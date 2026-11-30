@@ -923,7 +923,7 @@ pub fn critical_roll(mv: &Move, flags: u8, defender: &Mon, rng: &mut Rng) -> boo
 /// (M3 AI, design section 5b: what_keeps_the_decisions_off_every_move ranks them).
 #[cfg(test)]
 const AI_COMMANDS: &[&str] = &[
-    "end", "goto", "score", "if_effect", "if_not_effect", "if_move", "if_not_move", "if_equal", "if_equal_", "if_not_equal",
+    "end", "goto", "score", "if_effect", "if_not_effect", "if_move", "if_equal", "if_equal_", "if_not_equal",
     "if_not_equal_", "get_how_powerful_move_is", "get_ability", "get_last_used_move", "get_move_power_from_result",
     "get_move_type_from_result", "get_target_type1", "get_target_type2", "get_user_type1", "get_user_type2", "if_can_faint",
     "if_doesnt_have_move_with_effect", "if_has_move_with_effect", "if_hp_equal", "if_hp_less_than", "if_hp_more_than",
@@ -949,6 +949,10 @@ const AI_FAITHFUL: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_i
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AiView {
     pub engine: bool,
+    /// gBattleWeather as CalculateBaseDamage sees it (WEATHER_HAS_EFFECT2: none under CLOUD NINE or AIR LOCK) and
+    /// as GetWhoStrikesFirst does (WEATHER_HAS_EFFECT); `weather` itself is raw (get_weather reads it so).
+    pub damage_weather: u16,
+    pub speed_weather: u16,
     /// The battle's record of the player's side's ability (Battle::ability_record) and the target's kind's two
     /// abilities (gSpeciesInfo[].abilities), for get_ability.
     pub recorded_ability: u8,
@@ -1088,7 +1092,6 @@ pub fn type_value(value: &str) -> Result<u8, String> {
     })
 }
 fn result_in_byte_list(data: &Data, label: &str, result: &str) -> Result<bool, String> {
-    let result = type_value(result)?;
     let mut pc = *data.labels.get(label).ok_or("Missing AI byte-list label")?;
     loop {
         let (op, args) = data
@@ -1101,7 +1104,7 @@ fn result_in_byte_list(data: &Data, label: &str, result: &str) -> Result<bool, S
         if args[0] == "-1" {
             return Ok(false);
         }
-        if type_value(&args[0])? == result {
+        if ai_same(result, &args[0]) {
             return Ok(true);
         }
         pc += 1;
@@ -1194,6 +1197,9 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
             scores[i] = 100;
         }
     }
+    // AI_THINKING_STRUCT->funcResult (zeroed by BattleAI_SetupAIData): kept from move to move and from script to
+    // script (the scripts run outer, the moves inner, 362-373); only count_alive_pokemon sets it afresh.
+    let mut result = String::from("0");
     for root in &data.ai_roots {
         for slot in 0..user.moves.len() {
             if user.pp[slot] == 0 {
@@ -1203,7 +1209,6 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
             let considered = ai_move(data, &user.moves[slot]).ok_or_else(|| format!("AI: no move {}", user.moves[slot]))?;
             let mv = &considered;
             let mut pc = data.labels[root];
-            let mut result = String::new();
             let mut ended = false;
             for _ in 0..1024 {
                 let (op, a) = &data.instructions[pc];
@@ -1235,7 +1240,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // considered one's (D-241).
                     "get_how_powerful_move_is" if view.engine => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
-                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.weather, view.side_status[1])?.into();
+                        result = crate::engine::ai_how_powerful(all, user, foe, slot, &simulated, split, view.damage_weather, view.side_status[1])?.into();
                     }
                     "get_how_powerful_move_is" => {
                         result = if mv.power <= 1 {
@@ -1282,7 +1287,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                             .unwrap_or_else(|| "MOVE_NONE".into());
                     }
                     "get_move_power_from_result" => {
-                        result = if result == "MOVE_NONE" {
+                        result = if ai_same(&result, "MOVE_NONE") {
                             "0".into()
                         } else {
                             // Through ai_move (move_data first): the target's last move may be STRUGGLE (power 50, NORMAL,
@@ -1295,7 +1300,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         };
                     }
                     "get_move_type_from_result" => {
-                        result = if result == "MOVE_NONE" {
+                        result = if ai_same(&result, "MOVE_NONE") {
                             "0".into()
                         } else {
                             ai_move(data, &result)
@@ -1375,7 +1380,8 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // if_user_faster: Cmd_if_would_go_first 0: GetWhoStrikesFirst(user, target, TRUE) is 0, the user
                     // faster or, on a tie, the draw's low bit 0.
                     "if_user_faster" => {
-                        let (u, t) = (effective_speed(user), effective_speed(foe));
+                        let speed = |m: &Mon| if view.engine { weather_speed(m, view.speed_weather) } else { effective_speed(m) };
+                        let (u, t) = (speed(user), speed(foe));
                         jump = if u == t { rng.next() & 1 == 0 } else { u > t };
                     }
                     // Cmd_if_level_compare (if_level_cond 0, 1, 2): the user's level above, below, equal to the
@@ -1456,8 +1462,11 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         jump = rng.next() % 256 < a[0].parse::<u16>().map_err(|e| e.to_string())?
                     }
                     "if_target_faster" => {
-                        let user_speed = effective_speed(user);
-                        let target_speed = effective_speed(foe);
+                        // GetWhoStrikesFirst(user, target, TRUE) (battle_main.c 3409-3421): the weather's speed on the
+                        // engine's path; today's rules know no weather.
+                        let speed = |m: &Mon| if view.engine { weather_speed(m, view.speed_weather) } else { effective_speed(m) };
+                        let user_speed = speed(user);
+                        let target_speed = speed(foe);
                         // GetWhoStrikesFirst consumes Random on equal speed even though
                         // the target-faster branch cannot be taken on that tie.
                         if user_speed == target_speed {
@@ -2527,38 +2536,44 @@ impl Battle {
     /// yet). A wild foe draws Random() & 3 until the slot holds a move, each draw made, and uses it. Today's rules
     /// had asked the scripts for wild foes too, which is not FireRed's and stopped the battle on script lines
     /// that were not built (BL-3088).
+    /// What the trainers' decisions see of the battle (AiView): the user is the foe (side 1), the target the
+    /// player.
+    pub fn ai_view(&self) -> AiView {
+        let all = crate::engine::active();
+        AiView {
+            engine: all.is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self),
+            recorded_ability: self.ability_record,
+            side_status: [1, 0].map(|side| {
+                u32::from(self.reflect_turns[side] != 0)
+                    | u32::from(self.light_screen_turns[side] != 0) << 1
+                    | u32::from(self.safeguard_turns[side] != 0) << 5
+                    | u32::from(self.mist_turns[side] != 0) << 8
+            }),
+            turn: self.turn,
+            user_disabled_slot: (0..self.mons[1].moves.len()).find(|i| self.is_disabled(1, *i)),
+            disabled: [self.disabled_move[1].is_some(), self.disabled_move[0].is_some()],
+            alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
+            party_status: [1, 0].map(|side| {
+                let mut all = [u32::MAX; 6];
+                let standing = std::iter::once((self.mons[side].hp, self.mons[side].status)).chain(self.party_others[side].iter().copied());
+                for (slot, (hp, status)) in standing.take(6).enumerate() {
+                    if hp != 0 {
+                        all[slot] = status;
+                    }
+                }
+                all
+            }),
+            target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[0])),
+            weather: self.weather,
+            damage_weather: if all.is_some() && crate::engine::weather_has_effect2(self) { self.weather } else { 0 },
+            speed_weather: if all.is_some() && crate::engine::weather_has_effect(self) { self.weather } else { 0 },
+            protect_uses: [self.protect_uses[1], self.protect_uses[0]],
+            first_turn: [self.first_turn[1], self.first_turn[0]],
+        }
+    }
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
         if !self.is_wild {
-            // What the decisions see of the battle: the user is the foe (side 1), the target the player.
-            let all = crate::engine::active();
-            let view = AiView {
-                engine: all.is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self),
-                recorded_ability: self.ability_record,
-                side_status: [1, 0].map(|side| {
-                    u32::from(self.reflect_turns[side] != 0)
-                        | u32::from(self.light_screen_turns[side] != 0) << 1
-                        | u32::from(self.safeguard_turns[side] != 0) << 5
-                        | u32::from(self.mist_turns[side] != 0) << 8
-                }),
-                turn: self.turn,
-                user_disabled_slot: (0..self.mons[1].moves.len()).find(|i| self.is_disabled(1, *i)),
-                disabled: [self.disabled_move[1].is_some(), self.disabled_move[0].is_some()],
-                alive_others: [1, 0].map(|side| self.party_others[side].iter().filter(|(hp, _)| *hp != 0).count() as u8),
-                party_status: [1, 0].map(|side| {
-                    let mut all = [u32::MAX; 6];
-                    let standing = std::iter::once((self.mons[side].hp, self.mons[side].status)).chain(self.party_others[side].iter().copied());
-                    for (slot, (hp, status)) in standing.take(6).enumerate() {
-                        if hp != 0 {
-                            all[slot] = status;
-                        }
-                    }
-                    all
-                }),
-                target_abilities: all.map_or([0, 0], |all| crate::engine::kind_abilities(all, &self.mons[0])),
-                weather: self.weather,
-                protect_uses: [self.protect_uses[1], self.protect_uses[0]],
-                first_turn: [self.first_turn[1], self.first_turn[0]],
-            };
+            let view = self.ai_view();
             let ai = choose_in(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split, view)?;
             let slot = ai.slot;
             self.last_ai = Some(ai);
@@ -2602,8 +2617,10 @@ impl Battle {
     }
     /// STRUGGLE's recoil on today's rules (BattleScript_EffectRecoil, MOVE_EFFECT_RECOIL_25: a quarter of what it
     /// dealt, at least 1; ROCK HEAD does not stop it for STRUGGLE): "is hit with recoil!"; the battle ends if a
-    /// side faints: the user's own faint is checked first (the recoil script's tryfaintmon for the user runs before
-    /// the target's), and both down is a loss. True when it ended.
+    /// side faints. The recoil script's tryfaintmon for the user runs before the target's; with both last
+    /// Pokemon down checkteamslost gives LOST and WON, B_OUTCOME_DREW, which ends as a loss
+    /// (battle_script_commands.c 3385-3413, battle_main.c 585): the player's side is checked first. True when it
+    /// ended.
     fn struggle_recoil(&mut self, data: &Data, actor: usize, dealt: u16) -> bool {
         let foe = actor ^ 1;
         let recoil = (dealt / 4).max(1).min(self.mons[actor].hp);
@@ -5198,6 +5215,151 @@ mod tests {
                 assert!(stops.is_empty(), "{}'s {name} can stop a trainer's decision: {stops:?}", kind.name);
             }
         }
+    }
+
+    /// A decision script of `lines` ("LABEL:" for a label) as the only root, for a user whose one move is
+    /// `user.moves[0]`: its score (100, plus the score lines taken) and the draws made.
+    fn decide(data: &Data, lines: &[(&str, &[&str])], user: &Mon, foe: &Mon, view: AiView, seed: u32) -> Result<(i16, u32), String> {
+        let mut d = data.clone();
+        d.instructions.clear();
+        d.labels.clear();
+        for (op, args) in lines {
+            if let Some(label) = op.strip_suffix(':') {
+                d.labels.insert(label.to_string(), d.instructions.len());
+            } else {
+                d.instructions.push((op.to_string(), args.iter().map(|s| s.to_string()).collect()));
+            }
+        }
+        d.ai_roots = vec!["T".into()];
+        let mut rng = Rng { state: seed, calls: 0 };
+        let ai = choose_in(&d, user, foe, &mut rng, false, view)?;
+        Ok((ai.scores[0], rng.calls))
+    }
+
+    /// `decide` for a script that runs `body` and then scores +1 if the last test jumped to YES, -1 if not.
+    fn branch(data: &Data, body: &[(&str, &[&str])], user: &Mon, foe: &Mon, view: AiView) -> bool {
+        let mut lines: Vec<(&str, &[&str])> = vec![("T:", &[])];
+        lines.extend_from_slice(body);
+        lines.extend_from_slice(&[("score", &["-1"]), ("end", &[]), ("YES:", &[]), ("score", &["+1"]), ("end", &[]), ("LISTH:", &[]), (".2byte", &["MOVE_TACKLE"]), (".2byte", &["-1"]), ("LISTB:", &[]), (".byte", &["TYPE_NORMAL"]), (".byte", &["-1"])]);
+        let (score, _) = decide(data, &lines, user, foe, view, 3).unwrap_or_else(|e| panic!("{body:?}: {e}"));
+        assert!(score == 101 || score == 99, "{body:?}: {score}");
+        score == 101
+    }
+
+    /// M3 AI: every command on AI_COMMANDS runs in a script without "Unsupported" (the list is the match's),
+    /// and each command that reads the battle's view answers both ways from it.
+    #[test]
+    fn each_decision_command_reads_its_input() {
+        let data = Data::source();
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        crate::engine::load_for_tests(all.clone());
+        crate::engine::set_on(true);
+        let user = kind(&data, "Rattata", 20, &["MOVE_TACKLE"]);
+        let mut foe = kind(&data, "Pidgey", 10, &["MOVE_GROWL"]);
+        foe.last_move = Some("MOVE_TACKLE".into());
+        let base = AiView { engine: true, ..Default::default() };
+        // Every listed command runs.
+        let args = |c: &str| -> Vec<&str> {
+            match c {
+                "end" | "get_how_powerful_move_is" | "get_move_power_from_result" | "get_move_type_from_result" | "get_target_type1" | "get_target_type2" | "get_user_type1" | "get_user_type2" | "get_weather" | "get_curr_move_type" | "get_move_effect_from_result" | "get_turn_count" => vec![],
+                "goto" | "if_can_faint" | "if_target_faster" | "if_user_faster" | "if_user_has_no_attacking_moves" | "if_not_double_battle" | "if_target_not_taunted" => vec!["YES"],
+                "score" => vec!["+1"],
+                "if_effect" | "if_not_effect" => vec!["EFFECT_HIT", "YES"],
+                "if_move" => vec!["MOVE_TACKLE", "YES"],
+                "if_equal" | "if_equal_" | "if_not_equal" | "if_not_equal_" | "if_more_than" | "if_less_than" | "if_level_cond" => vec!["0", "YES"],
+                "get_ability" | "get_last_used_move" | "get_gender" => vec!["AI_TARGET"],
+                "get_protect_count" | "is_first_turn_for" | "get_stockpile_count" | "get_hold_effect" | "get_used_held_item" | "count_alive_pokemon" => vec!["AI_USER"],
+                "if_has_move_with_effect" | "if_doesnt_have_move_with_effect" => vec!["AI_USER", "EFFECT_HIT", "YES"],
+                "if_hp_equal" | "if_hp_less_than" | "if_hp_more_than" | "if_hp_not_equal" => vec!["AI_USER", "50", "YES"],
+                "if_in_bytes" | "if_not_in_bytes" => vec!["LISTB", "YES"],
+                "if_in_hwords" | "if_not_in_hwords" => vec!["LISTH", "YES"],
+                "if_status" | "if_not_status" => vec!["AI_TARGET", "STATUS1_SLEEP", "YES"],
+                "if_status2" | "if_not_status2" => vec!["AI_TARGET", "STATUS2_CONFUSION", "YES"],
+                "if_status3" | "if_not_status3" => vec!["AI_TARGET", "STATUS3_LEECHSEED", "YES"],
+                "if_random_less_than" => vec!["128", "YES"],
+                "if_stat_level_equal" | "if_stat_level_more_than" | "if_stat_level_less_than" => vec!["AI_USER", "STAT_ATK", "6", "YES"],
+                "if_type_effectiveness" => vec!["AI_EFFECTIVENESS_x1", "YES"],
+                "if_side_affecting" => vec!["AI_USER", "SIDE_STATUS_REFLECT", "YES"],
+                "if_any_move_disabled" | "if_any_move_encored" => vec!["AI_USER", "YES"],
+                "if_status_in_party" => vec!["AI_TARGET", "STATUS1_POISON", "YES"],
+                other => panic!("no arguments for {other}: add them here"),
+            }
+        };
+        for c in AI_COMMANDS {
+            let a = args(c);
+            let lines: Vec<(&str, &[&str])> = vec![("T:", &[]), (c, a.as_slice()), ("end", &[]), ("YES:", &[]), ("end", &[]), ("LISTH:", &[]), (".2byte", &["MOVE_TACKLE"]), (".2byte", &["-1"]), ("LISTB:", &[]), (".byte", &["TYPE_NORMAL"]), (".byte", &["-1"])];
+            decide(&data, &lines, &user, &foe, base, 3).unwrap_or_else(|e| panic!("{c}: {e}"));
+        }
+        // get_weather: rain reads as AI_WEATHER_RAIN; no weather leaves the result as it was (a stale 1 from
+        // get_protect_count still reads as AI_WEATHER_RAIN, as in FireRed).
+        let weather = |w: u16, uses: u8| branch(&data, &[("get_protect_count", &["AI_USER"]), ("get_weather", &[]), ("if_equal", &["AI_WEATHER_RAIN", "YES"])], &user, &foe, AiView { weather: w, protect_uses: [uses, 0], ..base });
+        assert!(weather(1, 0) && !weather(0, 0) && weather(0, 1) && !weather(1 << 5, 1));
+        // get_protect_count, is_first_turn_for, get_turn_count, count_alive_pokemon by side.
+        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base }));
+        assert!(!branch(&data, &[("get_protect_count", &["AI_TARGET"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base }));
+        assert!(branch(&data, &[("is_first_turn_for", &["AI_TARGET"]), ("if_equal", &["1", "YES"])], &user, &foe, AiView { first_turn: [0, 1], ..base }));
+        assert!(!branch(&data, &[("is_first_turn_for", &["AI_USER"]), ("if_equal", &["1", "YES"])], &user, &foe, AiView { first_turn: [0, 1], ..base }));
+        assert!(branch(&data, &[("get_turn_count", &[]), ("if_equal", &["7", "YES"])], &user, &foe, AiView { turn: 7, ..base }));
+        assert!(!branch(&data, &[("get_turn_count", &[]), ("if_equal", &["7", "YES"])], &user, &foe, AiView { turn: 6, ..base }));
+        assert!(branch(&data, &[("count_alive_pokemon", &["AI_TARGET"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { alive_others: [0, 2], ..base }));
+        assert!(!branch(&data, &[("count_alive_pokemon", &["AI_USER"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { alive_others: [0, 2], ..base }));
+        // if_more_than, if_less_than.
+        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_more_than", &["1", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base }));
+        assert!(!branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_more_than", &["1", "YES"])], &user, &foe, AiView { protect_uses: [1, 0], ..base }));
+        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_less_than", &["1", "YES"])], &user, &foe, base));
+        // if_side_affecting by side and bit.
+        assert!(branch(&data, &[("if_side_affecting", &["AI_TARGET", "SIDE_STATUS_REFLECT", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base }));
+        assert!(!branch(&data, &[("if_side_affecting", &["AI_USER", "SIDE_STATUS_REFLECT", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base }));
+        assert!(!branch(&data, &[("if_side_affecting", &["AI_TARGET", "SIDE_STATUS_MIST", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base }));
+        // if_in_hwords: the target's last move.
+        assert!(branch(&data, &[("get_last_used_move", &["AI_TARGET"]), ("if_in_hwords", &["LISTH", "YES"])], &user, &foe, base));
+        assert!(!branch(&data, &[("get_last_used_move", &["AI_TARGET"]), ("if_not_in_hwords", &["LISTH", "YES"])], &user, &foe, base));
+        // if_level_cond: 0 above, 1 below, 2 equal (the user is level 20, the target 10).
+        assert!(branch(&data, &[("if_level_cond", &["0", "YES"])], &user, &foe, base));
+        assert!(!branch(&data, &[("if_level_cond", &["1", "YES"])], &user, &foe, base));
+        assert!(!branch(&data, &[("if_level_cond", &["2", "YES"])], &user, &foe, base));
+        // if_user_faster with the weather: SWIFT SWIM doubles the user in rain on the engine's path only.
+        let mut swimmer = user.clone();
+        swimmer.ability = 33;
+        swimmer.stats[3] = 30;
+        let mut quick = foe.clone();
+        quick.stats[3] = 40;
+        assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base }));
+        assert!(!branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, base));
+        assert!(!branch(&data, &[("if_target_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base }));
+        // if_status_in_party: the player's party by AI_TARGET, the status equal to the mask.
+        let mut party = [u32::MAX; 6];
+        party[1] = 1 << 3;
+        assert!(branch(&data, &[("if_status_in_party", &["AI_TARGET", "STATUS1_POISON", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base }));
+        assert!(!branch(&data, &[("if_status_in_party", &["AI_USER", "STATUS1_POISON", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base }));
+        assert!(!branch(&data, &[("if_status_in_party", &["AI_TARGET", "STATUS1_ANY", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base }));
+        // get_ability: the record first; a kind of two abilities draws once, none drawn otherwise.
+        let script: &[(&str, &[&str])] = &[("T:", &[]), ("get_ability", &["AI_TARGET"]), ("end", &[])];
+        let draws = |view: AiView| decide(&data, script, &user, &foe, view, 9).unwrap().1;
+        let two = AiView { target_abilities: [50, 62], ..base };
+        assert_eq!(draws(two) - draws(AiView { target_abilities: [50, 0], ..base }), 1);
+        assert_eq!(draws(AiView { recorded_ability: 51, ..two }), draws(AiView { target_abilities: [50, 0], ..base }));
+        assert!(branch(&data, &[("get_ability", &["AI_TARGET"]), ("if_equal", &["ABILITY_KEEN_EYE", "YES"])], &user, &foe, AiView { recorded_ability: 51, ..two }));
+        crate::engine::set_on(false);
+    }
+
+    /// The view as the battle fills it: CLOUD NINE takes the weather away from the damage and the speed, never
+    /// from get_weather.
+    #[test]
+    fn the_decisions_view_of_the_weather() {
+        let data = Data::source();
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        crate::engine::load_for_tests(all);
+        crate::engine::set_on(true);
+        let mut b = Battle::new(&data, 4);
+        b.flags = 3;
+        b.weather = 1;
+        let v = b.ai_view();
+        assert_eq!((v.weather, v.damage_weather, v.speed_weather), (1, 1, 1));
+        b.mons[0].ability = 13; // CLOUD NINE
+        let v = b.ai_view();
+        assert_eq!((v.weather, v.damage_weather, v.speed_weather), (1, 0, 0));
+        crate::engine::set_on(false);
     }
 
     /// M3 AI: results compare as the source's numbers (AI_WEATHER_SUN is 0, a gender is a number), halfword lists

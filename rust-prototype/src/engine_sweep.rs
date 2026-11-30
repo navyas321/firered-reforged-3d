@@ -266,7 +266,18 @@ fn plain(line: &str, mons: &[Mon; 2]) -> String {
     for prefix in ["FOE NAME", "WILD NAME", "ALLY NAME"] {
         s = s.replace(prefix, "NAME");
     }
-    let s: String = s.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect();
+    // Every run of digits becomes one '#', so today's "12 damage" is cut as "5 damage" is.
+    let mut t = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            if !t.ends_with('#') {
+                t.push('#');
+            }
+        } else {
+            t.push(c);
+        }
+    }
+    let s = t;
     // Move names and dots are spelt two ways ("SAND-ATTACK", "THUNDERSHOCK", "…"): spaces and hyphens go.
     s.split(" # DAMAGE").next().unwrap_or("").replace('…', "...").replace([' ', '-'], "")
 }
@@ -534,7 +545,8 @@ fn a_parting_names_the_ability_of_its_first_new_line() {
     let index = |n: &str| data.species.iter().position(|s| s.name == n).unwrap();
     let mons = [fighter(&data, index("Rattata"), 12, 0), fighter(&data, index("Pidgey"), 12, 0)];
     let abilities: Vec<String> = ["ABILITY_NONE", "ABILITY_STATIC", "ABILITY_POISON_POINT", "ABILITY_POISON"].iter().map(|s| s.to_string()).collect();
-    let today = vec!["Rattata used TACKLE! 5 damage".to_string()];
+    let today = vec!["Rattata used TACKLE! 123 damage".to_string()];
+    assert_eq!(plain("Rattata used TACKLE! 12 damage - critical hit!", &mons), plain("RATTATA used TACKLE!", &mons));
     let engine = vec!["RATTATA used TACKLE!".to_string(), "Wild PIDGEY's POISON POINT\npoisoned RATTATA!".to_string()];
     let (line, ability) = first_new_line(&today, &engine, &mons, &abilities);
     assert_eq!((line.as_str(), ability.as_str()), ("Wild PIDGEY's POISON POINT poisoned RATTATA!", "POISON POINT"));
