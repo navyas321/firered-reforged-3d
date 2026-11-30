@@ -500,11 +500,13 @@ pub fn abilities_whole(b: &Battle) -> bool {
     b.mons.iter().all(|m| ABILITIES_WHOLE.iter().any(|(a, _)| *a == m.ability))
 }
 
-/// The battle gate (BATTLE-every-move-in-one-go.md 5c; D-222 for abilities, D-275 for held items): a battle is the
-/// engine's only when every fighter's ability is whole and every held item's effect is built (no item and
-/// HOLD_EFFECT_NONE count as built). Otherwise today's rules play it, so the engine never plays one it would get wrong.
+/// The battle gate (BATTLE-every-move-in-one-go.md 5c; D-222 for abilities): a battle is the engine's only when every
+/// fighter's ability is whole; otherwise today's rules play it, so the engine never plays one it would get wrong. A held
+/// item no longer decides it (E-1c, D-368 point 1): the engine plays the battle and an item whose effect is not built
+/// does nothing, as it did under today's rules, which read no held item (D-275); every item's effect is built today
+/// (engine_items::BUILT, its test).
 pub fn battle_whole(b: &Battle) -> bool {
-    abilities_whole(b) && DATA.get().is_none_or(|all| b.mons.iter().all(|m| crate::engine_items::built(mon_held(all, m).as_ref())))
+    abilities_whole(b)
 }
 
 /// D-223: whether the engine plays `move_id` in a battle: its whole script built (runs_today) and, under the
@@ -4943,6 +4945,35 @@ mod tests {
         assert_eq!((b.mons[1].held_item.clone(), b.used_held_item[1].as_deref()), (None, Some("ITEM_CHERI_BERRY")));
         assert!(!b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
     }
+    /// #92 read: WISH and YAWN count through a turn in which the trainer's Pokemon faints (ENDTURN_WISH and ENDTURN_YAWN
+    /// are in the end of the turn's effects): the player's due WISH comes true and its due YAWN puts it to sleep.
+    #[test]
+    fn wish_and_yawn_count_through_a_faint_turn() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut b = Battle::new(&d, 11);
+        b.flags = 3;
+        b.is_wild = false;
+        b.mons[0] = mon(&d, "Pikachu", 40, &["MOVE_THUNDER_SHOCK"], &all);
+        b.mons[1] = mon(&d, "Rattata", 40, &["MOVE_TAIL_WHIP"], &all);
+        b.mons[1].hp = 1;
+        b.party_others[1] = vec![(30, 0)];
+        let max = b.mons[0].stats[0];
+        b.mons[0].hp = max / 4;
+        b.wish_counter[0] = 1;
+        b.wish_name[0] = "PIKACHU".into();
+        b.mons[0].status3 |= STATUS3_YAWN_TURN;
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high")), ("secondary".to_string(), serde_json::json!(false)), ("turnnumber".to_string(), serde_json::json!(0)), ("foe_slot".to_string(), serde_json::json!(0))]));
+        set_on(true);
+        b.play(&d, 0).unwrap();
+        set_on(false);
+        let _ = battle::untell();
+        assert_eq!(b.winner, Some(0));
+        assert_eq!(b.wish_counter[0], 0, "{:?}", b.log);
+        assert!(b.mons[0].hp > max / 4, "the WISH came true: {} of {max}; {:?}", b.mons[0].hp, b.log);
+        assert!(b.mons[0].status & 7 != 0, "YAWN put it to sleep: {:?}", b.log);
+    }
+
 
     /// D-275 hooks in CalculateBaseDamage: a PIKACHU's LIGHT BALL doubles its Sp. Atk (THUNDERSHOCK about twice as hard
     /// on the same draws), a MAGNET gives an ELECTRIC move a tenth more, a CHARCOAL nothing; none changes the draws.
@@ -4984,12 +5015,39 @@ mod tests {
         b.winner = None;
         battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("damage".to_string(), serde_json::json!("high")), ("turnnumber".to_string(), serde_json::json!(0))]));
         set_on(true);
-        b.after_replacement(&d);
+        b.after_replacement(&d).unwrap();
         set_on(false);
         let _ = battle::untell();
         assert_eq!((b.mons[1].hp, b.future_counter[1], b.end_turn_owed), (979, 0, false), "{:?}", b.log);
         let b = turn(true);
         assert_eq!((b.winner, b.mons[0].hp, b.end_turn_owed), (Some(0), b.mons[0].stats[0], false), "a wild foe's faint decides the battle");
+    }
+
+    /// E-1c point 4 (AI-2, BATTLE-every-move-in-one-go.md 5b): a trainer's Pokemon that knows any move the engine
+    /// claims, under either rule set, gets through FireRed's decision scripts without a command that is not built.
+    /// Prints each stop with the moves that reach it (none must be left).
+    #[test]
+    fn the_decision_scripts_take_every_claimed_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        let mut stops: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for split in [false, true] {
+            for m in all.moves.keys().filter(|m| *m != "MOVE_NONE" && *m != battle::STRUGGLE && claims(&all, m, split)) {
+                let user = mon(&d, "Rattata", 30, &[m.as_str(), "MOVE_TACKLE"], &all);
+                let foe = mon(&d, "Pidgey", 30, &["MOVE_TACKLE"], &all);
+                let mut rng = battle::Rng { state: 7, calls: 0 };
+                let view = battle::AiView { engine: true, ..Default::default() };
+                if let Err(e) = battle::choose_in(&d, &user, &foe, &mut rng, split, view) {
+                    stops.entry(e.chars().take(90).collect()).or_default().push(m.clone());
+                }
+            }
+        }
+        set_on(false);
+        for (e, ms) in &stops {
+            println!("{e}: {} ({})", ms.len(), ms.iter().take(5).cloned().collect::<Vec<_>>().join(", "));
+        }
+        assert!(stops.is_empty(), "{} decision stops", stops.len());
     }
 
     #[test]
@@ -5103,8 +5161,9 @@ mod tests {
         let (plain, egg) = (gained(false, None), gained(true, None));
         assert!(plain > 0);
         assert_eq!(egg, plain * 150 / 100);
-        // A battle today's rules play (an unbuilt item in it) gets no egg (review F1, D-221).
-        assert_eq!(gained(true, Some("ITEM_UP_GRADE")), plain);
+        // A held item never takes the battle to today's rules (D-368 point 1): the foe's UP-GRADE (no battle effect)
+        // leaves it the engine's, the egg's half again included.
+        assert_eq!(gained(true, Some("ITEM_UP_GRADE")), egg);
     }
 
     /// D-275 hooks at MOVEEND_KINGSROCK_SHELLBELL: a faster PIKACHU's KING'S ROCK (10) flinches the slower foe about
@@ -5138,10 +5197,34 @@ mod tests {
         assert_eq!(b.mons[0].held_item.as_deref(), Some("ITEM_SHELL_BELL"), "kept");
     }
 
-    /// The battle gate with held items (D-275): no item or a built one keeps a battle on the engine; one whose effect is
-    /// not built yet (UP-GRADE: trading is not built) gives it to today's rules.
+    /// E-1c (D-368 point 2): in a battle today's rules play (an ability not built whole: STENCH, 1), a move outside today's
+    /// battle data cannot be chosen, with one line; a move of today's data can. On the engine nothing is refused.
     #[test]
-    fn a_held_item_not_built_keeps_the_battle_off_the_engine() {
+    fn a_battle_on_todays_rules_refuses_an_opened_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let fresh = |ability: u8| {
+            let mut b = Battle::new(&d, 2);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_ROAR", "MOVE_TACKLE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            b.mons[1].ability = ability;
+            b
+        };
+        set_on(true);
+        let mut b = fresh(1);
+        assert!(!battle_whole(&b) && b.is_old_rules_out(0, 0) && !b.is_old_rules_out(0, 1));
+        let err = b.play(&d, 0).unwrap_err();
+        assert!(err.contains("can't use ROAR in this battle yet"), "{err}");
+        let b = fresh(0);
+        assert!(battle_whole(&b) && !b.is_old_rules_out(0, 0));
+        set_on(false);
+    }
+
+    /// The battle gate and held items (D-368 point 1): no item, a built one, or one with no battle effect (UP-GRADE) keeps a
+    /// battle on the engine; a held item never gives it to today's rules.
+    #[test]
+    fn a_held_item_never_takes_the_battle_off_the_engine() {
         let (d, all) = data();
         let _ = DATA.set(all.clone());
         let mut b = Battle::new(&d, 2);
@@ -5151,7 +5234,7 @@ mod tests {
         b.mons[1].held_item = Some("ITEM_LEFTOVERS".into());
         assert!(battle_whole(&b), "a built item");
         b.mons[0].held_item = Some("ITEM_UP_GRADE".into());
-        assert!(!battle_whole(&b), "UP-GRADE is not built");
+        assert!(battle_whole(&b), "UP-GRADE: no battle effect, the battle stays the engine's");
         b.mons[0].held_item = Some("ITEM_CHOICE_BAND".into());
         assert!(battle_whole(&b), "CHOICE BAND, its lock built (part 5)");
     }
@@ -7116,7 +7199,7 @@ old {:?}", new.log, old.log);
             let n = (1..=200)
                 .filter(|seed| {
                     let mut rng = battle::Rng { state: *seed, calls: 0 };
-                    battle::choose_in(&d, &user, &foe, &mut rng, false, view).unwrap().slot == 0
+                    battle::choose_in(&d, &user, &foe, &mut rng, false, view.clone()).unwrap().slot == 0
                 })
                 .count();
             set_on(false);
@@ -7130,7 +7213,7 @@ old {:?}", new.log, old.log);
         set_on(true);
         let view = battle::AiView { engine: true, ..Default::default() };
         let scratch = (1..=200)
-            .filter(|seed| battle::choose_in(&d, &user, &foe, &mut battle::Rng { state: *seed, calls: 0 }, false, view).unwrap().slot == 0)
+            .filter(|seed| battle::choose_in(&d, &user, &foe, &mut battle::Rng { state: *seed, calls: 0 }, false, view.clone()).unwrap().slot == 0)
             .count();
         set_on(false);
         assert_eq!(scratch, 0, "x0 against a GHOST");
@@ -7177,7 +7260,7 @@ old {:?}", new.log, old.log);
         let water_gun = |recorded: u8| {
             set_on(true);
             let view = battle::AiView { engine: true, recorded_ability: recorded, target_abilities: kind_abilities(&all, &rattata), ..Default::default() };
-            let n = (1..=200).filter(|s| battle::choose_in(&d, &user, &rattata, &mut battle::Rng { state: *s, calls: 0 }, false, view).unwrap().slot == 0).count();
+            let n = (1..=200).filter(|s| battle::choose_in(&d, &user, &rattata, &mut battle::Rng { state: *s, calls: 0 }, false, view.clone()).unwrap().slot == 0).count();
             set_on(false);
             n
         };

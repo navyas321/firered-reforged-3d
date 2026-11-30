@@ -38,11 +38,19 @@ pub(super) struct LearnAsk {
     pub cursor: usize,
 }
 
-/// The core move ids the battles can run (a move outside this set is owed, D-57).
-pub(super) fn runnable_moves(core: &firered_native_prototype::core::Data, battle: &Data) -> std::collections::HashSet<u16> {
+/// The core move ids the battles can run under the rules (`split`: MODERN BATTLES), a move outside this set owed
+/// (D-57). E-1c (D-362 point 1): one gate, the engine's own claim (engine::claims: its whole script built, and
+/// under the split a category), never a list by name; so a move opens for players the day its script is built.
+/// Without the engine's data (a test that loads none) the battle data's own moves.
+pub(super) fn runnable_moves(core: &firered_native_prototype::core::Data, battle: &Data, split: bool) -> std::collections::HashSet<u16> {
+    let engine = firered_native_prototype::engine::active();
     core.ids
         .iter()
-        .filter(|(k, _)| k.starts_with("MOVE_") && battle.moves.contains_key(k.as_str()))
+        .filter(|(k, _)| k.starts_with("MOVE_") && *k != "MOVE_NONE")
+        .filter(|(k, _)| match engine {
+            Some(all) => firered_native_prototype::engine::claims(all, k, split),
+            None => battle.moves.contains_key(k.as_str()),
+        })
         .map(|(_, &v)| v)
         .collect()
 }

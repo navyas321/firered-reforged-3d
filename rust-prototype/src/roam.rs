@@ -92,31 +92,23 @@ pub fn roamable(map_id: &str, table: Option<&WildGroup>, battle_ready: impl Fn(&
 }
 
 /// A wild battle with `kind` can start at every level from `min_level` to `max_level`: the battle
-/// data has the kind and every move it knows at those levels (its last four level-up moves, as
-/// `Pokemon::create` gives it).
+/// data has the kind, and at each level it knows at least one open move (its last four open level-up moves,
+/// as encounter::create_land_mon gives it; E-1c).
 pub fn battle_ready(core: &crate::core::Data, battle: &crate::battle::Data, kind: &str, min_level: u8, max_level: u8) -> bool {
     if !battle.species.iter().any(|s| s.name.eq_ignore_ascii_case(kind)) {
         return false;
     }
-    let Some(info) = core.id(&format!("SPECIES_{}", kind.to_ascii_uppercase())).ok().and_then(|id| core.species.get(&id)) else {
-        return false;
+    // E-1c (D-362, D-364 point 6): a move is open when today's battle data has it or the engine claims it under the
+    // battle's rules; a wild Pokemon knows the last four OPEN moves of its level-up list (encounter::owe_unclaimed_moves),
+    // so it is ready at a level where at least one is open (never STRUGGLE alone).
+    let open = |m: u16| {
+        core.ids.iter().any(|(name, &v)| {
+            v == m && name.starts_with("MOVE_")
+                && (battle.moves.contains_key(name) || crate::engine::active().is_some_and(|all| crate::engine::claims(all, name, battle.modern_numbers)))
+        })
     };
-    let ported = |m: u16| core.ids.iter().any(|(name, &v)| v == m && name.starts_with("MOVE_") && battle.moves.contains_key(name));
-    (min_level..=max_level).all(|level| {
-        let mut known: Vec<u16> = Vec::new();
-        for &[learn_level, m] in &info.learnset {
-            if learn_level > u16::from(level) {
-                break;
-            }
-            if !known.contains(&m) {
-                if known.len() == 4 {
-                    known.remove(0);
-                }
-                known.push(m);
-            }
-        }
-        known.into_iter().all(ported)
-    })
+    let Ok(species) = core.id(&format!("SPECIES_{}", kind.to_ascii_uppercase())) else { return false };
+    (min_level..=max_level).all(|level| core.initial_moves_where(species, level, open).iter().any(|&m| m != 0))
 }
 
 /// Seconds between new roaming Pokémon: 3 s at FireRed rate 21, slower for rarer areas, clamped to
@@ -965,9 +957,13 @@ mod tests {
         assert!(!roamable("safari_zone_center", table("safari_zone_center"), has));
         assert!(!roamable("route1", table("route1"), |k, _, _| k != "Rattata"), "a kind the battle data lacks");
         // A kind whose moves at its levels are not all in the battle data: the battle could not start.
+        // E-1c point 6: a move not open is left out and the kind knows its other open moves; only with none open is it
+        // not ready (RATTATA knows TACKLE and TAIL WHIP from level 1).
         let mut fewer = crate::battle::Data::source();
         fewer.moves.remove("MOVE_TACKLE");
-        assert!(!battle_ready(&core, &fewer, "Rattata", 2, 4), "Rattata knows Tackle from level 1");
+        assert!(battle_ready(&core, &fewer, "Rattata", 2, 4), "TAIL WHIP is still open");
+        fewer.moves.remove("MOVE_TAIL_WHIP");
+        assert!(!battle_ready(&core, &fewer, "Rattata", 2, 4), "no open move at levels 2 to 4");
         assert!(!roamable("route1", table("route1"), |k, lo, hi| battle_ready(&core, &fewer, k, lo, hi)));
         assert!(!roamable("pallet_town", table("pallet_town"), has), "no land table");
     }

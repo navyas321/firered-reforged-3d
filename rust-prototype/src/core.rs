@@ -169,6 +169,34 @@ impl Data {
         }
         self.modern_bases = modern;
     }
+    /// GiveBoxMonInitialMoveset (pokemon.c): the moves a Pokemon of this kind gets when made at this level, the
+    /// kind's level-up moves up to it in the source's order, each once, the oldest pushed out past four. Used for a
+    /// trainer's Pokemon with no moves of its own (CreateNPCTrainerParty, E-1c point 2), as Pokemon::create uses it.
+    pub fn initial_moves(&self, species: u16, level: u8) -> [u16; 4] {
+        self.initial_moves_where(species, level, |_| true)
+    }
+    /// The same over the moves `open` lets through (E-1c point 6, D-364): a Pokemon whose FireRed moves include one
+    /// the battles cannot run yet knows the last four OPEN moves of its level-up list.
+    pub fn initial_moves_where(&self, species: u16, level: u8, open: impl Fn(u16) -> bool) -> [u16; 4] {
+        let mut moves = [0u16; 4];
+        let Some(info) = self.species.get(&species) else { return moves };
+        for &[learn_level, move_id] in &info.learnset {
+            if learn_level > u16::from(level) {
+                break;
+            }
+            if moves.contains(&move_id) || !open(move_id) {
+                continue;
+            }
+            match moves.iter().position(|&m| m == 0) {
+                Some(slot) => moves[slot] = move_id,
+                None => {
+                    moves.rotate_left(1);
+                    moves[3] = move_id;
+                }
+            }
+        }
+        moves
+    }
     /// The kind a Pokémon of this kind and level evolves into by level now (FireRed's EVO_LEVEL, the only
     /// method 0.6.0 acts on; design 0.6.0-growing-team section 3).
     pub fn level_evolution(&self, species: u16, level: u8) -> Option<u16> {

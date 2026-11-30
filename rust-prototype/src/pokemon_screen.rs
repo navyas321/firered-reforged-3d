@@ -273,7 +273,7 @@ pub(super) fn draw(
         c.entity(root).despawn();
     }
     screen.drawn = Some(state);
-    let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data);
+    let runnable = super::battle_screen::runnable_moves(&session.data, &battle.data, session.state.rules().split);
     let rules = session.state.rules();
     let kit = Kit { fonts: &fonts, icons: &icons, mock: false };
     let accent = Accent::Flame;

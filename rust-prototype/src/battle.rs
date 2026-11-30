@@ -610,8 +610,10 @@ impl Mon {
                     .unwrap_or_else(|| format!("UNSUPPORTED_MOVE_{m}"))
             })
             .collect();
+        // E-1c (D-362 point 1): a move the engine claims under this data's rules (Modern's numbers are the MODERN
+        // BATTLES row's) comes into battle with its Pokemon, as one of today's battle data does.
         for name in &moves {
-            if !data.moves.contains_key(name) {
+            if !data.moves.contains_key(name) && !crate::engine::active().is_some_and(|all| crate::engine::claims(all, name, data.modern_numbers)) {
                 return Err(format!("Battle move {name} is not ported"));
             }
         }
@@ -1294,7 +1296,7 @@ const AI_FAITHFUL: &[&str] = &["if_type_effectiveness", "get_how_powerful_move_i
 /// gBattleWeather, and PROTECT's count and isFirstTurn of the user and of the target (in that order), and whether
 /// the new engine plays the battle: then the commands follow the source; today's rules keep their shortcuts
 /// (D-221, D-241).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AiView {
     pub engine: bool,
     /// gBattleWeather as CalculateBaseDamage sees it (WEATHER_HAS_EFFECT2: none under CLOUD NINE or AIR LOCK) and
@@ -1327,6 +1329,14 @@ pub struct AiView {
     pub weather: u16,
     pub protect_uses: [u8; 2],
     pub first_turn: [u8; 2],
+    /// E-1c point 4 (AI-2): what the engine's battle now holds, read by the decisions as the source reads it, user
+    /// then target: STOCKPILE's count (get_stockpile_count), a TAUNT running (if_target_not_taunted), the held
+    /// item's hold effect (get_hold_effect, HOLD_EFFECT_* as written) and the item used up (get_used_held_item,
+    /// ITEM_* as written; "ITEM_NONE" for none).
+    pub stockpile: [u8; 2],
+    pub taunted: [bool; 2],
+    pub hold_effect: [String; 2],
+    pub used_item: [String; 2],
 }
 
 /// A decision value as the source holds it, a number: a number written, or a constant the scripts compare
@@ -1720,18 +1730,18 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         let found = result_in_hword_list(data, &a[0], &result)?;
                         jump = if op == "if_in_hwords" { found } else { !found };
                     }
-                    // Cmd_if_target_not_taunted (1941-1947): TAUNT is not built, its timer always 0.
-                    "if_target_not_taunted" => jump = true,
+                    // Cmd_if_target_not_taunted (1941-1947): the target's TAUNT timer (E-1c point 4).
+                    "if_target_not_taunted" => jump = !view.taunted[1],
                     // Cmd_get_gender (1764-1776).
                     "get_gender" => {
                         let all = crate::engine::active().ok_or("the engine's data is not loaded")?;
                         result = crate::engine::gender(all, target(&a[0], user, foe)).to_string();
                     }
-                    // Cmd_get_stockpile_count (1792-1804): STOCKPILE is not built, its counter always 0.
-                    "get_stockpile_count" => result = "0".into(),
-                    // Cmd_get_hold_effect (1743-1762) and Cmd_get_used_held_item (1813-1824): no item is held or
-                    // used in a battle yet (items in battle come after M4), so HOLD_EFFECT_NONE and ITEM_NONE.
-                    "get_hold_effect" | "get_used_held_item" => result = "0".into(),
+                    // Cmd_get_stockpile_count (1792-1804), Cmd_get_hold_effect (1743-1762) and Cmd_get_used_held_item
+                    // (1813-1824): the battle's own (E-1c point 4), user or target as the script names.
+                    "get_stockpile_count" => result = view.stockpile[usize::from(a[0] != "AI_USER")].to_string(),
+                    "get_hold_effect" => result = view.hold_effect[usize::from(a[0] != "AI_USER")].clone(),
+                    "get_used_held_item" => result = view.used_item[usize::from(a[0] != "AI_USER")].clone(),
                     // Cmd_if_any_move_disabled_or_encored (1657-1684): DISABLE and ENCORE from the battle.
                     "if_any_move_disabled" => jump = view.disabled[usize::from(a[0] != "AI_USER")],
                     "if_any_move_encored" => jump = view.encored[usize::from(a[0] != "AI_USER")],
@@ -3373,6 +3383,12 @@ impl Battle {
             random_turn: self.random_turn,
             protect_uses: [self.protect_uses[1], self.protect_uses[0]],
             first_turn: [self.first_turn[1], self.first_turn[0]],
+            stockpile: [self.stockpile[1], self.stockpile[0]],
+            taunted: [self.taunt_timer[1] != 0, self.taunt_timer[0] != 0],
+            hold_effect: [1, 0].map(|side| {
+                all.and_then(|all| crate::engine::mon_held(all, &self.mons[side])).map_or_else(|| "HOLD_EFFECT_NONE".to_string(), |h| h.effect)
+            }),
+            used_item: [1, 0].map(|side| self.used_held_item[side].clone().unwrap_or_else(|| "ITEM_NONE".to_string())),
         }
     }
     fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
@@ -3411,7 +3427,18 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_old_rules_out(side, i)
+    }
+    /// E-1c (D-368 point 2): the two sets of battle code are never mixed in one battle. In a battle today's rules play
+    /// (one whose Pokemon has an ability not built whole, D-222) a move outside today's battle data cannot be chosen:
+    /// they cannot play it, and the engine never plays half a battle. (None of the 55 kinds that battle today can
+    /// bring that about.)
+    pub(crate) fn is_old_rules_out(&self, side: usize, i: usize) -> bool {
+        static TODAY: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+        let on_engine = crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self);
+        !on_engine
+            && crate::engine::active().is_some()
+            && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && !TODAY.get_or_init(|| Data::source().moves.into_keys().collect()).contains(m))
     }
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
@@ -3617,7 +3644,7 @@ impl Battle {
     /// engine::end_of_turn_effects), a faint they cause resolved after; HandleWishPerishSongOnTurnEnd (FUTURE SIGHT,
     /// DOOM DESIRE) and the turn's number wait for the replacement (after_replacement). `actor`: whose move it was, the
     /// first down when both went down in it.
-    fn resolve_turn_faints(&mut self, data: &Data, actor: usize) {
+    fn resolve_turn_faints(&mut self, data: &Data, actor: usize) -> Result<(), String> {
         let goes_on = self.battle_goes_on();
         let down = [self.mons[0].hp == 0, self.mons[1].hp == 0];
         if down[0] && down[1] {
@@ -3628,13 +3655,12 @@ impl Battle {
             self.resolve_faint(data, 0);
         }
         if !goes_on {
-            return;
+            return Ok(());
         }
+        // An engine error stops the battle with its name, as at every other step (#92 read): never swallowed.
         if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
-            match crate::engine::end_of_turn_effects(self, all) {
-                Ok(()) => self.end_turn_owed = true,
-                Err(e) => eprintln!("[engine] {e}; no end of the turn after the faint"),
-            }
+            crate::engine::end_of_turn_effects(self, all)?;
+            self.end_turn_owed = true;
         }
         // One the end of the turn took down too (poison after the other's faint): its faint as well.
         if !down[0] && self.mons[0].hp == 0 {
@@ -3642,24 +3668,25 @@ impl Battle {
         } else if !down[1] && self.mons[1].hp == 0 {
             self.resolve_faint(data, 0);
         }
+        Ok(())
     }
     /// After a fainted Pokemon's replacement has come in (the field's send-in): the rest of the turn a faint ended
     /// (BL-3144), HandleWishPerishSongOnTurnEnd and the turn's number (engine::turn_end_wishes), so a FUTURE SIGHT due
     /// at that place hits the newcomer, as in FireRed; a faint it causes is resolved here. Nothing owed, nothing done.
-    pub fn after_replacement(&mut self, data: &Data) {
+    pub fn after_replacement(&mut self, data: &Data) -> Result<(), String> {
         if !std::mem::take(&mut self.end_turn_owed) {
-            return;
+            return Ok(());
         }
+        // An engine error is the caller's to show (#92 read): never swallowed.
         if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
-            if let Err(e) = crate::engine::turn_end_wishes(self, all) {
-                eprintln!("[engine] {e}; no future attack after the replacement");
-            }
+            crate::engine::turn_end_wishes(self, all)?;
             if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
             } else if self.mons[1].hp == 0 {
                 self.resolve_faint(data, 0);
             }
         }
+        Ok(())
     }
     fn resolve_both_down(&mut self, data: &Data, first: usize) {
         self.log.push(format!("{} fainted.", self.mons[first].name));
@@ -3852,7 +3879,7 @@ impl Battle {
         if let Some(all) = engine {
             crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
             if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
-                self.resolve_turn_faints(data, 1);
+                self.resolve_turn_faints(data, 1)?;
             } else {
                 self.end_turn_status_damage(data);
             }
@@ -4040,6 +4067,10 @@ impl Battle {
             }
             if self.is_taunted_out(0, player_slot) {
                 refusal = Some(format!("{name} can't use {m} after the TAUNT!"));
+            }
+            // E-1c (D-368): a move today's rules cannot play, in a battle they play.
+            if self.is_old_rules_out(0, player_slot) {
+                refusal = Some(format!("{name} can't use {m} in this battle yet!"));
             }
             // IMPRISON (339-344): sText_PkmnCantUseMoveSealed, "can't use the sealed X!".
             if self.is_imprisoned(0, player_slot) {
@@ -4355,7 +4386,7 @@ impl Battle {
             }
         }
         if let Some(actor) = engine_faint {
-            self.resolve_turn_faints(data, actor);
+            self.resolve_turn_faints(data, actor)?;
         } else if self.winner.is_none() {
             self.end_turn_status_damage(data);
         }
@@ -6492,58 +6523,58 @@ mod tests {
         for c in AI_COMMANDS {
             let a = args(c);
             let lines: Vec<(&str, &[&str])> = vec![("T:", &[]), (c, a.as_slice()), ("end", &[]), ("YES:", &[]), ("end", &[]), ("LISTH:", &[]), (".2byte", &["MOVE_TACKLE"]), (".2byte", &["-1"]), ("LISTB:", &[]), (".byte", &["TYPE_NORMAL"]), (".byte", &["-1"])];
-            decide(&data, &lines, &user, &foe, base, 3).unwrap_or_else(|e| panic!("{c}: {e}"));
+            decide(&data, &lines, &user, &foe, base.clone(), 3).unwrap_or_else(|e| panic!("{c}: {e}"));
         }
         // get_weather: rain reads as AI_WEATHER_RAIN; no weather leaves the result as it was (a stale 1 from
         // get_protect_count still reads as AI_WEATHER_RAIN, as in FireRed).
-        let weather = |w: u16, uses: u8| branch(&data, &[("get_protect_count", &["AI_USER"]), ("get_weather", &[]), ("if_equal", &["AI_WEATHER_RAIN", "YES"])], &user, &foe, AiView { weather: w, protect_uses: [uses, 0], ..base });
+        let weather = |w: u16, uses: u8| branch(&data, &[("get_protect_count", &["AI_USER"]), ("get_weather", &[]), ("if_equal", &["AI_WEATHER_RAIN", "YES"])], &user, &foe, AiView { weather: w, protect_uses: [uses, 0], ..base.clone() });
         assert!(weather(1, 0) && !weather(0, 0) && weather(0, 1) && !weather(1 << 5, 1));
         // get_protect_count, is_first_turn_for, get_turn_count, count_alive_pokemon by side.
-        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base }));
-        assert!(!branch(&data, &[("get_protect_count", &["AI_TARGET"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base }));
-        assert!(branch(&data, &[("is_first_turn_for", &["AI_TARGET"]), ("if_equal", &["1", "YES"])], &user, &foe, AiView { first_turn: [0, 1], ..base }));
-        assert!(!branch(&data, &[("is_first_turn_for", &["AI_USER"]), ("if_equal", &["1", "YES"])], &user, &foe, AiView { first_turn: [0, 1], ..base }));
-        assert!(branch(&data, &[("get_turn_count", &[]), ("if_equal", &["7", "YES"])], &user, &foe, AiView { turn: 7, ..base }));
-        assert!(!branch(&data, &[("get_turn_count", &[]), ("if_equal", &["7", "YES"])], &user, &foe, AiView { turn: 6, ..base }));
-        assert!(branch(&data, &[("count_alive_pokemon", &["AI_TARGET"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { alive_others: [0, 2], ..base }));
-        assert!(!branch(&data, &[("count_alive_pokemon", &["AI_USER"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { alive_others: [0, 2], ..base }));
+        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base.clone() }));
+        assert!(!branch(&data, &[("get_protect_count", &["AI_TARGET"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base.clone() }));
+        assert!(branch(&data, &[("is_first_turn_for", &["AI_TARGET"]), ("if_equal", &["1", "YES"])], &user, &foe, AiView { first_turn: [0, 1], ..base.clone() }));
+        assert!(!branch(&data, &[("is_first_turn_for", &["AI_USER"]), ("if_equal", &["1", "YES"])], &user, &foe, AiView { first_turn: [0, 1], ..base.clone() }));
+        assert!(branch(&data, &[("get_turn_count", &[]), ("if_equal", &["7", "YES"])], &user, &foe, AiView { turn: 7, ..base.clone() }));
+        assert!(!branch(&data, &[("get_turn_count", &[]), ("if_equal", &["7", "YES"])], &user, &foe, AiView { turn: 6, ..base.clone() }));
+        assert!(branch(&data, &[("count_alive_pokemon", &["AI_TARGET"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { alive_others: [0, 2], ..base.clone() }));
+        assert!(!branch(&data, &[("count_alive_pokemon", &["AI_USER"]), ("if_equal", &["2", "YES"])], &user, &foe, AiView { alive_others: [0, 2], ..base.clone() }));
         // if_more_than, if_less_than.
-        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_more_than", &["1", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base }));
-        assert!(!branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_more_than", &["1", "YES"])], &user, &foe, AiView { protect_uses: [1, 0], ..base }));
-        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_less_than", &["1", "YES"])], &user, &foe, base));
+        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_more_than", &["1", "YES"])], &user, &foe, AiView { protect_uses: [2, 0], ..base.clone() }));
+        assert!(!branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_more_than", &["1", "YES"])], &user, &foe, AiView { protect_uses: [1, 0], ..base.clone() }));
+        assert!(branch(&data, &[("get_protect_count", &["AI_USER"]), ("if_less_than", &["1", "YES"])], &user, &foe, base.clone()));
         // if_side_affecting by side and bit.
-        assert!(branch(&data, &[("if_side_affecting", &["AI_TARGET", "SIDE_STATUS_REFLECT", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base }));
-        assert!(!branch(&data, &[("if_side_affecting", &["AI_USER", "SIDE_STATUS_REFLECT", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base }));
-        assert!(!branch(&data, &[("if_side_affecting", &["AI_TARGET", "SIDE_STATUS_MIST", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base }));
+        assert!(branch(&data, &[("if_side_affecting", &["AI_TARGET", "SIDE_STATUS_REFLECT", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base.clone() }));
+        assert!(!branch(&data, &[("if_side_affecting", &["AI_USER", "SIDE_STATUS_REFLECT", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base.clone() }));
+        assert!(!branch(&data, &[("if_side_affecting", &["AI_TARGET", "SIDE_STATUS_MIST", "YES"])], &user, &foe, AiView { side_status: [0, 1], ..base.clone() }));
         // if_in_hwords: the target's last move.
-        assert!(branch(&data, &[("get_last_used_move", &["AI_TARGET"]), ("if_in_hwords", &["LISTH", "YES"])], &user, &foe, base));
-        assert!(!branch(&data, &[("get_last_used_move", &["AI_TARGET"]), ("if_not_in_hwords", &["LISTH", "YES"])], &user, &foe, base));
+        assert!(branch(&data, &[("get_last_used_move", &["AI_TARGET"]), ("if_in_hwords", &["LISTH", "YES"])], &user, &foe, base.clone()));
+        assert!(!branch(&data, &[("get_last_used_move", &["AI_TARGET"]), ("if_not_in_hwords", &["LISTH", "YES"])], &user, &foe, base.clone()));
         // if_level_cond: 0 above, 1 below, 2 equal (the user is level 20, the target 10).
-        assert!(branch(&data, &[("if_level_cond", &["0", "YES"])], &user, &foe, base));
-        assert!(!branch(&data, &[("if_level_cond", &["1", "YES"])], &user, &foe, base));
-        assert!(!branch(&data, &[("if_level_cond", &["2", "YES"])], &user, &foe, base));
+        assert!(branch(&data, &[("if_level_cond", &["0", "YES"])], &user, &foe, base.clone()));
+        assert!(!branch(&data, &[("if_level_cond", &["1", "YES"])], &user, &foe, base.clone()));
+        assert!(!branch(&data, &[("if_level_cond", &["2", "YES"])], &user, &foe, base.clone()));
         // if_user_faster with the weather: SWIFT SWIM doubles the user in rain on the engine's path only.
         let mut swimmer = user.clone();
         swimmer.ability = 33;
         swimmer.stats[3] = 30;
         let mut quick = foe.clone();
         quick.stats[3] = 40;
-        assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base }));
-        assert!(!branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, base));
-        assert!(!branch(&data, &[("if_target_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base }));
+        assert!(branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base.clone() }));
+        assert!(!branch(&data, &[("if_user_faster", &["YES"])], &swimmer, &quick, base.clone()));
+        assert!(!branch(&data, &[("if_target_faster", &["YES"])], &swimmer, &quick, AiView { speed_weather: 1, ..base.clone() }));
         // if_status_in_party: the player's party by AI_TARGET, the status equal to the mask.
         let mut party = [u32::MAX; 6];
         party[1] = 1 << 3;
-        assert!(branch(&data, &[("if_status_in_party", &["AI_TARGET", "STATUS1_POISON", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base }));
-        assert!(!branch(&data, &[("if_status_in_party", &["AI_USER", "STATUS1_POISON", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base }));
-        assert!(!branch(&data, &[("if_status_in_party", &["AI_TARGET", "STATUS1_ANY", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base }));
+        assert!(branch(&data, &[("if_status_in_party", &["AI_TARGET", "STATUS1_POISON", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base.clone() }));
+        assert!(!branch(&data, &[("if_status_in_party", &["AI_USER", "STATUS1_POISON", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base.clone() }));
+        assert!(!branch(&data, &[("if_status_in_party", &["AI_TARGET", "STATUS1_ANY", "YES"])], &user, &foe, AiView { party_status: [[u32::MAX; 6], party], ..base.clone() }));
         // get_ability: the record first; a kind of two abilities draws once, none drawn otherwise.
         let script: &[(&str, &[&str])] = &[("T:", &[]), ("get_ability", &["AI_TARGET"]), ("end", &[])];
         let draws = |view: AiView| decide(&data, script, &user, &foe, view, 9).unwrap().1;
-        let two = AiView { target_abilities: [50, 62], ..base };
-        assert_eq!(draws(two) - draws(AiView { target_abilities: [50, 0], ..base }), 1);
-        assert_eq!(draws(AiView { recorded_ability: 51, ..two }), draws(AiView { target_abilities: [50, 0], ..base }));
-        assert!(branch(&data, &[("get_ability", &["AI_TARGET"]), ("if_equal", &["ABILITY_KEEN_EYE", "YES"])], &user, &foe, AiView { recorded_ability: 51, ..two }));
+        let two = AiView { target_abilities: [50, 62], ..base.clone() };
+        assert_eq!(draws(two.clone()) - draws(AiView { target_abilities: [50, 0], ..base.clone() }), 1);
+        assert_eq!(draws(AiView { recorded_ability: 51, ..two.clone() }), draws(AiView { target_abilities: [50, 0], ..base.clone() }));
+        assert!(branch(&data, &[("get_ability", &["AI_TARGET"]), ("if_equal", &["ABILITY_KEEN_EYE", "YES"])], &user, &foe, AiView { recorded_ability: 51, ..two.clone() }));
         crate::engine::set_on(false);
     }
 
