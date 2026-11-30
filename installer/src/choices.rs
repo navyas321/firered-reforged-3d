@@ -320,7 +320,7 @@ mod tests {
 
     /// MR-8: 0.7.4 made the people with rules counted only for Pokémon (the player's eyes cut out). People made by
     /// recipe 1 are added again by an update, and the line names the people's gains, not the Pokémon's: the eyes
-    /// (recipe 2, 0.7.5) and Let's Go's model of everyone (recipe 3, BL-3109); people made by recipe 2 gain the latter.
+    /// (recipe 2, 0.7.5), Let's Go's model of everyone (recipe 3, BL-3109) and the real Poké Ball (recipe 4, 0.11.0 W-2); people made by recipe 2 gain the latter two.
     #[test]
     fn people_made_by_an_older_version_are_added_again_by_an_update() {
         let (_g, dir) = install("choices-people");
@@ -338,11 +338,11 @@ mod tests {
         assert!(r.missing.is_empty(), "{:?}", r.missing);
         std::fs::remove_file(&game).unwrap();
         let r = ready(&dir);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else and Let's Go's models of every person."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person and the real Poké Ball."]);
         let mut people = notes::note("letsgo_people", vec![], "");
         people.recipe = 2;
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), people]).unwrap();
-        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person."]);
+        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person and the real Poké Ball."]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());
