@@ -1,6 +1,7 @@
 """Import Let's Go field scenery into the Rust slice.
 
-usage: python import_letsgo_field.py <Let's Go RomFS root> <out assets dir> [map id ...]
+usage: python import_letsgo_field.py <Let's Go RomFS root> <out assets dir> [map id ... | --all]
+With no map named it makes the maps the game draws today (MAPS); --all makes every map of the table.
 Reads bin/archive/field/<area>.gfpak (textures) and <area>/<model>.gfpak for every model of letsgo_roots.json (or of
 the maps named), writes <out>/<map>_<n>.glb, <out>/<map>_height.json and <out>/scenery.json. Nothing about an area is
 written here: which model draws which map, its root and its band are the table made by register_areas.py (SF-2);
@@ -42,6 +43,14 @@ import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rule
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
+
+# The maps the game draws Let's Go scenery on today (the README's "Let's Go scenery" column, read by
+# tests/readme_facts.rs). The importer makes these by default; every other map of letsgo_roots.json is made only when
+# asked for by name or with --all, and is added here when the game side draws several models, building scenes and caves.
+MAPS = {
+    'pallet': dict(released=True),
+    'route1': dict(released=True),
+}
 
 
 def world():
@@ -535,15 +544,16 @@ def main(romfs, out, work, only=None, log=print):
     maps = world()
     models = Models(romfs, work)
     path = os.path.join(out, 'scenery.json')
-    manifest = json.load(open(path, encoding='utf-8')) if only and os.path.exists(path) else {}
+    manifest = json.load(open(path, encoding='utf-8')) if only and only != ['--all'] and os.path.exists(path) else {}
     made = {}
     kept_by_model = {}
     for mid in manifest:
         hp = os.path.join(out, mid + '_height.json')
         if os.path.exists(hp):
             made[mid] = json.load(open(hp, encoding='utf-8'))
+    want = None if only == ['--all'] else (only or list(MAPS))
     for mid, rows in plan().items():
-        if only and mid not in only:
+        if want and mid not in want:
             continue
         manifest[mid] = import_map(mid, rows, maps, models, out, made, kept_by_model, log)
         json.dump(manifest, open(path, 'w'), indent=1)
