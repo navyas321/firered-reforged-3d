@@ -2023,6 +2023,8 @@ impl Battle {
             self.log.push("Got away safely!".into());
             RunResult::Escaped
         } else {
+            // ClearFuryCutterDestinyBondGrudge (battle_main.c 4311): DESTINY BOND, only the engine's, ends.
+            self.mons[0].status2 &= !(1 << 25);
             self.log.push("Can't escape!".into());
             RunResult::Failed
         }
@@ -2073,6 +2075,8 @@ impl Battle {
     }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
+        // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155): DESTINY BOND, the engine's.
+        self.mons[0].status2 &= !(1 << 25);
         if !self.is_wild {
             self.log.push("The trainer blocked the BALL!".into());
             return Ok(false);
@@ -3170,12 +3174,14 @@ impl Battle {
             }
             if let Some(all) = engine {
                 crate::engine::run_move_in_turn(self, all, actor, slots[actor], actor == first)?;
-                if self.mons[foe].hp == 0 {
-                    self.resolve_faint(data, actor);
+                // The player's side first: with both last Pokemon down (DESTINY BOND) checkteamslost gives DREW, a
+                // loss (battle_main.c 585).
+                if self.mons[0].hp == 0 {
+                    self.resolve_faint(data, 1);
                     break;
                 }
-                if self.mons[actor].hp == 0 {
-                    self.resolve_faint(data, foe);
+                if self.mons[1].hp == 0 {
+                    self.resolve_faint(data, 0);
                     break;
                 }
                 if self.winner.is_some() {

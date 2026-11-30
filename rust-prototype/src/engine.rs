@@ -138,6 +138,7 @@ const STATUS3_MUDSPORT: u32 = 1 << 16;
 const STATUS3_WATERSPORT: u32 = 1 << 17;
 /// STATUS2_FORESIGHT (include/constants/battle.h).
 const STATUS2_FORESIGHT: u32 = 1 << 29;
+const STATUS2_DESTINY_BOND: u32 = 1 << 25;
 /// TYPE_FORESIGHT in gTypeEffectiveness: the entries after it are skipped for a target under FORESIGHT.
 const FORESIGHT: u8 = 0xFE;
 /// gTypeEffectiveness in its order from FireRed's data (tools/import_battle_all.py reads it from battle_main.c):
@@ -698,7 +699,7 @@ fn twoturn_value(arg: &str) -> Option<usize> {
 /// for a plain reason each: nobody can be in the air, underground or underwater, behind a substitute or charging
 /// until those moves are built, and passive damage, damage tracking, a grudge and the wake-up clear belong to
 /// end-of-turn and status scripts still to come.
-const HIT_MARKERS: [&str; 15] = [
+const HIT_MARKERS: [&str; 16] = [
     "HITMARKER_ATTACKSTRING_PRINTED",
     "HITMARKER_NO_PPDEDUCT",
     "HITMARKER_ALLOW_NO_PP",
@@ -717,6 +718,8 @@ const HIT_MARKERS: [&str; 15] = [
     "HITMARKER_STATUS_ABILITY_EFFECT",
     // A poison, toxic, burn or paralysis was just given (SetMoveEffect 2376-2386): SYNCHRONIZE may pass it back.
     "HITMARKER_SYNCHRONISE_EFFECT",
+    // The target's DESTINY BOND is armed by this move (TrySetDestinyBondToHappen): its faint takes the user too.
+    "HITMARKER_DESTINYBOND",
 ];
 fn hit_marker_bit(name: &str) -> Option<u32> {
     HIT_MARKERS.iter().position(|n| *n == name).map(|i| 1 << i)
@@ -916,6 +919,17 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
     Ok(())
 }
 
+/// TrySetDestinyBondToHappen (battle_script_commands.c 7910-7919): a target under DESTINY BOND on the other side
+/// arms HITMARKER_DESTINYBOND (no GRUDGE is built). From JumpIfMoveFailed (913-929) only when the move had effect.
+fn arm_destiny_bond(b: &Battle, r: &mut Run, only_with_effect: bool) {
+    if only_with_effect && r.out.result & NO_EFFECT != 0 {
+        return;
+    }
+    if b.mons[r.foe].status2 & STATUS2_DESTINY_BOND != 0 && r.foe != r.actor {
+        r.hit_marker |= hit_marker_bit("HITMARKER_DESTINYBOND").unwrap_or(0);
+    }
+}
+
 /// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
 /// stops the move sends the script to its own; asleep-but-waking, a thaw and confusion without a hit come back to
 /// attackcanceler (BattleScriptPushCursor) and the next step. Not built yet, as nothing can set them: DISABLE,
@@ -928,6 +942,9 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
         r.canceller += 1;
         let mon = &mut b.mons[a];
         match step {
+            // CANCELLER_FLAGS (battle_util.c 1260-1264): the user's DESTINY BOND ends as it moves again (GRUDGE is
+            // not built).
+            0 => mon.status2 &= !STATUS2_DESTINY_BOND,
             // CANCELLER_ASLEEP: an UPROAR wakes it (not SOUNDPROOF), else one turn less (EARLY BIRD two).
             1 if mon.status & 7 != 0 => {
                 let uproar = mon.ability != 43 && b.mons.iter().any(|m| m.status2 & 0x70 != 0);
@@ -1929,12 +1946,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "accuracycheck" if matches!(arg(1), "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON") => {
                 if sure_hit(b, &r) && arg(1) == "NO_ACC_CALC_CHECK_LOCK_ON" {
                     // Taken aim at: on, with no PROTECT test.
+                    arm_destiny_bond(b, &mut r, true);
                 } else if b.mons[r.foe].status3 & battle::SEMI_INVULNERABLE != 0 {
                     jump(&mut r, arg(0))?;
                 } else if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
                     jump(&mut r, arg(0))?;
+                } else {
+                    arm_destiny_bond(b, &mut r, true);
                 }
             }
             "accuracycheck" => {
@@ -1951,6 +1971,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // once its check is passed. Before them all: a target this user took aim at (LOCK-ON, MIND
                 // READER) is hit with no roll, out of reach or not (960-964).
                 if sure_hit(b, &r) {
+                    arm_destiny_bond(b, &mut r, true);
                     continue;
                 }
                 let mut semi_miss = false;
@@ -1976,6 +1997,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !battle::accuracy_roll_in(&r.mv, actor, b.flags, &b.mons[actor], &target, &mut b.rng, weather) {
                     r.out.result |= MISSED;
                     jump(&mut r, arg(0))?;
+                } else {
+                    arm_destiny_bond(b, &mut r, true);
                 }
             }
             "attackstring" => {
@@ -2440,12 +2463,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(0))?;
                 }
             }
-            // Cmd_trysetdestinybondtohappen: DESTINY BOND is not built, so its bit cannot be up; a stop if it is.
-            "trysetdestinybondtohappen" => {
-                if b.mons[r.foe].status2 & (1 << 25) != 0 {
-                    return Err(format!("{}: DESTINY BOND is not built yet", r.move_id));
-                }
-            }
+            // Cmd_trysetdestinybondtohappen (battle_script_commands.c 7922-7926): with no test of the move's result.
+            "trysetdestinybondtohappen" => arm_destiny_bond(b, &mut r, false),
+            // Cmd_setdestinybond (7904-7908).
+            "setdestinybond" => b.mons[actor].status2 |= STATUS2_DESTINY_BOND,
             // Cmd_selectfirstvalidtarget: the first battler that is not the user and is in (a single battle: the foe).
             "selectfirstvalidtarget" => r.foe = 1 - actor,
             // Cmd_jumpifnexttargetvalid: only a double battle has a next target; in a single battle it goes on.
@@ -2847,6 +2868,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "tryfaintmon" => {
                 if arg(0) != "BS_ATTACKER" && b.mons[r.foe].hp == 0 {
                     r.out.fainted = true;
+                    // Cmd_tryfaintmon (2887-2893): an armed DESTINY BOND, the user still standing, takes all its HP
+                    // (BattleScript_DestinyBondTakesLife, "X took Y with it!"), then the move goes on.
+                    let bond = hit_marker_bit("HITMARKER_DESTINYBOND").unwrap_or(0);
+                    if r.hit_marker & bond != 0 && b.mons[actor].hp != 0 {
+                        r.hit_marker &= !bond;
+                        r.damage = i64::from(b.mons[actor].hp);
+                        r.stack.push(r.pc);
+                        jump(&mut r, "BattleScript_DestinyBondTakesLife")?;
+                    }
                 }
             }
             other => return Err(format!("{}: the command {other} is not built yet", r.move_id)),
@@ -2927,6 +2957,8 @@ const BUILT: &[&str] = &[
     "selectfirstvalidtarget", "jumpifnexttargetvalid", "magnitudedamagecalculation",
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
+    // M3: DESTINY BOND.
+    "setdestinybond",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // M3: LEECH SEED and the trap's turns.
@@ -4427,6 +4459,40 @@ old {:?}", new.log, old.log);
         b.mons[1].status = 0;
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.mons[1].status2 & (1 << 27), 0, "awake, the nightmare ends");
+    }
+
+    /// M3: DESTINY BOND: the user's faint by the foe's move takes the foe too ("took X with it!"); it ends when its
+    /// user moves again.
+    #[test]
+    fn destiny_bond_takes_the_foe_and_ends_on_the_next_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_DESTINY_BOND"), "{:?}", missing(&all, "MOVE_DESTINY_BOND", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_DESTINY_BOND", "MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_ne!(b.mons[0].status2 & STATUS2_DESTINY_BOND, 0);
+        assert!(b.log.iter().any(|l| l == "RATTATA is trying to take its foe with it!"), "{:?}", b.log);
+        // Its next move ends it, before anything else (CANCELLER_FLAGS).
+        let mut later = b.clone();
+        run_move(&mut later, &all, 0, 1).unwrap();
+        assert_eq!(later.mons[0].status2 & STATUS2_DESTINY_BOND, 0);
+        // The foe's hit that faints it takes the foe too (TACKLE never misses at these stages).
+        b.mons[0].hp = 1;
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!((b.mons[0].hp, b.mons[1].hp), (0, 0), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "RATTATA took Foe PIDGEY with it!"), "{:?}", b.log);
+        // A move with no damage arms it but faints nothing: the foe stands.
+        let mut b2 = Battle::new(&d, 7);
+        b2.flags = 3;
+        b2.mons[0] = mon(&d, "Rattata", 20, &["MOVE_DESTINY_BOND"], &all);
+        b2.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        run_move(&mut b2, &all, 0, 0).unwrap();
+        run_move(&mut b2, &all, 1, 0).unwrap();
+        assert!(b2.mons[1].hp > 0);
     }
 
     /// M3: REST (full HP back, asleep for 3 turns; fails at full HP), ATTRACT (love of the other gender;

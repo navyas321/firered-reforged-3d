@@ -522,7 +522,8 @@ fn soak(every_move: bool) {
                 ended = true;
                 // The loser is the one with no HP left; 2 is an escape (TELEPORT, running), both still standing.
                 let consistent = match w {
-                    0 | 1 => b.mons[w ^ 1].hp == 0,
+                    0 => b.mons[1].hp == 0 && b.mons[0].hp > 0,
+                    1 => b.mons[0].hp == 0,
                     2 => b.fled && b.mons.iter().all(|m| m.hp > 0),
                     _ => false,
                 };
