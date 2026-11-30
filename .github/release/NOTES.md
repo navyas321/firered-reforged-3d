@@ -8,7 +8,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 ### What's new in 0.9.0: every Kanto Pokémon battles
 
-- **All 151 Kanto Pokémon can battle.** Until now only the Pokémon you meet up to Route 4 could. Wild Pokémon and trainers' Pokémon everywhere in the game now fight with their own moves and their own abilities, each compared against the original game's code.
+- **All 151 Kanto Pokémon can battle.** Until now only the Pokémon you meet up to Route 4 could. Wild Pokémon and trainers' Pokémon now fight with their own moves and their own abilities, everywhere but the Pokémon Tower and the Safari Zone, whose own kinds of battle come later. Each move and ability is checked against the original game's code.
 - **Trainers choose their next Pokémon as FireRed's trainers do.** When one of a trainer's Pokémon faints, the trainer sends the one FireRed's own battle AI would pick, not the next in line.
 - **BATON PASS asks who comes in at the right moment:** after the move is used, as in FireRed, and you cannot back out of it. Under MODERN BATTLES, U-TURN asks the same way.
 - **Under MODERN BATTLES a move's PP is today's number.** Switch MODERN BATTLES off and it is FireRed's again; a Pokémon keeps the PP it has already spent either way, so nothing is lost by switching.
