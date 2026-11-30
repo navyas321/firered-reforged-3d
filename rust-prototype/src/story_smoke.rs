@@ -11,7 +11,8 @@
 //!
 //! The beats and how each is known (what the game shows, never a flag written for the smoke): the names given; home's
 //! downstairs; Pallet Town; Oak's walk to his lab; a first Pokémon in the team; the rival's battle; Viridian City; OAK's
-//! PARCEL in the BAG (or the POKéDEX already); the POKéDEX (FLAG_SYS_POKEDEX_GET); Pewter City; the BOULDERBADGE
+//! PARCEL in the BAG (or the POKéDEX already); the POKéDEX (FLAG_SYS_POKEDEX_GET); a battle on Route 22 (the early rival);
+//! Route 2 (the old man stood aside); Pewter City; the BOULDERBADGE
 //! (FLAG_BADGE01_GET). Result story-smoke-result.json beside the exe, with a picture at each beat reached.
 use super::{Simulation, battle_screen, field_screen, launcher, persistence, welcome_screen};
 use bevy::prelude::*;
@@ -39,6 +40,7 @@ struct Seen<'a> {
     s: &'a Simulation,
     session: &'a persistence::Session,
     battles_in_lab: u32,
+    battles_on_route22: u32,
 }
 
 struct Beat {
@@ -58,6 +60,11 @@ const BEATS: &[Beat] = &[
     Beat { name: "Route 1 to Viridian City", reached: |w| w.s.game.map == "viridian", acts: &[Act::Go("viridian", None)] },
     Beat { name: "OAK's PARCEL at Viridian's mart", reached: |w| has_item(w.session, "ITEM_OAKS_PARCEL") || pokedex(w.session), acts: &[Act::Go("viridian_mart", None)] },
     Beat { name: "Oak's POKéDEX", reached: |w| pokedex(w.session), acts: &[Act::Talk("lab", "ProfOak")] },
+    // Route 22's early rival (VAR_MAP_SCENE_ROUTE22 1, set with the POKéDEX): his trigger tiles at the route's east end.
+    Beat { name: "Route 22's rival", reached: |w| w.battles_on_route22 > 0, // a trainer battle there (not a wild one)
+        acts: &[Act::Go("route22", Some((33, 5)))] },
+    // The old man stands aside once the POKéDEX is yours: the road north (Route 2) is open.
+    Beat { name: "The old man lets you pass", reached: |w| w.s.game.map == "route2", acts: &[Act::Go("route2", None)] },
     // A player trains before the forest and before Brock, and heals first: so does the smoke.
     Beat {
         name: "Viridian Forest to Pewter City",
@@ -101,6 +108,7 @@ pub(super) struct StorySmoke {
     last_text: String,
     in_battle: bool,
     battles_in_lab: u32,
+    battles_on_route22: u32,
     shots: Vec<String>,
     done: bool,
     /// Train: the two grass cells walked between, which one is next, and the lead's level last seen (a level gained
@@ -256,6 +264,9 @@ pub(super) fn drive(
             if s.game.map == "lab" {
                 sm.battles_in_lab += 1;
             }
+            if s.game.map == "route22" && !battle.battle.is_wild {
+                sm.battles_on_route22 += 1;
+            }
             let foe = &battle.battle.mons[1];
             sm.note(format!("battle on {}: {} Lv{}", s.game.map, foe.name, foe.level));
         } else {
@@ -268,7 +279,7 @@ pub(super) fn drive(
     }
     sm.beat_t += 1;
     let beat = &BEATS[sm.beat];
-    let seen = Seen { s: &s, session: &session, battles_in_lab: sm.battles_in_lab };
+    let seen = Seen { s: &s, session: &session, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22 };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
     if !busy && (beat.reached)(&seen) {
         let name = beat.name;
