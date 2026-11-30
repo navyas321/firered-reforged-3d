@@ -275,7 +275,11 @@ impl Screen {
             Action::Move(slot) => {
                 // E-1b BATON PASS: who it passes to is chosen first (the chooser in a world battle; the practice battle,
                 // with no chooser, passes to the first one able), and the move then takes that one (Battle::baton_target).
-                if self.battle.mons[0].moves.get(slot).map(String::as_str) == Some("MOVE_BATON_PASS") && self.battle.winner.is_none() {
+                // D-374 (MM-5): a move after which the user leaves (U-TURN) asks the same way.
+                let leaves = self.battle.mons[0].moves.get(slot).is_some_and(|m| {
+                    m == "MOVE_BATON_PASS" || firered_native_prototype::engine::active().and_then(|d| d.moves.get(m)).is_some_and(|mv| mv.self_switch)
+                });
+                if leaves && self.battle.winner.is_none() {
                     let first = switch_targets(self, session).first().copied();
                     if self.integrated {
                         if let Some(first) = first.filter(|_| self.team.is_none()) {
