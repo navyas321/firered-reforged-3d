@@ -239,49 +239,54 @@ impl Field {
                 }
             }
             if address.is_none() {
-                for actor in &self.actors.actors {
-                    if !actor.present || actor.object.trainer_type == 0 {
+                // T-b: CheckForTrainersWantingBattle (trainer_see.c 61-196) through trainer_see: in the map's
+                // order, the first NORMAL or BURIED trainer, not beaten, that sees the player along its facing
+                // within its sight with nothing in between (the game's own collision as the original's bits).
+                use firered_native_prototype::trainer_see as ts;
+                let player = (
+                    simulation.game.position.0 as i16,
+                    simulation.game.position.1 as i16,
+                );
+                let mut index = Vec::new();
+                let mut candidates = Vec::new();
+                for (i, actor) in self.actors.actors.iter().enumerate() {
+                    let Some(facing) = ts::Dir::from_cell(actor.facing) else {
+                        continue;
+                    };
+                    if !actor.present {
                         continue;
                     }
-                    if let Ok(vm) = Vm::start(&self.data, &actor.object.script) {
-                        if let Some(trainer_id) = vm.peek_trainer(&self.data) {
-                            if session.state.events.flag_get(0x500 + trainer_id) {
-                                continue;
-                            }
-                        }
-                    }
-                    let mut sight = false;
-                    for d in 1..=actor.object.trainer_sight as i32 {
-                        let check_pos = firered_native_prototype::Cell(
-                            actor.at.0 + actor.facing.0 * d,
-                            actor.at.1 + actor.facing.1 * d,
-                        );
-                        if check_pos == simulation.game.position {
-                            sight = true;
-                            break;
-                        }
-                        let step = firered_native_prototype::Cell(
-                            actor.at.0 + actor.facing.0 * (d - 1),
-                            actor.at.1 + actor.facing.1 * (d - 1),
-                        );
-                        if firered_native_prototype::collision(
-                            &simulation.world,
-                            &map,
-                            step,
-                            actor.object.elevation,
-                            actor.facing,
-                        ) != firered_native_prototype::Collision::None
-                        {
-                            break;
-                        }
-                    }
-                    if sight {
-                        address = Some(self.data.label(&actor.object.script)?);
-                        // Make player face the trainer
-                        simulation.game.facing =
-                            firered_native_prototype::Cell(-actor.facing.0, -actor.facing.1);
-                        break;
-                    }
+                    let number = Vm::start(&self.data, &actor.object.script)
+                        .ok()
+                        .and_then(|vm| vm.peek_trainer(&self.data));
+                    candidates.push(ts::Candidate {
+                        trainer: ts::Trainer {
+                            at: (actor.at.0 as i16, actor.at.1 as i16),
+                            facing,
+                            sight: actor.object.trainer_sight,
+                            kind: ts::TrainerType::from_value(actor.object.trainer_type),
+                        },
+                        beaten: number.is_some_and(|n| {
+                            session.state.events.flag_get(ts::TRAINER_FLAGS_START + n)
+                        }),
+                        // Pairs (TRAINER_BATTLE_DOUBLE) wait for TS-9.
+                        double: false,
+                    });
+                    index.push(i);
+                }
+                let world = &simulation.world;
+                let found = ts::first_to_see(&candidates, player, false, false, &|i, tile, dir| {
+                    let trainer = &self.actors.actors[index[i]];
+                    // The player's left tile is taken as its own tile here (the step has ended); the original
+                    // also counts previousCoords (event_object_movement.c 4909).
+                    ts::world_flags(world, &map, tile, dir, trainer.object.elevation, candidates[i].trainer.at, [player, player])
+                });
+                if let Some((i, _distance)) = found {
+                    let actor = &self.actors.actors[index[i]];
+                    address = Some(self.data.label(&actor.object.script)?);
+                    // Kept as before: the player turns to the trainer (TS-5 is step T-c, not decided here).
+                    simulation.game.facing =
+                        firered_native_prototype::Cell(-actor.facing.0, -actor.facing.1);
                 }
             }
         }
@@ -2439,5 +2444,71 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, true);
         assert!(screen.team.is_none() && field.trainer_bench.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod trainer_sight_tests {
+    use super::*;
+    use firered_native_prototype::{Cell, Game, Input};
+
+    /// T-b: the field asks trainer_see on arrival, as CheckForTrainersWantingBattle does on a finished step. A ledge
+    /// has no collision bit and stops no look (GetCollisionFlagsAtCoords, trainer_see.c 212-216): Route 3's trainer at
+    /// (29, 10) turned south sees the player at (29, 13) across the ledge at (29, 12), three tiles away within its
+    /// sight of 5, and its script starts. The old hand-written loop stopped at the ledge.
+    #[test]
+    fn a_trainer_sees_across_a_ledge() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = Game::new(&world, "route3");
+        game.map = "route3".into();
+        game.position = Cell(29, 13);
+        let mut g = game.clone();
+        let session = Session::open(Default::default(), false, &mut g, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .init_resource::<super::super::team_screen::Team>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        app.update();
+        {
+            let mut field = app.world_mut().resource_mut::<Field>();
+            assert_eq!(field.actors.map, "route3");
+            assert!(!field.active(), "facing west, it has not seen the player");
+            let trainer = field.actors.object(6).expect("Route 3's trainer at (29, 10)");
+            assert_eq!(trainer.at, Cell(29, 10));
+            trainer.facing = Cell(0, 1);
+            field.coord_cell = None;
+        }
+        app.update();
+        let field = app.world().resource::<Field>();
+        let script = field.actors.actors.iter().find(|a| a.object.local_id == 6).unwrap().object.script.clone();
+        assert!(field.active() && field.script_label == script, "seen across the ledge: {} running, {script} wanted", field.script_label);
     }
 }
