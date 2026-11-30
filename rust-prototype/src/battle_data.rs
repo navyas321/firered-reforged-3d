@@ -53,6 +53,18 @@ pub struct Move {
     /// MA-3 part 2b: the recoil's share where it is not FireRed's (HEAD SMASH 1/2).
     #[serde(default)]
     pub recoil: Option<[i64; 2]>,
+    /// D-374 CLEAR SMOG: after the hit, the target's stat changes are cleared.
+    #[serde(default)]
+    pub clear_target_stages: bool,
+    /// D-374 ROOST: after the heal, the user's FLYING type is set aside until the turn ends.
+    #[serde(default)]
+    pub roost: bool,
+    /// D-374, family 5: a test before the move ("target_attacking": SUCKER PUNCH).
+    #[serde(default)]
+    pub test: Option<String>,
+    /// D-374 CELEBRATE: its own line (ADDED_LINES) in place of SPLASH's.
+    #[serde(default)]
+    pub line: Option<String>,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -134,6 +146,16 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "STRINGID_MODERN_FELL_FOR_FEINT",
         "{B_DEF_NAME_WITH_PREFIX} fell for\\nthe FEINT!",
         "FEINT lifting PROTECT (Modern's added moves, MA-3): FireRed has no move that does",
+    ),
+    (
+        "STRINGID_MODERN_CLEAR_SMOG",
+        "{B_DEF_NAME_WITH_PREFIX}'s stat changes\\nwere removed!",
+        "CLEAR SMOG's clearing (Modern's added moves, D-374): FireRed's HAZE line is for everyone",
+    ),
+    (
+        "STRINGID_MODERN_CELEBRATE",
+        "Congratulations!",
+        "CELEBRATE (Modern's added moves, D-374): its line in place of SPLASH's",
     ),
 ];
 

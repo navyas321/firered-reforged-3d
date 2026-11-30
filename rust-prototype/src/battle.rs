@@ -2026,6 +2026,9 @@ pub struct Battle {
     /// The end of this turn's battler order (end_turn_order), which HandleWishPerishSongOnTurnEnd walks again.
     #[serde(skip)]
     pub end_order: [usize; 2],
+    /// D-374 ROOST: each side's types before it set its FLYING type aside this turn.
+    #[serde(default)]
+    pub roost_types: [Option<[u8; 2]>; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2432,6 +2435,7 @@ impl Battle {
             substitute_hp: [0; 2],
             perish_timer: [0; 2],
             end_order: [0, 1],
+            roost_types: [None, None],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2553,6 +2557,7 @@ impl Battle {
             substitute_hp: [0; 2],
             perish_timer: [0; 2],
             end_order: [0, 1],
+            roost_types: [None, None],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2661,6 +2666,7 @@ impl Battle {
             substitute_hp: [0; 2],
             perish_timer: [0; 2],
             end_order: [0, 1],
+            roost_types: [None, None],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -3430,6 +3436,7 @@ impl Battle {
         self.last_resulting_move[side] = None;
         // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (no BATON PASS yet).
         (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
+        self.roost_types[side] = None;
         self.mons[side].status2 &= !(1 << 24);
         self.mons[side].status3 &= !(1 << 5);
         self.locked_move[side] = None;

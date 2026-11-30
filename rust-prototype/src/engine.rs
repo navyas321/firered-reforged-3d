@@ -1829,6 +1829,7 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     }
     row_stat_changes(b, data, &r)?;
     row_secondaries(b, data, &r)?;
+    row_after(b, data, &r)?;
     // HandleAction_ActionFinished (battle_main.c 4468-4469): the user's own record of what landed on it ends with
     // its action (the user as the run left it: MAGIC COAT and SNATCH change it).
     b.last_landed[r.actor] = None;
@@ -1840,6 +1841,38 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
 /// ("secondary", as the simulator rolls each of a move's secondaries) after the script when the hit landed, and
 /// given through SetMoveEffect with FireRed's own checks (SHIELD DUST, a substitute, INNER FOCUS, the target still to
 /// move this turn).
+/// D-374, after an added move's script: FLARE BLITZ's recoil (its row's share on an effect whose script takes none,
+/// FLAME WHEEL's: FireRed's own MOVE_EFFECT_RECOIL_33 on the user, BattleScript_MoveEffectRecoil), CLEAR SMOG's clearing
+/// of the target's stat changes (with its line) and ROOST's FLYING type set aside until the turn ends (after a heal).
+fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
+    let Some(row) = data.moves.get(&r.move_id) else { return Ok(()) };
+    let worked = r.out.result & NO_EFFECT == 0;
+    let recoil_effect = matches!(r.mv.effect.as_str(), "EFFECT_RECOIL" | "EFFECT_DOUBLE_EDGE");
+    if row.recoil.is_some() && !recoil_effect && worked && r.hp_dealt != 0 && b.mons[r.actor].hp != 0 {
+        let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
+        (s.foe, s.move_id, s.hp_dealt, s.recoil_share) = (r.foe, r.move_id.clone(), r.hp_dealt, row.recoil);
+        s.effect = AFFECTS_USER | 38; // MOVE_EFFECT_RECOIL_33 on the user (certain: set_move_effect's own argument)
+        if let Then::Call(label) | Then::Goto(label) = set_move_effect(b, &mut s, true, true)? {
+            s.pc = *data.labels.get(label).ok_or_else(|| format!("no label {label}"))?;
+            interpret(b, data, s, 0)?;
+        }
+    }
+    if row.clear_target_stages && worked && r.out.hit && r.foe < 2 && b.mons[r.foe].hp != 0 {
+        b.mons[r.foe].stages = [6; 7];
+        say(b, data, "STRINGID_MODERN_CLEAR_SMOG", r)?;
+    }
+    if row.roost && worked && r.out.result & FAILED == 0 && b.roost_types[r.actor].is_none() {
+        let types = b.mons[r.actor].types;
+        if types.contains(&2) {
+            b.roost_types[r.actor] = Some(types);
+            let other = if types[0] == 2 { types[1] } else { types[0] };
+            let kept = if other == 2 { 0 } else { other }; // a FLYING-only Pokemon roosts as NORMAL
+            b.mons[r.actor].types = [kept, kept];
+        }
+    }
+    Ok(())
+}
+
 fn row_secondaries(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
     let Some(row) = data.moves.get(&r.move_id).filter(|m| !m.extra_secondaries.is_empty()) else {
         return Ok(());
@@ -2671,6 +2704,18 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // No ability block (SOUNDPROOF), no-PP stop or disobedience is built yet: past the canceller the
                 // move obeys (before the target's PROTECT, so a protected-against move counts as used).
                 r.obeys = true;
+                // D-374 SUCKER PUNCH (family 5, the pinned source's onTry): it fails unless the target chose a damaging
+                // move this turn and has not moved yet.
+                if data.moves.get(&r.move_id).and_then(|m| m.test.as_deref()) == Some("target_attacking") {
+                    let attacking = b.chosen_move[actor ^ 1].as_deref().is_some_and(|m| {
+                        data.moves.get(m).is_some_and(|mv| if b.split { battle::category(m) != Some(battle::Category::Status) } else { mv.power != 0 })
+                    });
+                    if !(attacking && r.foe_moves_later) {
+                        r.out.result |= FAILED;
+                        jump(&mut r, "BattleScript_ButItFailedAtkStringPpReduce")?;
+                        continue;
+                    }
+                }
                 // The end of Cmd_attackcanceler (battle_script_commands.c 896-905): a protected target makes the
                 // move miss (CURSE only for a GHOST, a two-turn move only on its second turn); the multi-turn move
                 // ends. No double battle (LIGHTNING ROD) yet.
@@ -4324,7 +4369,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 then(&mut r, t)?;
             }
             "statusanimation" | "chosenstatus2animation" | "updatestatusicon" => {}
-            "printstring" => say(b, data, arg(0), &r)?,
+            // D-374 CELEBRATE: its own line in place of SPLASH's "But nothing happened!".
+            "printstring" => {
+                let own = data.moves.get(&r.move_id).and_then(|m| m.line.clone()).filter(|_| arg(0) == "STRINGID_BUTNOTHINGHAPPENED");
+                say(b, data, own.as_deref().unwrap_or(arg(0)), &r)?;
+            }
             "printfromtable" => {
                 let id = data.string_tables.get(arg(0)).and_then(|t| t.get(r.chooser)).ok_or_else(|| format!("no line {} in {}", r.chooser, arg(0)))?.clone();
                 say(b, data, &id, &r)?;
@@ -4890,6 +4939,12 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
 pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     let order = end_turn_order(b, data);
     b.end_order = order;
+    // D-374 ROOST: the FLYING type it set aside comes back as the turn ends.
+    for side in 0..2 {
+        if let Some(types) = b.roost_types[side].take() {
+            b.mons[side].types = types;
+        }
+    }
     // DoFieldEndTurnEffects (battle_util.c 505-578): REFLECT, then LIGHT SCREEN, then MIST, side 0 then 1: a turn
     // less, at 0 "<side>'s <move> wore off!" (BattleScript_SideStatusWoreOff, the setter's side). Then SAFEGUARD.
     for (which, name) in [(0, "MOVE_REFLECT"), (1, "MOVE_LIGHT_SCREEN"), (2, "MOVE_MIST")] {
@@ -7571,6 +7626,72 @@ old {:?}", new.log, old.log);
             999 - b.mons[1].hp
         };
         assert!(dealt(true) > 0 && dealt(false) > 0);
+    }
+
+    /// D-374, Let's Go's moves, part A (Modern's rows): FLARE BLITZ (FLAME WHEEL's effect, then a third of the damage
+    /// back as recoil), CLEAR SMOG (the target's stat changes cleared after the hit), ROOST (a heal; FLYING set aside
+    /// until the turn ends), SUCKER PUNCH (only against a target that chose a damaging move and has not moved),
+    /// CELEBRATE (its own line in place of SPLASH's).
+    #[test]
+    fn lets_go_part_a_on_the_engine() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        for m in ["MOVE_FLARE_BLITZ", "MOVE_CLEAR_SMOG", "MOVE_ROOST", "MOVE_SUCKER_PUNCH", "MOVE_CELEBRATE"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let fresh = |moves: &[&str], foe_moves: &[&str]| {
+            let mut b = Battle::new(&d, 7);
+            (b.flags, b.split, b.modern_details) = (3, true, true);
+            b.mons[0] = mon(&d, "Pidgey", 30, moves, &all);
+            b.mons[1] = mon(&d, "Bulbasaur", 30, foe_moves, &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b
+        };
+        let tell = || {
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
+            ]))
+        };
+        let said = |b: &Battle, part: &str| b.log.iter().any(|l| l.contains(part));
+        // FLARE BLITZ: the hit, then a third of it (rounded) back as recoil.
+        let mut b = fresh(&["MOVE_FLARE_BLITZ"], &["MOVE_SPLASH"]);
+        let hp = b.mons[0].hp;
+        tell();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        let dealt = 999 - b.mons[1].hp;
+        assert!(dealt > 0 && hp - b.mons[0].hp == round_share(dealt, 33, 100).max(1) as u16, "{dealt} {} {:?}", hp - b.mons[0].hp, b.log);
+        // CLEAR SMOG: the target's raised ATTACK cleared, with its line.
+        let mut b = fresh(&["MOVE_CLEAR_SMOG"], &["MOVE_SPLASH"]);
+        b.mons[1].stages[0] = 8;
+        tell();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].stages[0] == 6 && said(&b, "stat changes"), "{:?}", b.log);
+        // ROOST: half back; NORMAL alone until the turn's end, NORMAL and FLYING after.
+        let mut b = fresh(&["MOVE_ROOST"], &["MOVE_SPLASH"]);
+        let types = b.mons[0].types;
+        b.mons[0].hp = 1;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.mons[0].hp > 1 && b.mons[0].types == [0, 0], "{:?} {:?}", b.mons[0].types, b.log);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].types, types);
+        // SUCKER PUNCH: against a chosen TACKLE still to come it hits; against SPLASH it fails.
+        for (foe, hits) in [("MOVE_TACKLE", true), ("MOVE_SPLASH", false)] {
+            let mut b = fresh(&["MOVE_SUCKER_PUNCH"], &[foe]);
+            b.chosen_move = [Some("MOVE_SUCKER_PUNCH".into()), Some(foe.into())];
+            tell();
+            run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+            let _ = battle::untell();
+            assert_eq!(b.mons[1].hp < 999, hits, "{foe}: {:?}", b.log);
+        }
+        // CELEBRATE: its own line, not SPLASH's.
+        let mut b = fresh(&["MOVE_CELEBRATE"], &["MOVE_SPLASH"]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(said(&b, "Congratulations!") && !said(&b, "nothing happened"), "{:?}", b.log);
     }
 
     /// Engine tail: SNATCH (Cmd_trysetsnatch, attackcanceler 876-887, BattleScript_SnatchedMove): moving last it
