@@ -168,6 +168,10 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
+    /// The trainer of a sighting under way, and whether it is walking up yet (TS-4's camera follows it).
+    pub fn sighting_focus(&self) -> Option<(u16, bool)> {
+        self.sighting.as_ref().map(|s| (s.id, s.walking))
+    }
     /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
     /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
     pub fn multichoice_b_cancels(&self) -> Option<bool> {
