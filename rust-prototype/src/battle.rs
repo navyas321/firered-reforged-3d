@@ -41,9 +41,10 @@ pub enum Category {
     Status,
 }
 
-/// D-111: the category each move in the battle data has had since the games that introduced the
-/// physical / special split (listed by the planning session, 2026-11-29). In 0.7.0 Let's Go's own table
-/// replaces it. A move added to the battle data without a row fails a unit test.
+/// D-111: the category of the 52 released moves (and STRUGGLE), listed by hand by the planning session, 2026-11-29.
+/// Since MB-1 (D-303) the game reads Modern's table instead (`category`); this list is only a test that the two
+/// agree (`d111_rows_equal_the_modern_table`).
+#[cfg(test)]
 const CATEGORIES: [(&str, Category); 53] = {
     use Category::*;
     [
@@ -70,9 +71,30 @@ const CATEGORIES: [(&str, Category); 53] = {
 /// MOVE_STRUGGLE (BL-3091).
 pub const STRUGGLE: &str = "MOVE_STRUGGLE";
 
-/// A move's category (BL-2989 G2): None for a move with no row.
+/// Every move's category in Modern's table (data/modern.json: tools/import_modern.py from Showdown's pinned data,
+/// D-231/D-233), by FireRed's constant name. One source for the split (D-303 MB-1 ruling).
+fn modern_categories() -> &'static HashMap<String, Category> {
+    static TABLE: std::sync::OnceLock<HashMap<String, Category>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../data/modern.json")).expect("Generated Modern data");
+        let mut out = HashMap::new();
+        for (id, mv) in table["moves"].as_object().expect("Modern moves") {
+            let category = match mv["category"].as_str() {
+                Some("Physical") => Category::Physical,
+                Some("Special") => Category::Special,
+                Some("Status") => Category::Status,
+                _ => continue,
+            };
+            out.insert(id.clone(), category);
+        }
+        out
+    })
+}
+
+/// A move's category under the split (BL-2989 G2), from Modern's table: None for a move the table lacks, which
+/// the engine's path stops on by name (D-223).
 pub fn category(id: &str) -> Option<Category> {
-    CATEGORIES.iter().find(|(m, _)| *m == id).map(|(_, c)| *c)
+    modern_categories().get(id).copied()
 }
 
 /// Whether a damaging move uses Attack and Defense: by the move's category with the split (Modern), by
@@ -4922,6 +4944,25 @@ mod tests {
                 assert_eq!(typed_damage(&user, &target, m.power, m.move_type, false), typed_damage_as(&user, &target, m.power, m.move_type, false, is_physical(false, m)), "{id}");
             }
         }
+    }
+
+    /// D-303 MB-1 ruling: the split reads one table, Modern's. D-111's hand list must say the same for each of its
+    /// 53 rows (a disagreement means one of the two is wrong: the planning session rules it); every FireRed move
+    /// but MOVE_NONE has a category, BITE (DARK, special by type in FireRed) among them as physical.
+    #[test]
+    fn d111_rows_equal_the_modern_table() {
+        let differ: Vec<String> = CATEGORIES
+            .iter()
+            .filter(|(id, c)| category(id) != Some(*c))
+            .map(|(id, c)| format!("{id}: D-111 {c:?}, Modern {:?}", category(id)))
+            .collect();
+        assert!(differ.is_empty(), "{} of 53 agree; differ: {differ:?}", 53 - differ.len());
+        let all: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/battle_all.json").unwrap()).unwrap();
+        let missing: Vec<&String> = all["moves"].as_object().unwrap().keys().filter(|id| *id != "MOVE_NONE" && category(id).is_none()).collect();
+        assert!(missing.is_empty(), "FireRed moves Modern's table has no category for: {missing:?}");
+        assert_eq!(category("MOVE_BITE"), Some(Category::Physical));
+        assert_eq!(category("MOVE_SPLASH"), Some(Category::Status));
+        assert_eq!(category("MOVE_NONE"), None);
     }
 
     #[test]

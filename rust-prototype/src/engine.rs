@@ -471,19 +471,19 @@ pub fn battle_whole(b: &Battle) -> bool {
 }
 
 /// D-223: whether the engine plays `move_id` in a battle: its whole script built (runs_today) and, under the
-/// split, a row in the category table (battle::category). A move with no row is not the engine's under the
-/// split, so it is never played as special by default; the full table comes with Q-5's data.
+/// split, a category in Modern's table (battle::category, data/modern.json since MB-1). Every FireRed move but
+/// MOVE_NONE has one there, the status moves (SPLASH among them, BL-3115) as Status, so under the split every
+/// move the engine has built is the engine's; a move the table lacks is not, and is never played as special.
 pub fn claims(data: &BattleData, move_id: &str, split: bool) -> bool {
-    // Under the split a damaging move needs its category row (D-223); a move with no power (SPLASH, the status moves)
-    // is neither physical nor special, so it needs none (BL-3115).
-    runs_today(data, move_id) && (!split || battle::category(move_id).is_some() || data.moves.get(move_id).is_some_and(|m| m.power == 0))
+    runs_today(data, move_id) && (!split || battle::category(move_id).is_some())
 }
 
-/// The physical-or-special question on the engine's path: under the split a move with no category row is an
-/// error (D-223), never a silent "special"; without the split, the type (IS_TYPE_PHYSICAL).
+/// The physical-or-special question on the engine's path: under the split a move with no category in Modern's
+/// table stops the battle by its name (D-223, D-303 MB-1), never a silent "special"; without the split, the type
+/// (IS_TYPE_PHYSICAL).
 fn physical(b: &Battle, r: &Run) -> Result<bool, String> {
     if b.split && r.mv.category.is_none() {
-        return Err(format!("{}: no category row under the split (D-223)", r.move_id));
+        return Err(format!("{}: no category in Modern's table under the split (D-223)", r.move_id));
     }
     Ok(battle::is_physical(b.split, &r.mv))
 }
@@ -7822,12 +7822,12 @@ old {:?}", new.log, old.log);
 
     /// M3 (Fable, part 31): under the split a hit is recorded for COUNTER and MIRROR COAT by its category, without
     /// it by its type (RULES-modern-mechanics.md section 3). VINE WHIP: physical by category, special by its GRASS
-    /// type. COUNTER and MIRROR COAT themselves have no category row yet, so under the split they are not the
-    /// engine's (D-223); the record is checked directly.
+    /// type. COUNTER and MIRROR COAT take their own category from Modern's table since MB-1, so under the split
+    /// they are the engine's; the record is checked directly.
     #[test]
     fn hits_are_recorded_by_the_split() {
         let (d, all) = data();
-        assert!(!claims(&all, "MOVE_COUNTER", true) && !claims(&all, "MOVE_MIRROR_COAT", true));
+        assert!(claims(&all, "MOVE_COUNTER", true) && claims(&all, "MOVE_MIRROR_COAT", true));
         let recorded = |split: bool| {
             (1..50)
                 .map(|seed| {
@@ -7924,39 +7924,41 @@ old {:?}", new.log, old.log);
         }
     }
 
-    /// D-223: under the split a move with no category row (FIRE PUNCH: D-111 has the 52 released moves) is not the
-    /// engine's (claims), and the engine's own path stops on it rather than play it as special; with a row
-    /// (TACKLE), or without the split, it is.
+    /// D-223 with D-303 MB-1: under the split the category comes from Modern's table. FIRE PUNCH (no D-111 row,
+    /// FIRE so special by type in FireRed) is physical there and the engine's; BITE likewise. A move the table
+    /// lacks is not the engine's, and the engine's own path stops on it by name rather than play it as special.
     #[test]
-    fn under_the_split_a_move_without_a_category_row_is_not_the_engines() {
+    fn under_the_split_the_category_is_modern_s() {
         let (d, all) = data();
-        assert!(runs_today(&all, "MOVE_FIRE_PUNCH") && battle::category("MOVE_FIRE_PUNCH").is_none());
-        assert!(!claims(&all, "MOVE_FIRE_PUNCH", true) && claims(&all, "MOVE_FIRE_PUNCH", false));
-        assert!(claims(&all, "MOVE_TACKLE", true) && claims(&all, "MOVE_TACKLE", false));
+        for m in ["MOVE_FIRE_PUNCH", "MOVE_BITE", "MOVE_TACKLE"] {
+            assert_eq!(battle::category(m), Some(battle::Category::Physical), "{m}");
+            assert!(runs_today(&all, m) && claims(&all, m, true) && claims(&all, m, false), "{m}");
+        }
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
         b.split = true;
         b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_FIRE_PUNCH"], &all);
         b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
-        let err = (1..20).find_map(|_| run_move(&mut b, &all, 0, 0).err()).expect("stops");
-        assert!(err.contains("MOVE_FIRE_PUNCH") && err.contains("D-223"), "{err}");
-        // Without the split it runs (FIRE is special by type).
+        let mv = move_of(&all, "MOVE_FIRE_PUNCH").unwrap();
+        assert_eq!(physical(&b, &new_run(0, 0, "MOVE_FIRE_PUNCH".into(), mv.clone(), false)), Ok(true));
         b.split = false;
-        b.mons[1].hp = b.mons[1].stats[0];
-        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(physical(&b, &new_run(0, 0, "MOVE_FIRE_PUNCH".into(), mv.clone(), false)), Ok(false));
+        // A move with no category in the table: under the split, a stop that names it.
+        b.split = true;
+        let none = battle::Move { category: None, ..mv };
+        let err = physical(&b, &new_run(0, 0, "MOVE_UNLISTED".into(), none, false)).unwrap_err();
+        assert!(err.contains("MOVE_UNLISTED") && err.contains("D-223"), "{err}");
     }
 
-    /// BL-3115 (MB-1): under the split a move with no power and no category row (SPLASH) is still the engine's,
-    /// and a whole turn of it plays FireRed's BattleScript_EffectSplash line, "But nothing happened!"
-    /// (battle_scripts_1.s 1168, STRINGID_BUTNOTHINGHAPPENED), with the split on or off and the engine on or off.
-    /// Before the fix every turn with SPLASH under the split stopped with "Unsupported move effect".
+    /// BL-3115 (MB-1): under the split SPLASH (Status in Modern's table) is the engine's, and a whole turn of it
+    /// plays FireRed's BattleScript_EffectSplash line, "But nothing happened!" (battle_scripts_1.s 1168,
+    /// STRINGID_BUTNOTHINGHAPPENED), with the split on or off and the engine on or off. Before the fix every turn
+    /// with SPLASH under the split stopped with "Unsupported move effect".
     #[test]
     fn splash_plays_under_the_split_on_both_paths() {
         let (d, all) = data();
-        assert!(runs_today(&all, "MOVE_SPLASH") && battle::category("MOVE_SPLASH").is_none());
+        assert!(runs_today(&all, "MOVE_SPLASH") && battle::category("MOVE_SPLASH") == Some(battle::Category::Status));
         assert!(claims(&all, "MOVE_SPLASH", true) && claims(&all, "MOVE_SPLASH", false));
-        // A damaging move with no row stays out (D-223 unchanged).
-        assert!(!claims(&all, "MOVE_FIRE_PUNCH", true));
         let _ = DATA.set(all.clone());
         for engine in [true, false] {
             set_on(engine);
