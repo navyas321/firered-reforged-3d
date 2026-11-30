@@ -22,7 +22,7 @@ cd rust-prototype
 .\tools\setup.ps1             # Rust GNU toolchain, installed into tools\
 .\tools\fetch-reference.ps1   # pinned pret/pokefirered decompilation
 .\tools\fetch-modern.ps1      # Pokemon Showdown's base data at its pinned commit (Modern's numbers)
-foreach ($s in 'world','art','actors','field','core','encounters','battle','intro') { python "tools\import_$s.py" }
+foreach ($s in 'world','art','actors','field','core','encounters','battle','intro','shops') { python "tools\import_$s.py" }
 python -I tools\import_modern.py   # data\modern.json: the game is built with it (the split's categories)
 python tools\check_battle_source.py
 .\tools\build.ps1 -Release    # add -CI to skip the in-game checks (no ROM files / no GPU)
@@ -148,7 +148,7 @@ result, an old one, another build's or a crash all fail. Every smoke but the con
 | CI (no GPU, no game files) | Unit tests, the core check, the battle reference vectors, Setup's own tests and `test-setup.ps1`, the wording check, and `tools/test-run-smoke.ps1` (the runner refuses old and foreign results). No in-game smoke test. |
 | `build.ps1 -Release` on a PC | `--check`, the field, scene and controller smoke tests |
 | `tools/quick.ps1` on a PC | The smokes the changed files need, on the development build (`runs-quick/<build>`) |
-| `tools/smokes.ps1` on a PC | All of them: `--check`, the replay (`--smoke`, `--diagonal-smoke`, `--free-smoke`), field, scene, battle, controller, grass, roam, battle flow (in three parts, `--battle-flow-cases`; together they must play every case once), Team and services smoke tests |
+| `tools/smokes.ps1` on a PC | All of them: `--check`, the replay (`--smoke`, `--diagonal-smoke`, `--free-smoke`), field, scene, battle, controller, grass, roam, battle flow (in three parts, `--battle-flow-cases`; together they must play every case once), Team, services and shop smoke tests |
 
 `tools/smokes.ps1` runs before every milestone pull request; its summary goes in the pull request.
 Before a release, the release's author runs it on the release build of the release commit and sends its
