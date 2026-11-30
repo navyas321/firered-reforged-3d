@@ -137,9 +137,18 @@ fn healthy(session: &persistence::Session) -> bool {
     session.state.party.iter().all(|m| m.hp == m.stats[0])
 }
 
-/// The lead needs healing before it fights again: below half its HP, or any Pokémon fainted.
+/// The lead needs healing before it fights again: below half its HP, any Pokémon fainted, or the lead's damaging moves
+/// down to their last few PP (a Center gives them back, as it gives HP).
 fn needs_heal(session: &persistence::Session) -> bool {
-    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0]) || session.state.party.iter().any(|m| m.hp == 0)
+    let attack_pp = |m: &firered_native_prototype::core::Pokemon| -> u32 {
+        m.moves
+            .iter()
+            .zip(m.pp)
+            .filter(|(id, _)| session.data.moves.get(id).and_then(|mv| mv.fields.get("power")).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0) > 0)
+            .map(|(_, pp)| u32::from(pp))
+            .sum()
+    };
+    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 5) || session.state.party.iter().any(|m| m.hp == 0)
 }
 
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
@@ -155,7 +164,17 @@ fn best_move(battle: &battle_screen::Screen) -> KeyCode {
         let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(mv.move_type, foe.types[1]) } else { 10 };
         u32::from(mv.power) * stab * firered_native_prototype::battle::type_matchup(mv.move_type, foe.types[0]) * second
     };
-    let best = (0..me.moves.len().min(4)).max_by_key(|&i| (score(i), std::cmp::Reverse(i))).unwrap_or(0);
+    let slots = 0..me.moves.len().min(4);
+    let best = slots.clone().max_by_key(|&i| (score(i), std::cmp::Reverse(i))).unwrap_or(0);
+    if score(best) == 0 {
+        // No damaging move has PP left: a player runs from a wild battle (5: RUN); in a trainer's, the first move with
+        // PP left, else 1 (with none left the battle has the Pokémon STRUGGLE).
+        if battle.battle.is_wild {
+            return KeyCode::Digit5;
+        }
+        let first = slots.clone().find(|&i| me.pp.get(i).copied().unwrap_or(0) > 0).unwrap_or(0);
+        return [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][first];
+    }
     [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][best]
 }
 
