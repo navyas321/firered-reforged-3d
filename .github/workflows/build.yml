@@ -223,8 +223,13 @@ jobs:
           if ($LASTEXITCODE) { throw 'import_modern failed' }
           # BL-3157: every tracked provenance file is exactly its tool's output from the pinned sources (what a tool learns
           # from the player's own file is in untracked data/rom-check-*.json), so all of them are compared.
-          git diff --exit-code --ignore-cr-at-eol -- 'data/*provenance*.json'
-          if ($LASTEXITCODE) { throw 'a provenance file differs from what its importer writes (BL-3157)' }
+          # A red check names its cause: the files that differ, then their differing lines (capped).
+          $differs = @(git diff --ignore-cr-at-eol --name-only -- 'data/*provenance*.json')
+          if ($differs.Count) {
+            git diff --ignore-cr-at-eol --stat -- 'data/*provenance*.json'
+            git diff --ignore-cr-at-eol -U1 -- 'data/*provenance*.json' | Select-Object -First 80
+            throw "these provenance files differ from what their importers write (BL-3157): $($differs -join ', ')"
+          }
 
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI

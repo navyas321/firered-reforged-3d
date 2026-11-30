@@ -126,7 +126,10 @@ def decode(primary,secondary,mid):
                     if v:image.putpixel((quad%2*8+x,quad//2*8+y),palette[v]+(255,))
     return image
 def save(name,image):
-    path=OUT/name;image.convert('RGB').save(path);outputs[name]=hashlib.sha256(path.read_bytes()).hexdigest()
+    # BL-3157: the record is the picture's own pixels (mode, size and bytes), not the PNG file's bytes, which change with
+    # the encoder's version (CI installs the newest Pillow): the same picture gives the same record on every machine.
+    rgb=image.convert('RGB');path=OUT/name;rgb.save(path)
+    outputs[name]=hashlib.sha256(f'{rgb.mode} {rgb.width}x{rgb.height};'.encode()+rgb.tobytes()).hexdigest()
 for m in world['maps']:
     original=json.loads(read(pathlib.Path('data/maps')/m['source']/'map.json'))
     layout=layouts[original['layout']];primary=layout['primary_tileset'];secondary=layout['secondary_tileset']
