@@ -203,16 +203,42 @@ impl Ctx<'_> {
     }
 }
 
+/// BL-3107: the marker the game reads at start while setup works in its folder (system::UPDATING). Made when the
+/// work begins; removed when it ends, by any way out of `run`: done, failed, cancelled or a panic (dropped while
+/// unwinding). A setup that is killed leaves it, and the game ignores it after an hour.
+struct Updating(PathBuf);
+
+impl Updating {
+    fn begin(dir: &Path) -> Option<Self> {
+        std::fs::create_dir_all(dir).ok()?;
+        let path = dir.join(system::UPDATING);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        std::fs::write(&path, now.to_string()).ok()?;
+        Some(Self(path))
+    }
+}
+
+impl Drop for Updating {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
     let mut cx = Ctx { st, cancel, repaint, log: None };
     let mut index = 0;
     trail(&format!("install folder {}", plan.dir.display()));
+    // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts). Decided before
+    // the marker is made in it.
+    let fresh_folder = std::fs::read_dir(&plan.dir).map_or(true, |mut d| d.next().is_none());
+    let _updating = Updating::begin(&plan.dir);
+    if _updating.is_none() {
+        trail("the updating marker could not be written");
+    }
     #[cfg(test)]
     if plan.dir.ends_with("panic-test") {
         panic!("test panic");
     }
-    // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts).
-    let fresh_folder = std::fs::read_dir(&plan.dir).map_or(true, |mut d| d.next().is_none());
 
     cx.part(index, State::Running, "");
     let game = install_game(plan, &mut cx, !fresh_folder);
@@ -969,6 +995,25 @@ mod tests {
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n"), Some((5, "Pokémon")));
     }
 
+    /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see
+    /// a_panic_in_the_work_finishes_the_job_with_a_message); it holds the time it began; it is one of setup's files.
+    #[test]
+    fn the_updating_marker_lasts_as_long_as_the_work() {
+        let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("marker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let marker = dir.join(system::UPDATING);
+        {
+            let guard = Updating::begin(&dir).expect("written");
+            let at: u64 = std::fs::read_to_string(&marker).unwrap().trim().parse().unwrap();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+            assert!(now.abs_diff(at) < 5, "the time it began");
+            drop(guard);
+        }
+        assert!(!marker.exists(), "removed when the work ends");
+        assert!(system::is_setup_file(system::UPDATING));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_panic_in_the_work_finishes_the_job_with_a_message() {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
@@ -985,6 +1030,7 @@ mod tests {
         assert_eq!(s.parts[0].state, State::Failed);
         assert!(s.parts[0].message.starts_with("Setup stopped unexpectedly."), "{}", s.parts[0].message);
         assert!(s.parts[1..].iter().all(|p| p.state == State::Failed && p.message.starts_with("Skipped")));
+        assert!(!std::env::temp_dir().join("fr3d-setup-test").join("panic-test").join(system::UPDATING).exists(), "BL-3107: no marker after a panic");
     }
 
     #[test]

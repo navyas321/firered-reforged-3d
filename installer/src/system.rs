@@ -373,6 +373,10 @@ pub const MARKER: &str = ".fr3d-install";
 /// Every file the payload put in the game folder, one relative path a line (BL-2891): the next update
 /// removes the ones its own payload no longer has.
 pub const FILE_LIST: &str = ".fr3d-files";
+/// BL-3107: in the game folder while setup installs or updates it, holding the time it began (seconds since 1970).
+/// The game reads it at start and does not run (the game's setup_marker.rs has the same name); setup removes it
+/// when it ends, done or failed, and the game ignores one older than an hour (a setup that was killed).
+pub const UPDATING: &str = ".fr3d-updating";
 
 /// The player's own settings and saves (kept on request when uninstalling): the saves, the autosave, each save's
 /// previous file, and the folder `old saves` the game moved older versions' copies into (D-281, V3-6).
@@ -384,7 +388,7 @@ pub fn is_save_file(name: &str) -> bool {
 
 /// Files setup itself adds besides the game files.
 pub fn is_setup_file(name: &str) -> bool {
-    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == FILE_LIST || name == ".setup-work" || name == crate::choices::FILE
+    name == SETUP_EXE || name == "setup-log.txt" || name == MARKER || name == FILE_LIST || name == UPDATING || name == ".setup-work" || name == crate::choices::FILE
 }
 
 /// True when `dir` can take an install: missing, empty, an existing install, or only the save and

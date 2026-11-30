@@ -104,6 +104,8 @@ try {
     $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
     Test-Check 'update exits 0' ($r.Code -eq 0) "(exit $($r.Code))"
     Test-Check 'update result ok' ([bool]$r.Json.ok) (($r.Json.parts | ForEach-Object { "$($_.part)=$($_.state)" }) -join ', ')
+    # BL-3107: Setup's marker (the game will not start while it is there) is gone once the update has ended.
+    Test-Check 'the update left no updating marker' (-not (Test-Path (Join-Path $dir '.fr3d-updating')))
     $new = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).DisplayVersion
     $newMade = "$((Get-ItemProperty $regPath -ErrorAction SilentlyContinue).FireRedMade)"
     Test-Check 'Add/Remove Programs shows the new version' ([bool]$new -and ($new -ne $old -or $newMade -ne $oldMade)) "($old -> $new, made '$oldMade' -> '$newMade')"
