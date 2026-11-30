@@ -124,13 +124,7 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
     if sm.t % 12 != 0 {
         return;
     }
-    let key = match &w.entry {
-        Some(e) if e.text.is_empty() => KeyCode::Space,
-        Some(_) => KeyCode::Enter,
-        None if rival_menu && w.cursor < 2 => KeyCode::ArrowDown,
-        None => KeyCode::Space,
-    };
-    keys.press(key);
+    keys.press(super::welcome_screen::smoke_key(w));
 }
 
 /// Plays the keys and checks each step (PreUpdate, after the controller translation).

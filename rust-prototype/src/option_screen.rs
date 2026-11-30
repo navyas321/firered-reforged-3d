@@ -56,14 +56,19 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::Digit4, "DIAGONAL STEPS", "Tile by tile, also step diagonally."),
         row(KeyCode::Digit2, "SMOOTH MOVEMENT", "Glide between tiles instead of stepping."),
     ]),
-    ("SOUND", &[row(KeyCode::Digit7, "MUSIC", "FireRed's music, made at Setup from your own FireRed file.")]),
+    ("SOUND", &[
+        row(KeyCode::Digit7, "MUSIC", "FireRed's music, made at Setup from your own FireRed file."),
+        row(KeyCode::F21, "MUSIC VOLUME", "How loud the music is, 0 to 10. A Pokémon's cry turns it down for a moment, as in FireRed."),
+        row(KeyCode::F22, "SOUND VOLUME", "How loud FireRed's sound effects, fanfares and cries are, 0 to 10. They are made at Setup from your own FireRed file."),
+    ]),
     ("HELP", &[
         row(KeyCode::KeyU, "I'M STUCK", "Go back to the last place you healed. Nothing is lost."),
         row(KeyCode::F18, "RETURN TO TITLE", "Back to the first screen. You are asked whether to save first."),
         row(KeyCode::F19, "REPORT A PROBLEM", "Saves a picture and the details of this moment. Nothing is sent by itself."),
     ]),
     ("ADVANCED", &[
-        row(KeyCode::KeyM, "MAP SCENES", "People walk and scenes play out on the map."),
+        // PA-5 (0.9.0 C-3): people walk by their own FireRed movement either way; this row keeps only the scenes.
+        row(KeyCode::KeyM, "MAP SCENES", "Scenes start by themselves on the map: events where you step, trainers who see you."),
         row(KeyCode::Digit8, "PRACTICE BATTLE", "B starts a battle anywhere, for testing."),
         row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),
         row(KeyCode::Digit6, "FIRERED TILE TEXTURES", "Ground drawn with FireRed's own tiles."),
@@ -95,6 +100,25 @@ pub(super) fn all() -> impl Iterator<Item = &'static Row> {
 pub(super) fn count() -> usize {
     GROUPS.iter().map(|(_, r)| r.len()).sum()
 }
+/// A Story game is being played (#110's read, point 2): a row it does not obey is not shown. Set by `follow_play`.
+static STORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn set_story(story: bool) {
+    STORY.store(story, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The row a Story game does not show (its scenes are always on).
+const STORY_HIDES: &str = "MAP SCENES";
+
+fn story() -> bool {
+    STORY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8).
+pub(super) fn visible(row: &Row, story: bool) -> bool {
+    !(story && row.label == STORY_HIDES)
+}
+
 pub(super) fn at(i: usize) -> &'static Row {
     all().nth(i % count()).expect("a row")
 }
@@ -110,17 +134,31 @@ pub(super) fn group_of(i: usize) -> (usize, usize) {
     }
     (0, 0)
 }
-/// Up (-1) or down (+1) inside the row's group, wrapping.
+/// Up (-1) or down (+1) inside the row's group to the next row shown, wrapping; 0 keeps the row, or moves off a row
+/// not shown.
 pub(super) fn step(i: usize, d: i32) -> usize {
+    step_in(i, d, story())
+}
+fn step_in(i: usize, d: i32, story: bool) -> usize {
     let (g, first) = group_of(i);
     let n = GROUPS[g].1.len() as i32;
-    first + ((i - first) as i32 + d).rem_euclid(n) as usize
+    let mut k = (i - first) as i32;
+    for _ in 0..n {
+        k = (k + d).rem_euclid(n);
+        if visible(&GROUPS[g].1[k as usize], story) {
+            break;
+        }
+        if d == 0 {
+            k += 1;
+        }
+    }
+    first + k.rem_euclid(n) as usize
 }
-/// The first row of the previous (-1) or next (+1) group, wrapping.
+/// The first row shown of the previous (-1) or next (+1) group, wrapping.
 pub(super) fn change_group(i: usize, d: i32) -> usize {
     let (g, _) = group_of(i);
     let g = (g as i32 + d).rem_euclid(GROUPS.len() as i32) as usize;
-    GROUPS[..g].iter().map(|(_, r)| r.len()).sum()
+    step(GROUPS[..g].iter().map(|(_, r)| r.len()).sum(), 0)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -143,9 +181,14 @@ pub(super) struct OptionScreen {
 
 /// What the screen shows for the cursor `i`.
 pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad) -> Shown {
+    shown_in(i, on, special, pad_ui, pad, story())
+}
+fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool) -> Shown {
+    let i = step_in(i % count(), 0, story);
     let (g, first) = group_of(i);
-    let rows = GROUPS[g].1;
-    let cursor = i % count() - first;
+    // The group's rows the game shows (`visible`), the cursor counted among them.
+    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story)).collect();
+    let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
     let top = cursor.saturating_sub(ROWS_SHOWN - 1).min(rows.len().saturating_sub(ROWS_SHOWN));
     let shown_rows = rows
         .iter()
@@ -194,6 +237,11 @@ pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode
             KeyCode::KeyQ => pad.row = change_group(pad.row, -1),
             KeyCode::KeyE => pad.row = change_group(pad.row, 1),
             KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
+                pad.option_dir = match key {
+                    KeyCode::ArrowLeft => -1,
+                    KeyCode::ArrowRight => 1,
+                    _ => 0,
+                };
                 pad.option_pick = Some(at(pad.row).key);
             }
             _ => {}
@@ -244,7 +292,11 @@ pub(super) fn draw(
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let rules = session.state.rules();
-    let special = |label: &str| special_value(label, p.battle_set, p.game_speed, p.roaming, rules);
+    let special = |label: &str| match label {
+        "MUSIC VOLUME" => Some(p.music_volume.to_string()),
+        "SOUND VOLUME" => Some(p.sound_volume.to_string()),
+        _ => special_value(label, p.battle_set, p.game_speed, p.roaming, rules),
+    };
     let mut shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
     if at(pad.row).label == "GPU PREPROCESSING" {
         shown.help = help_for(at(pad.row), p.gpu_preprocessing != p.gpu_preprocessing_at_start);
@@ -299,6 +351,25 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #110's read, point 2: a Story game does not show MAP SCENES, the one row it does not obey; the cursor steps
+    /// over it and a group change never lands on it. In Free play it is shown.
+    #[test]
+    fn a_story_game_does_not_show_map_scenes() {
+        let m = all().position(|r| r.label == STORY_HIDES).expect("MAP SCENES");
+        let (g, first) = group_of(m);
+        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        assert!(labels(false).iter().any(|l| l == "MAP SCENES"));
+        assert!(!labels(true).iter().any(|l| l == "MAP SCENES"), "{:?}", labels(true));
+        let n = GROUPS[g].1.len();
+        let mut i = first;
+        for _ in 0..2 * n {
+            i = step_in(i, 1, true);
+            assert_ne!(i, m, "the cursor never stops on MAP SCENES in a Story game");
+        }
+        assert_ne!(step_in(m, 0, true), m, "a cursor left on it moves off");
+        assert_eq!(step_in(m, 0, false), m);
+    }
 
     /// D-185 (BL-3067): every group and row name is in capitals, as FireRed has them.
     #[test]

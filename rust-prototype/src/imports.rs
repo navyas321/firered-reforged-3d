@@ -49,7 +49,7 @@ mod tests {
         // Nothing added at all: no line.
         assert_eq!(still_missing(&dir), None);
         // Current imports: no line.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
         // Older people. Recipe 2 (the hotfix, 0.7.5: the eyes, MR-8) gains Let's Go's model of everyone FireRed
@@ -65,11 +65,16 @@ mod tests {
             Some("This version can add the right eyes for the player and everyone else and Let's Go's models of every person from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
-        // Older music: one gain (recipe 4, the repeat without a gap, BL-3051).
+        // Older music: recipe 4 gains the repeat without a gap (BL-3051), recipe 5 FireRed's sounds and cries (W-3).
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add music that repeats without a gap from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add music that repeats without a gap and FireRed's sounds, fanfares and every Pokémon's cry from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+        );
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
+        assert_eq!(
+            still_missing(&dir).as_deref(),
+            Some("This version can add FireRed's sounds, fanfares and every Pokémon's cry from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older Pokemon too: joined with "and".
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":1}]"#).unwrap();
@@ -79,7 +84,7 @@ mod tests {
         let line = still_missing(&dir).unwrap();
         assert!(line.contains("GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon") && !line.contains("Bulbasaur"), "{line}");
         // Pokemon from recipe 5 (0.7.6): its Setup left the fine-tune table out (BL-3135), so recipe 6 gains MEOWTH's eyes.
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":5}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
@@ -88,7 +93,7 @@ mod tests {
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
         // Route 1 (BL-3101 to BL-3104); from recipe 3, nothing.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
-        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":4}]"#).unwrap();
+        std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),

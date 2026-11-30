@@ -32,13 +32,16 @@
     "src/data/pokemon/pokedex_text_fr.h": "acf5ef5ad9e1f17a0f61151b39b8539c8f51780ee54a2836948ec1fe3f6905ed",
     "src/strings.c": "08e3799f20dd90ae937808be25721d28c3465b4f2ebaba2e71321e52f72465c1",
     "src/battle_message.c": "257be289b56dbfe63da9cf956a87d91219d45eb72a47d2dff681caa684f2b6de",
+    "include/constants/menu.h": "e741f81083d034b90d30ec4ea1fc1380b5304510d87d4e2ea6d0384732166ca4",
+    "src/script_menu.c": "7b4771c440fd45f4c7c375308d45cc1bc88eba30c6c7ff9c634f838cf2bebad8",
     "src/item.c": "117c3d29617bd779db7c32332ab75fe5859f02ee6165a047508558977a88d01a",
     "src/event_data.c": "163fcef03561426fc185b499eef1088dc7a4334b612968a82df3a0fa6131d06f",
     "src/new_game.c": "55f03492ea90ee853550a40008089d44ca59c28cb47b8aa10aa2494e8d8608cc",
     "include/random.h": "8a6049183598b2d865b5ff522abdb3d0e94012a127d724af46b9b7b69803f5b9",
     "src/random.c": "e7e90cc070d1fbf09579f5f91762cd8875d5bbe1d7a90f468bcd870df73b9de2",
     "include/constants/flags.h": "45f31e4dc3d42c1054463974cd31b1173bdd4cb6d9f94b2cdbf2c88b0f745493",
-    "include/constants/vars.h": "be26624aac5cbc9ea4d364d5cc33500b4b6c7ecd47812a50b961d948f6914b12"
+    "include/constants/vars.h": "be26624aac5cbc9ea4d364d5cc33500b4b6c7ecd47812a50b961d948f6914b12",
+    "src/data/party_menu.h": "cfd30a7b5fdc0026da999a62d3ff72159cad88d9a921730c179d804ee026a9f7"
   },
   "status": "Imported tables; new runtime behaviour unverified against original C.",
   "counts": {

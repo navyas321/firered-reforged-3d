@@ -271,6 +271,16 @@ text = dict(
     nature_names=[nature_names[i] for i in range(25)],
     item_words=item_words,
 )
+# The script runner's bufferstdstring (scrcmd.c 1693): gStdStringPtrs (script_menu.c 574), in STDSTRING_ order
+# (constants/menu.h), each its text in strings.c ("POKe BALLS POCKET" as FireRed writes it).
+std_ids = defines('include/constants/menu.h', 'STDSTRING_')
+menu_text = read('src/script_menu.c')
+std_block = menu_text[menu_text.index('gStdStringPtrs[]'):]
+std_block = std_block[:std_block.index('};')]
+std_texts = strings(read('src/strings.c'), r'const u8 (gText_\w+)\[\]\s*=\s*_\("([^"]*)"\)')
+std_pairs = {std_ids[k]: std_texts[v] for k, v in re.findall(r'\[(STDSTRING_\w+)\]\s*=\s*(gText_\w+)', std_block)}
+text['std_strings'] = [std_pairs[i] for i in range(len(std_pairs))]
+assert len(std_pairs) == 29 and text['std_strings'][26] == 'POK\u00e9 BALLS POCKET', text['std_strings']
 assert len(move_names) == 354 and len(move_descriptions) == 354, (len(move_names), len(move_descriptions))
 assert move_names[str(ids['MOVE_TACKLE'])] == 'TACKLE' and nature_names[0] == 'HARDY' and len(nature_names) == 25
 assert ability_names[ability_ids['ABILITY_OVERGROW']] == 'OVERGROW' and all(text['ability_descriptions'][1:])
@@ -283,8 +293,14 @@ assert all('learnset' in s for s in species.values())
 assert species[str(ids['SPECIES_CATERPIE'])]['evolutions'] == [['EVO_LEVEL', 7, ids['SPECIES_METAPOD']]]
 assert species[str(ids['SPECIES_GLOOM'])]['evolutions'][0][0] == 'EVO_ITEM'
 assert sorted(s['dex'] for s in species.values() if 'dex' in s) == list(range(1, 387))
+# ItemIdToBattleMoveId (party_menu.c 4717): the move of TM01 to HM08, by the item's place after ITEM_TM01 in
+# sTMHMMoves (data/party_menu.h 1197).
+tm_text = read('src/data/party_menu.h')
+tm_block = tm_text[tm_text.index('sTMHMMoves[] ='):]
+tm_moves = [ids[m] for m in re.findall(r'\b(MOVE_\w+)', tm_block[:tm_block.index('};')])]
+assert len(tm_moves) == 58 and tm_moves[0] == ids['MOVE_FOCUS_PUNCH'] and ids['ITEM_HM08'] - ids['ITEM_TM01'] == 57
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers,
-    natures=natures, experience=experience, text=text, item_effects=item_effects)
+    natures=natures, experience=experience, text=text, tm_moves=tm_moves, item_effects=item_effects)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
