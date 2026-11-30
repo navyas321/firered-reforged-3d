@@ -25,6 +25,24 @@ def test_the_table_loads():
     model_tuning.load()
 
 
+def test_a_missing_table_stops_the_import():
+    """BL-3134: 0.7.6's Setup carried the scripts but not model_tuning.json, and the import ran without a word with no
+    corrections. The table's own place missing is an error; another path given that is not there still reads empty."""
+    with tempfile.TemporaryDirectory() as d:
+        absent = os.path.join(d, 'model_tuning.json')
+        old = model_tuning.TABLE
+        model_tuning.TABLE = absent
+        try:
+            model_tuning.load(absent)
+        except FileNotFoundError:
+            pass
+        else:
+            raise AssertionError('a missing table was taken as empty')
+        finally:
+            model_tuning.TABLE = old
+        assert model_tuning.load(os.path.join(d, 'other.json')) == []
+
+
 def test_every_row_names_a_real_part_and_changes_something():
     rows = model_tuning.load()
     if not rows:

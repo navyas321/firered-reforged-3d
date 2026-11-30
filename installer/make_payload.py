@@ -155,15 +155,35 @@ def gba_audio_checkout():
     return ref
 
 
+def letsgo_files():
+    """Every file of the Let's Go import that travels in Setup: the repository's own files in tools/letsgo (git's list,
+    so a data file a script reads from beside itself, such as the fine-tune table model_tuning.json, cannot be left
+    out by a name or a pattern), but not the Blender preview scripts (render_*), which are not part of the import.
+    0.7.6 copied only *.py and Setup's import ran without the table (BL-3134)."""
+    out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo'], capture_output=True, text=True, check=True).stdout
+    files = [PROTO / line for line in out.splitlines() if line and '/' not in line[len('tools/letsgo/'):]]
+    files = [f for f in files if not f.name.startswith('render_')]
+    if not any(f.name == 'import_all.py' for f in files):
+        raise SystemExit('make_payload: git lists no tools/letsgo/import_all.py: run from the repository')
+    return sorted(files)
+
+
 def stage_import_tools():
     repo = STAGE / 'importer' / 'repo'
     tools = repo / 'rust-prototype' / 'tools'
     (tools / 'letsgo').mkdir(parents=True)
     for name in ('import_battle_art.py', 'import_music.py'):
         shutil.copy2(PROTO / 'tools' / name, tools / name)
-    for f in (PROTO / 'tools' / 'letsgo').glob('*.py'):
-        if not f.name.startswith('render_'):  # Blender preview scripts, not part of the import
-            shutil.copy2(f, tools / 'letsgo' / f.name)
+    wanted = letsgo_files()
+    for f in wanted:
+        shutil.copy2(f, tools / 'letsgo' / f.name)
+    # The staged folder holds every one of them (BL-3134): a Setup whose import lacks a file it reads is not made.
+    staged = {f.name for f in (tools / 'letsgo').iterdir() if f.is_file()}
+    lost = sorted(f.name for f in wanted if f.name not in staged)
+    if lost:
+        raise SystemExit(f'make_payload: the import tools lack {lost}')
+    log(f'import tools: {len(wanted)} files of tools/letsgo, the data files among them: '
+        + ', '.join(f.name for f in wanted if f.suffix != '.py'))
     # The people importer takes who is drawn by which Let's Go pack from the people table (BL-3109, PM-2).
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
     data = repo / 'rust-prototype' / 'data'
