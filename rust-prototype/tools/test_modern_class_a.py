@@ -246,11 +246,12 @@ def test_the_literal_reader():
 
 
 
-def test_a_move_through_a_substitute_is_left_out():
+def test_a_move_through_a_substitute_carries_the_flag():
+    # D-374 (design 2b): the simulator's bypasssub is a row field the engine reads (BOOMBURST, BUG BUZZ...).
     m = {'name': 'Roar Out', 'type': 'Normal', 'category': 'Special', 'basePower': 90, 'accuracy': 100, 'pp': 10,
          'target': 'allAdjacentFoes', 'flags': {'protect': 1, 'sound': 1, 'bypasssub': 1}}
     effect, why = ca.effect_of(m)
-    assert effect is None and 'SUBSTITUTE' in why
+    assert effect == 'EFFECT_HIT' and m.get('_bypass_substitute'), (effect, why)
 
 
 def test_a_move_that_thaws_its_user_is_flame_wheel_s_effect():

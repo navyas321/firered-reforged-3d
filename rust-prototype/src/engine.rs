@@ -146,7 +146,7 @@ fn hang_on(b: &mut Battle, data: &BattleData, r: &mut Run, false_swipe: bool) {
     let band = built_held(b, data, r.foe).filter(|h| crate::engine_items::holds_focus_band(Some(h)));
     let banded = band.is_some_and(|h| crate::engine_items::focus_band(&h, b.rng.next() % 100));
     let t = &b.mons[r.foe];
-    if t.status2 & (1 << 24) == 0
+    if (t.status2 & (1 << 24) == 0 || r.bypass_sub)
         && ((false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE") || b.endured[r.foe] || banded)
         && i64::from(t.hp) <= r.damage
     {
@@ -762,6 +762,9 @@ struct Run {
     /// gBattleScripting.animTurn: set by setbyte and removelightscreenreflect, one more at each attackanimation that
     /// plays (Cmd_attackanimation 1662-1700); BRICK BREAK's script reads it.
     anim_turn: u8,
+    /// D-374: the move goes through a SUBSTITUTE (its row's bypass_substitute): each place FireRed asks about the
+    /// target's SUBSTITUTE lets it by.
+    bypass_sub: bool,
     /// sTRIPLE_KICK_POWER: TRIPLE KICK's power, 10 more each kick.
     triple_kick: u16,
     /// gBattleScripting.bideDmg: what BIDE gives back.
@@ -1446,7 +1449,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     if b.safeguard_turns[e] != 0 && !by_ability && !primary && effect <= 7 {
         return Ok(Then::Next);
     }
-    if mon.hp == 0 || (mon.status2 & (1 << 24) != 0 && !affects_user) {
+    if mon.hp == 0 || (mon.status2 & (1 << 24) != 0 && !affects_user && !r.bypass_sub) {
         return Ok(Then::Next); // fainted, or behind a substitute
     }
     let (status, ability) = (mon.status, mon.ability);
@@ -1749,6 +1752,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     let pc = *data.labels.get(script).ok_or_else(|| format!("no label {script}"))?;
     let mv = move_of(data, &move_id)?;
     let mut r = new_run(pc, actor, move_id, mv, foe_moves_later);
+    r.bypass_sub = data.moves.get(&r.move_id).is_some_and(|m| m.bypass_substitute);
     r.trap_chooser = data.string_tables.get("gTrappingMoves").and_then(|t| t.iter().position(|m| *m == r.move_id));
     if let Some(row) = data.moves.get(&r.move_id) {
         (r.drain_share, r.recoil_share) = (row.drain, row.recoil);
@@ -2005,6 +2009,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         with_ability: 0,
         dynamic_power: 0,
         anim_turn: 0,
+        bypass_sub: false,
         triple_kick: 0,
         obeys: false,
         chosen_unavailable: false,
@@ -2648,7 +2653,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "jumpifstatus2" => {
                 let side = who(&r, arg(0));
-                let bits = status2_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus2 {} is not built yet", r.move_id, arg(1)))?;
+                let mut bits = status2_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus2 {} is not built yet", r.move_id, arg(1)))?;
+                // D-374: a move that goes through a SUBSTITUTE is not stopped by the target's.
+                if r.bypass_sub && side == r.foe && side != actor {
+                    bits &= !(1 << 24);
+                }
                 if b.mons[side].status2 & bits != 0 {
                     jump(&mut r, arg(2))?;
                 }
@@ -2708,7 +2717,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     let attacking = b.chosen_move[actor ^ 1].as_deref().is_some_and(|m| {
                         data.moves.get(m).is_some_and(|mv| if b.split { battle::category(m) != Some(battle::Category::Status) } else { mv.power != 0 })
                     });
-                    if !(attacking && r.foe_moves_later) {
+                    // #106's read: and not while the target must recharge (the pinned onTry's mustrecharge).
+                    let recharging = b.mons[actor ^ 1].status2 & (1 << 22) != 0;
+                    if !(attacking && r.foe_moves_later) || recharging {
                         r.out.result |= FAILED;
                         jump(&mut r, "BattleScript_ButItFailedAtkStringPpReduce")?;
                         continue;
@@ -3013,7 +3024,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // E-1b SUBSTITUTE. Cmd_datahpupdate (1761-1785): a SUBSTITUTE with HP left takes the damage instead
                     // (at most what it has, gHpDealt); at 0 it fades (BattleScript_SubstituteFade); its bit goes at
                     // MOVEEND_SUBSTITUTE, so a move's own secondary effect still meets it.
-                    if b.mons[side].status2 & (1 << 24) != 0 && b.substitute_hp[side] != 0 && r.hit_marker & ignore == 0 {
+                    if b.mons[side].status2 & (1 << 24) != 0 && b.substitute_hp[side] != 0 && r.hit_marker & ignore == 0 && !(r.bypass_sub && side == r.foe) {
                         let damage = r.damage.clamp(0, i64::from(u16::MAX)) as u16;
                         let dealt = damage.min(b.substitute_hp[side]);
                         b.substitute_hp[side] -= dealt;
@@ -7562,6 +7573,67 @@ mod tests {
         run_move(&mut b, &all, 0, 1).unwrap();
         let _ = battle::untell();
         assert!(b.side_conditions[0].is_empty() && b.log.iter().any(|l| l.contains("blew away")), "{:?}", b.log);
+    }
+
+    /// D-374, part B2: a move with the simulator's bypasssub goes through a SUBSTITUTE under Modern (BUG BUZZ, an added
+    /// row; GROWL, FireRed's own by Modern's numbers): the hit reaches the Pokemon, the SUBSTITUTE keeps its HP, the
+    /// added effect lands. Under FireRed's rules GROWL meets the SUBSTITUTE and fails. #106's notes: CLEAR SMOG whose
+    /// hit the SUBSTITUTE took clears nothing; SUCKER PUNCH fails against a target that must recharge.
+    #[test]
+    fn lets_go_part_b2_through_a_substitute() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        assert!(runs_today(&all, "MOVE_BUG_BUZZ"), "{:?}", missing(&all, "MOVE_BUG_BUZZ", BUILT));
+        let fresh = |data: &BattleData, moves: &[&str], modern: bool| {
+            let mut b = Battle::new(&d, 7);
+            (b.flags, b.split, b.modern_details) = (3, modern, modern);
+            b.mons[0] = mon(&d, "Pidgey", 30, moves, data);
+            b.mons[1] = mon(&d, "Bulbasaur", 30, &["MOVE_SPLASH"], data);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.mons[1].status2 |= 1 << 24;
+            b.substitute_hp[1] = 50;
+            b
+        };
+        let tell = |secondary: bool| {
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(secondary)),
+            ]))
+        };
+        // BUG BUZZ under Modern: the Pokemon is hit, the SUBSTITUTE untouched, SP. DEF down.
+        let mut b = fresh(&all, &["MOVE_BUG_BUZZ"], true);
+        tell(true);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].hp < 999 && b.substitute_hp[1] == 50 && b.mons[1].stages[4] == 5, "{:?}", b.log);
+        // GROWL: through it under Modern, stopped by it under FireRed's rules.
+        let mut b = fresh(&all, &["MOVE_GROWL"], true);
+        tell(false);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!(b.mons[1].stages[0], 5, "Modern: {:?}", b.log);
+        let mut b = fresh(&fire, &["MOVE_GROWL"], false);
+        tell(false);
+        run_move(&mut b, &fire, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert_eq!(b.mons[1].stages[0], 6, "FireRed's rules: {:?}", b.log);
+        // CLEAR SMOG into a SUBSTITUTE: the SUBSTITUTE takes the hit, the stages stay.
+        let mut b = fresh(&all, &["MOVE_CLEAR_SMOG"], true);
+        b.mons[1].stages[0] = 8;
+        tell(false);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].stages[0] == 8 && b.substitute_hp[1] < 50, "{:?}", b.log);
+        // SUCKER PUNCH against a target that must recharge fails.
+        let mut b = fresh(&all, &["MOVE_SUCKER_PUNCH"], true);
+        (b.mons[1].status2, b.substitute_hp[1]) = (1 << 22, 0);
+        b.chosen_move = [Some("MOVE_SUCKER_PUNCH".into()), Some("MOVE_TACKLE".into())];
+        tell(false);
+        run_move_in_turn(&mut b, &all, 0, 0, true).unwrap();
+        let _ = battle::untell();
+        assert!(b.mons[1].hp == 999 && b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
     }
 
     /// Engine tail: SNATCH (Cmd_trysetsnatch, attackcanceler 876-887, BattleScript_SnatchedMove): moving last it

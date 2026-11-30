@@ -69,6 +69,10 @@ pub struct Move {
     /// D-374, family 2: the side condition it sets in place of SPIKES' layer ("stealthrock").
     #[serde(default)]
     pub side_condition: Option<String>,
+    /// D-374 (design 2b): it goes through a SUBSTITUTE (the simulator's bypasssub: the sound moves). Modern only: an
+    /// added row carries it, and Modern's numbers give it to FireRed's own sound moves.
+    #[serde(default)]
+    pub bypass_substitute: bool,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -198,6 +202,8 @@ impl BattleData {
             // move keeps FireRed's (MB-8).
             let power = if power == 0 && mv.power != 0 { mv.power } else { u32::from(power) };
             (mv.power, mv.accuracy, mv.pp, mv.priority) = (power, accuracy.into(), pp.into(), priority);
+            // D-374: FireRed's own sound moves go through a SUBSTITUTE under Modern (the newest games' bypasssub).
+            mv.bypass_substitute |= crate::battle::modern_table()["moves"][id.as_str()]["bypass_substitute"].as_bool().unwrap_or(false);
             // A type with no number yet (FAIRY's placeholder) keeps the move's own until MB-7 (D-308 1).
             if let Some(move_type) = move_type {
                 mv.kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?.to_string();

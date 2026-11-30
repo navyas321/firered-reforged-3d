@@ -205,7 +205,10 @@ def fire_move_row(sid, row):
     the added moves have, until EM-15 gives FAIRY its number (untyped() names it)."""
     acc = field(row, 'accuracy')
     tname = field(row, 'type').strip('"')
+    # D-374 (design 2b): through a SUBSTITUTE by the simulator's own bypasssub flag (the sound moves), read under Modern.
+    through = {'bypass_substitute': True} if 'bypasssub' in (field(row, 'flags') or '') else {}
     return {
+        **through,
         'showdown': sid,
         'power': int(field(row, 'basePower')),
         'accuracy': None if acc == 'true' else int(acc),
