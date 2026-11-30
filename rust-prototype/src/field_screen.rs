@@ -885,6 +885,7 @@ pub(super) fn begin_wild_battle(
         // FireRed has no underwater map type, so Dive Ball remains x1.
         underwater: false,
         target_previously_caught: state.pokedex.caught(wild.species),
+        ..firered_native_prototype::battle::CatchContext::default()
     };
     state.pokedex.set_seen(wild.species, wild.personality)?;
     state.meet_here(&simulation.game.map, wild.species);
