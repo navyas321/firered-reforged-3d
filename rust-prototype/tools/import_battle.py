@@ -59,7 +59,10 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # HITMONLEE, MAGIKARP and WIGGLYTUFF.
                      'Ditto', 'Farfetchd', 'Hitmonchan', 'Hitmonlee', 'Magikarp', 'Wigglytuff',
                      # The SAFARI ZONE: CHANSEY, PINSIR and TAUROS (its other kinds are open already).
-                     'Chansey', 'Pinsir', 'Tauros']
+                     'Chansey', 'Pinsir', 'Tauros',
+                     # SAFFRON CITY and SILPH CO. (their maps come with the next world import, BL-3016): the trainers'
+                     # ALAKAZAM, MR. MIME and NIDOQUEEN.
+                     'Alakazam', 'Mr_Mime', 'Nidoqueen']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
