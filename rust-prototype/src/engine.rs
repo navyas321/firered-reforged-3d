@@ -4136,6 +4136,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     b.spikes[actor] = 0;
                     r.stack.push(r.pc - 1);
                     jump(&mut r, "BattleScript_SpikesFree")?;
+                } else if b.side_conditions[actor].iter().any(|c| c == "stealthrock") {
+                    // D-374 (CF-5): RAPID SPIN clears the user's side of the hazard STEALTH ROCK, with its line.
+                    b.side_conditions[actor].retain(|c| c != "stealthrock");
+                    say(b, data, "STRINGID_MODERN_STEALTH_ROCK_FREE", &r)?;
                 }
             }
             // jumpifbattletype BATTLE_TYPE_TRAINER (jumpifword CMP_COMMON_BITS, gBattleTypeFlags): a trainer battle.
@@ -4371,7 +4375,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "statusanimation" | "chosenstatus2animation" | "updatestatusicon" => {}
             // D-374 CELEBRATE: its own line in place of SPLASH's "But nothing happened!".
             "printstring" => {
-                let own = data.moves.get(&r.move_id).and_then(|m| m.line.clone()).filter(|_| arg(0) == "STRINGID_BUTNOTHINGHAPPENED");
+                let own = data.moves.get(&r.move_id).and_then(|m| m.line.clone()).filter(|_| matches!(arg(0), "STRINGID_BUTNOTHINGHAPPENED" | "STRINGID_SPIKESSCATTERED"));
                 say(b, data, own.as_deref().unwrap_or(arg(0)), &r)?;
             }
             "printfromtable" => {
@@ -4560,7 +4564,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // E-1b SPIKES. Cmd_trysetspikes (8110-8125): three layers on the foe's side, then it fails.
             "trysetspikes" => {
                 let side = actor ^ 1;
-                if b.spikes[side] == 3 {
+                // D-374, family 2 (CF-1, CF-2): a row's side condition in place of SPIKES' layer; it fails while up.
+                if let Some(name) = data.moves.get(&r.move_id).and_then(|m| m.side_condition.clone()) {
+                    if b.side_conditions[side].contains(&name) {
+                        jump(&mut r, arg(0))?;
+                    } else {
+                        b.side_conditions[side].push(name);
+                    }
+                } else if b.spikes[side] == 3 {
                     jump(&mut r, arg(0))?;
                 } else {
                     b.spikes[side] += 1;
@@ -5426,6 +5437,29 @@ pub fn switch_in_effects(b: &mut Battle, data: &BattleData, side: usize) -> Resu
         let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
         r.scr = side;
         say(b, data, "STRINGID_PKMNHURTBYSPIKES", &r)?;
+        if b.mons[side].hp == 0 {
+            return Ok(());
+        }
+    }
+    // D-374 STEALTH ROCK (family 2, h6; the pinned source's stealthrock onSwitchIn, battler's stealth_rock_test): one
+    // sent in to a side with it loses its most HP x ROCK's match-up against its types / 8 (at least 1), with its line.
+    if b.side_conditions[side].iter().any(|c| c == "stealthrock") && b.mons[side].hp != 0 {
+        let table = type_table(data)?;
+        let types = b.mons[side].types;
+        let (mut num, mut den) = (u64::from(b.mons[side].stats[0]), 8u64);
+        for (i, t) in types.iter().enumerate() {
+            if i == 1 && types[0] == types[1] {
+                break;
+            }
+            let mul = table.iter().find(|&&(atk, def, _)| atk == 5 && def == *t).map_or(10, |e| u64::from(e.2));
+            num *= mul;
+            den *= 10;
+        }
+        let damage = ((num / den).max(1) as u16).min(b.mons[side].hp);
+        b.mons[side].hp -= damage;
+        let mut r = script_run(data, "BattleScript_PrintHurtBySpikes", side, i64::from(damage))?;
+        r.scr = side;
+        say(b, data, "STRINGID_MODERN_STEALTH_ROCK_HURT", &r)?;
         if b.mons[side].hp == 0 {
             return Ok(());
         }
@@ -7692,6 +7726,40 @@ old {:?}", new.log, old.log);
         let mut b = fresh(&["MOVE_CELEBRATE"], &["MOVE_SPLASH"]);
         run_move(&mut b, &all, 0, 0).unwrap();
         assert!(said(&b, "Congratulations!") && !said(&b, "nothing happened"), "{:?}", b.log);
+    }
+
+    /// D-374, Let's Go's moves, part B: STEALTH ROCK (family 2; the pinned source's stealthrock, battler's
+    /// stealth_rock_test): set on the foe's side, a second use fails; one sent in loses its most HP x ROCK's match-up / 8
+    /// (FLYING x2: a quarter; neutral: an eighth; GROUND x1/2 with ROCK x1/2... as the table says); RAPID SPIN clears it.
+    #[test]
+    fn lets_go_part_b_stealth_rock() {
+        let (d, fire) = data();
+        let all = fire.with_modern_numbers().unwrap();
+        assert!(runs_today(&all, "MOVE_STEALTH_ROCK"), "{:?}", missing(&all, "MOVE_STEALTH_ROCK", BUILT));
+        let mut b = Battle::new(&d, 7);
+        (b.flags, b.split, b.modern_details, b.modern_types) = (3, true, true, true);
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_STEALTH_ROCK", "MOVE_RAPID_SPIN"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.side_conditions[1], vec!["stealthrock".to_string()], "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        // The send-in: PIDGEY (FLYING, x2) a quarter; BULBASAUR (neutral) an eighth.
+        for (kind, share) in [("Pidgey", 4u16), ("Bulbasaur", 8)] {
+            b.mons[1] = mon(&d, kind, 30, &["MOVE_SPLASH"], &all);
+            let max = b.mons[1].stats[0];
+            b.mons[1].hp = max;
+            switch_in_effects(&mut b, &all, 1).unwrap();
+            assert_eq!(max - b.mons[1].hp, (max / share).max(1), "{kind}: {:?}", b.log);
+        }
+        assert!(b.log.iter().any(|l| l.contains("Pointed stones dug into")), "{:?}", b.log);
+        // RAPID SPIN by the side it is on clears it.
+        b.side_conditions[0].push("stealthrock".into());
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false))]));
+        run_move(&mut b, &all, 0, 1).unwrap();
+        let _ = battle::untell();
+        assert!(b.side_conditions[0].is_empty() && b.log.iter().any(|l| l.contains("blew away")), "{:?}", b.log);
     }
 
     /// Engine tail: SNATCH (Cmd_trysetsnatch, attackcanceler 876-887, BattleScript_SnatchedMove): moving last it

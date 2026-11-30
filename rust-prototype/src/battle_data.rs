@@ -62,9 +62,13 @@ pub struct Move {
     /// D-374, family 5: a test before the move ("target_attacking": SUCKER PUNCH).
     #[serde(default)]
     pub test: Option<String>,
-    /// D-374 CELEBRATE: its own line (ADDED_LINES) in place of SPLASH's.
+    /// D-374: its own line (ADDED_LINES) in place of its FireRed effect's main one (CELEBRATE's for SPLASH's "But
+    /// nothing happened!", STEALTH ROCK's for SPIKES' "SPIKES were scattered").
     #[serde(default)]
     pub line: Option<String>,
+    /// D-374, family 2: the side condition it sets in place of SPIKES' layer ("stealthrock").
+    #[serde(default)]
+    pub side_condition: Option<String>,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -156,6 +160,21 @@ pub const ADDED_LINES: &[(&str, &str, &str)] = &[
         "STRINGID_MODERN_CELEBRATE",
         "Congratulations!",
         "CELEBRATE (Modern's added moves, D-374): its line in place of SPLASH's",
+    ),
+    (
+        "STRINGID_MODERN_STEALTH_ROCK",
+        "Pointed stones float in the air\\naround {B_DEF_NAME_WITH_PREFIX}'s team!",
+        "STEALTH ROCK set (Modern's added moves, D-374)",
+    ),
+    (
+        "STRINGID_MODERN_STEALTH_ROCK_HURT",
+        "Pointed stones dug into\\n{B_SCR_ACTIVE_NAME_WITH_PREFIX}!",
+        "STEALTH ROCK at a send-in (Modern's added moves, D-374)",
+    ),
+    (
+        "STRINGID_MODERN_STEALTH_ROCK_FREE",
+        "{B_ATK_NAME_WITH_PREFIX} blew away\\nthe pointed stones!",
+        "RAPID SPIN clearing STEALTH ROCK (Modern's added moves, D-374)",
     ),
 ];
 

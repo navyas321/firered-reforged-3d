@@ -2029,6 +2029,10 @@ pub struct Battle {
     /// D-374 ROOST: each side's types before it set its FLYING type aside this turn.
     #[serde(default)]
     pub roost_types: [Option<[u8; 2]>; 2],
+    /// D-374: the conditions on each side (design 2b CF-1's side scope), by the pinned source's names; STEALTH ROCK
+    /// ("stealthrock") is the first. A side's conditions stay when its Pokemon leaves (CF-5).
+    #[serde(default)]
+    pub side_conditions: [Vec<String>; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -2436,6 +2440,7 @@ impl Battle {
             perish_timer: [0; 2],
             end_order: [0, 1],
             roost_types: [None, None],
+            side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2558,6 +2563,7 @@ impl Battle {
             perish_timer: [0; 2],
             end_order: [0, 1],
             roost_types: [None, None],
+            side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2667,6 +2673,7 @@ impl Battle {
             perish_timer: [0; 2],
             end_order: [0, 1],
             roost_types: [None, None],
+            side_conditions: Default::default(),
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,

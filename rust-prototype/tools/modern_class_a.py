@@ -40,7 +40,9 @@ STATUS_HIT = {'par': 'EFFECT_PARALYZE_HIT', 'psn': 'EFFECT_POISON_HIT', 'brn': '
 # The simulator's targets as FireRed's (one battler a side: MM-8).
 TARGET = {'normal': 'MOVE_TARGET_SELECTED', 'any': 'MOVE_TARGET_SELECTED', 'self': 'MOVE_TARGET_USER',
           'allAdjacentFoes': 'MOVE_TARGET_BOTH', 'allAdjacent': 'MOVE_TARGET_FOES_AND_ALLY',
-          'randomNormal': 'MOVE_TARGET_RANDOM'}
+          'randomNormal': 'MOVE_TARGET_RANDOM',
+          # D-374: a condition on the foe's side, SPIKES' own target (STEALTH ROCK).
+          'foeSide': 'MOVE_TARGET_OPPONENTS_FIELD'}
 # The simulator's flags FireRed's table has (MM-9: the others stay in Modern's table and nothing reads them).
 FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED', 'contact': 'FLAG_MAKES_CONTACT',
         'snatch': 'FLAG_SNATCH_AFFECTED', 'reflectable': 'FLAG_MAGIC_COAT_AFFECTED'}
@@ -321,7 +323,8 @@ def class_a(src, added, fire_moves):
         if effect:
             out[name] = row(m, effect, sid, source, kings_rock, fixed_chance)
             if special:
-                out[name][special[1][0]] = special[1][1]
+                for k, v in (special[1] if isinstance(special[1][0], tuple) else (special[1],)):
+                    out[name][k] = v
         else:
             left[name] = why
     return out, left
@@ -340,6 +343,8 @@ SPECIALS = [
      ('test', 'target_attacking')),
     # CELEBRATE (CF-7): no test and no effect: its own line in place of SPLASH's.
     (r"this\.add\('-activate', target, 'move: Celebrate'\)", 'EFFECT_SPLASH', ('line', 'STRINGID_MODERN_CELEBRATE')),
+    # STEALTH ROCK (family 2): SPIKES' path (set on the foe's side, fails while up) with its own side condition and line.
+    (r"sideCondition: 'stealthrock'", 'EFFECT_SPIKES', (('side_condition', 'stealthrock'), ('line', 'STRINGID_MODERN_STEALTH_ROCK'))),
 ]
 
 
