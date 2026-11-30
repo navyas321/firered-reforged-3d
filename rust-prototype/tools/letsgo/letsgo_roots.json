@@ -1,0 +1,374 @@
+{
+ "_comment": "SF-2: which Let's Go area model draws which FireRed map (map, area, model; in the design's order), and each model's root (tx, tz in FireRed cells at 100 Let's Go units a cell), band (x0, x1, z0, z1 cells of its map, end exclusive) and how they were found. Made by register_areas.py; test_register_areas.py checks the tool still gives these numbers within a quarter cell.",
+ "scale": 0.01,
+ "models": [
+  {
+   "map": "pallet",
+   "area": "area02",
+   "model": "town001_00",
+   "root": [
+    -9.37,
+    1.53
+   ],
+   "how": "doors",
+   "band": [
+    0,
+    24,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.491,
+   "registration": [
+    -9.0,
+    0.75
+   ],
+   "doors_paired": 3
+  },
+  {
+   "map": "route1",
+   "area": "area02",
+   "model": "road001_00",
+   "root": [
+    -9.37,
+    41.53
+   ],
+   "how": "chain from pallet",
+   "band": [
+    0,
+    24,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.291,
+   "registration": [
+    -8.5,
+    39.75
+   ],
+   "doors_paired": 0
+  },
+  {
+   "map": "viridian",
+   "area": "area02",
+   "model": "town002_00",
+   "root": [
+    2.63,
+    81.53
+   ],
+   "how": "chain from route1",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.259,
+   "registration": [
+    2.75,
+    78.75
+   ],
+   "doors_paired": 3
+  },
+  {
+   "map": "route22",
+   "area": "area02",
+   "model": "road022_00",
+   "root": [
+    50.63,
+    71.53
+   ],
+   "how": "chain from viridian",
+   "band": [
+    0,
+    48,
+    0,
+    24
+   ],
+   "cave": false,
+   "score": 0.298,
+   "registration": [
+    50.75,
+    70.25
+   ],
+   "doors_paired": 0
+  },
+  {
+   "map": "route2",
+   "area": "area02",
+   "model": "road002_1_00",
+   "root": [
+    -9.37,
+    161.53
+   ],
+   "how": "chain from viridian",
+   "band": [
+    0,
+    24,
+    40,
+    80
+   ],
+   "cave": false,
+   "score": 0.29,
+   "registration": [
+    -29.75,
+    143.25
+   ],
+   "doors_paired": 0,
+   "strip_scores": [
+    0.0,
+    0.0,
+    -0.014,
+    -0.156,
+    0.358,
+    0.319,
+    0.307,
+    0.347
+   ]
+  },
+  {
+   "map": "viridian_forest",
+   "area": "forest",
+   "model": "forest001_00",
+   "root": [
+    -0.5,
+    0.05
+   ],
+   "how": "doors",
+   "band": [
+    0,
+    54,
+    0,
+    69
+   ],
+   "cave": false,
+   "score": 0.378,
+   "registration": [
+    -0.5,
+    -0.5
+   ],
+   "doors_paired": 1
+  },
+  {
+   "map": "route2",
+   "area": "area03",
+   "model": "road002_2_00",
+   "root": [
+    -11.5,
+    -40.16
+   ],
+   "how": "chain from pewter",
+   "band": [
+    0,
+    24,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.301,
+   "registration": [
+    -13.0,
+    -41.5
+   ],
+   "doors_paired": 3,
+   "strip_scores": [
+    0.345,
+    0.366,
+    0.405,
+    0.45,
+    -0.074,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "pewter",
+   "area": "area03",
+   "model": "town003_00",
+   "root": [
+    0.5,
+    -0.16
+   ],
+   "how": "doors",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.503,
+   "registration": [
+    0.75,
+    -1.0
+   ],
+   "doors_paired": 7
+  },
+  {
+   "map": "route3",
+   "area": "area03",
+   "model": "road003_00",
+   "root": [
+    -47.5,
+    -10.16
+   ],
+   "how": "chain from pewter",
+   "band": [
+    0,
+    84,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.106,
+   "registration": [
+    -48.75,
+    -13.0
+   ],
+   "doors_paired": 0
+  },
+  {
+   "map": "mt_moon_1f",
+   "area": "r004d01",
+   "model": "r004d0101_00",
+   "root": [
+    -0.5,
+    -0.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": true,
+   "score": 0.876,
+   "registration": [
+    -0.5,
+    -0.5
+   ],
+   "doors_paired": 0
+  },
+  {
+   "map": "mt_moon_b1f",
+   "area": "r004d01",
+   "model": "r004d0102_00",
+   "root": [
+    -61.75,
+    -0.5
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    49,
+    0,
+    40
+   ],
+   "cave": true,
+   "score": 0.935,
+   "registration": [
+    -61.75,
+    -0.5
+   ],
+   "doors_paired": 0
+  },
+  {
+   "map": "mt_moon_b2f",
+   "area": "r004d01",
+   "model": "r004d0103_00",
+   "root": [
+    -122.5,
+    -0.75
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    40
+   ],
+   "cave": true,
+   "score": 0.69,
+   "registration": [
+    -122.5,
+    -0.75
+   ],
+   "doors_paired": 0
+  },
+  {
+   "map": "route4",
+   "area": "area03",
+   "model": "road004_1_00",
+   "root": [
+    -107.5,
+    9.84
+   ],
+   "how": "chain from route3",
+   "band": [
+    0,
+    30,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.249,
+   "registration": [
+    -104.0,
+    9.0
+   ],
+   "doors_paired": 1,
+   "strip_scores": [
+    0.64,
+    0.632,
+    0.594,
+    -0.239,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "map": "route4",
+   "area": "area04",
+   "model": "road004_2_00",
+   "root": [
+    25.0,
+    1.08
+   ],
+   "how": "doors",
+   "band": [
+    30,
+    108,
+    0,
+    20
+   ],
+   "cave": false,
+   "score": 0.213,
+   "registration": [
+    25.75,
+    0.0
+   ],
+   "doors_paired": 1,
+   "strip_scores": [
+    0.0,
+    -0.018,
+    -0.124,
+    0.225,
+    0.254,
+    0.462,
+    0.465,
+    0.26,
+    0.307,
+    0.168,
+    0.183
+   ]
+  }
+ ]
+}

@@ -1,0 +1,74 @@
+"""SF-11: the proof counts of the fitted areas, from what the importer wrote (no game, no window).
+
+usage: python scenery_proof.py <out assets dir holding scenery.json> [map id ...]
+Per map: FireRed's entries and how many have their door on them (paired, or a building stood there); cells one walks
+on with Let's Go geometry standing on them (half or more of the cell, things more than a quarter cell high and not
+wholly overhead); blocking cells under half covered, and of them those with no thing of their kind to fill them;
+materials no row of letsgo_kinds.json covers. Then FireRed's walkable cells against tools/walkable-sets.json.
+Exit 1 when any count that must be zero is not.
+"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+import area_rules, register_areas, scenery_kinds, terrain, world_fit  # noqa: E402
+
+
+def counts(out, mid, entry, maps):
+    fm = maps[mid]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    hj = json.load(open(os.path.join(out, mid + '_height.json'), encoding='utf-8'))
+    cave = bool(entry.get('cave'))
+    ground = lambda x, z: terrain.sample(hj['res'], hj['grid'], x, z)
+    samples = {}
+    mats = set()
+    for s in entry['scenes']:
+        for _, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(s['path'])), materials=True):
+            mats.add(mat)
+            if not scenery_kinds.is_standing(mat, cave):
+                continue
+            cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+            g = ground(cx, cz)
+            if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g < world_fit.OVERHEAD:
+                for sx, sz in world_fit.tri_samples(tri):
+                    samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    standing = sorted(c for c, ss in samples.items() if area_rules.walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
+    entries = world_fit.entries(fm, maps)
+    fit = entry.get('fit', {})
+    doored = {tuple(d['tile']) for d in fit.get('doors', [])} | {tuple(d['tile']) for d in fit.get('standins', [])}
+    on = sum(1 for e in entries if tuple(e['at']) in doored)
+    uncovered = [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'X' and hj['cover'][z][x] < 0.5]
+    unfilled = [f['cell'] for f in hj.get('fill', []) if f['source'] is None]
+    return dict(map=mid, entries=len(entries), doors_on=on, standing_on_walkable=len(standing),
+                blocking=sum(row.count('X') for row in fm['tiles']), uncovered=len(uncovered), unfilled=len(unfilled),
+                unclassified=len(scenery_kinds.unclassified(m for m in mats if m)),
+                grass_missing=len(hj.get('grass_missing', [])), models=len(entry.get('models', [])) or 1)
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__.splitlines()[2])
+        return 2
+    out = argv[1]
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    maps = register_areas.world()
+    want = argv[2:] or list(manifest)
+    print('| Map | Models | Entries with door on / all | Standing on walkable cells | Blocking uncovered / all (no fill) | '
+          'Unclassified materials | Tall grass without Let\'s Go grass |')
+    print('|---|---|---|---|---|---|---|')
+    bad = False
+    for mid in want:
+        c = counts(out, mid, manifest[mid], maps)
+        print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['standing_on_walkable']} | "
+              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} |")
+        bad |= c['doors_on'] < c['entries'] or c['standing_on_walkable'] > 0 or c['unfilled'] > 0 or c['unclassified'] > 0
+    import test_walkable_unchanged
+    walk = test_walkable_unchanged.main(['x'])
+    return 1 if bad or walk else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

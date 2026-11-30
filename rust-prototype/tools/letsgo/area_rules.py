@@ -1,0 +1,357 @@
+"""The rules that lay one map's Let's Go models on FireRed's grid (design SCENERY-fitted-ten-areas SF-3 to SF-10), for
+import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every number is measured from the files.
+
+- model_parts(): every connected part of a model with its own triangles, materials, kind and box (in tiles).
+- seams(): where each model of a map stops (SF-3: the middle of the overlap of two bands).
+- cull(): the things standing on a cell one walks on, taken away (SF-5), and the things with no FireRed place.
+- grass_drop / water_keep: Let's Go encounter grass only on FireRed's tall grass (SF-8); water only on FireRed's water
+  cells (SF-9).
+- fill(): what each blocking cell left uncovered is filled with (SF-6).
+"""
+import math
+
+import scenery_kinds
+import world_fit
+
+TREE_REACH = 0.6   # parts of one tree lie within 60 units of each other (terrain.tree_filter's trunk rule)
+BOULDER = 2.5      # a rock part no wider than this (cells) is a thing of its own (SF-6's "its rock")
+
+
+def walkable(fm, x, z):
+    """A cell one can walk on (WR-4): inside the map, neither blocking nor water."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'XW'
+
+
+def cell_of(x, z):
+    return int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
+
+
+def part_kind(p, cave):
+    """What a part is: a door (by its node), else the most common standing kind of its triangles, else water, walk
+    or ground."""
+    if scenery_kinds.is_door_node(p['path']):
+        return 'door'
+    count = {}
+    for name, _ in p['tris']:
+        k = scenery_kinds.kind(name)
+        if k == 'rock' and cave:
+            k = 'wall'
+        count[k] = count.get(k, 0) + 1
+    standing = {k: n for k, n in count.items() if k in scenery_kinds.STANDING or k == 'wall'}
+    if standing:
+        return max(standing, key=standing.get)
+    for k in ('water', 'walk'):
+        if k in count:
+            return k
+    return 'rock' if count.get('rock', 0) > count.get('ground', 0) + count.get('paving', 0) else 'ground'
+
+
+def model_parts(m, root, cave, decode):
+    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles."""
+    tx, tz, s = root
+    out = []
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode(mesh)
+        pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+        path = world_fit.bone_path(m, grp['bone'])
+        comps = world_fit._components(n, [p['faces'] for p in mesh['polys']])
+        owner = {}
+        for k, c in enumerate(comps):
+            for v in c:
+                owner[v] = k
+        per = [dict(group=gi, first=min(c), path=path, tris=[]) for c in comps]
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                per[owner[f[t]]]['tris'].append((name, (pos[f[t]], pos[f[t + 1]], pos[f[t + 2]])))
+        for p in per:
+            if not p['tris']:
+                continue
+            xs = [v[0] for _, tri in p['tris'] for v in tri]
+            zs = [v[2] for _, tri in p['tris'] for v in tri]
+            p['bbox'] = (min(xs), max(xs), min(zs), max(zs))
+            p['centre'] = ((p['bbox'][0] + p['bbox'][1]) / 2, (p['bbox'][2] + p['bbox'][3]) / 2)
+            p['low'] = min(v[1] for _, tri in p['tris'] for v in tri)
+            p['key'] = (gi, p['first'])
+            p['kind'] = part_kind(p, cave)
+            out.append(p)
+    return out
+
+
+def seams(band, w, h):
+    """The lines a model's drawing stops at, inside its map (SF-3): {'left'|'right'|'up'|'down': coordinate in tiles}.
+    A band edge at the map's own edge is no seam (the model's backdrop goes on beyond it)."""
+    x0, x1, z0, z1 = band
+    out = {}
+    if x0 > 0:
+        out['left'] = x0 - 0.5
+    if x1 < w:
+        out['right'] = x1 - 0.5
+    if z0 > 0:
+        out['up'] = z0 - 0.5
+    if z1 < h:
+        out['down'] = z1 - 0.5
+    return out
+
+
+def band_seams(bands, w, h):
+    """Seams of each model of a map: where two bands overlap, the middle of the overlap (SF-3)."""
+    out = []
+    for k, b in enumerate(bands):
+        s = seams(b, w, h)
+        for j, o in enumerate(bands):
+            if j == k:
+                continue
+            # The overlap along the split: this band's start inside the other's end, or the other way round.
+            if 'left' in s and o[0] < b[0] < o[1]:
+                s['left'] = (b[0] + o[1]) / 2 - 0.5
+            if 'right' in s and o[0] < b[1] < o[1]:
+                s['right'] = (o[0] + b[1]) / 2 - 0.5
+            if 'up' in s and o[2] < b[2] < o[3]:
+                s['up'] = (b[2] + o[3]) / 2 - 0.5
+            if 'down' in s and o[2] < b[3] < o[3]:
+                s['down'] = (o[2] + b[3]) / 2 - 0.5
+        out.append(s)
+    return out
+
+
+def beyond(seam, x, z):
+    """Whether a point (tiles) lies past a model's seams (drawn by the model on the other side)."""
+    return (('left' in seam and x < seam['left']) or ('right' in seam and x > seam['right']) or
+            ('up' in seam and z < seam['up']) or ('down' in seam and z > seam['down']))
+
+
+def standing_samples(p, ground):
+    """The 4 x 4-per-cell samples a part covers with triangles standing more than HIGH above the ground and not wholly
+    overhead (WR-4)."""
+    out = set()
+    for _, tri in p['tris']:
+        cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+        g = ground(cx, cz)
+        lo, hi = min(v[1] for v in tri) - g, max(v[1] for v in tri) - g
+        if hi > world_fit.HIGH and lo < world_fit.OVERHEAD:
+            out |= world_fit.tri_samples(tri)
+    return out
+
+
+TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
+
+
+def things(parts):
+    """Things that stand and can be taken away whole. A tree is its trunk (parts of a `miki` material within
+    TREE_REACH of each other) with the other tree parts whose middle lies within TRUNK_REACH of it, nearest trunk
+    first (terrain.tree_filter's rule); a tree part with no trunk near is a tree with the parts whose middles lie in
+    each other's boxes (crossed cards). A prop, a fence or a sign is each part."""
+    trees = [p for p in parts if p['kind'] == 'tree']
+    parent = list(range(len(trees)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def join(i, j):
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            parent[rj] = ri
+    trunk = [i for i, p in enumerate(trees) if any('miki' in (n or '').lower() for n, _ in p['tris'])]
+    for a in trunk:
+        for b in trunk:
+            if a < b and math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]) < TREE_REACH:
+                join(a, b)
+    grid = {}
+    for i in trunk:
+        grid.setdefault((int(trees[i]['centre'][0] // TRUNK_REACH), int(trees[i]['centre'][1] // TRUNK_REACH)), []).append(i)
+    tset = set(trunk)
+    loose = []
+    for i, p in enumerate(trees):
+        if i in tset:
+            continue
+        cx, cz = p['centre']
+        gx, gz = int(cx // TRUNK_REACH), int(cz // TRUNK_REACH)
+        near = [j for dx in (-1, 0, 1) for dz in (-1, 0, 1) for j in grid.get((gx + dx, gz + dz), [])]
+        best = min(near, key=lambda j: math.hypot(trees[j]['centre'][0] - cx, trees[j]['centre'][1] - cz), default=None)
+        if best is not None and math.hypot(trees[best]['centre'][0] - cx, trees[best]['centre'][1] - cz) <= TRUNK_REACH:
+            join(best, i)
+        else:
+            loose.append(i)
+    lgrid = {}
+    for i in loose:
+        lgrid.setdefault((int(trees[i]['centre'][0]), int(trees[i]['centre'][1])), []).append(i)
+    inbox = lambda c, b: b[0] <= c[0] <= b[1] and b[2] <= c[1] <= b[3]
+    for i in loose:
+        cx, cz = trees[i]['centre']
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                for j in lgrid.get((int(cx) + dx, int(cz) + dz), []):
+                    if i < j and inbox(trees[i]['centre'], trees[j]['bbox']) and inbox(trees[j]['centre'], trees[i]['bbox']):
+                        join(i, j)
+    out = {}
+    for i, p in enumerate(trees):
+        out.setdefault(('tree', find(i)), []).append(p)
+    for p in parts:
+        if p['kind'] in ('prop', 'fence', 'sign'):
+            out[(p['kind'], p['key'])] = [p]
+    res = []
+    for (kind, _), ps in out.items():
+        x0 = min(p['bbox'][0] for p in ps)
+        x1 = max(p['bbox'][1] for p in ps)
+        z0 = min(p['bbox'][2] for p in ps)
+        z1 = max(p['bbox'][3] for p in ps)
+        stem = [p for p in ps if any('miki' in (n or '').lower() for n, _ in p['tris'])]
+        centre = ((sum(p['centre'][0] for p in stem) / len(stem), sum(p['centre'][1] for p in stem) / len(stem)) if stem
+                  else ((x0 + x1) / 2, (z0 + z1) / 2))
+        res.append(dict(kind=kind, parts=ps, centre=centre, bbox=(x0, x1, z0, z1)))
+    return res
+
+
+def cull(parts, fm, ground, keep=(), log=print, shifts=None):
+    """SF-5: every thing standing on a cell one walks on is taken away: a tree or prop whose middle stands on such a
+    cell; then (WR-4) the things whose triangles cover half or more of such a cell, the worst first, until none does;
+    a fence with no FireRed fence run to be fitted onto (world_fit.best_run) is a fence FireRed does not have.
+    `keep`: part keys never taken (buildings placed on their entries). Returns (dropped part keys, kept things)."""
+    runs = world_fit.fence_runs(fm)
+    keep = set(keep)
+    all_things = [t for t in things(parts) if not any(p['key'] in keep for p in t['parts'])]
+    gone = []
+    rest = []
+    # A building placed on its entry stays, but a part of it (an awning, a step, a wing) standing on half of a cell
+    # one walks on is taken away like any other thing (SF-5), where it stands after its move.
+    for p in parts:
+        if p['key'] in keep:
+            dx, dz = (shifts or {}).get(p['key'], (0.0, 0.0))
+            q = dict(p, tris=[(n, tuple((v[0] + dx, v[1], v[2] + dz) for v in tri)) for n, tri in p['tris']])
+            rest.append(dict(kind='building', parts=[q], centre=(p['centre'][0] + dx, p['centre'][1] + dz), bbox=p['bbox']))
+    for t in all_things:
+        x, z = cell_of(*t['centre'])
+        if t['kind'] == 'fence':
+            x0, x1, z0, z1 = t['bbox']
+            along_x = x1 - x0 >= z1 - z0
+            line = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
+            (gone if world_fit.best_run(line, runs) is None and inside(fm, t) else rest).append(t)
+        elif t['kind'] in ('tree', 'prop') and walkable(fm, x, z):
+            gone.append(t)
+        else:
+            rest.append(t)
+    samples = [standing_samples_of(t, ground) for t in rest]
+    alive = [True] * len(rest)
+    while True:
+        share = {}
+        for k, ss in enumerate(samples):
+            if alive[k] and rest[k]['kind'] != 'sign':
+                for sx, sz in ss:
+                    share.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, k))
+        worst = None
+        for (x, z), hits in share.items():
+            if walkable(fm, x, z) and len({(a, b) for a, b, _ in hits}) >= world_fit.SUB * world_fit.SUB / 2:
+                by = {}
+                for _, _, k in hits:
+                    by[k] = by.get(k, 0) + 1
+                k = max(by, key=by.get)
+                if worst is None or by[k] > worst[1]:
+                    worst = (k, by[k])
+        if worst is None:
+            break
+        alive[worst[0]] = False
+    gone += [t for t, a in zip(rest, alive) if not a]
+    kept = [t for t, a in zip(rest, alive) if a and t['kind'] != 'building']
+    return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
+
+
+def inside(fm, t):
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    x, z = t['centre']
+    return -0.5 <= x <= w - 0.5 and -0.5 <= z <= h - 0.5
+
+
+def standing_samples_of(t, ground):
+    out = set()
+    for p in t['parts']:
+        out |= standing_samples(p, ground)
+    return out
+
+
+def wall_drop(fm, ground):
+    """SF-10: in a cave a cell one walks on is floor: a wall or rock triangle standing on it is not drawn."""
+    def drop(tri):
+        cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+        x, z = cell_of(cx, cz)
+        return walkable(fm, x, z) and max(v[1] for v in tri) - ground(cx, cz) > world_fit.HIGH
+    return drop
+
+
+def on_cells(tri, cells):
+    """Whether a triangle (tiles) covers a sample of any of the cells."""
+    for sx, sz in world_fit.tri_samples(tri):
+        if (sx // world_fit.SUB, sz // world_fit.SUB) in cells:
+            return True
+    x, z = cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+    return (x, z) in cells
+
+
+def cells_of(fm, letters):
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch in letters}
+
+
+def fill_kind(fm, x, z):
+    """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a fence, a building, else rock."""
+    w = len(fm['tiles'][0])
+    metatile = fm['cells'][z * w + x] & 0x3ff
+    if metatile in set(fm.get('tree_metatiles') or []):
+        return 'tree'
+    if metatile in world_fit.FENCES:
+        return 'fence'
+    for p in fm.get('props', []):
+        if p.get('kind') in ('house', 'lab') and p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1]:
+            return 'building'
+    return 'rock'
+
+
+def sources(things_by_model, kind):
+    """The things of a kind a fill can take, in RC-3's order: [(model name, thing)] of the map's own models first,
+    then of the same area's, then any (the caller orders `things_by_model` so)."""
+    out = []
+    for name, ts in things_by_model:
+        for t in ts:
+            if t['kind'] == kind:
+                out.append((name, t))
+    return out
+
+
+def fill(fm, cover, things_by_model, rocks_by_model):
+    """SF-6: each blocking cell under half covered gets the nearest thing of its kind (the map's own models first,
+    then the same area's, then any): [{cell, kind, source: {model, group, first, at}}] (source None if Let's Go
+    has no such thing in the models read)."""
+    out = []
+    pools = {}
+    for z, row in enumerate(fm['tiles']):
+        for x, ch in enumerate(row):
+            if ch != 'X' or cover[z][x] >= 0.5:
+                continue
+            kind = fill_kind(fm, x, z)
+            if kind not in pools:
+                if kind == 'rock':
+                    pools[kind] = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
+                else:
+                    pools[kind] = sources(things_by_model, kind)
+            pool = pools[kind]
+            if not pool:
+                out.append(dict(cell=[x, z], kind=kind, source=None))
+                continue
+            # The map's own (first) model's things first, the nearest of them.
+            first = pool[0][0]
+            own = [s for s in pool if s[0] == first]
+            name, t = min(own, key=lambda s: math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z))
+            p = t['parts'][0]
+            out.append(dict(cell=[x, z], kind=kind, source=dict(model=name, group=p['key'][0], first=p['key'][1],
+                                                                at=[round(t['centre'][0], 2), round(t['centre'][1], 2)])))
+    return out
+
+
+def boulders(parts):
+    """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell)."""
+    return [p for p in parts if p['kind'] in ('rock', 'wall') and p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER]
