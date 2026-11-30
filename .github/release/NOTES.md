@@ -6,10 +6,15 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.4
+### What's new in 0.7.4: eyes, Pallet Town and Route 1 put right, and saves
+
+- **Pokémon have their eyes.** Sixteen had blank or wrong eyes, among them KOFFING, MEOWTH, PSYDUCK, JIGGLYPUFF, POLIWAG, GEODUDE and PARAS; BEEDRILL's and SCYTHER's wings are see-through as they should be. Setup adds the models again by itself when you update.
+- **Portraits show the whole Pokémon.** CATERPIE's head was cut off in the start menu and on the POKéMON screen.
+- **Pallet Town and Route 1 look the way they play.** Where the ground looked open and stopped you, something now stands in the way; ledges can be seen from above and from every side; the strip of sky and the step between the two areas are gone; and each house and the lab stand with their door where you walk in.
 
 - **SAVE opens its own menu.** It shows your three saves with their facts; choose the one to write. F5 still writes the save your game last used, in one press.
 - **Deleting a save is for good, and the SAVE RECYCLE BIN is gone.** LOAD GAME asks once, "Delete SAVE 2? It cannot be brought back.", and saving over another game's save asks the same way. Copies that earlier versions kept are not deleted: the first time you start this version they are moved into a folder called `old saves` beside your saves, and the game tells you once.
+- **The game waits for Setup.** If you start it while Setup is still updating it, it says so and closes; start it again when Setup has finished.
 
 ### In 0.7.3: STRUGGLE, and a setting for the start fault
 
