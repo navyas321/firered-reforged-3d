@@ -1,0 +1,15 @@
+{
+ "commit": "51d66c4096cbc62343fd76d075810e5bf269a8d1",
+ "counts": {
+  "moves": 354,
+  "species": 386,
+  "type_chart_rows": 108
+ },
+ "files": {
+  "data/moves.ts": "7f7ca039190ebf3a86aa58f254e22d4b196857977781560d4c8d41a6c0ef6db2",
+  "data/pokedex.ts": "5e572601f4700f99835845eee5cd3e53362e43d885e2753fcc32418f636b83ed",
+  "data/typechart.ts": "9b4cd632118111e4f3154e2ad50e752e07463fbae655e85f44304101bd90b1ad"
+ },
+ "licence": "MIT",
+ "source": "https://github.com/smogon/pokemon-showdown"
+}
