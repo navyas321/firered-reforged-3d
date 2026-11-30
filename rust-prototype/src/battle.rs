@@ -1313,6 +1313,11 @@ fn accuracy_roll_with(
         if defender.ability == 8 && weather & (0b11 << 3) != 0 {
             accuracy = accuracy * 80 / 100;
         }
+        // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
+        // move at it in hail has its accuracy 3277/4096.
+        if defender.ability == 81 && weather & (1 << 7) != 0 {
+            accuracy = modern_modify(accuracy, 3277, 4096);
+        }
         accuracy = crate::engine_items::evasion_up(target_item, accuracy);
         if u32::from(rng.told("hit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 + 1) > accuracy {
             return false;
