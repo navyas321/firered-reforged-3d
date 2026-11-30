@@ -98,6 +98,45 @@ fn word(data: &Scripts, p: u32) -> Result<u32, String> {
         byte(data, p + 3)?,
     ]))
 }
+/// One object command of a script on an actor (BL-3017 SO-b, SO-4), as scrcmd.c's handlers do it:
+/// - addobject spawns it from the map's copy (TrySpawnObjectEvent) and touches no flag;
+/// - removeobject takes it away and SETS its flag (RemoveObjectEventByLocalIdAndMap, event_object_movement.c
+///   1520-1528), so it stays away until the flag is cleared;
+/// - hideobjectat / showobjectat only make it unseen or seen;
+/// - setobjectxy moves it now; setobjectxyperm and copyobjectxytoperm change the map's copy (it lasts until the map is
+///   next loaded); setobjectmovementtype changes the copy's movement and puts it back at its place.
+/// The player (id 0xff) is the caller's to turn.
+pub fn object_command(a: &mut Actor, command: &str, values: &[u16], events: &mut crate::core::Events) -> Result<(), String> {
+    let cell = |v: &[u16]| Cell(v[0] as i16 as i32, v[1] as i16 as i32);
+    match command {
+        "addobject" | "addobjectat" => {
+            a.present = true;
+            a.at = a.object.at;
+            a.facing = facing(a.object.movement);
+        }
+        "removeobject" | "removeobjectat" => {
+            a.present = false;
+            if a.object.flag != 0 {
+                events.flag_set(a.object.flag);
+            }
+        }
+        "hideobjectat" => a.visible = false,
+        "showobjectat" => a.visible = true,
+        "setobjectxy" => a.at = cell(values),
+        "setobjectxyperm" => a.object.at = cell(values),
+        "copyobjectxytoperm" => a.object.at = a.at,
+        "turnobject" => a.facing = direction(values[0] as u8)?,
+        "setobjectmovementtype" => {
+            a.object.movement = values[0] as u8;
+            a.original = facing(a.object.movement);
+            a.facing = a.original;
+            a.at = a.object.at;
+        }
+        _ => return Err("Unsupported actor operation".into()),
+    }
+    Ok(())
+}
+
 pub fn direction(n: u8) -> Result<Cell, String> {
     match n {
         1 => Ok(Cell(0, 1)),
@@ -475,4 +514,50 @@ pub fn check(world: &World) -> Result<(), String> {
         return Err("Actor template restore failed".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod object_command_tests {
+    use super::*;
+
+    fn actor(flag: u16) -> Actor {
+        let object = Object { local_id: 3, at: Cell(5, 5), elevation: 3, flag, movement: 8, graphics: "OBJ_EVENT_GFX_CUT_TREE".into(),
+            script: "EventScript_CutTree".into(), trainer_type: 0, trainer_sight: 0 };
+        Actor { at: object.at, facing: facing(8), original: facing(8), present: true, visible: true, object, task: None, emote: 0 }
+    }
+
+    /// SO-4: removeobject sets the object's flag (event_object_movement.c 1525), so it stays away; addobject spawns it
+    /// from the map's copy and touches no flag; hide and show touch no flag.
+    #[test]
+    fn remove_sets_the_flag_and_nothing_else_does() {
+        let mut ev = crate::core::Events::default();
+        let mut a = actor(0x60);
+        object_command(&mut a, "removeobject", &[], &mut ev).unwrap();
+        assert!(!a.present && ev.flag_get(0x60));
+        ev.flag_clear(0x60);
+        a.at = Cell(9, 9);
+        object_command(&mut a, "addobject", &[], &mut ev).unwrap();
+        assert!(a.present && a.at == Cell(5, 5) && !ev.flag_get(0x60));
+        object_command(&mut a, "hideobjectat", &[], &mut ev).unwrap();
+        object_command(&mut a, "showobjectat", &[], &mut ev).unwrap();
+        assert!(a.visible && !ev.flag_get(0x60));
+        // An object with no flag (0) is removed for now and sets nothing.
+        let mut b = actor(0);
+        object_command(&mut b, "removeobject", &[], &mut ev).unwrap();
+        assert!(!b.present && ev.flags.iter().all(|x| *x == 0));
+    }
+
+    /// setobjectxy moves it now; setobjectxyperm and copyobjectxytoperm change the map's copy only.
+    #[test]
+    fn positions_now_and_on_the_map_copy() {
+        let mut ev = crate::core::Events::default();
+        let mut a = actor(0x60);
+        object_command(&mut a, "setobjectxy", &[7, 8], &mut ev).unwrap();
+        assert_eq!((a.at, a.object.at), (Cell(7, 8), Cell(5, 5)));
+        object_command(&mut a, "copyobjectxytoperm", &[], &mut ev).unwrap();
+        assert_eq!(a.object.at, Cell(7, 8));
+        object_command(&mut a, "setobjectxyperm", &[1, 2], &mut ev).unwrap();
+        assert_eq!((a.at, a.object.at), (Cell(7, 8), Cell(1, 2)));
+        assert!(object_command(&mut a, "nonsense", &[], &mut ev).is_err());
+    }
 }
