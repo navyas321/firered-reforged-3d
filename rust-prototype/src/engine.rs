@@ -2950,6 +2950,25 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     b.stockpile[actor] = 0;
                 }
             }
+            // Cmd_stockpiletohpheal (6612-6641, SWALLOW): with none stockpiled it fails (B_MSG_SWALLOW_FAILED); at full
+            // HP the count is spent and it fails with B_MSG_SWALLOW_FULL_HP; else the user gets back most HP / 2^(3 -
+            // count) (at least 1: a quarter, a half, all of it) and the count is spent. The user is the target.
+            "stockpiletohpheal" => {
+                let count = b.stockpile[actor];
+                if count == 0 {
+                    r.chooser = 0;
+                    jump(&mut r, arg(0))?;
+                } else if b.mons[actor].hp == b.mons[actor].stats[0] {
+                    b.stockpile[actor] = 0;
+                    r.foe = actor;
+                    r.chooser = 1;
+                    jump(&mut r, arg(0))?;
+                } else {
+                    r.damage = -i64::from((b.mons[actor].stats[0] >> (3 - count)).max(1));
+                    b.stockpile[actor] = 0;
+                    r.foe = actor;
+                }
+            }
             // Cmd_trywish (battle_script_commands.c 8899-8929). 0, WISH: fails while a wish is pending; else it comes true
             // at the end of the next turn (wishCounter 2), naming who wished. 1, BattleScript_WishComesTrue: half the
             // most HP back to the battler in that place (at least 1), or only the line when its HP is full.
@@ -3804,7 +3823,7 @@ const BUILT: &[&str] = &[
     // Engine tail: RECYCLE, WISH.
     "tryrecycleitem", "trywish",
     // Engine tail: STOCKPILE, SPIT UP.
-    "stockpile", "stockpiletobasedamage",
+    "stockpile", "stockpiletobasedamage", "stockpiletohpheal",
     // Engine tail: ROLE PLAY, SKILL SWAP.
     "trycopyability", "tryswapabilities",
     // M3: LEECH SEED and the trap's turns.
@@ -8242,6 +8261,34 @@ old {:?}", new.log, old.log);
         let mut b = fresh();
         run_move(&mut b, &all, 0, 1).unwrap();
         assert_eq!((b.mons[1].hp, lines(&b).last().map(String::as_str)), (999, Some("But it failed to SPIT UP a thing!")));
+    }
+
+    /// F4 (engine-tail review): SWALLOW (Cmd_stockpiletohpheal 6612-6641) heals most HP / 2^(3 - count): a quarter
+    /// with one, all of it with three, the count spent; with none it fails with its line; at full HP the count is
+    /// spent and it fails with "HP is full".
+    #[test]
+    fn swallow_heals_by_the_stockpile() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_SWALLOW"), "{:?}", missing(&all, "MOVE_SWALLOW", BUILT));
+        let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let swallow = |count: u8, hp: u16| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_SWALLOW"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            (b.mons[0].stats[0], b.mons[0].hp) = (200, hp);
+            b.stockpile[0] = count;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (b.mons[0].hp, b.stockpile[0], lines(&b).last().cloned().unwrap_or_default())
+        };
+        assert_eq!(swallow(1, 50).0, 100);
+        assert_eq!(swallow(2, 50).0, 150);
+        let (hp, left, _) = swallow(3, 50);
+        assert_eq!((hp, left), (200, 0));
+        let (hp, _, line) = swallow(0, 50);
+        assert_eq!((hp, line.as_str()), (50, "But it failed to SWALLOW a thing!"));
+        let (hp, left, line) = swallow(2, 200);
+        assert!(hp == 200 && left == 0 && line.ends_with("HP is full!"), "{hp} {left} {line}");
     }
 
     /// Engine tail: WISH comes true at the end of the next turn, not this one: half the most HP back with FireRed's two
