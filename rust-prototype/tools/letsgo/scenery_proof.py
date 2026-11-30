@@ -33,8 +33,9 @@ def counts(out, mid, entry, maps):
                 continue
             cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
             g = ground(cx, cz)
-            if max(v[1] for v in tri) - g > world_fit.HIGH and min(v[1] for v in tri) - g < world_fit.OVERHEAD:
-                for sx, sz in world_fit.tri_samples(tri):
+            # SF-5a: what stands on a cell is what lies below head height there; a crown above it stands on nothing.
+            if True:
+                for sx, sz in world_fit.low_samples(tri, g):
                     c = (sx // world_fit.SUB, sz // world_fit.SUB)
                     samples.setdefault(c, set()).add((sx, sz))
                     w_ = what.setdefault(c, {})
@@ -48,7 +49,8 @@ def counts(out, mid, entry, maps):
     doored = {tuple(d['tile']) for d in fit.get('buildings', [])}
     on = sum(1 for e in entries if tuple(e['at']) in doored)
     uncovered = [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'X' and hj['cover'][z][x] < 0.5]
-    unfilled = [f['cell'] for f in hj.get('fill', []) if f['source'] is None]
+    filled = {tuple(f['cell']) for f in hj.get('fill', []) if f.get('drawn')}
+    unfilled = [c for c in uncovered if c not in filled]
     return dict(map=mid, entries=len(entries), doors_on=on, standing_on_walkable=len(standing),
                 blocking=sum(row.count('X') for row in fm['tiles']), uncovered=len(uncovered), unfilled=len(unfilled),
                 unclassified=len(scenery_kinds.unclassified(m for m in mats if m)),
@@ -58,23 +60,53 @@ def counts(out, mid, entry, maps):
                 no_door=[e['at'] for e in entries if tuple(e['at']) not in doored])
 
 
+# The README's areas (tests/readme_facts.rs AREAS): which rows a map's scenery answers for.
+AREAS = [('Pallet Town', ['pallet']), ('Route 1', ['route1']), ('Viridian City', ['viridian']), ('Route 22', ['route22']),
+         ('Route 2', ['route2']), ('Viridian Forest', ['viridian_forest']), ('Pewter City', ['pewter']),
+         ('Route 3', ['route3']), ('Mt. Moon', ['mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f']), ('Route 4', ['route4'])]
+
+
+def readme_rows():
+    """{area: its README "Let's Go scenery" answer}."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), 'README.md')
+    out = {}
+    for line in open(path, encoding='utf-8'):
+        cols = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cols) == 6:
+            out[cols[0]] = cols[2]
+    return out
+
+
+def says(readme, mid):
+    area = next((a for a, ms in AREAS if mid in ms), None)
+    return readme.get(area, '-')
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__.splitlines()[2])
         return 2
     out = argv[1]
+    old = scenery_kinds.older_import(out)
+    if old:
+        print(old)
+        return 1
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps = register_areas.world()
     want = argv[2:] or list(manifest)
+    readme = readme_rows()
+    import import_letsgo_field
     print('| Map | Models | Entries with door on / all | Buildings scaled down | Standing on walkable cells | '
-          'Blocking uncovered / all (no fill) | Unclassified materials | Tall grass without Let\'s Go grass |')
-    print('|---|---|---|---|---|---|---|---|')
+          'Blocking cells under half covered / all (left bare after fills) | Unclassified materials | '
+          'Tall grass without Let\'s Go grass | Drawn by the game (MAPS) | README says |')
+    print('|---|---|---|---|---|---|---|---|---|---|')
     detail = []
     bad = False
     for mid in want:
         c = counts(out, mid, manifest[mid], maps)
         print(f"| {mid} | {c['models']} | {c['doors_on']} / {c['entries']} | {c['shrunk']} | {c['standing_on_walkable']} | "
-              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} |")
+              f"{c['uncovered']} / {c['blocking']} ({c['unfilled']}) | {c['unclassified']} | {c['grass_missing']} | "
+              f"{'Yes' if mid in import_letsgo_field.MAPS else 'No'} | {says(readme, mid)} |")
         for cell, (scene, kind, node) in c['standing_cells']:
             detail.append(f'- {mid} cell {list(cell)}: {kind} {node} ({scene})')
         for at in c['no_door']:

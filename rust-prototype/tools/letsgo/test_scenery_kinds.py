@@ -53,6 +53,31 @@ def test_door_nodes_and_kinds():
     assert not scenery_kinds.is_door_node('root/forest001_00_gate01_group')
 
 
+def test_an_older_import_is_named_in_one_line():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        assert scenery_kinds.import_recipe(d) is None and scenery_kinds.older_import(d) is None
+        # A local import by an older importer (0.7.6's): its maps lack the fills' scenes and the models.
+        json.dump({'pallet': {'scenes': [], 'heights': 'letsgo/pallet_height.json'}}, open(os.path.join(d, 'scenery.json'), 'w'))
+        line = scenery_kinds.older_import(d)
+        assert line and 'needs recipe %d' % scenery_kinds.SCENERY_RECIPE in line and 'make the scenery again' in line
+        # This importer's own output.
+        json.dump({'pallet': {'scenes': [], 'models': [], 'fit': {'buildings': []}}}, open(os.path.join(d, 'scenery.json'), 'w'))
+        assert scenery_kinds.older_import(d) is None
+        # Setup's note says which recipe made it.
+        json.dump([{'group': 'letsgo_scenery', 'recipe': 3}], open(os.path.join(d, 'import.json'), 'w'))
+        assert 'recipe 3' in scenery_kinds.older_import(d)
+
+
+def test_the_recipe_is_setups():
+    recipes = os.path.join(HERE, '..', '..', '..', 'installer', 'recipes.json')
+    if not os.path.exists(recipes):
+        if skip('no installer/recipes.json beside these tools (a staged copy)'):
+            return
+    row = next(r for r in json.load(open(recipes, encoding='utf-8'))['recipes'] if r['group'] == 'letsgo_scenery')
+    assert row['recipe'] == scenery_kinds.SCENERY_RECIPE
+
+
 def test_no_material_of_the_ten_areas_is_unclassified():
     if not ROMFS or not os.path.isdir(ROMFS):
         if skip("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files"):
@@ -72,5 +97,7 @@ def test_no_material_of_the_ten_areas_is_unclassified():
 if __name__ == '__main__':
     test_the_design_rows()
     test_door_nodes_and_kinds()
+    test_an_older_import_is_named_in_one_line()
+    test_the_recipe_is_setups()
     test_no_material_of_the_ten_areas_is_unclassified()
     print('ok')

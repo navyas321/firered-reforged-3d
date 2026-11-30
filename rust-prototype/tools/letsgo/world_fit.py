@@ -110,7 +110,7 @@ def doors(all_parts):
             bb = box['bbox']
             if box['node'] == node and b[0] <= bb[1] + 0.3 and b[1] >= bb[0] - 0.3 and b[2] <= bb[3] + 0.3 and b[3] >= bb[2] - 0.3:
                 box['quads'].append(b)
-                box['parts'].append((q['group'], q['first']))
+                box['parts'].append((q.get('group'), q.get('first')))
                 box['bbox'] = (min(bb[0], b[0]), max(bb[1], b[1]), min(bb[2], b[2]), max(bb[3], b[3]))
                 break
         else:
@@ -354,6 +354,38 @@ def tri_samples(tri):
             if l1 >= 0 and l2 >= 0 and l1 + l2 <= 1:
                 out.add((sx, sz))
     return out
+
+
+# SF-5a: geometry stands on a cell one walks on only below head height: what lies lower than HEAD tiles above the
+# ground there (and more than HIGH above it: not the ground itself). A crown overhanging a path above head height
+# stands on nothing.
+HEAD = 1.5
+_lattice = {}
+
+
+def low_samples(tri, g, head=HEAD, step=0.1):
+    """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
+    points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a
+    wall's foot, a trunk or a rock counts and the part of a crown above head height does not."""
+    import numpy as np
+    ys = [v[1] - g for v in tri]
+    if max(ys) <= HIGH or min(ys) >= head:
+        return set()
+    a, b, c = (np.array(v, dtype=float) for v in tri)
+    edge = max(np.linalg.norm(b - a), np.linalg.norm(c - b), np.linalg.norm(a - c))
+    n = int(max(1, min(48, math.ceil(edge / step))))
+    if n not in _lattice:
+        uv = [(i / n, j / n) for i in range(n + 1) for j in range(n + 1 - i)]
+        _lattice[n] = np.array(uv, dtype=float)
+    uv = _lattice[n]
+    pts = a + np.outer(uv[:, 0], b - a) + np.outer(uv[:, 1], c - a)
+    h = pts[:, 1] - g
+    pts = pts[(h > HIGH) & (h < head)]
+    if not len(pts):
+        return set()
+    sx = np.floor((pts[:, 0] + 0.5) * SUB).astype(int)
+    sz = np.floor((pts[:, 2] + 0.5) * SUB).astype(int)
+    return set(zip(sx.tolist(), sz.tolist()))
 
 
 def cover(tris, ground, width, height):

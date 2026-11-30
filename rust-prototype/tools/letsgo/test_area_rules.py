@@ -63,12 +63,37 @@ def test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays():
 def test_fill_kind_reads_firered_tiles():
     fm = made_map(['XX'], tree_metatiles=[5], props=[dict(kind='house', at=[1, 0], size=[1, 1])])
     fm['cells'] = [5, 9]
-    assert area_rules.fill_kind(fm, 0, 0) == 'tree' and area_rules.fill_kind(fm, 1, 0) == 'building'
+    assert area_rules.fill_kind(fm, 0, 0) == 'tree' and area_rules.fill_kind(fm, 1, 0) == 'tree'
     out = area_rules.fill(fm, [[0.0, 1.0]], [('own', [dict(kind='tree', parts=[part('tree', (3, 0))], centre=(3, 0))])], [])
-    assert out == [dict(cell=[0, 0], kind='tree', source=dict(model='own', group=0, first=300, at=[3, 0]))]
+    assert out == [dict(cell=[0, 0], kind='tree', scale=1.0, shrunk=False, intrudes=0, source=dict(model='own', group=0, first=300, at=[3, 0],
+                                                                            parts=[[0, 300]], low=0.0))]
+
+
+def test_a_fill_stays_off_the_cells_one_walks_on():
+    # A wide tree on the blocking cell beside a path: drawn smaller, so it covers less than half of the path cell.
+    fm = made_map(['X.'], tree_metatiles=[5])
+    fm['cells'] = [5, 0]
+    wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
+    narrow = dict(kind='tree', parts=[part('tree', (9, 9), size=0.4)], centre=(9, 9))
+    # SF-6a: the nearest (wide) reaches into the path below head height: the next nearest (narrow), at full size.
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
+    assert out[0]['scale'] == 1.0 and out[0]['source']['at'] == [9, 9] and not out[0]['shrunk'], out
+    # With none that clears it: the nearest at 0.75, and the cells it still reaches into counted.
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [wide])], [])
+    assert out[0]['scale'] == 0.75 and out[0]['shrunk'], out
+    assert out[0]['intrudes'] == (1 if area_rules.blocks_walk(fm, wide, 0, 0, 0.75) else 0)
+
+
+def test_a_crown_above_head_height_stands_on_nothing():
+    # SF-5a: a flat crown 2 cells up over a path cell stands on nothing; the same at 1 cell up stands there.
+    high = ((-0.5, 2.0, -0.5), (0.5, 2.0, -0.5), (0.0, 2.0, 0.5))
+    low = tuple((x, 1.0, z) for x, _, z in high)
+    assert not world_fit.low_samples(high, 0.0) and len(world_fit.low_samples(low, 0.0)) >= 4
 
 
 if __name__ == '__main__':
+    test_a_fill_stays_off_the_cells_one_walks_on()
+    test_a_crown_above_head_height_stands_on_nothing()
     test_seam_is_the_middle_of_the_overlap()
     test_entries_group_cells_and_take_kinds()
     test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays()

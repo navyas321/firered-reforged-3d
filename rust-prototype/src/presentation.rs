@@ -1202,6 +1202,11 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         _ => m.props.iter().filter(|p| ["house", "lab"].contains(&p.kind.as_str()))
             .map(|p| [p.at.0 as f32 - 0.5, (p.at.0 + p.size.0) as f32 - 0.5, p.at.1 as f32 - 0.5, (p.at.1 + p.size.1) as f32 - 0.5]).collect(),
     };
+    // SF-6: where the import fills the blocking cells its models leave bare with the area's own Let's Go things (the
+    // map's fills scene), nothing of the kit's stands there.
+    if g.is_some_and(|g| g.fills.is_some()) {
+        return;
+    }
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
     for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
@@ -1235,13 +1240,15 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
 /// WR-10, WR-11 (W2): on a map dressed with kit pieces, every row of the kit's door table (world_fill::kit_doors) is
 /// drawn on the face of its entry tile the player crosses walking in: a door frame (two posts and a lintel) round a
 /// door (FireRed's MB_WARP_DOOR) or a dark opening (an open doorway), facing the tile the player comes from.
-fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>) {
+fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>, drawn: &[Cell]) {
     /// The opening's width and height, the frame's post and lintel (tiles).
     const WIDE: f32 = 0.8;
     const HIGH: f32 = 1.1;
     const POST: f32 = 0.1;
     const DEEP: f32 = 0.16;
-    let doors = super::world_fill::kit_doors(m, &|id| world.map(id).indoor);
+    let mut doors = super::world_fill::kit_doors(m, &|id| world.map(id).indoor);
+    // SF-4: an entry a Let's Go building stands on has that building's own door.
+    doors.retain(|d| !d.span.iter().chain(d.members.iter()).any(|c| drawn.contains(c)));
     // WR-16: an open entry tile is the building's porch: a wall of the building's height on each free side face
     // (world_fill::porch_walls), from the building's face to the doorway, inside the tile's edge.
     const THICK: f32 = 0.12;
@@ -1419,6 +1426,10 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let terrain = ground.is_some();
     let lift = |x: f32, z: f32| ground.map_or(0., |g| g.at(x, z));
     let lg_tree_near = |x: f32, z: f32| ground.is_some_and(|g| g.trees.iter().any(|t| t.distance(Vec2::new(x, z)) < 1.6));
+    // SF-6, SF-8: an import that names what fills each bare blocking cell leaves the kit no tree, stone or fence to
+    // place; one that names the tall-grass cells without Let's Go grass gets the kit's grass on those alone.
+    let lg_fills = ground.is_some_and(|g| g.fills.is_some());
+    let kit_grass_at = |x: i32, z: i32| ground.and_then(|g| g.grass_missing.as_ref()).map_or(true, |cells| cells.contains(&(x, z)));
     // Let's Go kit pieces dress maps that have no matching Let's Go layout.
     let kit = kit.ready && preferences.letsgo_scenery && !m.indoor;
     let inside = m.indoor;
@@ -1518,7 +1529,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 });
                 // A tree by the tileset its number belongs to (W2: 0x2aa is no tree in Cerulean City's).
                 let tree_tile = super::world_fill::is_tree(m, mid);
-                if tree_tile && !covered {
+                if lg_fills && tile == b'X' {
+                    // spawn_fillers stands the area's own thing here (SF-6).
+                } else if tree_tile && !covered {
                     // Dressed with the kit (on Let's Go's ground or its own), a tree stands over the blocked cells of
                     // its block, not over FireRed's walkable tree tops (WR-4); otherwise in the middle of the block.
                     if let Some((tx, tz)) = super::world_fill::tree_spot(m, x as i32, z as i32, terrain || kit) {
@@ -1568,7 +1581,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         BARK,
                     );
                 }
-                if tile == b'g' && kit {
+                if tile == b'g' && kit && !kit_grass_at(x as i32, z as i32) {
+                    // Let's Go's own encounter grass is drawn here (SF-8).
+                } else if tile == b'g' && kit {
                     piece(c, &a.kit_grass_piece, p + Vec3::Y * lift(p.x, p.z), x * 7 + z * 13, 1., 0.07);
                 } else if tile == b'g' {
                     for dx in [-0.28, 0., 0.28] {
@@ -1616,7 +1631,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     }
     // FireRed's fence runs outdoors, as Let's Go's white fence (LS-5): whole sections, each stretched by
     // the same factor so they start and end with the run (scenery_fit::spans), standing on the ground.
-    if let (true, Some((fence, len))) = (kit, &a.kit_fence) {
+    if let (true, false, Some((fence, len))) = (kit, lg_fills, &a.kit_fence) {
         for run in super::scenery_fit::runs(m) {
             let (factor, starts) = super::scenery_fit::spans(*len, &run);
             let (from, to) = run.edges();
@@ -1933,7 +1948,7 @@ pub(super) fn rebuild(
             }
             // The kit's door table, on every map dressed with kit pieces (BL-3104).
             if kit_on && (!lg || overlay) {
-                spawn_kit_doors(&mut c, &a, map, &s.world, ground);
+                spawn_kit_doors(&mut c, &a, map, &s.world, ground, scenery.doors.get(id.as_str()).map_or(&[], |v| v.as_slice()));
             }
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
@@ -1951,6 +1966,13 @@ pub(super) fn rebuild(
                     spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay);
+                if let (false, Some(cells)) = (overlay, ground.and_then(|g| g.grass_missing.as_ref())) {
+                    // SF-8: a map drawn by its own model gets the kit's grass on the tall-grass cells it has none on.
+                    for &(x, z) in cells {
+                        let p = Vec3::new(x as f32, ground.map_or(0., |g| g.at(x as f32, z as f32)), z as f32);
+                        piece(&mut c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
+                    }
+                }
                 if let (true, Some(g)) = (own, ground) {
                     spawn_ledge_lips(&mut c, &a, &mut meshes, map, &|x, z| g.at(x, z), 0.5);
                 }

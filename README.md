@@ -61,9 +61,9 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 |---|---|---|---|---|---|
 | Pallet Town | Yes | Yes | No wild Pokémon | Yes | Choose your starter and battle your rival |
 | Route 1 | Yes | Yes | Yes | None | Not yet |
-| Viridian City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
-| Route 22 | Yes | Not yet | Yes | None | Not yet |
-| Route 2 | Yes | Not yet | Yes | Yes | Not yet |
+| Viridian City | Yes | Yes | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
+| Route 22 | Yes | Yes | Yes | None | Not yet |
+| Route 2 | Yes | Yes | Yes | Yes | Not yet |
 | Viridian Forest | Yes | Not yet | Yes | None | Not yet |
 | Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
 | Route 3 | Yes | Not yet | Yes | None | Not yet |

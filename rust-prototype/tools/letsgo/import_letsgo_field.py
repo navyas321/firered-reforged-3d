@@ -39,7 +39,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, register_areas, glb_merge  # noqa: E402
 
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
@@ -50,6 +50,9 @@ PAIR_REACH = 8.0  # SF-4b
 MAPS = {
     'pallet': dict(released=True),
     'route1': dict(released=True),
+    'viridian': dict(),
+    'route22': dict(),
+    'route2': dict(),
 }
 
 
@@ -520,6 +523,37 @@ def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
         if scenery_kinds.is_encounter_grass(mat):
             grassy.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
     heights['grass_missing'] = [[x, z] for x, z in sorted(g_cells - grassy)]
+    # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
+    # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
+    # written once), the last of its scenes.
+    rows_by_model = {r['model']: r for rows_ in plan().values() for r in rows_}
+    placed_at, sources = {}, []
+    for f in heights['fill']:
+        src = f['source']
+        if src is None or src['model'] not in rows_by_model:
+            continue
+        key = (src['model'], tuple(tuple(k) for k in src['parts']))
+        if key not in placed_at:
+            row = rows_by_model[src['model']]
+            rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+            keep = {tuple(k) for k in src['parts']}
+            skip = {(p['group'], p['first']) for p in rec['wparts']} - keep
+            froot = (rec['root'][0] - src['at'][0], rec['root'][1] - src['at'][1], SCALE)
+            tmp = os.path.join(models.work, 'fill_%s_%d.glb' % (mid, len(sources)))
+            gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
+                           lift=lambda x, z, low=src['low']: -low / SCALE)
+            placed_at[key] = []
+            sources.append((tmp, placed_at[key]))
+        x, z = f['cell']
+        placed_at[key].append((float(x), round(terrain.sample(res, grid, x, z), 3), float(z), f.get('scale', 1.0)))
+        f['drawn'] = True
+    fill_scenes = []
+    if sources:
+        dst = os.path.join(out, '%s_fills.glb' % mid)
+        glb_merge.merge(sources, dst)
+        entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='SF-6 fills', fills=True,
+                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()))
+        log(mid, 'fills:', sum(len(p) for _, p in sources), 'cell(s) from', len(sources), "Let's Go thing(s)")
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     entry = dict(scenes=entries_out, overlay=firered, heights='letsgo/%s_height.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
