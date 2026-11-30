@@ -529,14 +529,20 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 mdl = model(key)
                 bone = next(i for i, b in enumerate(mdl.m["bones"]) if b["name"] == bone_name)
                 e = mdl.extent([bone])
-                found = (mdl, bone, e, support(mdl, bone, e), None, 1.0, "by hand: " + hand[0]["why"])
+                under = support(mdl, bone, e)
+                ext = mdl.extent([bone] + ([under] if under is not None else []))
+                sc = fit(ext, 0, want)
+                if info["class"] == "piece" and sc < 0.75:
+                    scaled.append((name, kind, round(sc, 2)))  # a piece named by hand is counted like any other
+                found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
             else:
                 # RC-3: the room's own model, the same kind of building, then every room.
                 places = [[room["letsgo"]],
                           [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
                           [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
-                # (the nearest in size there); RC-11d: when none fits anywhere, the nearest in size of all, counted.
+                # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
+                # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
                 nearest = None
                 for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
                     best = None
@@ -570,21 +576,24 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else fit(ext, q, cells)
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
-                            if nearest is None or cost < nearest[0][0]:
+                            if nearest is None or (nearest[1] == place and cost < nearest[0][0]):
                                 nearest = (item, place)
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.
                             flat = info["class"] in ("wall", "cover", "cushion")
-                            if (flat or (scale >= 0.75 and covers_half(ext, min(scale, 1.0), cells))) and (best is None or cost < best[0]):
+                            # A small piece may be scaled up by a quarter at most, never more (RC-11i).
+                            if (flat or (scale >= 0.75 and covers_half(ext, min(scale, 1.25), cells))) and (best is None or cost < best[0]):
                                 best = item
                     if best:
                         found = best[1:] + (place,)
                         break
                 if not found and nearest:
                     item, place = nearest
-                    found = item[1:] + (place + ", scaled down beyond a quarter",)
                     if item[6] < 0.75:
+                        found = item[1:] + (place + f", none fits: scaled down to {item[6]:.2f}, counted",)
                         scaled.append((name, kind, round(item[6], 2)))
+                    else:
+                        found = item[1:] + (place + f", none fits: at most 1.25 up, covers under half its cells",)
             if not found:
                 log(f"rooms: {name}: no Let's Go piece of kind {kind}; FA-9 wants a corrections row")
                 continue
