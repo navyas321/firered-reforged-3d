@@ -16,6 +16,10 @@
 //! look-sheet.json (run it with and without `--char-shading classic` to compare); then the same in a wild battle
 //! against Pidgey once its menu is up, and in each the meshes drawn (visible to a view) at the end (BL-3081's
 //! cost check: run with and without `--gpu-preprocessing` or `--no-gpu-preprocessing`).
+//! D-318 (no one sinking): `--look-spot <map>,<x>,<y>,<fx>,<fy>` puts the player on another cell, facing the cell
+//! fx, fy (default Route 1's 11,6 facing 11,5; Pallet Town's sand is bare ground); `--look-motion walk|run`
+//! plays the kind's walking or running clip in the field view; `--look-hold <s>` holds that clip (or the idle)
+//! at s seconds instead of its start, so a few runs show a stride's moments.
 use super::{SceneCamera, Simulation, battle_director, battle_screen, battle_stage, display, field_screen, letsgo_material, models, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -71,6 +75,22 @@ pub(super) struct LookSheet {
     battle_ms: Vec<f32>,
     /// Meshes visible to a view at the end of the field's and the battle's frames.
     meshes: [usize; 2],
+    /// Where the player stands (map, cell, the cell faced): `--look-spot`.
+    spot: (String, [i32; 4]),
+    /// The field view's clip (0 idle, 1 walk, 2 run: `--look-motion`) and the moment held (`--look-hold`).
+    motion: usize,
+    hold_at: f32,
+    motion_started: bool,
+}
+
+/// `--look-spot map,x,y,fx,fy`, else Route 1's FIELD_SPOT facing north.
+fn spot_from(args: &[String]) -> (String, [i32; 4]) {
+    let given = args.iter().position(|a| a == "--look-spot").and_then(|i| args.get(i + 1)).and_then(|v| {
+        let p: Vec<&str> = v.split(',').collect();
+        let n = |i: usize| p.get(i).and_then(|t| t.trim().parse::<i32>().ok());
+        Some((p.first()?.trim().to_owned(), [n(1)?, n(2)?, n(3)?, n(4)?]))
+    });
+    given.unwrap_or_else(|| ("route1".to_owned(), [FIELD_SPOT.0, FIELD_SPOT.1, FIELD_SPOT.0, FIELD_SPOT.1 - 1]))
 }
 
 impl LookSheet {
@@ -79,7 +99,13 @@ impl LookSheet {
         let only = args.iter().position(|a| a == "--only").and_then(|i| args.get(i + 1)).cloned();
         let keys = only.as_deref().unwrap_or(KINDS).split(',').map(str::to_owned).collect();
         let crowd = args.iter().any(|a| a == "--crowd");
-        Self { dir, keys, crowd, ..default() }
+        let motion = match args.iter().position(|a| a == "--look-motion").and_then(|i| args.get(i + 1)).map(String::as_str) {
+            Some("walk") => 1,
+            Some("run") => 2,
+            _ => 0,
+        };
+        let hold_at = args.iter().position(|a| a == "--look-hold").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(0.);
+        Self { dir, keys, crowd, spot: spot_from(&args), motion, hold_at, ..default() }
     }
     fn next(&mut self, stage: Stage) {
         self.stage = stage;
@@ -201,7 +227,7 @@ pub(super) fn drive(
         match trio.phase {
             0 => {
                 if let Ok((mut ch, _)) = roots.get_mut(trio.subject) {
-                    ch.hold(Some(0.));
+                    ch.hold(Some(sheet.hold_at));
                 }
             }
             1 => shot(&mut c, sheet, trio.view, trio.at),
@@ -237,7 +263,9 @@ pub(super) fn drive(
             }
             std::fs::create_dir_all(&dir).ok();
             // Route 1's tall grass by the path, facing north up the route (the sun from the left).
-            s.place("route1", FIELD_SPOT, Some(Cell(FIELD_SPOT.0, FIELD_SPOT.1 - 1)));
+            // (or --look-spot's cell)
+            let (map, [x, y, fx, fy]) = sheet.spot.clone();
+            s.place(&map, Cell(x, y), Some(Cell(fx, fy)));
             sheet.next(if sheet.crowd { Stage::Crowd } else { Stage::Field });
             sheet.since = -1.5;
         }
@@ -329,6 +357,16 @@ pub(super) fn drive(
                 sheet.since = 0.;
             }
             1 if (ready(sheet.shown) && sheet.since > SETTLE) || sheet.since > LOAD_TIMEOUT => {
+                // --look-motion: the walking or running clip starts once the model is ready, and settles first.
+                if sheet.motion > 0 && !sheet.motion_started {
+                    if let Some(mut ch) = sheet.shown.and_then(|e| roots.get_mut(e).ok()).map(|(ch, _)| ch) {
+                        ch.play_clip(sheet.motion);
+                    }
+                    sheet.motion_started = true;
+                    sheet.since = 0.;
+                    return;
+                }
+                sheet.motion_started = false;
                 if let Some((e, t)) = sheet.shown.and_then(|e| roots.get(e).ok().map(|(_, t)| (e, t.translation()))) {
                     sheet.trio = Some(Trio { view: "field", subject: e, at: t, phase: 0 });
                 } else {
@@ -354,7 +392,8 @@ pub(super) fn drive(
                     let persistence::Session { data, state, .. } = &mut *session;
                     let _ = state.heal_party(data);
                 }
-                s.place("route1", FIELD_SPOT, Some(Cell(FIELD_SPOT.0, FIELD_SPOT.1 - 1)));
+                let (map, [x, y, fx, fy]) = sheet.spot.clone();
+                s.place(&map, Cell(x, y), Some(Cell(fx, fy)));
                 if field_screen::begin_wild_battle(&species, 5, 0, &mut field, &mut s, &mut session, &mut battle).is_err() {
                     // A kind the battles have no data for yet: a battle against Pidgey with the kind's
                     // model in the foe's place (the stage draws the foe by its name).

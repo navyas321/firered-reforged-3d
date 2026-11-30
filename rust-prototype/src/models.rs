@@ -1118,7 +1118,7 @@ pub(super) fn update(
         let rate = if native > 0. && root.speed > 0.05 { (root.speed / native).clamp(0.6, 2.5) } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
         if let Some(t) = root.hold {
-            if let Some(active) = player.animation_mut(playback.clips[0]) { active.seek_to(t); }
+            if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.seek_to(t); }
             player.pause_all();
             continue;
         }
@@ -1180,7 +1180,11 @@ impl Character {
     pub(super) fn hold_at(&mut self, t: f32) {
         self.hold = Some(t);
     }
-    /// Holds the Idle pose at `t` seconds (None plays it again).
+    /// Plays clip `clip` (1 walk, 2 run) until told otherwise, standing where it is (the look sheet's `--look-motion`).
+    pub(super) fn play_clip(&mut self, clip: usize) {
+        self.action = Some((clip, f32::MAX));
+    }
+    /// Holds the pose of the clip playing (the Idle unless play_clip chose another) at `t` seconds (None plays it again).
     pub(super) fn hold(&mut self, t: Option<f32>) {
         self.hold = t;
     }
