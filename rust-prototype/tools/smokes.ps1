@@ -6,8 +6,8 @@
 #   ./tools/smokes.ps1 -Parallel 1                                   # one at a time
 #   ./tools/smokes.ps1 -Only 'team-smoke','pad-smoke' -Quick         # what tools/quick.ps1 does
 # Memory (BL-3133): a game starts only with 6 GB of commit free (it waits, up to 20 minutes); a run that dies
-# with 0xC0000409 (-1073740791) or 'memory allocation ... failed' is reported OUT OF MEMORY, never as a pass
-# or a smoke failure, and the set exits 1. Each game holds about 3 GB, so two at a time by default.
+# with 'memory allocation ... failed' in its kept errors log is reported OUT OF MEMORY, never as a pass or a smoke
+# failure, and the set exits 1; any other fail-fast abort (0xC0000409) is a failure, named as an abort. Each game holds about 3 GB, so two at a time by default.
 param(
     [string]$Exe,
     [string]$Assets,
@@ -106,6 +106,8 @@ while ($pending.Count -or $running) {
         if ($free -lt 6) { Write-Output "$($s.Label) NOT STARTED: out of memory (free commit $free GB after 20 minutes)"; $oom++; continue }
         $running += @{ s = $s; t0 = Get-Date; free = $free; job = Start-Job -ScriptBlock $job -ArgumentList $run, $how }
     }
+    # Every run left in the queue may have been NOT STARTED: then there is nothing to wait for.
+    if (-not $running) { continue }
     $done = Wait-Job -Any ($running | ForEach-Object { $_.job })
     $entry = $running | Where-Object { $_.job.Id -eq $done.Id }
     $running = @($running | Where-Object { $_.job.Id -ne $done.Id })
@@ -140,12 +142,13 @@ while ($pending.Count -or $running) {
         if ($row.message -match 'exit code (-?\d+)') { $row.exit_code = [int]$Matches[1] }
         $kept = if ($row.message -match 'kept: \*\.(failed-[\d-]+)\.\* in (.+?)\)') { Get-ChildItem $Matches[2] -Filter "*errors.$($Matches[1])*" -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
         $allocFailed = $kept -and (Select-String -Path $kept.FullName -Pattern 'memory allocation of \d+ bytes failed' -Quiet)
-        if ($row.exit_code -eq -1073740791 -or $allocFailed) {
+        if ($allocFailed) {
             $line = "$($s.Label) OUT OF MEMORY (not a smoke result; free commit $($entry.free) GB at its start, $(Get-FreeCommitGB) GB now): $($row.message)"
             $row.out_of_memory = $true
             $oom++
         } else {
-            $line = "$($s.Label) FAILED: $($row.message)"
+            $abort = if ($row.exit_code -eq -1073740791) { ' (aborted, 0xC0000409)' } else { '' }
+            $line = "$($s.Label) FAILED$($abort): $($row.message)"
             $failed++
         }
     }
