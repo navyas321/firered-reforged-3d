@@ -182,6 +182,7 @@ FireRed Reforged 3D builds on:
 - [mstan/gbarecomp](https://github.com/mstan/gbarecomp), [FireRedLeafGreenRecomp](https://github.com/mstan/FireRedLeafGreenRecomp) and [mstan/recomp-ui](https://github.com/mstan/recomp-ui)
 - [Bevy](https://bevyengine.org/), the game engine, and [egui](https://github.com/emilk/egui), used for the setup window
 - [gba-audio-tools](https://github.com/mudassarzahid/gba-audio-tools) for the music and [hactool](https://github.com/SciresM/hactool) for opening the Let's Go files you choose
+- [Pokémon Showdown](https://github.com/smogon/pokemon-showdown)'s data (MIT), read to make the Modern rules' tables; its licence is in the game's licences folder
 
 This is an unofficial fan project and is not for sale. Pokémon is © Nintendo / Creatures Inc. / Game Freak / The Pokémon Company. This project is not affiliated with or endorsed by them. No copyrighted game files are included; screenshots are shown for documentation only.
 
