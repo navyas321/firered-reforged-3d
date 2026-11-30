@@ -1,7 +1,7 @@
 name: Report a problem
 description: Something in the game looks wrong, is stuck, or does not work.
 title: "Problem: "
-labels: ["report"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
