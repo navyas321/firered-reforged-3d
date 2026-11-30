@@ -1086,11 +1086,12 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
 /// Cmd_critcalc: FOCUS ENERGY counts two, a high-critical move effect one, into sCriticalHitChance (16, 8, 4, 3,
 /// 2); BATTLE ARMOR and SHELL ARMOR are tested before the draw, the first battle's gate after it. No Pokémon holds
 /// an item in a battle yet, so SCOPE LENS, LUCKY PUNCH and STICK add nothing.
-fn critcalc(b: &mut Battle, r: &Run) -> bool {
+fn critcalc(b: &mut Battle, r: &Run, item: u8) -> bool {
     const CHANCE: [u16; 5] = [16, 8, 4, 3, 2];
     let focus = b.mons[r.actor].status2 & (1 << 20) != 0;
     let high = matches!(r.mv.effect.as_str(), "EFFECT_HIGH_CRITICAL" | "EFFECT_SKY_ATTACK" | "EFFECT_BLAZE_KICK" | "EFFECT_POISON_TAIL");
-    let chance = (2 * usize::from(focus) + usize::from(high)).min(CHANCE.len() - 1);
+    // The attacker's held item's stages (SCOPE LENS, LUCKY PUNCH, STICK; battle_script_commands.c 1189-1191, D-275).
+    let chance = (2 * usize::from(focus) + usize::from(high) + usize::from(item)).min(CHANCE.len() - 1);
     if matches!(b.mons[r.foe].ability, 4 | 75) {
         return false;
     }
@@ -2089,7 +2090,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if target.status2 & STATUS2_FORESIGHT != 0 {
                     target.stages[6] = 6;
                 }
-                if !battle::accuracy_roll_in(&r.mv, actor, b.flags, &b.mons[actor], &target, &mut b.rng, weather) {
+                let powder = built_held(b, data, r.foe);
+                if !battle::accuracy_roll_held(&r.mv, actor, b.flags, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref()) {
                     r.out.result |= MISSED;
                     jump(&mut r, arg(0))?;
                 } else {
@@ -2116,7 +2118,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     *pp = pp.saturating_sub(1);
                 }
             }
-            "critcalc" => r.out.critical = critcalc(b, &r),
+            "critcalc" => {
+                let item = crate::engine_items::crit_stages(built_held(b, data, actor).as_ref(), &b.mons[actor].species);
+                r.out.critical = critcalc(b, &r, item);
+            }
             // Cmd_typecalc: damagecalc has applied the type already (typed_damage_as); what is left is its result
             // flags for a move without damagecalc (THUNDER WAVE), and LEVITATE against a GROUND move.
             // Cmd_typecalc (battle_script_commands.c 1274-1342): not for STRUGGLE. STAB (x 15 / 10); LEVITATE
@@ -3725,6 +3730,30 @@ mod tests {
         assert_eq!(charcoal, plain, "a FIRE boost on an ELECTRIC move");
         assert!(magnet > plain && magnet <= plain * 12 / 10 + 1, "{plain} {magnet}");
         assert_eq!((club_calls, charcoal_calls), (calls, calls), "no draw added");
+    }
+
+    /// D-275 hooks in accuracycheck and critcalc: a target's BRIGHT POWDER (param 10) takes TACKLE's 95 to 85 (95 x
+    /// 90 / 100: about 15 misses in 100 instead of 5); a held item's crit stage moves the chance from 1/16 to 1/8.
+    #[test]
+    fn held_items_in_accuracy_and_crits() {
+        let (d, all) = data();
+        let core = crate::core::Data::source();
+        let tackle = move_of(&all, "MOVE_TACKLE").unwrap();
+        let a = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        let t = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        let powder = crate::engine_items::held(&core, "ITEM_BRIGHT_POWDER").unwrap();
+        let mut rng = battle::Rng { state: 3, calls: 0 };
+        let misses = |item: Option<&crate::engine_items::Held>, rng: &mut battle::Rng| (0..4000).filter(|_| !battle::accuracy_roll_held(&tackle, 1, 3, &a, &t, rng, 0, item)).count();
+        let (plain, m) = (misses(None, &mut rng), misses(Some(&powder), &mut rng));
+        assert!((130..270).contains(&plain) && (480..720).contains(&m), "5% then 15%: {plain} {m}");
+        let mut b = Battle::new(&d, 5);
+        b.flags = 3;
+        b.mons[0] = a.clone();
+        b.mons[1] = t.clone();
+        let r = new_run(0, 0, "MOVE_TACKLE".into(), tackle.clone(), false);
+        let crits = |b: &mut Battle, item: u8| (0..8000).filter(|_| critcalc(b, &r, item)).count();
+        let (plain, lens) = (crits(&mut b, 0), crits(&mut b, 1));
+        assert!((400..600).contains(&plain) && (850..1150).contains(&lens), "1/16 then 1/8: {plain} {lens}");
     }
 
     /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the

@@ -862,7 +862,7 @@ pub fn accuracy_roll(
     // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
     // list, in accuracy_roll_in).
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip, false, None)
 }
 /// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
 /// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
@@ -877,9 +877,24 @@ pub fn accuracy_roll_in(
     rng: &mut Rng,
     weather: u16,
 ) -> bool {
+    accuracy_roll_held(mv, actor, flags, attacker, defender, rng, weather, None)
+}
+/// `accuracy_roll_in` with the target's held item (D-275): BRIGHT POWDER (HOLD_EFFECT_EVASION_UP) takes the hit chance
+/// to (100 - param) percent after SAND VEIL (battle_script_commands.c 1077-1090). None for no item or one not built.
+#[allow(clippy::too_many_arguments)]
+pub fn accuracy_roll_held(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+    weather: u16,
+    target_item: Option<&crate::engine_items::Held>,
+) -> bool {
     let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
         || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
-    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true)
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip, true, target_item)
 }
 #[allow(clippy::too_many_arguments)]
 fn accuracy_roll_with(
@@ -892,6 +907,7 @@ fn accuracy_roll_with(
     weather: u16,
     script_skips_accuracy: bool,
     engine: bool,
+    target_item: Option<&crate::engine_items::Held>,
 ) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
@@ -924,6 +940,7 @@ fn accuracy_roll_with(
         if defender.ability == 8 && weather & (0b11 << 3) != 0 {
             accuracy = accuracy * 80 / 100;
         }
+        accuracy = crate::engine_items::evasion_up(target_item, accuracy);
         if u32::from(rng.next() % 100 + 1) > accuracy {
             return false;
         }
