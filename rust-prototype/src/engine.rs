@@ -628,6 +628,10 @@ struct Run {
     /// gProtectStructs[attacker].confusionSelfDmg: the user hit itself in its confusion (the move's end then runs
     /// with the user as the target, and no contact ability answers).
     self_hit: bool,
+    /// gSpecialStatuses[battler].physicalDmg / specialDmg (battle_script_commands.c 1828, 1843): recorded damage
+    /// taken in this action only (SpecialStatusesClear after each action, battle_main.c 4457), which
+    /// TARGET_TURN_DAMAGED reads; b.physical_dmg / special_dmg are gProtectStructs', kept the whole turn.
+    damaged: [bool; 2],
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
     /// gDynamicBasePower: the move's power for this use when a command set it (ROLLOUT, FURY CUTTER), else 0.
@@ -1050,7 +1054,7 @@ fn statused_by(r: &mut Run) -> usize {
 
 /// ABILITYEFFECT_ON_DAMAGE (battle_util.c 1964-2085) for the target's contact abilities that give a status:
 /// EFFECT SPORE (one in ten: sleep, poison or paralysis), POISON POINT, STATIC, FLAME BODY (one in three each),
-/// on a contact move that had an effect and damaged the target this turn, the user still standing and not hit by
+/// on a contact move that had an effect and damaged the target in this action, the user still standing and not hit by
 /// itself in confusion. The draws only once the rest holds, in the source's order. Sets the effect on the user
 /// with the ability's marker; COLOR CHANGE, ROUGH SKIN and CUTE CHARM are not built (not on ABILITIES_WHOLE).
 fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
@@ -1059,7 +1063,7 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
     let holds = r.out.result & NO_EFFECT == 0
         && b.mons[a].hp != 0
         && !r.self_hit
-        && (b.physical_dmg[t] != 0 || b.special_dmg[t] != 0)
+        && r.damaged[t]
         && contact;
     if !holds {
         return false;
@@ -1311,6 +1315,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         moveend_again: false,
         hit_marker: 0,
         self_hit: false,
+        damaged: [false; 2],
         twoturn: 0,
         bide_damage: 0,
         dynamic_power: 0,
@@ -1884,6 +1889,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         if r.hit_marker & passive == 0 && r.move_id != "MOVE_PAIN_SPLIT" {
                             let by = if arg(0) == "BS_TARGET" { r.actor } else { r.foe };
                             b.record_hit(side, by, r.hp_dealt, physical(b, &r)?);
+                            r.damaged[side] |= r.hp_dealt != 0;
                         }
                         if side == r.foe && side != r.actor && r.hit_marker & passive == 0 {
                             r.out.damage += r.hp_dealt;
@@ -3744,6 +3750,29 @@ old {:?}", new.log, old.log);
         assert_eq!(seen.keys().copied().collect::<Vec<_>>(), vec![1, 1 << 3, 1 << 6], "{seen:?}");
         let all_hits: usize = seen.values().sum();
         assert!((30..95).contains(&all_hits), "EFFECT SPORE: {all_hits} of 600");
+    }
+
+    /// TARGET_TURN_DAMAGED is this action's record (gSpecialStatuses, cleared after each action), not the turn's
+    /// (gProtectStructs, COUNTER's): a target damaged earlier in the turn but not in this action gives nothing.
+    #[test]
+    fn a_contact_ability_needs_damage_in_this_action() {
+        let (d, all) = data();
+        let mut given = [0; 2];
+        for seed in 1..=300 {
+            for now in [false, true] {
+                let mut b = Battle::new(&d, seed);
+                b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+                b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+                b.mons[1].ability = 9; // STATIC
+                b.physical_dmg[1] = 20; // from earlier in the turn
+                let mut r = new_run(0, 0, "MOVE_TACKLE".into(), move_of(&all, "MOVE_TACKLE").unwrap(), false);
+                r.foe = 1;
+                r.damaged[1] = now;
+                given[usize::from(now)] += usize::from(on_damage_ability(&mut b, &all, &mut r));
+            }
+        }
+        assert_eq!(given[0], 0, "no damage in this action, no STATIC");
+        assert!((70..130).contains(&given[1]), "{given:?}: one in three with it");
     }
 
     /// M3: MOVEEND_IMMUNITY_ABILITIES. At a move's end each battler, in order, whose ability cures what it has is
