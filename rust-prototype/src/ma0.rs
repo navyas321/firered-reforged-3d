@@ -315,8 +315,6 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         assert_eq!(super::events(&lines), ["cant"]);
     }
 
-    /// MB-3 on the engine's path: a case under Modern's rules plays the newest games' damage order. EMBER from
-
     /// A case is a wild battle unless it says "trainer": true: TELEPORT leaves a wild battle and fails against a trainer,
     /// in FireRed as in the simulator's trainer-style battles.
     #[test]
@@ -339,6 +337,8 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         // In a wild battle TELEPORT goes on to leave (its escape draws a roll no case names yet): no "-fail".
         assert_ne!(wild, trainer);
     }
+
+    /// MB-3 on the engine's path: a case under Modern's rules plays the newest games' damage order. EMBER from
     /// CHARMANDER into BULBASAUR (same numbers and stats in both tables), the lowest roll: the simulator's generation 9
     /// leaves 76 HP (harness ember-low); FireRed's order, as the same case under FireRed's rules shows, 75.
     #[test]
