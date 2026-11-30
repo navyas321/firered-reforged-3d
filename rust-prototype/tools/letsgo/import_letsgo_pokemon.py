@@ -11,7 +11,7 @@ then the totals. A kind that fails keeps its previous model, if any, and the gam
 """
 import hashlib, json, math, os, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, char2glb, anim_names
+import gfpak, char2glb, anim_names, lg_motion
 
 LAST_DEX = 151
 def drawn_height(native_m):
@@ -69,20 +69,29 @@ def kinds(root):
     return out
 
 
+# The clips the game plays: glTF name -> the pack's clip names to look for, in order.
+FAMILIES = (('Idle', ('ba10_waitA', 'ba10_wait', 'fi01_wait')), ('Walk', ('fi20_walk', 'fi21_run')), ('Run', ('fi21_run', 'fi20_walk')),
+            ('Attack', ('ba20_buturi',)), ('Special', ('ba21_tokusyu', 'ba20_buturi')), ('Hurt', ('ba30_damage',)),
+            ('Faint', ('ba41_down',)), ('FieldIdle', ('fi01_wait', 'kw01_wait')))
+
+
+def clip_names_for(pack):
+    """{glTF name: the pack's clip name} for the clips the game plays, by the names the pack's own animation config
+    gives its files (BL-3124); None where the pack has none."""
+    named = anim_names.resolve(gfpak.read(pack), gfpak.name_hashes(pack))
+    def name(pats):
+        for p in pats:
+            for n in sorted(named):
+                if p in n:
+                    return n
+        return None
+    return {gl: name(pats) for gl, pats in FAMILIES}, named
+
+
 def clips_for(pack):
     """The clips the game plays, found by the names the pack's own animation config gives its files (BL-3124)."""
-    named = anim_names.resolve(gfpak.read(pack), gfpak.name_hashes(pack))
-    p = lambda *k: anim_names.pick(named, *k)
-    return {
-        'Idle': p('ba10_waitA', 'ba10_wait', 'fi01_wait'),
-        'Walk': p('fi20_walk', 'fi21_run'),
-        'Run': p('fi21_run', 'fi20_walk'),
-        'Attack': p('ba20_buturi'),
-        'Special': p('ba21_tokusyu', 'ba20_buturi'),
-        'Hurt': p('ba30_damage'),
-        'Faint': p('ba41_down'),
-        'FieldIdle': p('fi01_wait', 'kw01_wait'),
-    }
+    names, named = clip_names_for(pack)
+    return {gl: (named[n] if n else None) for gl, n in names.items()}
 
 
 def main(romfs, only=None):
@@ -98,15 +107,18 @@ def main(romfs, only=None):
         rel = 'bin/archive/pokemon/pm%04d_00.gfpak' % k['dex']
         pack = os.path.join(romfs, *rel.split('/'))
         try:
-            clips = clips_for(pack)
+            names, named = clip_names_for(pack)
+            clips = {gl: (named[n] if n else None) for gl, n in names.items()}
             # A pack whose config names no battle or field wait: let the converter find Idle / Walk / Run by their
             # motion instead (battle clips then use Idle).
             by_motion = clips['Idle'] is None
             dst = os.path.join(models, key, key + '.glb')
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmp = dst + '.new'
+            # The eyes' and the gas's animated values, as data in the glb (D-310 E1, D-309); the look does not change.
+            motion = lg_motion.collect(pack, {gl: n for gl, n in names.items() if n and not by_motion})
             info = char2glb.convert(pack, tmp, clips=None if by_motion else clips, size_rule=drawn_height,
-                                    walk_floor_pct=WALK_FLOOR.get(key, (None,))[0])
+                                    walk_floor_pct=WALK_FLOOR.get(key, (None,))[0], motion=motion)
             height = info['height']
             if 'Idle' not in info['clips']:
                 os.remove(tmp)
