@@ -106,12 +106,14 @@ pub struct Data {
     /// FireRed's trainers by trainer number (BL-2951).
     #[serde(default)]
     pub trainers: HashMap<String, Trainer>,
-    /// E-2 (D-308 point 2): the kinds' base stats are Modern's (`use_modern_bases`); FireRed's own are kept here
-    /// meanwhile, to go back to.
+    /// E-2 and E-2b (D-308 point 2, D-360): the kinds' base stats and types and the moves' type, power, accuracy and
+    /// PP are Modern's (`use_modern_numbers`); FireRed's own are kept here meanwhile, to go back to.
     #[serde(skip)]
-    pub modern_bases: bool,
+    pub modern_numbers: bool,
     #[serde(skip)]
-    firered_bases: HashMap<u16, [u16; 6]>,
+    firered_species: HashMap<u16, ([u16; 6], Option<String>)>,
+    #[serde(skip)]
+    firered_moves: HashMap<u16, (u8, Vec<(String, Option<String>)>)>,
 }
 /// FireRed's names and descriptions: moves by id (as a string key, as JSON keeps them), abilities and
 /// natures by index.
@@ -145,29 +147,63 @@ impl Data {
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables")
     }
-    /// E-2 (D-308 point 2): every kind's base stats Modern's (Modern's table, battle::modern_base) or FireRed's, as a
-    /// game's rules say, so the stats a Pokemon is given (Pokemon::recalculate) are the rules' own. A kind Modern's
-    /// table does not hold (FireRed's placeholders between CELEBI and TREECKO, the egg) keeps FireRed's.
-    pub fn use_modern_bases(&mut self, modern: bool) {
-        if modern == self.modern_bases {
+    /// E-2 and E-2b (D-308 point 2, D-360): Modern's numbers from Modern's table, or FireRed's, as a game's rules say:
+    /// every kind's base stats and types (battle::modern_base, modern_kind_types), every move's type, power, accuracy
+    /// and PP (battle::modern_numbers; a power its effect works out stays FireRed's, as in Data::with_modern_numbers).
+    /// So the stats a Pokemon is given (Pokemon::recalculate), the Summary, the moves screen and the POKeDEX, a heal's
+    /// PP and PP UPs are all the rules' own. A kind or move Modern's table does not hold (FireRed's placeholders between
+    /// CELEBI and TREECKO, the egg) keeps FireRed's.
+    pub fn use_modern_numbers(&mut self, modern: bool) {
+        if modern == self.modern_numbers {
             return;
         }
         if modern {
             let names: HashMap<u16, &str> = self.ids.iter().filter_map(|(k, v)| k.strip_prefix("SPECIES_").map(|n| (*v, n))).collect();
             for (id, species) in &mut self.species {
-                if let Some(base) = names.get(id).and_then(|n| crate::battle::modern_base(n)) {
-                    self.firered_bases.insert(*id, species.base);
-                    species.base = base;
+                let Some(name) = names.get(id) else { continue };
+                let (Some(base), Some(types)) = (crate::battle::modern_base(name), crate::battle::modern_kind_types(name)) else { continue };
+                self.firered_species.insert(*id, (species.base, species.fields.get("types").cloned()));
+                species.base = base;
+                species.fields.insert("types".into(), format!("{{{}, {}}}", types[0], types[1]));
+            }
+            let moves: HashMap<u16, &str> = self.ids.iter().filter(|(k, _)| k.starts_with("MOVE_")).map(|(k, v)| (*v, k.as_str())).collect();
+            for (id, mv) in &mut self.moves {
+                let Some((power, accuracy, pp, move_type, _)) = moves.get(id).filter(|k| **k != "MOVE_NONE").and_then(|k| crate::battle::modern_numbers(k)) else { continue };
+                let keys = ["type", "power", "accuracy", "pp"];
+                self.firered_moves.insert(*id, (mv.pp, keys.iter().map(|k| (k.to_string(), mv.fields.get(*k).cloned())).collect()));
+                let firered_power = mv.fields.get("power").and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0);
+                let power = if power == 0 && firered_power != 0 { firered_power } else { power };
+                mv.pp = pp;
+                mv.fields.insert("power".into(), power.to_string());
+                mv.fields.insert("accuracy".into(), accuracy.to_string());
+                mv.fields.insert("pp".into(), pp.to_string());
+                if let Some(t) = move_type {
+                    mv.fields.insert("type".into(), t.to_string());
                 }
             }
         } else {
-            for (id, base) in self.firered_bases.drain() {
+            for (id, (base, types)) in self.firered_species.drain() {
                 if let Some(species) = self.species.get_mut(&id) {
                     species.base = base;
+                    match types {
+                        Some(t) => species.fields.insert("types".into(), t),
+                        None => species.fields.remove("types"),
+                    };
+                }
+            }
+            for (id, (pp, fields)) in self.firered_moves.drain() {
+                if let Some(mv) = self.moves.get_mut(&id) {
+                    mv.pp = pp;
+                    for (k, v) in fields {
+                        match v {
+                            Some(v) => mv.fields.insert(k, v),
+                            None => mv.fields.remove(&k),
+                        };
+                    }
                 }
             }
         }
-        self.modern_bases = modern;
+        self.modern_numbers = modern;
     }
     /// The kind a Pokémon of this kind and level evolves into by level now (FireRed's EVO_LEVEL, the only
     /// method 0.6.0 acts on; design 0.6.0-growing-team section 3).
@@ -1710,12 +1746,20 @@ mod rules_tests {
     /// E-2 (D-308 point 2): Modern's base stats in place of FireRed's for every kind Modern's table holds, and back
     /// to FireRed's exactly; a Pokemon worked out again keeps the damage it had taken (CalculateMonStats).
     #[test]
-    fn modern_bases_and_back() {
+    fn modern_numbers_and_back() {
         let firered = Data::source();
         let mut data = Data::source();
         let pikachu = data.ids["SPECIES_PIKACHU"];
-        data.use_modern_bases(true);
+        data.use_modern_numbers(true);
         assert_eq!(data.species[&pikachu].base, [35, 55, 40, 90, 50, 50]);
+        // E-2b: the kinds' types and the moves' numbers are Modern's too (CLEFAIRY FAIRY; TACKLE 40 / 100; FUTURE SIGHT
+        // 120 / 100 / 10 PP; CHARM FAIRY).
+        let (clefairy, tackle, future, charm) = (data.ids["SPECIES_CLEFAIRY"], data.ids["MOVE_TACKLE"], data.ids["MOVE_FUTURE_SIGHT"], data.ids["MOVE_CHARM"]);
+        assert_eq!(data.species[&clefairy].fields["types"], "{18, 18}");
+        let f = |m: u16, k: &str| data.moves[&m].fields[k].clone();
+        assert_eq!((f(tackle, "power"), f(tackle, "accuracy")), ("40".to_string(), "100".to_string()));
+        assert_eq!((f(future, "power"), f(future, "accuracy"), data.moves[&future].pp), ("120".to_string(), "100".to_string(), 10));
+        assert_eq!(f(charm, "type"), "18");
         let changed = data.species.iter().filter(|(id, s)| s.base != firered.species[*id].base).count();
         assert!(changed > 20, "kinds whose base stats Modern changes: {changed}");
         let mut rng = super::Rng { state: 1, calls: 0 };
@@ -1725,8 +1769,9 @@ mod rules_tests {
         mon.recalculate(&data).unwrap();
         assert!(mon.stats[2] > before[2] && mon.stats[5] > before[5] && mon.stats[1] == before[1], "{before:?} -> {:?}", mon.stats);
         assert_eq!(mon.stats[0] - mon.hp, 10, "the damage taken is kept");
-        data.use_modern_bases(false);
-        assert!(data.species.iter().all(|(id, s)| s.base == firered.species[id].base));
+        data.use_modern_numbers(false);
+        assert!(data.species.iter().all(|(id, s)| s.base == firered.species[id].base && s.fields == firered.species[id].fields));
+        assert!(data.moves.iter().all(|(id, m)| m.pp == firered.moves[id].pp && m.fields == firered.moves[id].fields), "every move back to FireRed's exactly");
         mon.recalculate(&data).unwrap();
         assert_eq!(mon.stats, before);
     }

@@ -271,21 +271,36 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
 }
 
 impl Session {
-    /// E-2 (D-308 point 2): the kinds' base stats follow the game's rules (its MODERN BATTLES row). When the two
-    /// differ (a save loaded, a new game, the row or the preset changed), every team Pokemon's stats are worked out
-    /// again from the rules' base stats, as FireRed's CalculateMonStats does: its HP keeps the damage it had taken.
-    /// A Pokemon in a box has no stats until it is taken out, and is worked out then (BoxPokemon::into_pokemon).
+    /// E-2 and E-2b (D-308 point 2, D-360): the game's numbers follow its rules (its MODERN BATTLES row). When the two
+    /// differ (a save loaded, a new game, the row or the preset changed), the data takes the rules' numbers
+    /// (core::Data::use_modern_numbers), every team Pokemon's stats are worked out again from the rules' base stats, as
+    /// FireRed's CalculateMonStats does (its HP keeps the damage it had taken), and MP-1: every move's PP, in the team
+    /// and in the boxes, is capped at the rules' most (with its PP UPs) and never raised. A Pokemon in a box has no
+    /// stats until it is taken out, and is worked out then (BoxPokemon::into_pokemon).
     pub(super) fn follow_rules(&mut self) {
         let modern = self.state.rules().split;
-        if modern == self.data.modern_bases {
+        if modern == self.data.modern_numbers {
             return;
         }
-        self.data.use_modern_bases(modern);
+        self.data.use_modern_numbers(modern);
         let Session { data, state, .. } = self;
+        // CalculatePPWithBonus (pokemon.c): the move's PP and a fifth of it per PP UP.
+        let cap = |moves: &[u16; 4], pp: &mut [u8; 4], bonuses: u8| {
+            for i in 0..4 {
+                if let Some(mv) = data.moves.get(&moves[i]).filter(|_| moves[i] != 0) {
+                    let (base, ups) = (u16::from(mv.pp), u16::from((bonuses >> (2 * i)) & 3));
+                    pp[i] = pp[i].min((base + base * 20 * ups / 100) as u8);
+                }
+            }
+        };
         for p in &mut state.party {
             if let Err(e) = p.recalculate(data) {
                 eprintln!("[rules] a team Pokemon's stats could not be worked out again: {e}");
             }
+            cap(&p.moves, &mut p.pp, p.pp_bonuses);
+        }
+        for p in state.boxes.iter_mut().flatten().flatten() {
+            cap(&p.moves, &mut p.pp, p.pp_bonuses);
         }
     }
     fn recovery_path(&self) -> PathBuf {
@@ -1050,7 +1065,7 @@ mod tests {
 
 /// Each frame: the session's base stats follow its rules (Session::follow_rules); nothing is touched while they agree.
 pub(super) fn follow_rules(mut session: ResMut<Session>) {
-    if session.state.rules().split != session.data.modern_bases {
+    if session.state.rules().split != session.data.modern_numbers {
         session.follow_rules();
     }
 }
