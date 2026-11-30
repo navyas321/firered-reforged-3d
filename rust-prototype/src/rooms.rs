@@ -304,7 +304,8 @@ impl Plan {
     }
 }
 
-const STAIRS: [&str; 3] = ["stairs", "stairs up", "stairs down"];
+/// Ways between floors drawn as a piece with an entry side: stairs, and a Pokemon Center's escalators.
+const STAIRS: [&str; 5] = ["stairs", "stairs up", "stairs down", "escalator up", "escalator down"];
 /// The kinds that react only from the south side (TV, wireless monitor, records machine): they face south
 /// (FA-7; research/furniture-facts.md finding 4).
 const SOUTH_ONLY: [&str; 3] = ["TV", "wireless monitor", "records machine"];
@@ -475,7 +476,7 @@ pub fn plan(map: &Map) -> Plan {
         let stairs = stairs.then(|| {
             // The landing: the open cell of the stairs beside the steps (its warp says up or down).
             let landing = group.iter().copied().find(|&c| !blocked(c));
-            let up = n == "stairs up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
+            let up = n == "stairs up" || n == "escalator up" || (n == "stairs" && landing.is_some_and(|l| matches!(map.behavior(l), 0x6C | 0x6D)));
             let entry = landing
                 .and_then(|l| [Side::South, Side::East, Side::North, Side::West].into_iter().find(|d| feet.contains(&l.offset(d.step()))).map(opposite))
                 .unwrap_or(front);
@@ -622,7 +623,7 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.rect.covers(c)).sum::<f32>()
+                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.cells.iter().map(|f| Rect::of_cell(*f).covers(c)).sum::<f32>()).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>();
                     let free = p.floor.contains(&c) && on <= 0.5;
                     if m.terrain_walkable(c) {
