@@ -466,7 +466,7 @@ fn sweep_one_move_at_a_time() {
 #[test]
 #[ignore = "by hand: the gate before M4 (proof 6)"]
 fn soak_firered_original() {
-    soak(false);
+    soak(false, false);
 }
 
 /// The soak over every move the engine claims: each fighter gets four of them at random (REFLECT, MIST, CHARGE,
@@ -474,26 +474,52 @@ fn soak_firered_original() {
 #[test]
 #[ignore = "by hand: the gate before M4 (proof 6)"]
 fn soak_every_engine_move() {
-    soak(true);
+    soak(true, false);
 }
 
-fn soak(every_move: bool) {
+/// M5 (design section 5e's closing rule, D-303): the same soak under Modern, every Modern switch on (the split,
+/// the formula, critical hits, fractions, status, types, the details) and both tables with Modern's numbers, as the
+/// comparison runner sets them. Run it in a process of its own (`--exact`): the engine's data is set once per
+/// process, and the test refuses to run on FireRed's numbers.
+#[test]
+#[ignore = "by hand: M5, the soak under Modern (run alone)"]
+fn soak_modern() {
+    soak(false, true);
+}
+
+/// M5: every move the engine claims, under Modern (run alone, as soak_modern).
+#[test]
+#[ignore = "by hand: M5, the soak under Modern (run alone)"]
+fn soak_every_engine_move_modern() {
+    soak(true, true);
+}
+
+fn soak(every_move: bool, modern: bool) {
     let mut data = battle::Data::source();
+    let mut all = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+    // Under Modern both tables take Modern's numbers before the engine is given its data (as ma0's run_one_case).
+    if modern {
+        data = data.with_modern_numbers().unwrap();
+        all = all.with_modern_numbers().unwrap();
+    }
     let known: std::collections::HashSet<String> = data.moves.keys().cloned().collect();
     for s in &mut data.species {
         s.moves.retain(|m| known.contains(m));
     }
     let data = data;
-    let all = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
     crate::engine::load_for_tests(all.clone());
     crate::engine::set_on(true);
+    // The engine's data is the process's first: under the wrong preset's numbers this soak would prove nothing.
+    // THUNDER WAVE is 100 accurate in FireRed and 90 in the newest games (MB-2's group).
+    let tw = crate::engine::active().and_then(|d| d.moves.get("MOVE_THUNDER_WAVE")).map(|m| m.accuracy);
+    assert_eq!(tw, Some(if modern { 90 } else { 100 }), "the engine holds the other preset's numbers: run this soak alone (--exact)");
     let n: u32 = std::env::var("SOAK_BATTLES").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
     // SOAK_TURNS: the turns a battle may take before it counts as stuck (default 300).
     let max_turns: u32 = std::env::var("SOAK_TURNS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
     let mut longest = (0u32, 0u32);
     // Legal teams: a kind with no move of today's data left (BEEDRILL's are all outside it) cannot battle.
     let legal: Vec<usize> = (0..data.species.len()).filter(|k| !data.species[*k].moves.is_empty()).collect();
-    let mut claimed: Vec<String> = all.moves.keys().filter(|m| *m != "MOVE_NONE" && *m != battle::STRUGGLE && crate::engine::claims(&all, m, false)).cloned().collect();
+    let mut claimed: Vec<String> = all.moves.keys().filter(|m| *m != "MOVE_NONE" && *m != battle::STRUGGLE && crate::engine::claims(&all, m, modern)).cloned().collect();
     claimed.sort();
     let mut pick = battle::Rng { state: 0x50AC, calls: 0 };
     let (mut won, mut no_pp, mut turns_played, mut on_engine) = (0u32, 0u32, 0u64, 0u32);
@@ -503,7 +529,13 @@ fn soak(every_move: bool) {
         let (l0, l1) = (5 + pick.next() % 46, 5 + pick.next() % 46);
         let mut b = Battle::new(&data, 1000 + i);
         b.flags = 3;
-        b.split = false;
+        b.split = modern;
+        b.modern_formula = modern;
+        b.modern_crit = modern;
+        b.modern_fractions = modern;
+        b.modern_status = modern;
+        b.modern_types = modern;
+        b.modern_details = modern;
         b.is_wild = pick.next() & 1 == 0;
         b.mons = [fighter(&data, k0, l0, pick.next() as usize), fighter(&data, k1, l1, pick.next() as usize)];
         if every_move {
@@ -587,8 +619,9 @@ fn soak(every_move: bool) {
     crate::engine::set_on(false);
     println!(
         "
-=== soak ({}), FireRed original, new engine: {n} battles, {on_engine} played by the engine, {turns_played} turns; {won} won, {no_pp} turns with a side out of PP; {} faults ===",
+=== soak ({}), {}, new engine: {n} battles, {on_engine} played by the engine, {turns_played} turns; {won} won, {no_pp} turns with a side out of PP; {} faults ===",
         if every_move { "every move the engine claims" } else { "the released moves" },
+        if modern { "Modern, every switch on" } else { "FireRed original" },
         faults.len()
     );
     println!("  the longest battle: #{} with {} turns", longest.0, longest.1);
