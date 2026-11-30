@@ -415,6 +415,13 @@ pub fn plan(map: &Map) -> Plan {
             }
         }
     }
+    // The room's entrance (RC-11n): the middle of its ways out (the cells beside its openings, else its warps).
+    let ways: Vec<Cell> = if out.door_mats.is_empty() { map.warps.iter().map(|w| w.at).collect() } else { out.door_mats.iter().flatten().copied().collect() };
+    let entrance = if ways.is_empty() {
+        [w as f32 / 2., h as f32]
+    } else {
+        [ways.iter().map(|c| c.0 as f32).sum::<f32>() / ways.len() as f32, ways.iter().map(|c| c.1 as f32).sum::<f32>() / ways.len() as f32]
+    };
     // Pieces: touching cells of one kind (4-connected), the wall's included for things hung on it.
     let mut seen: HashSet<Cell> = HashSet::new();
     for &c in &cells {
@@ -479,6 +486,9 @@ pub fn plan(map: &Map) -> Plan {
                 hi: [x1 as f32 + 0.5 - inset, z1 as f32 + 0.5 - inset],
             };
             let edge = |d: Side| feet.iter().any(|&c| !feet.contains(&c.offset(d.step())) && band(c.offset(d.step())));
+            // RC-11n: a piece faces the player's side and is never turned to fit. Against a wall: away from it.
+            // Free-standing: toward the cell FireRed has the player use it from (the kinds read only from below face
+            // south); where FireRed gives no facing, toward the room's entrance.
             let front = if SOUTH_ONLY.contains(&n) || edge(Side::North) {
                 Side::South
             } else if edge(Side::West) {
@@ -486,7 +496,7 @@ pub fn plan(map: &Map) -> Plan {
             } else if edge(Side::East) {
                 Side::West
             } else {
-                Side::South
+                toward(&feet, entrance)
             };
             let stairs = stairs.then(|| {
                 // The landing: the open cell of the stairs beside the steps (its warp says up or down).
@@ -526,6 +536,70 @@ pub fn rectangles(cells: &[Cell]) -> Vec<Vec<Cell>> {
         out.push(rect);
     }
     out
+}
+
+/// The side of a piece that looks toward a point (the room's entrance).
+fn toward(cells: &[Cell], at: [f32; 2]) -> Side {
+    let n = cells.len().max(1) as f32;
+    let (cx, cz) = (cells.iter().map(|c| c.0 as f32).sum::<f32>() / n, cells.iter().map(|c| c.1 as f32).sum::<f32>() / n);
+    let (dx, dz) = (at[0] - cx, at[1] - cz);
+    if dx.abs() > dz.abs() {
+        if dx > 0. { Side::East } else { Side::West }
+    } else if dz >= 0. {
+        Side::South
+    } else {
+        Side::North
+    }
+}
+
+impl Side {
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::South => "south",
+            Side::East => "east",
+            Side::North => "north",
+            Side::West => "west",
+        }
+    }
+}
+
+/// RC-11n's one place: each listed room's pieces as the game lays them (kind, cells, the side the piece faces and its
+/// width and depth in cells in that side's frame, and the whole group's box when it is cut into rectangles), for the
+/// importer to fit its pieces in the same orientation (`room-plans.json`, kept current by a test).
+pub fn plans_json(world: &crate::World) -> String {
+    let mut rooms_out = serde_json::Map::new();
+    for r in &rooms().rooms {
+        let Some(m) = world.maps.iter().find(|m| m.source == r.map) else { continue };
+        let plan = plan(m);
+        let pieces: Vec<serde_json::Value> = plan
+            .pieces
+            .iter()
+            .map(|p| {
+                let side = p.stairs.map_or(p.front, |(_, entry)| entry);
+                let frame = |r: &Rect| {
+                    let [w, d] = r.size();
+                    if matches!(side, Side::South | Side::North) { [w, d] } else { [d, w] }
+                };
+                let round = |v: f32| (v * 1000.).round() / 1000.;
+                let size = frame(&p.rect);
+                serde_json::json!({
+                    "kind": p.kind,
+                    "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
+                    "side": side.name(),
+                    "size": [round(size[0]), round(size[1])],
+                    "group": p.group.filter(|(_, first)| *first).map(|(g, _)| { let f = frame(&g); [round(f[0]), round(f[1])] }),
+                })
+            })
+            .collect();
+        rooms_out.insert(r.map.clone(), serde_json::Value::Array(pieces));
+    }
+    let mut text = serde_json::to_string_pretty(&serde_json::json!({
+        "_comment": "Made by rooms.rs plans_json (cargo test writes it with FR3D_WRITE_ROOM_PLANS=1): every listed room's pieces as the game lays them, for the room importer (RC-11n: one orientation rule, read by both).",
+        "rooms": rooms_out,
+    }))
+    .unwrap_or_default();
+    text.push('\n');
+    text
 }
 
 fn opposite(s: Side) -> Side {
@@ -731,6 +805,28 @@ mod tests {
         assert_eq!(r.len(), 3);
         assert_eq!(r.iter().map(|x| x.len()).sum::<usize>(), cells.len());
         assert!(!r.iter().flatten().any(|c| *c == Cell(7, 2) || *c == Cell(8, 2)), "the nurse's cells stay open");
+    }
+
+    /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
+    #[test]
+    fn room_plans_file_is_current() {
+        let w = world();
+        let made = plans_json(&w);
+        if std::env::var("FR3D_WRITE_ROOM_PLANS").is_ok() {
+            std::fs::write("room-plans.json", &made).unwrap();
+        }
+        let have = std::fs::read_to_string("room-plans.json").unwrap_or_default().replace("\r\n", "\n");
+        assert!(have == made, "room-plans.json is stale: run cargo test with FR3D_WRITE_ROOM_PLANS=1");
+    }
+
+    /// RC-11n: a free-standing piece with no facing of its own faces the room's entrance; a TV faces south.
+    #[test]
+    fn a_free_standing_piece_faces_the_entrance_and_a_tv_south() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
+        let p = plan(m);
+        assert_eq!(p.pieces.iter().find(|q| q.kind == "TV").unwrap().front, Side::South);
+        assert_eq!(p.pieces.iter().find(|q| q.kind == "bed").unwrap().front, Side::East, "toward the stairs, the way in");
     }
 
     /// V-8 (C-2): a new game starts where FireRed's does: Red's room, tile (6, 6), facing south, on an open cell.

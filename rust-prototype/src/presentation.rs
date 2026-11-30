@@ -1758,20 +1758,11 @@ impl Quads {
 pub(super) fn fit_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> f32 {
     (want_w / own_w.max(0.01)).min(want_d / own_d.max(0.01)).clamp(0.75, 1.25)
 }
-/// RC-11j: furniture keeps its height. One scale within a quarter when that fits; else its depth alone, or its
-/// width alone, squeezed down to a half with the other side as it is; else the one scale (counted by the import).
+/// RC-11j made whole: height is never scaled. Width and depth are each squeezed as far as each must be to stay within
+/// the cells (never stretched); a squeeze past a half is counted by the import and printed here.
 /// The scale on the piece's own width, height, depth.
 pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> Vec3 {
-    let (sw, sd) = (want_w / own_w.max(0.01), want_d / own_d.max(0.01));
-    if sw.min(sd) >= 0.75 {
-        Vec3::splat(sw.min(sd).min(1.25))
-    } else if sw >= 1. && sd >= 0.5 {
-        Vec3::new(1., 1., sd)
-    } else if sd >= 1. && sw >= 0.5 {
-        Vec3::new(sw, 1., 1.)
-    } else {
-        Vec3::splat(fit_scale(want_w, want_d, own_w, own_d))
-    }
+    Vec3::new((want_w / own_w.max(0.01)).min(1.), 1., (want_d / own_d.max(0.01)).min(1.))
 }
 /// A room built to FireRed's plan and dressed in Let's Go's things (design 0.9.0 C-1; firered_native_prototype::rooms):
 /// Let's Go's floor and wall laid on FireRed's floor and walls (RC-14: back and side walls full height, closed at the
@@ -1822,11 +1813,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
         let [w, d] = rect.size();
-        let mut side = p.stairs.map_or(p.front, |(_, entry)| entry);
-        // RC-12: a free-standing piece whose long side lies across its cells' is turned a quarter.
-        if !p.against_wall && p.stairs.is_none() && p.class == Class::Piece && (w > d) != (art.size.x > art.size.z) && (w - d).abs() > 0.01 {
-            side = Side::East;
-        }
+        // RC-11n: the side the plan gives; a piece is never turned to fit.
+        let side = p.stairs.map_or(p.front, |(_, entry)| entry);
         let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
         let mut s = if p.class == Class::Wall { (want_w / art.size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art.size.x, art.size.z) };
         if p.stairs.is_some_and(|(up, _)| up) {
@@ -1839,10 +1827,11 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)
-        } else if p.class == Class::Piece && p.stairs.is_none() {
-            squeeze_scale(want_w, want_d, art.size.x, art.size.z)
+        } else if p.class == Class::Wall {
+            Vec3::new(s, 1., 1.)
         } else {
-            Vec3::splat(s)
+            // RC-11j made whole: height is never scaled; each floor axis is squeezed as far as it must be.
+            squeeze_scale(want_w, want_d, art.size.x, art.size.z)
         };
         let [cx, cz] = rect.centre();
         let mut at = Vec3::new(cx, 0., cz);
@@ -1871,8 +1860,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 eprintln!("[rooms] over open: {} {} at {:?}: {:?}", m.source, p.kind, p.cells[0], over.iter().map(|(c, f)| format!("({},{}) {:.2}", c.0, c.1, f)).collect::<Vec<_>>());
             }
         }
-        if (want_w / art.size.x).min(want_d / art.size.z) < 0.75 && p.class == Class::Piece && scale.x == scale.z && whole.is_none() {
-            eprintln!("[rooms] scaled beyond a quarter: {} {} at {:?} ({:.2} x {:.2} on {:.2} x {:.2} cells)", m.source, p.kind, p.cells[0], art.size.x, art.size.z, want_w, want_d);
+        if scale.x < 0.5 || scale.z < 0.5 {
+            eprintln!("[rooms] squeezed past a half: {} {} at {:?} (width {:.2}, depth {:.2})", m.source, p.kind, p.cells[0], scale.x, scale.z);
         }
         if p.stairs.is_some_and(|(up, _)| !up) {
             // A stairwell: its shaft's sides and bottom dark, the floor below.
@@ -2417,11 +2406,11 @@ mod tests {
 
     /// RC-11j: furniture keeps its height; its depth or its width alone may be squeezed to a half.
     #[test]
-    fn a_piece_keeps_its_height_and_may_be_squeezed_along_one_side() {
+    fn a_piece_keeps_its_height_and_each_floor_axis_is_squeezed_alone() {
         assert_eq!(squeeze_scale(1., 1., 1., 1.), Vec3::ONE);
         assert_eq!(squeeze_scale(7., 3., 6.85, 4.2), Vec3::new(1., 1., 3. / 4.2), "the Centers' counter: depth alone");
-        assert_eq!(squeeze_scale(0.6, 2., 1., 1.), Vec3::new(0.6, 1., 1.), "width alone");
-        assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::splat(0.75), "neither: the one scale, counted");
+        assert_eq!(squeeze_scale(0.6, 2., 1., 1.), Vec3::new(0.6, 1., 1.), "width alone, never stretched");
+        assert_eq!(squeeze_scale(0.4, 0.4, 1., 1.), Vec3::new(0.4, 1., 0.4), "both, past a half: counted, height kept");
     }
 
     #[test]
