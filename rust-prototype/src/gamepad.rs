@@ -32,6 +32,11 @@ const RELEASE: f32 = 0.35;
 const LOOK_DEADZONE: f32 = 0.18;
 
 /// Battle move slots 1-4 in controller order.
+/// In battle, the button that throws a POKé BALL (the keyboard's C) and the one that runs (5). The owner's
+/// choice for 0.8.0: RB throws, LB runs. The binding, the battle's prompts and help line, the controller routes
+/// and their tests all read these two, so a change is one line here.
+pub(super) const BATTLE_BALL_BUTTON: GamepadButton = GamepadButton::RightTrigger;
+pub(super) const BATTLE_RUN_BUTTON: GamepadButton = GamepadButton::LeftTrigger;
 pub(super) const MOVE_BUTTONS: [GamepadButton; 4] =
     [GamepadButton::South, GamepadButton::East, GamepadButton::West, GamepadButton::North];
 
@@ -314,8 +319,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::East => vec![KeyCode::Digit2],
             B::West => vec![KeyCode::Digit3],
             B::North => vec![KeyCode::Digit4],
-            B::LeftTrigger => vec![KeyCode::KeyC],
-            B::RightTrigger => vec![KeyCode::Digit5],
+            b if b == BATTLE_BALL_BUTTON => vec![KeyCode::KeyC],
+            b if b == BATTLE_RUN_BUTTON => vec![KeyCode::Digit5],
             B::RightTrigger2 => vec![KeyCode::Digit6],
             B::RightThumb => vec![KeyCode::KeyR],
             B::Select => vec![KeyCode::Escape],
@@ -1617,8 +1622,14 @@ mod tests {
         assert_eq!(map(fight, B::East), [K::Digit2]);
         assert_eq!(map(fight, B::West), [K::Digit3]);
         assert_eq!(map(fight, B::North), [K::Digit4]);
-        assert_eq!(map(fight, B::LeftTrigger), [K::KeyC]);
-        assert_eq!(map(fight, B::RightTrigger), [K::Digit5]);
+        // The owner's choice for 0.8.0: in battle LB runs and RB throws a POKé BALL.
+        assert_eq!(map(fight, B::RightTrigger), [K::KeyC]);
+        assert_eq!(map(fight, B::LeftTrigger), [K::Digit5]);
+        assert_eq!((BATTLE_BALL_BUTTON, BATTLE_RUN_BUTTON), (B::RightTrigger, B::LeftTrigger));
+        // The README's Controls table says what the binding does (one row per action, controller column last).
+        let row = include_str!("../../README.md").lines().find(|l| l.starts_with("| Throw a Poké Ball / Run away |")).expect("README Controls row");
+        let want = format!("| {} / {} |", button_name(Style::Xbox, BATTLE_BALL_BUTTON), button_name(Style::Xbox, BATTLE_RUN_BUTTON));
+        assert!(row.ends_with(&want), "README says {row:?}, the binding {want:?}");
         assert_eq!(map(fight, B::RightThumb), [K::KeyR]);
         assert_eq!(map(fight, B::Select), [K::Escape]);
         assert!(map(fight, B::DPadUp).is_empty());
