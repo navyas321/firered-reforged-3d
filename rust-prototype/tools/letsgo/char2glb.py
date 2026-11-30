@@ -16,11 +16,19 @@ KIND_CHAR, KIND_FIRE = 8, 9
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""
     shader = mat['shader'] or ''
+    gas_pack = any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials'])
+    if shader.startswith('PokeSmokeMask') and gas_pack and fire_core_for(m, mat) is not None:
+        # BL-3095: GASTLY, KOFFING and WEEZING draw their gas with the fire shader on a shell, only where these
+        # smoke-mask meshes mark the stencil. The game has no stencil, so the mask meshes themselves are drawn
+        # with the shell's colours (gas_texture), shaped by the mask's own picture: the same puffs where the
+        # shell covers them (it is about twice the body's size). Marked lg_gas: shown with --model-effects.
+        return dict(kind=KIND_FIRE, gas=True, shader=shader, tex=[-1] * 6, cloud=-1, discard=0.0, blend5=False,
+                    side_uv=0, rim=[0, 0, 0], shadow=[1, 1, 1], rim_color=[0, 0, 0],
+                    base_color=[1, 1, 1], deep_color=[1, 1, 1], scroll=[0] * 8)
     if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
         return None   # stencil-only pass
-    if shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']):
-        # Gastly, Koffing and Weezing draw gas with the fire shader through a smoke stencil; baked
-        # like a flame it became a large yellow blob (look report). Left out until gas is drawn properly.
+    if shader.startswith('PokeFireCore') and gas_pack:
+        # The gas shell: drawn only through the smoke stencil, which the mask meshes above stand for.
         return None
     def tex(sampler):
         t = tex_name(m, mat, sampler)
@@ -38,6 +46,45 @@ def char_extras(g, m, mat, texdir, base_tex):
                 discard=0.0, blend5=False, side_uv=0, rim=[0.55, 1.0, 0.35], shadow=list(c.get('ShadowColor', (0.5, 0.5, 0.5))),
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
+
+def fire_core_for(m, mask):
+    """The fire-core material a smoke mask lets through: the same name with Core for Mask (FireMaskB1 -> FireCoreB1),
+    else the pack's first fire-core material."""
+    cores = [x for x in m['materials'] if (x['shader'] or '').startswith('PokeFireCore')]
+    want = (mask['name'] or '').replace('Mask', 'Core')
+    return next((x for x in cores if x['name'] == want), cores[0] if cores else None)
+
+def gas_texture(m, mask, texdir):
+    """BL-3095: the gas picture of a smoke-mask mesh: the paired fire core's dark colours (BaseColor0 to LayerColor0,
+    by its Blend0Tex tiled by its own UV scale) where the mask's own picture (Mask0Texture) lets the gas through.
+    Returns the PNG path or None."""
+    from PIL import Image
+    core = fire_core_for(m, mask)
+    mask_name = tex_name(m, mask, 'Mask0Texture')
+    if core is None or not mask_name or mask_name.startswith('dummy'):
+        return None
+    src = os.path.join(texdir, mask_name + '.png')
+    if not os.path.exists(src):
+        return None
+    path = os.path.join(texdir, mask_name + '__gas_' + core['name'] + '.png')
+    if not os.path.exists(path):
+        c, v = core['colors'], core['values']
+        base = np.array(c.get('BaseColor0', (0.16, 0.09, 0.21))[:3], dtype=np.float32)
+        layer = np.array(c.get('LayerColor0', (0.23, 0.14, 0.28))[:3], dtype=np.float32)
+        a = np.asarray(Image.open(src).convert('L'), dtype=np.float32) / 255.0
+        h, w = a.shape
+        blend_name = tex_name(m, core, 'Blend0Tex')
+        b = np.full((h, w), 0.5, dtype=np.float32)
+        if blend_name and not blend_name.startswith('dummy') and os.path.exists(os.path.join(texdir, blend_name + '.png')):
+            bt = np.asarray(Image.open(os.path.join(texdir, blend_name + '.png')).convert('L'), dtype=np.float32) / 255.0
+            su, sv = v.get('Blend0UVScaleU', 1.0) or 1.0, v.get('Blend0UVScaleV', 1.0) or 1.0
+            ys = (np.arange(h)[:, None] * sv * bt.shape[0] / h).astype(int) % bt.shape[0]
+            xs = (np.arange(w)[None, :] * su * bt.shape[1] / w).astype(int) % bt.shape[1]
+            b = bt[ys, xs]
+        rgb = base[None, None, :] * (1.0 - b[..., None]) + layer[None, None, :] * b[..., None]
+        rgba = np.dstack([np.clip(rgb, 0, 1), np.clip(a, 0, 1)])
+        Image.fromarray((rgba * 255).astype(np.uint8), 'RGBA').save(path)
+    return path
 
 def flame_texture(m, mat, texdir):
     """Let's Go draws a Pokemon's flame (Charmander's tail and the like) with a fire shader over a
@@ -421,6 +468,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             g.j['accessors'].append(dict(bufferView=wv, componentType=5126, count=n, type='VEC4'))
             attrs['WEIGHTS_0'] = len(g.j['accessors']) - 1
         prims = []
+        gas_group = False
         for poly in mesh['polys']:
             mat = m['materials'][poly['material']]
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
@@ -436,7 +484,14 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
-            if ex['kind'] == KIND_FIRE:
+            if ex.get('gas'):
+                gas = gas_texture(m, mat, texdir)
+                if gas is None:
+                    continue
+                mid = g.material(mat['name'] + '__gas', gas, False, True, None, None)   # a plain blended picture
+                g.j['materials'][mid]['alphaMode'] = 'BLEND'
+                gas_group = True
+            elif ex['kind'] == KIND_FIRE:
                 flame = flame_texture(m, mat, texdir)
                 if flame is None:
                     continue  # no mask to shape it: leave the flame out rather than draw a white shape
@@ -478,6 +533,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)
         if not kept(grp):
             node['extras'] = dict(lg_hidden=True)
+        elif gas_group:
+            node['extras'] = dict(lg_gas=True)
         if 'JOINTS_0' in attrs: node['skin'] = 0
         g.j['nodes'].append(node)
         mesh_nodes.append(len(g.j['nodes']) - 1)

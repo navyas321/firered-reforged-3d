@@ -805,11 +805,21 @@ fn scene_ready(
         if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
             c.entity(child).insert(Visibility::Hidden);
         }
+        // BL-3095: the gas of GASTLY, KOFFING and WEEZING (the importer marks it) is shown only with the hidden test
+        // option --model-effects until the owner chooses it from the sheet with Let's Go beside it.
+        if !model_effects() && extras.get(child).is_ok_and(|x| x.value.contains("lg_gas")) {
+            c.entity(child).insert(Visibility::Hidden);
+        }
     }
     let field = matches!(root.role, Role::Wild(_) | Role::SheetField) && catalog.0.get(&root.key).is_some_and(|m| m.field_idle);
     root.animated = attach_clips(&mut c, event.entity, &root.key, field, &children, &catalog, &gltfs, &mut graphs, &mut players, &mut kinds);
 }
 
+/// The hidden test option `--model-effects`: draw the effects the importer marks (lg_gas, BL-3095).
+fn model_effects() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::args().any(|a| a == "--model-effects"))
+}
 /// One animation graph per kind and idle (battle or field), shared by every model of it.
 #[derive(Resource, Default)]
 pub(super) struct KindGraphs(HashMap<(String, bool), (Handle<AnimationGraph>, [AnimationNodeIndex; 6])>);
