@@ -460,6 +460,7 @@ pub(super) fn practice_rival(
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
+    battle.set_badges(badge_bits(state));
     battle.flags = 0;
     battle.first_battle = true;
     battle.party_order = [order, rival];
@@ -492,6 +493,7 @@ fn start_trainer_battle(
         session.state.rng.state,
     );
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_badges(badge_bits(&session.state));
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
     if matches!(trainer, 326..=328) {
@@ -1067,6 +1069,12 @@ fn send_now(
 pub(super) const FREE_BALLS: u16 = 10;
 
 /// Tops the bag's Poke Balls up to FREE_BALLS and returns the clerk's lines (D-41 wording).
+/// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET is set (the flags the
+/// TRAINER CARD reads, from trainer_card::FIRST_BADGE_FLAG).
+pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
+    (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
+}
+
 pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     let Session { data, state, .. } = session;
     let Some(&ball) = data.ids.get("ITEM_POKE_BALL") else {
@@ -1173,6 +1181,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.set_catch_context(catch_context);
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_badges(badge_bits(state));
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
     battle.active = true;

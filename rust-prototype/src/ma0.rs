@@ -347,6 +347,11 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.modern_status = rules_modern(case);
     b.modern_types = rules_modern(case);
     b.modern_details = rules_modern(case);
+    // S-8: the player's badges (bit n: FLAG_BADGE0{n+1}_GET) when the case gives them ("badges" on p1); the simulator has
+    // no badge rule.
+    if let Some(bits) = case["p1"]["badges"].as_u64() {
+        b.set_badges(bits as u8);
+    }
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();

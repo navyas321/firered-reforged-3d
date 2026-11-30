@@ -2296,6 +2296,25 @@ fn calculate_base_damage(b: &Battle, data: &BattleData, r: &mut Run, actor: usiz
             def.stages[4] = def.stages[1];
         }
     }
+    // S-8, the badges (CalculateBaseDamage, pokemon.c 2440-2447; ShouldGetStatBadgeBoost 2381-2382): on the player's
+    // Pokemon only, before the held items and the stages, each times 1.1: BOULDERBADGE the attacker's ATTACK,
+    // SOULBADGE the defender's DEFENSE, VOLCANOBADGE the attacker's SP. ATK and the defender's SP. DEF. Under
+    // FireRed's rules only: today's games have none (the pinned simulator has no badge rule).
+    if !b.modern_formula {
+        let boost = |v: u16| (110 * u32::from(v) / 100).min(u32::from(u16::MAX)) as u16;
+        if atk.badges & 1 != 0 {
+            atk.stats[1] = boost(atk.stats[1]);
+        }
+        if def.badges & (1 << 4) != 0 {
+            def.stats[2] = boost(def.stats[2]);
+        }
+        if atk.badges & (1 << 6) != 0 {
+            atk.stats[4] = boost(atk.stats[4]);
+        }
+        if def.badges & (1 << 6) != 0 {
+            def.stats[5] = boost(def.stats[5]);
+        }
+    }
     let (attack, sp_attack) = crate::engine_items::type_boost(ah.as_ref(), r.mv.move_type, atk.stats[1], atk.stats[4]);
     let held_stats = crate::engine_items::Stats { attack, defense: def.stats[2], sp_attack, sp_defense: def.stats[5] };
     let s = crate::engine_items::stat_items((ah.as_ref(), &atk.species), (dh.as_ref(), &def.species), false, held_stats);
@@ -12449,6 +12468,44 @@ mod tests {
             b.mons[0].always_run = true;
         });
         assert!(b.fled, "RUN AWAY or SMOKE BALL first");
+    }
+
+    /// S-8: the badges under FireRed's rules (pokemon.c 2440-2447, battle_main.c 3442-3471): BOULDERBADGE makes the
+    /// player's TACKLE stronger, SOULBADGE what the player takes weaker, THUNDERBADGE the player's speed 1.1 times; a
+    /// foe gets none; under MODERN BATTLES (the newest formula) no badge changes anything.
+    #[test]
+    fn the_badges_boost_the_player_s_side_under_firered_s_rules() {
+        let (d, fire) = data();
+        let hit = |actor: usize, badges: u8, modern: bool| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &fire);
+            b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &fire);
+            for m in &mut b.mons {
+                (m.stats[0], m.hp) = (999, 999);
+            }
+            b.set_badges(badges);
+            b.modern_formula = modern;
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(true)),
+                ("crit".to_string(), serde_json::json!(false)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
+            ]));
+            run_move(&mut b, &fire, actor, 0).unwrap();
+            let _ = battle::untell();
+            999 - b.mons[actor ^ 1].hp
+        };
+        let plain = hit(0, 0, false);
+        assert!(hit(0, 1, false) > plain, "BOULDERBADGE: the player's ATTACK");
+        assert!(hit(1, 1 << 4, false) < hit(1, 0, false), "SOULBADGE: the player's DEFENSE");
+        assert_eq!(hit(1, 1, false), hit(1, 0, false), "the foe's ATTACK is not the player's");
+        assert_eq!(hit(0, 0xff, true), hit(0, 0, true), "none under MODERN BATTLES");
+        let mut m = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &fire);
+        m.stats[3] = 100;
+        let plain = battle::weather_speed(&m, 0, false);
+        m.badges = 1 << 2;
+        assert_eq!((battle::weather_speed(&m, 0, false), battle::weather_speed(&m, 0, true)), (plain * 110 / 100, plain));
     }
 
     /// D-222: the abilities still to build whole, most kinds first (run with --nocapture to read it); the gate leaves
