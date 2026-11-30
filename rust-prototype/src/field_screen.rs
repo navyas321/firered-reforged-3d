@@ -57,6 +57,9 @@ pub(super) struct Field {
     actor_data: ActorData,
     fixture: Option<firered_native_prototype::World>,
     entry: std::collections::VecDeque<u8>,
+    /// The map's ON_TRANSITION script (tag 3) when it is the scene started now: when it ends, the objects are
+    /// placed again from their templates, as the original spawns them only after it ran (SO-5).
+    transition_label: Option<String>,
     /// FireRed's after-whiteout script, started once the whiteout's lines are read (BL-2959).
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
@@ -102,6 +105,7 @@ impl Field {
             actor_data: ActorData::source(),
             fixture: None,
             entry: Default::default(),
+            transition_label: None,
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
@@ -197,6 +201,8 @@ impl Field {
         }
         let map = simulation.game.map.clone();
         if self.actors.map != map {
+            // ClearTempFieldEventData at every map load (overworld.c 762; SO-5).
+            session.state.events.clear_temp_field_data();
             self.actors.load(
                 &self.actor_data,
                 &map,
@@ -213,12 +219,14 @@ impl Field {
             return Ok(());
         }
         let mut address = None;
+        let mut from_transition = false;
         while let Some(tag) = self.entry.pop_front() {
             if let Some(p) = self
                 .actor_data
                 .table(&self.data, &map, tag, &session.state)?
             {
                 address = Some(p);
+                from_transition = tag == 3;
                 break;
             }
         }
@@ -294,6 +302,7 @@ impl Field {
                 .map(|(s, _)| s.clone())
                 .ok_or("Unlabelled scene")?;
             if !self.blocked.contains(&label) && simulation.game.pending_script.is_none() {
+                self.transition_label = from_transition.then(|| label.clone());
                 simulation.game.pending_script = Some((label, "Original map scene".into()));
                 simulation.game.script_locked = true;
             }
@@ -1301,6 +1310,15 @@ pub(super) fn update(
                     simulation.game.script_locked = false;
                     simulation.game.dialogue = None;
                     mirror(&session, &mut simulation.game);
+                    // SO-5: the objects spawn after the map's ON_TRANSITION script (overworld.c 797, 807 before
+                    // 2134, 2147), from the templates it may have changed (setobjectxyperm, setobjectmovementtype).
+                    if field.transition_label.take().as_deref() == Some(field.script_label.as_str()) {
+                        firered_native_prototype::actors::respawn_from_templates(
+                            &mut field.actors.actors,
+                            &session.state.events,
+                        );
+                        simulation.dirty = true;
+                    }
                     if prefs.actor_scenes {
                         session
                             .actors
@@ -1350,43 +1368,8 @@ pub(super) fn update(
                             simulation.game.facing =
                                 firered_native_prototype::actors::direction(values[0] as u8)?;
                         } else if let Some(a) = field.actors.object(id as u8 as u16) {
-                            match command.as_str() {
-                                "addobject" | "addobjectat" => {
-                                    a.present = true;
-                                    a.at = a.object.at;
-                                    a.facing =
-                                        firered_native_prototype::actors::facing(a.object.movement);
-                                }
-                                "removeobject" | "removeobjectat" => a.present = false,
-                                "hideobjectat" => a.visible = false,
-                                "showobjectat" => a.visible = true,
-                                "setobjectxy" => {
-                                    a.at = firered_native_prototype::Cell(
-                                        values[0] as i16 as i32,
-                                        values[1] as i16 as i32,
-                                    )
-                                }
-                                "setobjectxyperm" => {
-                                    a.object.at = firered_native_prototype::Cell(
-                                        values[0] as i16 as i32,
-                                        values[1] as i16 as i32,
-                                    )
-                                }
-                                "copyobjectxytoperm" => a.object.at = a.at,
-                                "turnobject" => {
-                                    a.facing = firered_native_prototype::actors::direction(
-                                        values[0] as u8,
-                                    )?
-                                }
-                                "setobjectmovementtype" => {
-                                    a.object.movement = values[0] as u8;
-                                    a.original =
-                                        firered_native_prototype::actors::facing(a.object.movement);
-                                    a.facing = a.original;
-                                    a.at = a.object.at;
-                                }
-                                _ => return Err("Unsupported actor operation".into()),
-                            }
+                            // SO-b (SO-4): the commands as scrcmd.c does them; removeobject sets the object's flag.
+                            firered_native_prototype::actors::object_command(a, &command, &values, &mut session.state.events)?;
                             simulation.dirty = true;
                         }
                     }
@@ -1473,6 +1456,7 @@ pub(super) fn update(
                             let Field {
                                 actors, actor_data, ..
                             } = &mut *field;
+                            session.state.events.clear_temp_field_data();
                             actors.load(
                                 actor_data,
                                 &target_map,
@@ -2439,5 +2423,76 @@ mod trainer_battle_tests {
         screen.battle.winner = Some(0);
         next_foe(&mut field, &mut screen, &mut session, true);
         assert!(screen.team.is_none() && field.trainer_bench.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod transition_tests {
+    use super::*;
+    use firered_native_prototype::{Cell, Game, Input};
+
+    /// SO-5 (BL-3017 SO-b): the objects spawn after the map's ON_TRANSITION script, from the templates it changed
+    /// (overworld.c 797, 807 before 2134, 2147). Without the SS TICKET, Cerulean City's script moves the policeman's
+    /// template from (31, 12) to (30, 12) and SLOWBRO's from (32, 29) to (26, 31) by setobjectxyperm alone
+    /// (CeruleanCity_EventScript_BlockExits), so when it has ended they stand there.
+    #[test]
+    fn objects_stand_where_the_transition_script_put_them() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let game = Game::new(&world, "cerulean");
+        let mut g = game.clone();
+        let mut session = Session::open(Default::default(), false, &mut g, &world);
+        // A temporary flag and variable left from the last map (ClearTempFieldEventData, overworld.c 762).
+        session.state.events.flag_set(0x10);
+        session.state.events.var_set(0x4005, 7).unwrap();
+        let mut prefs = Preferences::load(Default::default());
+        prefs.field_scripts = true;
+        prefs.actor_scenes = true;
+        prefs.battle_slice = false;
+        prefs.music = false;
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(prefs)
+        .insert_resource(Field::new(0))
+        .insert_resource(Replay::new(false, Default::default(), false))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .insert_resource(super::super::roaming::Roamers::new(1))
+        .init_resource::<super::super::team_screen::Team>()
+        .insert_resource(ButtonInput::<KeyCode>::default())
+        .insert_resource(Time::<()>::default())
+        .add_systems(Update, update);
+        let mut ended = false;
+        for _ in 0..20 {
+            app.update();
+            let field = app.world().resource::<Field>();
+            if !field.actors.actors.is_empty() && !field.active() && field.transition_label.is_none() {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "the transition script ran and ended");
+        let events = &app.world().resource::<Session>().state.events;
+        assert!(!events.flag_get(0x10) && events.var_get(0x4005).unwrap() == 0, "temporary flags and variables cleared");
+        let mut field = app.world_mut().resource_mut::<Field>();
+        assert_eq!(field.actors.map, "cerulean");
+        for (id, at) in [(1, Cell(30, 12)), (5, Cell(26, 31))] {
+            let a = field.actors.object(id).expect("the policeman (1) and SLOWBRO (5)");
+            assert_eq!((a.object.at, a.at), (at, at), "local id {id}: placed again from the changed template");
+        }
     }
 }
