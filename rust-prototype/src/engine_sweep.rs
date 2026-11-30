@@ -444,6 +444,92 @@ fn sweep_one_move_at_a_time() {
     }
 }
 
+/// Proof 6, the soak (design section 4; gate line 5 at a small size, FireRed original only): random legal
+/// battles of released kinds with their own moves at random levels, wild or a trainer's, the player choosing at
+/// random among its moves with PP, fixed seeds, the new engine on, no window. None may panic or stop with an
+/// error, none may go on past 300 turns, and HP and PP stay in range. A side out of PP ends a battle and is
+/// counted (STRUGGLE is not built). SOAK_BATTLES sets how many (default 2000).
+#[test]
+#[ignore = "by hand: the gate before M4 (proof 6)"]
+fn soak_firered_original() {
+    let mut data = battle::Data::source();
+    let known: std::collections::HashSet<String> = data.moves.keys().cloned().collect();
+    for s in &mut data.species {
+        s.moves.retain(|m| known.contains(m));
+    }
+    let data = data;
+    let all = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+    crate::engine::load_for_tests(all);
+    crate::engine::set_on(true);
+    let n: u32 = std::env::var("SOAK_BATTLES").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
+    // Legal teams: a kind with no move of today's data left (BEEDRILL's are all outside it) cannot battle.
+    let legal: Vec<usize> = (0..data.species.len()).filter(|k| !data.species[*k].moves.is_empty()).collect();
+    let mut pick = battle::Rng { state: 0x50AC, calls: 0 };
+    let (mut won, mut no_pp, mut turns_played) = (0u32, 0u32, 0u64);
+    let mut faults: Vec<String> = Vec::new();
+    for i in 0..n {
+        let (k0, k1) = (legal[pick.next() as usize % legal.len()], legal[pick.next() as usize % legal.len()]);
+        let (l0, l1) = (5 + pick.next() % 46, 5 + pick.next() % 46);
+        let mut b = Battle::new(&data, 1000 + i);
+        b.flags = 3;
+        b.split = false;
+        b.is_wild = pick.next() & 1 == 0;
+        b.mons = [fighter(&data, k0, l0, pick.next() as usize), fighter(&data, k1, l1, pick.next() as usize)];
+        let max_pp: [Vec<u8>; 2] = [b.mons[0].pp.clone(), b.mons[1].pp.clone()];
+        let setup = format!("#{i}: {} Lv{l0} against {} Lv{l1} ({})", data.species[k0].name, data.species[k1].name, if b.is_wild { "wild" } else { "trainer" });
+        let mut ended = false;
+        for _ in 0..300 {
+            if b.winner.is_some() {
+                won += 1;
+                ended = true;
+                break;
+            }
+            let usable: Vec<usize> = (0..b.mons[0].moves.len()).filter(|s| b.mons[0].pp[*s] > 0).collect();
+            if usable.is_empty() {
+                no_pp += 1;
+                ended = true;
+                break;
+            }
+            let slot = usable[pick.next() as usize % usable.len()];
+            turns_played += 1;
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.play(&data, slot))) {
+                Err(_) => {
+                    faults.push(format!("{setup}: panicked"));
+                    ended = true;
+                    break;
+                }
+                Ok(Err(e)) if e.contains("Struggle") || e.contains("exhausted") => {
+                    no_pp += 1;
+                    ended = true;
+                    break;
+                }
+                Ok(Err(e)) => {
+                    faults.push(format!("{setup}: {e}"));
+                    ended = true;
+                    break;
+                }
+                Ok(Ok(())) => {}
+            }
+            for side in 0..2 {
+                let m = &b.mons[side];
+                if m.hp > m.stats[0] || m.pp.iter().zip(&max_pp[side]).any(|(p, max)| p > max) {
+                    faults.push(format!("{setup}: side {side} out of range: HP {}/{} PP {:?} of {:?}", m.hp, m.stats[0], m.pp, max_pp[side]));
+                }
+            }
+        }
+        if !ended {
+            faults.push(format!("{setup}: still going after 300 turns"));
+        }
+    }
+    crate::engine::set_on(false);
+    println!("
+=== soak, FireRed original, new engine: {n} battles, {turns_played} turns; {won} won, {no_pp} ended out of PP; {} faults ===", faults.len());
+    for f in faults.iter().take(30) {
+        println!("  {f}");
+    }
+    assert!(faults.is_empty(), "{} faults, the first: {:?}", faults.len(), faults.first());
+}
+
 /// The attribution reads the engine's first line that today's rules do not say, prefixes, names, numbers and
 /// today's damage aside, and names the longest ability in it.
 #[test]
