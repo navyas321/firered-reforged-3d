@@ -160,7 +160,11 @@ impl Data {
     }
     /// A move of today's battles by its id, STRUGGLE among them.
     pub fn move_data(&self, id: &str) -> Option<Move> {
-        if id == STRUGGLE { self.struggle.clone() } else { self.moves.get(id).cloned() }
+        if id == STRUGGLE {
+            return self.struggle.clone();
+        }
+        // A move outside today's battles (the new engine's to play): its data from the engine's.
+        self.moves.get(id).cloned().or_else(|| crate::engine::active().and_then(|all| crate::engine::move_of(all, id).ok()))
     }
 }
 #[derive(Clone, Copy, Debug, Serialize)]

@@ -466,6 +466,18 @@ fn sweep_one_move_at_a_time() {
 #[test]
 #[ignore = "by hand: the gate before M4 (proof 6)"]
 fn soak_firered_original() {
+    soak(false);
+}
+
+/// The soak over every move the engine claims: each fighter gets four of them at random (REFLECT, MIST, CHARGE,
+/// MINIMIZE, DISABLE... that no released kind knows yet).
+#[test]
+#[ignore = "by hand: the gate before M4 (proof 6)"]
+fn soak_every_engine_move() {
+    soak(true);
+}
+
+fn soak(every_move: bool) {
     let mut data = battle::Data::source();
     let known: std::collections::HashSet<String> = data.moves.keys().cloned().collect();
     for s in &mut data.species {
@@ -473,13 +485,15 @@ fn soak_firered_original() {
     }
     let data = data;
     let all = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
-    crate::engine::load_for_tests(all);
+    crate::engine::load_for_tests(all.clone());
     crate::engine::set_on(true);
     let n: u32 = std::env::var("SOAK_BATTLES").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
     // Legal teams: a kind with no move of today's data left (BEEDRILL's are all outside it) cannot battle.
     let legal: Vec<usize> = (0..data.species.len()).filter(|k| !data.species[*k].moves.is_empty()).collect();
+    let mut claimed: Vec<String> = all.moves.keys().filter(|m| *m != "MOVE_NONE" && *m != battle::STRUGGLE && crate::engine::claims(&all, m, false)).cloned().collect();
+    claimed.sort();
     let mut pick = battle::Rng { state: 0x50AC, calls: 0 };
-    let (mut won, mut no_pp, mut turns_played) = (0u32, 0u32, 0u64);
+    let (mut won, mut no_pp, mut turns_played, mut on_engine) = (0u32, 0u32, 0u64, 0u32);
     let mut faults: Vec<String> = Vec::new();
     for i in 0..n {
         let (k0, k1) = (legal[pick.next() as usize % legal.len()], legal[pick.next() as usize % legal.len()]);
@@ -489,13 +503,32 @@ fn soak_firered_original() {
         b.split = false;
         b.is_wild = pick.next() & 1 == 0;
         b.mons = [fighter(&data, k0, l0, pick.next() as usize), fighter(&data, k1, l1, pick.next() as usize)];
+        if every_move {
+            for m in &mut b.mons {
+                m.moves = (0..4).map(|_| claimed[pick.next() as usize % claimed.len()].clone()).collect();
+                m.pp = m.moves.iter().map(|id| all.moves[id].pp as u8).collect();
+            }
+        }
+        // The engine really plays it: every move claimed and both abilities built whole (D-222).
+        if b.mons.iter().all(|m| m.moves.iter().all(|id| crate::engine::claims(&all, id, b.split))) && crate::engine::abilities_whole(&b) {
+            on_engine += 1;
+        }
         let max_pp: [Vec<u8>; 2] = [b.mons[0].pp.clone(), b.mons[1].pp.clone()];
-        let setup = format!("#{i}: {} Lv{l0} against {} Lv{l1} ({})", data.species[k0].name, data.species[k1].name, if b.is_wild { "wild" } else { "trainer" });
+        let setup = format!("#{i}: {} Lv{l0} {:?} against {} Lv{l1} {:?} ({})", data.species[k0].name, b.mons[0].moves, data.species[k1].name, b.mons[1].moves, if b.is_wild { "wild" } else { "trainer" });
         let mut ended = false;
         for _ in 0..300 {
-            if b.winner.is_some() {
+            if let Some(w) = b.winner {
                 won += 1;
                 ended = true;
+                // The loser is the one with no HP left; 2 is an escape (TELEPORT, running), both still standing.
+                let consistent = match w {
+                    0 | 1 => b.mons[w ^ 1].hp == 0,
+                    2 => b.fled && b.mons.iter().all(|m| m.hp > 0),
+                    _ => false,
+                };
+                if !consistent {
+                    faults.push(format!("{setup}: winner {w} but HP {} / {}", b.mons[0].hp, b.mons[1].hp));
+                }
                 break;
             }
             let usable: Vec<usize> = (0..b.mons[0].moves.len()).filter(|s| b.mons[0].pp[*s] > 0).collect();
@@ -510,6 +543,8 @@ fn soak_firered_original() {
                     ended = true;
                     break;
                 }
+                // DISABLE can shut off the slot drawn: the player chooses again, as in the game.
+                Ok(Err(e)) if e.ends_with("is disabled!") => {}
                 Ok(Err(e)) => {
                     faults.push(format!("{setup}: {e}"));
                     ended = true;
@@ -523,17 +558,27 @@ fn soak_firered_original() {
                     faults.push(format!("{setup}: side {side} out of range: HP {}/{} PP {:?} of {:?}", m.hp, m.stats[0], m.pp, max_pp[side]));
                 }
             }
+            if b.winner.is_none() && b.mons.iter().any(|m| m.hp == 0) {
+                faults.push(format!("{setup}: a side at 0 HP and no winner"));
+                ended = true;
+                break;
+            }
         }
         if !ended {
             faults.push(format!("{setup}: still going after 300 turns"));
         }
     }
     crate::engine::set_on(false);
-    println!("
-=== soak, FireRed original, new engine: {n} battles, {turns_played} turns; {won} won, {no_pp} turns with a side out of PP; {} faults ===", faults.len());
+    println!(
+        "
+=== soak ({}), FireRed original, new engine: {n} battles, {on_engine} played by the engine, {turns_played} turns; {won} won, {no_pp} turns with a side out of PP; {} faults ===",
+        if every_move { "every move the engine claims" } else { "the released moves" },
+        faults.len()
+    );
     for f in faults.iter().take(30) {
         println!("  {f}");
     }
+    assert_eq!(on_engine, n, "every battle must be the engine's");
     assert!(faults.is_empty(), "{} faults, the first: {:?}", faults.len(), faults.first());
 }
 
