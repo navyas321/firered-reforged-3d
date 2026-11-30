@@ -287,6 +287,26 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     let mut b = Battle::new(data, 1);
     let modern = rules_modern(case);
     b.mons = [mon(data, all, &case["p1"], modern)?, mon(data, all, &case["p2"], modern)?];
+    // A case's bench ("bench": [Pokemon], #109): it stands behind the side's Pokemon. A move after which the user
+    // leaves takes the first of it (the simulator's "switch 2"); a forced switch draws from it by the case's roll.
+    let mut bench_names: [Vec<String>; 2] = Default::default();
+    for (s, key) in ["p1", "p2"].into_iter().enumerate() {
+        if let Some(list) = case[key]["bench"].as_array() {
+            let mut order = vec![b.mons[s].clone()];
+            for p in list {
+                order.push(mon(data, all, p, modern)?);
+                bench_names[s].push(norm(p["species"].as_str().unwrap_or("")));
+            }
+            b.party_order[s] = order;
+            b.party_active[s] = 0;
+            b.baton_target[s] = Some(1);
+        }
+    }
+    // The kind in the field by the simulator's id: the case's own, or the bench's one that came in.
+    let name = |b: &Battle, s: usize| match b.party_active[s] {
+        0 => names[s].clone(),
+        i => bench_names[s].get(i - 1).cloned().unwrap_or_else(|| names[s].clone()),
+    };
     b.flags = 3;
     // A wild battle unless the case says "trainer": true (the simulator's battles are one against one and
     // trainer-style: ROAR, WHIRLWIND and TELEPORT fail there, as FireRed's do against a trainer with no other Pokemon).
@@ -318,7 +338,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
         // A battle already ended (a one-hit KO on turn 1) plays no more turns: the simulator reports them empty.
         if b.mons.iter().any(|m| m.hp == 0) {
             turns.push(json!({ "turn": i + 1, "order": [], "events": [], "log": [], "rolls_used": [],
-                "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]), "field": turns.last().map_or(Value::Null, |t: &Value| t["field"].clone()) }));
+                "p1": side(&b, 0, &name(&b, 0)), "p2": side(&b, 1, &name(&b, 1)), "field": turns.last().map_or(Value::Null, |t: &Value| t["field"].clone()) }));
             continue;
         }
         let from = b.log.len();
@@ -348,7 +368,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
         }
         let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else { Value::Null };
         turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "log": lines, "rolls_used": t.used,
-            "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]),
+            "p1": side(&b, 0, &name(&b, 0)), "p2": side(&b, 1, &name(&b, 1)),
             "field": { "weather": weather, "weather_turns": if weather.is_null() { Value::Null } else { json!(b.weather_turns) },
                        "terrain": Value::Null, "terrain_turns": Value::Null, "pseudo": pseudo(&b) } }));
     }
