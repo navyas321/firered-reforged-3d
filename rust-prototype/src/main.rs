@@ -60,6 +60,7 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod name_entry;
+mod mon_pic;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
 mod welcome;
 mod welcome_screen;
@@ -904,6 +905,7 @@ fn main() {
         .insert_resource(persistence)
         .insert_resource(title_screen)
         .insert_resource(welcome_screen::WelcomeScreen::new(intro))
+        .init_resource::<mon_pic::MonPic>()
         .insert_resource(launcher_run)
         .add_systems(PreUpdate, launcher_smoke::drive.after(gamepad::translate))
         .insert_resource(battle)
@@ -1069,7 +1071,7 @@ fn main() {
         .init_resource::<field_hud::FieldHud>()
         .init_resource::<evolution_screen::Evolution>()
         .init_resource::<boxes_screen::BoxesScreen>()
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, start_menu::draw, pokemon_screen::draw, bag_draw::draw, trainer_card::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, fade::update.after(advance))
         .insert_resource(TextBoxShown(true))
