@@ -859,6 +859,7 @@ mod tests {
             assert_eq!(ours, theirs, "{}", m.id);
         }
     }
+    /// This is the test that proves SO-7 as read in D-273 (Free play = STORY SCRIPTS off: no flagged object placed).
     /// SO-1 and SO-7: the people a map shows are built from that list, the objects with no flag, as the import placed
     /// them before (554 on the 180 maps; local id 0, the list's order, the same name and lines).
     #[test]
