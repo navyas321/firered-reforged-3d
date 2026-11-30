@@ -40,9 +40,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
 RECIPE = 1
 UNIT = 100.0          # Let's Go units to a cell
+# A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
+MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
-STAIR_WORDS = ["stairs", "stair", "kaidan", "steps"]
+STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
 NEAR_WALL = 80.0      # a part this close to the room's edge stands against that wall
 PRIMARY_COUNT = 0x280
 
@@ -120,7 +122,7 @@ def room_kinds(world_map, table, corrections):
     # Tall: FireRed draws it over two rows or more (finding 1), its top included.
     tall = {k: any((c[0], c[1] + 1) in cells for c in cells) for k, cells in kinds.items()}
     for k in list(kinds):
-        if k in ("stairs", "stairs up", "stairs down"):
+        if k in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
             kinds[k] = {c for c in kinds[k] if c in blocked}  # the open cell is the landing: floor
         if table["kinds"].get(k, {}).get("class") in ("piece", "structure"):
             kinds[k] = {c for c in kinds[k] if not (at.get((c[0], c[1] + 1)) == k and base_band((c[0], c[1] - 1)) and not base_foot((c[0], c[1] - 1)))}
@@ -262,7 +264,8 @@ class Model:
         separate objects: the triangles joined by shared vertices, then pieces whose floor outlines touch joined into one
         object, small bits (under a twentieth of the largest's outline) joined to the nearest object. Returns the
         objects' ids (in self.objects) when there are two or more of a size (each at least a fifth of the largest's
-        outline), else [] (the part is one object)."""
+        outline), else [] (the part is one object).
+        Only a cluster of one kind counts: three or more objects, the smallest at least a quarter of the largest."""
         if bone in self.splits:
             return self.splits[bone]
         self.splits[bone] = []
@@ -310,7 +313,8 @@ class Model:
                 cx, cz = (b[0] + b[1]) / 2, (b[2] + b[3]) / 2
                 near = min(keep, key=lambda k: ((k[0] + k[1]) / 2 - cx) ** 2 + ((k[2] + k[3]) / 2 - cz) ** 2)
                 near[4] = near[4] + b[4]
-        if sum(1 for b in keep if area(b) >= big / 5) < 2:
+        # Of one kind: three or more objects of a like size (the smallest at least a quarter of the largest).
+        if len(keep) < 3 or min(area(b) for b in keep) < big / 4:
             return []
         keep.sort(key=lambda b: ((b[2] + b[3]) / 2, (b[0] + b[1]) / 2))
         ids = []
@@ -355,6 +359,9 @@ class Model:
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
+        if len(lumps) < MANY_LUMPS:
+            self.splits[key] = []
+            return []
         wmax, dmax = want[0] * UNIT * 1.25, want[1] * UNIT * 1.25
         need = 0.5 * want[0] * want[1] * UNIT * UNIT
         centre = lambda b: ((b[0] + b[1]) / 2, (b[2] + b[3]) / 2)
@@ -667,7 +674,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         chosen = {}
         for kind, want in sorted(kinds.items()):
             info = table["kinds"][kind]
-            if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down"):
+            if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
@@ -703,18 +710,16 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             continue
                         box = room_box(mdl)
                         cands = mdl.candidates(words, stairs)
-                        # The Pewter rock ruling: a cluster's piece for these cells is one lump or a small group of
-                        # its lumps (any cluster, any kind, nothing named).
-                        for rank0, o, _ in list(cands):
-                            if o in mdl.objects and mdl.objects[o][0] not in [c[1] for c in cands]:
-                                part = mdl.objects[o][0]
+                        # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
+                        # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
+                        if place == "own room" and info["class"] == "piece":
+                            for rank0, o, _ in list(cands):
+                                part = mdl.objects[o][0] if o in mdl.objects else o
                                 cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2])]
-                                cands.append((rank0, part, None))  # marks the part as done
-                        cands = [c for c in cands if c[2] is not None]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
-                            if stairs and (e[1][1] <= 5.0) != (kind == "stairs down"):
+                            if stairs and (e[1][1] <= 5.0) != kind.endswith("down"):
                                 continue  # stairs down sink below the floor, stairs up rise above it
                             under = support(mdl, bone, e) if info["class"] == "piece" else None
                             # RC-13: a part on a base that is a neighbouring FireRed piece's kind: one candidate
