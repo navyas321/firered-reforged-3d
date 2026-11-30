@@ -538,8 +538,10 @@ pub(super) fn attach(
             }
         }
         eprintln!(
-            "[model-fx] {}: {} eye part(s), {} gas/flame part(s), {} joint(s), blinks {}",
+            "[model-fx] {}: {:?} at {:.2} s: {} eye part(s), {} gas/flame part(s), {} joint(s), blinks {}",
             motion.pack,
+            root,
+            time.elapsed_secs(),
             parts.iter().filter(|p| matches!(p.kind, PartKind::Eye { .. })).count(),
             parts.iter().filter(|p| !matches!(p.kind, PartKind::Eye { .. })).count(),
             joints.len(),
