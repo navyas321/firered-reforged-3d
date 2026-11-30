@@ -677,7 +677,8 @@ mod tests {
         }
         for row in &rooms().corrections {
             let m = w.maps.iter().find(|m| m.source == row.map).unwrap_or_else(|| panic!("correction for {}: no such map", row.map));
-            assert!(built(m) && is_fixture(m, row.at), "correction {} {:?} ({}) matches nothing", row.map, row.at, row.why);
+            let listed = rooms().rooms.iter().any(|r| r.map == row.map);
+            assert!(listed && is_fixture(m, row.at), "correction {} {:?} ({}) matches nothing", row.map, row.at, row.why);
         }
     }
 
