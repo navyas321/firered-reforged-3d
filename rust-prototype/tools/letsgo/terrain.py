@@ -14,8 +14,10 @@ NOT_GROUND = ('tree', 'miki', 'shadow', 'grass_s', 'flower', 'signboard', 'sky',
 def is_ground(name):
     return not any(k in name for k in NOT_GROUND)
 
-def heightmap(m, root, width, height, res=4):
-    """Return (res, grid[h*res][w*res]) of ground heights in tiles (None = no ground)."""
+def heightmap(m, root, width, height, res=4, holes=False):
+    """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
+    no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
+    there for a map drawn by its own model)."""
     tx, tz, s = root
     W, H = width * res, height * res
     grid = np.full((H, W), -1e9, dtype=np.float32)
@@ -53,6 +55,7 @@ def heightmap(m, root, width, height, res=4):
     # Holes (no Let's Go ground, e.g. beyond the model edge): copy the nearest sample in the column,
     # then the row, so the map edge continues level instead of dropping to zero.
     hole = grid < -1e8
+    missing = hole.copy()
     for i in range(W):
         col = grid[:, i]
         valid = np.where(~hole[:, i])[0]
@@ -64,7 +67,43 @@ def heightmap(m, root, width, height, res=4):
         valid = np.where(~hole[j])[0]
         for i in np.where(hole[j])[0]:
             grid[j, i] = grid[j, valid[np.argmin(np.abs(valid - i))]] if len(valid) else 0.0
-    return res, [[round(float(v), 3) for v in row] for row in grid]
+    out = [[round(float(v), 3) for v in row] for row in grid]
+    if holes:
+        return res, out, [[bool(v) for v in row] for row in missing]
+    return res, out
+
+WATER = ('sea', 'wave', 'water')
+
+def water_mask(models, root, width, height, res=4):
+    """Samples under a water surface of the area's models (materials named sea, wave or water): a hole in the ground
+    there is the water's bed, not a missing ground."""
+    tx, tz, s = root
+    W, H = width * res, height * res
+    mask = [[False] * W for _ in range(H)]
+    for m in models:
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode_vertices(mesh)
+            pts = [(p[0] * s + tx, p[2] * s + tz) for p in cols[0]]
+            for poly in mesh['polys']:
+                name = (m['materials'][poly['material']]['name'] or '').lower()
+                if not any(k in name for k in WATER):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                    xs = [(v[0] + 0.5) * res - 0.5 for v in (a, b, c)]
+                    zs = [(v[1] + 0.5) * res - 0.5 for v in (a, b, c)]
+                    d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
+                    if abs(d) < 1e-9:
+                        continue
+                    for j in range(max(0, math.floor(min(zs))), min(H - 1, math.ceil(max(zs))) + 1):
+                        for i in range(max(0, math.floor(min(xs))), min(W - 1, math.ceil(max(xs))) + 1):
+                            l1 = ((zs[1] - zs[2]) * (i - xs[2]) + (xs[2] - xs[1]) * (j - zs[2])) / d
+                            l2 = ((zs[2] - zs[0]) * (i - xs[2]) + (xs[0] - xs[2]) * (j - zs[2])) / d
+                            if l1 >= -1e-4 and l2 >= -1e-4 and 1 - l1 - l2 >= -1e-4:
+                                mask[j][i] = True
+    return mask
 
 def tree_filter(m, root, tiles):
     """Return drop(material_name, (x, z) model centroid) culling Let's Go trees on FireRed walkable tiles."""

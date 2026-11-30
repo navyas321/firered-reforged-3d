@@ -1,0 +1,540 @@
+"""Fitting a Let's Go area model to FireRed's map, by rule, for any map (BL-3101, BL-3103, BL-3104; design
+WORLD-reads-as-it-plays WR-7, WR-10). Pure Python (no numpy), shared by the field importer and the world gaps report.
+
+- doors(): the drawn doors of an area model: the parts of its `inndoor` node, each a box open on one side.
+- fit_moves(): where each building and each sign of the area goes so that its door stands on FireRed's entry
+  tile (the face the player walks through) and each sign on FireRed's sign cell. Returns a function that gives
+  every connected part of the model its move; the importer applies it (gf2glb.convert(shift=...)).
+- shared_edge(): the cells two connected maps share along their edge, and which of them are open in both.
+- cover(): how much of each cell is covered by drawn triangles standing more than a quarter of a tile high.
+
+Positions are FireRed tiles unless named model units (100 per tile). An area model's root is (tx, tz, scale).
+"""
+import json
+import math
+import struct
+
+# Materials that make up a building (gf2glb.BUILDING_MATS) and a sign piece.
+BUILDING_MATS = ('house', 'rooftile', 'window', 'doorway', 'tile01', 'lab')
+SIGN_MATS = ('signboard',)
+# Parts of a building that are a sign in FireRed's sense (a mailbox beside a house is a FireRed sign cell).
+SIGN_NODES = ('_post',)
+DOOR_NODE = 'inndoor'
+HIGH = 0.25
+SUB = 4
+
+# Doors the rule cannot find, by map and entry tile: (door centre x, z, opening) in tiles, written by hand. Every
+# row needs a comment saying why the rule could not find it. Empty: every door of the imported areas is found.
+DOOR_CORRECTIONS = {}
+
+
+def bone_path(m, i):
+    bones, names, seen = m['bones'], [], set()
+    while 0 <= i < len(bones) and i not in seen:
+        seen.add(i)
+        names.append(bones[i]['name'] or '')
+        i = bones[i]['parent']
+    return '/'.join(reversed(names))
+
+
+def _components(n, polys):
+    parent = list(range(n))
+
+    def find(v):
+        while parent[v] != v:
+            parent[v] = parent[parent[v]]
+            v = parent[v]
+        return v
+    for f in polys:
+        for t in range(0, len(f) - 2, 3):
+            a = find(f[t])
+            for v in (f[t + 1], f[t + 2]):
+                r = find(v)
+                if r != a:
+                    parent[r] = a
+    out = {}
+    for v in range(n):
+        out.setdefault(find(v), []).append(v)
+    return sorted(out.values(), key=min)
+
+
+def parts(m, root, decode):
+    """Every connected part of the model: dict(group, first (its lowest vertex), path, mats, verts [(x, y, z) tiles],
+    centre (x, z)). Parts are named (group, first) as gf2glb.convert(shift=...) names them."""
+    tx, tz, s = root
+    out = []
+    for gi, grp in enumerate(m['groups']):
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode(mesh)
+        pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+        mats = sorted({m['materials'][p['material']]['name'] or '' for p in mesh['polys']})
+        path = bone_path(m, grp['bone'])
+        for comp in _components(n, [p['faces'] for p in mesh['polys']]):
+            vs = [pos[v] for v in comp]
+            out.append(dict(group=gi, first=min(comp), path=path, mats=mats, verts=vs,
+                            centre=(sum(v[0] for v in vs) / len(vs), sum(v[2] for v in vs) / len(vs))))
+    return out
+
+
+def _bbox(vs):
+    return (min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs))
+
+
+def doors(all_parts):
+    """The drawn doors: the parts under a node named `inndoor`, grouped into boxes (the quads of one door lie within a
+    tile of each other). Each door: centre (x, z), its box, and the side it opens to ('down' = +z, south, FireRed's
+    direction names), found as the one side of the box with no wall."""
+    quads = [p for p in all_parts if DOOR_NODE in p['path'].split('/')]
+    boxes = []
+    for q in quads:
+        b = _bbox(q['verts'])
+        for box in boxes:
+            bb = box['bbox']
+            if b[0] <= bb[1] + 0.3 and b[1] >= bb[0] - 0.3 and b[2] <= bb[3] + 0.3 and b[3] >= bb[2] - 0.3:
+                box['quads'].append(b)
+                box['bbox'] = (min(bb[0], b[0]), max(bb[1], b[1]), min(bb[2], b[2]), max(bb[3], b[3]))
+                break
+        else:
+            boxes.append(dict(bbox=b, quads=[b]))
+    out = []
+    for box in boxes:
+        x0, x1, z0, z1 = box['bbox']
+        flat = 0.02
+        sides = {'left': any(abs(q[1] - q[0]) < flat and abs(q[0] - x0) < flat for q in box['quads']),
+                 'right': any(abs(q[1] - q[0]) < flat and abs(q[0] - x1) < flat for q in box['quads']),
+                 'up': any(abs(q[3] - q[2]) < flat and abs(q[2] - z0) < flat for q in box['quads']),
+                 'down': any(abs(q[3] - q[2]) < flat and abs(q[2] - z1) < flat for q in box['quads'])}
+        missing = [k for k, v in sides.items() if not v]
+        opening = missing[0] if len(missing) == 1 else 'down'
+        out.append(dict(centre=((x0 + x1) / 2, (z0 + z1) / 2), bbox=box['bbox'], opening=opening, found=len(missing) == 1))
+    return out
+
+
+def door_face(door):
+    """Where a door's opening is: (x, z) of the middle of its open side."""
+    x0, x1, z0, z1 = door['bbox']
+    cx, cz = door['centre']
+    return {'down': (cx, z1), 'up': (cx, z0), 'left': (x0, cz), 'right': (x1, cz)}[door['opening']]
+
+
+def tile_face(tile, opening):
+    """The face of an entry tile the player walks through for a door opening to that side."""
+    x, z = tile
+    return {'down': (x, z + 0.5), 'up': (x, z - 0.5), 'left': (x - 0.5, z), 'right': (x + 0.5, z)}[opening]
+
+
+def entry_tiles(fm, maps):
+    """FireRed's ways into buildings on this map: the warps whose map is indoor."""
+    return [tuple(w['at']) for w in fm['warps'] if maps.get(w['map'], {}).get('indoor')]
+
+
+def _match(things, targets, limit):
+    """Pairs each thing (x, z) with a target (x, z), nearest first, one to one, within `limit` tiles."""
+    pairs = sorted(((math.hypot(a[0] - b[0], a[1] - b[1]), i, j) for i, a in enumerate(things) for j, b in enumerate(targets)))
+    used_i, used_j, out = set(), set(), {}
+    for d, i, j in pairs:
+        if d <= limit and i not in used_i and j not in used_j:
+            out[i] = j
+            used_i.add(i)
+            used_j.add(j)
+    return out
+
+
+def is_building(p):
+    return bool(p['mats']) and all(any(k in n for k in BUILDING_MATS) for n in p['mats'])
+
+
+def is_sign(p):
+    return any(k in n for n in p['mats'] for k in SIGN_MATS) or any(k in seg for seg in p['path'].split('/') for k in SIGN_NODES)
+
+
+def fit_moves(all_parts, fm, maps, map_id='', log=print):
+    """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
+    part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
+    Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
+    (shift(part) -> (dx, dz) in tiles, report dict)."""
+    found = doors(all_parts)
+    tiles = entry_tiles(fm, maps)
+    fixed = DOOR_CORRECTIONS.get(map_id, {})
+    for t, (x, z, opening) in fixed.items():
+        found = [d for d in found if math.hypot(d['centre'][0] - x, d['centre'][1] - z) > 0.5]
+        found.append(dict(centre=(x, z), bbox=(x - 0.5, x + 0.5, z - 0.5, z + 0.5), opening=opening, found=False, tile=t))
+    pairs = _match([d['centre'] for d in found], tiles, 3.0)
+    moves = []  # (door index, dx, dz)
+    report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[])
+    for i, d in enumerate(found):
+        if i not in pairs:
+            report['unmatched_doors'].append([round(c, 2) for c in d['centre']])
+            log(f'{map_id}: drawn door at {d["centre"][0]:.2f},{d["centre"][1]:.2f} has no FireRed entry tile within 3 tiles')
+            continue
+        tile = tiles[pairs[i]]
+        fx, fz = door_face(d)
+        tx, tz = tile_face(tile, d['opening'])
+        moves.append((i, tx - fx, tz - fz))
+        report['doors'].append(dict(tile=list(tile), opening=d['opening'], move=[round(tx - fx, 3), round(tz - fz, 3)]))
+    for j, t in enumerate(tiles):
+        if j not in pairs.values():
+            report['unmatched_tiles'].append(list(t))
+            log(f'{map_id}: entry tile {t} has no drawn door within 3 tiles: its building is left where the model has it')
+    # Each building group's box (all its parts), and the doors in it.
+    groups = {}
+    for p in all_parts:
+        if is_building(p) and DOOR_NODE not in p['path'].split('/') and not is_sign(p):
+            g = groups.setdefault(p['group'], [])
+            g.extend(p['verts'])
+    owner = {}
+    for gi, vs in groups.items():
+        x0, x1, z0, z1 = _bbox(vs)
+        inside = [k for k, (i, _, _) in enumerate(moves)
+                  if x0 - 0.6 <= found[i]['centre'][0] <= x1 + 0.6 and z0 - 0.6 <= found[i]['centre'][1] <= z1 + 0.6]
+        if len(inside) == 1:
+            owner[gi] = inside[0]
+    rects = {}
+    for gi, k in owner.items():
+        x0, x1, z0, z1 = _bbox(groups[gi])
+        r = rects.get(k)
+        rects[k] = (x0, x1, z0, z1) if r is None else (min(r[0], x0), max(r[1], x1), min(r[2], z0), max(r[3], z1))
+    for gi, vs in groups.items():
+        if gi not in owner and not any(r[0] - 0.3 <= c[0] <= r[1] + 0.3 and r[2] - 0.3 <= c[1] <= r[3] + 0.3
+                                       for r in rects.values() for c in [((_bbox(vs)[0] + _bbox(vs)[1]) / 2, (_bbox(vs)[2] + _bbox(vs)[3]) / 2)]):
+            b = _bbox(vs)
+            report['buildings_without_door'].append(dict(group=gi, bbox=[round(c, 2) for c in b]))
+            log(f'{map_id}: building part (group {gi}) at x {b[0]:.1f}..{b[1]:.1f} z {b[2]:.1f}..{b[3]:.1f} has no door found: left where it is')
+    # Signs: parts clustered into pieces, each piece onto the nearest FireRed sign cell.
+    sign_parts = [p for p in all_parts if is_sign(p)]
+    pieces = []
+    for p in sign_parts:
+        b = _bbox(p['verts'])
+        for piece in pieces:
+            bb = piece['bbox']
+            if b[0] <= bb[1] + 0.4 and b[1] >= bb[0] - 0.4 and b[2] <= bb[3] + 0.4 and b[3] >= bb[2] - 0.4:
+                piece['parts'].append(id(p))
+                piece['bbox'] = (min(bb[0], b[0]), max(bb[1], b[1]), min(bb[2], b[2]), max(bb[3], b[3]))
+                break
+        else:
+            pieces.append(dict(bbox=b, parts=[id(p)]))
+    cells = [tuple(p['at']) for p in fm.get('props', []) if p.get('kind') == 'sign']
+    centres = [((pc['bbox'][0] + pc['bbox'][1]) / 2, (pc['bbox'][2] + pc['bbox'][3]) / 2) for pc in pieces]
+    sign_pairs = _match(centres, cells, 2.5)
+    sign_move = {}
+    for i, pc in enumerate(pieces):
+        if i in sign_pairs:
+            cx, cz = cells[sign_pairs[i]]
+            d = (cx - centres[i][0], cz - centres[i][1])
+            report['signs'].append(dict(cell=[cx, cz], move=[round(d[0], 3), round(d[1], 3)]))
+        else:
+            d = None
+            report['unmatched_signs'].append([round(c, 2) for c in centres[i]])
+        for pid in pc['parts']:
+            sign_move[pid] = d
+
+    def shift(p):
+        if id(p) in sign_move:
+            if sign_move[id(p)] is not None:
+                return sign_move[id(p)]
+            # A sign piece with no FireRed sign cell near it stays with its building, if any.
+        if not (is_building(p) or is_sign(p)):
+            return (0.0, 0.0)
+        cx, cz = p['centre']
+        for k, r in rects.items():
+            if r[0] - 0.3 <= cx <= r[1] + 0.3 and r[2] - 0.3 <= cz <= r[3] + 0.3:
+                return moves[k][1], moves[k][2]
+        return (0.0, 0.0)
+    report['sign_cells_without_piece'] = [list(c) for j, c in enumerate(cells) if j not in sign_pairs.values()]
+    return shift, report
+
+
+def shared_edge(a, b, conn):
+    """Cells of map `a` along its edge with `b` (FireRed connection `conn` from a), each with b's cell beside it and
+    whether both are open (walkable: not 'X' and not water)."""
+    d, off = conn['direction'], conn['offset']
+    wa, ha, wb, hb = len(a['tiles'][0]), len(a['tiles']), len(b['tiles'][0]), len(b['tiles'])
+    if d in ('up', 'down'):
+        za, zb = (0, hb - 1) if d == 'up' else (ha - 1, 0)
+        pairs = [((x, za), (x - off, zb)) for x in range(wa) if 0 <= x - off < wb]
+    else:
+        xa, xb = (0, wb - 1) if d == 'left' else (wa - 1, 0)
+        pairs = [((xa, z), (xb, z - off)) for z in range(ha) if 0 <= z - off < hb]
+    out = []
+    for ca, cb in pairs:
+        open_a = a['tiles'][ca[1]][ca[0]] not in 'XW'
+        open_b = b['tiles'][cb[1]][cb[0]] not in 'XW'
+        out.append((ca, cb, open_a and open_b))
+    return out
+
+
+def edge_point(m, cell, direction):
+    """The point on the map's outer edge at an edge cell, toward `direction`."""
+    x, z = cell
+    return {'up': (x, z - 0.5), 'down': (x, z + 0.5), 'left': (x - 0.5, z), 'right': (x + 0.5, z)}[direction]
+
+
+OPPOSITE = {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}
+
+
+def tri_samples(tri):
+    (ax, _, az), (bx, _, bz), (cx, _, cz) = tri
+    out = set()
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-9:
+        return out
+    for sx in range(math.floor((min(ax, bx, cx) + 0.5) * SUB), math.ceil((max(ax, bx, cx) + 0.5) * SUB) + 1):
+        for sz in range(math.floor((min(az, bz, cz) + 0.5) * SUB), math.ceil((max(az, bz, cz) + 0.5) * SUB) + 1):
+            px, pz = (sx + 0.5) / SUB - 0.5, (sz + 0.5) / SUB - 0.5
+            l1 = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+            l2 = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+            if l1 >= 0 and l2 >= 0 and l1 + l2 <= 1:
+                out.add((sx, sz))
+    return out
+
+
+def cover(tris, ground, width, height):
+    """Share of each cell (rows of `width`) covered by triangles standing more than HIGH above the ground there.
+    `tris`: [(x, y, z) * 3] in tiles; `ground(x, z)`: the ground's height."""
+    samples = set()
+    for tri in tris:
+        top = max(v[1] for v in tri)
+        cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
+        if top - ground(cx, cz) > HIGH:
+            samples |= tri_samples(tri)
+    grid = [[0] * width for _ in range(height)]
+    for sx, sz in samples:
+        x, z = sx // SUB, sz // SUB
+        if 0 <= x < width and 0 <= z < height:
+            grid[z][x] += 1
+    return [[round(n / (SUB * SUB), 2) for n in row] for row in grid]
+
+
+# glTF reading (positions only, node transforms applied), as the game places the file
+
+def mat_mul(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+
+
+def node_matrix(n):
+    if 'matrix' in n:
+        m = n['matrix']
+        return [[m[c * 4 + r] for c in range(4)] for r in range(4)]
+    tx, ty, tz = n.get('translation', [0, 0, 0])
+    qx, qy, qz, qw = n.get('rotation', [0, 0, 0, 1])
+    sx, sy, sz = n.get('scale', [1, 1, 1])
+    r = [[1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)],
+         [2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)],
+         [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)]]
+    return [[r[0][0] * sx, r[0][1] * sy, r[0][2] * sz, tx], [r[1][0] * sx, r[1][1] * sy, r[1][2] * sz, ty],
+            [r[2][0] * sx, r[2][1] * sy, r[2][2] * sz, tz], [0, 0, 0, 1]]
+
+
+def glb_triangles(path):
+    """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin)."""
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = json.loads(b[20:20 + n])
+    bin_start = 20 + n + 8
+    def acc(i):
+        a = j['accessors'][i]; v = j['bufferViews'][a['bufferView']]
+        off = bin_start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        comp = {'SCALAR': 1, 'VEC3': 3}[a['type']]
+        fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+        size = struct.calcsize(fmt)
+        stride = v.get('byteStride', size * comp)
+        return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+    out = []
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], '') for r in roots]
+    while stack:
+        i, parent, names = stack.pop()
+        nd = j['nodes'][i]
+        m = mat_mul(parent, node_matrix(nd))
+        names = names + '/' + nd.get('name', '')
+        if 'mesh' in nd:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(p['attributes']['POSITION'])]
+                idx = [k[0] for k in acc(p['indices'])] if 'indices' in p else list(range(len(pos)))
+                for t in range(0, len(idx) - 2, 3):
+                    out.append((names, [pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]]))
+        for c in nd.get('children', []):
+            stack.append((c, m, names))
+    return out
+
+
+
+
+# Line pieces: a fence or a sign is thin by nature, so it shows its cell by standing in it, not by covering half
+# of it (decision of the world fixes: WR-2's "half covered" is for trees, walls and buildings).
+FENCES = (0xe7, 0xec, 0xed, 0x284, 0x287)  # scenery_fit.rs FENCES
+REACH = 2.0  # scenery_fit.rs REACH
+
+
+def fence_runs(fm):
+    """FireRed's fence runs (scenery_fit::runs): rows first; a lone cell is a row unless fence goes on above or
+    below it. Each run: (along_x, line, from, to)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    def fence(x, z):
+        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (fm['cells'][z * w + x] & 0x3ff) in FENCES
+    out = []
+    for z in range(h):
+        x = 0
+        while x < w:
+            if fence(x, z):
+                start = x
+                while x + 1 < w and fence(x + 1, z):
+                    x += 1
+                lone = start == x and (fence(x, z - 1) or fence(x, z + 1))
+                if not lone:
+                    out.append((True, z, start, x))
+            x += 1
+    def in_row(x, z):
+        return any(r[0] and r[1] == z and r[2] <= x <= r[3] for r in out)
+    for x in range(w):
+        z = 0
+        while z < h:
+            if fence(x, z) and not in_row(x, z):
+                start = z
+                while z + 1 < h and fence(x, z + 1) and not in_row(x, z + 1):
+                    z += 1
+                out.append((False, x, start, z))
+            z += 1
+    return out
+
+
+def best_run(part, runs):
+    """scenery_fit::best_run: the run a fence part (along_x, line, start, end) is fitted onto, or None."""
+    best = None
+    for i, r in enumerate(runs):
+        if r[0] != part[0]:
+            continue
+        a, b = r[2] - 0.5, r[3] + 0.5
+        gap = a - part[3] if part[3] < a else (part[2] - b if part[2] > b else 0.0)
+        d = gap + abs(r[1] - part[1])
+        if d <= REACH and (best is None or d < best[0]):
+            best = (d, i)
+    return None if best is None else best[1]
+
+
+def line_pieces(fm, node_tris):
+    """The cells a fence or a sign of the area shows (as the game places them: scenery_fit fits each fence mesh onto
+    its FireRed run; a sign stands on its cell). `node_tris`: [(node path, triangle)] of the area's scenes."""
+    boxes = {}
+    for path, tri in node_tris:
+        name = path.lower()
+        kind = 'fence' if 'fence' in name else ('sign' if ('signboard' in name or any(k in name for k in SIGN_NODES)) else None)
+        if kind is None:
+            continue
+        t = [min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri)]
+        # A fence is fitted mesh by mesh (scenery_fit); a node may hold several signs (two mailboxes), each a
+        # cluster of its own.
+        pieces = boxes.setdefault((kind, path), [])
+        if kind == 'fence':
+            if not pieces:
+                pieces.append(list(t))
+            near = pieces[0]
+        else:
+            near = next((b for b in pieces if t[0] <= b[1] + 0.3 and t[1] >= b[0] - 0.3 and t[2] <= b[3] + 0.3 and t[3] >= b[2] - 0.3), None)
+            if near is None:
+                pieces.append(list(t))
+                near = pieces[-1]
+        near[0], near[1], near[2], near[3] = min(near[0], t[0]), max(near[1], t[1]), min(near[2], t[2]), max(near[3], t[3])
+    runs = fence_runs(fm)
+    cells = set()
+    signs = [tuple(p['at']) for p in fm.get('props', []) if p.get('kind') == 'sign']
+    for (kind, _), pieces in boxes.items():
+        for x0, x1, z0, z1 in pieces:
+            if kind == 'fence':
+                along_x = x1 - x0 >= z1 - z0
+                part = (along_x, (z0 + z1) / 2, x0, x1) if along_x else (along_x, (x0 + x1) / 2, z0, z1)
+                i = best_run(part, runs)
+                if i is not None:
+                    r = runs[i]
+                    cells |= {(x, r[1]) if r[0] else (r[1], x) for x in range(r[2], r[3] + 1)}
+            else:
+                cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+                cells |= {c for c in signs if abs(c[0] - cx) <= 0.5 and abs(c[1] - cz) <= 0.5}
+    return cells
+
+
+# WR-8: the same ground looks the same across a seam. The game draws FireRed's own ground (and a model's missing
+# ground) with the kit's grass picture (import_letsgo_kit.py copies it from the area's textures); a map drawn by its
+# own model has its own ground pictures and vertex colours. The edge tint is how the model's ground looks along an
+# edge against the kit grass (per colour channel, linear light): the game multiplies the kit grass by it there and
+# blends it out over the rows nearest the seam on the other side.
+KIT_GRASS = 'grass01_com'
+LG_GAIN = 0.93  # letsgo_material.rs TUNE.z: the overall gain Let's Go's field materials are drawn with
+
+
+def _linear(c):
+    c = c / 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+_mean_cache = {}
+
+
+def picture_mean(path):
+    """A picture's mean colour in linear light."""
+    if path not in _mean_cache:
+        from PIL import Image
+        img = Image.open(path).convert('RGB').resize((32, 32))
+        px = list(img.getdata())
+        _mean_cache[path] = tuple(sum(_linear(p[k]) for p in px) / len(px) for k in range(3))
+    return _mean_cache[path]
+
+
+def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, band=1.5):
+    """For each FireRed connection of a map drawn by its own model: the tint of its ground along that edge (over the
+    cells open in both maps, `band` tiles deep), against the kit grass. {direction: [r, g, b]}."""
+    import os
+    tx, tz, s = root
+    kit = picture_mean(os.path.join(texdir, KIT_GRASS + '.png'))
+    out = {}
+    for c in fm['connections']:
+        nb = maps.get(c['map'])
+        if nb is None or nb.get('indoor'):
+            continue
+        cells = [a for a, _, both in shared_edge(fm, nb, c) if both]
+        if not cells:
+            continue
+        d = c['direction']
+        def inside(x, z):
+            if d in ('up', 'down'):
+                near = any(abs(x - cx) <= 0.5 for cx, _ in cells)
+                depth = (z + 0.5) if d == 'up' else (len(fm['tiles']) - 0.5 - z)
+            else:
+                near = any(abs(z - cz) <= 0.5 for _, cz in cells)
+                depth = (x + 0.5) if d == 'left' else (len(fm['tiles'][0]) - 0.5 - x)
+            return near and 0 <= depth <= band
+        total, acc = 0.0, [0.0, 0.0, 0.0]
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode(mesh)
+            pos = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
+            nrm = cols.get(1)
+            colr = [cc[0] / 255.0 for cc in cols.get(7, [(0, 0, 0, 0)] * n)]
+            for poly in mesh['polys']:
+                mat = m['materials'][poly['material']]
+                if not is_ground(mat['name'] or '') or not (mat['shader'] or '').startswith('FieldGroundShader'):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b, cc = f[t], f[t + 1], f[t + 2]
+                    cx, cz = (pos[a][0] + pos[b][0] + pos[cc][0]) / 3, (pos[a][2] + pos[b][2] + pos[cc][2]) / 3
+                    if not inside(cx, cz):
+                        continue
+                    area = abs((pos[b][0] - pos[a][0]) * (pos[cc][2] - pos[a][2]) - (pos[cc][0] - pos[a][0]) * (pos[b][2] - pos[a][2])) / 2
+                    if area <= 0:
+                        continue
+                    tn = (nrm[a][1] + nrm[b][1] + nrm[cc][1]) / 3 if nrm else 1.0
+                    sampler, _ = choose(mat['shader'], mat, m, tn, (colr[a] + colr[b] + colr[cc]) / 3)
+                    name = tex_name(m, mat, sampler) if sampler else None
+                    path = os.path.join(texdir, name + '.png') if name else None
+                    if not path or not os.path.exists(path):
+                        continue
+                    tex = picture_mean(path)
+                    vc = [sum((cols[7][v][k] / 255.0 if 7 in cols else 1.0) for v in (a, b, cc)) / 3 for k in range(3)]
+                    for k in range(3):
+                        acc[k] += area * tex[k] * vc[k]
+                    total += area
+        if total > 0:
+            out[d] = [round(LG_GAIN * acc[k] / total / max(kit[k], 1e-4), 3) for k in range(3)]
+    return out
