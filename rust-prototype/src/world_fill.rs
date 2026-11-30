@@ -107,6 +107,42 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
     out
 }
 
+/// How far a bush filler reaches from its centre at full size (Let's Go's small tree at 0.6 is about 1.3 tiles
+/// across, with its size jitter up to 1.08).
+pub const BUSH_REACH: f32 = 0.7;
+
+/// Where a bush filler for `cell` stands and how big (1 is full size), so that it stays clear of every building's
+/// drawn box (x0, x1, z0, z1; M1: no undergrowth inside a building). It moves away from a box it would reach into, by
+/// up to 0.45 of a tile, and is made smaller when that is not enough.
+pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]]) -> (f32, f32, f32) {
+    let (mut x, mut z) = (cell.0 as f32, cell.1 as f32);
+    const SHIFT: f32 = 0.45;
+    for b in boxes {
+        let [x0, x1, z0, z1] = *b;
+        // The box beside the cell along one axis (the cell's centre is outside the box).
+        let over_z = z > z0 - BUSH_REACH && z < z1 + BUSH_REACH;
+        let over_x = x > x0 - BUSH_REACH && x < x1 + BUSH_REACH;
+        if over_z && x < x0 && x0 - x < BUSH_REACH {
+            x = (x0 - BUSH_REACH).max(cell.0 as f32 - SHIFT);
+        } else if over_z && x > x1 && x - x1 < BUSH_REACH {
+            x = (x1 + BUSH_REACH).min(cell.0 as f32 + SHIFT);
+        } else if over_x && z < z0 && z0 - z < BUSH_REACH {
+            z = (z0 - BUSH_REACH).max(cell.1 as f32 - SHIFT);
+        } else if over_x && z > z1 && z - z1 < BUSH_REACH {
+            z = (z1 + BUSH_REACH).min(cell.1 as f32 + SHIFT);
+        }
+    }
+    let gap = boxes.iter().map(|b| box_gap(x, z, b)).fold(f32::MAX, f32::min);
+    (x, z, (gap / BUSH_REACH).clamp(0.3, 1.))
+}
+
+/// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
+pub fn box_gap(x: f32, z: f32, b: &[f32; 4]) -> f32 {
+    let dx = (b[0] - x).max(x - b[1]).max(0.);
+    let dz = (b[2] - z).max(z - b[3]).max(0.);
+    dx.max(dz)
+}
+
 /// A run of ledge cells along a row: its lip runs along the run's south edge (the side one jumps down to).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LedgeRun {
@@ -115,16 +151,24 @@ pub struct LedgeRun {
     pub to: i32,
 }
 
-/// Every run of FireRed ledge cells ('L'), row by row (FireRed's Kanto ledges are jumped southward).
+/// FireRed's behaviour of a ledge jumped southward (MB_JUMP_SOUTH, include/constants/metatile_behaviors.h; 0x38 to
+/// 0x3a are the east, west and north ledges).
+pub const MB_JUMP_SOUTH: u16 = 0x3b;
+
+/// Every run of FireRed's south ledges (an 'L' cell whose behaviour is MB_JUMP_SOUTH), row by row. A ledge jumped
+/// east or west has no lip yet: a lip runs along a row's south edge only (route 4, 7, 14, 24 and Fuchsia City have
+/// side ledges).
 pub fn ledge_runs(m: &Map) -> Vec<LedgeRun> {
     let mut out = Vec::new();
+    let w = m.width();
+    let south = |x: usize, z: usize| m.tiles[z].as_bytes()[x] == b'L' && m.behaviors.get(z * w + x).copied() == Some(MB_JUMP_SOUTH);
     for (z, row) in m.tiles.iter().enumerate() {
         let b = row.as_bytes();
         let mut x = 0;
         while x < b.len() {
-            if b[x] == b'L' {
+            if south(x, z) {
                 let start = x;
-                while x + 1 < b.len() && b[x + 1] == b'L' {
+                while x + 1 < b.len() && south(x + 1, z) {
                     x += 1;
                 }
                 out.push(LedgeRun { row: z as i32, from: start as i32, to: x as i32 });
@@ -161,6 +205,25 @@ pub fn hole_fill(holes: &[bool], cols: usize, rows: usize) -> Vec<bool> {
 mod tests {
     use super::*;
 
+    /// Every map's lips: one lip cell for every south ledge cell, none for a side ledge (the world data has 49).
+    #[test]
+    fn lips_run_along_south_ledges_only() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let (mut lips, mut south, mut side) = (0, 0, 0);
+        for m in &world.maps {
+            lips += ledge_runs(m).iter().map(|r| (r.to - r.from + 1) as usize).sum::<usize>();
+            for (z, row) in m.tiles.iter().enumerate() {
+                for (x, ch) in row.bytes().enumerate() {
+                    if ch == b'L' {
+                        if m.behaviors[z * m.width() + x] == MB_JUMP_SOUTH { south += 1 } else { side += 1 }
+                    }
+                }
+            }
+        }
+        assert_eq!(lips, south, "a lip cell for each south ledge cell");
+        assert!(south > 0 && side > 0, "south {south}, side {side}");
+    }
+
     fn map(tiles: &[&str], cells: Vec<u16>) -> Map {
         let w = tiles[0].len();
         let json = serde_json::json!({
@@ -196,6 +259,21 @@ mod tests {
     }
 
     #[test]
+    fn a_bush_beside_a_building_stays_clear_of_it() {
+        // A house from x 4.5 to 9.7, z 4.35 to 7.9: the bush of cell (7, 4) behind it moves north and is smaller;
+        // one far from it stands in its cell at full size.
+        let house = [[4.5, 9.7, 4.35, 7.9]];
+        let (x, z, s) = bush_spot(Cell(7, 4), &house);
+        assert_eq!(x, 7.);
+        assert!((z - 3.65).abs() < 1e-4, "{z}");
+        assert!(z + BUSH_REACH * s <= 4.35 + 1e-4, "clear of the box: {z} {s}");
+        assert_eq!(bush_spot(Cell(1, 1), &house), (1., 1., 1.));
+        // Beside the box's east side.
+        let (x, _, s) = bush_spot(Cell(10, 6), &house);
+        assert!(x - BUSH_REACH * s >= 9.7 - 1e-4, "{x} {s}");
+    }
+
+    #[test]
     fn fence_cells_take_the_fence_along_their_run() {
         let fence = 0x284 | 1 << 10;
         let m = map(&["XXX", "..X", "..X"], vec![fence, fence, fence, 1, 1, fence, 1, 1, fence]);
@@ -206,8 +284,12 @@ mod tests {
 
     #[test]
     fn ledge_runs_and_hole_fill() {
-        let m = map(&["XLLX.L"], vec![1; 6]);
+        let mut m = map(&["XLLX.L"], vec![1; 6]);
+        m.behaviors = vec![0, MB_JUMP_SOUTH, MB_JUMP_SOUTH, 0, 0, MB_JUMP_SOUTH];
         assert_eq!(ledge_runs(&m), vec![LedgeRun { row: 0, from: 1, to: 2 }, LedgeRun { row: 0, from: 5, to: 5 }]);
+        // A ledge jumped east is no south run.
+        m.behaviors[5] = MB_JUMP_SOUTH - 3;
+        assert_eq!(ledge_runs(&m), vec![LedgeRun { row: 0, from: 1, to: 2 }]);
         // One hole in a 3x3 grid fills itself and every sample round it.
         let mut holes = vec![false; 9];
         holes[0] = true;

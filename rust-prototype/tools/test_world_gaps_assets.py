@@ -8,6 +8,7 @@ Over every imported outdoor map:
 - no seam has a gap or a step over a hundredth of a tile on the cells open in both maps;
 - every drawn door stands within a tenth of a tile of its entry tile's face;
 - every map drawn by its own model lists its holes (the game draws ground there);
+- no filler's centre lies within a house's or lab's ground footprint (the area model's drawn box, or the kit's prop);
 - the lists (a) blocked tiles nothing shows, (a') open tiles that look blocked, doors not known from the files, and
   ledges without a lip or a drop are no longer than tools/world_gaps_known.json says (the kit maps, W2), and empty
   for any map it does not name: a map added later fails until it passes;
@@ -58,6 +59,27 @@ def check(rep, known, scenery, assets):
             h = json.load(open(os.path.join(assets, e['heights']), encoding='utf-8'))
             if 'holes' not in h:
                 bad.append(f"{i}: drawn by its own model and its holes are not listed")
+    # M1: no filler stands inside a building: its centre is never within a house's or lab's ground footprint, and a
+    # bush's reach (world_fill.rs BUSH_REACH at its size) stays clear of it.
+    for i, m in rep['maps'].items():
+        for f in m['filled']:
+            x, z = f.get('at', f['tile'])
+            reach = r.BUSH_REACH * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0
+            for b in m['buildings']:
+                if r.box_gap(x, z, b) < reach - 1e-3 or (b[0] <= x <= b[1] and b[2] <= z <= b[3]):
+                    bad.append(f"{i}: a {f['kind']} filler of {f['tile']} at {[x, z]} reaches into a building ({b})")
+    # ... and the game's own input says so: under a building's footprint the height file's cover keeps a blocked cell
+    # from a filler (world_fill.rs fills a blocked cell under half covered).
+    for i, e in scenery.items():
+        h = json.load(open(os.path.join(assets, e['heights']), encoding='utf-8'))
+        m = rep['maps'][i]
+        world = json.load(open(os.path.join(ROOT, 'data', 'world.json'), encoding='utf-8'))
+        fm = next(x for x in world['maps'] if x['id'] == i)
+        sys.path.insert(0, os.path.join(HERE, 'letsgo'))
+        import world_fit
+        for x, z in sorted(world_fit.building_cells(fm, m['buildings'])):
+            if fm['tiles'][z][x] == 'X' and h.get('cover') and h['cover'][z][x] < 0.5:
+                bad.append(f"{i}: the game would stand a filler at {[x, z]}, a cell its building shows (cover {h['cover'][z][x]})")
     own = {(i, tuple(b['tile'])) for i, m in rep['maps'].items() for b in m['blocked_not_drawn']}
     for spot in [('pallet', (11, 0)), ('pallet', (11, 1)), ('route1', (22, 31)), ('route1', (23, 31))]:
         if spot in own:

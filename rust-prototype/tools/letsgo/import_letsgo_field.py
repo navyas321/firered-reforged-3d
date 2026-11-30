@@ -218,8 +218,11 @@ def main(romfs, out, work):
         g = heights
         heights['cover'] = world_fit.cover([t for p, t in node_tris if not world_fit.walk_through(p)],
                                            lambda x, z, g=g: terrain.sample(g['res'], g['grid'], x, z), w, h)
-        # A fence the game fits onto its run, and a sign on its cell, show their cells (world_fit.line_pieces).
-        for x, z in world_fit.line_pieces(fm, node_tris):
+        # A fence the game fits onto its run, and a sign on its cell, show their cells (world_fit.line_pieces); so do
+        # the buildings over their own footprints (world_fit.building_cells).
+        mat_tris = [t for e in entries for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
+        heights['buildings'] = world_fit.building_boxes(mat_tris)
+        for x, z in world_fit.line_pieces(fm, node_tris) | world_fit.building_cells(fm, heights['buildings']):
             heights['cover'][z][x] = 1.0
         json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
         manifest[mid] = dict(scenes=entries, overlay=cfg['overlay'], heights='letsgo/%s_height.json' % mid,

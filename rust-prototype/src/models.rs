@@ -459,12 +459,18 @@ pub(super) struct Heights {
     /// WR-8: how the area's own ground looks along each of the map's edges against the kit grass (by FireRed
     /// direction: "up", "down", "left", "right"; linear colour factors), for a map drawn by its own model.
     pub edge_tints: HashMap<String, [f32; 3]>,
+    /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
+    pub buildings: Vec<[f32; 4]>,
 }
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new() }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![] }
+    }
+    /// The lowest ground of the height map.
+    pub fn lowest(&self) -> f32 {
+        self.grid.iter().copied().fold(f32::MAX, f32::min)
     }
     /// Samples along x (the grid's row length).
     pub fn columns(&self) -> usize {
@@ -622,6 +628,9 @@ fn load_scenery(server: &AssetServer) -> Scenery {
             let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
                 .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
                 .collect();
+            let buildings = h["buildings"].as_array().into_iter().flatten()
+                .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
+                .collect();
             if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
                 let n = grid.len();
                 let cells = num("width") * num("height");
@@ -630,6 +639,7 @@ fn load_scenery(server: &AssetServer) -> Scenery {
                     holes: if holes.len() == n { holes } else { vec![] },
                     cover: if cover.len() == cells { cover } else { vec![] },
                     edge_tints,
+                    buildings,
                 });
             }
         }

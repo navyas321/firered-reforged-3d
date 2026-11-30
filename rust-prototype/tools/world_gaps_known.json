@@ -37,8 +37,8 @@
    "blocked_not_drawn": 10,
    "open_looks_blocked": 22,
    "doors_not_known": 1,
-   "ledges_without_lip": 186,
-   "ledges_without_drop": 186
+   "ledges_without_lip": 160,
+   "ledges_without_drop": 160
   },
   "mt_moon_b2f": {
    "ledges_without_lip": 66,
@@ -52,8 +52,8 @@
    "ledges_without_drop": 19
   },
   "route24": {
-   "ledges_without_lip": 20,
-   "ledges_without_drop": 20
+   "ledges_without_lip": 14,
+   "ledges_without_drop": 14
   },
   "route25": {
    "blocked_not_drawn": 2,
@@ -102,8 +102,8 @@
   "route7": {
    "blocked_not_drawn": 1,
    "doors_not_known": 2,
-   "ledges_without_lip": 18,
-   "ledges_without_drop": 18
+   "ledges_without_lip": 12,
+   "ledges_without_drop": 12
   },
   "route8": {
    "doors_not_known": 2,
@@ -132,8 +132,8 @@
   "route14": {
    "blocked_not_drawn": 10,
    "open_looks_blocked": 58,
-   "ledges_without_lip": 6,
-   "ledges_without_drop": 6
+   "ledges_without_lip": 5,
+   "ledges_without_drop": 5
   },
   "route15": {
    "open_looks_blocked": 131,
@@ -144,8 +144,8 @@
   "fuchsia": {
    "blocked_not_drawn": 10,
    "doors_not_known": 11,
-   "ledges_without_lip": 20,
-   "ledges_without_drop": 20
+   "ledges_without_lip": 10,
+   "ledges_without_drop": 10
   },
   "safari_zone_center": {
    "doors_not_known": 4

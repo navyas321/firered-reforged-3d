@@ -336,7 +336,7 @@ def node_matrix(n):
             [r[2][0] * sx, r[2][1] * sy, r[2][2] * sz, tz], [0, 0, 0, 1]]
 
 
-def glb_triangles(path):
+def glb_triangles(path, materials=False):
     """[(node name path, [(x, y, z) * 3])] for every triangle, in the file's world (no map origin)."""
     b = open(path, 'rb').read()
     n = struct.unpack_from('<I', b, 12)[0]
@@ -364,7 +364,12 @@ def glb_triangles(path):
                 pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(p['attributes']['POSITION'])]
                 idx = [k[0] for k in acc(p['indices'])] if 'indices' in p else list(range(len(pos)))
                 for t in range(0, len(idx) - 2, 3):
-                    out.append((names, [pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]]))
+                    tri = [pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]]
+                    if materials:
+                        mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                        out.append((names, mat.split('|')[0], tri))
+                    else:
+                        out.append((names, tri))
         for c in nd.get('children', []):
             stack.append((c, m, names))
     return out
@@ -548,4 +553,42 @@ def edge_tints(m, root, fm, maps, texdir, decode, choose, tex_name, is_ground, b
                     total += area
         if total > 0:
             out[d] = [round(LG_GAIN * acc[k] / total / max(kit[k], 1e-4), 3) for k in range(3)]
+    return out
+
+
+# M1 (build session's review): a building's drawn box is its model's footprint on the ground, overhangs included. A
+# cell whose centre it holds, and a cell of FireRed's own house or lab it reaches into, is shown by the building, and no
+# filler stands there.
+BUILDING_MIN_AREA = 1.0  # tiles: a smaller cluster of building parts (a mailbox) is no building
+
+
+def building_boxes(mat_tris):
+    """The ground footprints (x0, x1, z0, z1) of the buildings drawn by an area's scenes: triangles of building
+    materials (BUILDING_MATS) clustered by touching boxes. `mat_tris`: [(node path, material, triangle)]."""
+    boxes = []
+    for _, mat, tri in mat_tris:
+        if not mat or not any(k in mat for k in BUILDING_MATS):
+            continue
+        b = [min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri)]
+        hit = [o for o in boxes if b[0] <= o[1] + 0.05 and b[1] >= o[0] - 0.05 and b[2] <= o[3] + 0.05 and b[3] >= o[2] - 0.05]
+        for o in hit:
+            boxes.remove(o)
+            b = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3])]
+        boxes.append(b)
+    return [tuple(round(v, 3) for v in b) for b in boxes if (b[1] - b[0]) * (b[3] - b[2]) >= BUILDING_MIN_AREA]
+
+
+def building_cells(fm, boxes):
+    """The cells the buildings show: each whose centre a box holds, and each cell of FireRed's house and lab props that
+    a box reaches into (the building stands on its own cells, WR-3)."""
+    out = set()
+    props = [p for p in fm.get('props', []) if p.get('kind') in ('house', 'lab')]
+    for z in range(len(fm['tiles'])):
+        for x in range(len(fm['tiles'][0])):
+            for x0, x1, z0, z1 in boxes:
+                if x0 <= x <= x1 and z0 <= z <= z1:
+                    out.add((x, z))
+                elif (x0 < x + 0.5 and x1 > x - 0.5 and z0 < z + 0.5 and z1 > z - 0.5) and any(
+                        p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props):
+                    out.add((x, z))
     return out

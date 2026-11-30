@@ -1041,8 +1041,10 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
                 continue;
             }
+            // Each corner from its own index, so a quad's right edge is its neighbour's left edge to the last bit
+            // (x0 + step drifted from the next quad's x0 and left hairline cracks at a grazing look, M2).
             let (mut x0, mut z0) = (i as f32 * step - 0.5 - BEYOND, j as f32 * step - 0.5);
-            let (mut x1, mut z1) = (x0 + step, z0 + step);
+            let (mut x1, mut z1) = ((i + 1) as f32 * step - 0.5 - BEYOND, (j + 1) as f32 * step - 0.5);
             if only.is_some() {
                 // Ground drawn for a model's holes reaches a little past the map's edge, under the neighbour's
                 // ground (a hair lower), so no crack of sky shows along the seam.
@@ -1125,6 +1127,68 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
     spawn_ground(c, a, meshes, m, g, Some(&fill), 0.012, tint, beyond);
 }
+/// WR-9 (build session's review, M2): no view goes through the world. An area model is a shell: where its
+/// pieces meet the ground the game draws (a planter's open end over the ground drawn for its holes) a slit can open
+/// into its inside, and through it the clear colour showed as sky. Under every map drawn from a Let's Go area lies an
+/// earth floor below its lowest ground (and below any pond's bed), reaching as far past the map as the border fill
+/// (S2) and a few tiles more, so a slit, or a crack where two grounds of different resolution meet, shows earth.
+///
+/// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
+/// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
+/// this ground's finer steps at a ledge: there the line of sight went out under the fill at a shallow angle.
+fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool) {
+    /// How far under the lowest ground of the height map the floor lies (a pond's bed is about two tiles down).
+    const DEPTH: f32 = 2.5;
+    /// Under ground the game draws itself: how far under its lowest corner in each tile.
+    const UNDER: f32 = 0.35;
+    const WIDER_OWN: i32 = 12;
+    if own {
+        let (w, h) = (m.width() as i32, m.height() as i32);
+        let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        let at = |x: f32, z: f32| g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
+        // One height per tile corner (the lowest ground within a tile of it), shared by the four quads round it, so
+        // the floor has no steps to see through.
+        let corner = |x: i32, z: i32| {
+            let (cx, cz) = (x as f32 - 0.5, z as f32 - 0.5);
+            let mut low = f32::MAX;
+            for k in 0..=4 {
+                for l in 0..=4 {
+                    low = low.min(at(cx - 1. + k as f32 * 0.5, cz - 1. + l as f32 * 0.5));
+                }
+            }
+            low - UNDER
+        };
+        for z in -WIDER_OWN..h + WIDER_OWN {
+            for x in -WIDER_OWN..w + WIDER_OWN {
+                let first = pos.len() as u32;
+                for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
+                    pos.push([(x + dx) as f32 - 0.5, corner(x + dx, z + dz), (z + dz) as f32 - 0.5]);
+                    uv.push([(x + dx) as f32, (z + dz) as f32]);
+                }
+                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+        }
+        let n = pos.len();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+        return;
+    }
+    let y = g.lowest() - DEPTH;
+    /// Tiles past the map's edge: the border fill's 8, and 4 more for a slit's line of sight under it.
+    const WIDER: f32 = 12.;
+    let (x0, z0, x1, z1) = (-0.5 - WIDER, -0.5 - WIDER, m.width() as f32 - 0.5 + WIDER, m.height() as f32 - 0.5 + WIDER);
+    let points = [[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]];
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.to_vec())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+}
 /// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
 /// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
 fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g: Option<&models::Heights>, kit_pass: bool) {
@@ -1132,16 +1196,25 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     let trees: Vec<Vec2> = g.map(|g| g.trees.clone()).unwrap_or_default();
     let cover = |x: i32, z: i32| g.map_or(0., |g| g.covered(x, z));
     let ground = |x: f32, z: f32| g.map_or(0., |g| g.at(x, z));
+    // The buildings' drawn boxes: the area's own (the import measures them), or the kit's house and lab props.
+    let boxes: Vec<[f32; 4]> = match g {
+        Some(g) if !g.buildings.is_empty() => g.buildings.clone(),
+        _ => m.props.iter().filter(|p| ["house", "lab"].contains(&p.kind.as_str()))
+            .map(|p| [p.at.0 as f32 - 0.5, (p.at.0 + p.size.0) as f32 - 0.5, p.at.1 as f32 - 0.5, (p.at.1 + p.size.1) as f32 - 0.5]).collect(),
+    };
     for (cell, kind) in super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass && g.is_some()) {
         let (x, z) = (cell.0 as f32, cell.1 as f32);
         let at = Vec3::new(x, ground(x, z), z);
         match kind {
             Filler::Bush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
+                // M1: clear of every building (world_fill::bush_spot).
+                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes);
+                let at = Vec3::new(bx, ground(bx, bz), bz);
                 match &a.kit_bush {
                     // Let's Go's small tree at 0.6: about 1.3 tiles across and 1.2 high, so neighbours join.
-                    Some(bush) => piece(c, bush, at, seed, 0.6, 0.01),
-                    None => piece(c, &a.kit_tree, at, seed, 0.42, 0.01),
+                    Some(bush) => piece(c, bush, at, seed, 0.6 * size, 0.01),
+                    None => piece(c, &a.kit_tree, at, seed, 0.42 * size, 0.01),
                 }
             }
             Filler::Fence { along_x } => {
@@ -1820,6 +1893,9 @@ pub(super) fn rebuild(
             // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
             if lg && kit.ready {
+                if let Some(g) = ground {
+                    spawn_floor(&mut c, &a, &mut meshes, map, g, own);
+                }
                 if let (false, Some(g)) = (overlay, ground) {
                     // The ground of the map beside this one at a point of this map's frame.
                     let beyond = |x: f32, z: f32| {
