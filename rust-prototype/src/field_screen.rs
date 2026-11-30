@@ -66,6 +66,8 @@ pub(super) struct Field {
     before_actors: Option<Actors>,
     actor_time: f64,
     script_label: String,
+    /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
+    pub(super) money_box: bool,
     pub encounter_data: firered_native_prototype::encounter::Data,
     pub last_step_cell: Option<(String, firered_native_prototype::Cell)>,
     encounters: firered_native_prototype::encounter::EncounterState,
@@ -119,6 +121,7 @@ impl Field {
             before_actors: None,
             actor_time: 0.,
             script_label: String::new(),
+            money_box: false,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
@@ -164,6 +167,7 @@ impl Field {
     }
     fn stop(&mut self) {
         self.vm = None;
+        self.money_box = false;
         self.waiting = None;
         self.before = None;
         self.before_game = None;
@@ -1152,6 +1156,57 @@ pub(super) fn begin_wild_battle(
     Ok(())
 }
 
+/// The line a player reads when a script ends early (Y-11).
+pub(super) const ENDS_EARLY: &str = "This part of the story is not in the game yet, so it ends here.";
+
+/// Y-11 (BL-2872-story-opening.md): a script that meets something the runner cannot do yet never strands the player.
+/// It ends where it is; what it already did stays done (never discarded); the player is free again; one plain line
+/// says so; the log names the script and what stopped it. The script does not start again on this map until the
+/// map changes (Field::blocked), so a script that starts by itself cannot loop.
+pub(super) fn end_early(field: &mut Field, session: &Session, game: &mut firered_native_prototype::Game, error: &str) {
+    let label = field.script_label.clone();
+    eprintln!("Original field script ended early (Y-11) at {label}: {error}");
+    field.blocked.insert(label);
+    field.stop();
+    mirror(session, game);
+    game.script_locked = false;
+    game.dialogue = Some(("Original field script".into(), vec![ENDS_EARLY.into()], 0));
+}
+
+/// GetLeadMonFriendship's bands (field_specials.c:163).
+fn friendship_band(f: u8) -> u16 {
+    match f {
+        255 => 6,
+        200.. => 5,
+        150.. => 4,
+        100.. => 3,
+        50.. => 2,
+        1.. => 1,
+        0 => 0,
+    }
+}
+
+/// Daisy's massage (field_specials.c:2075): AdjustFriendship(FRIENDSHIP_EVENT_MASSAGE) as pokemon.c:5440-5506 has
+/// it: +3 at every level, times 1.5 rounded down with a SOOTHE BELL (HOLD_EFFECT_FRIENDSHIP_UP), one more in a
+/// LUXURY BALL, at most 255. FireRed's one more when it was met where it is now (MON_DATA_MET_LOCATION) is left
+/// out: the save keeps no met place.
+fn massage(data: &firered_native_prototype::core::Data, m: &mut firered_native_prototype::core::Pokemon) {
+    let bell = data.ids.get("ITEM_SOOTHE_BELL").is_some_and(|&i| i == m.held_item);
+    let luxury = data.ids.get("ITEM_LUXURY_BALL").is_some_and(|&i| i == m.poke_ball);
+    let delta: u16 = if bell { 150 * 3 / 100 } else { 3 };
+    m.friendship = (u16::from(m.friendship) + delta + u16::from(luxury)).min(255) as u8;
+}
+
+/// A party Pokemon's name as FireRed shows it: its nickname, else its kind's name.
+fn mon_name(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    m.nickname.clone().unwrap_or_else(|| {
+        data.ids
+            .iter()
+            .find(|(k, v)| **v == m.species && k.starts_with("SPECIES_"))
+            .map_or(String::new(), |(k, _)| k.trim_start_matches("SPECIES_").to_string())
+    })
+}
+
 fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
     if session.state.events.flag_get(0x230) {
         game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
@@ -1384,6 +1439,10 @@ pub(super) fn update(
             let map = simulation.world.map(&simulation.game.map);
             let behavior = map.behavior(simulation.game.position);
             let secret_base = map.source.contains("SecretBase_");
+            if let Err(e) = session.state.massage_step() {
+                session.error = format!("Original step counter unavailable: {e}");
+                return;
+            }
             if !firered_native_prototype::encounter::forced_movement(behavior) {
                 let poison = match session.state.field_poison_step(secret_base) {
                     Ok(result) => result,
@@ -1819,6 +1878,23 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::Door { .. } | Host::ShowMonPic { .. } | Host::HideMonPic => {}
+                    Host::MoneyBox(shown) => field.money_box = shown,
+                    Host::SetMetatile { x, y, metatile, impassable } => {
+                        let here = simulation.game.map.clone();
+                        if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                            m.set_metatile(firered_native_prototype::Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                            simulation.dirty = true;
+                        }
+                    }
+                    // The shop's screen is S-6's; until it is in, the clerk's free POKe BALLS (Service::Balls), said
+                    // and waited for as the shop would be.
+                    Host::Pokemart(_) => {
+                        let lines = top_up_balls(&mut session);
+                        simulation.game.dialogue = Some((field.name.clone(), lines, 0));
+                        field.message_ack = false;
+                        field.waiting = Some(Host::WaitButton);
+                        return Ok(());
+                    }
                     Host::WaitState => {}
                     Host::Warp {
                         map: number,
@@ -1977,6 +2053,61 @@ pub(super) fn update(
                             session.state.events.var_set(0x8004, first as u16)?;
                             session.state.events.var_set(0x8005, second as u16)?;
                         }
+                        // S-2: the party specials of the first part (FireRed's src/field_specials.c, party_menu_specials.c).
+                        // ChoosePartyMon (party_menu_specials.c:14) opens the party screen and the script waits; the
+                        // field has no chooser yet, so the choice is FireRed's own "nothing chosen" (PARTY_SIZE), the
+                        // way every script that asks already handles (Daisy: "goto_if_ge VAR_0x8004, PARTY_SIZE").
+                        "ChoosePartyMon" => {
+                            session.state.events.var_set(0x8004, 6)?;
+                        }
+                        // GetPartyMonSpecies (field_specials.c:524): the species of party slot 0x8004.
+                        "GetPartyMonSpecies" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let species = session.state.party.get(slot).map_or(0, |m| m.species);
+                            session.state.events.var_set(destination.unwrap_or(0x800d), species)?;
+                        }
+                        // BufferMonNickname (field_specials.c:1671): slot 0x8004's name into the first string.
+                        "BufferMonNickname" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let name = session.state.party.get(slot).map(|m| mon_name(&session.data, m)).unwrap_or_default();
+                            if let Some(vm) = field.vm.as_mut() {
+                                vm.strings[0] = name;
+                            }
+                        }
+                        // GetLeadMonFriendship (field_specials.c:163): the lead's friendship in seven bands.
+                        "GetLeadMonFriendship" => {
+                            let band = friendship_band(session.state.party.first().map_or(0, |m| m.friendship));
+                            session.state.events.var_set(destination.unwrap_or(0x800d), band)?;
+                        }
+                        // DaisyMassageServices (field_specials.c:2075): FRIENDSHIP_EVENT_MASSAGE on slot 0x8004
+                        // (pokemon.c AdjustFriendship: +3 at every level, half again with a SOOTHE BELL, one more in
+                        // a LUXURY BALL) and the massage's step counter back to 0.
+                        "DaisyMassageServices" => {
+                            let slot = usize::from(session.state.events.var_get(0x8004)?);
+                            let Session { data, state, .. } = &mut *session;
+                            if let Some(m) = state.party.get_mut(slot) {
+                                massage(data, m);
+                            }
+                            // VAR_MASSAGE_COOLDOWN_STEP_COUNTER (include/constants/vars.h).
+                            session.state.events.var_set(0x4025, 0)?;
+                        }
+                        // Named no-ops (O-17, Y-11): known and harmless, each said in FireRed's file.
+                        // DisableMsgBoxWalkaway, SetWalkingIntoSignVars (script.c:245, 260): the message box's walk-away
+                        // rule, not drawn here. SetHelpContextForMap, Script_SetHelpContext (help_system.c:1859, 1790):
+                        // the help system (O-17). Open/CloseMuseumFossilPic (script_menu.c:1151, 1184): the fossil's
+                        // picture window, not drawn yet. AnimatePcTurnOn/Off (field_specials.c:212, 286): the PC
+                        // screen's light. BedroomPC (player_pc.c:151): the bedroom's item PC, "not yet" in 0.10.0's
+                        // notes. ChangeBoxPokemonNickname (field_specials.c:1629): the naming screen; the name stays.
+                        "DisableMsgBoxWalkaway"
+                        | "SetWalkingIntoSignVars"
+                        | "SetHelpContextForMap"
+                        | "Script_SetHelpContext"
+                        | "OpenMuseumFossilPic"
+                        | "CloseMuseumFossilPic"
+                        | "AnimatePcTurnOn"
+                        | "AnimatePcTurnOff"
+                        | "BedroomPC"
+                        | "ChangeBoxPokemonNickname" => {}
                         "NullFieldSpecial"
                         | "PlayTrainerEncounterMusic"
                         | "ShowTrainerIntroSpeech"
@@ -1995,27 +2126,7 @@ pub(super) fn update(
         Ok(())
     })();
     if let Err(error) = result {
-        let label = field.script_label.clone();
-        field.blocked.insert(label);
-        eprintln!("Original field adapter: {error}");
-        // An unsupported subsystem must not leave a half-completed reward/story event.
-        if let Some(before) = field.before.take() {
-            session.state = before;
-        }
-        if let Some(before) = field.before_game.take() {
-            simulation.game = before;
-        }
-        if let Some(before) = field.before_actors.take() {
-            field.actors = before;
-        }
-        field.stop();
-        mirror(&session, &mut simulation.game);
-        simulation.game.script_locked = false;
-        simulation.game.dialogue = Some((
-            "Original field script".into(),
-            vec!["This event is not ported yet. Its state changes were discarded.\nTurn off STORY SCRIPTS in OPTION (ADVANCED) to use the exploration fixture.".into()],
-            0,
-        ));
+        end_early(&mut field, &session, &mut simulation.game, &error);
     }
     if !field.actors.map.is_empty() {
         let old: Vec<_> = simulation
@@ -2673,7 +2784,7 @@ pub(super) fn replay(
                 } else if simulation.game.dialogue.is_some() {
                     fail = Some("Repeat sign-lady event failed");
                 } else {
-                    // Exercise automatic original coordinate dispatch and explicit rollback
+                    // Exercise automatic original coordinate dispatch and the safe end (Y-11)
                     // at Oak's still-unported Fame Checker boundary.
                     simulation.game.position = firered_native_prototype::Cell(13, 1);
                     simulation.game.facing = firered_native_prototype::Cell(0, -1);
@@ -2683,14 +2794,11 @@ pub(super) fn replay(
                 }
             }
             3 if !field.active() && simulation.game.dialogue.is_some() => {
-                if simulation.game.script_locked
-                    || simulation.game.position != firered_native_prototype::Cell(13, 1)
-                    || session.state.events.var_get(0x4050).unwrap_or(99) != 0
-                    || !session.state.events.flag_get(2)
-                {
-                    fail = Some("Coordinate failure rollback failed");
+                let ended = simulation.game.dialogue.as_ref().is_some_and(|(_, pages, _)| pages.first().map(String::as_str) == Some(ENDS_EARLY));
+                if simulation.game.script_locked || !ended || !session.state.events.flag_get(2) {
+                    fail = Some("Coordinate script's safe end failed");
                 } else {
-                    let _=crate::smoke_report::write(&replay.path,serde_json::json!({"passed":true,"sign_lady_first_and_repeat":true,"actor_step_and_template":true,"map_transition":true,"coordinate_dispatch_and_rollback":true,"frames":replay.frame}).to_string());
+                    let _=crate::smoke_report::write(&replay.path,serde_json::json!({"passed":true,"sign_lady_first_and_repeat":true,"actor_step_and_template":true,"map_transition":true,"coordinate_dispatch_and_safe_end":true,"frames":replay.frame}).to_string());
                     replay.active = false;
                     exit.write(AppExit::Success);
                 }
@@ -2928,6 +3036,47 @@ mod trainer_battle_tests {
     /// to its party slot exactly as a switch made in the battle's own flow does (one write-back, Mon::sync_to_pokemon):
     /// the same party record either way, and the one dragged in is the one in battle. On the trainer's side the one
     /// that left goes back on the bench in its party place and the dragged-in one leaves the bench.
+    /// S-2: GetLeadMonFriendship's seven bands and Daisy's massage (FireRed's numbers).
+    #[test]
+    fn the_lead_s_friendship_bands_and_daisy_s_massage() {
+        let bands: Vec<u16> = [0, 1, 49, 50, 99, 100, 149, 150, 199, 200, 254, 255].map(friendship_band).to_vec();
+        assert_eq!(bands, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6]);
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        let start = mon.friendship;
+        massage(&session.data, &mut mon);
+        assert_eq!(mon.friendship, start + 3);
+        mon.held_item = session.data.ids["ITEM_SOOTHE_BELL"];
+        mon.poke_ball = session.data.ids["ITEM_LUXURY_BALL"];
+        massage(&session.data, &mut mon);
+        assert_eq!(mon.friendship, start + 3 + 4 + 1);
+        mon.friendship = 254;
+        massage(&session.data, &mut mon);
+        assert_eq!(mon.friendship, 255);
+    }
+    /// Y-11: a script the runner cannot finish ends safely: what it did stays done, the player is free, one plain
+    /// line is shown and the script is not started again on this map.
+    #[test]
+    fn a_script_that_cannot_finish_ends_safely_keeping_what_it_did() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.script_label = "PalletTown_EventScript_Test".into();
+        field.before = Some(session.state.clone());
+        // What the script did before it stopped: a flag set and money paid.
+        session.state.events.flag_set(0x2a0);
+        let money = session.state.money;
+        session.state.add_money(50);
+        game.script_locked = true;
+        end_early(&mut field, &session, &mut game, "Unported original command signmsg");
+        assert!(session.state.events.flag_get(0x2a0) && session.state.money == money + 50, "kept");
+        assert!(!game.script_locked && !field.active() && field.before.is_none());
+        assert_eq!(game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![ENDS_EARLY.to_string()]));
+        assert!(field.blocked.contains("PalletTown_EventScript_Test"));
+    }
     #[test]
     fn a_forced_switch_writes_back_as_a_chosen_one() {
         let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();

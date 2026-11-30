@@ -439,6 +439,31 @@ impl Map {
     pub fn elevation(&self, p: Cell) -> u8 {
         (self.cell(p) >> 12) as u8
     }
+    /// setmetatile (scrcmd.c ScrCmd_setmetatile, fieldmap.c MapGridSetMetatileIdAt): the cell's metatile and its
+    /// collision bits replaced, its elevation kept. Its behavior stays the imported one (the world carries no tileset
+    /// table); its letter follows tools/import_world.py's rule. A cell outside the map is left as it is.
+    pub fn set_metatile(&mut self, p: Cell, metatile: u16, impassable: bool) {
+        if !self.in_bounds(p) {
+            return;
+        }
+        let i = self.index(p);
+        let word = (self.cells[i] & 0xf000) | (metatile & 0x3ff) | if impassable { 0x0c00 } else { 0 };
+        self.cells[i] = word;
+        let b = self.behaviors.get(i).copied().unwrap_or(0);
+        let letter = match b {
+            0x10 | 0x11 | 0x12 | 0x15 => 'W',
+            2 => 'g',
+            0x38..=0x3b => 'L',
+            _ if (word >> 10) & 3 != 0 => 'X',
+            _ if [1, 4, 0x20, 0x21, 0x28, 0x29].contains(&(word & 0x3ff)) => 'p',
+            _ => '.',
+        };
+        if let Some(row) = self.tiles.get_mut(p.1 as usize) {
+            if let Some((at, old)) = row.char_indices().nth(p.0 as usize) {
+                row.replace_range(at..at + old.len_utf8(), &letter.to_string());
+            }
+        }
+    }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
     }
@@ -884,6 +909,20 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::load(std::path::Path::new("data/world.json")).unwrap()
+    }
+    /// S-2, setmetatile: the cell's metatile and collision change, its elevation stays; outside the map, nothing.
+    #[test]
+    fn set_metatile_changes_the_cell_and_keeps_its_elevation() {
+        let mut w = world();
+        let m = w.maps.iter_mut().find(|m| m.id == "viridian_mart").unwrap();
+        let p = Cell(1, 3);
+        let before = m.cell(p);
+        m.set_metatile(p, 0x2a5, true);
+        assert_eq!((m.cell(p) & 0xf000, m.cell(p) & 0x3ff), (before & 0xf000, 0x2a5));
+        assert!(!m.terrain_walkable(p));
+        m.set_metatile(p, 0x2a5, false);
+        assert!(m.terrain_walkable(p));
+        m.set_metatile(Cell(-1, 99), 1, true);
     }
     /// BattleSetup_GetTerrainId (design BATTLE-B0 section 1): the tile first (tall grass, sand or shallow water),
     /// then the map's type (a cave is CAVE whatever its floor, its water POND; indoor is BUILDING), then deep water

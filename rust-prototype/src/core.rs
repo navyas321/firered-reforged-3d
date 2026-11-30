@@ -1087,6 +1087,15 @@ impl State {
     pub fn remove_money(&mut self, amount: u32) {
         self.money = self.money.saturating_sub(amount);
     }
+    /// field_specials.c RunMassageCooldownStepCounter, run on every step the player takes (field_control_avatar.c
+    /// :220): Daisy's grooming cooldown (VAR_MASSAGE_COOLDOWN_STEP_COUNTER, 0x4025) counts up to 500.
+    pub fn massage_step(&mut self) -> Result<(), String> {
+        let count = self.events.var_get(0x4025)?;
+        if count < 500 {
+            self.events.var_set(0x4025, count + 1)?;
+        }
+        Ok(())
+    }
     /// field_control_avatar.c:UpdatePoisonStepCounter and
     /// field_poison.c:DoPoisonFieldEffect/FaintFromFieldPoison. The caller
     /// supplies the map-type exclusion because map headers remain importer-owned.
