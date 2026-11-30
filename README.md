@@ -172,7 +172,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after your first rival battle. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. Past Route 4 the wild Pokémon can't battle yet: their kinds and abilities come next. Trainers only battle you with the story scripts turned on (OPTION, ADVANCED). There is no shop yet. Buildings use simple stand-in furniture, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after your first rival battle. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. Past Route 4 wild battles work in part: where the Pokémon are of kinds that can't battle yet, wild battles wait for them (their kinds and abilities come next). Trainers only battle you with the story scripts turned on (OPTION, ADVANCED). There is no shop yet. Buildings use simple stand-in furniture, and there are no sound effects besides the music. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 

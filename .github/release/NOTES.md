@@ -26,7 +26,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - METRONOME, SLEEP TALK, MIRROR MOVE, TRANSFORM, SUBSTITUTE, BATON PASS, EXPLOSION, SELF-DESTRUCT, MEMENTO, PERISH SONG, CURSE, TRIPLE KICK, SPIKES, TRICK, SKETCH, CONVERSION, FOCUS PUNCH, PAY DAY, RAGE, BRICK BREAK, AROMATHERAPY, HEAL BELL and TEETER DANCE. A Pokémon that would know one of these uses its other moves until the next version, and is offered the move then.
 - Under MODERN BATTLES a move's PP is still FireRed's.
 - Moves from later games: none can be learned yet.
-- Wild battles past Route 4: the Pokémon there cannot battle yet (their kinds and abilities come next).
+- Wild battles past Route 4 work in part: where the Pokémon there are of kinds that cannot battle yet, those wait (their kinds and abilities come next).
 - Move animations and battle sound effects; two-against-two battles.
 
 ### In 0.7.6: every town reads as it plays, and people look like themselves
