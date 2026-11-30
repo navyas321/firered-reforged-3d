@@ -958,6 +958,17 @@ mod tests {
         }
     }
 
+    /// D-371, part 2: Cerulean City's and Route 25's kinds (the trainers' DROWZEE and MACHOP, Route 25's SLOWPOKE),
+    /// with their level evolutions, are battle-ready at the levels they are met.
+    #[test]
+    fn cerulean_to_route_25_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Drowzee", "Hypno", "Machop", "Machoke", "Slowpoke", "Slowbro"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {

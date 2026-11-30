@@ -38,7 +38,9 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # D-371/D-376, area by area: Mt. Moon's trainers (JOVAN, MIGUEL, the ROCKETS) and Route 4's water, with
                      # their level evolutions (N-11); their abilities are whole (D-376's batches).
                      'Grimer', 'Muk', 'Koffing', 'Weezing', 'Magnemite', 'Magneton', 'Voltorb', 'Electrode',
-                     'Tentacool', 'Tentacruel']
+                     'Tentacool', 'Tentacruel',
+                     # Cerulean City to Route 25: the trainers' DROWZEE and MACHOP, Route 25's SLOWPOKE.
+                     'Drowzee', 'Hypno', 'Machop', 'Machoke', 'Slowpoke', 'Slowbro']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
