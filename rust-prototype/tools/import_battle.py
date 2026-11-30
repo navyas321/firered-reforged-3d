@@ -62,7 +62,10 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      'Chansey', 'Pinsir', 'Tauros',
                      # SAFFRON CITY and SILPH CO. (their maps come with the next world import, BL-3016): the trainers'
                      # ALAKAZAM, MR. MIME and NIDOQUEEN.
-                     'Alakazam', 'Mr_Mime', 'Nidoqueen']
+                     'Alakazam', 'Mr_Mime', 'Nidoqueen',
+                     # Routes 19 and 20 and the SEAFOAM ISLANDS: the wild SEEL, DEWGONG and KRABBY (with KINGLER), the
+                     # trainers' CLOYSTER.
+                     'Seel', 'Dewgong', 'Krabby', 'Kingler', 'Cloyster']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in

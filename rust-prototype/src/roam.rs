@@ -1114,6 +1114,23 @@ mod tests {
         }
     }
 
+    /// D-371, part 13: Routes 19 and 20's and the SEAFOAM ISLANDS' kinds (the wild SEEL, DEWGONG, KRABBY, with
+    /// KINGLER; the trainers' CLOYSTER) are battle-ready, and so is every slot of the islands' land tables.
+    #[test]
+    fn seafoam_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Seel", "Dewgong", "Krabby", "Kingler", "Cloyster"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+        let enc = Data::source();
+        for (m, e) in enc.encounters.iter().filter(|(m, _)| m.starts_with("seafoam_islands")) {
+            if let Some(t) = e.land.as_ref() {
+                assert!(t.slots.iter().all(|s| battle_ready(&core, &battle, &s.species, s.min_level, s.max_level)), "{m}");
+            }
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {
