@@ -731,7 +731,7 @@ pub(super) fn setup(
             field_idle: entry["field_idle"].as_bool().unwrap_or(false),
             field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
             scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
-            portrait_s: portrait_moment(entry),
+            portrait_s: portrait_moment(&entry),
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
