@@ -6,18 +6,17 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.3: a workaround for a start that fails
+### What's new in 0.7.2: report a problem, and three battle fixes
 
-- **This release works around a fault; it does not fix it.** On a busy graphics card the graphics driver can drop the game just as its first picture is drawn (about one start in fifteen in our own tests with the card under load, never on an idle card), and the game closes with an error. Since 0.7.3 it then starts again by itself, once, with the same settings. If it happens a second time in a row it stays closed.
-- **The cause is not found yet.** We are still looking for it.
+Version 0.7.2 is published again with what it should have held, and 0.7.3 is withdrawn: it only worked around a fault.
 
-**Updating from 0.7.2:** open the new setup and click **Update to version 0.7.3**. Your saves and settings are kept, and nothing has to be added again.
+- **Report a problem from inside the game.** Press F8, hold both sticks in for a second, or choose OPTION, HELP, REPORT A PROBLEM. The game saves the moment in a folder under `reports`: a picture of the screen, a text file with the details (version, place, what was open, your rules and settings, your graphics card and Windows version, the game's last lines) and the game's state at that instant. A small screen asks what kind of problem it is and takes one optional line from you.
+- **SEND IT takes the report to us.** It opens this project's report page in your browser with the kind of problem, the version and the place filled in, and puts the report's text on the clipboard: paste it, drag the picture in from the folder, and submit. You need a GitHub account. Nothing leaves your PC until you submit the page yourself; your Windows user name and PC name are left out of the text, and no game file goes into it. OPEN THE FOLDER shows you the files, and the game keeps the newest ten.
+- **Fixed: a battle could stop before anyone moved.** It happened when the other Pokémon knew WRAP, SING, SUPERSONIC, WATER SPORT or LEECH SEED, for example a wild JIGGLYPUFF on Route 3 or an EKANS.
+- **Fixed: LEECH SEED stopped the turn.** It now seeds, drains an eighth of the target's HP each turn for the user, and does nothing to a GRASS Pokémon, with FireRed's lines.
+- **Wild Pokémon pick their moves at random, as in FireRed.** Before, they chose the way trainers' Pokémon do.
 
-### In 0.7.2: report a problem
-
-- **Report a problem from inside the game.** Press F8, hold both sticks in for a second, or choose OPTION, HELP, REPORT A PROBLEM. The game saves the moment in a folder under `reports`: a picture of the screen, a text file with the details (version, place, what was open, your rules and settings, your graphics card and Windows version, the game's last lines) and the game's state at that instant.
-- **The report is a folder on your PC; the game does not send it.** Your Windows user name and PC name are left out of the text, and no game file goes into it. The game keeps the newest ten.
-- A small screen asks what kind of problem it is and takes one optional line from you; OPEN THE FOLDER shows you the files.
+**Updating:** open the new setup and click **Update**. This works from the first 0.7.2 and from 0.7.3 too: Setup says *Version 0.7.3 was withdrawn. Version 0.7.2 takes its place.* Your saves and settings are kept, and nothing has to be added again.
 
 ### In 0.7.1: Route 1 as it should look
 
@@ -45,7 +44,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **Setup has the game's look**, and Enter and Esc do what its bar says. It adds every Kanto Pokémon's battle picture from FireRed.
 - **An update adds again by itself what an older version made** from your game files, when they are still where they were. The game says once when something is still missing.
 
-**Updating from 0.6.1:** open the new setup and click **Update to version 0.7.3**. Your settings are kept. Your save becomes SAVE 1 and your autosave becomes the AUTOSAVE. If your FireRed and Let's Go files are still where they were, setup adds the new music and Route 1's new ground by itself; if not, open setup, click **Add or change game files** and choose them again.
+**Updating from 0.6.1:** open the new setup and click **Update to version 0.7.2**. Your settings are kept. Your save becomes SAVE 1 and your autosave becomes the AUTOSAVE. If your FireRed and Let's Go files are still where they were, setup adds the new music and Route 1's new ground by itself; if not, open setup, click **Add or change game files** and choose them again.
 
 ### In 0.6.1: the battle screen
 
