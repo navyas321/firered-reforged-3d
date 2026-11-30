@@ -348,6 +348,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// V3 test 5 (V3-1): no text the game or Setup shows names the old bin (the string literals of their sources),
+    /// but V3-6's one line, which has to name what is gone. The team screen's "PUT BACK" (a picked Pokemon put
+    /// back, nothing of saves) is its own word.
+    #[test]
+    fn no_text_names_the_recycle_bin() {
+        let lit = regex_lite_strings;
+        let mut hits = Vec::new();
+        for dir in ["src", "../installer/src"] {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                let body = std::fs::read_to_string(&p).unwrap();
+                for (n, line) in body.lines().enumerate() {
+                    for s in lit(line) {
+                        let upper = s.to_uppercase();
+                        let bin = upper.contains("RECYCLE BIN") || upper.contains("EARLIER COPIES") || upper.contains("PUT BACK");
+                        // Allowed: V3-6's line; the team and Boxes screens' own "put back" (a Pokemon put back);
+                        // this test's own words.
+                        let allowed = s == super::super::launcher::OLD_SAVES_LINE
+                            || (name == "pokemon_screen.rs" && s == "PUT BACK")
+                            || (name == "controller_routes.rs" && s == "back; put back")
+                            || (name == "files.rs" && (line.contains("upper.contains") || line.contains("_screen.rs") || line.contains("controller_routes.rs")));
+                        if bin && !allowed {
+                            hits.push(format!("{name}:{}: {s}", n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(), "{hits:#?}");
+    }
+
+    /// The string literals on one line of Rust (escapes kept as written; enough for a text search).
+    fn regex_lite_strings(line: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut chars = line.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if c == '/' && line[i..].starts_with("//") {
+                break;
+            }
+            if c != '"' {
+                continue;
+            }
+            let mut s = String::new();
+            let mut escaped = false;
+            for (_, d) in chars.by_ref() {
+                if escaped {
+                    escaped = false;
+                    s.push(d);
+                } else if d == '\\' {
+                    escaped = true;
+                } else if d == '"' {
+                    break;
+                } else {
+                    s.push(d);
+                }
+            }
+            out.push(s);
+        }
+        out
+    }
+
     /// Design section 7, test 4: an unreadable save and a newer version's save say so on their cards.
     #[test]
     fn unreadable_and_newer_saves_say_so() {

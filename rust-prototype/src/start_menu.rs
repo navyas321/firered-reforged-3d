@@ -157,10 +157,88 @@ pub(super) const SAVE_QUESTION: &str = "Would you like to save the game?";
 /// FireRed's second question when a save exists (save.inc gText_AlreadySaveFile_WouldLikeToOverwrite).
 pub(super) const OVERWRITE_QUESTION: &str = "There is already a saved file. Is it okay to overwrite it?";
 
-/// What a YES to SAVE's question leads to: the overwrite question first when a save exists and it was
-/// not asked yet (true), else saving (false).
-pub(super) fn ask_overwrite(has_save: bool, overwriting: bool) -> bool {
-    has_save && !overwriting
+/// A question SAVE's menu asks about the chosen save (V3-7), with that save's number.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum SaveAsk {
+    /// This game's own save: FireRed's question, then its overwrite question (as before 0.7.4).
+    Firered(usize),
+    Overwrite(usize),
+    /// V3-3: another game's save, with that game's facts.
+    Other(usize, String),
+    /// V3-10: a save that can't be read.
+    Unreadable(usize),
+}
+
+impl SaveAsk {
+    pub fn question(&self) -> String {
+        match self {
+            SaveAsk::Firered(_) => SAVE_QUESTION.into(),
+            SaveAsk::Overwrite(_) => OVERWRITE_QUESTION.into(),
+            SaveAsk::Other(n, facts) => format!("SAVE {n} holds another game {facts}. Save over it? It cannot be brought back."),
+            SaveAsk::Unreadable(n) => format!("SAVE {n} can't be read. Save over it? It cannot be brought back."),
+        }
+    }
+    pub fn save(&self) -> usize {
+        match self {
+            SaveAsk::Firered(n) | SaveAsk::Overwrite(n) | SaveAsk::Other(n, _) | SaveAsk::Unreadable(n) => *n,
+        }
+    }
+    /// The answer highlighted when it opens: YES for FireRed's own questions, NO where a game is lost (V3-3).
+    pub fn starts_on_yes(&self) -> bool {
+        matches!(self, SaveAsk::Firered(_) | SaveAsk::Overwrite(_))
+    }
+    /// After YES: the next question (FireRed's overwrite question, when a save is there), or None to save now.
+    pub fn after_yes(&self, has_save: bool) -> Option<SaveAsk> {
+        match self {
+            SaveAsk::Firered(n) if has_save => Some(SaveAsk::Overwrite(*n)),
+            _ => None,
+        }
+    }
+}
+
+/// What A on SAVE `n` of SAVE's menu does (V3-7): an empty save is written at once; this game's own save after
+/// FireRed's question; another game's after V3-3's; one that can't be read after V3-10's. A newer version's save
+/// is not written over here: its card says what it is.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Pick {
+    SaveNow,
+    Ask(SaveAsk),
+    Refuse,
+}
+
+pub(super) fn pick(n: usize, card: &super::files::Card, own: bool) -> Pick {
+    use super::files::Card;
+    match card {
+        Card::Empty => Pick::SaveNow,
+        Card::Newer => Pick::Refuse,
+        _ if own => Pick::Ask(SaveAsk::Firered(n)),
+        Card::Game(s) | Card::Damaged(s) => Pick::Ask(SaveAsk::Other(n, super::files::facts(s))),
+        Card::Unreadable => Pick::Ask(SaveAsk::Unreadable(n)),
+    }
+}
+
+/// V3-8: F5 writes this game's own current save at once, with no menu and no question; with no save of its own
+/// yet it opens SAVE's menu instead (false). A save that is none of SAVE 1 to 3 (a test run's) is written at once.
+pub(super) fn quick_save_direct(session: &persistence::Session) -> bool {
+    session.manual().is_none_or(|n| session.is_own(n))
+}
+
+/// The save SAVE's menu highlights when it opens (V3-7): this game's own (CURRENT), else the one it proposes.
+pub(super) fn first_pick(own: Option<usize>, proposed: Option<usize>) -> usize {
+    own.or(proposed).unwrap_or(1).clamp(1, super::files::MANUAL)
+}
+
+/// One press on SAVE's menu (V3-7): Up / Down (and Left / Right) move with wrap-around; Space chooses; B, Esc and
+/// the Menu button (Enter) go back to the start menu.
+pub(super) fn pick_press(n: usize, p: Press) -> (usize, Option<bool>) {
+    let count = super::files::MANUAL;
+    match p {
+        Press::Up => ((n + count - 2) % count + 1, None),
+        Press::Down => (n % count + 1, None),
+        Press::Choose => (n, Some(true)),
+        Press::Back => (n, Some(false)),
+        Press::PartyOrder => (n, None),
+    }
 }
 
 /// One press while SAVE's question is asked: the highlighted answer after it (true = YES), and the answer
@@ -214,10 +292,14 @@ pub(super) struct StartMenu {
     portraits_drawn: bool,
     /// Seconds of play not yet counted into the save.
     play_fraction: f32,
-    /// SAVE's question is open, with YES (true) or NO highlighted.
+    /// SAVE's menu is open (V3-7), with this save (1 to 3) highlighted.
+    pub picking: Option<usize>,
+    /// A question about the chosen save is open, with YES (true) or NO highlighted.
     pub asking: Option<bool>,
-    /// The question asked is the overwrite one (a save exists).
-    pub overwriting: bool,
+    /// Which question it is.
+    pub save_ask: Option<SaveAsk>,
+    /// A click on SAVE's menu this frame (chosen as A would).
+    click: bool,
     /// EXIT's question is open, with this answer highlighted (BL-3060).
     pub leaving: Option<usize>,
 }
@@ -227,6 +309,21 @@ impl StartMenu {
     pub fn current(&self, has_team: bool, has_dex: bool) -> Option<Entry> {
         let list = menu_entries(has_team, has_dex);
         list.get(self.cursor.min(list.len().saturating_sub(1))).copied()
+    }
+    /// SAVE (and F5 with no save of this game's own yet) opens SAVE's menu (V3-7, V3-8), on the save this game
+    /// last used (CURRENT), else on the one it proposes. With saving off it does nothing.
+    pub fn open_save(&mut self, session: &persistence::Session) {
+        let Some(proposed) = session.manual() else {
+            // A save that is none of SAVE 1 to 3 (a test run's own file): FireRed's questions alone, as before.
+            self.picking = None;
+            self.asking = Some(true);
+            self.save_ask = Some(SaveAsk::Firered(0));
+            return;
+        };
+        let own = (1..=super::files::MANUAL).find(|n| session.is_own(*n));
+        self.picking = Some(first_pick(own, Some(proposed)));
+        self.asking = None;
+        self.save_ask = None;
     }
     /// The field leaves the keys alone while the menu is open or changed this frame.
     /// The menu's drawn screen, for the smoke's fit check.
@@ -362,44 +459,83 @@ pub(super) fn controls(
         }
         return;
     }
-    // SAVE's question (ask_key): A, Space or Enter answers what is highlighted; B is NO.
-    if let Some(yes) = menu.asking {
-        // Q and E (LB and RB) choose the save SAVE writes (the launcher design, H-6; not Left and Right, which
-        // move between YES and NO here); FireRed's questions follow.
-        let side = keys.get_just_pressed().find_map(|k| match k {
-            KeyCode::KeyQ => Some(-1),
-            KeyCode::KeyE => Some(1),
-            _ => None,
-        });
-        if let (Some(d), Some(n)) = (side, session.manual()) {
-            let count = super::files::MANUAL as i32;
-            session.choose_manual(((n as i32 - 1 + d).rem_euclid(count) + 1) as usize);
-            menu.overwriting = false;
-            return;
-        }
-        if let Some(pr) = keys.get_just_pressed().find_map(|k| ask_key(*k)) {
+    let clicked = std::mem::take(&mut menu.click);
+    // SAVE's question about the chosen save (ask_key): A, Space or Enter answers what is highlighted; B is NO,
+    // back to SAVE's menu.
+    if let (Some(yes), Some(what)) = (menu.asking, menu.save_ask.clone()) {
+        let press = if clicked { Some(Press::Choose) } else { keys.get_just_pressed().find_map(|k| ask_key(*k)) };
+        if let Some(pr) = press {
             let (yes, answer) = ask(yes, pr);
             menu.asking = Some(yes);
             match answer {
-                Some(true) if ask_overwrite(session.has_save(), menu.overwriting) => {
-                    menu.overwriting = true;
-                    menu.asking = Some(true);
-                }
-                Some(true) => {
-                    // As F5: the line shows in the text box once the menu closes.
-                    menu.overwriting = false;
-                    let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-                    session.notice = Some((line, 4.));
-                    menu.asking = None;
-                    menu.open = false;
-                    menu.just_changed = true;
-                }
+                Some(true) => match what.after_yes(session.has_save() || what.save() != 0) {
+                    Some(next) => {
+                        menu.asking = Some(next.starts_on_yes());
+                        menu.save_ask = Some(next);
+                    }
+                    None => {
+                        // As F5: the line shows in the text box once the menu closes.
+                        session.choose_manual(what.save());
+                        let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+                        session.notice = Some((line, 4.));
+                        menu.asking = None;
+                        menu.save_ask = None;
+                        menu.picking = None;
+                        menu.open = false;
+                        menu.just_changed = true;
+                    }
+                },
                 Some(false) => {
                     menu.asking = None;
-                    menu.overwriting = false;
+                    menu.save_ask = None;
                 }
                 None => {}
             }
+        }
+        return;
+    }
+    // SAVE's menu (V3-7): SAVE 1 to SAVE 3; A saves into the highlighted one (asking first where it must).
+    if let Some(n) = menu.picking {
+        let pressed = [
+            (KeyCode::ArrowUp, Press::Up),
+            (KeyCode::KeyW, Press::Up),
+            (KeyCode::ArrowLeft, Press::Up),
+            (KeyCode::ArrowDown, Press::Down),
+            (KeyCode::KeyS, Press::Down),
+            (KeyCode::ArrowRight, Press::Down),
+            (KeyCode::Space, Press::Choose),
+            (KeyCode::Enter, Press::Back),
+            (KeyCode::Escape, Press::Back),
+            (KeyCode::Backspace, Press::Back),
+            (KeyCode::ShiftLeft, Press::Back),
+        ]
+        .into_iter()
+        .find(|(k, _)| keys.just_pressed(*k))
+        .map(|(_, pr)| pr);
+        let Some(pr) = (if clicked { Some(Press::Choose) } else { pressed }) else { return };
+        let (n, answer) = pick_press(n, pr);
+        menu.picking = Some(n);
+        match answer {
+            Some(true) => {
+                let card = super::files::card(&session.folder(), super::files::Slot::Manual(n), &s.world);
+                match pick(n, &card, session.is_own(n)) {
+                    Pick::SaveNow => {
+                        session.choose_manual(n);
+                        let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
+                        session.notice = Some((line, 4.));
+                        menu.picking = None;
+                        menu.open = false;
+                        menu.just_changed = true;
+                    }
+                    Pick::Ask(what) => {
+                        menu.asking = Some(what.starts_on_yes());
+                        menu.save_ask = Some(what);
+                    }
+                    Pick::Refuse => {}
+                }
+            }
+            Some(false) => menu.picking = None,
+            None => {}
         }
         return;
     }
@@ -460,7 +596,7 @@ pub(super) fn controls(
                 p.reset_pending = false;
                 menu.back_to = Some(Back::Settings);
             }
-            Action::Open(Entry::Save) => menu.asking = Some(true),
+            Action::Open(Entry::Save) => menu.open_save(&session),
             Action::Open(Entry::Exit) => menu.leaving = Some(0),
         }
         break;
@@ -498,7 +634,7 @@ pub(super) fn draw(
     let pad_ui = pad.shows_pad();
     let state = format!(
         "{cursor} {list:?} {:?} {:?} {} {} {} {} {pad_ui} {}",
-        (menu.asking, menu.overwriting, menu.leaving),
+        (menu.picking, menu.asking, &menu.save_ask, menu.leaving),
         session.manual(),
         session.state.money,
         session.state.play_seconds / 60,
@@ -533,32 +669,35 @@ pub(super) fn draw(
     let time = play_clock(session.state.play_seconds);
     let money = format!("${}", group_thousands(session.state.money));
     use bevy::input::gamepad::GamepadButton as Gb;
-    let mut prompts: Vec<(&str, &str)> = match (pad_ui, menu.asking.is_some() || menu.leaving.is_some()) {
+    let mut prompts: Vec<(&str, &str)> = match (pad_ui, menu.picking.is_some() || menu.asking.is_some() || menu.leaving.is_some()) {
         (true, false) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK"), (pad.name(Gb::West), "PARTY ORDER")],
         (true, true) => vec![(pad.name(Gb::South), "OK"), (pad.name(Gb::East), "BACK")],
         // On the list Enter closes the menu (it opened it), so OK is Space alone here.
         (false, false) => vec![("Space", "OK"), (super::prompt_keys::BACK, "BACK"), ("T", "PARTY ORDER")],
         (false, true) => vec![(super::prompt_keys::OK, "OK"), (super::prompt_keys::BACK, "BACK")],
     };
-    // SAVE's save to write (H-6), when saving is on.
-    let switch = if pad_ui { format!("{} / {}", pad.name(Gb::LeftTrigger), pad.name(Gb::RightTrigger)) } else { "Q / E".into() };
-    if menu.asking.is_some() && session.manual().is_some() {
-        prompts.insert(1, (switch.as_str(), "SAVE"));
+    // On SAVE's menu Space is its OK too (Enter goes back, as on the list).
+    if menu.picking.is_some() && menu.asking.is_none() && !pad_ui {
+        prompts[0] = ("Space", "OK");
     }
     let help = list.get(cursor).map_or("", |e| e.help());
-    // SAVE's box: the manual save it writes and what that save holds now.
-    let save_box = menu.asking.and(session.manual()).map(|n| {
-        let slot = super::files::Slot::Manual(n);
-        let card = super::files::card(&session.folder(), slot, &s.world);
-        let holds = match &card {
-            super::files::Card::Empty => "NO SAVE".to_string(),
-            _ => super::launcher::summary(slot, &card),
-        };
+    // SAVE's menu (V3-7): each save's name, CURRENT on this game's own, and FireRed's facts or what it is.
+    let own = (1..=super::files::MANUAL).find(|n| session.is_own(*n));
+    let this_game = {
         let st = &session.state;
         let badges = (0..8u16).filter(|i| st.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + i)).count();
-        let pokedex = usize::from(st.pokedex.count(true, st.national_pokedex_enabled()));
-        (slot.name(), holds, save_facts(badges, pokedex, st.play_seconds))
-    });
+        save_facts(badges, usize::from(st.pokedex.count(true, st.national_pokedex_enabled())), st.play_seconds)
+    };
+    let save_cards: Vec<(String, String, String)> = if menu.picking.is_some() {
+        (1..=super::files::MANUAL)
+            .map(|n| {
+                let card = super::files::card(&session.folder(), super::files::Slot::Manual(n), &s.world);
+                save_card(n, &card, own == Some(n))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let root = c
         .spawn((
             Node { position_type: PositionType::Absolute, width: percent(100.), height: percent(100.), ..default() },
@@ -622,9 +761,9 @@ pub(super) fn draw(
                     });
                 });
             }
-            // SAVE's question, in the middle of the space left of the menu column, so it never covers the
-            // highlighted SAVE row (Fable's review).
-            if let Some(yes) = menu.asking {
+            // SAVE's menu and its question, in the middle of the space left of the menu column, so they never
+            // cover the highlighted SAVE row (Fable's review).
+            if menu.picking.is_some() || menu.asking.is_some() {
                 root.spawn(Node {
                     position_type: PositionType::Absolute,
                     width: percent(100.),
@@ -636,30 +775,96 @@ pub(super) fn draw(
                 })
                 .with_children(|q| {
                     q.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(t::GAP_BUTTONS), ..default() }).with_children(|col| {
-                        // The save SAVE writes, with arrows, and what it holds now (H-6).
-                        if let Some((name, holds, facts)) = &save_box {
-                            parts::panel(col, Node { width: px(t::DIALOG_W), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(4.), ..default() }, |b| {
-                                b.spawn(kit.text(t::ROW_NAME, format!("‹  {name}  ›"), t::INK));
-                                // FireRed's box beside its question: this game's player, badges, Pokédex and
-                                // time (BL-3025 point 6), then what the save holds now.
-                                b.spawn(Node { width: percent(100.), flex_direction: FlexDirection::Column, row_gap: px(2.), padding: UiRect::vertical(px(6.)), ..default() }).with_children(|rows| {
-                                    for (label, value) in facts {
-                                        rows.spawn(Node { width: percent(100.), justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|r| {
-                                            r.spawn(kit.text(t::BODY, *label, t::INK_SOFT));
-                                            r.spawn(kit.text(t::BODY, value.clone(), t::INK));
-                                        });
-                                    }
-                                });
-                                b.spawn(kit.text(t::BODY_SMALL, holds.clone(), t::INK_SOFT));
+                        if let Some(picked) = menu.picking {
+                            parts::panel(col, Node { width: px(t::DIALOG_W), flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD / 2.)), row_gap: px(6.), ..default() }, |list| {
+                                list.spawn(kit.text(t::TAB, "SAVE", t::INK_SOFT));
+                                for (i, (name, place, facts)) in save_cards.iter().enumerate() {
+                                    let n = i + 1;
+                                    parts::list_row_with(list, &kit, Icon::Save, name, place, n == picked, Accent::Teal, t::DIALOG_W - t::PANEL_PAD, (Button, SaveCard(n)));
+                                    list.spawn(kit.text(t::BODY_SMALL, facts.clone(), t::INK_SOFT));
+                                }
                             });
                         }
-                        parts::dialog(col, &kit, if menu.overwriting { OVERWRITE_QUESTION } else { SAVE_QUESTION }, yes, None, Accent::Teal);
+                        if let (Some(yes), Some(what)) = (menu.asking, &menu.save_ask) {
+                            // FireRed's box beside its question: this game's player, badges, Pokedex and time
+                            // (BL-3025 point 6).
+                            parts::panel(col, Node { width: px(t::DIALOG_W), flex_direction: FlexDirection::Column, padding: UiRect::all(px(t::PANEL_PAD)), row_gap: px(2.), ..default() }, |rows| {
+                                for (label, value) in &this_game {
+                                    rows.spawn(Node { width: percent(100.), justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|r| {
+                                        r.spawn(kit.text(t::BODY, *label, t::INK_SOFT));
+                                        r.spawn(kit.text(t::BODY, value.clone(), t::INK));
+                                    });
+                                }
+                            });
+                            parts::dialog(col, &kit, &what.question(), yes, None, Accent::Teal);
+                        }
                     });
                 });
             }
         })
         .id();
     menu.root = Some(root);
+}
+
+/// A save's card in SAVE's menu (V3-7): its name (with CURRENT on this game's own), its place, and FireRed's facts
+/// (the player, badges, POKéDEX, time played) or what it is.
+pub(super) fn save_card(n: usize, card: &super::files::Card, current: bool) -> (String, String, String) {
+    use super::files::Card;
+    let name = if current { format!("SAVE {n}  ·  CURRENT") } else { format!("SAVE {n}") };
+    match card {
+        Card::Game(s) | Card::Damaged(s) => (
+            name,
+            super::launcher::short_place(&s.place),
+            format!("RED  ·  BADGES {}  ·  POKéDEX {}  ·  {}", s.badges, s.pokedex, play_clock(s.play_seconds)),
+        ),
+        Card::Empty => (name, String::new(), "No save".into()),
+        other => (name, String::new(), super::launcher::card_line(other).unwrap_or_default().to_string()),
+    }
+}
+
+/// A save's card in SAVE's menu, for the mouse.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SaveCard(pub usize);
+
+/// The mouse on SAVE's menu (V3-7): moving over a card or an answer highlights it; a left click chooses it as A
+/// would; a right click goes back as B.
+pub(super) fn save_menu_mouse(
+    cards: Query<(&Interaction, &SaveCard), Changed<Interaction>>,
+    answers: Query<(&Interaction, &parts::DialogAnswer), Changed<Interaction>>,
+    mut moved: MessageReader<bevy::window::CursorMoved>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut menu: ResMut<StartMenu>,
+) {
+    let moving = moved.read().count() > 0;
+    if menu.picking.is_none() && menu.asking.is_none() {
+        return;
+    }
+    if buttons.just_pressed(MouseButton::Right) {
+        if menu.asking.is_some() {
+            menu.asking = None;
+            menu.save_ask = None;
+        } else {
+            menu.picking = None;
+        }
+        return;
+    }
+    if menu.asking.is_some() {
+        for (interaction, answer) in &answers {
+            if *interaction == Interaction::None || (*interaction == Interaction::Hovered && !moving) {
+                continue;
+            }
+            menu.asking = Some(answer.0);
+            menu.click |= *interaction == Interaction::Pressed;
+        }
+        return;
+    }
+    for (interaction, card) in &cards {
+        if *interaction == Interaction::None || (*interaction == Interaction::Hovered && !moving) {
+            continue;
+        }
+        menu.picking = Some(card.0);
+        menu.click |= *interaction == Interaction::Pressed;
+    }
 }
 
 /// FireRed's facts beside SAVE's question, for the game being saved: PLAYER, BADGES, POKéDEX, TIME.
@@ -762,6 +967,64 @@ mod tests {
         assert_eq!(f, want);
     }
 
+    /// V3 test 6 (V3-7, V3-3, V3-10, V3-11): A on SAVE's menu writes an empty save at once, asks FireRed's two
+    /// questions for this game's own (YES highlighted), and V3-3's or V3-10's for another game's or an unreadable
+    /// one (NO highlighted); a newer version's save is refused; B is back with nothing chosen.
+    #[test]
+    fn save_s_menu_asks_what_each_save_needs() {
+        use super::super::files::{Card, Summary};
+        let game = Summary { place: "Route 4".into(), saved_at: 0, play_seconds: 72 * 60, badges: 1, pokedex: 9, team: vec![1], trainer_id: 5 };
+        assert_eq!(pick(2, &Card::Empty, false), Pick::SaveNow);
+        assert_eq!(pick(2, &Card::Game(game.clone()), true), Pick::Ask(SaveAsk::Firered(2)));
+        assert_eq!(pick(2, &Card::Game(game.clone()), false), Pick::Ask(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into())));
+        assert_eq!(pick(2, &Card::Damaged(game.clone()), false), Pick::Ask(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into())));
+        assert_eq!(pick(3, &Card::Unreadable, false), Pick::Ask(SaveAsk::Unreadable(3)));
+        assert_eq!(pick(3, &Card::Newer, false), Pick::Refuse);
+        assert_eq!(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into()).question(), "SAVE 2 holds another game (RED, ROUTE 4, 1:12). Save over it? It cannot be brought back.");
+        assert_eq!(SaveAsk::Unreadable(2).question(), "SAVE 2 can't be read. Save over it? It cannot be brought back.");
+        assert_eq!(SaveAsk::Firered(1).question(), SAVE_QUESTION);
+        assert!(SaveAsk::Firered(1).starts_on_yes() && SaveAsk::Overwrite(1).starts_on_yes());
+        assert!(!SaveAsk::Other(1, String::new()).starts_on_yes() && !SaveAsk::Unreadable(1).starts_on_yes(), "NO highlighted where a game is lost");
+        assert_eq!(SaveAsk::Firered(1).after_yes(true), Some(SaveAsk::Overwrite(1)));
+        assert_eq!(SaveAsk::Firered(0).after_yes(false), None, "a test run's empty file: no overwrite question");
+        assert_eq!(SaveAsk::Overwrite(1).after_yes(true), None);
+        assert_eq!(SaveAsk::Other(2, String::new()).after_yes(true), None);
+        // Up and down wrap over the three; A chooses; B goes back.
+        assert_eq!(pick_press(1, Press::Up), (3, None));
+        assert_eq!(pick_press(3, Press::Down), (1, None));
+        assert_eq!(pick_press(2, Press::Choose), (2, Some(true)));
+        assert_eq!(pick_press(2, Press::Back), (2, Some(false)));
+        // It opens on this game's own (CURRENT), else on the proposed one.
+        assert_eq!(first_pick(Some(3), Some(1)), 3);
+        assert_eq!(first_pick(None, Some(2)), 2);
+        // The cards: CURRENT on the game's own, FireRed's facts, "No save", or what it is (no AUTOSAVE, V3-9).
+        assert_eq!(save_card(1, &Card::Game(game.clone()), true), ("SAVE 1  ·  CURRENT".into(), "ROUTE 4".into(), "RED  ·  BADGES 1  ·  POKéDEX 9  ·  1:12".into()));
+        assert_eq!(save_card(2, &Card::Empty, false), ("SAVE 2".into(), String::new(), "No save".into()));
+        assert_eq!(save_card(3, &Card::Unreadable, false).2, "This save can't be read.");
+    }
+
+    /// V3-8: F5 writes the game's own save at once; a new game (no save of its own yet) opens SAVE's menu; once
+    /// saved, F5 writes at once again.
+    #[test]
+    fn f5_saves_this_game_s_own_save_or_opens_the_menu() {
+        use super::super::files::{Slot, path};
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let base = std::env::temp_dir().join(format!("fr3d-f5-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = persistence::Session::new_game(path(&base, Slot::Manual(1)), &mut game, &world);
+        assert!(!quick_save_direct(&session), "no save of its own yet: the menu");
+        let mut menu = StartMenu::default();
+        menu.open_save(&session);
+        assert_eq!((menu.picking, menu.asking), (Some(1), None), "SAVE's menu, on the proposed save");
+        session.save_now(&game).unwrap();
+        assert!(quick_save_direct(&session), "its own save now: at once");
+        menu.open_save(&session);
+        assert_eq!(menu.picking, Some(1), "CURRENT is highlighted");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// BL-3060 (D-178): EXIT asks; A takes the highlighted answer, B is CANCEL, up and down wrap.
     #[test]
     fn exit_asks_title_quit_or_cancel() {
@@ -831,9 +1094,9 @@ mod tests {
         // B never saves.
         assert_eq!(ask(true, Press::Back), (true, Some(false)));
         // BL-2862: with a save, YES first asks FireRed's overwrite question; a first save goes straight on.
-        assert!(ask_overwrite(true, false));
-        assert!(!ask_overwrite(true, true));
-        assert!(!ask_overwrite(false, false));
+        assert_eq!(SaveAsk::Firered(0).after_yes(true), Some(SaveAsk::Overwrite(0)));
+        assert_eq!(SaveAsk::Overwrite(0).after_yes(true), None);
+        assert_eq!(SaveAsk::Firered(0).after_yes(false), None);
         // On the keyboard Enter answers what is highlighted, as Space does; Esc is NO.
         assert_eq!(ask_key(KeyCode::Enter), Some(Press::Choose));
         assert_eq!(ask(true, ask_key(KeyCode::Enter).unwrap()), (true, Some(true)), "Enter on YES saves");
