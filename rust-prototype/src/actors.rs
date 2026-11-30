@@ -792,8 +792,9 @@ fn step(
         t.native = Some(n - 1);
         t.from = *at;
         t.to = at.offset(*face);
+        // The frame that starts the step is its first: 16 frames a tile, as WALK_NORMAL's.
         t.duration = 16;
-        t.remaining = 16;
+        t.remaining = 15;
         return Ok(false);
     }
     let action = byte(data, t.pc)?;
@@ -1108,7 +1109,7 @@ mod tests {
         let scripts = Scripts::source();
         // ViridianCity_Movement_JumpDownLedge: jump_2_down, then step_end (FireRed's own movement).
         let pc = scripts.labels["ViridianCity_Movement_JumpDownLedge"];
-        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5) };
+        let mut t = Task { pc, remaining: 0, duration: 0, from: Cell(5, 5), to: Cell(5, 5), native: None };
         let (mut at, mut face) = (Cell(5, 5), NORTH);
         let mut frames = 0;
         while !step(&mut t, &scripts, &mut at, &mut face, SOUTH, Cell(0, 0)).unwrap() {
