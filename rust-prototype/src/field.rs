@@ -99,6 +99,12 @@ pub enum Host {
         flags: u16,
     },
     WildBattle,
+    /// The money box (showmoneybox, updatemoneybox: shown; hidemoneybox: hidden), scrcmd.c ScrCmd_*moneybox.
+    MoneyBox(bool),
+    /// The shop (pokemart): the address of its item list, .2byte item ids ending with ITEM_NONE.
+    Pokemart(u32),
+    /// A map cell's metatile changed (setmetatile), on the current map, at map coordinates.
+    SetMetatile { x: u16, y: u16, metatile: u16, impassable: bool },
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -683,6 +689,36 @@ impl Vm {
                 let _effect = self.value(data, state)?;
             }
             "waitstate" => return Ok(Some(Host::WaitState)),
+            // The money box (scrcmd.c ScrCmd_showmoneybox / hidemoneybox / updatemoneybox): x, y and, for show and
+            // update, whether it is drawn at all. The field keeps it shown or hidden; the amount is the player's.
+            "showmoneybox" | "updatemoneybox" => {
+                let (_x, _y, disable) = (self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                return Ok(Some(Host::MoneyBox(disable == 0)));
+            }
+            // ScrCmd_hidemoneybox reads nothing; the macro's two 0 bytes after it run as two nops (opcode 0).
+            "hidemoneybox" => return Ok(Some(Host::MoneyBox(false))),
+            "pokemart" => return Ok(Some(Host::Pokemart(self.word(data)?))),
+            // scrcmd.c ScrCmd_setmetatile: x, y, the metatile and whether it blocks, each through VarGet.
+            "setmetatile" => {
+                let (x, y) = (self.value(data, state)?, self.value(data, state)?);
+                let (metatile, impassable) = (self.value(data, state)?, self.value(data, state)? != 0);
+                return Ok(Some(Host::SetMetatile { x, y, metatile, impassable }));
+            }
+            // The message box's frame: a sign's or the usual one (ScrCmd_signmsg / normalmsg). The field draws one
+            // box for both.
+            "signmsg" | "normalmsg" => {}
+            // A cry, and the wait for it: a wait that ends at once until cries exist (S-2; SOUND-cries).
+            "playmoncry" => {
+                let (_species, _mode) = (self.half(data)?, self.half(data)?);
+            }
+            "waitmoncry" => {}
+            // A choice laid out in a grid (ScrCmd_multichoicegrid): the same choice as multichoice, its items per row
+            // a matter of layout.
+            "multichoicegrid" => {
+                let (left, top, multichoice_id, _per_row) = (self.byte(data)?, self.byte(data)?, self.byte(data)?, self.byte(data)?);
+                let ignore_b = self.byte(data)? != 0;
+                return Ok(Some(Host::Multichoice { left, top, multichoice_id, ignore_b }));
+            }
             "special" | "specialvar" => {
                 let destination = if name == "specialvar" {
                     Some(self.half(data)?)
@@ -846,6 +882,16 @@ impl Vm {
                     0 | 4 => {
                         let _intro = self.word(data)?;
                         self.battle_defeat_text = if mode == 0 { self.word(data)? } else { 0 };
+                        self.battle_victory_text = 0;
+                        self.battle_trainer = trainer;
+                        self.battle_flags = flags;
+                        self.post_battle_pc = self.pc;
+                        self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
+                    }
+                    // trainerbattle_no_intro (asm/macros/event.inc 772-774): no intro, the loss text only, then the
+                    // battle as mode 0's (battle_setup.c TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT).
+                    3 => {
+                        self.battle_defeat_text = self.word(data)?;
                         self.battle_victory_text = 0;
                         self.battle_trainer = trainer;
                         self.battle_flags = flags;
@@ -1035,6 +1081,57 @@ mod tests {
             }
         }
         panic!("Rival script did not reach dotrainerbattle");
+    }
+
+    /// S-2: the commands the runner lacked, each reached in a FireRed script of the first part (with its arguments
+    /// read as FireRed reads them, so the script goes on): the money box, the shop, setmetatile, the grid choice, the
+    /// sign frame and the cry.
+    #[test]
+    fn the_first_part_s_missing_commands_run() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let reach = |label: &str, want: &dyn Fn(&Host) -> bool| {
+            let mut state = State::new(&core, 42, 1234);
+            state.add_money(3000);
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut seen = false;
+            for _ in 0..200 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => break,
+                    Step::Host(h) => seen |= want(&h),
+                    Step::Budget => {}
+                }
+                if seen {
+                    break;
+                }
+            }
+            seen
+        };
+        assert!(reach("PewterCity_Museum_1F_EventScript_EntranceTrigger", &|h| matches!(h, Host::MoneyBox(true))));
+        assert!(reach("ViridianCity_Mart_EventScript_HideQuestionnaire", &|h| matches!(h, Host::SetMetatile { x: 1, y: 3, impassable: true, .. })));
+        assert!(reach("ViridianCity_School_EventScript_ChooseBlackboardTopic", &|h| matches!(h, Host::Multichoice { left: 7, top: 1, ignore_b: false, .. })));
+        // A sign's frame and a cry: no request, the script runs on to its end.
+        assert!(!reach("PalletTown_EventScript_SignLadyShowSign", &|_| false));
+        assert!(!reach("ViridianCity_House_EventScript_Speary", &|_| false));
+    }
+
+    /// S-2: trainerbattle_no_intro (mode 3, TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT): MIGUEL's battle in Mt. Moon starts
+    /// with his loss text kept, and the script goes on after it.
+    #[test]
+    fn a_no_intro_trainer_battle_is_mode_3() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mut vm = Vm::start(&field, "MtMoon_B2F_EventScript_BattleMiguel").unwrap();
+        for _ in 0..64 {
+            if let Step::Host(Host::TrainerBattle { mode, trainer, .. }) = vm.run(&field, &core, &mut state, 32).unwrap() {
+                assert_eq!((mode, trainer), (3, 170)); // TRAINER_SUPER_NERD_MIGUEL
+                assert_eq!(vm.battle_defeat_text, field.label("MtMoon_B2F_Text_MiguelDefeat").unwrap());
+                assert!(vm.post_battle_pc.is_some());
+                return;
+            }
+        }
+        panic!("MIGUEL's script did not reach dotrainerbattle");
     }
 
     #[test]

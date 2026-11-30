@@ -966,6 +966,20 @@ pub struct State {
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Rules>,
+    /// Y-8 (0.10.0 S-3): how this game is played, Story or Free play. A save made before 0.10.0 has none and is Free
+    /// play for good (A-18, D-145): it is never turned into a Story save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play: Option<Play>,
+}
+
+/// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
+/// run, nothing is given early (Y-9). Free play: the game as before 0.10.0: no story scripts, the quick start's team,
+/// the services.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Play {
+    #[default]
+    Story,
+    Free,
 }
 
 /// The rules of a game (BL-2989 G1): each a row in OPTION's RULES group, set together by a preset. 0.6.0
@@ -1087,6 +1101,15 @@ impl State {
     pub fn remove_money(&mut self, amount: u32) {
         self.money = self.money.saturating_sub(amount);
     }
+    /// field_specials.c RunMassageCooldownStepCounter, run on every step the player takes (field_control_avatar.c
+    /// :220): Daisy's grooming cooldown (VAR_MASSAGE_COOLDOWN_STEP_COUNTER, 0x4025) counts up to 500.
+    pub fn massage_step(&mut self) -> Result<(), String> {
+        let count = self.events.var_get(0x4025)?;
+        if count < 500 {
+            self.events.var_set(0x4025, count + 1)?;
+        }
+        Ok(())
+    }
     /// field_control_avatar.c:UpdatePoisonStepCounter and
     /// field_poison.c:DoPoisonFieldEffect/FaintFromFieldPoison. The caller
     /// supplies the map-type exclusion because map headers remain importer-owned.
@@ -1178,7 +1201,12 @@ impl State {
             respawn: default_respawn(),
             met_here: Default::default(),
             rules: Some(Rules::modern()),
+            play: None,
         }
+    }
+    /// Y-8: how this game is played; a save with none (made before 0.10.0) is Free play.
+    pub fn play(&self) -> Play {
+        self.play.unwrap_or(Play::Free)
     }
     /// The rules this game is played by (Modern when the save has none yet).
     pub fn rules(&self) -> Rules {

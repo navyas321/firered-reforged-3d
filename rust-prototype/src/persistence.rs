@@ -16,7 +16,7 @@ use super::{Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
     Cell, Game, World,
-    core::{Data, State},
+    core::{Data, Play, State},
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -401,8 +401,14 @@ impl Session {
         session
     }
     /// NEW GAME (H-7): a new game that saves to `save` when the player chooses SAVE; nothing is read or written now.
+    /// It is a Story game (Y-8); `new_game_as` makes a Free play one.
     pub fn new_game(save: PathBuf, game: &mut Game, world: &World) -> Self {
+        Self::new_game_as(save, game, world, Play::Story)
+    }
+    /// NEW GAME (Story) or FREE PLAY (Free play), the save remembering which (Y-8).
+    pub fn new_game_as(save: PathBuf, game: &mut Game, world: &World, play: Play) -> Self {
         let mut session = Self::open_with_seed(save, false, game, world, new_game_seed(&[]));
+        session.state.play = Some(play);
         session.active = true;
         session
     }
@@ -905,6 +911,44 @@ mod tests {
     }
 
     // Test 13: two new games differ; --seed repeats.
+    /// Y-8 (0.10.0 S-3): NEW GAME is a Story game and FREE PLAY a Free play one, and the save remembers which; a save
+    /// made before 0.10.0 (no mark) loads as Free play and stays so when saved again (A-18).
+    #[test]
+    fn the_save_remembers_story_or_free_play() {
+        let world = world();
+        let dir = std::env::temp_dir().join(format!("fr3d-play-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        for play in [Play::Story, Play::Free] {
+            let save = dir.join(format!("{play:?}.json"));
+            let mut game = Game::new(&world, "pallet");
+            let mut session = Session::new_game_as(save.clone(), &mut game, &world, play);
+            assert_eq!(session.state.play(), play);
+            session.save_now(&game).unwrap();
+            let mut again = Game::new(&world, "pallet");
+            let loaded = Session::open(save.clone(), true, &mut again, &world);
+            assert!(loaded.error.is_empty(), "{}", loaded.error);
+            assert_eq!(loaded.state.play(), play, "kept by the save");
+        }
+        let mut game = Game::new(&world, "pallet");
+        assert_eq!(Session::new_game(dir.join("plain.json"), &mut game, &world).state.play(), Play::Story, "NEW GAME is the story");
+        // An older save: the mark removed from the file, as 0.9.0 wrote it.
+        let save = dir.join("old.json");
+        let mut session = Session::new_game_as(save.clone(), &mut game, &world, Play::Story);
+        session.save_now(&game).unwrap();
+        let text = std::fs::read_to_string(&save).unwrap();
+        let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        json["state"].as_object_mut().unwrap().remove("play");
+        std::fs::write(&save, serde_json::to_string(&json).unwrap()).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let mut loaded = Session::open(save.clone(), true, &mut again, &world);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert_eq!((loaded.state.play, loaded.state.play()), (None, Play::Free), "a save before 0.10.0 is Free play");
+        loaded.save_now(&again).unwrap();
+        let mut third = Game::new(&world, "pallet");
+        assert_eq!(Session::open(save, true, &mut third, &world).state.play(), Play::Free, "never turned into a Story save");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn new_games_differ_and_seed_repeats() {
         let a = new_game_seed(&[]);

@@ -327,6 +327,20 @@ struct SpeedHint {
 #[derive(Resource)]
 struct TextBoxShown(bool);
 /// The text box always shows while it carries something to read or answer.
+/// Y-8 (0.10.0 S-3): the game is played as its save says. Story: FireRed's scripts and the map's scenes run, and the
+/// quick start gives nothing (Y-9). Free play: as before 0.10.0: the quick start's team; the scripts run only with
+/// MAP SCENES on (ADVANCED), which needs them. Set when a game starts or loads; the two switches are not in OPTION.
+fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) {
+    match play {
+        firered_native_prototype::core::Play::Story => {
+            (p.field_scripts, p.actor_scenes, p.quick_start) = (true, true, false);
+        }
+        firered_native_prototype::core::Play::Free => {
+            (p.field_scripts, p.quick_start) = (p.actor_scenes, true);
+        }
+    }
+}
+
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
     p.menu
         || s.game.dialogue.is_some()
@@ -1183,15 +1197,17 @@ fn input(
             launcher::Act::Load(slot) => {
                 *session = persistence::Session::open(files::path(&base, slot), true, &mut s.game, &world);
             }
-            launcher::Act::New => {
+            launcher::Act::New(play) => {
                 // H-7: overwrites nothing now. The new game's first autosave replaces the AUTOSAVE; where that
                 // held a game no SAVE has, the launcher asked first (V3-4). SAVE proposes the first empty save.
                 let empty = (1..=files::MANUAL).find(|n| !files::path(&base, files::Slot::Manual(*n)).exists()).unwrap_or(1);
                 s.game = firered_native_prototype::Game::new(&world, "pallet");
-                *session = persistence::Session::new_game(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world);
+                *session = persistence::Session::new_game_as(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, play);
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
+            // Y-8: the game is played as its save says, Story or Free play.
+            follow_play(&mut p, session.state.play());
             field.reset_world(&mut s);
             *field = field_screen::Field::new(session.state.rng.next16());
             battle.active = false;
@@ -1393,15 +1409,10 @@ fn input(
             p.wild_encounters = !p.wild_encounters;
             p.save();
         }
-        if pick == Some(KeyCode::Digit0) {
-            p.field_scripts = !p.field_scripts;
-            p.save();
-        }
         if pick == Some(KeyCode::KeyM) {
             p.actor_scenes = !p.actor_scenes;
-            if p.actor_scenes {
-                p.field_scripts = true;
-            }
+            // The scenes need FireRed's scripts; a Story game keeps them either way (Y-8).
+            p.field_scripts = p.actor_scenes || session.state.play() == firered_native_prototype::core::Play::Story;
             p.save();
         }
         if pick == Some(KeyCode::KeyV) {
@@ -1418,10 +1429,6 @@ fn input(
         }
         if pick == Some(KeyCode::KeyP) {
             p.pokemon_models = !p.pokemon_models;
-            p.save();
-        }
-        if pick == Some(KeyCode::KeyY) {
-            p.quick_start = !p.quick_start;
             p.save();
         }
         if pick == Some(KeyCode::KeyH) {
@@ -2061,5 +2068,27 @@ mod palette_tests {
         same(p::BAR, t::BAR);
         same(p::SHADOW_WARM, t::SHADOW_WARM);
         assert_eq!(p::PANEL_RADIUS, t::PANEL_RADIUS);
+    }
+}
+
+#[cfg(test)]
+mod play_tests {
+    use super::{Preferences, follow_play};
+    use firered_native_prototype::core::Play;
+
+    /// Y-8 (0.10.0 S-3): a Story game runs FireRed's scripts and the map's scenes and has no quick start; a Free play
+    /// game has the quick start, and the scripts only with MAP SCENES on (as before 0.10.0).
+    #[test]
+    fn the_game_is_played_as_its_save_says() {
+        let mut p = Preferences::load(std::env::temp_dir().join("fr3d-no-config-for-play.ini"));
+        p.actor_scenes = false;
+        follow_play(&mut p, Play::Story);
+        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, false));
+        p.actor_scenes = false;
+        follow_play(&mut p, Play::Free);
+        assert_eq!((p.field_scripts, p.quick_start), (false, true));
+        p.actor_scenes = true;
+        follow_play(&mut p, Play::Free);
+        assert_eq!((p.field_scripts, p.quick_start), (true, true), "MAP SCENES needs the scripts");
     }
 }
