@@ -1957,6 +1957,10 @@ pub struct Battle {
     /// gDisableStructs' stockpileCounter: STOCKPILE's count (0 to 3), lost on a switch.
     #[serde(default)]
     pub stockpile: [u8; 2],
+    /// MB-8: the DEFENSE and SP. DEF stages STOCKPILE gave under Modern's details, by side, for SPIT UP and SWALLOW
+    /// to take back (Showdown's stockpile layers).
+    #[serde(default)]
+    pub stockpile_gain: [[u8; 2]; 2],
     /// gProtectStructs[i].bounceMove: MAGIC COAT is up for side i this turn (the next move it is the target of with
     /// FLAG_MAGIC_COAT_AFFECTED comes back at its user).
     #[serde(default)]
@@ -2299,6 +2303,7 @@ impl Battle {
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
             stockpile: [0; 2],
+            stockpile_gain: [[0; 2]; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -2406,6 +2411,7 @@ impl Battle {
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
             stockpile: [0; 2],
+            stockpile_gain: [[0; 2]; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -2501,6 +2507,7 @@ impl Battle {
             safeguard_turns: [0; 2],
             wish_counter: [0; 2],
             stockpile: [0; 2],
+            stockpile_gain: [[0; 2]; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -3189,6 +3196,7 @@ impl Battle {
         self.choiced_move[side] = None;
         self.taunt_timer[side] = 0;
         self.stockpile[side] = 0;
+        self.stockpile_gain[side] = [0; 2];
         self.encored_move[side] = None;
         self.encore_pos[side] = 0;
         self.encore_timer[side] = 0;

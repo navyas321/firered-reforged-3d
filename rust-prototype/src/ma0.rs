@@ -141,6 +141,14 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if m.status3 & (1 << 2) != 0 {
         vol.insert("leechseed".into(), Value::Null);
     }
+    // YAWN's turns before the sleep (STATUS3_YAWN, bits 11-12), as the simulator's yawn by turns left; IMPRISON on its
+    // user (STATUS3_IMPRISONED_OTHERS), as the simulator's imprison (no turns).
+    if (m.status3 >> 11) & 3 != 0 {
+        vol.insert("yawn".into(), json!((m.status3 >> 11) & 3));
+    }
+    if m.status3 & battle::STATUS3_IMPRISONED_OTHERS != 0 {
+        vol.insert("imprison".into(), Value::Null);
+    }
     // MB-8: the counters the simulator reports by turns left: a binding's turns, a rampage's, UPROAR's, DISABLE's, and
     // PROTECT's run (stall: 1 while PROTECT, DETECT or ENDURE was used in a row).
     for (key, n) in [("partiallytrapped", (m.status2 >> 13) & 7), ("lockedmove", (m.status2 >> 10) & 3), ("uproar", (m.status2 >> 4) & 7)] {
@@ -218,7 +226,9 @@ fn events(lines: &[String]) -> Vec<String> {
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep).
         // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too, and so is a
         // recharging turn (CANCELLER_RECHARGE: "... must recharge!", MA-2).
-        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!") {
+        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
+            // A move IMPRISON sealed (CANCELLER_IMPRISONED: "... can't use the sealed ...!") is a turn lost too.
+            || l.contains("can't use the sealed") {
             "cant"
         } else {
             continue;
@@ -317,6 +327,13 @@ mod tests {
     fn falling_asleep_is_not_a_turn_lost() {
         let lines = ["Wild PIDGEY
 fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
+        assert_eq!(super::events(&lines), ["cant"]);
+    }
+
+    /// IMPRISON's sealed move costs the foe its turn: the simulator's "cant" (F5, the gen3 IMPRISON case).
+    #[test]
+    fn a_sealed_move_is_a_turn_lost() {
+        let lines = ["RATTATA sealed the opponent's move(s)!".to_string(), "Wild PIDGEY can't use the sealed SPLASH!".to_string()];
         assert_eq!(super::events(&lines), ["cant"]);
     }
 

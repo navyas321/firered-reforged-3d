@@ -1715,9 +1715,11 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     let actor = r.actor;
     eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
     let before = b.mons[actor].stages;
+    let pile = b.stockpile[actor];
     let move_id = r.move_id.clone();
     let r = interpret(b, data, r, slot)?;
     if b.modern_details {
+        modern_stockpile(b, actor, pile);
         modern_extra_boosts(b, actor, &move_id, before, &r.out);
     }
     // HandleAction_ActionFinished (battle_main.c 4468-4469): the user's own record of what landed on it ends with
@@ -1731,6 +1733,23 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
 /// raises ATTACK with SP. ATK, CHARGE raises SP. DEF, RAPID SPIN raises SPEED after its hit. Each only when the
 /// move worked (GROWTH's SP. ATK rose, CHARGE charged, RAPID SPIN hit), never past +6. The battle's lines for them
 /// come with the game's wiring (0.8.0); the comparison reads the stages.
+/// MB-8: STOCKPILE in the newest games also raises DEFENSE and SP. DEF one stage each for every stockpile (never past
+/// +6), and SPIT UP and SWALLOW, spending the stockpile, take back exactly the stages it gave (Showdown's stockpile:
+/// onStart and onAddStack boost def and spd, onEnd removes what the layers gained). `before`: the count before the move.
+fn modern_stockpile(b: &mut Battle, actor: usize, before: u8) {
+    let now = b.stockpile[actor];
+    let (m, gain) = (&mut b.mons[actor], &mut b.stockpile_gain[actor]);
+    for (k, stat) in [(0, 1), (1, 4)] {
+        if now > before && m.stages[stat] < 12 {
+            m.stages[stat] += 1;
+            gain[k] += 1;
+        } else if now == 0 && before > 0 {
+            m.stages[stat] = m.stages[stat].saturating_sub(gain[k]);
+            gain[k] = 0;
+        }
+    }
+}
+
 fn modern_extra_boosts(b: &mut Battle, actor: usize, move_id: &str, before: [u8; 7], out: &Outcome) {
     let m = &mut b.mons[actor];
     let stat = match move_id {
@@ -3127,7 +3146,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_setforcedtarget (FOLLOW ME): the side's FOLLOW ME timer, which only a double battle reads: in a single
             // battle the move says its line and nothing more.
-            "setforcedtarget" => {}
+            // Cmd_setforcedtarget: in a single battle FOLLOW ME draws nothing that was not already coming. MB-8: the
+            // newest games fail it outside a double battle (Showdown followme onTry: activePerHalf > 1).
+            "setforcedtarget" => {
+                if b.modern_details {
+                    r.out.result |= FAILED;
+                    jump(&mut r, "BattleScript_ButItFailed")?;
+                }
+            }
             // Cmd_trysethelpinghand (HELPING HAND): only in a double battle, for the partner; one battler a side fails it.
             "trysethelpinghand" => jump(&mut r, arg(0))?,
             // Cmd_assistattackselect (9100-9140, ASSIST): every move of the user's party but the one in battle, in party
@@ -3335,7 +3361,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // damage is the difference.
             "setdamagetohealthdifference" => {
                 let (target, user) = (b.mons[r.foe].hp, b.mons[actor].hp);
-                if target <= user {
+                if target <= user && b.modern_details {
+                    // MB-8: the newest games make it an immunity, "It doesn't affect ..." (Showdown endeavor
+                    // onTryImmunity: target.hp > pokemon.hp), through FireRed's own miss path and its line.
+                    r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                    jump(&mut r, "BattleScript_MoveMissedPause")?;
+                } else if target <= user {
                     jump(&mut r, arg(0))?;
                 } else {
                     r.damage = i64::from(target - user);
@@ -3951,7 +3982,18 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     None | Some("MOVE_UNAVAILABLE") => true,
                     Some(m) => two_turn(m) && b.last_hit_by[actor].is_some_and(|h| b.mons[h].status2 & (1 << 12) != 0),
                 };
-                let found = if fails { None } else { random_resistance(b, &type_table(data)?, b.last_hit_type[actor], b.mons[actor].types) };
+                let (fails, hit_type) = if b.modern_details {
+                    // MB-8: the newest games read the target's last move used, landed or not (Showdown conversion2:
+                    // target.lastMoveUsed, STRUGGLE as NORMAL); the type is drawn as FireRed draws it.
+                    match b.mons[r.foe].last_move.as_deref() {
+                        None | Some("MOVE_UNAVAILABLE") | Some("MOVE_NONE") => (true, 0),
+                        Some(battle::STRUGGLE) => (false, 0),
+                        Some(m) => (false, move_of(data, m)?.move_type),
+                    }
+                } else {
+                    (fails, b.last_hit_type[actor])
+                };
+                let found = if fails { None } else { random_resistance(b, &type_table(data)?, hit_type, b.mons[actor].types) };
                 match found {
                     Some(ty) => {
                         b.mons[actor].types = [ty, ty];
@@ -8658,6 +8700,37 @@ old {:?}", new.log, old.log);
         }
     }
 
+    /// MB-8: under Modern's details each STOCKPILE also raises DEFENSE and SP. DEF one stage (never past +6) and SPIT UP
+    /// takes back exactly what it gave; under FireRed's it changes no stage.
+    #[test]
+    fn modern_stockpile_raises_defense_and_spit_up_takes_it_back() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.modern_details = true;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_STOCKPILE", "MOVE_SPIT_UP"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+        for n in 1..=2u8 {
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (6 + n, 6 + n), "after STOCKPILE {n}");
+        }
+        b.mons[0].stages[1] = 12;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4], b.stockpile_gain[0]), (12, 9, [2, 3]), "never past +6, and only what it gave is kept");
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false))]));
+        run_move(&mut b, &all, 0, 1).unwrap();
+        let _ = battle::untell();
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4], b.stockpile[0], b.stockpile_gain[0]), (10, 6, 0, [0, 0]), "SPIT UP takes back the stages STOCKPILE gave");
+        // FireRed's details: STOCKPILE changes no stage.
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_STOCKPILE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stages[1], b.mons[0].stages[4]), (6, 6));
+    }
+
     /// Engine tail: STOCKPILE counts to 3 with FireRed's lines and refuses a fourth; SPIT UP does CalculateBaseDamage
     /// times the count (no random factor: two stockpiles do exactly twice one's damage), spends the count, and with
     /// none fails with its line; a switch loses the count.
@@ -9089,6 +9162,36 @@ old {:?}", new.log, old.log);
             run_move(&mut b, &all, 0, 0).unwrap();
             assert!(lines(&b).iter().any(|l| l == want), "{m}: {:?}", lines(&b));
         }
+    }
+
+    /// MB-8, the newest games' details for three tail moves: FOLLOW ME fails outside a double battle; CONVERSION 2 reads
+    /// the target's last move used, landed or not (a foe's SPLASH, NORMAL: the user takes a type that resists it);
+    /// ENDEAVOR against a target with no more HP is "It doesn't affect ...".
+    #[test]
+    fn modern_details_for_follow_me_conversion_2_and_endeavor() {
+        let (d, all) = data();
+        let lines = |b: &Battle| b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let fresh = |m: &str| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.modern_details = true;
+            b.mons[0] = mon(&d, "Rattata", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_SPLASH"], &all);
+            b
+        };
+        let mut b = fresh("MOVE_FOLLOW_ME");
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(lines(&b).iter().any(|l| l == "But it failed!"), "{:?}", lines(&b));
+        let mut b = fresh("MOVE_CONVERSION_2");
+        run_move(&mut b, &all, 1, 0).unwrap();
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(!lines(&b).iter().any(|l| l.contains("But it failed")), "{:?}", lines(&b));
+        assert!(b.mons[0].types[0] != 0, "a type resisting NORMAL: {:?}", b.mons[0].types);
+        let mut b = fresh("MOVE_ENDEAVOR");
+        b.mons[1].hp = b.mons[0].hp;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(lines(&b).iter().any(|l| l.starts_with("It doesn't affect")), "{:?}", lines(&b));
     }
 
     /// F4 (engine-tail review): SWALLOW (Cmd_stockpiletohpheal 6612-6641) heals most HP / 2^(3 - count): a quarter
