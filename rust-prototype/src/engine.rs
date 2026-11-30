@@ -1437,7 +1437,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             }
             b.mons[e].status2 |= 1 << 12;
             b.locked_move[e] = Some(r.move_id.clone());
-            b.mons[e].status2 |= ((u32::from(b.rng.next()) & 3) + 2) << 4;
+            // MA-0 name (MB-8): the simulator's generation 3 uproar durationCallback random(2, 6): the count itself.
+            let n = b.rng.told("durationCallback:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+            b.mons[e].status2 |= ((u32::from(n) & 3) + 2) << 4;
             return Ok(Then::Call("BattleScript_MoveEffectUproar"));
         }
         // WRAP: trapped for three to six turns (the counter runs down at the end of each turn), with the line of
@@ -1446,7 +1448,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             if mon.status2 & (0b111 << 13) != 0 {
                 return Ok(Then::Next);
             }
-            b.mons[e].status2 |= ((u32::from(b.rng.next()) & 3) + 3) << 13;
+            // MA-0 name (MB-8): the simulator's generation 3 partiallytrapped durationCallback random(3, 7).
+            let n = b.rng.told("durationCallback:3-7", |v| (v.as_u64().unwrap_or(3) as u16).saturating_sub(3));
+            b.mons[e].status2 |= ((u32::from(n) & 3) + 3) << 13;
             b.wrapped_move[e] = Some(r.move_id.clone());
             const TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SPIN", "MOVE_CLAMP", "MOVE_WHIRLPOOL", "MOVE_SAND_TOMB"];
             r.chooser = TRAPPING.iter().position(|m| *m == r.move_id).unwrap_or(TRAPPING.len() - 1).min(TRAPPING.len() - 1);
@@ -1457,7 +1461,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             if mon.status2 & (0b11 << 10) == 0 {
                 b.mons[e].status2 |= 1 << 12;
                 b.locked_move[e] = Some(r.move_id.clone());
-                b.mons[e].status2 |= ((u32::from(b.rng.next()) & 1) + 2) << 10;
+                // MA-0 name (MB-8): the simulator's lockedmove onStart random(2, 4).
+                let n = b.rng.told("onStart:2-4", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+                b.mons[e].status2 |= ((u32::from(n) & 1) + 2) << 10;
             }
             return Ok(Then::Next);
         }
@@ -2034,8 +2040,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.hits_left = match arg(0).parse::<u8>().unwrap_or(0) {
                     0 => {
                         // Two or three hits three times in eight each, four or five once in eight each.
-                        let n = (b.rng.next() & 3) as u8;
-                        if n > 1 { (b.rng.next() & 3) as u8 + 2 } else { n + 2 }
+                        // MA-0 name (MB-8): the simulator's generation 3 hit count, a position in its sample list
+                        // [2, 2, 2, 3, 3, 3, 4, 5]; FireRed's first draw (2 -> 0, 3 -> 1, 4 or 5 -> 2) and second
+                        // (the count less 2) give the same count.
+                        const LIST: [u16; 8] = [2, 2, 2, 3, 3, 3, 4, 5];
+                        let count = |v: &serde_json::Value| LIST.get(v.as_u64().unwrap_or(0) as usize).copied().unwrap_or(2);
+                        let n = (b.rng.told("hitStepMoveHitLoop:sample", |v| match count(v) { 2 => 0, 3 => 1, _ => 2 }) & 3) as u8;
+                        if n > 1 { (b.rng.told("hitStepMoveHitLoop:sample", |v| count(v) - 2) & 3) as u8 + 2 } else { n + 2 }
                     }
                     n => n,
                 };
@@ -2665,7 +2676,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 const RATES: [u16; 8] = [u16::MAX, u16::MAX / 2, u16::MAX / 4, u16::MAX / 8, 118, 165, 166, 102];
                 let rate = *RATES.get(usize::from(b.protect_uses[actor])).ok_or_else(|| format!("{}: protect used {} times in a row", r.move_id, b.protect_uses[actor]))?;
-                if rate >= b.rng.next() && r.foe_moves_later {
+                // MA-0 name (MB-8): the simulator's generation 3 stall onStallMove randomChance(1, 2) (true works: 0;
+                // false: the highest draw, which only the first use's sure rate passes).
+                let drawn = b.rng.told("onStallMove:1/2", |v| if v.as_bool().unwrap_or(true) { 0 } else { u16::MAX });
+                if rate >= drawn && r.foe_moves_later {
                     if r.mv.effect == "EFFECT_PROTECT" {
                         b.protected[actor] = true;
                         r.chooser = 0; // B_MSG_PROTECTED_ITSELF
@@ -2736,7 +2750,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     true
                 } else {
                     let chance = (r.mv.accuracy as u16).wrapping_add(ul.wrapping_sub(tl));
-                    b.rng.next() % 100 + 1 < chance && ul >= tl
+                    // MA-0 name (MB-8): the simulator's accuracy roll ("hit": true hits).
+                    b.rng.told("hit", |v| if v.as_bool().unwrap_or(true) { 0 } else { 99 }) % 100 + 1 < chance && ul >= tl
                 };
                 if hits {
                     let hp = i64::from(b.mons[r.foe].hp);
@@ -2796,7 +2811,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_magnitudedamagecalculation: Random() % 100 picks MAGNITUDE 4 to 10 (5, 10, 20, 30, 20, 10, 5 in
             // 100) and its power (10 to 150), the number in gBattleTextBuff1; the target as selectfirstvalidtarget.
             "magnitudedamagecalculation" => {
-                let roll = b.rng.next() % 100;
+                // MA-0 name (MB-8): the simulator's onModifyMove random(100), FireRed's own table.
+                let roll = b.rng.told("onModifyMove:100-undefined", |v| v.as_u64().unwrap_or(50) as u16) % 100;
                 let (power, magnitude) = match roll {
                     0..=4 => (10, 4),
                     5..=14 => (30, 5),
@@ -2923,7 +2939,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_psywavedamageeffect: a draw Random() % 16 until it is at most 10 (each draw made), then the
             // user's level x (draw x 10 + 50) / 100. PSYWAVE.
             "psywavedamageeffect" => {
-                let mut n = b.rng.next() % 16;
+                // MA-0 name (MB-8): the simulator's damageCallback random(50, 151), a percent of the level: FireRed's
+                // draw (percent - 50) / 10.
+                let mut n = b.rng.told("damageCallback:50-151", |v| (v.as_u64().unwrap_or(100) as u16).saturating_sub(50) / 10) % 16;
                 while n > 10 {
                     n = b.rng.next() % 16;
                 }
@@ -2933,7 +2951,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // BattleScript_HitFromCritCalc); else a quarter of the target's most HP back (at least 1): "already at
             // full HP" when it is, else BattleScript_PresentHealTarget with DOESNT_AFFECT_FOE cleared. PRESENT.
             "presentdamagecalculation" => {
-                let roll = b.rng.next() & 0xFF;
+                // MA-0 name (MB-8): the simulator's onModifyMove random(10) (0-1 heals, 2-5 power 40, 6-8 80, 9 120):
+                // a FireRed draw of the same outcome.
+                let roll = b.rng.told("onModifyMove:10-undefined", |v| match v.as_u64().unwrap_or(5) { 0 | 1 => 204, 2..=5 => 0, 6..=8 => 102, _ => 178 }) & 0xFF;
                 if roll < 204 {
                     r.dynamic_power = if roll < 102 { 40 } else if roll < 178 { 80 } else { 120 };
                     jump(&mut r, "BattleScript_HitFromCritCalc")?;
@@ -2995,7 +3015,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         let m = b.mons[t].moves[i].clone();
                         r.buff1 = data.move_names.get(&m).cloned().unwrap_or_else(|| m.trim_start_matches("MOVE_").replace('_', " "));
                         b.disabled_move[t] = Some(m);
-                        b.disable_timer[t] = (b.rng.next() & 3) as u8 + 2;
+                        // MA-0 name (MB-8): the simulator's generation 3 disable durationCallback random(2, 6).
+                        let n = b.rng.told("durationCallback:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+                        b.disable_timer[t] = (n & 3) as u8 + 2;
                     }
                     _ => jump(&mut r, arg(0))?,
                 }

@@ -136,6 +136,19 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if m.status3 & (1 << 2) != 0 {
         vol.insert("leechseed".into(), Value::Null);
     }
+    // MB-8: the counters the simulator reports by turns left: a binding's turns, a rampage's, UPROAR's, DISABLE's, and
+    // PROTECT's run (stall: 1 while PROTECT, DETECT or ENDURE was used in a row).
+    for (key, n) in [("partiallytrapped", (m.status2 >> 13) & 7), ("lockedmove", (m.status2 >> 10) & 3), ("uproar", (m.status2 >> 4) & 7)] {
+        if n != 0 {
+            vol.insert(key.into(), json!(n));
+        }
+    }
+    if b.disabled_move[s].is_some() && b.disable_timer[s] != 0 {
+        vol.insert("disable".into(), json!(b.disable_timer[s]));
+    }
+    if b.protect_uses[s] != 0 {
+        vol.insert("stall".into(), json!(1));
+    }
     json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
             "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
             "boosts": boosts, "volatiles": vol, "side": {}, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
@@ -155,7 +168,8 @@ fn events(lines: &[String]) -> Vec<String> {
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep).
-        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") {
+        // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too.
+        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") || l.contains("is disabled!") {
             "cant"
         } else {
             continue;
@@ -203,6 +217,12 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
         let slot = |k: &str| turn[k].as_str().and_then(|c| c.strip_prefix("move ")).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1) - 1;
         let mut rolls = turn["rolls"].as_object().cloned().unwrap_or_default();
         rolls.insert("foe_slot".into(), json!(slot("p2")));
+        // A battle already ended (a one-hit KO on turn 1) plays no more turns: the simulator reports them empty.
+        if b.mons.iter().any(|m| m.hp == 0) {
+            turns.push(json!({ "turn": i + 1, "order": [], "events": [], "log": [], "rolls_used": [],
+                "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]), "field": turns.last().map_or(Value::Null, |t: &Value| t["field"].clone()) }));
+            continue;
+        }
         let from = b.log.len();
         let starts = b.log_starts;
         let used_from = b.used.len();
