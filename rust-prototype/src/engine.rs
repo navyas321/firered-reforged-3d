@@ -1563,7 +1563,12 @@ fn who(r: &Run, arg: &str) -> usize {
 
 /// The hold effect of a battler's item from the battle data's item_holds (ItemId_GetHoldEffect and its param).
 fn held_of(b: &Battle, data: &BattleData, side: usize) -> Option<crate::engine_items::Held> {
-    let (effect, param) = data.item_holds.get(b.mons[side].held_item.as_deref()?)?;
+    mon_held(data, &b.mons[side])
+}
+
+/// The same for any fighter, built or not (the caller gates).
+pub(crate) fn mon_held(data: &BattleData, m: &battle::Mon) -> Option<crate::engine_items::Held> {
+    let (effect, param) = data.item_holds.get(m.held_item.as_deref()?)?;
     (effect != "HOLD_EFFECT_NONE").then(|| crate::engine_items::Held { effect: effect.clone(), param: *param as u8 })
 }
 
@@ -3804,6 +3809,38 @@ mod tests {
             }
         }
         assert!((8..40).contains(&held_on), "about a tenth of 200: {held_on}");
+    }
+
+    /// D-275 hooks in getexp: a LUCKY EGG holder gets its share x1.5 (rounded down) on the new engine; the same
+    /// battle without it, the plain share.
+    #[test]
+    fn a_lucky_egg_holder_gets_half_again() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let gained = |egg: bool| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 50, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 5, &["MOVE_TAIL_WHIP"], &all);
+            if egg {
+                b.mons[0].held_item = Some("ITEM_LUCKY_EGG".into());
+            }
+            let before = b.mons[0].experience;
+            set_on(true);
+            for _ in 0..5 {
+                if b.winner.is_some() {
+                    break;
+                }
+                let _ = b.play(&d, 0);
+            }
+            set_on(false);
+            assert_eq!(b.winner, Some(0), "{:?}", b.log);
+            b.mons[0].experience - before
+        };
+        let (plain, egg) = (gained(false), gained(true));
+        assert!(plain > 0);
+        assert_eq!(egg, plain * 150 / 100);
     }
 
     /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the

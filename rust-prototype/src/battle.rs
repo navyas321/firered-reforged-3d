@@ -2909,6 +2909,17 @@ impl Battle {
             (share * 150) / 100
         };
         self.exp_share = gain;
+        // LUCKY EGG (Cmd_getexp, battle_script_commands.c 3232-3233), the new engine's (D-275; today's rules are not
+        // patched, D-221): the holder's share x1.5, before the trainer battle's x1.5. The benched participants'
+        // shares (exp_share) are the field's.
+        let gain = match crate::engine::active() {
+            Some(all) => {
+                let egg = crate::engine::mon_held(all, &self.mons[0]).filter(|h| crate::engine_items::built(Some(h)));
+                let own = crate::engine_items::lucky_egg(egg.as_ref(), share);
+                if self.is_wild { own } else { own * 150 / 100 }
+            }
+            None => gain,
+        };
         // A participant that fainted gets nothing.
         if self.mons[0].hp == 0 {
             return;
