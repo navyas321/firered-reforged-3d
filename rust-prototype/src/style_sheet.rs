@@ -71,7 +71,7 @@ pub(super) struct StyleSheet {
     dex: Vec<String>,
     dex_at: usize,
     dex_ready: Option<u32>,
-    dex_notes: Vec<String>,
+    dex_notes: Vec<serde_json::Value>,
 }
 
 impl StyleSheet {
@@ -172,6 +172,29 @@ fn contact_sheet(pictures: &[(String, Vec<u8>)], path: &std::path::Path) {
     save_rgba(&out, w, h, path);
 }
 
+/// FT-9's check of one kind's POKeDEX view over its measured motion (dex_model.rs: every moment's box of drawn pixels
+/// in the shown view): how many moments are cut by the edge or empty, how far the motion's box is off centre (share of
+/// the picture), and how much of the picture's side the motion's box and each moment fill.
+fn dex_check(key: &str, file: &str, checked: &[Option<[u32; 4]>]) -> serde_json::Value {
+    let size = portraits::SIZE as f32;
+    let cut = checked.iter().filter(|b| b.is_none_or(portraits::at_edge)).count();
+    let union = checked.iter().fold(None, |u, b| portraits::merge_box(u, *b));
+    let side = |b: [u32; 4]| (b[2] - b[0]).max(b[3] - b[1]) as f32 / size;
+    let (off, fill) = union.map_or((1., 0.), |u| {
+        let c = Vec2::new((u[0] + u[2]) as f32, (u[1] + u[3]) as f32) / 2.;
+        ((c - Vec2::splat(size / 2.)).length() / size, side(u))
+    });
+    let mut each: Vec<f32> = checked.iter().flatten().map(|b| side(*b)).collect();
+    each.sort_by(f32::total_cmp);
+    let r = |v: f32| (f64::from(v) * 1000.).round() / 1000.;
+    serde_json::json!({
+        "kind": key, "picture": file, "moments": checked.len(), "cut_moments": cut,
+        "off_centre": r(off), "fill": r(fill),
+        "fill_each_min": each.first().map(|v| r(*v)), "fill_each_median": each.get(each.len() / 2).map(|v| r(*v)),
+        "box": union,
+    })
+}
+
 /// Wide and long kinds, to see once that a portrait holds the whole Pokémon.
 const WIDE: [&str; 4] = ["BUTTERFREE", "ONIX", "GYARADOS", "DRAGONITE"];
 
@@ -241,7 +264,7 @@ pub(super) fn drive(
     (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
     mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>, Without<SheetRoot>)>,
     server: Res<AssetServer>,
-    (mut dex, live): (ResMut<super::pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
+    (mut dex, mut live): (ResMut<super::pokedex_screen::PokedexScreen>, ResMut<super::dex_model::DexModel>),
 ) {
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
@@ -369,12 +392,12 @@ pub(super) fn drive(
         // on, its picture is saved as dex-<kind>.png and the next kind follows. dex-models.json says what came out.
         Stage::Dex => {
             const SETTLE_DEX: u32 = 30;
-            const GIVE_UP: u32 = 900;
+            const GIVE_UP: u32 = 2400;
             let Some(key) = sheet.dex.get(sheet.dex_at).cloned() else {
                 dex.open = false;
                 let json = serde_json::json!({ "kinds": sheet.dex, "notes": sheet.dex_notes });
                 let _ = super::smoke_report::write(dir.join("dex-models.json"), serde_json::to_string_pretty(&json).unwrap_or_default());
-                println!("dex models: {}", sheet.dex_notes.join("; "));
+                println!("dex models: {} kinds, {} cut, {} off centre, {} outside 0.6..0.9", sheet.dex_notes.len(), sheet.dex_notes.iter().filter(|n| n["cut_moments"].as_u64().unwrap_or(1) > 0).count(), sheet.dex_notes.iter().filter(|n| n["off_centre"].as_f64().unwrap_or(1.) > 1. / 20.).count(), sheet.dex_notes.iter().filter(|n| { let f = n["fill"].as_f64().unwrap_or(0.); !(0.6..=0.9).contains(&f) }).count());
                 sheet.stage = Stage::Done;
                 exit.write(AppExit::Success);
                 return;
@@ -385,7 +408,7 @@ pub(super) fn drive(
                 sheet.frames = 0;
             };
             let Some(id) = session.data.ids.get(&format!("SPECIES_{}", key.to_uppercase())).copied() else {
-                sheet.dex_notes.push(format!("{key}: no such kind"));
+                sheet.dex_notes.push(serde_json::json!({ "kind": key, "error": "no such kind" }));
                 next(sheet);
                 return;
             };
@@ -395,11 +418,13 @@ pub(super) fn drive(
                 let _ = session.state.pokedex.set_caught(id, 0);
                 dex.open = true;
                 dex.cursor = number as usize - 1;
+                // FT-9's proof: the model's own check of the shown view over its motion (dex_model.rs).
+                live.verify = true;
                 return;
             }
             let Some(Portrait::Model(handle)) = live.picture(&key) else {
                 if sheet.frames > GIVE_UP {
-                    sheet.dex_notes.push(format!("{key}: the live model was not framed in {GIVE_UP} frames"));
+                    sheet.dex_notes.push(serde_json::json!({ "kind": key, "error": format!("the live model was not framed in {GIVE_UP} frames") }));
                     next(sheet);
                 }
                 return;
@@ -408,7 +433,7 @@ pub(super) fn drive(
             if sheet.frames == ready + SETTLE_DEX {
                 let file = format!("dex-{key}.png");
                 c.spawn(Screenshot::image(handle)).observe(save_to_disk(dir.join(&file)));
-                sheet.dex_notes.push(format!("{key}: {file}"));
+                sheet.dex_notes.push(dex_check(&key, &file, &live.checked));
             }
             if sheet.frames >= ready + SETTLE_DEX + SAVE_WAIT {
                 next(sheet);
@@ -738,6 +763,18 @@ pub(super) fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_dex_check_counts_cut_moments_centre_and_fill() {
+        let ok = Some([52, 52, 460, 460]);
+        let j = super::dex_check("x", "x.png", &[ok, Some([100, 60, 400, 450]), None, Some([0, 60, 300, 300])]);
+        assert_eq!(j["moments"], 4);
+        assert_eq!(j["cut_moments"], 2, "an empty moment and one on the edge");
+        assert_eq!(j["off_centre"], 0.051, "the moments together: x 0..460, y 52..460");
+        assert_eq!(j["fill"], 0.898);
+        let j = super::dex_check("y", "y.png", &[Some([0, 0, 100, 100])]);
+        assert!(j["off_centre"].as_f64().unwrap() > 0.3);
+    }
+
     #[test]
     fn money_is_grouped_by_thousands() {
         assert_eq!(super::group_thousands(1240), "1,240");

@@ -23,14 +23,14 @@ pub(super) const SIZE: u32 = 512;
 /// ready; a moved camera needs a frame or two).
 const FRAMES: u32 = 30;
 /// How far the camera stands from its aim (orthographic: only the direction matters).
-const STAND_OFF: f32 = 20.;
+pub(super) const STAND_OFF: f32 = 20.;
 const LIGHT_LUX: f32 = 3000.;
 /// The whole drawn model fills this share of the picture (its longer side), centred.
-const FILL: f32 = 0.86;
+pub(super) const FILL: f32 = 0.86;
 /// The first pass draws the resting bounds at this share, leaving room for the pose.
-const FIRST_FILL: f32 = 0.4;
+pub(super) const FIRST_FILL: f32 = 0.4;
 /// The three-quarter view the camera looks from (towards the model's face).
-const VIEW: Vec3 = Vec3::new(0.45, 0.12, 0.89);
+pub(super) const VIEW: Vec3 = Vec3::new(0.45, 0.12, 0.89);
 /// First passes retried at most this often (30 frames each) for a model still not drawn.
 const MAX_RETRIES: u32 = 20;
 /// A pixel counts as drawn above this alpha.
@@ -228,7 +228,7 @@ fn letter(key: &str) -> Portrait {
 }
 
 /// An orthographic view `span` metres high and wide.
-fn view(span: f32) -> Projection {
+pub(super) fn view(span: f32) -> Projection {
     Projection::Orthographic(OrthographicProjection { scaling_mode: ScalingMode::Fixed { width: span, height: span }, ..OrthographicProjection::default_3d() })
 }
 
@@ -280,7 +280,7 @@ pub(super) fn unbox(c: &mut Commands, parts: impl Iterator<Item = Entity>) {
 }
 
 /// The box of drawn pixels in an RGBA8 picture: left, top, right, bottom (exclusive).
-fn drawn_box(data: &[u8], size: u32) -> Option<[u32; 4]> {
+pub(super) fn drawn_box(data: &[u8], size: u32) -> Option<[u32; 4]> {
     let (mut l, mut t, mut r, mut b) = (size, size, 0, 0);
     for y in 0..size {
         for x in 0..size {
@@ -298,6 +298,35 @@ fn drawn_box(data: &[u8], size: u32) -> Option<[u32; 4]> {
 /// Where the camera should aim and how high its view should be so a drawn box measured at (aim, span)
 /// becomes centred and fills `FILL` of the picture.
 fn reframe(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4]) -> (Vec3, f32) {
+    reframe_to(aim, span, eye_dir, drawn, FILL)
+}
+
+/// The two boxes of drawn pixels together (left, top, right, bottom).
+pub(super) fn merge_box(a: Option<[u32; 4]>, b: Option<[u32; 4]>) -> Option<[u32; 4]> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+        (a, b) => a.or(b),
+    }
+}
+
+/// A box of drawn pixels that touches the picture's edge (the model may run past it).
+pub(super) fn at_edge(b: [u32; 4]) -> bool {
+    b[0] == 0 || b[1] == 0 || b[2] + 1 >= SIZE || b[3] + 1 >= SIZE
+}
+
+/// FT-9: the first, wide view of a model that turns about the vertical axis through `axis`: aimed on the axis at the
+/// middle height of the meshes' resting boxes and the posed parts together, its height twice the larger of their
+/// half height and their farthest reach from the axis, over `FIRST_FILL` (every turn stays inside it).
+pub(super) fn turning_first_view(axis: Vec3, rest: (Vec3, Vec3), posed: (Vec3, Vec3)) -> (Vec3, f32) {
+    let (lo, hi) = (rest.0.min(posed.0), rest.1.max(posed.1));
+    let reach = [lo.x - axis.x, hi.x - axis.x].iter().map(|x| x.abs()).fold(0f32, f32::max).hypot([lo.z - axis.z, hi.z - axis.z].iter().map(|z| z.abs()).fold(0f32, f32::max));
+    let half = (hi.y - lo.y) / 2.;
+    (Vec3::new(axis.x, (lo.y + hi.y) / 2., axis.z), (2. * reach.max(half)).max(0.1) / FIRST_FILL)
+}
+
+/// Where the camera should aim and how high its view should be so a drawn box measured at (aim, span) becomes
+/// centred and its longer side fills `fill` of the picture.
+pub(super) fn reframe_to(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4], fill: f32) -> (Vec3, f32) {
     let size = SIZE as f32;
     let per_px = span / size;
     let forward = -eye_dir;
@@ -307,7 +336,7 @@ fn reframe(aim: Vec3, span: f32, eye_dir: Vec3, drawn: [u32; 4]) -> (Vec3, f32) 
     let dy = (drawn[1] + drawn[3]) as f32 / 2. - size / 2.;
     let new_aim = aim + right * dx * per_px - up * dy * per_px;
     let extent = (drawn[2] - drawn[0]).max(drawn[3] - drawn[1]) as f32;
-    (new_aim, span * extent / (size * FILL))
+    (new_aim, span * extent / (size * fill))
 }
 
 /// Drives the two passes: frame from the resting and posed bounds, measure the drawn pixels, reframe, copy.
@@ -579,6 +608,65 @@ mod tests {
             }
         }
         assert!(rest_outside > 0 && rest_outside < cases, "the sweep holds models whose rest box is wholly outside their second view ({rest_outside} of {cases})");
+    }
+
+    /// FT-9: the POKeDEX's turning, idling model. Whatever its shape, its float and how far it sits off the turn axis,
+    /// the first view holds it at every measured moment; the view set from the measured moments together holds it at
+    /// every one of 64 turns x 16 idle moments (four times as fine as measured each way), centred to a twentieth, the
+    /// motion's box filling six to nine tenths.
+    #[test]
+    fn a_turning_idling_model_stays_whole_centred_and_filling() {
+        use super::super::dex_model::{ANGLES, DEX_FILL, IDLE_MOMENTS};
+        let axis = Vec3::new(4000., 0., 4000.);
+        let eye = VIEW.normalize();
+        for h in [0.2_f32, 0.5, 1., 2.2] {
+            for (w, d) in [(0.3, 0.3), (1., 0.5), (3., 1.), (0.5, 3.)] {
+                for lift in [0., 0.5, 1.65, 3.] {
+                    for side in [0., 0.5] {
+                        let (w, d) = (w * h, d * h);
+                        let what = format!("height {h}, {w:.2} x {d:.2}, lifted {lift} heights, {side} widths off the axis");
+                        // The idle bobs a quarter height up and down; the model sits `side` widths off the axis.
+                        let posed = |t: f32, turn: f32| -> Vec<Vec3> {
+                            let bob = (t * std::f32::consts::TAU).sin() * 0.25 * h;
+                            let q = Quat::from_rotation_y(turn);
+                            corners(Vec3::new(side * w - w / 2., 0., -d / 2.), Vec3::new(side * w + w / 2., h, d / 2.))
+                                .into_iter().map(|p| axis + q * (p + Vec3::Y * (lift * h + bob))).collect()
+                        };
+                        let rest = (axis + Vec3::new(side * w - w / 2., 0., -d / 2.), axis + Vec3::new(side * w + w / 2., h, d / 2.));
+                        let middle = axis + Vec3::new(side * w, lift * h + h / 2., 0.);
+                        let (aim, mut span) = turning_first_view(axis, rest, (axis.min(middle), axis.max(middle)));
+                        // As dex_model.rs does: a measure that runs to the first view's edge is taken again twice as wide.
+                        let mut union = None;
+                        for widen in 0.. {
+                            assert!(widen < 4, "{what}: still cut in the first view after widening it {widen} times");
+                            union = None;
+                            for k in 0..IDLE_MOMENTS * ANGLES {
+                                let (t, turn) = (((k % IDLE_MOMENTS) as f32) / IDLE_MOMENTS as f32, std::f32::consts::TAU * (k / IDLE_MOMENTS) as f32 / ANGLES as f32);
+                                union = merge_box(union, Some(drawn_in(&posed(t, turn), aim, span).0));
+                            }
+                            if !at_edge(union.unwrap()) {
+                                break;
+                            }
+                            span *= 2.;
+                        }
+                        let (aim2, span2) = reframe_to(aim, span, eye, union.unwrap(), DEX_FILL);
+                        let mut shown = None;
+                        for k in 0..64 * 16 {
+                            let (t, turn) = ((k % 16) as f32 / 16., std::f32::consts::TAU * (k / 16) as f32 / 64.);
+                            let (b, whole) = drawn_in(&posed(t, turn), aim2, span2);
+                            assert!(whole, "{what}: cut in the shown view at turn {} of 64, moment {} of 16 ({b:?})", k / 16, k % 16);
+                            shown = merge_box(shown, Some(b));
+                        }
+                        let u = shown.unwrap();
+                        let size = SIZE as f32;
+                        let fill = (u[2] - u[0]).max(u[3] - u[1]) as f32 / size;
+                        assert!((0.6..=0.9).contains(&fill), "{what}: the motion fills {fill:.3}");
+                        let c = Vec2::new((u[0] + u[2]) as f32, (u[1] + u[3]) as f32) / 2.;
+                        assert!((c - Vec2::splat(size / 2.)).length() <= size / 20., "{what}: off centre at {c}");
+                    }
+                }
+            }
+        }
     }
 
     /// BL-3112: a portrait's parts are given a box (replaced, so the renderer takes it) that holds every place a
