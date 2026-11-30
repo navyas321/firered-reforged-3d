@@ -10,7 +10,11 @@ if (!(Test-Path $reference)) {
     git clone --filter=blob:none --no-checkout https://github.com/smogon/pokemon-showdown.git $reference
     if ($LASTEXITCODE) { throw 'Showdown clone failed' }
 }
-git -C $reference sparse-checkout set --no-cone /data/moves.ts /data/pokedex.ts /data/typechart.ts /data/mods/gen7letsgo/learnsets.ts /data/mods/gen7letsgo/moves.ts /data/mods/gen8bdsp/learnsets.ts /data/mods/gen8bdsp/moves.ts /data/mods/gen8/moves.ts /data/mods/gen7/moves.ts
+# The paths are read from import_modern.py's PINNED table (its 'data/...': 'sha256' lines), so the two cannot drift.
+$pinned = @(Select-String -Path (Join-Path $PSScriptRoot 'import_modern.py') -Pattern "^\s*'(data/[^']+)':\s*'[0-9a-f]{64}'" |
+    ForEach-Object { '/' + $_.Matches[0].Groups[1].Value })
+if ($pinned.Count -lt 3) { throw "fetch-modern.ps1: found only $($pinned.Count) pinned paths in import_modern.py" }
+git -C $reference sparse-checkout set --no-cone @pinned
 if ($LASTEXITCODE) { throw 'Showdown sparse checkout failed' }
 git -C $reference checkout --detach $revision
 if ($LASTEXITCODE) { throw 'Pinned Showdown checkout failed' }
