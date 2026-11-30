@@ -35,7 +35,7 @@ pub(super) struct PokemonScreen {
 }
 
 /// FireRed's type indexes of a kind ("{12, 3}" in the core data).
-fn types(data: &Data, species: u16) -> Vec<usize> {
+pub(super) fn types(data: &Data, species: u16) -> Vec<usize> {
     let mut v: Vec<usize> = data
         .species
         .get(&species)

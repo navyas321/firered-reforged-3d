@@ -264,7 +264,10 @@ fn events(lines: &[String]) -> Vec<String> {
             // MIRROR MOVE with nothing to copy (STRINGID_MIRRORMOVEFAILED, E-1b).
             || l.contains("MIRROR MOVE failed")
             // OBLIVIOUS against ATTRACT ("prevents romance", STRINGID_PKMNPREVENTSROMANCEWITH): the simulator's gen3 "-fail".
-            || l.contains("prevents romance") {
+            || l.contains("prevents romance")
+            // Batch 4: CLEAR BODY ("prevents stat loss!") and HYPER CUTTER ("prevents ATTACK loss!"): the simulator's
+            // "-fail ... unboost [from] ability".
+            || (l.contains("prevents") && l.contains(" loss!")) {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect")
             // An ability that stops the move (D-376): LEVITATE's "makes GROUND moves miss" (B_MSG_GROUND_MISS) and
@@ -274,7 +277,9 @@ fn events(lines: &[String]) -> Vec<String> {
             // ineffective!"): the simulator's "-immune".
             || l.contains(" useless!") || l.contains(" ineffective!")
             // Batch 3: LIMBER and OWN TEMPO ("prevents paralysis", "prevents confusion").
-            || l.contains("prevents paralysis") || l.contains("prevents confusion") {
+            || l.contains("prevents paralysis") || l.contains("prevents confusion")
+            // Batch 4: INSOMNIA ("stayed awake using") and IMMUNITY ("prevents poisoning").
+            || l.contains("stayed awake using") || l.contains("prevents poisoning") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
         // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).
@@ -342,6 +347,11 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.modern_status = rules_modern(case);
     b.modern_types = rules_modern(case);
     b.modern_details = rules_modern(case);
+    // S-8: the player's badges (bit n: FLAG_BADGE0{n+1}_GET) when the case gives them ("badges" on p1); the simulator has
+    // no badge rule.
+    if let Some(bits) = case["p1"]["badges"].as_u64() {
+        b.set_badges(bits as u8);
+    }
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();

@@ -32,9 +32,15 @@ pub(super) fn white_out(
     // BL-2959: after the two lines, the nurse (or Mom at home) plays FireRed's own scene
     // (white_out.inc), run by the same script engine as talking to her.
     field.after_whiteout = Some(if home { "EventScript_AfterWhiteOutMomHeal" } else { "EventScript_AfterWhiteOutHeal" }.into());
+    // The player's own name, as every line says it (#114): the save's, RED only by default.
+    let player = state.player_name().to_string();
     let pages = vec![
-        format!("RED paid {} as prize money… RED whited out!", firered_native_prototype::money(loss)),
-        if home { "RED scurried back home, protecting the exhausted and fainted Pokémon from further harm…" } else { "RED scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…" }.into(),
+        format!("{player} paid {} as prize money… {player} whited out!", firered_native_prototype::money(loss)),
+        if home {
+            format!("{player} scurried back home, protecting the exhausted and fainted Pokémon from further harm…")
+        } else {
+            format!("{player} scurried to a Pokémon Center, protecting the exhausted and fainted Pokémon from further harm…")
+        },
     ];
     (pages, problem)
 }
@@ -68,6 +74,9 @@ pub(super) struct Field {
     script_label: String,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
+    /// The Pokémon a script shows (FireRed's showmonpic, S-4's choosing scene, mon_pic.rs), until hidemonpic or the
+    /// script's end.
+    pub(super) mon_pic: Option<u16>,
     pub encounter_data: firered_native_prototype::encounter::Data,
     pub last_step_cell: Option<(String, firered_native_prototype::Cell)>,
     encounters: firered_native_prototype::encounter::EncounterState,
@@ -124,6 +133,7 @@ impl Field {
             actor_time: 0.,
             script_label: String::new(),
             money_box: false,
+            mon_pic: None,
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
@@ -171,6 +181,7 @@ impl Field {
     fn stop(&mut self) {
         self.vm = None;
         self.money_box = false;
+        self.mon_pic = None;
         self.waiting = None;
         self.before = None;
         self.before_game = None;
@@ -460,6 +471,7 @@ pub(super) fn practice_rival(
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
+    battle.set_badges(badge_bits(state));
     battle.flags = 0;
     battle.first_battle = true;
     battle.party_order = [order, rival];
@@ -492,6 +504,7 @@ fn start_trainer_battle(
         session.state.rng.state,
     );
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_badges(badge_bits(&session.state));
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
     if matches!(trainer, 326..=328) {
@@ -1067,6 +1080,12 @@ fn send_now(
 pub(super) const FREE_BALLS: u16 = 10;
 
 /// Tops the bag's Poke Balls up to FREE_BALLS and returns the clerk's lines (D-41 wording).
+/// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET is set (the flags the
+/// TRAINER CARD reads, from trainer_card::FIRST_BADGE_FLAG).
+pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
+    (0..8u16).filter(|n| state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + n)).fold(0, |bits, n| bits | (1 << n))
+}
+
 pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     let Session { data, state, .. } = session;
     let Some(&ball) = data.ids.get("ITEM_POKE_BALL") else {
@@ -1173,6 +1192,7 @@ pub(super) fn begin_wild_battle(
     battle.battle.set_catch_context(catch_context);
     battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
+    battle.battle.set_badges(badge_bits(state));
     battle.battle.begin()?;
     battle.opening = super::battle_director::opening_lines(None, &battle.battle.mons[1].name);
     battle.active = true;
@@ -1407,6 +1427,10 @@ pub(super) fn update(
                 }
                 if let Some(pmon) = state.party.get_mut(field.wild_party_slot) {
                     battle.battle.mons[0].sync_to_pokemon(pmon);
+                }
+                // Then pickup (BattleScript_PayDayMoneyAndPickUpItems), on the party as it leaves the battle.
+                if !battle.battle.caught {
+                    state.pickup(core_data);
                 }
                 if battle.battle.caught {
                     if let Some(mut captured) = field.wild_mon.take() {
@@ -1706,6 +1730,9 @@ pub(super) fn update(
                             // Then PAY DAY's coins (BattleScript_LocalTrainerBattleWon -> PayDayMoneyAndPickUpItems).
                             let coins = battle.battle.give_payday();
                             session.state.add_money(coins);
+                            // Then pickup, the script's next command.
+                            let Session { data, state, .. } = &mut *session;
+                            state.pickup(data);
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session
@@ -1986,7 +2013,9 @@ pub(super) fn update(
                         });
                         return Ok(());
                     }
-                    Host::Door { .. } | Host::ShowMonPic { .. } | Host::HideMonPic => {}
+                    Host::Door { .. } => {}
+                    Host::ShowMonPic { species, .. } => field.mon_pic = Some(species),
+                    Host::HideMonPic => field.mon_pic = None,
                     Host::MoneyBox(shown) => field.money_box = shown,
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
