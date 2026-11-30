@@ -235,7 +235,7 @@ mod tests {
         std::fs::write(&rom, vec![1u8; 4096]).unwrap();
         remember_firered(&dir, &rom).unwrap();
         // Current: nothing to do.
-        firered_import(&dir, 4);
+        firered_import(&dir, 5);
         assert_eq!(ready(&dir), Ready::default());
         // Older recipe, same file: ready, no line.
         firered_import(&dir, 1);
@@ -246,7 +246,7 @@ mod tests {
         std::fs::write(&rom, vec![2u8; 4096]).unwrap();
         let r = ready(&dir);
         assert_eq!(r.firered, None);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the missing music, each place's own music and music that repeats without a gap."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the missing music, each place's own music, music that repeats without a gap and FireRed's sounds, fanfares and every Pokémon's cry."]);
         // The file is gone: the same line.
         std::fs::remove_file(&rom).unwrap();
         assert_eq!(ready(&dir).missing.len(), 1);

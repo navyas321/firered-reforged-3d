@@ -19,7 +19,10 @@ pub mod learn;
 pub mod people_models;
 pub mod ma0;
 pub mod roam;
+pub mod route;
 pub mod show;
+pub mod sound;
+pub mod sound_names;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -49,6 +52,10 @@ pub struct Prop {
 pub struct Npc {
     #[serde(default)]
     pub local_id: u16,
+    /// While the person steps: the other cell it covers (the one it leaves, or the one a script walks it to).
+    /// FireRed keeps both taken until the step ends (event_object_movement.c DoesObjectCollideWithObjectAt).
+    #[serde(default)]
+    pub leaving: Option<Cell>,
     #[serde(default)]
     pub invisible: bool,
     pub at: Cell,
@@ -214,6 +221,16 @@ pub mod ground {
     pub const BUILDING: u8 = 8;
     pub const PLAIN: u8 = 9;
 }
+/// A hidden item (SO-8): FireRed's bg_event of type hidden_item, its flag by number (data/actors.json).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct HiddenItem {
+    pub at: Cell,
+    pub elevation: u8,
+    pub item: String,
+    pub flag: u16,
+    pub quantity: u16,
+    pub underfoot: bool,
+}
 #[derive(Clone, Debug, Deserialize)]
 pub struct Map {
     pub id: String,
@@ -235,6 +252,10 @@ pub struct Map {
     pub props: Vec<Prop>,
     pub npcs: Vec<Npc>,
     pub signs: Vec<Sign>,
+    /// The hidden items that can be found now (SO-8): filled by the presence rule (actors::Actors::sync) with the
+    /// story's scripts on, those whose flag is clear and that are not underfoot (the ITEMFINDER's); none otherwise.
+    #[serde(skip)]
+    pub hidden: Vec<HiddenItem>,
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
     pub source: String,
@@ -512,6 +533,7 @@ impl Map {
             props: vec![],
             npcs: vec![],
             signs: vec![],
+            hidden: vec![],
             warps: vec![],
             connections: vec![],
             source: String::new(),
@@ -635,7 +657,7 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     }
     if m.npcs
         .iter()
-        .any(|n| n.at == q && (elevation == 0 || n.elevation == 0 || n.elevation == elevation))
+        .any(|n| (n.at == q || n.leaving == Some(q)) && (elevation == 0 || n.elevation == 0 || n.elevation == elevation))
     {
         return Collision::Npc;
     }
@@ -675,6 +697,8 @@ pub struct Game {
     pub pending_script: Option<(String, String)>,
     /// A shop clerk was talked to with story scripts off: the field tops Poké Balls up (its name).
     pub pending_clerk: Option<String>,
+    /// A hidden item was pressed: the field puts its flag, item and quantity where its script reads them.
+    pub pending_hidden: Option<HiddenItem>,
     /// A PC was booted up (A in front of an MB_PC tile): the boxes open after FireRed's line (BL-3011).
     pub pending_pc: bool,
     pub allow_diagonal: bool,
@@ -701,6 +725,7 @@ impl Game {
             script_locked: false,
             pending_script: None,
             pending_clerk: None,
+            pending_hidden: None,
             pending_pc: false,
             allow_diagonal: false,
             flags: HashSet::new(),
@@ -912,6 +937,15 @@ impl Game {
                 s.lines.clone()
             };
             self.dialogue = Some(("".into(), lines, 0));
+        } else if let Some(h) = m.hidden.iter().find(|h| h.at == q && (h.elevation == self.elevation || h.elevation == 0)) {
+            // A hidden item (GetInteractedBackgroundEventScript, field_control_avatar.c 496-506; the cell's event at the
+            // player's height or at height 0, GetBackgroundEventAtPosition 1101-1113): pressed facing any way, its
+            // script EventScript_HiddenItemScript. Only with the story's scripts.
+            if self.field_scripts {
+                self.pending_hidden = Some(h.clone());
+                self.pending_script = Some(("EventScript_HiddenItemScript".into(), String::new()));
+                self.script_locked = true;
+            }
         } else if m.behavior(q) == MB_PC {
             self.pending_pc = true;
         }

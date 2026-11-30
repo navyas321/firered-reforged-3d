@@ -73,6 +73,12 @@ pub struct Move {
     /// added row carries it, and Modern's numbers give it to FireRed's own sound moves.
     #[serde(default)]
     pub bypass_substitute: bool,
+    /// D-374 (MM-5): after a hit that worked, the user leaves for the one chosen (U-TURN, VOLT SWITCH).
+    #[serde(default)]
+    pub self_switch: bool,
+    /// D-374 (MM-5): after a hit that worked, the target is forced out (DRAGON TAIL, CIRCLE THROW).
+    #[serde(default)]
+    pub force_switch: bool,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -192,6 +198,43 @@ impl BattleData {
     /// names any other move the table lacks.
     pub fn with_modern_numbers(&self) -> Result<Self, String> {
         let mut out = self.clone();
+        // D-374 (MM-5): the switch after a hit, in FireRed's own commands. The user's leaving is BATON PASS's tail from
+        // its party screen on (battle_scripts_1.s BattleScript_EffectBatonPass), passing nothing; the target forced out is
+        // ROAR's (BattleScript_SuccessForceOut) without its MoveEnd, for the move's own moveend has run.
+        let script = |out: &mut Self, label: &str, lines: &[(&str, &[&str])]| {
+            out.labels.insert(label.to_string(), out.instructions.len());
+            for (op, args) in lines {
+                out.instructions.push((op.to_string(), args.iter().map(|a| a.to_string()).collect()));
+            }
+        };
+        script(&mut out, "BattleScript_ModernSelfSwitch", &[
+            ("jumpifcantswitch", &["SWITCH_IGNORE_ESCAPE_PREVENTION | BS_ATTACKER", "BattleScript_ModernSwitchEnd"]),
+            ("openpartyscreen", &["BS_ATTACKER", "BattleScript_ModernSwitchEnd"]),
+            ("switchoutabilities", &["BS_ATTACKER"]),
+            ("returntoball", &["BS_ATTACKER"]),
+            ("getswitchedmondata", &["BS_ATTACKER"]),
+            ("switchindataupdate", &["BS_ATTACKER"]),
+            ("printstring", &["STRINGID_SWITCHINMON"]),
+            ("switchinanim", &["BS_ATTACKER", "TRUE"]),
+            ("switchineffects", &["BS_ATTACKER"]),
+        ]);
+        script(&mut out, "BattleScript_ModernSwitchEnd", &[("end", &[])]);
+        script(&mut out, "BattleScript_ModernForceOut", &[
+            ("switchoutabilities", &["BS_TARGET"]),
+            ("returntoball", &["BS_TARGET"]),
+            ("getswitchedmondata", &["BS_TARGET"]),
+            ("switchindataupdate", &["BS_TARGET"]),
+            ("switchinanim", &["BS_TARGET", "FALSE"]),
+            ("printstring", &["STRINGID_PKMNWASDRAGGEDOUT"]),
+            ("switchineffects", &["BS_TARGET"]),
+            ("end", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernForceOutFlee", &[
+            ("switchoutabilities", &["BS_TARGET"]),
+            ("returntoball", &["BS_TARGET"]),
+            ("setbyte", &["gBattleOutcome", "B_OUTCOME_PLAYER_TELEPORTED"]),
+            ("end", &[]),
+        ]);
         for (id, mv) in &mut out.moves {
             if id == "MOVE_NONE" {
                 continue;

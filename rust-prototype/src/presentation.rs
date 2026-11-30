@@ -26,6 +26,10 @@ fn map_tag(id: &str) -> u64 {
 fn geo() -> (Geometry, MapPiece) {
     (Geometry, MapPiece(TAG.with(|t| t.get())))
 }
+/// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
+#[derive(Component)]
+pub(super) struct PlayerEmote;
+
 #[derive(Component)]
 pub(super) struct NpcPart {
     id: u16,
@@ -954,6 +958,11 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     if player {
         c.entity(shadow)
             .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
+        // The same "!" the people have, over the player (shown while Actors::player_emote runs).
+        for (offset, size) in EMOTE_MARKS {
+            let mark = block(c, a, pos + offset, size, WHITE);
+            c.entity(mark).insert((PlayerPart(offset), PlayerEmote, Visibility::Hidden));
+        }
     } else {
         c.entity(shadow).insert(NpcPart {
             id: npc,
@@ -961,10 +970,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             emote: false,
             model, // the imported model casts a real shadow; hide the block plate with it
         });
-        for (offset, size) in [
-            (Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)),
-            (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1)),
-        ] {
+        for (offset, size) in EMOTE_MARKS {
             let mark = block(c, a, pos + offset, size, WHITE);
             c.entity(mark).insert((
                 NpcPart {
@@ -978,6 +984,8 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         }
     }
 }
+/// The "!" over a head: its bar and its dot (offset from the feet, size).
+const EMOTE_MARKS: [(Vec3, Vec3); 2] = [(Vec3::new(0., 1.7, 0.), Vec3::new(0.1, 0.3, 0.1)), (Vec3::new(0., 1.46, 0.), Vec3::splat(0.1))];
 /// FireRed block scenery for one map, offset by the current ORIGIN.
 /// FireRed's own ground on a Let's Go-dressed route (BL-3047 option B, D-184): a lattice at the height map's
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
@@ -1850,6 +1858,7 @@ pub(super) fn rebuild(
     mut scenes: Query<(Entity, &LetsGoScene, &mut Transform)>,
     mut shift: ResMut<WorldShift>,
     kit: Res<models::Kit>,
+    (field, session): (Res<field_screen::Field>, Res<super::persistence::Session>),
 ) {
     if !s.dirty {
         return;
@@ -1969,6 +1978,23 @@ pub(super) fn rebuild(
     } else if !inside {
         eprintln!("[S1] full rebuild at {}: {} map(s) made, {ms:.1} ms", m.id, maps.len());
     }
+    // RC-10 (BL-3140): the people of every drawn neighbouring map stand at their places (world_fill::people_in_view);
+    // they move once the player is in their map. Drawn with no id, so nothing moves them.
+    // By the hide flag as it stands with MAP SCENES on; everyone of the exploration fixture with it off.
+    let flag = |f: u16| session.state.events.flag_get(f);
+    let scenes = preferences.actor_scenes && preferences.field_scripts;
+    let seen = |map: &str, n: &firered_native_prototype::Npc| field.actor_data.seen_from_outside(map, n, scenes.then_some(&flag as &dyn Fn(u16) -> bool));
+    for p in super::world_fill::people_in_view(&s.world, &m.id, &maps, &seen).into_iter().filter(|p| p.map != m.id) {
+        let at = Vec3::new(p.at.0 as f32, 0., p.at.1 as f32);
+        let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
+        let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
+        let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
+            let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift));
+            c.entity(entity).insert(Geometry);
+            entity
+        });
+        character(&mut c, &a, at, false, 0, model);
+    }
     for n in &m.npcs {
         if n.invisible {
             continue;
@@ -1987,7 +2013,7 @@ pub(super) fn animate(
     p: Res<Preferences>,
     models: Query<&models::Character>,
     mut actors: Query<
-        (&PlayerPart, &mut Transform, &mut Visibility),
+        (&PlayerPart, &mut Transform, &mut Visibility, Option<&PlayerEmote>),
         (With<PlayerPart>, Without<SceneCamera>),
     >,
     mut npcs: Query<
@@ -2042,10 +2068,12 @@ pub(super) fn animate(
         (s.game.facing.0 as f32).atan2(s.game.facing.1 as f32)
     };
     let rotation = Quat::from_rotation_y(yaw);
-    for (part, mut t, mut visibility) in &mut actors {
+    for (part, mut t, mut visibility, emote) in &mut actors {
         t.translation = s.displayed + rotation * part.0;
         t.rotation = rotation;
-        *visibility = if close.0 || (p.red_model && models::player_ready(&models)) {
+        *visibility = if emote.is_some() {
+            if field.actors.player_emote > 0 { Visibility::Inherited } else { Visibility::Hidden }
+        } else if close.0 || (p.red_model && models::player_ready(&models)) {
             Visibility::Hidden
         } else {
             Visibility::Inherited
