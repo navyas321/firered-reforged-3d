@@ -45,6 +45,11 @@ pub const BUILT: &[&str] = &[
     "HOLD_EFFECT_THICK_CLUB", "HOLD_EFFECT_METAL_POWDER", "HOLD_EFFECT_LIGHT_BALL", "HOLD_EFFECT_DEEP_SEA_TOOTH",
     "HOLD_EFFECT_DEEP_SEA_SCALE", "HOLD_EFFECT_SOUL_DEW", "HOLD_EFFECT_FOCUS_BAND", "HOLD_EFFECT_LUCKY_EGG",
     "HOLD_EFFECT_LEFTOVERS",
+    // Part 3: the berries of ItemBattleEffects left, and WHITE HERB.
+    "HOLD_EFFECT_CONFUSE_SPICY", "HOLD_EFFECT_CONFUSE_DRY", "HOLD_EFFECT_CONFUSE_SWEET", "HOLD_EFFECT_CONFUSE_BITTER",
+    "HOLD_EFFECT_CONFUSE_SOUR", "HOLD_EFFECT_ATTACK_UP", "HOLD_EFFECT_DEFENSE_UP", "HOLD_EFFECT_SPEED_UP",
+    "HOLD_EFFECT_SP_ATTACK_UP", "HOLD_EFFECT_SP_DEFENSE_UP", "HOLD_EFFECT_CRITICAL_UP", "HOLD_EFFECT_RANDOM_STAT_UP",
+    "HOLD_EFFECT_RESTORE_STATS",
 ];
 
 /// Whether a held item's effect is built (the gate's question); no item or HOLD_EFFECT_NONE is.
@@ -179,6 +184,7 @@ pub const STATUS1_ANY: u32 =
 pub const STATUS2_CONFUSION: u32 = 0b111;
 pub const STATUS2_INFATUATION: u32 = 0b1111 << 16;
 pub const STATUS2_NIGHTMARE: u32 = 1 << 27;
+pub const STATUS2_FOCUS_ENERGY: u32 = 1 << 20;
 
 /// What a held item did, with the battle script that says it (and removes the item); the engine runs the script.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,12 +196,67 @@ pub struct Used {
     pub pp: Option<(usize, u8)>,
     /// For CURE_STATUS: more than one problem cured (B_MSG_NORMALIZED_STATUS) rather than one (B_MSG_CURED_PROBLEM).
     pub several: bool,
+    /// A stat-raising berry: the stage (Mon.stages' index: ATK 0 .. SPDEF 4) and by how much. Its script's
+    /// statbuffchange raises it (SET_STATCHANGER), so the stage is NOT changed here.
+    pub raise: Option<(usize, u8)>,
 }
 
 impl Used {
     fn script(script: &'static str) -> Self {
-        Used { script, healed: 0, pp: None, several: false }
+        Used { script, healed: 0, pp: None, several: false, raise: None }
     }
+}
+
+/// sPokeblockFlavorCompatibilityTable (pokemon.c 1398-1424): per nature (personality % 25), the relation to each
+/// flavour SPICY, DRY, SWEET, BITTER, SOUR: 1 liked, -1 disliked (GetFlavorRelationByPersonality).
+const FLAVOR: [[i8; 5]; 25] = [
+    [0, 0, 0, 0, 0], [1, 0, 0, 0, -1], [1, 0, -1, 0, 0], [1, -1, 0, 0, 0], [1, 0, 0, -1, 0],
+    [-1, 0, 0, 0, 1], [0, 0, 0, 0, 0], [0, 0, -1, 0, 1], [0, -1, 0, 0, 1], [0, 0, 0, -1, 1],
+    [-1, 0, 1, 0, 0], [0, 0, 1, 0, -1], [0, 0, 0, 0, 0], [0, -1, 1, 0, 0], [0, 0, 1, -1, 0],
+    [-1, 1, 0, 0, 0], [0, 1, 0, 0, -1], [0, 1, -1, 0, 0], [0, 0, 0, 0, 0], [0, 1, 0, -1, 0],
+    [-1, 0, 0, 1, 0], [0, 0, 0, 1, -1], [0, 0, -1, 1, 0], [0, -1, 0, 1, 0], [0, 0, 0, 0, 0],
+];
+pub fn dislikes(personality: u32, flavor: usize) -> bool {
+    FLAVOR[(personality % 25) as usize][flavor] < 0
+}
+
+/// The stat-up berries' stage (TRY_EAT_STAT_UP_BERRY, battle_util.c 2471-2482, and ATTACK_UP's own case).
+fn stat_up_stage(effect: &str) -> Option<usize> {
+    ["HOLD_EFFECT_ATTACK_UP", "HOLD_EFFECT_DEFENSE_UP", "HOLD_EFFECT_SPEED_UP", "HOLD_EFFECT_SP_ATTACK_UP", "HOLD_EFFECT_SP_DEFENSE_UP"]
+        .iter()
+        .position(|e| *e == effect)
+}
+
+/// RANDOM_STAT_UP (STARF; battle_util.c 2672-2707), apart from normal() because it draws: not on a move's turn, at
+/// HP max / param or below, when any of ATK to SPDEF is below +6, a stat drawn by Random() % 5 until one below +6
+/// is found, raised by 2 (its script raises it). `rng` is Random(); nothing is drawn when the berry does not act.
+pub fn random_stat_up(mon: &Mon, held: &Held, move_turn: bool, mut rng: impl FnMut() -> u16) -> Option<Used> {
+    if held.effect != "HOLD_EFFECT_RANDOM_STAT_UP" || move_turn || mon.hp == 0 || held.param == 0 {
+        return None;
+    }
+    if mon.hp > mon.stats[0] / u16::from(held.param) || !mon.stages[..5].iter().any(|&s| s < 12) {
+        return None;
+    }
+    let stat = loop {
+        let i = usize::from(rng() % 5);
+        if mon.stages[i] != 12 {
+            break i;
+        }
+    };
+    Some(Used { raise: Some((stat, 2)), ..Used::script("BattleScript_BerryStatRaiseEnd2") })
+}
+
+/// WHITE HERB (RESTORE_STATS; battle_util.c 2536-2550, 2605-2619, 2974-2988): every lowered stage back to 0 (ATK to
+/// EVASION). It acts on switching in (End2 script), at the end of the turn and after every move; its scripts remove
+/// it. `end2` picks the End2 script, else the Ret one (after a move).
+pub fn white_herb(mon: &mut Mon, held: &Held, end2: bool) -> Option<Used> {
+    if held.effect != "HOLD_EFFECT_RESTORE_STATS" || !mon.stages.iter().any(|&s| s < 6) {
+        return None;
+    }
+    for s in mon.stages.iter_mut().filter(|s| **s < 6) {
+        *s = 6;
+    }
+    Some(Used::script(if end2 { "BattleScript_WhiteHerbEnd2" } else { "BattleScript_WhiteHerbRet" }))
 }
 
 /// ItemBattleEffects(ITEMEFFECT_NORMAL, battler, moveTurn) for part 1's hold effects (battle_util.c 2552-2843).
@@ -232,6 +293,27 @@ pub fn normal(mon: &mut Mon, held: &Held, move_turn: bool, max_pp: impl Fn(usize
             mon.hp += heal;
             Some(Used { healed: heal, ..Used::script("BattleScript_ItemHealHP_End2") })
         }
+        // TRY_EAT_CONFUSE_BERRY (2454-2469): at half HP or below, not on a move's turn: max HP / param (at least 1,
+        // no more than is missing); a nature that dislikes the flavour is confused by it too (its script).
+        e if e.starts_with("HOLD_EFFECT_CONFUSE_") && mon.hp <= max_hp / 2 && !move_turn && held.param != 0 => {
+            let flavor = ["SPICY", "DRY", "SWEET", "BITTER", "SOUR"].iter().position(|f| e.ends_with(f))?;
+            let heal = (max_hp / u16::from(held.param)).max(1).min(max_hp - mon.hp);
+            mon.hp += heal;
+            let script = if dislikes(mon.personality, flavor) { "BattleScript_BerryConfuseHealEnd2" } else { "BattleScript_ItemHealHP_RemoveItem" };
+            Some(Used { healed: heal, ..Used::script(script) })
+        }
+        // TRY_EAT_STAT_UP_BERRY (2471-2482) and ATTACK_UP's case: at HP max / param or below, not on a move's turn,
+        // below +6: +1 (its script raises it).
+        e if stat_up_stage(e).is_some() && held.param != 0 && mon.hp <= max_hp / u16::from(held.param) && !move_turn => {
+            let stage = stat_up_stage(e)?;
+            (mon.stages[stage] < 12).then(|| Used { raise: Some((stage, 1)), ..Used::script("BattleScript_BerryStatRaiseEnd2") })
+        }
+        // CRITICAL_UP (LANSAT; 2661-2669): FOCUS ENERGY's status, if not set already.
+        "HOLD_EFFECT_CRITICAL_UP" if held.param != 0 && mon.hp <= max_hp / u16::from(held.param) && !move_turn && mon.status2 & STATUS2_FOCUS_ENERGY == 0 => {
+            mon.status2 |= STATUS2_FOCUS_ENERGY;
+            Some(Used::script("BattleScript_BerryFocusEnergyEnd2"))
+        }
+        "HOLD_EFFECT_RESTORE_STATS" => white_herb(mon, held, true),
         _ => cure(mon, held, true),
     }
 }
@@ -239,6 +321,9 @@ pub fn normal(mon: &mut Mon, held: &Held, move_turn: bool, max_pp: impl Fn(usize
 /// ItemBattleEffects(ITEMEFFECT_MOVE_END) for one battler (battle_util.c 2847-2992): the status cures after every
 /// move (no HP or PP berry here). The same cures as at the end of the turn, with the Ret scripts.
 pub fn move_end(mon: &mut Mon, held: &Held) -> Option<Used> {
+    if held.effect == "HOLD_EFFECT_RESTORE_STATS" {
+        return white_herb(mon, held, false);
+    }
     cure(mon, held, false)
 }
 
@@ -356,7 +441,7 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), BUILT.len());
-        assert_eq!(BUILT.len(), 36);
+        assert_eq!(BUILT.len(), 49);
         assert!(!BUILT.contains(&"HOLD_EFFECT_CHOICE_BAND"), "its move lock is not built");
         assert!(built(None) && built(Some(&h("HOLD_EFFECT_FIGHTING_POWER", 10))));
         assert!(!built(Some(&h("HOLD_EFFECT_SHELL_BELL", 0))));
@@ -416,6 +501,68 @@ mod tests {
         assert!(focus_band(&band, 9) && !focus_band(&band, 10), "Random() % 100 < 10");
         let egg = h("HOLD_EFFECT_LUCKY_EGG", 0);
         assert_eq!((lucky_egg(Some(&egg), 101), lucky_egg(None, 101)), (151, 101));
+    }
+
+    /// battle_util.c 2454-2469, pokemon.c 1398: a confusion berry heals max HP / param at half HP or below; a nature
+    /// that dislikes its flavour gets the confusing script (Adamant dislikes DRY; Hardy dislikes nothing).
+    #[test]
+    fn a_confusion_berry_heals_and_confuses_who_dislikes_it() {
+        let wiki = h("HOLD_EFFECT_CONFUSE_DRY", 8);
+        let mut m = holder(1000);
+        m.stats[0] = 80;
+        m.hp = 40;
+        m.personality = 3; // Adamant
+        let used = normal(&mut m, &wiki, false, |_| 0, |_| true).unwrap();
+        assert_eq!((used.healed, m.hp, used.script), (10, 50, "BattleScript_BerryConfuseHealEnd2"));
+        m.hp = 40;
+        m.personality = 25; // Hardy
+        assert_eq!(normal(&mut m, &wiki, false, |_| 0, |_| true).unwrap().script, "BattleScript_ItemHealHP_RemoveItem");
+        m.hp = 41;
+        assert_eq!(normal(&mut m, &wiki, false, |_| 0, |_| true), None, "above half");
+        assert!(dislikes(3, 1) && !dislikes(3, 0) && dislikes(28, 1) && !dislikes(29, 1), "nature = personality % 25 (28: Adamant, 29: Naughty)");
+    }
+
+    /// battle_util.c 2471-2482, 2661-2707: the stat berries act at HP max / param or below (4: a quarter) and below
+    /// +6, handing the raise to their script; LANSAT sets FOCUS ENERGY once; STARF draws until a stat below +6.
+    #[test]
+    fn the_stat_berries() {
+        let liechi = h("HOLD_EFFECT_ATTACK_UP", 4);
+        let mut m = holder(1000);
+        m.stats[0] = 100;
+        m.hp = 25;
+        let used = normal(&mut m, &liechi, false, |_| 0, |_| true).unwrap();
+        assert_eq!((used.raise, used.script, m.stages[0]), (Some((0, 1)), "BattleScript_BerryStatRaiseEnd2", 6), "raised by its script");
+        assert_eq!(normal(&mut m, &h("HOLD_EFFECT_SP_DEFENSE_UP", 4), false, |_| 0, |_| true).unwrap().raise, Some((4, 1)));
+        m.hp = 26;
+        assert_eq!(normal(&mut m, &liechi, false, |_| 0, |_| true), None, "above a quarter");
+        m.hp = 25;
+        m.stages[0] = 12;
+        assert_eq!(normal(&mut m, &liechi, false, |_| 0, |_| true), None, "already +6");
+        let lansat = h("HOLD_EFFECT_CRITICAL_UP", 4);
+        assert!(normal(&mut m, &lansat, false, |_| 0, |_| true).is_some() && m.status2 & STATUS2_FOCUS_ENERGY != 0);
+        assert_eq!(normal(&mut m, &lansat, false, |_| 0, |_| true), None, "once");
+        let starf = h("HOLD_EFFECT_RANDOM_STAT_UP", 4);
+        let mut draws = vec![0u16, 2].into_iter();
+        let used = random_stat_up(&m, &starf, false, || draws.next().unwrap()).unwrap();
+        assert_eq!(used.raise, Some((2, 2)), "ATK is +6: drawn again, SPEED +2");
+        let mut drawn = 0;
+        assert_eq!(random_stat_up(&m, &starf, true, || { drawn += 1; 0 }), None);
+        assert_eq!(drawn, 0, "no draw when it does not act");
+    }
+
+    /// battle_util.c 2536-2550, 2974-2988: WHITE HERB puts every lowered stage back, at the end of the turn (End2) and
+    /// after a move (Ret); raised stages stay; nothing lowered, nothing happens.
+    #[test]
+    fn white_herb_restores_lowered_stages() {
+        let herb = h("HOLD_EFFECT_RESTORE_STATS", 0);
+        let mut m = holder(1000);
+        m.stages = [4, 8, 6, 6, 5, 6, 3];
+        assert_eq!(normal(&mut m, &herb, true, |_| 0, |_| true).unwrap().script, "BattleScript_WhiteHerbEnd2");
+        assert_eq!(m.stages, [6, 8, 6, 6, 6, 6, 6]);
+        assert_eq!(normal(&mut m, &herb, false, |_| 0, |_| true), None);
+        m.stages[1] = 2;
+        assert_eq!(move_end(&mut m, &herb).unwrap().script, "BattleScript_WhiteHerbRet");
+        assert_eq!(m.stages[1], 6);
     }
 
     /// battle_util.c 2620-2631: LEFTOVERS heals a sixteenth (at least 1) below full HP, not on a move's turn, no
