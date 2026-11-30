@@ -203,12 +203,13 @@ pub fn crit_stages(attacker: Option<&Held>, species: &str) -> u8 {
 }
 
 /// KING'S ROCK (FLINCH; ItemBattleEffects ITEMEFFECT_KINGSROCK_SHELLBELL, battle_util.c 3000-3012): after a damaging
-/// move. The conditions before the roll short-circuit: the roll (Random() % 100) is drawn only when the move had an
-/// effect, the target was damaged this turn, and the holder holds KING'S ROCK; then the roll below param, the move's
+/// move. The whole case runs only when gBattleMoveDamage is not 0 (`move_damage`; review F1), and the conditions before
+/// the roll short-circuit: the roll (Random() % 100) is drawn only when the move had an effect, the target was damaged
+/// this turn, and the holder holds KING'S ROCK; then the roll below param, the move's
 /// FLAG_KINGS_ROCK_AFFECTED and a target still standing give MOVE_EFFECT_FLINCH. `kings_rock_draws` says whether to
 /// draw; `kings_rock` decides with the roll.
-pub fn kings_rock_draws(attacker: Option<&Held>, had_effect: bool, target_damaged: bool) -> bool {
-    attacker.is_some_and(|h| h.effect == "HOLD_EFFECT_FLINCH") && had_effect && target_damaged
+pub fn kings_rock_draws(attacker: Option<&Held>, move_damage: i32, had_effect: bool, target_damaged: bool) -> bool {
+    move_damage != 0 && attacker.is_some_and(|h| h.effect == "HOLD_EFFECT_FLINCH") && had_effect && target_damaged
 }
 pub fn kings_rock(held: &Held, roll: u16, move_kings_rock_affected: bool, target_hp: u16) -> bool {
     roll < u16::from(held.param) && move_kings_rock_affected && target_hp != 0
@@ -216,11 +217,12 @@ pub fn kings_rock(held: &Held, roll: u16, move_kings_rock_affected: bool, target
 
 /// SHELL BELL (same case, 3013-3031): the attacker heals the damage it dealt this move / param (at least 1; the
 /// heal's datahpupdate caps it at the most HP), not when the move had no effect, dealt nothing, hit itself, or the
-/// holder is at full HP or fainted. Returns the heal; the caller clears the target's dmg and runs
+/// holder is at full HP or fainted, and not when gBattleMoveDamage (`move_damage`) is 0 (the case's own guard). Returns
+/// the heal; the caller clears the target's dmg and runs
 /// BattleScript_ItemHealHP_Ret (the item is kept).
-pub fn shell_bell(attacker: Option<&Held>, had_effect: bool, dealt: u16, hit_itself: bool, hp: u16, max_hp: u16) -> Option<u16> {
+pub fn shell_bell(attacker: Option<&Held>, move_damage: i32, had_effect: bool, dealt: u16, hit_itself: bool, hp: u16, max_hp: u16) -> Option<u16> {
     let h = attacker.filter(|h| h.effect == "HOLD_EFFECT_SHELL_BELL" && h.param != 0)?;
-    (had_effect && dealt != 0 && dealt != 0xFFFF && !hit_itself && hp != max_hp && hp != 0).then(|| (dealt / u16::from(h.param)).max(1))
+    (move_damage != 0 && had_effect && dealt != 0 && dealt != 0xFFFF && !hit_itself && hp != max_hp && hp != 0).then(|| (dealt / u16::from(h.param)).max(1))
 }
 
 // The status bits (include/constants/battle.h 91-127).
@@ -632,14 +634,16 @@ mod tests {
         assert_eq!(crit_stages(Some(&h("HOLD_EFFECT_STICK", 0)), "PIDGEY"), 0, "the kind's own item");
         assert_eq!(crit_stages(Some(&h("HOLD_EFFECT_LUCKY_PUNCH", 0)), "Chansey"), 2);
         let rock = h("HOLD_EFFECT_FLINCH", 10);
-        assert!(kings_rock_draws(Some(&rock), true, true) && !kings_rock_draws(Some(&rock), false, true) && !kings_rock_draws(Some(&rock), true, false));
+        assert!(kings_rock_draws(Some(&rock), 12, true, true) && !kings_rock_draws(Some(&rock), 12, false, true) && !kings_rock_draws(Some(&rock), 12, true, false));
+        assert!(!kings_rock_draws(Some(&rock), 0, true, true), "F1: no draw when gBattleMoveDamage is 0");
         assert!(kings_rock(&rock, 9, true, 5) && !kings_rock(&rock, 10, true, 5) && !kings_rock(&rock, 0, false, 5) && !kings_rock(&rock, 0, true, 0));
         let bell = h("HOLD_EFFECT_SHELL_BELL", 8);
-        assert_eq!(shell_bell(Some(&bell), true, 50, false, 10, 40), Some(6));
-        assert_eq!(shell_bell(Some(&bell), true, 5, false, 10, 40), Some(1), "at least 1");
-        assert_eq!(shell_bell(Some(&bell), true, 50, false, 40, 40), None, "full HP");
-        assert_eq!(shell_bell(Some(&bell), true, 50, true, 10, 40), None, "hit itself");
-        assert_eq!(shell_bell(Some(&bell), true, 0xFFFF, false, 10, 40), None);
+        assert_eq!(shell_bell(Some(&bell), 50, true, 50, false, 10, 40), Some(6));
+        assert_eq!(shell_bell(Some(&bell), 50, true, 5, false, 10, 40), Some(1), "at least 1");
+        assert_eq!(shell_bell(Some(&bell), 50, true, 50, false, 40, 40), None, "full HP");
+        assert_eq!(shell_bell(Some(&bell), 50, true, 50, true, 10, 40), None, "hit itself");
+        assert_eq!(shell_bell(Some(&bell), 50, true, 0xFFFF, false, 10, 40), None);
+        assert_eq!(shell_bell(Some(&bell), 0, true, 50, false, 10, 40), None, "F1: gBattleMoveDamage 0");
     }
 
     /// battle_util.c 2620-2631: LEFTOVERS heals a sixteenth (at least 1) below full HP, not on a move's turn, no
