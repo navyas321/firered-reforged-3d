@@ -33,7 +33,7 @@ pub(super) fn selection(
     team: &super::team_screen::Team,
     dex: &super::pokedex_screen::PokedexScreen,
     boxes: &super::boxes_screen::BoxesScreen,
-    shop: &super::shops::Shop,
+    shop: &firered_native_prototype::shops::Shop,
     row: usize,
     launcher: &super::launcher::Launcher,
 ) -> String {
@@ -149,7 +149,7 @@ mod tests {
         let mut bag = BagScreen::default();
         bag.open_bag();
         let item = Some(("POTION", 5));
-        let shop = super::super::shops::Shop::default();
+        let shop = firered_native_prototype::shops::Shop::default();
         let sel = |b: &BagScreen| selection(&menu, b, &team, &dex, &boxes, &shop, 0, &launcher);
         let before = sel(&bag);
         bag.press(Press::Down, 1, item, "");
