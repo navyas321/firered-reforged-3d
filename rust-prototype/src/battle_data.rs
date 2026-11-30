@@ -47,6 +47,9 @@ pub struct Move {
     /// MA-3 part 2b: a second secondary rolled apart after the script (the fangs' flinch).
     #[serde(default)]
     pub extra_secondaries: Vec<ExtraSecondary>,
+    /// MA-4 (design section 2a, DP-1): the power-from-state rule of an added move, run by `dynamicpower`.
+    #[serde(default)]
+    pub dynamic_power: Option<DynamicPower>,
     /// MA-3 part 2b: the drain's share [numerator, denominator] where it is not a half (DRAINING KISS 3/4).
     #[serde(default)]
     pub drain: Option<[i64; 2]>,
@@ -110,6 +113,17 @@ pub struct StatChange {
     pub stages: i8,
     pub user: bool,
     pub chance: u8,
+}
+
+/// DP-3's closed list of rules: double_if (a named condition), speed_tiers, speed_ratio, weight_target, weight_ratio,
+/// stages, each with its numbers from the pinned source.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DynamicPower {
+    pub rule: String,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub numbers: Vec<i64>,
 }
 
 /// A second secondary effect of a row (MA-3 part 2b): "flinch" and its chance in a hundred.
@@ -191,6 +205,21 @@ impl BattleData {
         for (id, text, _why) in ADDED_LINES {
             out.strings.insert((*id).to_string(), (*text).to_string());
         }
+        // MA-4 (DP-2): the power family's one script, in EFFECT_LOW_KICK's shape: the power is worked out once, by
+        // `dynamicpower`, after the accuracy check, then FireRed's own hit from the critical-hit calculation.
+        let at = out.instructions.len();
+        for (op, args) in [
+            ("attackcanceler", vec![]),
+            ("accuracycheck", vec!["BattleScript_MoveMissedPause", "ACC_CURR_MOVE"]),
+            ("attackstring", vec![]),
+            ("ppreduce", vec![]),
+            ("dynamicpower", vec![]),
+            ("goto", vec!["BattleScript_HitFromCritCalc"]),
+        ] {
+            out.instructions.push((op.to_string(), args.into_iter().map(String::from).collect()));
+        }
+        out.labels.insert("BattleScript_ModernDynamicPower".into(), at);
+        out.effects.push(Effect { name: "EFFECT_MODERN_DYNAMIC_POWER".into(), script: "BattleScript_ModernDynamicPower".into() });
         // MA-2 (MM-1, MM-4): the added moves that are FireRed effects with numbers join the table under Modern only,
         // each with its name for the battle's lines.
         let class_a = crate::battle::modern_class_a()["rows"].as_object().ok_or("no rows in Modern's Class A table")?;

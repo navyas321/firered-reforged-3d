@@ -86,6 +86,11 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
         moves.push(name.clone());
     }
     m.pp = moves.iter().map(|mv| all.moves[mv].pp as u8).collect();
+    // The case's held item (MA-4: ACROBATICS), as FireRed's item constant (the simulator's name in capitals).
+    if let Some(item) = p["item"].as_str().filter(|i| !i.is_empty()) {
+        m.held_item = Some(format!("ITEM_{}", item.to_uppercase().replace([' ', '-'], "_")));
+        m.held_item_name = item.to_uppercase();
+    }
     m.moves = moves;
     if let Some(hp) = p["hp"].as_u64() {
         m.hp = hp as u16;
@@ -180,7 +185,7 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     }
     json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
             "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
-            "boosts": boosts, "volatiles": vol, "side": {}, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
+            "boosts": boosts, "volatiles": vol, "side": {}, "item": m.held_item.as_deref().map_or(Value::Null, |i| json!(norm(i.trim_start_matches("ITEM_")))), "used_item": Value::Null, "fainted": m.hp == 0 })
 }
 
 /// The field states the simulator reports by turns left (MB-8: the newest games' MUD SPORT and WATER SPORT).

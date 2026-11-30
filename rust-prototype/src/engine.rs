@@ -3162,6 +3162,47 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_weightdamagecalculation: LOW KICK's power from the target kind's Pokédex weight (sWeightToDamageTable,
             // battle_script_commands.c 756: under 10 kg 20, 25 kg 40, 50 kg 60, 100 kg 80, 200 kg 100, else 120).
+            // MA-4 (DP-2, DP-3, DP-4): an added move's power from the battle's state, by its row's rule, after the
+            // accuracy check; the state is FireRed's own (per-turn damage records, turn order, stages, weight).
+            "dynamicpower" => {
+                let row = data.moves.get(&r.move_id).and_then(|m| m.dynamic_power.clone()).ok_or_else(|| format!("{}: no dynamic power rule", r.move_id))?;
+                let base = i64::from(r.mv.power);
+                let (user, foe) = (&b.mons[actor], &b.mons[r.foe]);
+                let speed = |m: &battle::Mon| i64::from(battle::weather_speed(m, b.weather, b.modern_status));
+                let weight = |m: &battle::Mon| species_of(data, m).and_then(|s| s.get("weight")?.as_u64()).ok_or_else(|| format!("{}: no weight for {}", r.move_id, m.species));
+                let power = match row.rule.as_str() {
+                    "double_if" => {
+                        let met = match row.condition.as_deref() {
+                            Some("no_item") => user.held_item.is_none(),
+                            Some("target_hurt") => b.physical_dmg[r.foe] != 0 || b.special_dmg[r.foe] != 0,
+                            Some("hit_by_target") => (b.physical_dmg[actor] != 0 && b.physical_by[actor] == r.foe) || (b.special_dmg[actor] != 0 && b.special_by[actor] == r.foe),
+                            Some("target_half_hp") => u32::from(foe.hp) * 2 <= u32::from(foe.stats[0]),
+                            Some("target_status") => foe.status & 0xff != 0,
+                            Some("target_poisoned") => foe.status & (0x8 | 0x80) != 0,
+                            Some("moves_after") => !r.foe_moves_later,
+                            other => return Err(format!("{}: double_if {other:?} is not built", r.move_id)),
+                        };
+                        if met { base * 2 } else { base }
+                    }
+                    "speed_tiers" => {
+                        let ratio = if speed(foe) == 0 { 0 } else { speed(user) / speed(foe) };
+                        row.numbers[(ratio.max(0) as usize).min(row.numbers.len() - 1)]
+                    }
+                    "speed_ratio" => {
+                        let (k, cap) = (row.numbers[0], row.numbers[1]);
+                        if speed(user) == 0 { 1 } else { (k * speed(foe) / speed(user) + 1).min(cap) }
+                    }
+                    "weight_target" => i64::from(low_kick_power(weight(foe)?)),
+                    "weight_ratio" => {
+                        let (u, t) = (weight(user)? as i64, weight(foe)? as i64);
+                        let tier = [5, 4, 3, 2].iter().position(|n| u >= t * n).unwrap_or(4);
+                        row.numbers[tier]
+                    }
+                    "stages" => base + row.numbers[0] * user.stages.iter().map(|s| i64::from(s.saturating_sub(6))).sum::<i64>(),
+                    other => return Err(format!("{}: power rule {other} is not built", r.move_id)),
+                };
+                r.dynamic_power = power.clamp(1, i64::from(u16::MAX)) as u16;
+            }
             "weightdamagecalculation" => {
                 let weight = species_of(data, &b.mons[r.foe]).and_then(|s| s.get("weight")?.as_u64()).ok_or_else(|| format!("{}: no weight for {}", r.move_id, b.mons[r.foe].species))?;
                 r.dynamic_power = low_kick_power(weight);
@@ -3483,6 +3524,8 @@ const BUILT: &[&str] = &[
     // M3: FLY, DIG, DIVE, BOUNCE.
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
     // M3 (D-225, the released moves): LOW KICK, RAPID SPIN, TELEPORT.
+    // MA-4: the power family's command (DP-2).
+    "dynamicpower",
     "weightdamagecalculation", "rapidspinfree", "jumpifbattletype", "getifcantrunfrombattle",
     // M3: REFLECT, LIGHT SCREEN, MIST.
     "setreflect", "setlightscreen", "setmist",
@@ -7350,6 +7393,44 @@ old {:?}", new.log, old.log);
             b.mons[1].status2 & (1 << 3) != 0
         };
         assert_eq!((flinch(true), flinch(false)), (true, false));
+    }
+
+    /// MA-4 (design section 2a): the power family under Modern. ACROBATICS doubles with no held item; BRINE at half
+    /// HP; STORED POWER adds 20 per positive stage; GYRO BALL grows with the target's speed over the user's, capped at
+    /// 150; GRASS KNOT by FireRed's LOW KICK table; FireRed's table has no such row.
+    #[test]
+    fn power_from_the_battle_s_state() {
+        let (d, fire) = data();
+        assert!(!fire.moves.values().any(|m| m.dynamic_power.is_some()) && !fire.labels.contains_key("BattleScript_ModernDynamicPower"));
+        let (d, all) = (d.with_modern_numbers().unwrap(), fire.with_modern_numbers().unwrap());
+        // The damage the move deals with every roll told (a hit, no critical hit, the highest roll).
+        let dealt = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 6);
+            (b.flags, b.split) = (3, true);
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Charmander", 30, &["MOVE_GROWL"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            prep(&mut b);
+            let before = b.mons[1].hp;
+            battle::tell(serde_json::Map::from_iter([
+                ("crit".to_string(), serde_json::json!(false)),
+                ("hit".to_string(), serde_json::json!(true)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
+            ]));
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            before - b.mons[1].hp
+        };
+        assert!(claims(&all, "MOVE_ACROBATICS", true), "{:?}", missing(&all, "MOVE_ACROBATICS", BUILT));
+        assert!(dealt("MOVE_ACROBATICS", &|_| {}) > dealt("MOVE_ACROBATICS", &|b| b.mons[0].held_item = Some("ITEM_LEFTOVERS".into())));
+        assert!(dealt("MOVE_BRINE", &|b| b.mons[1].hp = 499) > dealt("MOVE_BRINE", &|_| {}));
+        assert!(dealt("MOVE_HEX", &|b| b.mons[1].status = 1 << 6) > dealt("MOVE_HEX", &|_| {}));
+        assert!(dealt("MOVE_STORED_POWER", &|b| b.mons[0].stages[0] = 8) > dealt("MOVE_STORED_POWER", &|_| {}));
+        let slow = dealt("MOVE_GYRO_BALL", &|b| (b.mons[0].stats[3], b.mons[1].stats[3]) = (10, 200));
+        let fast = dealt("MOVE_GYRO_BALL", &|b| (b.mons[0].stats[3], b.mons[1].stats[3]) = (200, 10));
+        assert!(slow > fast, "{slow} {fast}");
+        assert!(dealt("MOVE_GRASS_KNOT", &|_| {}) > 0);
     }
 
     /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)

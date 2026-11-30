@@ -29,6 +29,39 @@ STAT_ID = {'atk': 1, 'def': 2, 'spe': 3, 'spa': 4, 'spd': 5, 'accuracy': 6, 'eva
 BOOST_ORDER = ['atk', 'def', 'spa', 'spd', 'spe', 'accuracy', 'evasion']
 
 
+# MA-4, power from the battle's state (design section 2a, DP-1 to DP-8, D-351): the pinned source's callback for a
+# move's power, recognised by its own text into DP-3's closed list of rules. Anything else is left out, with its reason.
+DYNAMIC = [
+    (r'if \(!pokemon\.item\)', {'rule': 'double_if', 'condition': 'no_item'}),
+    (r'target\.hurtThisTurn', {'rule': 'double_if', 'condition': 'target_hurt'}),
+    (r'attackedBy\.some\(\s*p => p\.source === target && p\.damage > 0 && p\.thisTurn', {'rule': 'double_if', 'condition': 'hit_by_target'}),
+    (r'target\.hp \* 2 <= target\.maxhp', {'rule': 'double_if', 'condition': 'target_half_hp'}),
+    (r'target\.status \|\| target\.hasAbility\(.comatose.\)', {'rule': 'double_if', 'condition': 'target_status'}),
+    (r"target\.status === 'psn' \|\| target\.status === 'tox'", {'rule': 'double_if', 'condition': 'target_poisoned'}),
+    (r'target\.newlySwitched \|\| this\.queue\.willMove\(target\)', {'rule': 'double_if', 'condition': 'moves_after'}),
+    (r"\[40, 60, 80, 120, 150\]\[Math\.min\(ratio, 4\)\]", {'rule': 'speed_tiers', 'numbers': [40, 60, 80, 120, 150]}),
+    (r"Math\.floor\(25 \* target\.getStat\('spe'\) / pokemon\.getStat\('spe'\)\) \+ 1", {'rule': 'speed_ratio', 'numbers': [25, 150]}),
+    (r'pokemonWeight >= targetWeight \* 5', {'rule': 'weight_ratio', 'numbers': [120, 100, 80, 60, 40]}),
+    (r'targetWeight >= 2000', {'rule': 'weight_target'}),
+    (r'move\.basePower \+ 20 \* pokemon\.positiveBoosts\(\)', {'rule': 'stages', 'numbers': [20]}),
+]
+# The only other code such a move may carry: a test against Dynamax, which this game does not have.
+NO_OP = re.compile(r"onTryHit\(target(, \w+, move)?\) \{\s*if \(target\.volatiles\['dynamax'\]\) \{")
+
+
+def dynamic_rule(text):
+    """(rule, None) for a move whose only code is a power callback DP-3 lists, else (None, the reason)."""
+    callbacks = set(re.findall(r'\b(on[A-Z]\w*|\w+Callback)\s*\(', text))
+    if callbacks - {'basePowerCallback', 'onBasePower', 'onTryHit'} or not callbacks & {'basePowerCallback', 'onBasePower'}:
+        return None, 'code of its own in the simulator'
+    if 'onTryHit' in callbacks and not NO_OP.search(text):
+        return None, 'code of its own in the simulator (a test before the move)'
+    found = [rule for pattern, rule in DYNAMIC if re.search(pattern, text)]
+    if len(found) != 1:
+        return None, 'power from the battle\'s state by a rule DP-3 does not list'
+    return dict(found[0]), None
+
+
 def stat_extras(boosts, user, chance=0):
     """MA-3 part 2 (MM-4: FireRed's effects given parameters): stat changes the engine runs after the move's script,
     each with FireRed's own stat lines; chance 0 is certain."""
@@ -281,7 +314,27 @@ def class_a(src, added, fire_moves):
     for name, a in sorted(added.items()):
         sid, source = a['showdown'], a['from']
         if a['code']:
-            left[name] = 'code of its own in the simulator'
+            raw_text = '\n'.join(files[f].get(sid, '') for f in ['gen9'] + CHAINS.get(source, []))
+            rule, why = dynamic_rule(raw_text)
+            if rule is None:
+                left[name] = why
+                continue
+            # MA-4 (DP-1, DP-2): the row's printed power stays the newest game's; the rule rides on it; the script
+            # is the Modern table's EFFECT_MODERN_DYNAMIC_POWER (LOW KICK's shape with `dynamicpower`).
+            def num(k, default=0):
+                v = re.search(r'(?m)^\t\t' + k + r': ([^,\n]+),', raw_text)
+                return v.group(1).strip().strip('"') if v else default
+            flags = dict.fromkeys(re.findall(r'(\w+): 1', (re.search(r'flags: \{([^}]*)\}', raw_text) or ['', ''])[1]), 1)
+            acc = num('accuracy')
+            m = {'name': num('name'), 'type': num('type'), 'category': num('category'), 'basePower': int(num('basePower')),
+                 'accuracy': True if acc == 'true' else int(acc), 'pp': int(num('pp')), 'priority': int(num('priority')),
+                 'target': num('target'), 'flags': flags}
+            if flags.get('bypasssub'):
+                left[name] = 'goes through a SUBSTITUTE: FireRed has no command for it'
+                continue
+            r = row(m, 'EFFECT_MODERN_DYNAMIC_POWER', sid, source)
+            r['dynamic_power'] = rule
+            out[name] = r
             continue
         # The entry along its chain: each link's fields laid over the base's (Showdown's inherit), and every field
         # any link names counted for SAFE.
