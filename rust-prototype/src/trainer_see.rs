@@ -237,6 +237,48 @@ pub fn turn_to_runner_limited(t: &Trainer, player: (i16, i16), running: bool, fo
     Some(vector_direction(follow, x - tx, y - ty))
 }
 
+/// TRAINER_FLAGS_START (flags.h 1319): a trainer's own beaten mark is this plus its number (battle_setup.c 688, 845,
+/// 883), set only on a win (TS-6). MAX_TRAINERS_COUNT is 768 (opponents.h 755), so the marks run 0x500 to 0x7FF.
+pub const TRAINER_FLAGS_START: u16 = 0x500;
+pub fn beaten_flag(trainer_number: u16) -> Option<u16> {
+    (trainer_number < 768).then_some(TRAINER_FLAGS_START + trainer_number)
+}
+
+/// One step of the scene after a trainer sees the player (sTrainerSeeFuncList, trainer_see.c 263-370; TS-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneStep {
+    /// TrainerSeeFunc_StartExclMark (290-293): a trainer facing south more than 3 tiles away is shown first (the
+    /// camera goes up to it and back, funcs 12 to 14), then the "!".
+    ShowTrainerFirst,
+    /// The "!" over the trainer while it faces its way (FLDEFF_EXCLAMATION_MARK_ICON; WaitExclMark waits for it).
+    Exclamation,
+    /// One walking step along its facing (TrainerSeeFunc_TrainerApproach 324-340).
+    Step(Dir),
+    /// MOVEMENT_ACTION_FACE_PLAYER; then PrepareToEngage keeps the place it stopped as its own (OverrideTemplateCoords).
+    FacePlayer,
+    /// The battle's first line. The player is never turned (the turn is commented out in PrepareToEngage).
+    Engage,
+}
+
+/// The scene for a trainer that saw the player at `distance` (approach_distance): it walks distance - 1 tiles and
+/// ends beside the player. Returns the steps and the tile it stops on.
+pub fn approach_scene(t: &Trainer, distance: u8) -> (Vec<SceneStep>, (i16, i16)) {
+    let walk = distance.saturating_sub(1);
+    let mut steps = Vec::new();
+    if t.facing == Dir::South && walk > 2 {
+        steps.push(SceneStep::ShowTrainerFirst);
+    }
+    steps.push(SceneStep::Exclamation);
+    let mut at = t.at;
+    for _ in 0..walk {
+        steps.push(SceneStep::Step(t.facing));
+        at = t.facing.step(at);
+    }
+    steps.push(SceneStep::FacePlayer);
+    steps.push(SceneStep::Engage);
+    (steps, at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,6 +452,23 @@ mod tests {
         let pair = Candidate { double: true, ..a };
         assert_eq!(first_to_see(&[pair, b], player, false, false, &flags), Some((1, 3)));
         assert_eq!(first_to_see(&[pair, b], player, true, false, &flags), Some((0, 3)));
+    }
+
+    /// T-b: the scene's order (trainer_see.c 263-370): "!", distance - 1 steps, face the player, the line; a trainer
+    /// facing south more than 3 tiles away is shown first. The beaten mark is 0x500 plus the trainer's number.
+    #[test]
+    fn the_scene_and_the_beaten_mark() {
+        use SceneStep::*;
+        let (steps, at) = approach_scene(&normal((0, 0), Dir::East, 4), 3);
+        assert_eq!(steps, vec![Exclamation, Step(Dir::East), Step(Dir::East), FacePlayer, Engage]);
+        assert_eq!(at, (2, 0), "beside the player at (3, 0)");
+        let (steps, at) = approach_scene(&normal((0, 0), Dir::South, 5), 4);
+        assert_eq!(steps[0], ShowTrainerFirst);
+        assert_eq!(at, (0, 3));
+        assert_ne!(approach_scene(&normal((0, 0), Dir::South, 5), 3).0[0], ShowTrainerFirst, "3 tiles: no camera");
+        assert_ne!(approach_scene(&normal((0, 0), Dir::North, 5), 5).0[0], ShowTrainerFirst, "north: no camera");
+        assert_eq!(approach_scene(&normal((0, 0), Dir::West, 1), 1).0, vec![Exclamation, FacePlayer, Engage]);
+        assert_eq!((beaten_flag(0), beaten_flag(484), beaten_flag(767), beaten_flag(768)), (Some(0x500), Some(0x6e4), Some(0x7ff), None));
     }
 
     /// T-b: the limited forms (event_object_movement.c 2823-2990), worked by hand from the source: a player to the
