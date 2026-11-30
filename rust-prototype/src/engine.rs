@@ -34,15 +34,40 @@ pub fn enable(data: BattleData) {
 pub fn load_for_tests(data: BattleData) {
     let _ = DATA.set(data);
 }
-/// The engine's data while it is on.
+/// The same data with Modern's numbers (BattleData::with_modern_numbers), made the first time a battle under the
+/// Modern rules asks for it; None when Modern's table lacks something (said once, and the battle keeps FireRed's).
+static MODERN: std::sync::OnceLock<Option<BattleData>> = std::sync::OnceLock::new();
+/// E-2 (D-308 point 2): the battle being played is under the Modern rules (its save's MODERN BATTLES row); set where
+/// each battle starts (`set_modern`). One battle is played at a time, so one switch is the battle's.
+static MODERN_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The engine's data while it is on: Modern's numbers in a battle under the Modern rules, else FireRed's.
 pub fn active() -> Option<&'static BattleData> {
     let on = TEST_ON.with(|t| t.get()).unwrap_or_else(|| ON.load(std::sync::atomic::Ordering::Relaxed));
-    if on { DATA.get() } else { None }
+    let data = DATA.get().filter(|_| on)?;
+    let modern = TEST_MODERN.with(|t| t.get()).unwrap_or_else(|| MODERN_ON.load(std::sync::atomic::Ordering::Relaxed));
+    if !modern {
+        return Some(data);
+    }
+    let numbers = MODERN.get_or_init(|| {
+        data.with_modern_numbers().map_err(|e| eprintln!("[engine] Modern's numbers could not be made ({e}): FireRed's are used")).ok()
+    });
+    Some(numbers.as_ref().unwrap_or(data))
+}
+/// Where a battle starts: whether it is played under the Modern rules (its numbers among them). In tests, for the
+/// test's own thread only, so tests running side by side never see each other's.
+pub fn set_modern(modern: bool) {
+    #[cfg(test)]
+    TEST_MODERN.with(|t| t.set(Some(modern)));
+    #[cfg(not(test))]
+    MODERN_ON.store(modern, std::sync::atomic::Ordering::Relaxed);
 }
 thread_local! {
     /// This thread's own switch, over the global one: tests that run side by side never see each other's, and the
     /// both-engines comparison (engine_sweep) plays one clone of a battle each way.
     static TEST_ON: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// This thread's own Modern switch, over the global one (tests).
+    static TEST_MODERN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 /// Turns the engine on or off for this thread only (the data must be loaded: `enable`).
 pub fn set_on(on: bool) {

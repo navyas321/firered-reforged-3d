@@ -180,6 +180,10 @@ pub struct Data {
     /// MOVE_STRUGGLE from the core data (gBattleMoves): not a move any Pokemon learns, so not among `moves`.
     #[serde(skip)]
     pub struggle: Option<Move>,
+    /// Modern's numbers, types and base stats (with_modern_numbers): a battle on this data is under the Modern
+    /// rules (E-2, D-308 point 2).
+    #[serde(skip)]
+    pub modern_numbers: bool,
 }
 impl Data {
     pub fn source() -> Self {
@@ -269,6 +273,7 @@ impl Data {
             // MB-7: the kind's newest types.
             species.types = modern_kind_types(&species.name).ok_or_else(|| format!("{}: no types in Modern's table", species.name))?;
         }
+        out.modern_numbers = true;
         Ok(out)
     }
     /// A move of today's battles by its id, STRUGGLE among them.
@@ -2142,6 +2147,18 @@ fn plain_ground() -> u8 {
     crate::ground::PLAIN
 }
 impl Battle {
+    /// E-2 (D-308 point 2): the battle under the Modern rules or FireRed's, every row at once (MB-1 to MB-8: the
+    /// split, the formula, critical hits, fractions, status, the types' immunities, the details), never one by one.
+    /// Modern's numbers come with the data the battle is given (Data::with_modern_numbers, engine::set_modern).
+    pub fn set_modern_rules(&mut self, modern: bool) {
+        self.split = modern;
+        self.modern_formula = modern;
+        self.modern_crit = modern;
+        self.modern_fractions = modern;
+        self.modern_status = modern;
+        self.modern_types = modern;
+        self.modern_details = modern;
+    }
     fn move_power(&self, mv: &Move) -> u16 {
         // CalculateBaseDamage changes gBattleMovePower before the ordinary
         // formula whenever any battler has an active Water Sport marker.

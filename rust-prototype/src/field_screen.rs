@@ -425,7 +425,8 @@ pub(super) fn practice_rival(
         })).collect();
     let rival: Vec<firered_native_prototype::battle::Mon> = std::iter::once(first.clone()).chain(foes).collect();
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
-    battle.split = state.rules().split;
+    // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
+    battle.set_modern_rules(battle_data.modern_numbers);
     battle.flags = 0;
     battle.party_order = [order, rival];
     battle.party_active = [slot, 0];
@@ -445,6 +446,7 @@ fn start_trainer_battle(
     session: &mut Session,
     trainer: u16,
 ) -> Result<(), String> {
+    battle.follow_rules(session.state.rules().split);
     let (t, mut foes) = trainer_foes(&battle.data, &session.data, trainer)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
     let (party_slot, player_mon) = first_usable(&battle.data, &session.data, &session.state.party)?;
@@ -455,7 +457,7 @@ fn start_trainer_battle(
         first,
         session.state.rng.state,
     );
-    battle.battle.split = session.state.rules().split;
+    battle.battle.set_modern_rules(battle.modern);
     // The three Oak-lab rivals use the first-battle tutorial gates. Other
     // trainers use the ordinary accuracy and critical paths.
     if matches!(trainer, 326..=328) {
@@ -949,6 +951,7 @@ pub(super) fn begin_wild_battle(
     session: &mut Session,
     battle: &mut super::battle_screen::Screen,
 ) -> Result<(), String> {
+    battle.follow_rules(session.state.rules().split);
     if !battle
         .data
         .species
@@ -997,7 +1000,7 @@ pub(super) fn begin_wild_battle(
     );
     battle.battle.set_catch_context(catch_context);
     battle.battle.ground = rule_ground(simulation);
-    battle.battle.split = state.rules().split;
+    battle.battle.set_modern_rules(battle.modern);
     battle.battle.begin();
     battle.active = true;
     battle.integrated = true;
