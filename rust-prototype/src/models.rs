@@ -142,7 +142,7 @@ impl Catalog {
     pub(super) fn field_idle(&self, key: &str) -> Option<f32> {
         self.0.get(key).filter(|m| m.field_idle).map(|m| m.field_low_m)
     }
-    fn scene(&self, key: &str) -> Handle<Scene> {
+    pub(super) fn scene(&self, key: &str) -> Handle<Scene> {
         self.1.load(GltfAssetLabel::Scene(0).from_asset(self.path(key)))
     }
     /// The model file's asset path. Every caller checks `has` first or takes the key from the catalog; a
@@ -156,7 +156,7 @@ impl Catalog {
             }
         }
     }
-    fn gltf(&self, key: &str) -> Handle<bevy::gltf::Gltf> {
+    pub(super) fn gltf(&self, key: &str) -> Handle<bevy::gltf::Gltf> {
         self.1.load(self.path(key))
     }
     /// How a roaming Pokémon with this model gets around (BL-2866), at its base-Speed pace (D-17).
