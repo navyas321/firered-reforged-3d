@@ -450,8 +450,39 @@ pub(super) struct Heights {
     height: usize,
     grid: Vec<f32>,
     pub trees: Vec<Vec2>,
+    /// The samples (as `grid`) where the area's own model has no ground and the game draws it (BL-3103); empty
+    /// when the import gave none (a map whose ground the game draws whole, or an older import).
+    pub holes: Vec<bool>,
+    /// How much of each FireRed cell (row by row) the area's models cover with things more than a quarter of a
+    /// tile high (WR-2); empty for an older import.
+    pub cover: Vec<f32>,
+    /// WR-8: how the area's own ground looks along each of the map's edges against the kit grass (by FireRed
+    /// direction: "up", "down", "left", "right"; linear colour factors), for a map drawn by its own model.
+    pub edge_tints: HashMap<String, [f32; 3]>,
+    /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
+    pub buildings: Vec<[f32; 4]>,
 }
 impl Heights {
+    /// A height map from its parts (tests).
+    #[cfg(test)]
+    pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), buildings: vec![] }
+    }
+    /// The lowest ground of the height map.
+    pub fn lowest(&self) -> f32 {
+        self.grid.iter().copied().fold(f32::MAX, f32::min)
+    }
+    /// Samples along x (the grid's row length).
+    pub fn columns(&self) -> usize {
+        (self.width as f32 * self.res) as usize
+    }
+    /// How much of cell (x, z) the area's models cover (0 when the import does not say).
+    pub fn covered(&self, x: i32, z: i32) -> f32 {
+        if x < 0 || z < 0 || x as usize >= self.width || z as usize >= self.height {
+            return 0.;
+        }
+        self.cover.get(z as usize * self.width + x as usize).copied().unwrap_or(0.)
+    }
     /// Samples per tile.
     pub fn res(&self) -> f32 {
         self.res
@@ -479,23 +510,20 @@ impl Scenery {
 }
 
 /// The base heights of S2a: each map with a height map gives the maps beside it the mean height of the edge
-/// they meet; a map without one passes its base on to its own neighbours, breadth first.
+/// they meet, over the cells open in both maps (WR-7: where one walks across; the whole edge when none is); a
+/// map without one passes its base on to its own neighbours, breadth first.
 pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &HashMap<String, Heights>) -> HashMap<String, f32> {
     let mut out: HashMap<String, f32> = HashMap::new();
     let mut queue = std::collections::VecDeque::new();
     for (id, h) in heights {
         let m = world.map(id);
-        let (w, d) = (m.width() as i32, m.height() as i32);
         for c in &m.connections {
             if heights.contains_key(&c.map) || out.contains_key(&c.map) || world.map(&c.map).indoor {
                 continue;
             }
-            let edge: Vec<(f32, f32)> = match c.direction.as_str() {
-                "up" => (0..w).map(|x| (x as f32, 0.)).collect(),
-                "down" => (0..w).map(|x| (x as f32, (d - 1) as f32)).collect(),
-                "left" => (0..d).map(|z| (0., z as f32)).collect(),
-                _ => (0..d).map(|z| ((w - 1) as f32, z as f32)).collect(),
-            };
+            let edge = shared_edge(m, world.map(&c.map), c);
+            let open: Vec<(f32, f32)> = edge.iter().filter(|e| e.1).map(|e| e.0).collect();
+            let edge: Vec<(f32, f32)> = if open.is_empty() { edge.iter().map(|e| e.0).collect() } else { open };
             let base = edge.iter().map(|(x, z)| h.at(*x, *z)).sum::<f32>() / edge.len().max(1) as f32;
             out.insert(c.map.clone(), base);
             queue.push_back(c.map.clone());
@@ -509,6 +537,39 @@ pub(super) fn spread_bases(world: &firered_native_prototype::World, heights: &Ha
             }
             out.insert(c.map.clone(), base);
             queue.push_back(c.map.clone());
+        }
+    }
+    out
+}
+
+/// The points of map `m`'s outer edge it shares with `nb` through connection `c` (just inside `m`, one per
+/// shared cell), each with whether the cell on both sides is open (not blocked, not water).
+pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native_prototype::Map, c: &firered_native_prototype::Connection) -> Vec<((f32, f32), bool)> {
+    let (w, d) = (m.width() as i32, m.height() as i32);
+    let (nw, nd) = (nb.width() as i32, nb.height() as i32);
+    let open = |map: &firered_native_prototype::Map, x: i32, z: i32| {
+        !matches!(map.tiles[z as usize].as_bytes().get(x as usize), Some(b'X') | Some(b'W') | None)
+    };
+    const IN: f32 = 0.49;
+    let mut out = Vec::new();
+    match c.direction.as_str() {
+        "up" | "down" => {
+            let (z, nz, edge) = if c.direction == "up" { (0, nd - 1, -IN) } else { (d - 1, 0, (d - 1) as f32 + IN) };
+            for x in 0..w {
+                let nx = x - c.offset;
+                if (0..nw).contains(&nx) {
+                    out.push(((x as f32, edge), open(m, x, z) && open(nb, nx, nz)));
+                }
+            }
+        }
+        _ => {
+            let (x, nx, edge) = if c.direction == "left" { (0, nw - 1, -IN) } else { (w - 1, 0, (w - 1) as f32 + IN) };
+            for z in 0..d {
+                let nz = z - c.offset;
+                if (0..nd).contains(&nz) {
+                    out.push(((edge, z as f32), open(m, x, z) && open(nb, nx, nz)));
+                }
+            }
         }
     }
     out
@@ -559,8 +620,27 @@ fn load_scenery(server: &AssetServer) -> Scenery {
             let trees = h["trees"].as_array().into_iter().flatten()
                 .filter_map(|t| Some(Vec2::new(t[0].as_f64()? as f32, t[1].as_f64()? as f32))).collect();
             let res = num("res").max(1);
+            let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
+                .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
+            let cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
+                .flat_map(|row| row.as_array().cloned().unwrap_or_default())
+                .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+            let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
+                .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
+                .collect();
+            let buildings = h["buildings"].as_array().into_iter().flatten()
+                .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
+                .collect();
             if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
-                out.heights.insert(map.clone(), Heights { res: res as f32, width: num("width"), height: num("height"), grid, trees });
+                let n = grid.len();
+                let cells = num("width") * num("height");
+                out.heights.insert(map.clone(), Heights {
+                    res: res as f32, width: num("width"), height: num("height"), grid, trees,
+                    holes: if holes.len() == n { holes } else { vec![] },
+                    cover: if cover.len() == cells { cover } else { vec![] },
+                    edge_tints,
+                    buildings,
+                });
             }
         }
     }
@@ -1128,7 +1208,7 @@ mod tests {
         // Route 1 rising from 0.5 in the south to 3.5 in the north.
         let grid: Vec<f32> = (0..h * res).flat_map(|j| std::iter::repeat(3.5 - 3.0 * j as f32 / (h * res - 1) as f32).take(w * res)).collect();
         let mut heights = HashMap::new();
-        heights.insert("route1".to_string(), Heights { res: res as f32, width: w, height: h, grid, trees: vec![] });
+        heights.insert("route1".to_string(), Heights::new(res, w, h, grid));
         let bases = spread_bases(&world, &heights);
         let viridian = bases["viridian"];
         assert!((viridian - 3.5).abs() < 0.1, "Viridian City at {viridian}");
