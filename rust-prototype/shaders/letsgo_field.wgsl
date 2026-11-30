@@ -300,11 +300,10 @@ fn eye_color(uv: vec2<f32>) -> vec4<f32> {
 // through the loop01 clip's own scroll of that picture (fx_a: the translate's change since the clip's first frame).
 fn flame_color(uv: vec2<f32>) -> vec4<f32> {
     var m = vec4<f32>(0.0);
-    var shift = vec2<f32>(0.0);
     if ((lg.flags & F_T0) != 0u) {
-        m = textureSample(t0_tex, t0_smp, uv + fx_a.xy);
+        m = textureSample(t0_tex, t0_smp, uv + lg.fx_a.xy);
     } else if ((lg.flags & F_T1) != 0u) {
-        m = textureSample(t1_tex, t1_smp, uv + fx_a.zw);
+        m = textureSample(t1_tex, t1_smp, uv + lg.fx_a.zw);
     } else if ((lg.flags & F_T2) != 0u) {
         m = textureSample(t2_tex, t2_smp, uv);
     }
@@ -326,7 +325,7 @@ fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
     let uv = vec2<f32>(0.0);
 #endif
     // The mask atlas is read through the loop's own step (FireMask.transU: one cell of the eight at a time, wrapping).
-    let muv = fract(uv + fx_a.xy);
+    let muv = fract(uv + lg.fx_a.xy);
     var mask = 1.0;
     if ((lg.flags & F_T2) != 0u) {
         mask = smoothstep(0.1, 0.9, textureSample(t2_tex, t2_smp, muv).r);
@@ -335,10 +334,10 @@ fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
     var a = 0.6;
     var b = 0.6;
     if ((lg.flags & F_T4) != 0u) {
-        a = textureSample(t4_tex, t4_smp, uv * lg.scroll_a.xy + fx_b.xy).r;
+        a = textureSample(t4_tex, t4_smp, uv * lg.scroll_a.xy + lg.fx_b.xy).r;
     }
     if ((lg.flags & F_T5) != 0u) {
-        b = textureSample(t5_tex, t5_smp, uv * lg.scroll_a.zw + fx_b.zw).r;
+        b = textureSample(t5_tex, t5_smp, uv * lg.scroll_a.zw + lg.fx_b.zw).r;
     }
     let smoke = saturate(0.5 * (a + b));
     let first = mix(lg.base.rgb, lg.deep.rgb, a);
