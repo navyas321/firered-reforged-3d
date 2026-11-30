@@ -337,9 +337,9 @@ fn cell_position(p: Cell) -> Vec3 {
 }
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    // BL-3081 (D-216): the start's moment, arguments and kind, for a device lost in the first seconds; and no
-    // panic text from other threads while that ends the game.
-    gpu_watch::mark_start(&args, test_run(&args));
+    // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
+    // other threads while that ends the game.
+    gpu_watch::mark_start(test_run(&args));
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if gpu_watch::ending() {
@@ -941,10 +941,15 @@ fn main() {
         .register_type::<bevy::gltf::GltfMaterialExtras>()
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
+        .add_plugins(gpu_watch::PipelineLog)
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
         .add_systems(Update, gpu_watch::force)
+        .add_systems(PostUpdate, gpu_watch::no_indirect_drawing.run_if({
+            let on = args.iter().any(|a| a == gpu_watch::NO_INDIRECT);
+            move || on
+        }))
         .add_systems(Startup, presentation::setup)
         .add_systems(Startup, models::setup)
         .add_systems(Startup, battle_screen::setup)

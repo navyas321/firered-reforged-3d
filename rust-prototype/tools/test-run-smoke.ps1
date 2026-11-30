@@ -26,12 +26,12 @@ switch ($Do) {
     'elsewhere' { Save (Join-Path $Elsewhere 'team-smoke-result.json') $Commit $now; exit 0 }
     'pass' { Save $Result $Commit $now; exit 0 }
     # BL-3081: the graphics device lost at start. A test run ends with exit code 3 and this line.
-    'lost-twice' { [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended, nothing restarted (test run)'); exit 3 }
+    'lost-twice' { [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended (test run)'); exit 3 }
     'lost-once' {
         $mark = Join-Path $Elsewhere 'lost-once.mark'
         if (Test-Path $mark) { Remove-Item $mark; Save $Result $Commit $now; exit 0 }
         Set-Content -Encoding ascii $mark 'x'
-        [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended, nothing restarted (test run)'); exit 3
+        [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended (test run)'); exit 3
     }
     # Exit code 3 for another reason is not a lost device: no second try.
     'three' { exit 3 }
@@ -61,6 +61,12 @@ try {
             $again = [int]$out.device_lost_retries
             if ($case -in 'lost-once', 'lost-early' -and $again -ne 1) { throw "passed, but device_lost_retries is $again, not 1" }
             if ($case -eq 'pass' -and $again -ne 0) { throw "passed, but device_lost_retries is $again, not 0" }
+            # The result file carries the same number, and is still the game's own JSON around it.
+            if ($case -in 'pass', 'lost-once', 'lost-early') {
+                $inFile = Get-Content -Raw $out.result_file | ConvertFrom-Json
+                if ([string]$inFile.device_lost_retries -ne [string]$again) { throw "the result file says device_lost_retries '$($inFile.device_lost_retries)', the runner $again" }
+                if (-not $inFile.passed -or $inFile.commit -ne $stamp) { throw 'the result file lost the game''s own fields' }
+            }
         } catch {
             $passed = $false
             $why = $_.Exception.Message
@@ -111,6 +117,34 @@ Remove-Item $mine -Force
         try { & $runner -Mode launcher-smoke -Exe $shell -Arguments ($case.Extra + $would) -Commit $stamp -Quick -TimeoutSeconds 30 | Out-Null } catch { $refused = $_.Exception.Message -match 'names no test mode|shows the window' }
         Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
         if (!$refused -or (Test-Path $mark)) { $wrong += "unsafe arguments ($($case.Name)) were not refused before the program started" }
+    }
+    # Auto HDR off for a run's own copy only: the stored preference gets AutoHDREnable=2096, an entry Windows
+    # made keeps its other fields, and the stand-in program the cases above ran in place was never touched.
+    $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    $fake = Join-Path $top 'auto-hdr\game.exe'
+    $bare = Join-Path $top 'auto-hdr-bare\game.exe'
+    try {
+        if (!(Test-Path $prefs)) { New-Item -Path $prefs -Force | Out-Null }
+        New-ItemProperty -Path $prefs -Name $fake -Value 'AppStatus=1;AutoHDREnable=2097;' -PropertyType String -Force | Out-Null
+        $said = & $runner -Mode check -AutoHdrOffFor $fake
+        $stored = [string](Get-ItemProperty -Path $prefs -Name $fake).$fake
+        $ok = $stored -eq 'AppStatus=1;AutoHDREnable=2096;' -and $said -eq $stored
+        $inPlace = [string](Get-ItemProperty -Path $prefs -Name $shell -ErrorAction SilentlyContinue).$shell
+        if ($inPlace -match 'AutoHDREnable=2096') { $ok = $false }
+        # The end of a run forgets an entry that holds only the switch, and keeps one with other fields.
+        $null = & $runner -Mode check -AutoHdrOffFor $bare
+        $bareSet = [string](Get-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue).$bare
+        & $runner -Mode check -AutoHdrForget $bare
+        & $runner -Mode check -AutoHdrForget $fake
+        $bareLeft = [string](Get-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue).$bare
+        $fakeLeft = [string](Get-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue).$fake
+        if ($bareSet -ne 'AutoHDREnable=2096;' -or $bareLeft -or $fakeLeft -ne 'AppStatus=1;AutoHDREnable=2096;') { $ok = $false }
+        $seen = "stored '$stored', in place '$inPlace', bare '$bareSet' then '$bareLeft', kept '$fakeLeft'"
+        Write-Output ('{0,-12} {1}' -f 'auto hdr', $(if ($ok) { 'off for the copy, other fields kept, forgotten after the run' } else { "WRONG: $seen" }))
+        if (!$ok) { $wrong += "Auto HDR for a run's copy: $seen" }
+    } finally {
+        Remove-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue
     }
 } finally {
     Remove-Item -Recurse -Force $top

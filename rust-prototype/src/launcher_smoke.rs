@@ -433,6 +433,16 @@ pub(super) fn drive(
                 }
                 90 => shot(sm, &mut c, "report-done"),
                 100 => keys.press(KeyCode::Space),
+                104 => {
+                    let sent = report.sent.clone();
+                    sm.check(
+                        "SEND IT is only recorded in a test run (no browser opens), with the form's address",
+                        sent.len() == 1 && sent[0].starts_with(crate::report::SEND_PAGE) && sent[0].contains("kind=STUCK") && report.open,
+                        format!("recorded {sent:?}"),
+                    );
+                    keys.press(KeyCode::ArrowDown);
+                }
+                108 => keys.press(KeyCode::Space),
                 115 => {
                     let opened = report.opened.len();
                     sm.check("OPEN THE FOLDER is only recorded in a test run (nothing opens)", opened == 1 && report.open, format!("recorded {opened}"));

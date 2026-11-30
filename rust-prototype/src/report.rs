@@ -201,6 +201,7 @@ pub(super) fn press(
     let dir = folder(&saves, &stamp);
     let game = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).unwrap_or_default();
     let map = s.world.map(&s.game.map);
+    let place_name = map.name.to_string();
     let open = if battle.active {
         format!("a battle, turn {}: {} against {}", battle.battle.turn, battle.battle.mons[0].name, battle.battle.mons[1].name)
     } else if s.game.dialogue.is_some() {
@@ -248,7 +249,7 @@ pub(super) fn press(
             c.spawn(Screenshot::primary_window()).observe(save_to_disk(dir.join(FILES[0])));
             prune(&saves.join("reports"));
             // The small screen asks what kind of problem it is (RP-7); the game waits behind it.
-            *screen = ReportScreen { open: true, just_changed: true, dir, stamp, ..default() };
+            *screen = ReportScreen { open: true, just_changed: true, dir, stamp, map: place_name, ..default() };
         }
         Err(e) => session.notice = Some((format!("The report could not be saved: {e}"), 4.)),
     }
@@ -258,8 +259,27 @@ pub(super) fn press(
 pub(super) const KINDS: [&str; 6] = ["LOOKS WRONG", "STUCK OR CANNOT GO ON", "WRONG TEXT OR NUMBER", "SOUND", "CONTROLS", "SOMETHING ELSE"];
 /// The longest line a player may add (RP-7).
 pub(super) const LINE_MAX: usize = 80;
-/// DONE's two buttons (RP-8; SEND IT comes with RP3).
-pub(super) const DONE_CHOICES: [&str; 2] = ["OPEN THE FOLDER", "CLOSE"];
+/// DONE's buttons (RP-8, RP-11).
+pub(super) const DONE_CHOICES: [&str; 3] = ["SEND IT", "OPEN THE FOLDER", "CLOSE"];
+/// The project's page for a new report (RP-11): a form in the repository, `.github/ISSUE_TEMPLATE/problem.yml`.
+pub(super) const SEND_PAGE: &str = "https://github.com/navyas321/firered-reforged-3d/issues/new";
+
+/// The address SEND IT opens (RP-11): the form with its title and four facts filled in, and nothing else. No
+/// name, path or line of the player goes into an address; the report's text travels on the clipboard.
+pub(super) fn send_address(kind: Option<usize>, version: &str, build: &str, map: &str) -> String {
+    fn enc(s: &str) -> String {
+        s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+    }
+    let kind = kind.and_then(|k| KINDS.get(k)).copied().unwrap_or("SOMETHING ELSE");
+    format!(
+        "{SEND_PAGE}?template=problem.yml&title={}&kind={}&version={}&build={}&place={}",
+        enc(&format!("{kind}: {map}")),
+        enc(kind),
+        enc(version),
+        enc(build),
+        enc(map)
+    )
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Page {
@@ -284,6 +304,7 @@ pub(super) enum Then {
     Stay,
     Close,
     OpenFolder,
+    Send,
 }
 
 /// The screen's rule (RP-7, RP-8): on the kinds, A picks one and goes to the line; on the line, A goes on
@@ -300,7 +321,8 @@ pub(super) fn step(page: Page, cursor: usize, p: Press) -> (Page, usize, Then) {
         (_, Press::Down) => (page, (cursor + 1) % n, Then::Stay),
         (Page::Kind, Press::Choose) => (Page::Line, 0, Then::Stay),
         (Page::Line, Press::Choose) => (Page::Done, 0, Then::Stay),
-        (Page::Done, Press::Choose) if cursor == 0 => (Page::Done, cursor, Then::OpenFolder),
+        (Page::Done, Press::Choose) if cursor == 0 => (Page::Done, cursor, Then::Send),
+        (Page::Done, Press::Choose) if cursor == 1 => (Page::Done, cursor, Then::OpenFolder),
         (Page::Done, Press::Choose) => (Page::Done, cursor, Then::Close),
     }
 }
@@ -330,6 +352,12 @@ pub(super) struct ReportScreen {
     drawn: Option<String>,
     /// The folders "opened" in a test run, where nothing is ever opened (RP test 7).
     pub opened: Vec<PathBuf>,
+    /// The map's name when the report was made, for SEND IT's address.
+    pub map: String,
+    /// The addresses "sent to" in a test run, where no browser is ever opened (RP test 7).
+    pub sent: Vec<String>,
+    /// SEND IT was pressed: the page says what to do in the browser.
+    pub sending: bool,
     /// Frames until OPTION's REPORT A PROBLEM makes the report (0: none asked).
     pub pending: u8,
 }
@@ -356,6 +384,75 @@ fn open_folder(screen: &mut ReportScreen) {
     } else {
         let _ = std::process::Command::new("explorer.exe").arg(&screen.dir).spawn();
     }
+}
+
+/// SEND IT (RP-11): puts report.txt's text on the clipboard and opens the project's form in the browser, with
+/// the title and four facts in the address. The game itself makes no network call (RP-12): the player sends
+/// the report from the browser, or does not. A test run only records the address.
+fn send(screen: &mut ReportScreen) {
+    let address = send_address(screen.kind, env!("CARGO_PKG_VERSION"), option_env!("FIRERED_BUILD").unwrap_or("local"), &screen.map);
+    screen.sending = true;
+    if test_run(&std::env::args().collect::<Vec<_>>()) {
+        screen.sent.push(address);
+        return;
+    }
+    if let Ok(text) = std::fs::read_to_string(screen.dir.join(FILES[1])) {
+        copy_text(&text);
+    }
+    let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &address]).spawn();
+}
+
+/// Text onto the Windows clipboard (CF_UNICODETEXT). Says whether it got there.
+#[cfg(windows)]
+fn copy_text(text: &str) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn OpenClipboard(owner: *mut c_void) -> i32;
+        fn EmptyClipboard() -> i32;
+        fn SetClipboardData(format: u32, memory: *mut c_void) -> *mut c_void;
+        fn CloseClipboard() -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalLock(memory: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(memory: *mut c_void) -> i32;
+        fn GlobalFree(memory: *mut c_void) -> *mut c_void;
+    }
+    const MOVEABLE: u32 = 0x0002;
+    const UNICODE_TEXT: u32 = 13;
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the block is as long as `wide`, is written while locked, and belongs to the clipboard once
+    // SetClipboardData has taken it; it is freed here only when it was not taken.
+    unsafe {
+        let memory = GlobalAlloc(MOVEABLE, wide.len() * 2);
+        if memory.is_null() {
+            return false;
+        }
+        let to = GlobalLock(memory) as *mut u16;
+        if to.is_null() {
+            GlobalFree(memory);
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
+        GlobalUnlock(memory);
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            GlobalFree(memory);
+            return false;
+        }
+        EmptyClipboard();
+        let taken = !SetClipboardData(UNICODE_TEXT, memory).is_null();
+        CloseClipboard();
+        if !taken {
+            GlobalFree(memory);
+        }
+        taken
+    }
+}
+#[cfg(not(windows))]
+fn copy_text(_text: &str) -> bool {
+    false
 }
 
 /// PreUpdate, after the controller is read: the screen takes every key while it is up, so nothing behind it
@@ -446,6 +543,7 @@ pub(super) fn controls(mut keys: ResMut<ButtonInput<KeyCode>>, mut typed: Messag
     match then {
         Then::Stay => {}
         Then::OpenFolder => open_folder(screen),
+        Then::Send => send(screen),
         Then::Close => {
             screen.save_answers();
             screen.open = false;
@@ -468,7 +566,7 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Opt
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let pad_ui = pad.shows_pad();
-    let state = format!("{:?} {} {:?} {} {pad_ui}", screen.page, screen.cursor, screen.kind, screen.line);
+    let state = format!("{:?} {} {:?} {} {pad_ui} {}", screen.page, screen.cursor, screen.kind, screen.line, screen.sending);
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -486,7 +584,16 @@ pub(super) fn draw(mut c: Commands, mut screen: ResMut<ReportScreen>, fonts: Opt
             if pad_ui { "Type on the keyboard if you like, or go on.".to_string() } else { format!("Type what happened, up to {LINE_MAX} letters.") },
             if pad_ui { vec![(ok, "GO ON"), (back, "KEEP AS IT IS")] } else { vec![("Enter", "GO ON"), ("Esc", "KEEP AS IT IS")] },
         ),
-        Page::Done => ("THE REPORT IS SAVED", format!("In reports\\{} beside your saves. Nothing is sent by itself.", screen.stamp), vec![(ok, "OK"), (back, "CLOSE")]),
+        Page::Done if screen.sending => (
+            "IN YOUR BROWSER: PASTE, THEN SEND",
+            "The report's text is copied. Paste it into THE REPORT, and drag picture.png onto ANYTHING TO ADD.".to_string(),
+            vec![(ok, "OK"), (back, "CLOSE")],
+        ),
+        Page::Done => (
+            "THE REPORT IS SAVED",
+            format!("In reports\\{} beside your saves. SEND IT opens the project's page in your browser; nothing is sent by itself.", screen.stamp),
+            vec![(ok, "OK"), (back, "CLOSE")],
+        ),
     };
     let page = screen.page;
     let cursor = screen.cursor;
@@ -632,8 +739,9 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         assert_eq!(step(Page::Kind, 0, Press::Up), (Page::Kind, KINDS.len() - 1, Then::Stay));
         assert_eq!(step(Page::Kind, 2, Press::Choose), (Page::Line, 0, Then::Stay));
         assert_eq!(step(Page::Line, 0, Press::Choose), (Page::Done, 0, Then::Stay));
-        assert_eq!(step(Page::Done, 0, Press::Choose), (Page::Done, 0, Then::OpenFolder));
-        assert_eq!(step(Page::Done, 1, Press::Choose), (Page::Done, 1, Then::Close));
+        assert_eq!(step(Page::Done, 0, Press::Choose), (Page::Done, 0, Then::Send));
+        assert_eq!(step(Page::Done, 1, Press::Choose), (Page::Done, 1, Then::OpenFolder));
+        assert_eq!(step(Page::Done, 2, Press::Choose), (Page::Done, 2, Then::Close));
         for page in [Page::Kind, Page::Line, Page::Done] {
             assert_eq!(step(page, 0, Press::Back).2, Then::Close);
         }
@@ -642,6 +750,27 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         let out = with_answers(text, Some(1), "  fell through the bridge ");
         assert!(out.contains("Kind: STUCK OR CANNOT GO ON\nThe player's line: fell through the bridge\n"), "{out}");
         assert!(with_answers(text, None, "").contains("Kind: not chosen\n"));
+    }
+
+    /// RP-11 and RP test 3: SEND IT's address holds the form, a title and the four facts, escaped, and nothing
+    /// a player typed or any path; the worst case stays well under 2,000 letters.
+    #[test]
+    fn the_address_holds_four_facts_and_nothing_personal() {
+        let a = send_address(Some(1), "0.7.4", "abc123", "Route 1 & VIRIDIAN CITY/Pok\u{e9}mon Center 1F");
+        assert!(a.starts_with("https://github.com/navyas321/firered-reforged-3d/issues/new?template=problem.yml&title="), "{a}");
+        let query = a.split('?').nth(1).unwrap();
+        let names: Vec<&str> = query.split('&').map(|p| p.split('=').next().unwrap()).collect();
+        assert_eq!(names, ["template", "title", "kind", "version", "build", "place"], "{a}");
+        assert!(query.contains("kind=STUCK%20OR%20CANNOT%20GO%20ON") && query.contains("version=0.7.4") && query.contains("build=abc123"), "{a}");
+        assert!(query.contains("place=Route%201%20%26%20VIRIDIAN%20CITY%2FPok%C3%A9mon%20Center%201F"), "{a}");
+        // Only letters, digits, - _ . ~ and % escapes after the "=" of each part: no space, quote, & or # slips in.
+        for part in query.split('&') {
+            let value = part.split_once('=').unwrap().1;
+            assert!(value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~%".contains(&b)), "{part}");
+        }
+        let longest = send_address(Some(1), "10.20.30", &"f".repeat(40), &"W".repeat(120));
+        assert!(longest.len() < 2000, "{}", longest.len());
+        assert_eq!(send_address(None, "1", "b", "X"), send_address(Some(5), "1", "b", "X"), "no kind chosen reads as SOMETHING ELSE");
     }
 
     /// RP-4: the rules in plain words, as OPTION names them.

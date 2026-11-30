@@ -13,7 +13,9 @@
 //! local: never committed, never in CI.
 //! `--crowd` instead measures frame time on Route 1 with eight Pokémon (the first eight kinds) standing in
 //! front of the player: 900 frames once all are drawn, mean, median, 95th and 99th percentile, into
-//! look-sheet.json (run it with and without `--char-shading classic` to compare).
+//! look-sheet.json (run it with and without `--char-shading classic` to compare); then the same in a wild battle
+//! against Pidgey once its menu is up, and in each the meshes drawn (visible to a view) at the end (BL-3081's
+//! cost check: run with and without `--gpu-preprocessing` or `--no-gpu-preprocessing`).
 use super::{SceneCamera, Simulation, battle_director, battle_screen, battle_stage, display, field_screen, letsgo_material, models, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -66,6 +68,9 @@ pub(super) struct LookSheet {
     crowd: bool,
     crowd_shown: Vec<Entity>,
     frame_ms: Vec<f32>,
+    battle_ms: Vec<f32>,
+    /// Meshes visible to a view at the end of the field's and the battle's frames.
+    meshes: [usize; 2],
 }
 
 impl LookSheet {
@@ -107,7 +112,7 @@ pub(super) fn drive(
     mut roots: Query<(&mut models::Character, &GlobalTransform)>,
     foes: Query<Entity, With<models::Character>>,
     cameras: Query<(&Camera, &GlobalTransform), With<SceneCamera>>,
-    mut exit: MessageWriter<AppExit>,
+    (mut exit, meshes): (MessageWriter<AppExit>, Query<&ViewVisibility, With<Mesh3d>>),
     (mut look, mut only): (ResMut<letsgo_material::LookPass>, ResMut<letsgo_material::LookOnly>),
 ) {
     let sheet = &mut *sheet;
@@ -120,24 +125,32 @@ pub(super) fn drive(
     for k in [KeyCode::Digit1, KeyCode::Digit5] {
         keys.release(k);
     }
-    let finished = sheet.stage == Stage::Crowd && sheet.frame_ms.len() >= 900;
+    let finished = sheet.stage == Stage::Crowd && sheet.battle_ms.len() >= 900;
     let Some(key) = sheet.keys.get(sheet.index).cloned().filter(|_| !finished) else {
         match sheet.stage {
             Stage::Field => sheet.next(Stage::Battle),
             _ => {
                 let args: Vec<String> = std::env::args().collect();
                 let shading = letsgo_material::CharShading::from_args(&args).name();
-                let mut ms = sheet.frame_ms.clone();
-                ms.sort_by(f32::total_cmp);
-                let at = |q: f32| ms.get(((ms.len() as f32 - 1.) * q).round() as usize).copied().unwrap_or(0.);
-                let crowd = (!ms.is_empty()).then(|| serde_json::json!({
-                    "kinds": sheet.keys.iter().take(8).collect::<Vec<_>>(),
-                    "frames": ms.len(),
-                    "mean_ms": ms.iter().sum::<f32>() / ms.len() as f32,
-                    "p50_ms": at(0.5),
-                    "p95_ms": at(0.95),
-                    "p99_ms": at(0.99),
-                }));
+                let stats = |frames: &[f32], meshes: usize| {
+                    let mut ms = frames.to_vec();
+                    ms.sort_by(f32::total_cmp);
+                    let at = |q: f32| ms.get(((ms.len() as f32 - 1.) * q).round() as usize).copied().unwrap_or(0.);
+                    (!ms.is_empty()).then(|| serde_json::json!({
+                        "frames": ms.len(),
+                        "mean_ms": ms.iter().sum::<f32>() / ms.len() as f32,
+                        "p50_ms": at(0.5),
+                        "p95_ms": at(0.95),
+                        "p99_ms": at(0.99),
+                        "visible_meshes": meshes,
+                    }))
+                };
+                let crowd = stats(&sheet.frame_ms, sheet.meshes[0]).map(|mut field| {
+                    field["kinds"] = serde_json::json!(sheet.keys.iter().take(8).collect::<Vec<_>>());
+                    field["battle"] = stats(&sheet.battle_ms, sheet.meshes[1]).unwrap_or_default();
+                    field["switches"] = serde_json::json!(args.iter().filter(|a| a.contains("gpu-preprocessing") || a.contains("indirect")).collect::<Vec<_>>());
+                    field
+                });
                 let json = serde_json::json!({
                     "shading": shading,
                     "pictures": sheet.pictures,
@@ -256,7 +269,36 @@ pub(super) fn drive(
                     sheet.sub = 3;
                 }
             }
-            _ => sheet.frame_ms.push(time.delta_secs() * 1000.),
+            3 => {
+                sheet.frame_ms.push(time.delta_secs() * 1000.);
+                if sheet.frame_ms.len() >= 900 {
+                    sheet.meshes[0] = meshes.iter().filter(|v| v.get()).count();
+                    sheet.sub = 4;
+                    sheet.since = 0.;
+                }
+            }
+            // The battle: a wild Pidgey, the same each run; its frames once the menu is up.
+            4 if !battle.active && director.player.idle_or_done() => {
+                if let Err(e) = field_screen::begin_wild_battle("PIDGEY", 5, 0, &mut field, &mut s, &mut session, &mut battle) {
+                    sheet.notes.push(format!("crowd: the battle did not start: {e}"));
+                    sheet.battle_ms = vec![0.; 900];
+                }
+                sheet.sub = 5;
+                sheet.since = 0.;
+            }
+            5 if (director.choosing() && sheet.since > 3.0) || sheet.since > LOAD_TIMEOUT => {
+                if !director.choosing() {
+                    sheet.notes.push("crowd: the battle's menu never came up".into());
+                }
+                sheet.sub = 6;
+            }
+            6 => {
+                sheet.battle_ms.push(time.delta_secs() * 1000.);
+                if sheet.battle_ms.len() >= 900 {
+                    sheet.meshes[1] = meshes.iter().filter(|v| v.get()).count();
+                }
+            }
+            _ => {}
         },
         Stage::Field => match sheet.sub {
             0 if sheet.since > 0. => {

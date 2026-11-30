@@ -159,11 +159,11 @@ Your Let's Go files were added by an older version. Open **FireRed Reforged 3D S
 **How do I go fullscreen?**
 Press F12 (or hold View on a controller). If Steam takes F12 for screenshots, use F11 instead. The game remembers your choice. You can also tick *Play in fullscreen* at the end of setup.
 
-**The game closed and opened again right after I started it.**
-On a busy graphics card the graphics driver can drop a game in its first seconds. The game then starts again by itself, once. If it closes a second time, start it again when the PC is less busy.
+**The game closed with an error right after I started it.**
+This is a fault we know of and have not fixed yet: when the graphics card is busy with other programs, the graphics driver can drop the game in its first second. Start it again. Nothing is lost: it happens before the game has loaded your save.
 
 **Something looks wrong. How do I report it?**
-Press F8 (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture of the screen, a text file of the details and the game's state at that moment, and asks what kind of problem it is. The game does not send the report: it is a folder on your PC, and your Windows user name and PC name are left out of the text.
+Press F8 (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a folder under `reports` with a picture of the screen, a text file of the details and the game's state at that moment, and asks what kind of problem it is. **SEND IT** opens this project's report page in your browser with the report's text on the clipboard: paste it, drag the picture in from the folder, and submit (you need a GitHub account). Nothing leaves your PC until you submit that page yourself, and your Windows user name and PC name are left out of the text. **OPEN THE FOLDER** shows you the files.
 
 **I'm stuck and can't move.**
 Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): you go back to the last place you healed, at no cost.

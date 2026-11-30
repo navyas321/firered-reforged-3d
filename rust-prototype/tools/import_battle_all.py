@@ -88,6 +88,14 @@ effect_names = [n for n, _ in defines(read('include/constants/battle_move_effect
 labels, instructions, tables = script(['data/battle_scripts_1.s', 'data/battle_scripts_2.s'])
 effect_scripts = tables['gBattleScriptsForMoveEffects']
 species = entries(read('src/data/pokemon/species_info.h'), 'SPECIES_')
+# Each kind's Pokédex weight in tenths of a kilogram (LOW KICK, Cmd_weightdamagecalculation through
+# GetPokedexHeightWeight): gPokedexEntries is by NATIONAL_DEX_*, and sSpeciesToNationalPokedexNum maps SPECIES_X to
+# NATIONAL_DEX_X by the same name for every kind.
+dex_weight = {n: int(w) for n, w in re.findall(r'\[NATIONAL_DEX_(\w+)\]\s*=\s*\{[^}]*?\.weight\s*=\s*(\d+)',
+                                                 read('src/data/pokemon/pokedex_entries.h'), re.S)}
+for name, kind in species.items():
+    kind['weight'] = dex_weight[name[len('SPECIES_'):]]
+assert species['SPECIES_BULBASAUR']['weight'] == 69 and species['SPECIES_SNORLAX']['weight'] == 4600
 learnset_text = read('src/data/pokemon/level_up_learnsets.h')
 learnsets = {}
 for name, body in re.findall(r's(\w+)LevelUpLearnset\[\]\s*=\s*\{(.*?)\};', learnset_text, re.S):
@@ -108,23 +116,38 @@ table = re.findall(r'\[(STRINGID_\w+)\s*-\s*BATTLESTRINGS_TABLE_START\]\s*=\s*(\
 strings = {sid: texts[t] for sid, t in table if t in texts}
 # Each id table by index: an entry is either designated ("[B_MSG_LEECH_SEED_SET] = STRINGID_PKMNSEEDED", its index
 # the constant's value) or by position (gWrappedStringIds lists one per trapping move); comments are dropped first.
-msg_values = {n: int(v, 0) for h in sorted((REF / 'include/constants').glob('*.h')) for n, v in
-              re.findall(r'^#define (\w+)\s+(\d+|0x[0-9a-fA-F]+)\s*(?://.*)?$', h.read_text(encoding='utf-8', errors='replace'), re.M)}
-# And the values of the headers' enums (BALL_NO_SHAKES for gBallEscapeStringIds): counted from 0, or from "= n".
 def uncommented(text):
     return re.sub(r'//[^\n]*|/\*.*?\*/', '', text, flags=re.S)
 
 
-for h in sorted((REF / 'include').rglob('*.h')):
-    for body in re.findall(r'\benum\s*\w*\s*\{(.*?)\}', h.read_text(encoding='utf-8', errors='replace'), re.S):
+def header_values(text):
+    """The numbers a header gives names: its `#define NAME number`s and its enums' entries (from 0, or "= n")."""
+    values = {n: int(v, 0) for n, v in re.findall(r'^#define (\w+)\s+(\d+|0x[0-9a-fA-F]+)\s*(?://.*)?$', text, re.M)}
+    for body in re.findall(r'\benum\s*\w*\s*\{(.*?)\}', text, re.S):
         n = 0
         for entry in (e.strip() for e in uncommented(body).split(',')):
             m = re.fullmatch(r'(\w+)(?:\s*=\s*(\d+|0x[0-9a-fA-F]+))?', entry)
             if not m:
                 break
             n = int(m[2], 0) if m[2] else n
-            msg_values.setdefault(m[1], n)
+            values.setdefault(m[1], n)
             n += 1
+    return values
+
+
+# The headers a designated index may come from: the constants first, then the rest (BALL_NO_SHAKES is an enum in
+# include/battle_controllers.h). Only the header that names it is read through read(), so the provenance lists
+# exactly the files the tables came from.
+HEADERS = sorted((REF / 'include/constants').glob('*.h')) + sorted(h for h in (REF / 'include').rglob('*.h') if h.parent.name != 'constants')
+
+
+def constant(name):
+    for h in HEADERS:
+        if re.search(r'\b' + name + r'\b', h.read_text(encoding='utf-8', errors='replace')):
+            values = header_values(read(h.relative_to(REF).as_posix()))
+            if name in values:
+                return values[name]
+    raise AssertionError(f'no value for {name}')
 
 
 def id_table(body):
@@ -135,7 +158,7 @@ def id_table(body):
             continue
         m = re.fullmatch(r'\[(\w+)\]\s*=\s*(STRINGID_\w+)', entry)
         if m:
-            at = msg_values[m[1]] if m[1] in msg_values else int(m[1], 0)
+            at = int(m[1], 0) if m[1].isdigit() else constant(m[1])
             entry = m[2]
         assert re.fullmatch(r'STRINGID_\w+', entry), entry
         slots[at] = entry
@@ -149,6 +172,13 @@ string_tables = {name: id_table(body) for name, body in
 assert all(string_tables.values()), [k for k, v in string_tables.items() if not v]
 assert string_tables['gWrappedStringIds'][1] == 'STRINGID_PKMNWRAPPEDBY', string_tables['gWrappedStringIds']
 assert string_tables['gLeechSeedStringIds'][3] == 'STRINGID_PKMNSAPPEDBYLEECHSEED', string_tables['gLeechSeedStringIds']
+# gTypeEffectiveness (src/battle_main.c), in its order up to TYPE_ENDTABLE: attacking type, defending type,
+# multiplier, with the TYPE_FORESIGHT marker before NORMAL and FIGHTING against GHOST.
+type_body = re.search(r'gTypeEffectiveness\[\d+\]\s*=\s*\{(.*?)\};', read('src/battle_main.c'), re.S).group(1)
+type_effectiveness = [list(t) for t in re.findall(r'(TYPE_\w+),\s*(TYPE_\w+),\s*(TYPE_MUL_\w+)', type_body)]
+type_effectiveness = type_effectiveness[:[t[0] for t in type_effectiveness].index('TYPE_ENDTABLE')]
+assert len(type_effectiveness) == 111 and type_effectiveness[108] == ['TYPE_FORESIGHT', 'TYPE_FORESIGHT', 'TYPE_MUL_NO_EFFECT'], len(type_effectiveness)
+assert type_effectiveness[0] == ['TYPE_NORMAL', 'TYPE_ROCK', 'TYPE_MUL_NOT_EFFECTIVE'] and type_effectiveness[110] == ['TYPE_FIGHTING', 'TYPE_GHOST', 'TYPE_MUL_NO_EFFECT']
 # Each move's name as the battle shows it (gMoveNames: some differ from the id, THUNDERSHOCK for THUNDER_SHOCK).
 move_names = dict(re.findall(r'\[(MOVE_\w+)\]\s*=\s*_\("([^"]*)"\)', read('src/data/text/move_names.h')))
 item_holds = {i['itemId']: [i['holdEffect'], i['holdEffectParam']] for i in items if i['holdEffect'] != 'HOLD_EFFECT_NONE'}
@@ -187,6 +217,7 @@ data = dict(
     strings=strings,
     move_names=move_names,
     string_tables=string_tables,
+    type_effectiveness=type_effectiveness,
     counts=dict(moves=len(moves) - 1, effects=len(effect_names), kinds=kinds, abilities=len(abilities) - 1,
                 hold_effects=len(hold_effects), scripts=len(labels), instructions=len(instructions)),
 )

@@ -147,7 +147,16 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
                 serde_json::json!({"group": r.group, "from": r.from, "state": state.name(), "have": recipe, "current": r.recipe, "adds": adds})
             })
             .collect();
-        let _ = std::fs::write(&result_path, serde_json::to_string_pretty(&serde_json::json!({"ok": true, "dir": dir, "groups": groups, "rows": lines})).unwrap_or_default());
+        // What this setup offers the game in `dir` (D-234), when `dir` is the install Windows names.
+        let update = match (system::installed_made(&dir), system::installed(), source.open()) {
+            (Some(installed_made), Some((_, installed_version)), Ok(mut a)) => {
+                let (version, made) = (payload::version(&mut a), payload::made(&mut a));
+                let offer = system::offer((&version, made), (&installed_version, installed_made));
+                serde_json::json!({"offer": offer.name(), "setup": {"version": version, "made": made}, "installed": {"version": installed_version, "made": installed_made}})
+            }
+            _ => serde_json::Value::Null,
+        };
+        let _ = std::fs::write(&result_path, serde_json::to_string_pretty(&serde_json::json!({"ok": true, "dir": dir, "groups": groups, "rows": lines, "update": update})).unwrap_or_default());
         return 0;
     }
     if flag("--uninstall") {

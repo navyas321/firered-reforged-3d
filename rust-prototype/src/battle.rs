@@ -188,6 +188,10 @@ pub struct Mon {
     /// SetMoveEffect: Poison/Steel typing or Immunity blocks poison status.
     pub poison_immune: bool,
     pub last_move: Option<String>,
+    /// The party Pokémon's friendship (RETURN, FRUSTRATION); None for one made for the battle (wild, trainer),
+    /// which has its kind's base friendship, as CreateMon gives it (the engine reads it from FireRed's data).
+    #[serde(default)]
+    pub friendship: Option<u8>,
 }
 impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
@@ -267,6 +271,7 @@ impl Mon {
                 || species.types.contains(&3)
                 || species.types.contains(&8),
             last_move: None,
+            friendship: None,
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -396,6 +401,7 @@ impl Mon {
             double_prize,
             poison_immune,
             last_move: None,
+            friendship: Some(pokemon.friendship),
         })
     }
     pub fn sync_to_pokemon(&self, pokemon: &mut crate::core::Pokemon) {
@@ -473,6 +479,40 @@ pub fn base_damage_as(
     critical: bool,
     physical: bool,
 ) -> u32 {
+    base_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true)
+}
+/// `base_damage_as` in weather (the new engine's; today's rules know none): `weather` is gBattleWeather, or 0
+/// when CLOUD NINE or AIR LOCK is on the field (WEATHER_HAS_EFFECT2), and `solar_beam` says the move is SOLAR
+/// BEAM. CalculateBaseDamage (pokemon.c 2607-2640) applies weather in its special branch, which is chosen by
+/// the move's type (IS_TYPE_SPECIAL); with the split the stats follow `physical`, the weather still the type.
+/// Damage is at least 1 before its +2 in the physical branch only (pokemon.c 2557-2558; the special branch has
+/// no such line); with the split the branch is the one whose stats were used.
+#[allow(clippy::too_many_arguments)]
+pub fn base_damage_in(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+) -> u32 {
+    base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false)
+}
+/// `min_one_always`: today's rules make every move's damage at least 1 (BL-3084 point 4, fixed at M4).
+#[allow(clippy::too_many_arguments)]
+fn base_damage_core(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+    min_one_always: bool,
+) -> u32 {
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if move_type == 9 {
         return 2;
     } else if physical {
@@ -495,7 +535,31 @@ pub fn base_damage_as(
     if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
         damage /= 2;
     }
-    (damage.max(1) + 2) * if critical { 2 } else { 1 }
+    if move_type > 9 {
+        // Rain (B_WEATHER_RAIN_TEMPORARY only) weakens FIRE and boosts WATER; any weather but sun halves SOLAR
+        // BEAM; sun boosts FIRE and weakens WATER.
+        if weather & 1 != 0 {
+            match move_type {
+                10 => damage /= 2,
+                11 => damage = 15 * damage / 10,
+                _ => {}
+            }
+        }
+        if weather & (0b111 | 0b11 << 3 | 1 << 7) != 0 && solar_beam {
+            damage /= 2;
+        }
+        if weather & (0b11 << 5) != 0 {
+            match move_type {
+                10 => damage = 15 * damage / 10,
+                11 => damage /= 2,
+                _ => {}
+            }
+        }
+    }
+    if physical || min_one_always {
+        damage = damage.max(1);
+    }
+    (damage + 2) * if critical { 2 } else { 1 }
 }
 
 /// One entry from `gTypeEffectiveness` in battle_main.c. Multipliers use the
@@ -617,7 +681,35 @@ pub fn typed_damage_as(
     critical: bool,
     physical: bool,
 ) -> (u32, u32) {
-    let mut damage = base_damage_as(attacker, defender, power, move_type, critical, physical);
+    typed_damage_core(attacker, defender, power, move_type, critical, physical, 0, false, true)
+}
+/// `typed_damage_as` in weather (see `base_damage_in`).
+#[allow(clippy::too_many_arguments)]
+pub fn typed_damage_in(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+) -> (u32, u32) {
+    typed_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, false)
+}
+#[allow(clippy::too_many_arguments)]
+fn typed_damage_core(
+    attacker: &Mon,
+    defender: &Mon,
+    power: u16,
+    move_type: u8,
+    critical: bool,
+    physical: bool,
+    weather: u16,
+    solar_beam: bool,
+    min_one_always: bool,
+) -> (u32, u32) {
+    let mut damage = base_damage_core(attacker, defender, power, move_type, critical, physical, weather, solar_beam, min_one_always);
     if attacker.types.contains(&move_type) {
         damage = damage * 15 / 10;
     }
@@ -637,7 +729,12 @@ pub fn typed_damage_as(
     }
     (damage, effectiveness)
 }
-/// Cmd_accuracycheck and Cmd_critcalc for the supported battle state.
+/// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
+pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
+
+/// Cmd_accuracycheck and Cmd_critcalc for the supported battle state. A target in the air, underground or
+/// underwater (only the new engine's moves put one there) makes today's moves miss without a draw
+/// (AccuracyCalcHelper; the moves that reach it, GUST, EARTHQUAKE, SURF and the rest, are the engine's).
 pub fn accuracy_and_critical(
     mv: &Move,
     actor: usize,
@@ -646,6 +743,9 @@ pub fn accuracy_and_critical(
     defender: &Mon,
     rng: &mut Rng,
 ) -> (bool, bool) {
+    if defender.status3 & SEMI_INVULNERABLE != 0 {
+        return (false, false);
+    }
     if !accuracy_roll(mv, actor, flags, attacker, defender, rng) {
         return (false, false);
     }
@@ -664,13 +764,42 @@ pub fn accuracy_roll(
     defender: &Mon,
     rng: &mut Rng,
 ) -> bool {
+    // Today's rules pass EFFECT_ALWAYS_HIT and EFFECT_WATER_SPORT without a draw (unchanged; the engine has its own
+    // list, in accuracy_roll_in).
+    let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT");
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, 0, skip)
+}
+/// `accuracy_roll` in weather (the new engine's): `weather` is gBattleWeather, or 0 when CLOUD NINE or AIR LOCK
+/// is on the field (WEATHER_HAS_EFFECT). THUNDER cannot miss in rain (no draw) and has 50 accuracy in sun; a
+/// SAND VEIL target in a sandstorm takes the result to 80% (battle_script_commands.c 993, 1062-1072).
+/// EFFECT_ALWAYS_HIT and EFFECT_VITAL_THROW pass without a draw (993-996; VITAL THROW has accuracy 100).
+pub fn accuracy_roll_in(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+    weather: u16,
+) -> bool {
+    let skip = matches!(mv.effect.as_str(), "EFFECT_ALWAYS_HIT" | "EFFECT_VITAL_THROW")
+        || (mv.effect == "EFFECT_THUNDER" && weather & 0b111 != 0);
+    accuracy_roll_with(mv, actor, flags, attacker, defender, rng, weather, skip)
+}
+#[allow(clippy::too_many_arguments)]
+fn accuracy_roll_with(
+    mv: &Move,
+    actor: usize,
+    flags: u8,
+    attacker: &Mon,
+    defender: &Mon,
+    rng: &mut Rng,
+    weather: u16,
+    script_skips_accuracy: bool,
+) -> bool {
     // ACC_CURR_MOVE=0 is tested before resolving it; MOVE_NONE.power=0.
     let bypass = actor == 0 && flags & 2 == 0;
-    // Accuracy 0 moves use scripts without Cmd_accuracycheck.
-    let script_skips_accuracy = matches!(
-        mv.effect.as_str(),
-        "EFFECT_ALWAYS_HIT" | "EFFECT_WATER_SPORT"
-    );
+    let thunder = mv.effect == "EFFECT_THUNDER";
     if !bypass && mv.accuracy != 0 && !script_skips_accuracy {
         const RATIOS: [(u32, u32); 13] = [
             (33, 100),
@@ -690,7 +819,11 @@ pub fn accuracy_roll(
         let combined = (i16::from(attacker.stages[5]) + 6 - i16::from(defender.stages[6]))
             .clamp(0, 12) as usize;
         let (numerator, denominator) = RATIOS[combined];
-        let accuracy = u32::from(mv.accuracy) * numerator / denominator;
+        let move_accuracy = if thunder && weather & (0b11 << 5) != 0 { 50 } else { u32::from(mv.accuracy) };
+        let mut accuracy = move_accuracy * numerator / denominator;
+        if defender.ability == 8 && weather & (0b11 << 3) != 0 {
+            accuracy = accuracy * 80 / 100;
+        }
         if u32::from(rng.next() % 100 + 1) > accuracy {
             return false;
         }
@@ -784,9 +917,25 @@ fn status_mask(value: &str) -> Result<u32, String> {
         "STATUS1_TOXIC_POISON" => 1 << 7,
         "STATUS1_PSN_ANY" => (1 << 3) | (1 << 7),
         "STATUS1_ANY" => 0xff,
+        // STATUS2_* and STATUS3_* as include/constants/battle.h has them: every name data/battle_ai_scripts.s
+        // tests, so a foe that knows WRAP, SUPERSONIC or WATER SPORT no longer stops the scripts (BL-3088).
+        "STATUS2_CONFUSION" => 0b111,
+        "STATUS2_WRAPPED" => 0b111 << 13,
+        "STATUS2_INFATUATION" => 0b1111 << 16,
+        "STATUS2_FOCUS_ENERGY" => 1 << 20,
+        "STATUS2_SUBSTITUTE" => 1 << 24,
+        "STATUS2_ESCAPE_PREVENTION" => 1 << 26,
+        "STATUS2_NIGHTMARE" => 1 << 27,
         "STATUS2_CURSED" => 1 << 28,
+        "STATUS2_FORESIGHT" => 1 << 29,
+        "STATUS2_TORMENT" => 1 << 31,
         "STATUS3_LEECHSEED" => 1 << 2,
+        "STATUS3_PERISH_SONG" => 1 << 5,
         "STATUS3_ROOTED" => 1 << 10,
+        "STATUS3_YAWN" => 0b11 << 11,
+        "STATUS3_IMPRISONED_OTHERS" => 1 << 13,
+        "STATUS3_MUDSPORT" => 1 << 16,
+        "STATUS3_WATERSPORT" => 1 << 17,
         _ => return Err(format!("Unsupported AI status {value}")),
     })
 }
@@ -804,7 +953,15 @@ fn stat_index(arg: &str) -> Result<usize, String> {
 }
 
 fn effective_speed(mon: &Mon) -> u32 {
-    let mut speed = stage(mon.stats[3], mon.stages[2]);
+    weather_speed(mon, 0)
+}
+/// GetWhoStrikesFirst's speed (battle_main.c 3409-3440): SWIFT SWIM in rain and CHLOROPHYLL in sun double it
+/// before its stage, when `weather` (gBattleWeather, or 0 when CLOUD NINE or AIR LOCK is out) says so;
+/// paralysis quarters it. No held items or badge boost yet.
+pub fn weather_speed(mon: &Mon, weather: u16) -> u32 {
+    let doubled = (mon.ability == 33 && weather & 0b111 != 0) || (mon.ability == 34 && weather & (0b11 << 5) != 0);
+    let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
+    let mut speed = stage(base, mon.stages[2]);
     if mon.status & (1 << 6) != 0 {
         speed /= 4;
     }
@@ -948,6 +1105,29 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                             _ => pct != n,
                         };
                     }
+                    // Cmd_if_user_has_no_attacking_moves (battle_ai_script_commands.c 914-929): jump when none
+                    // of the user's moves has power.
+                    "if_user_has_no_attacking_moves" => {
+                        jump = !user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.power != 0));
+                    }
+                    // Cmd_if_has_move_with_effect (1599-1626): for the user, jump when one of its moves has
+                    // the effect; for the target the original jumps whatever the moves it has seen (its
+                    // loop's result is not used), and so does this.
+                    "if_has_move_with_effect" => {
+                        jump = match a[0].as_str() {
+                            "AI_USER" | "AI_USER_PARTNER" => user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.effect == a[1])),
+                            _ => true,
+                        };
+                    }
+                    // Cmd_if_doesnt_have_move_with_effect (1628-1660): for the user, jump when none of its
+                    // moves has the effect; for the target the original never jumps (its loop's result is not
+                    // used: `sAIScriptPtr += 7`), and neither does this.
+                    "if_doesnt_have_move_with_effect" => {
+                        jump = match a[0].as_str() {
+                            "AI_USER" | "AI_USER_PARTNER" => !user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.effect == a[1])),
+                            _ => false,
+                        };
+                    }
                     "if_random_less_than" => {
                         jump = rng.next() % 256 < a[0].parse::<u16>().map_err(|e| e.to_string())?
                     }
@@ -1074,6 +1254,55 @@ pub struct Battle {
     /// or its move could not touch the target); cleared when a turn starts. THRASH's end of turn reads it.
     #[serde(default)]
     pub unable: [bool; 2],
+    /// gDisableStructs[].truantCounter: a TRUANT Pokémon loafs while it is set; it flips at the end of each turn.
+    #[serde(default)]
+    pub truant: [bool; 2],
+    /// gTakenDmg and gTakenDmgByBattler: the damage each side has taken since its BIDE began (setbide sets it to
+    /// 0; the source never clears it otherwise), and from whom, for BIDE's double return.
+    #[serde(default)]
+    pub taken_damage: [u32; 2],
+    #[serde(default)]
+    pub taken_by: [usize; 2],
+    /// gDisableStructs[].rolloutTimer and furyCutterCounter (ROLLOUT, ICE BALL; FURY CUTTER).
+    #[serde(default)]
+    pub rollout_timer: [u8; 2],
+    #[serde(default)]
+    pub fury_cutter: [u8; 2],
+    /// gBattleWeather (B_WEATHER_* bits) and gWishFutureKnock.weatherDuration: the weather the new engine's moves
+    /// set (RAIN DANCE, SUNNY DAY, SANDSTORM, HAIL) and its turns left. Today's rules know no weather.
+    #[serde(default)]
+    pub weather: u16,
+    #[serde(default)]
+    pub weather_turns: u8,
+    /// gProtectStructs[].protected and .endured (PROTECT / DETECT and ENDURE this turn), cleared as the turn
+    /// starts (TurnValuesCleanUp) and with a send-in.
+    #[serde(default)]
+    pub protected: [bool; 2],
+    #[serde(default)]
+    pub endured: [bool; 2],
+    /// gDisableStructs[].protectUses: PROTECT, DETECT and ENDURE in a row that worked.
+    #[serde(default)]
+    pub protect_uses: [u8; 2],
+    /// gLastResultingMoves: the move each side last used (MOVEEND_UPDATE_LAST_MOVES); None for MOVE_NONE and for
+    /// MOVE_UNAVAILABLE (a turn stopped before the move), which PROTECT's count reads alike.
+    #[serde(default)]
+    pub last_resulting_move: [Option<String>; 2],
+    /// gDisableStructs[].battlerWithSureHit: who took aim at each side (LOCK-ON, MIND READER); read with the
+    /// side's STATUS3_ALWAYS_HITS bits.
+    #[serde(default)]
+    pub sure_hit_by: [Option<usize>; 2],
+    /// gProtectStructs[].physicalDmg / specialDmg and who dealt them (physicalBattlerId, specialBattlerId): the HP
+    /// the last physical and special hit of this turn took from each side (COUNTER, MIRROR COAT, REVENGE). Today's
+    /// rules record them at their damage too. Physical or special by the move's type (IS_TYPE_PHYSICAL), or by
+    /// its category under the split. Cleared as the turn starts and with a send-in.
+    #[serde(default)]
+    pub physical_dmg: [u16; 2],
+    #[serde(default)]
+    pub physical_by: [usize; 2],
+    #[serde(default)]
+    pub special_dmg: [u16; 2],
+    #[serde(default)]
+    pub special_by: [usize; 2],
     /// The physical / special split is on (the save's rules, BL-2989 G2): set by the field.
     #[serde(default)]
     pub split: bool,
@@ -1223,6 +1452,22 @@ impl Battle {
             wrapped_move: [None, None],
             first_turn: [2, 2],
             unable: [false; 2],
+            truant: [false; 2],
+            taken_damage: [0; 2],
+            taken_by: [1, 0],
+            rollout_timer: [0; 2],
+            fury_cutter: [0; 2],
+            weather: 0,
+            weather_turns: 0,
+            protected: [false; 2],
+            endured: [false; 2],
+            protect_uses: [0; 2],
+            last_resulting_move: [None, None],
+            sure_hit_by: [None, None],
+            physical_dmg: [0; 2],
+            physical_by: [1, 0],
+            special_dmg: [0; 2],
+            special_by: [1, 0],
         }
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
@@ -1262,6 +1507,22 @@ impl Battle {
             wrapped_move: [None, None],
             first_turn: [2, 2],
             unable: [false; 2],
+            truant: [false; 2],
+            taken_damage: [0; 2],
+            taken_by: [1, 0],
+            rollout_timer: [0; 2],
+            fury_cutter: [0; 2],
+            weather: 0,
+            weather_turns: 0,
+            protected: [false; 2],
+            endured: [false; 2],
+            protect_uses: [0; 2],
+            last_resulting_move: [None, None],
+            sure_hit_by: [None, None],
+            physical_dmg: [0; 2],
+            physical_by: [1, 0],
+            special_dmg: [0; 2],
+            special_by: [1, 0],
         }
     }
     pub fn wild(data: &Data, player_mon: Mon, wild_mon: Mon, catch_rate: u16, seed: u32) -> Self {
@@ -1297,6 +1558,22 @@ impl Battle {
             wrapped_move: [None, None],
             first_turn: [2, 2],
             unable: [false; 2],
+            truant: [false; 2],
+            taken_damage: [0; 2],
+            taken_by: [1, 0],
+            rollout_timer: [0; 2],
+            fury_cutter: [0; 2],
+            weather: 0,
+            weather_turns: 0,
+            protected: [false; 2],
+            endured: [false; 2],
+            protect_uses: [0; 2],
+            last_resulting_move: [None, None],
+            sure_hit_by: [None, None],
+            physical_dmg: [0; 2],
+            physical_by: [1, 0],
+            special_dmg: [0; 2],
+            special_by: [1, 0],
         }
     }
     pub fn set_catch_context(&mut self, context: CatchContext) {
@@ -1719,6 +1996,11 @@ impl Battle {
             mon.status2 &= !(1 << 3);
         }
         self.unable = [false; 2];
+        // TurnValuesCleanUp: the protect structs start each turn empty.
+        self.protected = [false; 2];
+        self.endured = [false; 2];
+        self.physical_dmg = [0; 2];
+        self.special_dmg = [0; 2];
         // TurnValuesCleanUp: isFirstTurn runs down (at the turn's end in the source; nothing reads it between).
         for t in &mut self.first_turn {
             *t = t.saturating_sub(1);
@@ -1742,20 +2024,101 @@ impl Battle {
         let id = self.locked_move[side].as_ref()?;
         self.mons[side].moves.iter().position(|m| m == id)
     }
-    /// A Pokémon comes in on `side` (SwitchInClearSetData's part that the battle keeps so far): the other side is
-    /// freed from a trap this side set (in a single battle every trap on the other side is this side's), and the
-    /// side's locked move and recharge go with the one leaving. The field calls this for every send-in.
+    /// A Pokémon comes in on `side`: SwitchInClearSetData without BATON PASS (battle_main.c 2329-2431; BATON PASS,
+    /// which keeps some of this, is not built). The field calls this for every send-in. In order:
+    /// - the one coming in: every stat stage back to 0 (6 here), status2 and status3 to 0 (confusion, the lock and
+    ///   the rampage, FORESIGHT, the sports, LEECH SEED on it, out of reach, a sure hit on it);
+    /// - the other battlers: escape prevention, the sure hit and infatuation with this side, and a wrap this side
+    ///   set, cleared (in a single battle only this side can have set them);
+    /// - its DisableStruct to 0: PROTECT's count, the ROLLOUT timer and FURY CUTTER's counter, TRUANT's counter,
+    ///   the recharge timer, battlerWithSureHit; then isFirstTurn = 2;
+    /// - its last moves (gLastMoves, gLastResultingMoves; gLastLandedMoves, gLastHitByType, gLastPrintedMoves,
+    ///   gLastHitBy and the taken-move records are not kept here) and the locked and chosen move.
+    /// It does not touch gProtectStructs: FaintClearSetData clears those, and a send-in follows a faint or a
+    /// switch made before any move of the turn, so PROTECT and ENDURE are already off; they are cleared here too.
+    /// Also cleared by the function, each to get its line here when its move or ability comes: the substitute's
+    /// HP; the DISABLE, ENCORE, TAUNT and CHARGE timers; FLASH FIRE's flag (gBattleResources->flags); the choiced
+    /// move.
     pub fn send_in(&mut self, side: usize, mon: Mon) {
         self.mons[side] = mon;
-        self.first_turn[side] = 2;
-        self.mons[side ^ 1].status2 &= !(0b111 << 13);
+        let new = &mut self.mons[side];
+        new.stages = [6; 7];
+        new.status2 = 0;
+        new.status3 = 0;
+        new.last_move = None;
+        let other = &mut self.mons[side ^ 1];
+        other.status2 &= !((1 << 26) | (1 << (16 + side)) | (0b111 << 13)); // ESCAPE_PREVENTION, INFATUATED_WITH, WRAPPED
+        if self.sure_hit_by[side ^ 1] == Some(side) {
+            other.status3 &= !(0b11 << 3);
+            self.sure_hit_by[side ^ 1] = None;
+        }
         self.wrapped_move[side ^ 1] = None;
-        self.locked_move[side] = None;
+        self.protect_uses[side] = 0;
+        self.rollout_timer[side] = 0;
+        self.fury_cutter[side] = 0;
+        self.truant[side] = false;
         self.recharge_timer[side] = 0;
+        self.sure_hit_by[side] = None;
+        self.first_turn[side] = 2;
+        self.last_resulting_move[side] = None;
+        self.locked_move[side] = None;
+        self.protected[side] = false;
+        self.endured[side] = false;
+        self.physical_dmg[side] = 0;
+        self.special_dmg[side] = 0;
+    }
+    /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed sets it to 2 at
+    /// every send-in and counts it down at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the
+    /// fainted ones are replaced, and once before turn 1). Today's turn code (shared with today's rules) counts it
+    /// down as the next turn starts instead (clear_flinches), which for a lead and for a Pokémon sent in between
+    /// turns gives the same values. A switch by choice comes before that countdown, so it starts at 3 here to read
+    /// what FireRed reads: 2 at the end of the turn it came in (no SPEED BOOST), 1 through its first turn of its
+    /// own (FAKE OUT works), 0 after. M4 note 20: the countdown moves to the turn's end when the turn code is
+    /// rebuilt, and this goes back to `send_in`.
+    pub fn switch_in(&mut self, side: usize, mon: Mon) {
+        self.send_in(side, mon);
+        self.first_turn[side] = 3;
+    }
+    /// Cmd_datahpupdate's record of a hit (battle_script_commands.c 1824-1853): the HP it took from `side`, dealt
+    /// by `by`, as physical or special.
+    pub fn record_hit(&mut self, side: usize, by: usize, dealt: u16, physical: bool) {
+        if physical {
+            self.physical_dmg[side] = dealt;
+            self.physical_by[side] = by;
+        } else {
+            self.special_dmg[side] = dealt;
+            self.special_by[side] = by;
+        }
+    }
+    /// OpponentHandleChooseMove (battle_controller_opponent.c 115-150): the decision scripts only in a trainer
+    /// battle (BATTLE_TYPE_TRAINER; the first battle is a trainer's too; SAFARI and ROAMER are not in the game
+    /// yet). A wild foe draws Random() & 3 until the slot holds a move, each draw made, and uses it. Today's rules
+    /// had asked the scripts for wild foes too, which is not FireRed's and stopped the battle on script lines
+    /// that were not built (BL-3088).
+    fn foe_choice(&mut self, data: &Data) -> Result<usize, String> {
+        if !self.is_wild {
+            let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
+            let slot = ai.slot;
+            self.last_ai = Some(ai);
+            return Ok(slot);
+        }
+        self.last_ai = None;
+        if self.mons[1].moves.is_empty() {
+            return Err("The wild Pok\u{e9}mon has no move".into());
+        }
+        loop {
+            let slot = usize::from(self.rng.next() & 3);
+            if slot < self.mons[1].moves.len() {
+                return Ok(slot);
+            }
+        }
     }
     /// CancelMultiTurnMoves: no more locked move, rampage, uproar or bide.
     fn cancel_multi_turn(&mut self, side: usize) {
+        self.rollout_timer[side] = 0;
+        self.fury_cutter[side] = 0;
         self.mons[side].status2 &= !((1 << 12) | (0b11 << 10) | 0x70 | (0b11 << 8));
+        self.mons[side].status3 &= !SEMI_INVULNERABLE;
     }
     /// CANCELLER_RECHARGE: the turn after a recharge move goes to recharging.
     fn recharge_stops(&mut self, actor: usize) -> bool {
@@ -1904,7 +2267,8 @@ impl Battle {
     fn end_turn_status_damage(&mut self, data: &Data) {
         // M3 (hidden switch): the engine's end of the turn, in the source's order (engine::end_of_turn); then the
         // faints, the first in that order resolved (M4 note 10 for both at once).
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3) {
+        // D-222: only in a battle whose Pokémon all have abilities built whole, as at the two move seams.
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self)) {
             match crate::engine::end_of_turn(self, all) {
                 Ok(()) => {
                     if self.mons[0].hp == 0 {
@@ -1922,6 +2286,20 @@ impl Battle {
         for battler in 0..2 {
             if self.mons[battler].hp == 0 {
                 continue;
+            }
+            // ENDTURN_LEECH_SEED: the seeded one loses an eighth of its most HP (at least 1) and the one that
+            // seeded it gains what it lost, while both stand (LIQUID OOZE is the new engine's).
+            let seed = self.mons[battler].status3;
+            let seeder = (seed & 0b11) as usize;
+            if seed & (1 << 2) != 0 && self.mons[seeder].hp != 0 {
+                let lost = (self.mons[battler].stats[0] / 8).max(1).min(self.mons[battler].hp);
+                self.mons[battler].hp -= lost;
+                self.mons[seeder].hp = (self.mons[seeder].hp + lost).min(self.mons[seeder].stats[0]);
+                self.log.push(format!("{}'s health is sapped by LEECH SEED! {lost} damage", self.mons[battler].name));
+                if self.mons[battler].hp == 0 {
+                    self.resolve_faint(data, battler ^ 1);
+                    break;
+                }
             }
             let (damage, cause) = if self.mons[battler].status & (1 << 3) != 0 {
                 ((self.mons[battler].stats[0] / 8).max(1), "poison")
@@ -1957,33 +2335,37 @@ impl Battle {
         }
         let slot = match self.locked_slot(1) {
             Some(slot) => slot,
-            None => {
-                let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
-                let slot = ai.slot;
-                self.last_ai = Some(ai);
-                slot
-            }
+            None => self.foe_choice(data)?,
         };
         self.turn = (self.turn + 1).min(255);
         self.clear_flinches();
         let id = self.mons[1].moves[slot].clone();
         self.chosen_move = [None, Some(id.clone())];
         let mv = &data.moves[&id];
-        if self.sleep_stops(1)
-            || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
-            || self.recharge_stops(1)
-            || self.flinch_stops(1)
-            || self.confusion_stops(1, data)
-            || self.paralysis_stops(1)
+        // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
+        // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
+        let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::abilities_whole(self));
+        if engine.is_none()
+            && (self.sleep_stops(1)
+                || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
+                || self.recharge_stops(1)
+                || self.flinch_stops(1)
+                || self.confusion_stops(1, data)
+                || self.paralysis_stops(1))
         {
+            self.last_resulting_move[1] = None;
             if self.winner.is_none() {
                 self.end_turn_status_damage(data);
             }
             return Ok(());
         }
-        self.thaw_for_move(1, &mv.effect);
-        // M2 (hidden switch): a move whose whole script is built runs on the new engine.
-        if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
+        if engine.is_none() {
+            self.last_resulting_move[1] = Some(id.clone());
+        }
+        if engine.is_none() {
+            self.thaw_for_move(1, &mv.effect);
+        }
+        if let Some(all) = engine {
             crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
             if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
@@ -2036,7 +2418,10 @@ impl Battle {
             };
             let hp_before = self.mons[0].hp;
             self.mons[0].hp = self.mons[0].hp.saturating_sub(damage);
+            self.taken_damage[0] += u32::from(damage);
+            self.taken_by[0] = 1;
             let dealt = hp_before - self.mons[0].hp;
+            self.record_hit(0, 1, dealt, is_physical(self.split, mv));
             self.log.push(format!(
                 "{} damage{}",
                 damage,
@@ -2138,12 +2523,7 @@ impl Battle {
         }
         let enemy_slot = match self.locked_slot(1) {
             Some(slot) => slot,
-            None => {
-                let ai = choose_as(data, &self.mons[1], &self.mons[0], &mut self.rng, self.split)?;
-                let slot = ai.slot;
-                self.last_ai = Some(ai);
-                slot
-            }
+            None => self.foe_choice(data)?,
         };
         let slots = [player_slot, enemy_slot];
         self.chosen_move = [Some(self.mons[0].moves[player_slot].clone()), Some(self.mons[1].moves[enemy_slot].clone())];
@@ -2153,10 +2533,19 @@ impl Battle {
         self.log_starts = self.log_starts.wrapping_add(1);
         let p_mv = &self.mons[0].moves[slots[0]];
         let e_mv = &self.mons[1].moves[slots[1]];
-        let p_prio = if p_mv == "MOVE_QUICK_ATTACK" { 1 } else { 0 };
-        let e_prio = if e_mv == "MOVE_QUICK_ATTACK" { 1 } else { 0 };
-        let p_speed = effective_speed(&self.mons[0]);
-        let e_speed = effective_speed(&self.mons[1]);
+        // Today's rules know one priority move, QUICK ATTACK; with the new engine on, every move has FireRed's
+        // (gBattleMoves[].priority: PROTECT, DETECT and ENDURE +3, ...), whichever engine runs it.
+        let engine_on = crate::engine::active().filter(|_| self.flags & 3 == 3);
+        let priority = |id: &str| match engine_on {
+            Some(all) => all.moves.get(id).map_or(0, |m| m.priority),
+            None => i32::from(id == "MOVE_QUICK_ATTACK"),
+        };
+        let p_prio = priority(p_mv);
+        let e_prio = priority(e_mv);
+        // Weather is only ever up on the new engine (its moves set it); today's rules see 0.
+        let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
+        let p_speed = weather_speed(&self.mons[0], weather);
+        let e_speed = weather_speed(&self.mons[1], weather);
         let first = if p_prio != e_prio {
             if p_prio > e_prio {
                 0
@@ -2177,19 +2566,30 @@ impl Battle {
             }
             let id = self.mons[actor].moves[slots[actor]].clone();
             let mv = &data.moves[&id];
-            if self.sleep_stops(actor)
-                || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
-                || self.recharge_stops(actor)
-                || self.flinch_stops(actor)
-                || self.confusion_stops(actor, data)
-                || self.paralysis_stops(actor)
+            // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
+            // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
+            // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
+            let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::abilities_whole(self));
+            if engine.is_none()
+                && (self.sleep_stops(actor)
+                    || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
+                    || self.recharge_stops(actor)
+                    || self.flinch_stops(actor)
+                    || self.confusion_stops(actor, data)
+                    || self.paralysis_stops(actor))
             {
+                // gLastResultingMoves for today's rules (the engine's moveend sets it for its moves): a stopped
+                // turn leaves MOVE_UNAVAILABLE, a move that goes ahead is the move.
+                self.last_resulting_move[actor] = None;
                 continue;
             }
-            self.thaw_for_move(actor, &mv.effect);
-            // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
-            // battle's tutorial (which keeps its own lines).
-            if let Some(all) = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::runs_today(all, &id)) {
+            if engine.is_none() {
+                self.last_resulting_move[actor] = Some(id.clone());
+            }
+            if engine.is_none() {
+                self.thaw_for_move(actor, &mv.effect);
+            }
+            if let Some(all) = engine {
                 crate::engine::run_move_in_turn(self, all, actor, slots[actor], actor == first)?;
                 if self.mons[foe].hp == 0 {
                     self.resolve_faint(data, actor);
@@ -2248,7 +2648,10 @@ impl Battle {
                 };
                 let hp_before = self.mons[foe].hp;
                 self.mons[foe].hp = self.mons[foe].hp.saturating_sub(damage);
+                self.taken_damage[foe] += u32::from(damage);
+                self.taken_by[foe] = actor;
                 let dealt = hp_before - self.mons[foe].hp;
+                self.record_hit(foe, actor, dealt, is_physical(self.split, mv));
                 self.log.push(format!(
                     "{} damage{}",
                     damage,
@@ -2354,6 +2757,19 @@ impl Battle {
                                         .into(),
                                 );
                             }
+                        }
+                    }
+                    // Cmd_setseeded (battle_script_commands.c): already seeded, it "evaded the attack!"; a GRASS
+                    // target is not affected; else it is seeded for the user (STATUS3_LEECHSEED and the user's
+                    // battler in the low bits). Today's rules had no arm for it and stopped the turn (BL-3087).
+                    "EFFECT_LEECH_SEED" => {
+                        if self.mons[foe].status3 & (1 << 2) != 0 {
+                            self.log.push(format!("{} evaded the attack!", self.mons[foe].name));
+                        } else if self.mons[foe].types.contains(&12) {
+                            self.log.push(format!("It doesn't affect {}...", self.mons[foe].name));
+                        } else {
+                            self.mons[foe].status3 = (self.mons[foe].status3 & !0b11) | (1 << 2) | actor as u32;
+                            self.log.push(format!("{} was seeded!", self.mons[foe].name));
                         }
                     }
                     "EFFECT_SLEEP" if self.safeguard_turns[foe] != 0 => {
@@ -3937,5 +4353,146 @@ mod tests {
             .log
             .iter()
             .any(|line| line == "It's super effective!"));
+    }
+
+    /// A kind of the released data by name, at a level, with these moves.
+    fn kind(data: &Data, name: &str, level: u16, moves: &[&str]) -> Mon {
+        let index = data.species.iter().position(|s| s.name == name).unwrap();
+        let mut m = Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+        m.moves = moves.iter().map(|s| s.to_string()).collect();
+        m.pp = moves.iter().map(|s| data.moves[*s].pp).collect();
+        m
+    }
+
+    /// AI_CV_Heal5 (battle_ai_scripts.s 1417-1423): `if_doesnt_have_move_with_effect AI_TARGET, EFFECT_SNATCH`
+    /// never jumps in the original, so a RECOVER below 70% HP against a faster foe gets +2 only past two draws
+    /// (100 and 20 in 256: about 56% of the time), not past one (about 92%, as when it jumped to AI_CV_Heal6).
+    #[test]
+    fn a_trainers_recover_reaches_the_heal_lines_as_firered_does() {
+        let data = Data::source();
+        let mut counts = std::collections::BTreeMap::<i16, usize>::new();
+        let runs = 4000;
+        for seed in 1..=runs {
+            let mut rng = Rng { state: seed, calls: 0 };
+            let mut user = kind(&data, "Kadabra", 30, &["MOVE_RECOVER"]);
+            user.hp = user.stats[0] * 2 / 5;
+            let mut foe = kind(&data, "Pidgeotto", 30, &["MOVE_GUST"]);
+            foe.stats[3] = user.stats[3] + 50;
+            let ai = choose_as(&data, &user, &foe, &mut rng, false).unwrap();
+            *counts.entry(ai.scores[0]).or_default() += 1;
+        }
+        let top = *counts.keys().max().unwrap();
+        let share = counts[&top] as f64 / runs as f64;
+        assert!((0.50..0.62).contains(&share), "{counts:?}: +2 in {share:.3} of the runs, FireRed about 0.562");
+    }
+
+    /// BL-3088: a wild foe chooses as the original does (battle_controller_opponent.c): draws of Random() & 3
+    /// until the slot holds a move, never the decision scripts. With two moves the first draw that is 0 or 1 is
+    /// the choice, every draw before it made and counted.
+    #[test]
+    fn a_wild_foe_draws_its_move_and_asks_no_script() {
+        let data = Data::source();
+        let mut seen = [0usize; 2];
+        for seed in 1..200 {
+            let mut b = Battle::new(&data, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = kind(&data, "Charmander", 12, &["MOVE_SCRATCH"]);
+            b.mons[1] = kind(&data, "Jigglypuff", 12, &["MOVE_SING", "MOVE_DEFENSE_CURL"]);
+            let mut expect = b.rng.clone();
+            let mut draws = 0;
+            let slot = loop {
+                draws += 1;
+                let slot = usize::from(expect.next() & 3);
+                if slot < 2 {
+                    break slot;
+                }
+            };
+            let before = b.rng.calls;
+            let got = b.foe_choice(&data).unwrap();
+            assert_eq!((got, b.rng.calls - before), (slot, draws), "seed {seed}");
+            assert!(b.last_ai.is_none(), "no script was asked");
+            seen[got] += 1;
+        }
+        assert!(seen[0] > 60 && seen[1] > 60, "{seen:?}: both moves come up about evenly");
+    }
+
+    /// BL-3088: the released kinds whose moves stopped the decision scripts now play a whole turn, as a wild foe
+    /// and as a trainer's (the scripts' STATUS2 / STATUS3 names and two instructions were not built).
+    #[test]
+    fn a_foe_that_knows_wrap_sing_supersonic_water_sport_or_leech_seed_plays_its_turn() {
+        let data = Data::source();
+        let foes: [(&str, &[&str]); 6] = [
+            ("Ekans", &["MOVE_WRAP", "MOVE_LEER"]),
+            ("Jigglypuff", &["MOVE_SING", "MOVE_DEFENSE_CURL"]),
+            ("Zubat", &["MOVE_LEECH_LIFE", "MOVE_SUPERSONIC"]),
+            ("Goldeen", &["MOVE_PECK", "MOVE_TAIL_WHIP", "MOVE_WATER_SPORT"]),
+            ("Ivysaur", &["MOVE_TACKLE", "MOVE_GROWL", "MOVE_LEECH_SEED"]),
+            ("Seaking", &["MOVE_PECK", "MOVE_TAIL_WHIP", "MOVE_WATER_SPORT", "MOVE_SUPERSONIC"]),
+        ];
+        for (name, moves) in foes {
+            for wild in [true, false] {
+                for seed in 1..40 {
+                    let mut b = Battle::new(&data, seed);
+                    b.flags = 3;
+                    b.is_wild = wild;
+                    b.mons[0] = kind(&data, "Charmander", 14, &["MOVE_SCRATCH", "MOVE_GROWL"]);
+                    b.mons[1] = kind(&data, name, 14, moves);
+                    for turn in 0..3 {
+                        if b.winner.is_some() {
+                            break;
+                        }
+                        let r = b.play(&data, turn % 2);
+                        assert!(r.is_ok(), "{name}, wild {wild}, seed {seed}, turn {turn}: {r:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// BL-3087: LEECH SEED on today's rules. The target is seeded with FireRed's line, loses an eighth of its
+    /// most HP at the end of each turn and the user gains what it lost; a GRASS target is not affected; a seeded
+    /// one "evaded the attack!"; the seed's drain comes before poison.
+    #[test]
+    fn leech_seed_seeds_drains_and_spares_grass() {
+        let data = Data::source();
+        let mut seeded = None;
+        for seed in 1..60 {
+            let mut b = Battle::new(&data, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = kind(&data, "Bulbasaur", 20, &["MOVE_LEECH_SEED"]);
+            b.mons[1] = kind(&data, "Charmander", 20, &["MOVE_GROWL"]);
+            b.mons[0].hp -= 20;
+            let (hp_user, hp_foe) = (b.mons[0].hp, b.mons[1].hp);
+            b.log.clear();
+            b.play(&data, 0).unwrap();
+            if b.mons[1].status3 & (1 << 2) == 0 {
+                continue; // it missed
+            }
+            let eighth = (b.mons[1].stats[0] / 8).max(1);
+            assert!(b.log.iter().any(|l| l == "Charmander was seeded!"), "{:?}", b.log);
+            assert_eq!(b.mons[1].status3 & 0b111, 1 << 2, "seeded for side 0");
+            assert_eq!((hp_foe - b.mons[1].hp, b.mons[0].hp - hp_user), (eighth, eighth), "{:?}", b.log);
+            assert!(b.log.iter().any(|l| l.starts_with("Charmander's health is sapped by LEECH SEED!")), "{:?}", b.log);
+            // Again on a seeded target: FireRed's own line, no second seed.
+            b.log.clear();
+            b.play(&data, 0).unwrap();
+            if b.log.iter().any(|l| l == "Charmander evaded the attack!") {
+                seeded = Some(seed);
+                break;
+            }
+        }
+        assert!(seeded.is_some(), "no seed landed twice in 60 seeds");
+        // A GRASS target is never seeded.
+        for seed in 1..40 {
+            let mut b = Battle::new(&data, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = kind(&data, "Bulbasaur", 20, &["MOVE_LEECH_SEED"]);
+            b.mons[1] = kind(&data, "Oddish", 20, &["MOVE_ABSORB"]);
+            b.play(&data, 0).unwrap();
+            assert_eq!(b.mons[1].status3 & (1 << 2), 0, "seed {seed}: {:?}", b.log);
+        }
     }
 }

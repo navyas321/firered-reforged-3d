@@ -38,10 +38,43 @@ param(
     [int]$StartGapMs = -1,
     # Builds from before the commit stamp (finding when something broke): the result is still deleted
     # first and must be newer than the run, but it carries no commit or start time to check.
-    [switch]$Unstamped
+    [switch]$Unstamped,
+    # Leave Windows' Auto HDR alone for this run's copy of the game (a measurement that wants it on).
+    [switch]$KeepAutoHdr,
+    # Tests only: turn Auto HDR off for this program path, print the stored value, and stop.
+    [string]$AutoHdrOffFor,
+    # Tests only: forget the preference again as the end of a run does, and stop.
+    [string]$AutoHdrForget
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+
+# A hidden test game must not switch the display to HDR. Windows applies Auto HDR to every new copy of the
+# game at its first picture (it keeps one preference per program path for the signed-in user), and that
+# switch turns a sleeping display on for about 25 seconds. Found on 2026-11-29: the System log had a
+# Kernel-Power 566 and a Display 4125 event at every hidden start, 180 in three hours, and none for a copy
+# with the preference off. This turns it off for one program path: a run's own copy, never an installed
+# game, whose Auto HDR stays the player's choice. Other fields of the preference are kept.
+function Set-AutoHdrOff([string]$Path) {
+    $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    # A PC that has never stored such a preference has no key yet: without one the first start would still
+    # switch the display.
+    if (!(Test-Path $prefs)) { New-Item -Path $prefs -Force | Out-Null }
+    $old = [string](Get-ItemProperty -Path $prefs -Name $Path -ErrorAction SilentlyContinue).$Path
+    $new = if ($old -match 'AutoHDREnable=\d+;') { $old -replace 'AutoHDREnable=\d+;', 'AutoHDREnable=2096;' } else { $old + 'AutoHDREnable=2096;' }
+    if ($new -ne $old) { New-ItemProperty -Path $prefs -Name $Path -Value $new -PropertyType String -Force | Out-Null }
+    return $new
+}
+# When the run's game has ended its entry goes again, so the list does not grow by one per run (Windows had
+# made 1009 for test copies). Only an entry that holds nothing but this switch: one with other fields stays.
+function Remove-AutoHdrOff([string]$Path) {
+    $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    if (!(Test-Path $prefs)) { return }
+    $now = [string](Get-ItemProperty -Path $prefs -Name $Path -ErrorAction SilentlyContinue).$Path
+    if ($now -eq 'AutoHDREnable=2096;') { Remove-ItemProperty -Path $prefs -Name $Path -ErrorAction SilentlyContinue }
+}
+if ($AutoHdrOffFor) { Set-AutoHdrOff $AutoHdrOffFor; return }
+if ($AutoHdrForget) { Remove-AutoHdrOff $AutoHdrForget; return }
 
 # The commit the game is stamped with when built now: as build.rs works it out, from the same files.
 function Get-BuildCommit([string]$repo) {
@@ -207,10 +240,10 @@ while (!$slot) {
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
-# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081, D-216: the
-# driver refuses a shader launch; about one start in fifteen under load, none on an idle card). A test run
-# then ends at once with exit code 3 and the line "BL-3081: device lost at N ms; ..." and starts nothing
-# itself. The runner starts that run again, once, keeps the first try's output, and says so in the result
+# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081: the
+# driver refuses a compute-shader launch; about one start in forty under load, none on an idle card; the cause
+# is not shown yet). A test run then ends at once with exit code 3 and the line "BL-3081: device lost at N ms;
+# ended (test run)". The runner starts that run again, once, keeps the first try's output, and says so in the result
 # (device_lost_retries). A second loss in the same run is a failure like any other.
 $deviceLostRetries = 0
 try {
@@ -229,6 +262,9 @@ try {
     # had been started close together. With a gap of a second and a half it still happened seven times that
     # day, three in one set (BL-3081); the gap is four seconds now. Until the cause is known, starts take
     # turns through one named lock, held for that long after each start.
+    # Auto HDR off for this run's own copy (never with -InPlace, which runs a program where it is). A failure
+    # to store the preference never fails a run.
+    if (!$InPlace -and !$KeepAutoHdr) { try { $null = Set-AutoHdrOff $game } catch { } }
     $gate = [System.Threading.Mutex]::new($false, 'Local\fr3d-game-start')
     $gateOwned = $false
     try {
@@ -258,6 +294,7 @@ try {
   }
 } finally {
     if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }
+    if (!$InPlace -and !$KeepAutoHdr -and $game) { try { Remove-AutoHdrOff $game } catch { } }
 }
 if (!$slot) { Add-Content -Path "$Log-errors.log" -Value "[run-smoke] started without a free slot after waiting $slotWaited s: more than $slotCount games may have run at once" -Encoding ascii }
 
@@ -295,5 +332,16 @@ if ($r) {
     $r | Add-Member -NotePropertyName slot_waited_s -NotePropertyValue $slotWaited
     # 1 when the first try lost the graphics device at start and the run was started again (BL-3081).
     $r | Add-Member -NotePropertyName device_lost_retries -NotePropertyValue $deviceLostRetries
+    # The same number in the result file itself, so a later read of the file sees that a run was started
+    # again (the object above lives only as long as its caller). The game's own text is kept as it is.
+    try {
+        $text = [IO.File]::ReadAllText($Result)
+        $at = $text.LastIndexOf('}')
+        if ($at -gt 0 -and $text -notmatch '"device_lost_retries"') {
+            $head = $text.Substring(0, $at).TrimEnd()
+            $comma = if ($head.EndsWith('{')) { '' } else { ',' }
+            [IO.File]::WriteAllText($Result, $head + $comma + '"device_lost_retries":' + $deviceLostRetries + '}' + $text.Substring($at + 1))
+        }
+    } catch { }
 }
 $r

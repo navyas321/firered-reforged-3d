@@ -365,8 +365,20 @@ Setup runs these tools only on files the player chooses. No game files are inclu
     (lic / 'THIRD-PARTY-NOTICES.txt').write_text(text, encoding='utf-8')
 
 
+def made():
+    """When the commit being packed was made (unix seconds): `--made N`, else git's own answer. Setup offers
+    itself as an update to an install made from an earlier commit, whatever the version numbers say (D-234)."""
+    if '--made' in sys.argv:
+        return int(sys.argv[sys.argv.index('--made') + 1])
+    out = subprocess.run(['git', '-C', str(ROOT), 'log', '-1', '--format=%ct'], capture_output=True, text=True)
+    if out.returncode or not out.stdout.strip().isdigit():
+        raise SystemExit('git could not say when this commit was made; pass --made <unix seconds>')
+    return int(out.stdout.strip())
+
+
 def pack(version):
     (STAGE / 'version.txt').write_text(version + '\n', encoding='ascii')
+    (STAGE / 'made.txt').write_text(f'{made()}\n', encoding='ascii')
     payload = CACHE / 'payload.zip'
     with zipfile.ZipFile(payload, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for path in sorted(STAGE.rglob('*')):
