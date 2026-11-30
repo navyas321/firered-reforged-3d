@@ -325,6 +325,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// The Workhorse's review: the copy 0.7.3 kept on every save is `native-state-2.json` -> `native-state-2.bak`
+    /// (its persistence.rs:461, path.with_extension("bak")), which is this version's previous file. After an
+    /// update it stays beside the save (the old copies move, it does not) and a damaged save loads from it at once.
+    #[test]
+    fn the_copy_0_7_3_kept_is_the_previous_file_after_an_update() {
+        let world = world();
+        let base = folder("from-0-7-3");
+        play(&base, 2, Cell(1, 0), &world);
+        let good = std::fs::read(path(&base, Slot::Manual(2))).unwrap();
+        // As 0.7.3 left the folder: its copy under its own name, an old bin copy, and the save damaged since.
+        std::fs::write(base.join("native-state-2.bak"), &good).unwrap();
+        std::fs::write(base.join("native-state-2.overwritten-1700000000.bak"), b"old").unwrap();
+        std::fs::write(path(&base, Slot::Manual(2)), b"{ damaged").unwrap();
+        assert_eq!(previous(&base, Slot::Manual(2)), Some(base.join("native-state-2.bak")));
+        assert_eq!(move_old_copies(&base).unwrap(), 1, "only the bin copy moves");
+        assert_eq!(std::fs::read(base.join("native-state-2.bak")).unwrap(), good, "0.7.3's copy stays, untouched");
+        assert!(matches!(card(&base, Slot::Manual(2), &world), Card::Damaged(_)), "and the damaged save loads from it");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// V3-4: the AUTOSAVE's game counts as held when a SAVE holds the same game (its trainer ID), else it is the
     /// game's only trace; the facts read "(RED, PLACE, h:mm)".
     #[test]
