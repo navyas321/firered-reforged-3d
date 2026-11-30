@@ -317,4 +317,29 @@ mod tests {
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());
     }
+
+    /// MR-8: 0.7.4 made the people with rules counted only for Pokémon (the player's eyes cut out). People made by
+    /// recipe 1 are added again by an update, and the line names the people's gain, not the Pokémon's.
+    #[test]
+    fn people_made_by_an_older_version_are_added_again_by_an_update() {
+        let (_g, dir) = install("choices-people");
+        let mut people = notes::note("letsgo_people", vec![], "");
+        people.recipe = 1;
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), people]).unwrap();
+        let (game, keys) = (dir.join("g.nsp"), dir.join("prod.keys"));
+        for (p, b) in [(&game, 1u8), (&keys, 3)] {
+            std::fs::write(p, vec![b; 2048]).unwrap();
+        }
+        let c = Choices { letsgo_game: remembered(&game, true), keys: remembered(&keys, false), ..Default::default() };
+        write(&dir, &c).unwrap();
+        let r = ready(&dir);
+        assert_eq!(r.letsgo, Some((game.clone(), None, keys.clone())));
+        assert!(r.missing.is_empty(), "{:?}", r.missing);
+        std::fs::remove_file(&game).unwrap();
+        let r = ready(&dir);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else."]);
+        std::fs::write(&game, vec![1u8; 2048]).unwrap();
+        notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], "")]).unwrap();
+        assert_eq!(ready(&dir), Ready::default());
+    }
 }
