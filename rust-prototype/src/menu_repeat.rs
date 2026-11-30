@@ -1,5 +1,5 @@
 //! One held-key repeat rule for every list (BL-3025 point 8): the start menu, LOAD GAME, the POKéMON
-//! screen, the BAG, BOXES, the POKéDEX and OPTION. Up or down held moves once, then again after
+//! screen, the BAG, BOXES, the POKéDEX, the shop and OPTION. Up or down held moves once, then again after
 //! REPEAT_AFTER, then every REPEAT_EVERY; held past FAST_AFTER it runs every FAST_EVERY, so a long list
 //! (the POKéDEX's 151 rows) is crossed in a few seconds and a short one stays easy to stop on.
 //!
@@ -53,6 +53,7 @@ pub(super) fn repeat(
     menu: Option<Res<super::start_menu::StartMenu>>,
     team: Option<Res<super::team_screen::Team>>,
     bag: Option<Res<super::bag_screen::BagScreen>>,
+    shop: Option<Res<super::shop_screen::ShopScreen>>,
     boxes: Option<Res<super::boxes_screen::BoxesScreen>>,
     dex: Option<Res<super::pokedex_screen::PokedexScreen>>,
     launcher: Option<Res<super::launcher::Launcher>>,
@@ -61,6 +62,7 @@ pub(super) fn repeat(
         || menu.is_some_and(|m| m.blocks_field())
         || team.is_some_and(|t| t.blocks_field())
         || bag.is_some_and(|b| b.blocks_field())
+        || shop.is_some_and(|s| s.blocks_field())
         || boxes.is_some_and(|b| b.blocks_field())
         || dex.is_some_and(|d| d.blocks_field())
         || launcher.is_some_and(|l| l.blocks_field());

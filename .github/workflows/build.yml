@@ -212,7 +212,7 @@ jobs:
 
       - name: Generate game data from the decomp (no ROM)
         run: |
-          foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro') {
+          foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops') {
             python "tools/import_$step.py"
             if ($LASTEXITCODE) { throw "import_$step failed" }
           }

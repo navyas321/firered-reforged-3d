@@ -42,6 +42,8 @@ SCREENS = {
             'files': ['src/bag_screen.rs', 'src/bag_draw.rs']},
     'service': {'mode': 'service-smoke', 'arguments': ['--service-smoke'], 'patterns': ['service-*.png'], 'max': 6,
                 'files': ['src/service_smoke.rs']},
+    'shop': {'mode': 'shop-smoke', 'arguments': ['--shop-smoke', '--field-scripts'], 'patterns': ['shop-*.png'], 'max': 10,
+             'files': ['src/shop_smoke.rs', 'src/shop_screen.rs', 'src/shop_draw.rs', 'src/shops.rs']},
     'battle-flow': {'mode': 'battle-flow-smoke', 'arguments': ['--battle-flow-smoke'], 'patterns': ['battle-flow-*.png'], 'max': 8,
                     'files': ['src/battle_screen.rs', 'src/battle_director.rs', 'src/battle_stage.rs', 'src/battle_flow_smoke.rs']},
     'pad': {'mode': 'pad-smoke', 'arguments': ['--pad-smoke'], 'patterns': ['pad-smoke-*.png'], 'max': 6,

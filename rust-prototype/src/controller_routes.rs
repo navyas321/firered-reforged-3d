@@ -54,6 +54,11 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("bag_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
     ("bag_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
     ("bag_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
+    // The shop (S-6): the Bag's keys, through the same buttons.
+    ("shop_screen.rs", "move the cursor; how many", &MOVE, Key(FIELD, b(B::DPadDown))),
+    ("shop_screen.rs", "choose", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
+    ("shop_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
+    ("shop_screen.rs", "change the pocket", &[K::KeyQ, K::KeyE], Key(FIELD, b(B::RightTrigger))),
     // The Trainer Card.
     ("trainer_card.rs", "close", &[K::Backspace, K::Enter, K::Escape, K::ShiftLeft, K::Space], Key(FIELD, b(B::East))),
     // The POKéDEX.
@@ -134,6 +139,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("boxes_screen.rs", include_str!("boxes_screen.rs")),
     ("pokemon_screen.rs", include_str!("pokemon_screen.rs")),
     ("bag_draw.rs", include_str!("bag_draw.rs")),
+    ("shop_screen.rs", include_str!("shop_screen.rs")),
+    ("shop_draw.rs", include_str!("shop_draw.rs")),
 ];
 
 /// The keys a source reads: every `KeyCode::X` outside its tests, except where the game presses, releases
