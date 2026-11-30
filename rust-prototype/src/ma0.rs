@@ -147,6 +147,10 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     if m.status3 & (1 << 2) != 0 {
         vol.insert("leechseed".into(), Value::Null);
     }
+    // FLASH FIRE's flag, the simulator's flashfire volatile (D-376 batch 2).
+    if m.flash_fire && !fainted {
+        vol.insert("flashfire".into(), Value::Null);
+    }
     // YAWN's turns before the sleep (STATUS3_YAWN, bits 11-12), as the simulator's yawn by turns left; IMPRISON on its
     // user (STATUS3_IMPRISONED_OTHERS), as the simulator's imprison (no turns).
     if (m.status3 >> 11) & 3 != 0 {
@@ -258,18 +262,24 @@ fn events(lines: &[String]) -> Vec<String> {
             // E-1b SUBSTITUTE at a quarter or less (B_MSG_SUBSTITUTE_FAILED: "It was too weak to make a SUBSTITUTE!").
             || l.contains("too weak to make")
             // MIRROR MOVE with nothing to copy (STRINGID_MIRRORMOVEFAILED, E-1b).
-            || l.contains("MIRROR MOVE failed") {
+            || l.contains("MIRROR MOVE failed")
+            // OBLIVIOUS against ATTRACT ("prevents romance", STRINGID_PKMNPREVENTSROMANCEWITH): the simulator's gen3 "-fail".
+            || l.contains("prevents romance") {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect")
             // An ability that stops the move (D-376): LEVITATE's "makes GROUND moves miss" (B_MSG_GROUND_MISS) and
             // SOUNDPROOF's "blocks" (STRINGID_PKMNSXBLOCKSY), the simulator's "-immune ... [from] ability".
-            || l.contains("makes GROUND moves miss") || l.contains(" blocks ") {
+            || l.contains("makes GROUND moves miss") || l.contains(" blocks ")
+            // Batch 2: WATER/VOLT ABSORB at full HP ("made ... useless!") and FLASH FIRE already on ("made ...
+            // ineffective!"): the simulator's "-immune".
+            || l.contains(" useless!") || l.contains(" ineffective!") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
         // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).
         // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too, and so is a
         // recharging turn (CANCELLER_RECHARGE: "... must recharge!", MA-2).
-        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("is frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
+        // DAMP ("prevents ... from using", STRINGID_PKMNPREVENTSUSAGE): the simulator's "cant ... [from] ability: Damp".
+        } else if l.contains(" from using ") || l.contains("can't move") || l.contains("fast asleep") || l.contains("is frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
             // A move IMPRISON sealed (CANCELLER_IMPRISONED: "... can't use the sealed ...!") is a turn lost too.
             || l.contains("can't use the sealed")
             // FOCUS PUNCH hit first (BattleScript_EffectFocusPunch: "... lost its focus and couldn't move!", E-1b).
