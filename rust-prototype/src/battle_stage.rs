@@ -77,6 +77,151 @@ pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
 #[derive(Component)]
 pub(super) struct BallPart;
 
+/// The drawn ball's own parts (hidden while a model of the ball is on the stage).
+#[derive(Component)]
+pub(super) struct DrawnBall;
+
+/// The model that draws a ball item (0.11.0 W-2): Let's Go's own model for the five balls that have a pack (MASTER,
+/// ULTRA, GREAT, POKE, PREMIER), the POKE BALL's for every other ball. FireRed's item numbers
+/// (include/constants/items.h).
+fn ball_key(ball: u16) -> &'static str {
+    match ball {
+        1 => "ball_master",
+        2 => "ball_ultra",
+        3 => "ball_great",
+        12 => "ball_premier",
+        _ => "ball_poke",
+    }
+}
+/// The clips the importer gives every ball model, by name (tools/letsgo/import_letsgo_balls.py BALL_CLIPS).
+pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1", "Rock2", "Rock3", "Close", "Click", "Wait"];
+/// The ball model is 8.5 cm across at its own size; the stage draws it as large as the drawn ball was (radius 0.12).
+const BALL_SCALE: f32 = 3.0;
+/// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
+const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
+
+/// A ball model standing in the stage's ball, for one ball key.
+#[derive(Component)]
+pub(super) struct BallModel {
+    key: &'static str,
+    /// Its animation player has the clips (they load after the scene).
+    ready: bool,
+}
+/// On the model's animation player: the graph's node of each clip, and the clip posed now.
+#[derive(Component)]
+pub(super) struct BallClips {
+    key: &'static str,
+    nodes: [AnimationNodeIndex; 9],
+    current: Option<usize>,
+}
+
+/// Brings the ball's model and its clips in for the ball item the director is showing, and poses the clip the director
+/// asks for. A ball with no model (an older import, or none of Let's Go's) stays the drawn one.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ball_model(
+    mut c: Commands,
+    director: Res<super::battle_director::Director>,
+    state: Res<StageState>,
+    catalog: Res<models::Catalog>,
+    gltfs: Res<Assets<bevy::gltf::Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut parent: Query<(Entity, &mut Transform), With<BallPart>>,
+    mut models: Query<(Entity, &mut BallModel, &mut Visibility), Without<DrawnBall>>,
+    mut drawn: Query<&mut Visibility, (With<DrawnBall>, Without<BallModel>)>,
+    children: Query<&Children>,
+    mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
+) {
+    let on = director.player.ball.is_some() && state.spawned;
+    let key = ball_key(director.player.ball_item);
+    let has = catalog.has(key);
+    let Ok((parent, mut parent_at)) = parent.single_mut() else { return };
+    // The model is brought in the first time its ball is shown.
+    if on && has && !models.iter().any(|(_, m, _)| m.key == key) {
+        let scene = catalog.scene(key);
+        c.entity(parent).with_children(|p| {
+            p.spawn((
+                BallModel { key, ready: false },
+                SceneRoot(scene),
+                Transform::from_translation(Vec3::NEG_Y * BALL_RADIUS).with_scale(Vec3::splat(BALL_SCALE)),
+                Visibility::Hidden,
+            ));
+        });
+        return;
+    }
+    let mut shown = false;
+    for (entity, mut model, mut visibility) in &mut models {
+        if !model.ready {
+            // Its clips: the glTF's named animations, once the file and its scene are both there.
+            let Some(gltf) = gltfs.get(&catalog.gltf(model.key)) else { continue };
+            let names: Vec<Handle<AnimationClip>> = BALL_CLIP_NAMES.iter().filter_map(|n| gltf.named_animations.get(*n).cloned()).collect();
+            if names.len() != BALL_CLIP_NAMES.len() {
+                continue;
+            }
+            let (graph, indices) = AnimationGraph::from_clips(names);
+            let graph = graphs.add(graph);
+            for e in children.iter_descendants(entity) {
+                if players.get(e).is_ok() {
+                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, nodes: std::array::from_fn(|i| indices[i]), current: None }));
+                    model.ready = true;
+                }
+            }
+            continue;
+        }
+        let this = on && model.key == key;
+        *visibility = if this { Visibility::Inherited } else { Visibility::Hidden };
+        shown |= this;
+    }
+    // A model's own clips rock and open it: the drawn ball's tilt and burst are not added to them.
+    if on && shown {
+        if matches!(director.player.ball, Some(super::battle_director::Ball::Resting(_) | super::battle_director::Ball::Opening(_))) {
+            parent_at.rotation = Quat::IDENTITY;
+        }
+        if matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
+            parent_at.scale = Vec3::ONE;
+        }
+    }
+    // The drawn ball shows only where no model is.
+    for mut v in &mut drawn {
+        *v = if on && !shown { Visibility::Inherited } else { Visibility::Hidden };
+    }
+    // The clip the director asks for, posed at its moment (paused, set each frame); none: the ball as it stands.
+    for (_, mut player, clips) in &mut players {
+        let Some(mut clips) = clips else { continue };
+        if clips.key != key || !on {
+            continue;
+        }
+        use super::battle_director::BallClip;
+        let want = director.player.ball_clip.map(|(clip, t)| {
+            let i = match clip {
+                BallClip::Absorb => 0,
+                BallClip::Open => 1,
+                BallClip::Fall => 2,
+                BallClip::Rock(n) => 3 + usize::from(n.min(2)),
+                BallClip::Click => 7,
+            };
+            (i, t)
+        });
+        match want {
+            Some((i, t)) => {
+                if clips.current != Some(i) {
+                    player.stop_all();
+                    player.play(clips.nodes[i]);
+                    clips.current = Some(i);
+                }
+                if let Some(active) = player.animation_mut(clips.nodes[i]) {
+                    active.seek_to(t);
+                    active.pause();
+                }
+            }
+            None => {
+                if clips.current.take().is_some() {
+                    player.stop_all();
+                }
+            }
+        }
+    }
+}
+
 /// Places the ball the director describes: in an arc from the player's side to the Pokemon, then on the
 /// ground in front of it, tilting as it rocks; gone when no catch plays.
 pub(super) fn ball(
@@ -140,7 +285,7 @@ pub(super) fn update(
         let white = materials.add(StandardMaterial { base_color: Color::srgb_u8(240, 240, 236), perceptual_roughness: 0.5, ..default() });
         let dark = materials.add(StandardMaterial { base_color: Color::srgb_u8(30, 30, 30), ..default() });
         c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
-            b.spawn((Mesh3d(meshes.add(Sphere::new(0.12))), MeshMaterial3d(red)));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(0.12))), MeshMaterial3d(red)));
             // The white lower half: a slightly larger flattened sphere below the middle.
             b.spawn((Mesh3d(meshes.add(Sphere::new(0.121))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
             b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123, 0.018))), MeshMaterial3d(dark.clone())));
@@ -316,7 +461,7 @@ pub(super) fn camera(
         eye += Vec3::new((since * 90.).sin() * a, (since * 70.).cos() * a, 0.);
     }
     *camera.0 = Transform::from_translation(eye).looking_at(look, Vec3::Y);
-    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 42_f32.to_radians(), near: 0.05, far: 600., ..default() });
+    *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
 }
 
 /// Battle HUD over the 3D stage: compact translucent cards at the top, the latest log
