@@ -568,7 +568,8 @@ pub fn run_impossible(b: &Battle, side: usize) -> (usize, Option<usize>) {
     {
         return (2, Some(side ^ 1));
     }
-    if me.status2 & ((1 << 26) | (0b111 << 13)) != 0 || me.status3 & STATUS3_ROOTED != 0 || b.flags & 2 == 0 {
+    // IsRunningFromBattleImpossible (battle_main.c 3048-3057): the first battle forbids it with OAK's line (chooser 1).
+    if me.status2 & ((1 << 26) | (0b111 << 13)) != 0 || me.status3 & STATUS3_ROOTED != 0 || b.first_battle {
         return (1, None);
     }
     (0, None)
@@ -1011,9 +1012,18 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
             return Err(format!("{}: the line {id} has a placeholder not built yet: {l}", r.move_id));
         }
         b.log.push(l);
+        // The first battle: a stat fallen teaches OAK's second lesson (battle_controller_oak_old_man.c 1767-1773).
+        if id == "STRINGID_DEFENDERSSTATFELL" && b.first_battle && b.flags & 2 == 0 {
+            b.flags |= 2;
+            b.log.push(OAK_LOWERING_STATS.into());
+        }
     }
     Ok(())
 }
+
+/// OAK's lessons in the first battle (battle_message.c 510-511), on one line each.
+pub const OAK_INFLICTING_DAMAGE: &str = "OAK: Inflicting damage on the foe is the key to any battle.";
+pub const OAK_LOWERING_STATS: &str = "OAK: Lowering the foe's stats will put you at an advantage.";
 
 /// TrySetDestinyBondToHappen (battle_script_commands.c 7910-7919): a target under DESTINY BOND on the other side
 /// arms HITMARKER_DESTINYBOND. From JumpIfMoveFailed (913-929) only when the move had effect.
@@ -1218,7 +1228,8 @@ fn critcalc(b: &mut Battle, r: &Run, item: u8) -> bool {
     if matches!(b.mons[r.foe].ability, 4 | 75) {
         return false;
     }
-    b.rng.told("crit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % table[chance] == 0 && b.flags & 1 != 0
+    // Cmd_critcalc (1200): none in the first battle until OAK's first lesson.
+    b.rng.told("crit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % table[chance] == 0 && (!b.first_battle || b.flags & 1 != 0)
 }
 
 /// `dealt * num / den` rounded to the nearest, a half up (JavaScript's Math.round on a positive number).
@@ -2614,8 +2625,21 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "accuracycheck" => {
-                // JumpIfMoveAffectedByProtect (battle_script_commands.c 942), after the first battle's pass.
-                if !(actor == 0 && b.flags & 2 == 0) && protected_from(b, data, &r) {
+                // Cmd_accuracycheck (battle_script_commands.c 1007-1018): in the first battle, the player's move while
+                // OAK's lesson for it is untaught draws nothing and meets no PROTECT: JumpIfMoveFailed only. The
+                // lesson is by the argument's move's power: ACC_CURR_MOVE (0) reads MOVE_NONE's 0, so STAT_CHG decides.
+                let power = data.moves.get(arg(1)).map_or(0, |m| m.power);
+                let untaught = if power != 0 { b.flags & 1 == 0 } else { b.flags & 2 == 0 };
+                if b.first_battle && actor == 0 && untaught {
+                    if r.out.result & NO_EFFECT != 0 {
+                        jump(&mut r, arg(0))?;
+                    } else {
+                        arm_destiny_bond(b, &mut r, true);
+                    }
+                    continue;
+                }
+                // JumpIfMoveAffectedByProtect (battle_script_commands.c 942).
+                if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
                     jump(&mut r, arg(0))?;
@@ -2659,7 +2683,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     target.stages[6] = 6;
                 }
                 let powder = built_held(b, data, r.foe);
-                if !battle::accuracy_roll_held(&r.mv, actor, b.flags, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref()) {
+                if !battle::accuracy_roll_held(&r.mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref()) {
                     r.out.result |= MISSED;
                     jump(&mut r, arg(0))?;
                 } else {
@@ -2690,7 +2714,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // MA-3 part 1: a sure critical hit (the row's will_crit) draws nothing; BATTLE ARMOR and SHELL ARMOR
                 // still stop it, as they stop critcalc's.
                 if data.moves.get(&r.move_id).is_some_and(|m| m.will_crit) {
-                    r.out.critical = !matches!(b.mons[r.foe].ability, 4 | 75) && b.flags & 1 != 0;
+                    r.out.critical = !matches!(b.mons[r.foe].ability, 4 | 75) && (!b.first_battle || b.flags & 1 != 0);
                 } else {
                     let item = crate::engine_items::crit_stages(built_held(b, data, actor).as_ref(), &b.mons[actor].species);
                     r.out.critical = critcalc(b, &r, item);
@@ -2769,7 +2793,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 hang_on(b, data, &mut r, true);
             }
             // What is shown: the director plays these as beats (M4); the lines come from FireRed's strings.
-            "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" | "makevisible" => {}
+            "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "waitmessage" | "pause" | "playanimation" | "makevisible" => {}
+            // The first battle: the foe's HP bar moving teaches OAK's first lesson (battle_controller_opponent.c 304,
+            // PrintOakText_InflictingDamageIsKey), said once, as the bar stops.
+            "healthbarupdate" => {
+                if who(&r, arg(0)) == 1 && b.first_battle && b.flags & 1 == 0 {
+                    b.flags |= 1;
+                    b.log.push(OAK_INFLICTING_DAMAGE.into());
+                }
+            }
             // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
             // below zero (RECOVER), never past the most.
             "datahpupdate" => {
@@ -9688,6 +9720,58 @@ old {:?}", new.log, old.log);
         let mut b = fresh(true);
         run_move(&mut b, &all, 1, 0).unwrap();
         assert_eq!((b.mons[1].species.as_str(), b.forced_switch[1]), ("Spearow", Some(1)), "{:?}", b.log);
+    }
+    /// E-1d part 1, FireRed's first battle on the engine (BATTLE_TYPE_FIRST_BATTLE): the player's moves draw no
+    /// accuracy roll until a foe's stat falls (ACC_CURR_MOVE reads MOVE_NONE's power, so STAT_CHG decides), no
+    /// critical hit until the foe's HP bar moves; each lesson is OAK's line, once; the foe's moves roll as ever;
+    /// running is forbidden with OAK's line (chooser 1). An ordinary battle is untouched.
+    #[test]
+    fn the_first_battle_teaches_oaks_lessons() {
+        let (d, all) = data();
+        let told = |hit: bool, crit: bool| {
+            battle::tell(serde_json::Map::from_iter([
+                ("hit".to_string(), serde_json::json!(hit)),
+                ("crit".to_string(), serde_json::json!(crit)),
+                ("damage".to_string(), serde_json::json!("high")),
+                ("secondary".to_string(), serde_json::json!(false)),
+            ]))
+        };
+        let fresh = |first: bool| {
+            let mut b = Battle::new(&d, 4);
+            (b.flags, b.first_battle) = if first { (0, true) } else { (3, false) };
+            b.mons[0] = mon(&d, "Charmander", 5, &["MOVE_TACKLE", "MOVE_GROWL"], &all);
+            b.mons[1] = mon(&d, "Squirtle", 5, &["MOVE_TACKLE", "MOVE_TAIL_WHIP"], &all);
+            b
+        };
+        let oak = |b: &Battle, line: &str| b.log.iter().filter(|l| *l == line).count();
+        let mut b = fresh(true);
+        assert_eq!(run_impossible(&b, 0), (1, None), "no running in the first battle");
+        // TACKLE (95) told to miss and to crit: it hits, no critical, and the first lesson follows the foe's HP bar.
+        told(false, true);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(out.hit && !out.critical, "{out:?} {:?}", b.log);
+        assert_eq!((b.flags, oak(&b, OAK_INFLICTING_DAMAGE)), (1, 1), "{:?}", b.log);
+        // Still no roll (STAT_CHG untaught), now a critical hit can land; the lesson is not said again.
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(out.hit && out.critical, "{out:?} {:?}", b.log);
+        assert_eq!(oak(&b, OAK_INFLICTING_DAMAGE), 1);
+        // The foe's TACKLE told to miss misses: the lessons are the player's.
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(b.log.iter().any(|l| l.contains("attack missed")), "{:?}", b.log);
+        // GROWL: the foe's ATTACK fell, the second lesson; then TACKLE told to miss misses.
+        run_move(&mut b, &all, 0, 1).unwrap();
+        assert_eq!((b.flags, oak(&b, OAK_LOWERING_STATS)), (3, 1), "{:?}", b.log);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(!out.hit, "{:?}", b.log);
+        assert_eq!(run_impossible(&b, 0), (1, None), "still the first battle");
+        // An ordinary battle: the told miss misses, no OAK line, running allowed.
+        let mut b = fresh(false);
+        told(false, false);
+        let out = run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(!out.hit && oak(&b, OAK_INFLICTING_DAMAGE) == 0, "{:?}", b.log);
+        assert_eq!(run_impossible(&b, 0), (0, None));
     }
 
     /// E-1b, TRANSFORM (Cmd_transformdataexecution 7398-7440): the user takes the target's kind, five stats (not HP),
