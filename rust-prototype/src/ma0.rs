@@ -69,6 +69,12 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
     // otherwise draw on every contact move, MB-7's cases).
     if p["ability"].as_str() == Some("No Ability") {
         m.ability = 0;
+    } else if let Some(name) = p["ability"].as_str() {
+        // A named ability (D-376's cases: GRIMER's second, STICKY HOLD) is the engine's too, by FireRed's constant.
+        let want = format!("ABILITY_{}", name.to_uppercase().replace(' ', "_"));
+        if let Some(i) = all.abilities.iter().position(|a| *a == want) {
+            m.ability = i as u8;
+        }
     }
     // The simulator's happiness, 255 unless the case says (Showdown's set default): RETURN and FRUSTRATION read it.
     m.friendship = Some(p["happiness"].as_u64().unwrap_or(255).min(255) as u8);
@@ -254,7 +260,10 @@ fn events(lines: &[String]) -> Vec<String> {
             // MIRROR MOVE with nothing to copy (STRINGID_MIRRORMOVEFAILED, E-1b).
             || l.contains("MIRROR MOVE failed") {
             "-fail"
-        } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
+        } else if l.contains("doesn't affect") || l.contains("It doesn't affect")
+            // An ability that stops the move (D-376): LEVITATE's "makes GROUND moves miss" (B_MSG_GROUND_MISS) and
+            // SOUNDPROOF's "blocks" (STRINGID_PKMNSXBLOCKSY), the simulator's "-immune ... [from] ability".
+            || l.contains("makes GROUND moves miss") || l.contains(" blocks ") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
         // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).
