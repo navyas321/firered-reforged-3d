@@ -45,7 +45,6 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
 import world_fit  # noqa: E402
-import scenery_kinds  # noqa: E402
 
 SUB = 4  # samples per tile side when measuring cover
 HIGH = 0.25  # a drawn thing counts when more than this above the ground (tiles)
@@ -585,7 +584,7 @@ def main(argv=None):
         blocked, looks = blocked_lists(m, samples, open_samples)
         for b in blocked:
             b['nearest_drawn'] = nearest_drawn(b['tile'], samples)
-        found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if scenery_kinds.is_door_node(p)]) if i in lg else []
+        found = world_fit.doors([dict(path=p, verts=t) for p, t in tris_of[i] if '/inndoor' in p]) if i in lg else []
         # The kit's door table (world_fill.rs kit_doors), on a map dressed with kit pieces whose area draws no door.
         rows = kit_doors(m, maps) if kit_pass and not found else []
         walls = porch_walls(m, rows)
@@ -768,7 +767,7 @@ def ground_kind(m, x, z, scenery):
 
 def write_markdown(r, out):
     L = ["# World gaps: invisible walls, seams, doors (BL-3101, BL-3103, BL-3104)", "",
-         f"{len(r['letsgo_areas'])} map(s) have Let's Go areas; every other outdoor map ({len(r['kit_maps'])}) is kit pieces.", "",
+         "Only Pallet Town and Route 1 have Let's Go areas; every other outdoor map is kit pieces.", "",
          "- Let's Go areas: " + ", ".join(r['letsgo_areas']), "- Kit pieces: " + ", ".join(r['kit_maps']), "",
          "Made by `rust-prototype/tools/world_gaps_report.py` (read-only) from world.json and the game's assets. "
          "Ground-picture colours are not given: reading them needs each ground triangle's UVs into its picture, which "

@@ -279,12 +279,9 @@ def light_mask(m, mesh, cols, texdir):
             out[v] = 1.0 - img.getpixel((x, y)) / 255.0
     return out
 
-def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None):
+def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
-    skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
-    with no FireRed entry, a thing standing on a cell one walks on).
     shift: {(group index, lowest vertex of a connected part): (dx, dz) in model units} (world_fit.fit_moves): each
     part named moves as one (buildings onto their doors' entry tiles, signs onto FireRed's sign cells).
     root: (tx, tz, scale) wraps the scene so model units land on FireRed tile coordinates."""
@@ -379,11 +376,6 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 src = cols.get(t) or cols.get(3) or [(0, 0)] * n
                 uv_acc[t] = g.acc([(u[0], 1 - u[1] if flipv else u[1]) for u in src], 'VEC2')
             return uv_acc[t]
-        gone = set()
-        if skip_parts and any(k[0] == gi for k in skip_parts):
-            for comp in components(len(pos), [p['faces'] for p in mesh['polys']]):
-                if (gi, min(comp)) in skip_parts:
-                    gone.update(comp)
         prims = {}
         for poly in mesh['polys']:
             mat = m['materials'][poly['material']]
@@ -393,12 +385,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 a, b2, c = f[t], f[t + 1], f[t + 2]
-                if a in gone:
-                    continue
-                # drop(material, (centroid x, centroid z, top y)) in model units, before any move.
                 if drop is not None and drop(mat['name'] or '', ((cols[0][a][0] + cols[0][b2][0] + cols[0][c][0]) / 3,
-                                                                  (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3,
-                                                                  max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]))):
+                                                                  (cols[0][a][2] + cols[0][b2][2] + cols[0][c][2]) / 3)):
                     continue
                 tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
                 tc = (colr[a] + colr[b2] + colr[c]) / 3
