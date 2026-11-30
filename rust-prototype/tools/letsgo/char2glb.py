@@ -469,6 +469,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             attrs['WEIGHTS_0'] = len(g.j['accessors']) - 1
         prims = []
         gas_group = False
+        gas_flip = False
         for poly in mesh['polys']:
             mat = m['materials'][poly['material']]
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
@@ -488,9 +489,16 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 gas = gas_texture(m, mat, texdir)
                 if gas is None:
                     continue
-                mid = g.material(mat['name'] + '__gas', gas, False, True, None, None)   # a plain blended picture
-                g.j['materials'][mid]['alphaMode'] = 'BLEND'
+                # Let's Go marks its stencil only where the mask's texel passes DiscardValuie (0.9999) and draws the
+                # shell over it at OnGameAlpha 1: crisp, solid puffs, so a cut-out (not a blend), single-sided.
+                cutoff = min(0.99, float(mat['values'].get('DiscardValuie', 0.99) or 0.99))
+                mid = g.material(mat['name'] + '__gas', gas, True, False, None, None, cutoff=cutoff)
                 gas_group = True
+                # CullMode 2 (every smoke and fire mask; the bodies have 0): its front faces are culled, so the gas
+                # sphere is drawn by its far side, a ring behind the body, and the face shows. glTF culls back faces
+                # only: the triangles are written turned round, which culls the original front faces.
+                if mat['values'].get('CullMode') == 2:
+                    gas_flip = True
             elif ex['kind'] == KIND_FIRE:
                 flame = flame_texture(m, mat, texdir)
                 if flame is None:
@@ -528,7 +536,11 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 tuv = [(u[0] * su + tu, (u[1] * sv + tv)) for u in raw]
                 tuv = [(u, 1.0 - v if flip_v else v) for u, v in tuv]
                 pa = dict(attrs, TEXCOORD_0=g.acc(tuv, 'VEC2'))
-            prims.append(dict(attributes=pa, indices=g.acc(poly['faces'], 'SCALAR', comp=5125, target=34963), material=mid))
+            faces = poly['faces']
+            if gas_flip:
+                faces = [v for k in range(0, len(faces) - 2, 3) for v in (faces[k], faces[k + 2], faces[k + 1])]
+                gas_flip = False
+            prims.append(dict(attributes=pa, indices=g.acc(faces, 'SCALAR', comp=5125, target=34963), material=mid))
         g.j['meshes'].append(dict(name=bones[grp['bone']]['name'], primitives=prims))
         node = dict(name='mesh_' + bones[grp['bone']]['name'], mesh=len(g.j['meshes']) - 1)
         if not kept(grp):
