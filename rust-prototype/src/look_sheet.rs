@@ -98,6 +98,14 @@ fn frame(camera: &Camera, eye: &GlobalTransform, at: Vec3, h: f32) -> Option<(f3
     Some((centre.x, centre.y, ((low - high).length() * 0.95).max(80.)))
 }
 
+/// A model put down on the field stands on the ground of the place it is put, as the game stands a person on
+/// its own tile (models::update, Role::Npc: the ground there plus 0.025), not at the player's height: Route 1
+/// rises 0.5 m from the player's cell to the cell 2.4 m ahead, and every field picture before this drew the
+/// kind half a metre into the ground.
+fn on_ground(scenery: &models::Scenery, letsgo: bool, map: &str, at: Vec3) -> Vec3 {
+    Vec3::new(at.x, 0.025 + scenery.ground(letsgo, map, at.x, at.z), at.z)
+}
+
 /// Plays the keys and takes the pictures (PreUpdate, after the controller translation).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
@@ -114,6 +122,7 @@ pub(super) fn drive(
     cameras: Query<(&Camera, &GlobalTransform), With<SceneCamera>>,
     (mut exit, meshes): (MessageWriter<AppExit>, Query<&ViewVisibility, With<Mesh3d>>),
     (mut look, mut only): (ResMut<letsgo_material::LookPass>, ResMut<letsgo_material::LookOnly>),
+    (scenery, prefs): (Res<models::Scenery>, Res<super::Preferences>),
 ) {
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
@@ -244,6 +253,7 @@ pub(super) fn drive(
                 let kinds: Vec<String> = sheet.keys.iter().filter(|k| catalog.dex(k) > 0).take(8).cloned().collect();
                 for (i, k) in kinds.iter().enumerate() {
                     let at = player + ahead * (3.0 + (i % 2) as f32 * 1.6) + side * ((i / 2) as f32 * 1.7 - 2.55);
+                    let at = on_ground(&scenery, prefs.letsgo_scenery, &s.game.map, at);
                     let to_eye = eye.translation() - at;
                     let e = models::spawn(&mut c, &catalog, k, models::Role::Shown, at);
                     c.entity(e).insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(to_eye.x.atan2(to_eye.z))));
@@ -310,7 +320,7 @@ pub(super) fn drive(
                 ahead.y = 0.;
                 let ahead = ahead.normalize_or(Vec3::NEG_Z);
                 let side = Vec3::new(-ahead.z, 0., ahead.x);
-                let at = player + ahead * 2.4 + side * 0.9;
+                let at = on_ground(&scenery, prefs.letsgo_scenery, &s.game.map, player + ahead * 2.4 + side * 0.9);
                 let to_eye = eye.translation() - at;
                 let e = models::spawn(&mut c, &catalog, &key, models::Role::Shown, at);
                 c.entity(e).insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(to_eye.x.atan2(to_eye.z))));
