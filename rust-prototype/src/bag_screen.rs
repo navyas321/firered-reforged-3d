@@ -84,8 +84,15 @@ pub(super) fn item_name(data: &Data, id: u16) -> String {
     data.items.get(&id).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("?").to_string()
 }
 
-/// An item's description, its GBA line breaks as spaces.
-pub(super) fn item_description(data: &Data, id: u16) -> String {
+/// ES-4 (D-297): an owned EXP. SHARE's Bag line while the EXP. SHARE row is ON (the item does nothing then).
+pub(super) const EXP_SHARE_ON_LINE: &str = "The whole team already shares EXP. (OPTION, RULES)";
+
+/// An item's description, its GBA line breaks as spaces; an EXP. SHARE's says so while the EXP. SHARE row is ON
+/// (`team_share`).
+pub(super) fn item_description(data: &Data, id: u16, team_share: bool) -> String {
+    if team_share && data.ids.get("ITEM_EXP_SHARE") == Some(&id) {
+        return EXP_SHARE_ON_LINE.into();
+    }
     data.items
         .get(&id)
         .and_then(|i| i.fields.get("description_english"))
@@ -316,5 +323,19 @@ mod tests {
         assert_eq!(b.mode, Mode::List);
         b.press(Press::Back, 0, None, "RED");
         assert!(!b.open && b.just_closed);
+    }
+}
+
+#[cfg(test)]
+mod exp_share_line_tests {
+    /// D-297 ES-4: while the EXP. SHARE row is ON an owned EXP. SHARE's Bag line says the team already shares; OFF it is
+    /// FireRed's own description; other items are unchanged either way.
+    #[test]
+    fn an_owned_exp_share_says_the_team_already_shares() {
+        let data = firered_native_prototype::core::Data::source();
+        let (share, egg) = (data.ids["ITEM_EXP_SHARE"], data.ids["ITEM_LUCKY_EGG"]);
+        assert_eq!(super::item_description(&data, share, true), super::EXP_SHARE_ON_LINE);
+        assert!(super::item_description(&data, share, false).starts_with("An item to be held by a POK"));
+        assert_eq!(super::item_description(&data, egg, true), super::item_description(&data, egg, false));
     }
 }

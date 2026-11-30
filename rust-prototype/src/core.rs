@@ -876,6 +876,11 @@ pub struct Rules {
     /// made before 0.7.0; `fill_missing` gives it the preset the other rows match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autosave: Option<bool>,
+    /// EXP. SHARE (D-297, RULES ES-1): on, every team Pokemon that did not battle gets half the experience; off,
+    /// FireRed's held item. On in Modern, off in FireRed original. Missing from a save made before 0.8.0
+    /// (fill_exp_share).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exp_share: Option<bool>,
 }
 
 fn yes() -> bool {
@@ -892,14 +897,29 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false) }
     }
     /// AUTOSAVE's value (on until a save says otherwise).
     pub fn autosave(self) -> bool {
         self.autosave.unwrap_or(true)
+    }
+    /// EXP. SHARE's value (off until a save says otherwise: FireRed's sharing).
+    pub fn exp_share(self) -> bool {
+        self.exp_share.unwrap_or(false)
+    }
+    /// ES-6: a save from before the row gets it on its first load: ON when its other rows are exactly Modern's (the
+    /// preset follows its new meaning, and the game says so once), else OFF (FireRed original and Custom are not
+    /// touched: OFF is how they shared). True when it was set ON.
+    pub fn fill_exp_share(&mut self) -> bool {
+        if self.exp_share.is_some() {
+            return false;
+        }
+        let modern = *self == Self { exp_share: None, ..Self::modern() };
+        self.exp_share = Some(modern);
+        modern
     }
     /// A row missing from a save takes the value of the preset its present rows match; Custom takes
     /// Modern's (the launcher design v2, H-16). True when a row was filled in.
@@ -907,7 +927,7 @@ impl Rules {
         if self.autosave.is_some() {
             return false;
         }
-        let firered = Self { autosave: None, ..Self::firered() };
+        let firered = Self { autosave: None, exp_share: self.exp_share, ..Self::firered() };
         self.autosave = Some(*self != firered);
         true
     }
@@ -1435,6 +1455,26 @@ mod repel_tests {
         assert_eq!(state.events.var_get(0x4022).unwrap(), 4);
     }
 
+    /// D-297 ES-1, ES-6, ES-7: EXP. SHARE is ON in Modern and OFF in FireRed original, a single change shows Custom; a
+    /// save from before the row gets ON only when its other rows are exactly Modern's (and says so), else OFF.
+    #[test]
+    fn the_exp_share_row_by_preset_and_for_older_saves() {
+        use super::{Preset, Rules};
+        assert!(Rules::modern().exp_share() && !Rules::firered().exp_share());
+        assert_eq!(Rules { exp_share: Some(false), ..Rules::modern() }.preset(), Preset::Custom);
+        assert_eq!(Rules { exp_share: Some(true), ..Rules::firered() }.preset(), Preset::Custom);
+        let mut old_modern = Rules { exp_share: None, ..Rules::modern() };
+        assert!(old_modern.fill_exp_share() && old_modern == Rules::modern(), "the old Modern set: ON, said once");
+        assert!(!old_modern.fill_exp_share(), "once");
+        let mut old_firered = Rules { exp_share: None, ..Rules::firered() };
+        assert!(!old_firered.fill_exp_share() && old_firered == Rules::firered());
+        let mut old_custom = Rules { split: false, exp_share: None, ..Rules::modern() };
+        assert!(!old_custom.fill_exp_share() && !old_custom.exp_share(), "Custom: not touched (OFF, as it shared)");
+        // A 0.6.0 save (no AUTOSAVE either) on Modern's rows: both rows filled, both ON.
+        let mut v060 = Rules { autosave: None, exp_share: None, ..Rules::modern() };
+        assert!(v060.fill_missing() && v060.autosave());
+        assert!(v060.fill_exp_share() && v060 == Rules::modern());
+    }
     #[test]
     fn whiteout_uses_badges_top_level_money_cap_and_heals() {
         let data = Data::source();
