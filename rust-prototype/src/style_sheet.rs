@@ -27,6 +27,8 @@ enum Stage {
     Wide,
     /// `--style-all-portraits`: every kind's portrait, six at a time (BL-3112), then the run ends.
     AllPortraits,
+    /// `--style-dex a,b,c`: the POKeDEX's live model of each kind named, as its own picture (BL-3112).
+    Dex,
     Done,
 }
 
@@ -65,6 +67,11 @@ pub(super) struct StyleSheet {
     notes: Vec<String>,
     /// `--style-all-portraits` (BL-3112).
     all: Option<AllKinds>,
+    /// `--style-dex` (BL-3112): the kinds whose POKeDEX live model is pictured, the one being pictured, and what came out.
+    dex: Vec<String>,
+    dex_at: usize,
+    dex_ready: Option<u32>,
+    dex_notes: Vec<String>,
 }
 
 impl StyleSheet {
@@ -74,7 +81,9 @@ impl StyleSheet {
     }
     pub fn new(dir: Option<PathBuf>) -> Self {
         let all = std::env::args().any(|a| a == "--style-all-portraits").then(AllKinds::default);
-        Self { dir, mock: std::env::args().any(|a| a == "--mock-colours"), all, ..default() }
+        let args: Vec<String> = std::env::args().collect();
+        let dex = args.iter().position(|a| a == "--style-dex").and_then(|i| args.get(i + 1)).map(|v| v.split(',').map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty()).collect()).unwrap_or_default();
+        Self { dir, mock: std::env::args().any(|a| a == "--mock-colours"), all, dex, ..default() }
     }
 }
 
@@ -232,6 +241,7 @@ pub(super) fn drive(
     (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
     mut roots: Query<(&mut Visibility, Has<ImageNode>), (With<Node>, Without<ChildOf>, Without<SheetRoot>)>,
     server: Res<AssetServer>,
+    (mut dex, live): (ResMut<super::pokedex_screen::PokedexScreen>, Res<super::dex_model::DexModel>),
 ) {
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
@@ -274,6 +284,11 @@ pub(super) fn drive(
                 all.batch = all.kinds.iter().take(BATCH).cloned().collect();
                 portraits.draw(&mut c, &mut images, &server, &catalog, &all.batch, &parts_q);
                 sheet.stage = Stage::AllPortraits;
+                sheet.frames = 0;
+                return;
+            }
+            if !sheet.dex.is_empty() {
+                sheet.stage = Stage::Dex;
                 sheet.frames = 0;
                 return;
             }
@@ -343,8 +358,61 @@ pub(super) fn drive(
             let base = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf)).unwrap_or_default();
             let _ = super::smoke_report::write(base.join("style-sheet-result.json"), &text);
             println!("all portraits: {} kinds, {} empty, {} missing, {} touching the edge", all.kinds.len(), all.empty.len(), all.missing.len(), all.edge.len());
+            if !sheet.dex.is_empty() {
+                sheet.stage = Stage::Dex;
+                return;
+            }
             sheet.stage = Stage::Done;
             exit.write(AppExit::Success);
+        }
+        // The POKeDEX open on each kind named, caught, until its live model is framed (dex_model.rs); then, 30 frames
+        // on, its picture is saved as dex-<kind>.png and the next kind follows. dex-models.json says what came out.
+        Stage::Dex => {
+            const SETTLE_DEX: u32 = 30;
+            const GIVE_UP: u32 = 900;
+            let Some(key) = sheet.dex.get(sheet.dex_at).cloned() else {
+                dex.open = false;
+                let json = serde_json::json!({ "kinds": sheet.dex, "notes": sheet.dex_notes });
+                let _ = super::smoke_report::write(dir.join("dex-models.json"), serde_json::to_string_pretty(&json).unwrap_or_default());
+                println!("dex models: {}", sheet.dex_notes.join("; "));
+                sheet.stage = Stage::Done;
+                exit.write(AppExit::Success);
+                return;
+            };
+            let next = |sheet: &mut StyleSheet| {
+                sheet.dex_at += 1;
+                sheet.dex_ready = None;
+                sheet.frames = 0;
+            };
+            let Some(id) = session.data.ids.get(&format!("SPECIES_{}", key.to_uppercase())).copied() else {
+                sheet.dex_notes.push(format!("{key}: no such kind"));
+                next(sheet);
+                return;
+            };
+            if sheet.frames == 1 {
+                let number = session.data.species.get(&id).map_or(1, |s| s.dex.max(1));
+                let _ = session.state.pokedex.set_seen(id, 0);
+                let _ = session.state.pokedex.set_caught(id, 0);
+                dex.open = true;
+                dex.cursor = number as usize - 1;
+                return;
+            }
+            let Some(Portrait::Model(handle)) = live.picture(&key) else {
+                if sheet.frames > GIVE_UP {
+                    sheet.dex_notes.push(format!("{key}: the live model was not framed in {GIVE_UP} frames"));
+                    next(sheet);
+                }
+                return;
+            };
+            let ready = *sheet.dex_ready.get_or_insert(sheet.frames);
+            if sheet.frames == ready + SETTLE_DEX {
+                let file = format!("dex-{key}.png");
+                c.spawn(Screenshot::image(handle)).observe(save_to_disk(dir.join(&file)));
+                sheet.dex_notes.push(format!("{key}: {file}"));
+            }
+            if sheet.frames >= ready + SETTLE_DEX + SAVE_WAIT {
+                next(sheet);
+            }
         }
         Stage::Portraits => {
             if !portraits.done && sheet.frames < PORTRAIT_WAIT {
