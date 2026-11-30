@@ -91,6 +91,9 @@ struct Model {
     /// FT-8: the moment of the Idle clip (seconds) a portrait holds, where the face is most level, from the importer
     /// (0, the first frame, for an import from before it and for a model without it).
     portrait_s: f32,
+    /// FT-9: the cylinder the model stays inside while it turns and plays its idle on the POKeDEX page, from the importer:
+    /// distance from its turn axis, lowest and highest point, metres (None for an import from before it).
+    turn: Option<(f32, f32, f32)>,
 }
 #[derive(Resource)]
 pub(super) struct Catalog(HashMap<String, Model>, AssetServer);
@@ -127,6 +130,10 @@ impl Catalog {
     /// How high the kind usually floats, in metres (0 on the ground).
     pub(super) fn float_height(&self, key: &str) -> f32 {
         self.0.get(key).map_or(0., |m| m.float_m)
+    }
+    /// FT-9: the kind's turning envelope (radius, lowest, highest; metres, at the size it is drawn), when the import wrote it.
+    pub(super) fn turn_envelope(&self, key: &str) -> Option<(f32, f32, f32)> {
+        self.0.get(key).and_then(|m| m.turn.map(|(r, lo, hi)| (r * m.scale, lo * m.scale, hi * m.scale)))
     }
     /// FT-8: the moment of the kind's Idle clip a portrait holds, in seconds (0 when the import did not say).
     pub(super) fn portrait_s(&self, key: &str) -> f32 {
@@ -732,6 +739,7 @@ pub(super) fn setup(
             field_low_m: entry["field_low_m"].as_f64().unwrap_or(0.).max(0.) as f32,
             scale: entry["scale"].as_f64().filter(|s| *s > 0.).unwrap_or(1.) as f32,
             portrait_s: portrait_moment(&entry),
+            turn: turn_envelope(&entry),
         });
     }
     for k in arg("--hide-model").iter().flat_map(|l| l.split(',')) {
@@ -775,6 +783,12 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+}
+/// FT-9: the manifest's `turn_radius_m`, `turn_low_m`, `turn_high_m`, when all three are there and make a cylinder.
+pub(super) fn turn_envelope(entry: &serde_json::Value) -> Option<(f32, f32, f32)> {
+    let get = |k: &str| entry[k].as_f64().map(|v| v as f32).filter(|v| v.is_finite());
+    let (r, lo, hi) = (get("turn_radius_m")?, get("turn_low_m")?, get("turn_high_m")?);
+    (r > 0. && hi > lo).then_some((r, lo, hi))
 }
 /// FT-8: the manifest's `portrait_s`, kept inside the Idle clip (0 when it is missing or not a usable number).
 fn portrait_moment(entry: &serde_json::Value) -> f32 {
@@ -1203,7 +1217,17 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{spread_bases, Heights, portrait_moment};
+    use super::{spread_bases, Heights, portrait_moment, turn_envelope};
+    /// FT-9: the turning envelope comes from the import; an older import, or one that is not a cylinder, has none.
+    #[test]
+    fn the_turning_envelope_comes_from_the_import() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.5, "turn_low_m": 0.8, "turn_high_m": 1.4}"#)), Some((0.5, 0.8, 1.4)));
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.5, "turn_low_m": 0.8}"#)), None, "an import from before FT-9");
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.0, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": 0.5, "turn_low_m": 1.0, "turn_high_m": 1.0}"#)), None);
+        assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": null, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
+    }
     use std::collections::HashMap;
     /// FT-8: the portrait's moment is the importer's, kept inside the idle; an older import holds the first frame.
     #[test]

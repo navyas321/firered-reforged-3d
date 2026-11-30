@@ -93,7 +93,7 @@ def test_every_real_pack():
     for pack in table_packs():
         m = normal_model(pack)
         if char2glb.portrait_moment(m, m['bones'], [], dict(frames=1, fps=30, bones={})) is not None:
-            wrong.append(pack + ' (a person) got a portrait moment')
+            wrong.append(pack + ' (not a Pokemon) got a portrait moment')
     assert not wrong, '\n'.join(wrong)
 
 

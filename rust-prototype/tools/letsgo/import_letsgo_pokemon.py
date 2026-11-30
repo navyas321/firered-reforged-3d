@@ -128,6 +128,11 @@ def main(romfs, only=None):
                          field_idle=field_idle_choice(info),
                          # FT-8: the moment of the idle a portrait holds (seconds), where the face is most level.
                          portrait_s=(info['portrait'] or {}).get('t', 0.0),
+                         # FT-9: the cylinder the model stays inside while it turns and plays its idle on the POKeDEX
+                         # page (metres: distance from its turn axis, lowest and highest point).
+                         turn_radius_m=(info['envelope'] or {}).get('radius_m'),
+                         turn_low_m=(info['envelope'] or {}).get('low_m'),
+                         turn_high_m=(info['envelope'] or {}).get('high_m'),
                          letsgo_pack=rel, moves=moves, dex=k['dex'],
                          roam_speed=roam_speed(k['base_speed']),
                          weight_kg=k['weight_kg'], clips=info['clips'],
