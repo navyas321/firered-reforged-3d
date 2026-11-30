@@ -149,6 +149,48 @@ pub fn no_indirect_drawing(mut commands: Commands, cameras: Query<Entity, Added<
     }
 }
 
+/// The hidden measurement switch `--log-pipelines` (BL-3081): one error-output line per compute pipeline when the
+/// pipeline cache first holds it ("queued") and when its GPU object exists ("made"), with the milliseconds since
+/// start, its index and label. A lead names a driver fault where a second compute pipeline makes a dispatch of the
+/// first lose the device; this counts how many there are and when, in every arm.
+pub const LOG_PIPELINES: &str = "--log-pipelines";
+pub struct PipelineLog;
+impl Plugin for PipelineLog {
+    fn build(&self, app: &mut App) {
+        if !std::env::args().any(|a| a == LOG_PIPELINES) {
+            return;
+        }
+        if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
+            render.add_systems(bevy::render::Render, log_compute_pipelines);
+        }
+    }
+}
+fn log_compute_pipelines(cache: Res<bevy::render::render_resource::PipelineCache>, mut seen: Local<Vec<u8>>) {
+    use bevy::render::render_resource::{CachedPipelineState, PipelineDescriptor};
+    for (i, pipeline) in cache.pipelines().enumerate() {
+        let PipelineDescriptor::ComputePipelineDescriptor(descriptor) = &pipeline.descriptor else { continue };
+        if seen.len() <= i {
+            seen.resize(i + 1, 0);
+        }
+        let made = matches!(pipeline.state, CachedPipelineState::Ok(_));
+        let label = descriptor.label.as_deref().unwrap_or("?");
+        if seen[i] == 0 {
+            seen[i] = 1;
+            eprintln!("[gpu] compute pipeline {i} queued at {} ms: {label}", since_start());
+        }
+        if seen[i] == 1 && made {
+            seen[i] = 2;
+            eprintln!("[gpu] compute pipeline {i} made at {} ms: {label}", since_start());
+        }
+        if let CachedPipelineState::Err(e) = &pipeline.state {
+            if seen[i] != 3 {
+                seen[i] = 3;
+                eprintln!("[gpu] compute pipeline {i} failed at {} ms: {label}: {e}", since_start());
+            }
+        }
+    }
+}
+
 /// The hidden test switch (`--force-device-loss-at-ms N`): fires the lost-device path once at N ms.
 pub fn force(args: Res<Forced>) {
     if let Some(at) = args.0 {

@@ -941,6 +941,7 @@ fn main() {
         .register_type::<bevy::gltf::GltfMaterialExtras>()
         .register_type::<bevy::gltf::GltfSceneExtras>()
         .add_systems(Startup, gpu_watch::watch)
+        .add_plugins(gpu_watch::PipelineLog)
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
