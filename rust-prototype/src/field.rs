@@ -61,8 +61,18 @@ pub enum Host {
     CloseMessage,
     WaitMessage,
     WaitButton,
+    /// `playse` (false) or `playfanfare` (true) with the song's number.
     Sound(u16, bool),
+    /// `waitse` (false: no wait, Z-7) or `waitfanfare` (true).
     WaitSound(bool),
+    /// `playmoncry`: the species (VarGet) and the cry mode (CRY_MODE_*).
+    PlayCry { species: u16, mode: u16 },
+    /// `waitmoncry`.
+    WaitCry,
+    /// `dofieldeffect` and `waitfieldeffect` with the effect's number (FLDEFF_*): only the Pokemon Center's heal has a
+    /// sound; the others are read and left, as before.
+    DoFieldEffect(u16),
+    WaitFieldEffect(u16),
     Delay(u16),
     YesNo(u8, u8),
     Multichoice {
@@ -652,12 +662,8 @@ impl Vm {
             "incrementgamestat" => {
                 let _stat = self.byte(data)?;
             }
-            "dofieldeffect" => {
-                let _effect = self.value(data, state)?;
-            }
-            "waitfieldeffect" => {
-                let _effect = self.value(data, state)?;
-            }
+            "dofieldeffect" => return Ok(Some(Host::DoFieldEffect(self.value(data, state)?))),
+            "waitfieldeffect" => return Ok(Some(Host::WaitFieldEffect(self.value(data, state)?))),
             "waitstate" => return Ok(Some(Host::WaitState)),
             // The money box (scrcmd.c ScrCmd_showmoneybox / hidemoneybox / updatemoneybox): x, y and, for show and
             // update, whether it is drawn at all. The field keeps it shown or hidden; the amount is the player's.
@@ -677,11 +683,14 @@ impl Vm {
             // The message box's frame: a sign's or the usual one (ScrCmd_signmsg / normalmsg). The field draws one
             // box for both.
             "signmsg" | "normalmsg" => {}
-            // A cry, and the wait for it: a wait that ends at once until cries exist (S-2; SOUND-cries).
+            // A cry, and the wait for it (ScrCmd_playmoncry: VarGet(species), the mode as written; SOUND-cries.md CR-4).
             "playmoncry" => {
-                let (_species, _mode) = (self.half(data)?, self.half(data)?);
+                // ScrCmd_playmoncry: both operands go through VarGet.
+                let species = self.value(data, state)?;
+                let mode = self.value(data, state)?;
+                return Ok(Some(Host::PlayCry { species, mode }));
             }
-            "waitmoncry" => {}
+            "waitmoncry" => return Ok(Some(Host::WaitCry)),
             // A choice laid out in a grid (ScrCmd_multichoicegrid): the same choice as multichoice, its items per row
             // a matter of layout.
             "multichoicegrid" => {
@@ -815,10 +824,10 @@ impl Vm {
             "hidemonpic" => {
                 return Ok(Some(Host::HideMonPic));
             }
+            // The music a script changes to: the map's own song is chosen by `music.rs`, so this is read and left.
             "playbgm" => {
-                let song = self.half(data)?;
+                let _song = self.half(data)?;
                 let _save = self.byte(data)?;
-                return Ok(Some(Host::Sound(song, false)));
             }
             "savebgm" => {
                 let _song = self.half(data)?;
@@ -1081,6 +1090,33 @@ mod tests {
             }
         }
         panic!("Rival script did not reach dotrainerbattle");
+    }
+
+    /// ScrCmd_playmoncry reads its species and its mode through VarGet: a script that passes a variable for each (as
+    /// FireRed's do for the species, and may for the mode) gets the variables' values.
+    #[test]
+    fn playmoncry_reads_its_species_and_its_mode_through_the_variables() {
+        let mut field = Data::source();
+        let core = crate::core::Data::source();
+        let opcode = |name: &str| field.handlers.iter().position(|h| h.strip_prefix("ScrCmd_") == Some(name)).unwrap_or_else(|| panic!("no {name}")) as u8;
+        let (cry, end) = (opcode("playmoncry"), opcode("end"));
+        let at = field.bytes.len() as u32;
+        // playmoncry VAR_0x8005, VAR_0x8004; playmoncry SPECIES 25 (a plain number), 1; end
+        field.bytes.extend([cry, 0x05, 0x80, 0x04, 0x80, cry, 25, 0, 1, 0, end]);
+        field.labels.insert("TestPlayCry".into(), at);
+        let mut state = State::new(&core, 42, 1234);
+        state.events.var_set(0x8005, 7).unwrap();
+        state.events.var_set(0x8004, 2).unwrap();
+        let mut vm = Vm::start(&field, "TestPlayCry").unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            match vm.run(&field, &core, &mut state, 64).unwrap() {
+                Step::End => break,
+                Step::Host(h) => seen.push(h),
+                Step::Budget => {}
+            }
+        }
+        assert_eq!(seen, [Host::PlayCry { species: 7, mode: 2 }, Host::PlayCry { species: 25, mode: 1 }]);
     }
 
     /// S-2: the commands the runner lacked, each reached in a FireRed script of the first part (with its arguments

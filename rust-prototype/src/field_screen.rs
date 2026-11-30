@@ -1326,6 +1326,9 @@ fn mirror(session: &Session, game: &mut firered_native_prototype::Game) {
         game.inventory.remove("ITEM_POTION");
     }
 }
+/// FLDEFF_POKECENTER_HEAL (include/constants/field_effects.h).
+const FLDEFF_POKECENTER_HEAL: u16 = 25;
+
 pub(super) fn update(
     mut field: ResMut<Field>,
     mut simulation: ResMut<Simulation>,
@@ -1337,6 +1340,7 @@ pub(super) fn update(
     mut battle: ResMut<super::battle_screen::Screen>,
     roamers: Res<super::roaming::Roamers>,
     team: Res<super::team_screen::Team>,
+    mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // Y-6: the scripts' texts say the save's names.
@@ -1819,6 +1823,23 @@ pub(super) fn update(
                     }
                 }
                 Host::WildBattle => {}
+                // `waitfanfare`: the table's length of the fanfare, on the sound player's clock (Z-3).
+                Host::WaitSound(_) => {
+                    if sound.sounds.fanfare_waiting() {
+                        return Ok(());
+                    }
+                }
+                Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL) => {
+                    if sound.sounds.heal_effect_waiting() {
+                        return Ok(());
+                    }
+                }
+                // `waitmoncry`: until the cry has sounded.
+                Host::WaitCry => {
+                    if sound.sounds.cry_waiting() {
+                        return Ok(());
+                    }
+                }
                 Host::Lock(_) => {
                     if field.actors.stepping(field.selected) {
                         return Ok(());
@@ -1952,7 +1973,41 @@ pub(super) fn update(
                             return Ok(());
                         }
                     }
-                    Host::Release(_) | Host::Sound(_, _) | Host::WaitSound(_) => {}
+                    Host::Release(_) => {}
+                    // The scripts' sounds (W-3, Z3): FireRed's own number, played by the sound player. A fanfare holds
+                    // the music and is waited for by `waitfanfare`; `waitse` does not wait (Z-7).
+                    Host::Sound(song, fanfare) => {
+                        if fanfare {
+                            sound.sounds.fanfare(song);
+                        } else {
+                            sound.sounds.effect_number(song);
+                        }
+                    }
+                    Host::WaitSound(fanfare) => {
+                        if fanfare && sound.sounds.fanfare_waiting() {
+                            field.waiting = Some(Host::WaitSound(true));
+                            return Ok(());
+                        }
+                    }
+                    Host::PlayCry { species, mode } => {
+                        sound.sounds.cry(species, firered_native_prototype::sound::CryMode::from_number(mode), 0);
+                    }
+                    Host::WaitCry => {
+                        if sound.sounds.cry_waiting() {
+                            field.waiting = Some(Host::WaitCry);
+                            return Ok(());
+                        }
+                    }
+                    // The Pokemon Center's heal (FLDEFF_POKECENTER_HEAL): a ball sound for each Pokemon, then the heal
+                    // fanfare; the nurse's script waits for it. Every other effect is read and left.
+                    Host::DoFieldEffect(FLDEFF_POKECENTER_HEAL) => sound.sounds.heal_effect(session.state.party.len().max(1)),
+                    Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL) => {
+                        if sound.sounds.heal_effect_waiting() {
+                            field.waiting = Some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL));
+                            return Ok(());
+                        }
+                    }
+                    Host::DoFieldEffect(_) | Host::WaitFieldEffect(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
@@ -2476,6 +2531,8 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     .insert_resource(Replay::new(false, Default::default(), false))
     .insert_resource(super::battle_screen::Screen::new(false))
     .insert_resource(super::roaming::Roamers::new(1))
+    // The sound player the update asks for (a test run's: it plays nothing and opens nothing).
+    .insert_resource(super::sound_device::SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
     .init_resource::<super::team_screen::Team>()
     .insert_resource(ButtonInput::<KeyCode>::default())
     .insert_resource(Time::<()>::default())
@@ -3027,6 +3084,22 @@ pub(super) fn replay(
         .expect("Field integration report");
     replay.active = false;
     exit.write(AppExit::Success);
+}
+
+/// The checks the game runs at its start with `--check` (and Setup's installed-game test runs on CI) build their own small
+/// app around `update`; a resource `update` asks for that they do not insert panics there, not in a test of `update`
+/// itself. This runs them in the whole test set, so such a miss is found before CI.
+#[cfg(test)]
+mod startup_check_tests {
+    #[test]
+    fn the_checks_the_game_starts_with_check_run() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        super::check_walking(&world).expect("walking encounters");
+        super::check_whiteout(&world).expect("whiteout");
+        if firered_native_prototype::engine::active().is_some() {
+            super::check_first_battle(&world).expect("the first battle");
+        }
+    }
 }
 
 #[cfg(test)]

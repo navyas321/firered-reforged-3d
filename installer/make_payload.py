@@ -177,7 +177,7 @@ def stage_import_tools():
     repo = STAGE / 'importer' / 'repo'
     tools = repo / 'rust-prototype' / 'tools'
     (tools / 'letsgo').mkdir(parents=True)
-    for name in ('import_battle_art.py', 'import_music.py'):
+    for name in ('import_battle_art.py', 'import_music.py', 'import_sound.py'):
         shutil.copy2(PROTO / 'tools' / name, tools / name)
     wanted = letsgo_files()
     for f in wanted:
