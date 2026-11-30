@@ -235,7 +235,7 @@ mod tests {
         std::fs::write(&rom, vec![1u8; 4096]).unwrap();
         remember_firered(&dir, &rom).unwrap();
         // Current: nothing to do.
-        firered_import(&dir, 4);
+        firered_import(&dir, 5);
         assert_eq!(ready(&dir), Ready::default());
         // Older recipe, same file: ready, no line.
         firered_import(&dir, 1);

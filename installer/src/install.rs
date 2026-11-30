@@ -609,6 +609,11 @@ fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<()
         cx.activity("Recording the music from your FireRed game", None);
         run_tool(&mut python_cmd(work, "tools/import_music.py"), cx, false)
             .map_err(|e| if e == CANCELLED { e } else { "Setup couldn't record the music from your FireRed file.".to_string() })?;
+        // W-3 (Z1, C1): FireRed's sound effects and fanfares, rendered, and its 388 cries, unpacked, into the music folder's
+        // `sound` folder, so the one copy below carries them.
+        cx.activity("Recording the sounds and cries from your FireRed game", None);
+        run_tool(&mut python_cmd(work, "tools/import_sound.py"), cx, false)
+            .map_err(|e| if e == CANCELLED { e } else { "Setup couldn't record the sounds from your FireRed file.".to_string() })?;
         let assets = repo.join("rust-prototype/assets");
         replace_dir(&assets.join("battle"), &dir.join("assets/battle"))?;
         replace_dir(&assets.join("music"), &dir.join("assets/music"))?;
