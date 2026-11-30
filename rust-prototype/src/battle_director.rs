@@ -1006,13 +1006,13 @@ mod tests {
         for side in [0u8, 1] {
             let mut p = Player::default();
             let old = BoxMon { side: usize::from(side), name: "BULBASAUR".into(), species: "Bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
-            p.boxes[usize::from(side)] = Some(old);
             let events = vec![
                 ShowEvent::ReturnToBall { side, ball: 4 },
                 ShowEvent::SwitchInAnim { side, name: "SKY".into(), species: "Pidgey".into(), level: 3, hp: 15, max: 15, status: 0, ball: 4 },
             ];
             p.begin(vec![Beat::Choose]);
             p.step(0.01, false, false);
+            p.boxes[usize::from(side)] = Some(old);
             p.chosen(turn_beats(&events, false, "", true));
             let mut recalled = false;
             let mut seen = Vec::new();
