@@ -1071,6 +1071,112 @@ mod tests {
         }
     }
 
+    /// D-371, part 10: Routes 12 to 15's kinds (the wild DITTO, the trainers' FARFETCH'D, HITMONCHAN, HITMONLEE,
+    /// MAGIKARP, WIGGLYTUFF) are battle-ready; the four routes' land tables start wild battles.
+    #[test]
+    fn routes_12_to_15_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Ditto", "Farfetchd", "Hitmonchan", "Hitmonlee", "Magikarp", "Wigglytuff"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+        let enc = Data::source();
+        let has = |k: &str, lo: u8, hi: u8| battle_ready(&core, &battle, k, lo, hi);
+        for m in ["route12", "route13", "route14", "route15"] {
+            assert!(roamable(m, enc.encounters.get(m).and_then(|e| e.land.as_ref()), has), "{m}");
+        }
+    }
+
+    /// D-371, part 11: the SAFARI ZONE's kinds (CHANSEY, PINSIR, TAUROS; its others were opened before) are
+    /// battle-ready, so every kind of each SAFARI area's land table is (the SAFARI ZONE stays out of roaming).
+    #[test]
+    fn safari_zone_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Chansey", "Pinsir", "Tauros"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+        let enc = Data::source();
+        for m in ["safari_zone_center", "safari_zone_east", "safari_zone_north", "safari_zone_west"] {
+            let table = enc.encounters.get(m).and_then(|e| e.land.as_ref()).unwrap();
+            assert!(table.slots.iter().all(|s| battle_ready(&core, &battle, &s.species, s.min_level, s.max_level)), "{m}");
+        }
+    }
+
+    /// D-371, part 12: SAFFRON CITY's and SILPH CO.'s trainers' kinds (ALAKAZAM, MR. MIME, NIDOQUEEN) are
+    /// battle-ready, ahead of those maps' import.
+    #[test]
+    fn saffron_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Alakazam", "Mr_Mime", "Nidoqueen"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+    }
+
+    /// D-371, part 13: Routes 19 and 20's and the SEAFOAM ISLANDS' kinds (the wild SEEL, DEWGONG, KRABBY, with
+    /// KINGLER; the trainers' CLOYSTER) are battle-ready, and so is every slot of the islands' land tables.
+    #[test]
+    fn seafoam_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Seel", "Dewgong", "Krabby", "Kingler", "Cloyster"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+        let enc = Data::source();
+        for (m, e) in enc.encounters.iter().filter(|(m, _)| m.starts_with("seafoam_islands")) {
+            if let Some(t) = e.land.as_ref() {
+                assert!(t.slots.iter().all(|s| battle_ready(&core, &battle, &s.species, s.min_level, s.max_level)), "{m}");
+            }
+        }
+    }
+
+    /// D-371, part 14: CINNABAR ISLAND's, the POKeMON MANSION's, Route 21's and the POWER PLANT's kinds (the trainers'
+    /// ARCANINE; the rest were opened before) are battle-ready, and every slot of the MANSION's and the POWER
+    /// PLANT's land tables is.
+    #[test]
+    fn cinnabar_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        assert!(battle_ready(&core, &battle, "Arcanine", 5, 60));
+        let enc = Data::source();
+        for (m, e) in enc.encounters.iter().filter(|(m, _)| m.starts_with("pokemon_mansion") || m.as_str() == "power_plant") {
+            if let Some(t) = e.land.as_ref() {
+                assert!(t.slots.iter().all(|s| battle_ready(&core, &battle, &s.species, s.min_level, s.max_level)), "{m}");
+            }
+        }
+    }
+
+    /// D-371, part 15: Routes 22 and 23's and VICTORY ROAD's trainers' kinds (EXEGGUTOR, GOLDUCK, LAPRAS, NIDOKING)
+    /// are battle-ready, and every slot of VICTORY ROAD's and Route 23's land tables is.
+    #[test]
+    fn victory_road_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Exeggutor", "Golduck", "Lapras", "Nidoking"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+        let enc = Data::source();
+        for (m, e) in enc.encounters.iter().filter(|(m, _)| m.starts_with("victory_road") || m.as_str() == "route23") {
+            if let Some(t) = e.land.as_ref() {
+                assert!(t.slots.iter().all(|s| battle_ready(&core, &battle, &s.species, s.min_level, s.max_level)), "{m}");
+            }
+        }
+    }
+
+    /// D-371, part 16: every one of Kanto's 151 kinds is battle-ready (the last 28: statics, gifts, fossils, prizes,
+    /// trades, stone and trade evolutions, MEWTWO and MEW).
+    #[test]
+    fn all_of_kanto_s_151_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        let names: Vec<String> = (1..=151u16)
+            .map(|n| core.ids.iter().find(|(k, v)| **v == n && k.starts_with("SPECIES_")).map(|(k, _)| k["SPECIES_".len()..].to_string()).unwrap())
+            .collect();
+        let not: Vec<&String> = names.iter().filter(|k| !battle_ready(&core, &battle, k, 5, 70)).collect();
+        assert!(not.is_empty(), "{not:?}");
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {

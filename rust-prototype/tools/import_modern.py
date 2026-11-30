@@ -22,6 +22,8 @@ PINNED = {
     'data/moves.ts': '7f7ca039190ebf3a86aa58f254e22d4b196857977781560d4c8d41a6c0ef6db2',
     'data/pokedex.ts': '5e572601f4700f99835845eee5cd3e53362e43d885e2753fcc32418f636b83ed',
     'data/typechart.ts': '9b4cd632118111e4f3154e2ad50e752e07463fbae655e85f44304101bd90b1ad',
+    # The abilities the later slices' kinds bring (D-376 step 3; FireRed has none of them), by the simulator's own rows.
+    'data/abilities.ts': 'e942ef6a75cdd50095f6b68c27e772ea91f2202714a30b04539ff17b7b93c065',
     # The moves Modern adds (MA-1, D-301): Let's Go's and Brilliant Diamond's learn lists, and the rule sets their
     # numbers inherit through (gen8bdsp from gen8; gen7letsgo from gen7, from gen8).
     'data/mods/gen7letsgo/learnsets.ts': 'ef2965eb8838794deb230c025323c8de4429f5ef5cd333e8cde07a7da4dcf8fc',
@@ -33,6 +35,18 @@ PINNED = {
 }
 # FireRed's last move (MOVE_PSYCHO_BOOST, include/constants/moves.h): the moves Modern adds are numbered above it.
 FIRERED_LAST = 354
+# The abilities the later slices need (planner's queue, 2026-11-30; D-376 step 3): the Mega kinds' eight and the Alolan
+# forms' nine. Each takes the simulator's own number, as an added move does (all above FireRed's last, 77, CLOUD NINE's
+# AIR LOCK); none is FireRed's.
+ADDED_ABILITIES = ('toughclaws', 'megalauncher', 'adaptability', 'noguard', 'parentalbond', 'aerilate', 'moldbreaker',
+                   'steadfast', 'gluttony', 'surgesurfer', 'snowcloak', 'tanglinghair', 'technician', 'furcoat',
+                   'poisontouch', 'frisk', 'cursedbody',
+                   # SIMPLE (D-356, SB-1 as amended): the same rule, its own number; SIMPLE BEAM's ability, built apart.
+                   'simple')
+# The engine holds an ability's number in a byte (battle::Mon.ability: u8): a number the type cannot hold stops the
+# import with this line, not a number that wraps in the game.
+ABILITY_NUMBER_MAX = 255
+FIRERED_ABILITIES_LAST = 77
 # A move with code of its own in the simulator (design BATTLE-modern-added-moves.md section 1, the count tool's rule).
 CODE = re.compile(r'\bon[A-Z]\w*\s*[(:]|\w*Callback\s*[(:]|\bcondition\s*:\s*\{')
 NUMBERS = ('num', 'name', 'basePower', 'accuracy', 'pp', 'type', 'category', 'priority', 'isNonstandard')
@@ -155,6 +169,21 @@ def added_moves(src, dex, species):
     return out
 
 
+def added_abilities(src):
+    """The added abilities (ADDED_ABILITIES) by the simulator's rows: id -> its number and name."""
+    rows_ = rows((src / 'data/abilities.ts').read_text(encoding='utf-8'))
+    out = {}
+    for sid in ADDED_ABILITIES:
+        row = rows_[sid]
+        num, name = int(field(row, 'num')), field(row, 'name').strip('"')
+        if num <= FIRERED_ABILITIES_LAST:
+            sys.exit(f'{sid}: number {num} is one of FireRed\'s')
+        if num > ABILITY_NUMBER_MAX:
+            sys.exit(f'{sid}: number {num} does not fit the engine\'s ability number (a byte, at most {ABILITY_NUMBER_MAX})')
+        out[sid] = {'num': num, 'name': name}
+    return out
+
+
 def added_id(name):
     """An added move's constant name, as FireRed names its own: MOVE_ and the name's words ("U-turn" -> MOVE_U_TURN)."""
     return 'MOVE_' + re.sub(r'[^A-Z0-9]+', '_', name.upper()).strip('_')
@@ -207,6 +236,9 @@ def fire_move_row(sid, row):
     tname = field(row, 'type').strip('"')
     # D-374 (design 2b): through a SUBSTITUTE by the simulator's own bypasssub flag (the sound moves), read under Modern.
     through = {'bypass_substitute': True} if 'bypasssub' in (field(row, 'flags') or '') else {}
+    # The pulse flag (WATER PULSE among FireRed's moves): MEGA LAUNCHER reads it under Modern.
+    if 'pulse' in (field(row, 'flags') or ''):
+        through['pulse'] = True
     return {
         **through,
         'showdown': sid,
@@ -303,10 +335,13 @@ def main():
     class_rows, class_left = class_a(src, added, fr['moves'])
     out.mkdir(parents=True, exist_ok=True)
     write(out / 'modern-class-a.json', document(class_rows, class_left).rstrip('\n'))
-    write(out / 'modern.json', json.dumps({'commit': COMMIT, 'moves': moves, 'species': species, 'type_chart': chart, 'added_moves': added}, indent=1, sort_keys=True))
+    abilities = added_abilities(src)
+    write(out / 'modern.json', json.dumps({'commit': COMMIT, 'moves': moves, 'species': species, 'type_chart': chart, 'added_moves': added,
+                                           'added_abilities': abilities}, indent=1, sort_keys=True))
     write(out / 'modern-provenance.json', json.dumps({
         'source': 'https://github.com/smogon/pokemon-showdown', 'commit': COMMIT, 'licence': 'MIT', 'files': hashes,
         'counts': {'moves': len(moves), 'species': len(species), 'type_chart_rows': len(chart), 'added_moves': len(added),
+                   'added_abilities': len(abilities),
                    'added_with_code': sum(1 for a in added.values() if a['code']),
                    'letsgo_level_up_kinds': sum(1 for s in species.values() if 'letsgo_level_up' in s),
                    'class_a_rows': len(class_rows), 'class_a_left': len(class_left)},

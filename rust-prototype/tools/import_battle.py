@@ -54,7 +54,28 @@ all_species_names = ['Charmander', 'Squirtle', 'Bulbasaur', 'Pidgey', 'Rattata',
                      # Routes 8 and 7 (nothing new) and CELADON CITY: the trainers' KANGASKHAN, TANGELA, VICTREEBEL, VILEPLUME.
                      'Kangaskhan', 'Tangela', 'Victreebel', 'Vileplume',
                      # The CYCLING ROAD (Routes 16 to 18): the wild DODUO and DODRIO, the trainers' MACHAMP and NINETALES.
-                     'Doduo', 'Dodrio', 'Machamp', 'Ninetales']
+                     'Doduo', 'Dodrio', 'Machamp', 'Ninetales',
+                     # Routes 12 to 15 (FUCHSIA CITY: nothing new): the wild DITTO, the trainers' FARFETCH'D, HITMONCHAN,
+                     # HITMONLEE, MAGIKARP and WIGGLYTUFF.
+                     'Ditto', 'Farfetchd', 'Hitmonchan', 'Hitmonlee', 'Magikarp', 'Wigglytuff',
+                     # The SAFARI ZONE: CHANSEY, PINSIR and TAUROS (its other kinds are open already).
+                     'Chansey', 'Pinsir', 'Tauros',
+                     # SAFFRON CITY and SILPH CO. (their maps come with the next world import, BL-3016): the trainers'
+                     # ALAKAZAM, MR. MIME and NIDOQUEEN.
+                     'Alakazam', 'Mr_Mime', 'Nidoqueen',
+                     # Routes 19 and 20 and the SEAFOAM ISLANDS: the wild SEEL, DEWGONG and KRABBY (with KINGLER), the
+                     # trainers' CLOYSTER.
+                     'Seel', 'Dewgong', 'Krabby', 'Kingler', 'Cloyster',
+                     # CINNABAR ISLAND and the POKeMON MANSION, Route 21 and the POWER PLANT: the trainers' ARCANINE.
+                     'Arcanine',
+                     # Routes 22 and 23 and VICTORY ROAD: the trainers' EXEGGUTOR, GOLDUCK, LAPRAS and NIDOKING.
+                     'Exeggutor', 'Golduck', 'Lapras', 'Nidoking',
+                     # The rest of Kanto's 151, tied to no area's tables or trainers: the statics, the gifts and fossils,
+                     # the GAME CORNER's prizes, the in-game trades, the stone and trade evolutions, MEWTWO and MEW.
+                     'Clefable', 'Psyduck', 'Poliwrath', 'Golem', 'Gengar', 'Scyther', 'Jynx', 'Electabuzz', 'Magmar',
+                     'Eevee', 'Vaporeon', 'Jolteon', 'Flareon', 'Porygon', 'Omanyte', 'Omastar', 'Kabuto', 'Kabutops',
+                     'Aerodactyl', 'Snorlax', 'Articuno', 'Zapdos', 'Moltres', 'Dratini', 'Dragonair', 'Dragonite',
+                     'Mewtwo', 'Mew']
 for name in all_species_names:
     b = block(species_text, 'SPECIES_' + name.upper())
     bases = [int(re.search(r'\.' + key + r' = (\d+)', b)[1]) for key in
