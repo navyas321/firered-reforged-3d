@@ -295,6 +295,12 @@ struct Capture {
     after: Option<f32>,
     /// The frame the picture was asked for.
     shot_frame: Option<u32>,
+    /// `--capture-frames <n>` (test only, BL-3105's moving side-by-side): n pictures instead of one, from the first
+    /// one's time, one every `--capture-every <seconds>` (default 1/15) of real time, saved as <path>-000.png and on.
+    frames: u32,
+    every: f32,
+    taken: u32,
+    next_at: f32,
 }
 #[derive(Component)]
 struct PlayerPart(Vec3);
@@ -844,6 +850,13 @@ fn main() {
     }
     let battle_smoke = args.iter().any(|a| a == "--battle-smoke");
     let mut battle = battle_screen::Screen::new(args.iter().any(|a| a == "--battle"));
+    // --battle-kinds <ours>,<foe> (test only, BL-3105's side-by-side): the fixture battle shows these two kinds' models
+    // (the name the stage draws by); nothing else of the battle changes.
+    if let Some(kinds) = args.iter().position(|a| a == "--battle-kinds").and_then(|i| args.get(i + 1)) {
+        for (i, k) in kinds.split(',').take(2).enumerate() {
+            battle.battle.mons[i].name = k.trim().to_uppercase();
+        }
+    }
     if args.iter().any(|a| a == "--battle-turns") {
         battle.active = true;
         battle
@@ -927,6 +940,10 @@ fn main() {
             // seconds to come out of the grass); otherwise on frame 160.
             after: args.iter().position(|a| a == "--capture-after").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()),
             shot_frame: None,
+            frames: args.iter().position(|a| a == "--capture-frames").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, 600),
+            every: args.iter().position(|a| a == "--capture-every").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(1. / 15.).max(0.01),
+            taken: 0,
+            next_at: 0.,
         })
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
         .add_systems(Update, gamepad::pad_smoke)
@@ -2051,7 +2068,20 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
         Some(secs) => time.elapsed_secs() >= secs && c.frame >= 160,
         None => c.frame == 160,
     };
-    if due && c.shot_frame.is_none() {
+    if c.frames > 1 {
+        // A sequence: one picture per `every` seconds of real time from the first, then the run ends as below.
+        if (due || c.taken > 0) && c.taken < c.frames && time.elapsed_secs() >= c.next_at {
+            let start = if c.taken == 0 { time.elapsed_secs() } else { c.next_at };
+            let base = c.path.clone().unwrap();
+            let path = format!("{}-{:03}.png", base.trim_end_matches(".png"), c.taken);
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+            c.taken += 1;
+            c.next_at = start + c.every;
+            if c.taken == c.frames {
+                c.shot_frame = Some(c.frame);
+            }
+        }
+    } else if due && c.shot_frame.is_none() {
         c.shot_frame = Some(c.frame);
         let path = c.path.clone().unwrap();
         commands
