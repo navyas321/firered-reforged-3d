@@ -1012,6 +1012,22 @@ mod tests {
         }
     }
 
+    /// D-371, part 6: Routes 9 and 10's trainers' kinds (CUBONE, LICKITUNG, RHYHORN, VENONAT, with MAROWAK, RHYDON,
+    /// VENOMOTH) are battle-ready; ROCK TUNNEL's land tables start wild battles.
+    #[test]
+    fn routes_9_and_10_kinds_can_battle() {
+        let battle = crate::battle::Data::source();
+        let core = crate::core::Data::source();
+        for k in ["Cubone", "Marowak", "Lickitung", "Rhyhorn", "Rhydon", "Venonat", "Venomoth"] {
+            assert!(battle_ready(&core, &battle, k, 5, 60), "{k}");
+        }
+        let enc = Data::source();
+        let has = |k: &str, lo: u8, hi: u8| battle_ready(&core, &battle, k, lo, hi);
+        for m in ["route9", "route10", "rock_tunnel_1f", "rock_tunnel_b1f"] {
+            assert!(roamable(m, enc.encounters.get(m).and_then(|e| e.land.as_ref()), has), "{m}");
+        }
+    }
+
     // Test 11: roamable is false for Tower floors, the Safari Zone and a table with a kind the battles lack.
     #[test]
     fn roamable_maps() {

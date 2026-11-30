@@ -10,7 +10,7 @@
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
 
 > [!IMPORTANT]
-> **This is a work in progress.** You can walk from Pallet Town to Fuchsia City, with wild battles from Route 1 to Route 11, and the story stops after your first rival battle. See [how far you can go today](#how-far-you-can-go-today).
+> **This is a work in progress.** You can walk from Pallet Town to Fuchsia City, with wild battles from Route 1 to Route 12, and the story stops after your first rival battle. See [how far you can go today](#how-far-you-can-go-today).
 >
 > **No game files are included.** To get the battle sprites, the music and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
