@@ -39,6 +39,14 @@ def char_extras(g, m, mat, texdir, base_tex):
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
 
+def char_extras_drawn(mat, m):
+    """Whether char_extras draws this material at all (a stencil-only pass and gas are left out)."""
+    shader = mat['shader'] or ''
+    if shader.startswith('PokeFireMask') or shader.startswith('PokeSmokeMask'):
+        return False
+    return not (shader.startswith('PokeFireCore') and any((x['shader'] or '').startswith('PokeSmokeMask') for x in m['materials']))
+
+
 def flame_texture(m, mat, texdir):
     """Let's Go draws a Pokemon's flame (Charmander's tail and the like) with a fire shader over a
     grey mask that the game has no counterpart for, so the flame mesh came out as a flat white
@@ -757,7 +765,33 @@ def travel_speed(a):
     (x0, _, z0), (x1, _, z1) = tr[0][1], tr[-1][1]
     return math.hypot(x1 - x0, z1 - z0) / max(1, a['frames'] - 1) * a['fps']
 
-def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None):
+# A person's or a thing's usual lowest point within this of its origin counts as on the floor: over the 62 people and
+# things of the 0.7.6 people table their feet sit 0 to 4 mm off their origin, which is how far a foot moves in a
+# standing clip; the faults were 4 cm (the item ball, centred on its origin), 10 cm (the old man lying in his sleep
+# clip) and 28 cm (the board).
+STAND_TOLERANCE_M = 0.005
+
+
+def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
+    """The usual lowest point of the drawn meshes (native units): the median over the clip (every frame, or about 60 of
+    a long one) of each moment's lowest vertex; the bind pose's lowest vertex for a model with no clip. groups: [(pos
+    array, cols)] of the meshes the model draws."""
+    if clip is None:
+        return float(min(pos[:, 1].min() for pos, _ in groups))
+    last = max(0, int(clip['frames']) - 1)
+    step = max(1, -(-last // 60))
+    lows = []
+    for f in range(0, last + 1, step):
+        lows.append(min(float((posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (11 in cols and 12 in cols) else pos)[:, 1].min())
+                        for pos, cols in groups))
+    return float(np.median(lows))
+
+
+def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
+            stand=False):
+    """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
+    its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
+    STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
     """clips: optional {glTF clip name: parsed gfbanm}; default finds trainer Idle/Walk/Run.
     target_height: optional height in tiles; overrides scale (used for battle previews).
     size_rule: optional function from the native height (metres at `scale`, first Idle frame, whole
@@ -1001,8 +1035,23 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         for i in range(9):
             _, every = pose(i * last / 8 if idle is not None else None)
             check_m.append(round(float(every[:, 1].max() - every[:, 1].min()) * scale, 3))
+    if stand and not (target_height or size_rule):
+        # D-318: a person or a thing stands its usual lowest point on the floor (the game stands its origin there).
+        drawn_groups = []
+        for grp in m['groups']:
+            if not kept(grp):
+                continue
+            mesh = m['meshes'][grp['mesh']]
+            if not any(char_extras_drawn(m['materials'][q['material']], m) for q in mesh['polys']):
+                continue
+            _, cols = decode_vertices(mesh)
+            drawn_groups.append((np.array([v[:3] for v in cols[0]], dtype=np.float64), cols))
+        if drawn_groups:
+            usual = usual_lowest(drawn_groups, bones, bind, ibm, skin_list, idle_anim)
+            if abs(usual * scale) > STAND_TOLERANCE_M:
+                lift = round(-usual * scale, 4)
     root = dict(name='letsgo_char', scale=[scale] * 3, children=roots + mesh_nodes)
-    if lift > 0:
+    if lift != 0:
         root['translation'] = [0.0, lift, 0.0]
     g.j['nodes'].append(root)
     g.j['scenes'][0]['nodes'] = [len(g.j['nodes']) - 1]

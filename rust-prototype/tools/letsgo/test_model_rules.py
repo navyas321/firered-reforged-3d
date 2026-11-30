@@ -80,6 +80,14 @@ def test_a_person_layer_is_baked_the_v073_way(monkeypatch=None):
     assert called == ['iris_baked_073', 'eye_layered'], called
 
 
+def table_packs():
+    """Every person's and thing's pack the people table names (people-models.json), as paths in ROMFS."""
+    import json, import_letsgo_trainers
+    table = json.load(open(import_letsgo_trainers.TABLE, encoding='utf8'))
+    packs = sorted({r['pack'] for r in import_letsgo_trainers.wanted(table).values() if r.get('pack')})
+    return [os.path.join(ROMFS, 'bin', 'archive', 'chara', 'data', 'ob' if p.startswith('ob') else 'tr', p + '.gfpak') for p in packs]
+
+
 def test_every_real_pack_is_told_apart():
     if not ROMFS or not os.path.isdir(ROMFS):
         try:
