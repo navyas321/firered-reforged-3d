@@ -9,10 +9,13 @@ use firered_native_prototype::{Cell, Map};
 
 /// FireRed's tree metatiles, per tileset (pret's folder names; presentation.rs draws a tree on the even cell of each
 /// 2x2 block of them). A metatile number above 639 is the map's second tileset's own: 0x2aa is a tree in Pallet
-/// Town's and something else in Cerulean City's (W2).
-pub const TREE_TILES: [(&str, &[u16]); 2] = [
+/// Town's and something else in Cerulean City's (W2). Viridian City's 0x2ba draws the same tree tiles on its top
+/// layer as Pallet Town's 0x2aa and the general tileset's 0x0e (tiles 0x6, 0x7, 0x16, 0x17), over other ground. The
+/// other outdoor tilesets' 0x2aa to 0x2ba draw no tree tiles (pokefirered data/tilesets, metatiles.bin).
+pub const TREE_TILES: [(&str, &[u16]); 3] = [
     ("primary/general", &[0x0e, 0x0f, 0x1c, 0x1d, 0x1e, 0x1f, 0x14, 0x15, 0x16, 0x17, 0x24, 0x25, 0x26, 0x27]),
     ("secondary/pallet_town", &[0x2aa, 0x2ab, 0x2b2, 0x2ba]),
+    ("secondary/viridian_city", &[0x2ba]),
 ];
 
 /// Whether a metatile number of this map shows a tree: read in the tileset it belongs to (`Map::tilesets`); for an
@@ -251,6 +254,29 @@ pub fn kit_doors(m: &Map, indoor: &dyn Fn(&str) -> bool) -> Vec<KitDoor> {
     out
 }
 
+/// The kit's stone block on a blocked cell (presentation.rs spawn_map_blocks): the building's own height on a map
+/// dressed with the kit alone.
+pub const KIT_BLOCK_HIGH: f32 = 0.5;
+
+/// WR-16: the walls of the porch an open entry tile makes. For each row of the door table whose entry tile is open
+/// ground, each of the tile's two faces that are neither the one crossed walking in nor the building's gets a wall
+/// (the entry tile and the side the face is on), unless a blocked cell is already beside it or the tile beside it is
+/// the same doorway (an open entry tile of the same door table walked into the same way: a wide doorway is one porch).
+pub fn porch_walls(m: &Map, doors: &[KitDoor]) -> Vec<(Cell, Cell)> {
+    let mut out = Vec::new();
+    for d in doors.iter().filter(|d| tile(m, d.cell.0, d.cell.1) != b'X') {
+        for side in [Cell(d.into.1, d.into.0), Cell(-d.into.1, -d.into.0)] {
+            let n = Cell(d.cell.0 + side.0, d.cell.1 + side.1);
+            let blocked = tile(m, n.0, n.1) == b'X';
+            let same = doors.iter().any(|e| e.cell == n && e.into == d.into && tile(m, n.0, n.1) != b'X');
+            if !blocked && !same {
+                out.push((d.cell, side));
+            }
+        }
+    }
+    out
+}
+
 /// The samples of a height grid (`cols` x `rows`, `res` per tile) where ground is drawn for a model's holes: each
 /// hole and the samples beside it (one sample round, so the new ground tucks under the model's own edge).
 pub fn hole_fill(holes: &[bool], cols: usize, rows: usize) -> Vec<bool> {
@@ -338,6 +364,44 @@ mod tests {
         }
         // Pallet Town's three are drawn by its own buildings (house and lab props); the kit maps' 119 by the table.
         assert!(rows >= 119, "{rows} rows");
+    }
+
+    /// WR-16 over every outdoor map: no open entry tile has a side face with nothing beside it and no wall.
+    #[test]
+    fn every_open_entry_tile_is_a_porch() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let indoor = |id: &str| world.map(id).indoor;
+        let (mut open, mut walls) = (0, 0);
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let table = kit_doors(m, &indoor);
+            let porch = porch_walls(m, &table);
+            walls += porch.len();
+            for d in table.iter().filter(|d| tile(m, d.cell.0, d.cell.1) != b'X') {
+                open += 1;
+                for side in [Cell(d.into.1, d.into.0), Cell(-d.into.1, -d.into.0)] {
+                    let n = Cell(d.cell.0 + side.0, d.cell.1 + side.1);
+                    let shut = tile(m, n.0, n.1) == b'X' || table.iter().any(|e| e.cell == n && e.into == d.into) || porch.contains(&(d.cell, side));
+                    assert!(shut, "{} {:?}: a free face to {:?} and no wall", m.id, d.cell, side);
+                }
+                // Never a wall on the face crossed walking in, nor on the building's.
+                assert!(!porch.iter().any(|(c, s)| *c == d.cell && (*s == d.into || *s == Cell(-d.into.0, -d.into.1))));
+            }
+        }
+        assert!(open > 0 && walls > 0, "{open} open entry tiles, {walls} walls");
+    }
+
+    #[test]
+    fn an_open_entry_tile_gets_walls_on_its_free_sides() {
+        // Row 1: open entry tiles (1, 1) and (2, 1), both walked into southward towards the building in row 2; (0, 1)
+        // is open ground, (3, 1) blocked. One wall: (1, 1)'s west face. None between the two (one doorway), none
+        // east of (2, 1) (blocked beside it).
+        let mut m = map(&["....", "...X", "XXXX"], vec![1, 1, 1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
+        m.behaviors[5] = 0x65;
+        m.behaviors[6] = 0x65;
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(0, 0), source_index: 0 };
+        m.warps = vec![warp(1, 1), warp(2, 1)];
+        let t = kit_doors(&m, &|_| true);
+        assert_eq!(porch_walls(&m, &t), vec![(Cell(1, 1), Cell(-1, 0))]);
     }
 
     #[test]

@@ -1241,7 +1241,19 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
     const HIGH: f32 = 1.1;
     const POST: f32 = 0.1;
     const DEEP: f32 = 0.16;
-    for d in super::world_fill::kit_doors(m, &|id| world.map(id).indoor) {
+    let doors = super::world_fill::kit_doors(m, &|id| world.map(id).indoor);
+    // WR-16: an open entry tile is the building's porch: a wall of the building's height on each free side face
+    // (world_fill::porch_walls), from the building's face to the doorway, inside the tile's edge.
+    const THICK: f32 = 0.12;
+    for (cell, side) in super::world_fill::porch_walls(m, &doors) {
+        let high = super::world_fill::KIT_BLOCK_HIGH;
+        let (x, z) = (cell.0 as f32 + side.0 as f32 * (0.5 - THICK / 2.), cell.1 as f32 + side.1 as f32 * (0.5 - THICK / 2.));
+        let y = ground.map_or(0., |g| g.at(x, z));
+        let scale = if side.0 != 0 { Vec3::new(THICK, high, 1.) } else { Vec3::new(1., high, THICK) };
+        c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
+            Transform::from_translation(Vec3::new(x, y + high / 2., z) + origin()).with_scale(scale)));
+    }
+    for d in doors {
         let (fx, fz) = d.face;
         let y = ground.map_or(0., |g| g.at(fx, fz));
         // Out of the building towards the player, and along the face.
@@ -1558,7 +1570,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                     // A fence cell: Let's Go's fence is laid along the whole run below.
                 } else if tile == b'X' && !covered && kit {
                     c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
-                        Transform::from_translation(p + Vec3::Y * (0.25 + lift(p.x, p.z)) + origin()).with_scale(Vec3::new(0.98, 0.5, 0.98))));
+                        Transform::from_translation(p + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2. + lift(p.x, p.z)) + origin())
+                            .with_scale(Vec3::new(0.98, super::world_fill::KIT_BLOCK_HIGH, 0.98))));
                 } else if tile == b'X' && !covered {
                     block(
                         c,
