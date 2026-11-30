@@ -1992,6 +1992,11 @@ pub struct Battle {
     /// 1/2 and always by stage. Only the comparison runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_crit: bool,
+    /// MB-5 (D-303, EM-9): recoil and drain as the newest games take them: rounded to the nearest (Showdown's
+    /// Math.round), DOUBLE-EDGE's share 33/100, STRUGGLE's a quarter of the user's most HP. Only the comparison
+    /// runner turns it on until 0.8.0 (D-308 2).
+    #[serde(default)]
+    pub modern_fractions: bool,
 }
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
@@ -2127,6 +2132,7 @@ impl Battle {
             split: false,
             modern_formula: false,
             modern_crit: false,
+            modern_fractions: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2203,6 +2209,7 @@ impl Battle {
             split: false,
             modern_formula: false,
             modern_crit: false,
+            modern_fractions: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2275,6 +2282,7 @@ impl Battle {
             split: false,
             modern_formula: false,
             modern_crit: false,
+            modern_fractions: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,

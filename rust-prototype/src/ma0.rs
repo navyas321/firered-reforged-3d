@@ -91,7 +91,8 @@ fn events(lines: &[String]) -> Vec<String> {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
             "-immune"
-        } else if l.contains("can't move") || l.contains("asleep") || l.contains("frozen solid") || l.contains("flinched") {
+        // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep).
+        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("frozen solid") || l.contains("flinched") {
             "cant"
         } else {
             continue;
@@ -121,6 +122,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.split = rules_modern(case);
     b.modern_formula = rules_modern(case);
     b.modern_crit = rules_modern(case);
+    b.modern_fractions = rules_modern(case);
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
@@ -161,6 +163,15 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
 
 #[cfg(test)]
 mod tests {
+    /// A Pokemon falling asleep is no event; a turn it sleeps through is one (the runner read "fell asleep!" as a
+    /// turn it could not move, which put a second "cant" on DREAM EATER's case and on SLEEP POWDER's first turn).
+    #[test]
+    fn falling_asleep_is_not_a_turn_lost() {
+        let lines = ["Wild PIDGEY
+fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
+        assert_eq!(super::events(&lines), ["cant"]);
+    }
+
     /// MB-3 on the engine's path: a case under Modern's rules plays the newest games' damage order. EMBER from
     /// CHARMANDER into BULBASAUR (same numbers and stats in both tables), the lowest roll: the simulator's generation 9
     /// leaves 76 HP (harness ember-low); FireRed's order, as the same case under FireRed's rules shows, 75.

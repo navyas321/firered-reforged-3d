@@ -1129,6 +1129,25 @@ fn critcalc(b: &mut Battle, r: &Run, item: u8) -> bool {
     b.rng.told("crit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % table[chance] == 0 && b.flags & 1 != 0
 }
 
+/// `dealt * num / den` rounded to the nearest, a half up (JavaScript's Math.round on a positive number).
+fn round_share(dealt: u16, num: i64, den: i64) -> i64 {
+    (2 * i64::from(dealt) * num + den) / (2 * den)
+}
+
+/// MB-5: the newest games' recoil (Showdown battle-actions.ts applyRecoilDamage, at least 1): STRUGGLE a quarter of
+/// the user's most HP; DOUBLE-EDGE and the other third-share moves 33/100 of what the hit took (moves.ts recoil
+/// [33, 100]); TAKE DOWN and the other quarter-share moves 1/4; each rounded to the nearest.
+fn recoil_share(move_id: &str, effect: u8, dealt: u16, max_hp: u16) -> i64 {
+    let share = if move_id == battle::STRUGGLE {
+        round_share(max_hp, 1, 4)
+    } else if effect == 38 {
+        round_share(dealt, 33, 100)
+    } else {
+        round_share(dealt, 1, 4)
+    };
+    share.max(1)
+}
+
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
 /// says whether it worked (STAT_CHANGE_WORKED) and where the script goes when an ability stops it. Nothing in a
 /// battle can set Mist or Protect yet, so their checks never stop a change.
@@ -1455,8 +1474,13 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         37 => return Ok(Then::Call("BattleScript_AtkDefDown")),
         59 => return Ok(Then::Call("BattleScript_SAtkDown2")),
         // RECOIL_25 (TAKE DOWN, STRUGGLE) and RECOIL_33 (DOUBLE-EDGE): a share of what the hit took, at least 1.
+        // MB-5 (b.modern_fractions): the newest games' share, rounded to the nearest (recoil_share).
         14 | 38 => {
-            r.damage = i64::from((r.hp_dealt / if effect == 14 { 4 } else { 3 }).max(1));
+            r.damage = if b.modern_fractions {
+                recoil_share(&r.move_id, effect, r.hp_dealt, b.mons[r.actor].stats[0])
+            } else {
+                i64::from((r.hp_dealt / if effect == 14 { 4 } else { 3 }).max(1))
+            };
             return Ok(Then::Call("BattleScript_MoveEffectRecoil"));
         }
         9 => {
@@ -2583,7 +2607,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_negativedamage (battle_script_commands.c): half the HP the hit took back, at least 1 (ABSORB,
             // MEGA DRAIN, GIGA DRAIN, LEECH LIFE, DREAM EATER).
-            "negativedamage" => r.damage = -(i64::from(r.hp_dealt / 2).max(1)),
+            // MB-5 (b.modern_fractions): half rounded to the nearest (Showdown battle.ts drain, generation 5 on).
+            "negativedamage" => r.damage = -(if b.modern_fractions { round_share(r.hp_dealt, 1, 2) } else { i64::from(r.hp_dealt / 2) }).max(1),
             // Cmd_setprotectlike (battle_script_commands.c 6221): the uses in a row start again unless the last
             // move tried was PROTECT, DETECT or ENDURE; it works when a draw is at most sProtectSuccessRates[uses]
             // and the user is not the turn's last to act (the draw is made either way). Past four uses FireRed
@@ -7991,6 +8016,24 @@ old {:?}", new.log, old.log);
         let none = battle::Move { category: None, ..mv };
         let err = physical(&b, &new_run(0, 0, "MOVE_UNLISTED".into(), none, false)).unwrap_err();
         assert!(err.contains("MOVE_UNLISTED") && err.contains("D-223"), "{err}");
+    }
+
+    /// MB-5 (D-303): recoil and drain rounded as the newest games round. TAKE DOWN's quarter of what the hit took,
+    /// from the simulator's generation 9 (RATTATA into PIDGEY; harness takedown high, low, crit): 78 -> 20, 66 -> 17,
+    /// 115 -> 29, where FireRed's rounding down gives 19, 16, 28; DOUBLE-EDGE 33/100; STRUGGLE a quarter of the most HP
+    /// (105 -> 26, harness mb2-struggle); half of what was drained, a half up; at least 1.
+    #[test]
+    fn modern_recoil_and_drain_round_to_the_nearest() {
+        for (dealt, want, firered) in [(78, 20, 19), (66, 17, 16), (115, 29, 28)] {
+            assert_eq!(recoil_share("MOVE_TAKE_DOWN", 14, dealt, 105), want);
+            assert_eq!(i64::from(dealt / 4), firered);
+        }
+        assert_eq!(recoil_share("MOVE_DOUBLE_EDGE", 38, 100, 105), 33);
+        assert_eq!(recoil_share("MOVE_DOUBLE_EDGE", 38, 50, 105), 17, "16.5 rounds up");
+        assert_eq!(recoil_share(battle::STRUGGLE, 14, 3, 105), 26, "STRUGGLE: a quarter of the most HP, not of the hit");
+        assert_eq!(recoil_share("MOVE_TAKE_DOWN", 14, 1, 105), 1, "at least 1");
+        assert_eq!(round_share(13, 1, 2), 7, "drain: 6.5 rounds up");
+        assert_eq!(round_share(12, 1, 2), 6);
     }
 
     /// MB-4 (D-303): a critical hit's chance by stage. With Modern's critical hits the same stages (FOCUS ENERGY two, a
