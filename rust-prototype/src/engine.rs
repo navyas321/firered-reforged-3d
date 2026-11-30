@@ -635,6 +635,8 @@ fn compare(op: &str, x: usize, y: usize) -> Option<bool> {
 
 /// The script state of one move.
 struct Run {
+    /// MA-3 part 1: an added trapping move's place in gTrappingMoves (Modern's table), so its own line is chosen.
+    trap_chooser: Option<usize>,
     pc: usize,
     stack: Vec<usize>,
     actor: usize,
@@ -1459,8 +1461,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             };
             b.mons[e].status2 |= count << 13;
             b.wrapped_move[e] = Some(r.move_id.clone());
-            const TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SPIN", "MOVE_CLAMP", "MOVE_WHIRLPOOL", "MOVE_SAND_TOMB"];
-            r.chooser = TRAPPING.iter().position(|m| *m == r.move_id).unwrap_or(TRAPPING.len() - 1).min(TRAPPING.len() - 1);
+            const TRAPPING: [&str; 6] = crate::battle_data::FIRERED_TRAPPING;
+            // MA-3 part 1: an added trapping move (Modern's gTrappingMoves) says its own line.
+            r.chooser = r.trap_chooser.unwrap_or_else(|| TRAPPING.iter().position(|m| *m == r.move_id).unwrap_or(TRAPPING.len() - 1).min(TRAPPING.len() - 1));
             return Ok(Then::Call("BattleScript_MoveEffectWrap"));
         }
         // THRASH: locked into the move for two or three turns (one draw), then confused by fatigue (end of turn).
@@ -1569,6 +1572,7 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     let pc = *data.labels.get(script).ok_or_else(|| format!("no label {script}"))?;
     let mv = move_of(data, &move_id)?;
     let mut r = new_run(pc, actor, move_id, mv, foe_moves_later);
+    r.trap_chooser = data.string_tables.get("gTrappingMoves").and_then(|t| t.iter().position(|m| *m == r.move_id));
     // GetMoveTarget (battle_util.c): a MOVE_TARGET_USER move's target is its user (REST's sleep check reads it).
     if data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER") {
         r.foe = actor;
@@ -1619,6 +1623,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         eff: 1 - actor,
         chooser: 0,
         foe_moves_later,
+        trap_chooser: None,
         stat: (0, 0),
         buff1: String::new(),
         buff2: String::new(),
@@ -1818,7 +1823,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         && b.mons[t].hp != 0
                         && r.out.damage != 0
                         && r.out.result & NO_EFFECT == 0
-                        && r.mv.move_type == 10
+                        && (r.mv.move_type == 10 || data.moves.get(&r.move_id).is_some_and(|m| m.thaws_target))
                     {
                         b.mons[t].status &= !(1 << 5);
                         shown = true;
@@ -2175,6 +2180,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.mv.effect.as_str(),
                     "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE"
                 );
+                // MA-3 part 1: a move that breaks PROTECT (the row's breaks_protect: FEINT) lifts it here, where PROTECT
+                // would stop the move, and says so; the move goes on.
+                if b.protected[r.foe] && r.foe != actor && data.moves.get(&r.move_id).is_some_and(|m| m.breaks_protect) {
+                    // The newest games also end the target's PROTECT run (Showdown hitStepBreakProtect, generation 6
+                    // on: the stall volatile deleted), so its next PROTECT has full odds.
+                    b.protected[r.foe] = false;
+                    b.protect_uses[r.foe] = 0;
+                    say(b, data, "STRINGID_MODERN_FELL_FOR_FEINT", &r)?;
+                }
                 if protected_from(b, data, &r)
                     && (r.move_id != "MOVE_CURSE" || b.mons[actor].types.contains(&7))
                     && (!two_turns || b.mons[actor].status2 & (1 << 12) != 0)
@@ -2306,8 +2320,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "critcalc" => {
-                let item = crate::engine_items::crit_stages(built_held(b, data, actor).as_ref(), &b.mons[actor].species);
-                r.out.critical = critcalc(b, &r, item);
+                // MA-3 part 1: a sure critical hit (the row's will_crit) draws nothing; BATTLE ARMOR and SHELL ARMOR
+                // still stop it, as they stop critcalc's.
+                if data.moves.get(&r.move_id).is_some_and(|m| m.will_crit) {
+                    r.out.critical = !matches!(b.mons[r.foe].ability, 4 | 75) && b.flags & 1 != 0;
+                } else {
+                    let item = crate::engine_items::crit_stages(built_held(b, data, actor).as_ref(), &b.mons[actor].species);
+                    r.out.critical = critcalc(b, &r, item);
+                }
             }
             // Cmd_typecalc: damagecalc has applied the type already (typed_damage_as); what is left is its result
             // flags for a move without damagecalc (THUNDER WAVE), and LEVITATE against a GROUND move.
@@ -2387,6 +2407,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 // only, D-275). The formula then reads copies with those stats.
                 let (ah, dh) = (built_held(b, data, actor), built_held(b, data, r.foe));
                 let (mut atk, mut def) = (b.mons[actor].clone(), b.mons[r.foe].clone());
+                // MA-3 part 1: the row's other stats (Modern's added moves). FOUL PLAY: the target's ATTACK and its
+                // stage, the user's own items and abilities still applied to it; PSYSHOCK: a special move against
+                // DEFENSE and its stage. Raw stats, before the items, as the simulator's stat reads.
+                if let Some(row) = data.moves.get(&r.move_id) {
+                    if row.offensive_pokemon.as_deref() == Some("target") {
+                        (atk.stats[1], atk.stats[4]) = (def.stats[1], def.stats[4]);
+                        (atk.stages[0], atk.stages[3]) = (def.stages[0], def.stages[3]);
+                    }
+                    if row.defensive_stat.as_deref() == Some("def") {
+                        def.stats[5] = def.stats[2];
+                        def.stages[4] = def.stages[1];
+                    }
+                }
                 let (attack, sp_attack) = crate::engine_items::type_boost(ah.as_ref(), r.mv.move_type, atk.stats[1], atk.stats[4]);
                 let held_stats = crate::engine_items::Stats { attack, defense: def.stats[2], sp_attack, sp_defense: def.stats[5] };
                 let s = crate::engine_items::stat_items((ah.as_ref(), &atk.species), (dh.as_ref(), &def.species), false, held_stats);
@@ -7081,6 +7114,64 @@ old {:?}", new.log, old.log);
         let flat: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
         assert!(flat.iter().any(|l| l == "BULBASAUR used DRAIN PUNCH!"), "{flat:?}");
         assert_eq!(flat.last().map(String::as_str), Some("Foe CHARMANDER had its energy drained!"), "{flat:?}");
+    }
+
+    /// MA-3 part 1 (MM-5): five Modern-only row fields read at FireRed's own commands, and INFESTATION's own trap line.
+    /// FROST BREATH is always critical with no roll; FEINT lifts PROTECT, says so and hits; FOUL PLAY uses the target's
+    /// ATTACK (a stronger target takes more); PSYSHOCK hits a special move against DEFENSE (more DEFENSE, less damage);
+    /// SCALD thaws a frozen target; INFESTATION traps with its own line. FireRed's own table carries none of the fields
+    /// and is left as it was by them.
+    #[test]
+    fn class_b_row_fields_are_read_at_firered_s_own_commands() {
+        let (d, fire) = data();
+        assert!(fire.moves.values().all(|m| !m.will_crit && !m.breaks_protect && m.defensive_stat.is_none()
+            && m.offensive_pokemon.is_none() && !m.thaws_target && m.trap_line.is_none()));
+        assert!(!fire.string_tables.contains_key("gTrappingMoves") && !fire.strings.contains_key("STRINGID_MODERN_FELL_FOR_FEINT"));
+        let (d, all) = (d.with_modern_numbers().unwrap(), fire.with_modern_numbers().unwrap());
+        let go = |m: &str, foe_move: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 6);
+            (b.flags, b.split) = (3, true);
+            b.mons[0] = mon(&d, "Bulbasaur", 40, &[m], &all);
+            b.mons[1] = mon(&d, "Charmander", 30, &[foe_move], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let flat: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            (b, flat)
+        };
+        // FROST BREATH: critical without the critical roll being asked (the roll is told "no critical hit").
+        // Told "no critical hit" for any critical roll: a critical hit shows that none was drawn.
+        battle::tell(serde_json::Map::from_iter([
+            ("crit".to_string(), serde_json::json!(false)),
+            ("hit".to_string(), serde_json::json!(true)),
+            ("damage".to_string(), serde_json::json!("high")),
+        ]));
+        let (b, log) = go("MOVE_FROST_BREATH", "MOVE_GROWL", &|_| {});
+        let _ = battle::untell();
+        assert!(log.iter().any(|l| l == "A critical hit!"), "{log:?}");
+        assert!(b.mons[1].hp < 999);
+        // FEINT through PROTECT: the line, the hit, PROTECT gone.
+        let (b, log) = go("MOVE_FEINT", "MOVE_GROWL", &|b| b.protected[1] = true);
+        assert!(log.iter().any(|l| l == "Foe CHARMANDER fell for the FEINT!"), "{log:?}");
+        assert!(b.mons[1].hp < 999 && !b.protected[1], "{log:?}");
+        let (b, _) = go("MOVE_FEINT", "MOVE_GROWL", &|b| (b.protected[1], b.protect_uses[1]) = (true, 2));
+        assert_eq!(b.protect_uses[1], 0, "the PROTECT run ends with it");
+        // FOUL PLAY: the target's ATTACK decides; a stronger target takes more.
+        let (weak, _) = go("MOVE_FOUL_PLAY", "MOVE_GROWL", &|b| b.mons[1].stats[1] = 20);
+        let (strong, _) = go("MOVE_FOUL_PLAY", "MOVE_GROWL", &|b| b.mons[1].stats[1] = 200);
+        assert!(999 - strong.mons[1].hp > 999 - weak.mons[1].hp);
+        // PSYSHOCK: special, against DEFENSE: more DEFENSE, less damage; SP. DEF does not matter.
+        let (soft, _) = go("MOVE_PSYSHOCK", "MOVE_GROWL", &|b| (b.mons[1].stats[2], b.mons[1].stats[5]) = (20, 300));
+        let (hard, _) = go("MOVE_PSYSHOCK", "MOVE_GROWL", &|b| (b.mons[1].stats[2], b.mons[1].stats[5]) = (300, 20));
+        assert!(999 - soft.mons[1].hp > 999 - hard.mons[1].hp);
+        // SCALD thaws a frozen target.
+        let (b, log) = go("MOVE_SCALD", "MOVE_GROWL", &|b| b.mons[1].status = 1 << 5);
+        assert_eq!(b.mons[1].status & (1 << 5), 0, "{log:?}");
+        // INFESTATION: trapped, with its own line.
+        let (b, log) = go("MOVE_INFESTATION", "MOVE_GROWL", &|_| {});
+        assert!(log.iter().any(|l| l == "Foe CHARMANDER was infested by BULBASAUR!"), "{log:?}");
+        assert_ne!(b.mons[1].status2 & (0b111 << 13), 0);
     }
 
     /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)
