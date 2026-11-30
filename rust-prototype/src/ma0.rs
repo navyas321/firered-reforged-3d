@@ -264,7 +264,10 @@ fn events(lines: &[String]) -> Vec<String> {
             // MIRROR MOVE with nothing to copy (STRINGID_MIRRORMOVEFAILED, E-1b).
             || l.contains("MIRROR MOVE failed")
             // OBLIVIOUS against ATTRACT ("prevents romance", STRINGID_PKMNPREVENTSROMANCEWITH): the simulator's gen3 "-fail".
-            || l.contains("prevents romance") {
+            || l.contains("prevents romance")
+            // Batch 4: CLEAR BODY ("prevents stat loss!") and HYPER CUTTER ("prevents ATTACK loss!"): the simulator's
+            // "-fail ... unboost [from] ability".
+            || (l.contains("prevents") && l.contains(" loss!")) {
             "-fail"
         } else if l.contains("doesn't affect") || l.contains("It doesn't affect")
             // An ability that stops the move (D-376): LEVITATE's "makes GROUND moves miss" (B_MSG_GROUND_MISS) and
@@ -274,7 +277,9 @@ fn events(lines: &[String]) -> Vec<String> {
             // ineffective!"): the simulator's "-immune".
             || l.contains(" useless!") || l.contains(" ineffective!")
             // Batch 3: LIMBER and OWN TEMPO ("prevents paralysis", "prevents confusion").
-            || l.contains("prevents paralysis") || l.contains("prevents confusion") {
+            || l.contains("prevents paralysis") || l.contains("prevents confusion")
+            // Batch 4: INSOMNIA ("stayed awake using") and IMMUNITY ("prevents poisoning").
+            || l.contains("stayed awake using") || l.contains("prevents poisoning") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
         // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).
