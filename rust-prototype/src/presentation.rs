@@ -983,7 +983,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
 /// resolution, which follows FireRed's ledge rows; Let's Go's soil on FireRed's path cells, its grass on the
 /// rest, and its cliff on every steep face (the terrace faces at the ledges, and their sides by a ramp).
 fn spawn_own_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3]) {
-    spawn_ground(c, a, meshes, m, g, None, 0., tint);
+    spawn_ground(c, a, meshes, m, g, None, 0., tint, &|_, _| None);
 }
 /// WR-8: how the kit grass is tinted at a point of map `id` so the same ground looks the same across a seam. A map
 /// drawn by its own model tints the ground drawn for its holes with its own ground's look along the nearest edge
@@ -1024,7 +1024,7 @@ pub(super) fn ground_tint(world: &firered_native_prototype::World, scenery: &mod
 /// The ground of FireRed's cells as `spawn_own_ground` draws it, only on the samples `only` names (all when None),
 /// `down` tiles lower (BL-3103: under a model's own ground edge, a hair lower so the two never fight).
 #[allow(clippy::too_many_arguments)]
-fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3]) {
+fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, only: Option<&[bool]>, down: f32, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     /// A quad rising more than this (tiles) across its corners is a face.
     const STEEP: f32 = 0.2;
     let step = 1. / g.res();
@@ -1052,7 +1052,14 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
                 if i + 1 == nx { x1 += SKIRT }
                 if j + 1 == nz { z1 += SKIRT }
             }
-            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, g.at(x, z) - down, z));
+            // Past the map's edge a corner takes the neighbour's ground there (WR-9): the ground drawn for a model's
+            // holes comes down to meet it, leaving no slit under a raised edge.
+            let (wf, hf) = (m.width() as f32 - 0.5, m.height() as f32 - 0.5);
+            let height = |x: f32, z: f32| {
+                let outside = x < -0.5 || z < -0.5 || x > wf || z > hf;
+                (if outside { beyond(x, z) } else { None }).unwrap_or_else(|| g.at(x, z))
+            };
+            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, height(x, z) - down, z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             let k = if rise > STEEP { 2 } else { 0 };
@@ -1110,13 +1117,13 @@ fn spawn_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firere
 }
 /// BL-3103: where the area's own model has no ground (past its edge, short of the map's), the ground is drawn
 /// from the height map, one sample round each hole so it tucks under the model's edge.
-fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3]) {
+fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
     if g.holes.is_empty() {
         return;
     }
     let cols = g.columns();
     let fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
-    spawn_ground(c, a, meshes, m, g, Some(&fill), 0.012, tint);
+    spawn_ground(c, a, meshes, m, g, Some(&fill), 0.012, tint, beyond);
 }
 /// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
 /// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
@@ -1814,7 +1821,13 @@ pub(super) fn rebuild(
             // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).
             if lg && kit.ready {
                 if let (false, Some(g)) = (overlay, ground) {
-                    spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint);
+                    // The ground of the map beside this one at a point of this map's frame.
+                    let beyond = |x: f32, z: f32| {
+                        cell_anywhere(&s.world, &maps, x + o.x, z + o.z)
+                            .filter(|(n, _, _)| n.id != *id)
+                            .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z))
+                    };
+                    spawn_hole_ground(&mut c, &a, &mut meshes, map, g, &tint, &beyond);
                 }
                 spawn_fillers(&mut c, &a, map, ground, overlay);
                 if let (true, Some(g)) = (own, ground) {
