@@ -71,6 +71,8 @@ pub(super) struct StyleSheet {
     dex: Vec<String>,
     dex_at: usize,
     dex_ready: Option<u32>,
+    /// The frame the model's own check of its view was done (FT-9's proof).
+    dex_checked: Option<u32>,
     dex_notes: Vec<serde_json::Value>,
 }
 
@@ -405,6 +407,7 @@ pub(super) fn drive(
             let next = |sheet: &mut StyleSheet| {
                 sheet.dex_at += 1;
                 sheet.dex_ready = None;
+                sheet.dex_checked = None;
                 sheet.frames = 0;
             };
             let Some(id) = session.data.ids.get(&format!("SPECIES_{}", key.to_uppercase())).copied() else {
@@ -429,13 +432,22 @@ pub(super) fn drive(
                 }
                 return;
             };
-            let ready = *sheet.dex_ready.get_or_insert(sheet.frames);
-            if sheet.frames == ready + SETTLE_DEX {
+            // Shown: the frames from opening the page to the model being drawn (FT-9: as before it, no wait).
+            let shown_at = *sheet.dex_ready.get_or_insert(sheet.frames);
+            // Then the model's own check over its motion (dex_model.rs), then the picture, after it turns from the front.
+            if !live.checked_done {
+                return;
+            }
+            let checked = *sheet.dex_checked.get_or_insert(sheet.frames);
+            if sheet.frames == checked + SETTLE_DEX {
                 let file = format!("dex-{key}.png");
                 c.spawn(Screenshot::image(handle)).observe(save_to_disk(dir.join(&file)));
-                sheet.dex_notes.push(dex_check(&key, &file, &live.checked));
+                let mut note = dex_check(&key, &file, &live.checked);
+                note["frames_to_shown"] = serde_json::json!(shown_at.saturating_sub(1));
+                note["framed_by_envelope"] = serde_json::json!(live.framed_by_envelope());
+                sheet.dex_notes.push(note);
             }
-            if sheet.frames >= ready + SETTLE_DEX + SAVE_WAIT {
+            if sheet.frames >= checked + SETTLE_DEX + SAVE_WAIT {
                 next(sheet);
             }
         }

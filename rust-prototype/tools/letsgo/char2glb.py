@@ -751,6 +751,28 @@ def portrait_moment(m, bones, bind, idle):
     return most_level_moment(bones, bind, idle) if is_pokemon_model(m) else None
 
 
+def in_place(clip):
+    """A clip as the model file plays it: the Origin joint's travel across the ground taken out (its x and z), as the
+    clips are written into the file."""
+    o = clip['bones'].get('Origin')
+    if not o or not o.get('trans'):
+        return clip
+    trans = [(f, (0.0, v[1], 0.0)) for f, v in o['trans']]
+    return dict(clip, bones=dict(clip['bones'], Origin=dict(o, trans=trans)))
+
+
+def turn_envelope(shapes, scale, lift):
+    """FT-9: the cylinder a model turning about its own vertical axis stays inside over its idle: from every frame's
+    posed vertices (model units, the model's origin on the axis), the largest distance from the axis and the lowest
+    and highest point, in metres as the model is drawn (times `scale`, raised by `lift`)."""
+    if not shapes:
+        return None
+    pts = np.vstack(shapes)
+    return dict(radius_m=round(float(np.hypot(pts[:, 0], pts[:, 2]).max()) * scale, 4),
+                low_m=round(float(pts[:, 1].min()) * scale + lift, 4),
+                high_m=round(float(pts[:, 1].max()) * scale + lift, 4))
+
+
 def travel_speed(a):
     tr = (a['bones'].get('Origin') or {}).get('trans')
     if not tr or len(tr) < 2: return 0.0
@@ -903,6 +925,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     float_m = 0.0
     check_m = []
     portrait = None
+    envelope = None
     if clips.get('Idle') is not None:
         a = clips['Idle'][0]
         idle_s = round(max(1, a['frames'] - 1) / float(a['fps']), 4)
@@ -1001,6 +1024,17 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         for i in range(9):
             _, every = pose(i * last / 8 if idle is not None else None)
             check_m.append(round(float(every[:, 1].max() - every[:, 1].min()) * scale, 3))
+        # FT-9, a Pokemon-only rule (MR-8): the turning envelope of the idle the POKeDEX page plays, every frame of it,
+        # posed as the model file plays it (the root's travel across the ground taken out, as the clips are written).
+        if is_pokemon_model(m):
+            clip = in_place(idle[0]) if idle is not None else None
+            shapes = []
+            for f in (range(0, last + 1) if idle is not None else [None]):
+                every = [posed(pos, cols, bones, bind, ibm, skin_list, clip, f) if (clip is not None and 11 in cols and 12 in cols) else pos
+                         for pos, cols, _, shown in groups if shown]
+                if every:
+                    shapes.append(np.vstack(every))
+            envelope = turn_envelope(shapes, scale, lift)
     root = dict(name='letsgo_char', scale=[scale] * 3, children=roots + mesh_nodes)
     if lift > 0:
         root['translation'] = [0.0, lift, 0.0]
@@ -1040,7 +1074,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
-                walk_touch_m=walk_touch, field_low_m=field_low, portrait=portrait, eye_pairs=pair_report)
+                walk_touch_m=walk_touch, field_low_m=field_low, portrait=portrait, envelope=envelope, eye_pairs=pair_report)
 
 if __name__ == '__main__':
     a = sys.argv[1:]

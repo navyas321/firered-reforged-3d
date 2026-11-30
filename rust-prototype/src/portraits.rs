@@ -314,14 +314,16 @@ pub(super) fn at_edge(b: [u32; 4]) -> bool {
     b[0] == 0 || b[1] == 0 || b[2] + 1 >= SIZE || b[3] + 1 >= SIZE
 }
 
-/// FT-9: the first, wide view of a model that turns about the vertical axis through `axis`: aimed on the axis at the
-/// middle height of the meshes' resting boxes and the posed parts together, its height twice the larger of their
-/// half height and their farthest reach from the axis, over `FIRST_FILL` (every turn stays inside it).
-pub(super) fn turning_first_view(axis: Vec3, rest: (Vec3, Vec3), posed: (Vec3, Vec3)) -> (Vec3, f32) {
-    let (lo, hi) = (rest.0.min(posed.0), rest.1.max(posed.1));
-    let reach = [lo.x - axis.x, hi.x - axis.x].iter().map(|x| x.abs()).fold(0f32, f32::max).hypot([lo.z - axis.z, hi.z - axis.z].iter().map(|z| z.abs()).fold(0f32, f32::max));
-    let half = (hi.y - lo.y) / 2.;
-    (Vec3::new(axis.x, (lo.y + hi.y) / 2., axis.z), (2. * reach.max(half)).max(0.1) / FIRST_FILL)
+/// FT-9: the POKeDEX's view of a model that turns about the vertical axis through `axis` and stays inside the cylinder
+/// of `radius` from `low` to `high` (the import's turning envelope): aimed on the axis at the cylinder's middle height,
+/// the cylinder's outline as the camera sees it (its width 2 x radius; its height the side's, foreshortened by the
+/// camera's tilt, plus the top and bottom circles' depth) filling `fill` of the picture's side.
+pub(super) fn cylinder_view(axis: Vec3, radius: f32, low: f32, high: f32, fill: f32) -> (Vec3, f32) {
+    let forward = -VIEW.normalize();
+    let right = forward.cross(Vec3::Y).normalize();
+    let up = right.cross(forward).normalize();
+    let tall = (high - low) * up.y.abs() + 2. * radius * Vec2::new(up.x, up.z).length();
+    (Vec3::new(axis.x, (low + high) / 2., axis.z), (2. * radius).max(tall).max(0.05) / fill)
 }
 
 /// Where the camera should aim and how high its view should be so a drawn box measured at (aim, span) becomes
@@ -610,15 +612,14 @@ mod tests {
         assert!(rest_outside > 0 && rest_outside < cases, "the sweep holds models whose rest box is wholly outside their second view ({rest_outside} of {cases})");
     }
 
-    /// FT-9: the POKeDEX's turning, idling model. Whatever its shape, its float and how far it sits off the turn axis,
-    /// the first view holds it at every measured moment; the view set from the measured moments together holds it at
-    /// every one of 64 turns x 16 idle moments (four times as fine as measured each way), centred to a twentieth, the
-    /// motion's box filling six to nine tenths.
+    /// FT-9: the POKeDEX's turning, idling model, framed from the import's turning envelope. Whatever its shape, its
+    /// float and how far it sits off the turn axis: at every one of 64 turns x 16 idle moments it is whole, and the box
+    /// of the 8 x 8 moments the style sheet's check measures is centred to a twentieth vertically and fills six to nine
+    /// tenths in its larger dimension.
     #[test]
-    fn a_turning_idling_model_stays_whole_centred_and_filling() {
+    fn a_turning_idling_model_is_framed_by_its_cylinder() {
         use super::super::dex_model::{ANGLES, DEX_FILL, IDLE_MOMENTS};
         let axis = Vec3::new(4000., 0., 4000.);
-        let eye = VIEW.normalize();
         for h in [0.2_f32, 0.5, 1., 2.2] {
             for (w, d) in [(0.3, 0.3), (1., 0.5), (3., 1.), (0.5, 3.)] {
                 for lift in [0., 0.5, 1.65, 3.] {
@@ -632,37 +633,27 @@ mod tests {
                             corners(Vec3::new(side * w - w / 2., 0., -d / 2.), Vec3::new(side * w + w / 2., h, d / 2.))
                                 .into_iter().map(|p| axis + q * (p + Vec3::Y * (lift * h + bob))).collect()
                         };
-                        let rest = (axis + Vec3::new(side * w - w / 2., 0., -d / 2.), axis + Vec3::new(side * w + w / 2., h, d / 2.));
-                        let middle = axis + Vec3::new(side * w, lift * h + h / 2., 0.);
-                        let (aim, mut span) = turning_first_view(axis, rest, (axis.min(middle), axis.max(middle)));
-                        // As dex_model.rs does: a measure that runs to the first view's edge is taken again twice as wide.
-                        let mut union = None;
-                        for widen in 0.. {
-                            assert!(widen < 4, "{what}: still cut in the first view after widening it {widen} times");
-                            union = None;
-                            for k in 0..IDLE_MOMENTS * ANGLES {
-                                let (t, turn) = (((k % IDLE_MOMENTS) as f32) / IDLE_MOMENTS as f32, std::f32::consts::TAU * (k / IDLE_MOMENTS) as f32 / ANGLES as f32);
-                                union = merge_box(union, Some(drawn_in(&posed(t, turn), aim, span).0));
-                            }
-                            if !at_edge(union.unwrap()) {
-                                break;
-                            }
-                            span *= 2.;
-                        }
-                        let (aim2, span2) = reframe_to(aim, span, eye, union.unwrap(), DEX_FILL);
-                        let mut shown = None;
+                        // The import's measure: every frame of the idle (here 32), unturned.
+                        let pts: Vec<Vec3> = (0..32).flat_map(|i| posed(i as f32 / 32., 0.)).collect();
+                        let radius = pts.iter().map(|p| Vec2::new(p.x - axis.x, p.z - axis.z).length()).fold(0f32, f32::max);
+                        let (low, high) = pts.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
+                        let (aim, span) = cylinder_view(axis, radius, low, high, DEX_FILL);
                         for k in 0..64 * 16 {
                             let (t, turn) = ((k % 16) as f32 / 16., std::f32::consts::TAU * (k / 16) as f32 / 64.);
-                            let (b, whole) = drawn_in(&posed(t, turn), aim2, span2);
-                            assert!(whole, "{what}: cut in the shown view at turn {} of 64, moment {} of 16 ({b:?})", k / 16, k % 16);
-                            shown = merge_box(shown, Some(b));
+                            let (b, whole) = drawn_in(&posed(t, turn), aim, span);
+                            assert!(whole, "{what}: cut at turn {} of 64, moment {} of 16 ({b:?})", k / 16, k % 16);
                         }
-                        let u = shown.unwrap();
+                        let mut measured = None;
+                        for k in 0..IDLE_MOMENTS * ANGLES {
+                            let (t, turn) = ((k % IDLE_MOMENTS) as f32 / IDLE_MOMENTS as f32, std::f32::consts::TAU * (k / IDLE_MOMENTS) as f32 / ANGLES as f32);
+                            measured = merge_box(measured, Some(drawn_in(&posed(t, turn), aim, span).0));
+                        }
+                        let u = measured.unwrap();
                         let size = SIZE as f32;
                         let fill = (u[2] - u[0]).max(u[3] - u[1]) as f32 / size;
-                        assert!((0.6..=0.9).contains(&fill), "{what}: the motion fills {fill:.3}");
-                        let c = Vec2::new((u[0] + u[2]) as f32, (u[1] + u[3]) as f32) / 2.;
-                        assert!((c - Vec2::splat(size / 2.)).length() <= size / 20., "{what}: off centre at {c}");
+                        assert!((0.6..=0.9).contains(&fill), "{what}: the moments together fill {fill:.3}");
+                        let cy = (u[1] + u[3]) as f32 / 2.;
+                        assert!((cy - size / 2.).abs() <= size / 20., "{what}: off centre vertically at {cy}");
                     }
                 }
             }
