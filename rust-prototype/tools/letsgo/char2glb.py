@@ -326,6 +326,101 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     return name
 
 
+def iris_baked_073(texdir, base, iris, mat, raw_uv, flip_v):
+    """The second picture as v0.7.3 baked it (kept for models that are not Pokemon, MR-8): the iris layer
+    (LyCol0Tex, opaque on white) multiplied over the white of every frame of the eye's colour map. Not used by any
+    model the importer makes today (no person's pack has a layer picture); kept so a model that is not a Pokemon is
+    made exactly as v0.7.3 made it."""
+    from PIL import Image
+    v = mat['values']
+    cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
+    name = '%s__%s__%s' % (base, iris, mat['name'])
+    path = os.path.join(texdir, name + '.png')
+    col = Image.open(os.path.join(texdir, base + '.png')).convert('RGBA')
+    lay = Image.open(os.path.join(texdir, iris + '.png')).convert('RGBA')
+    W, H = col.size
+    lw, lh = lay.size
+    cpx, lpx = col.load(), lay.load()
+    ink = [(x, y) for y in range(lh) for x in range(lw) if min(lpx[x, y][:3]) < 230]
+    if ink:
+        ix0, ix1 = min(x for x, _ in ink), max(x for x, _ in ink)
+        iy0, iy1 = min(y for _, y in ink), max(y for _, y in ink)
+        icx, icy = (ix0 + ix1) / 2, (iy0 + iy1) / 2
+        side = max(1, int(round(W / max(1.0, cs[0]))))
+        for cy0 in range(0, H, side):
+            for cx0 in range(0, W, side):
+                white = [(x, y) for y in range(cy0, min(H, cy0 + side)) for x in range(cx0, min(W, cx0 + side))
+                         if min(cpx[x, y][:3]) > 215]
+                if len(white) < 20:
+                    continue
+                wx0, wx1 = min(x for x, _ in white), max(x for x, _ in white)
+                wy0, wy1 = min(y for _, y in white), max(y for _, y in white)
+                k = (wy1 - wy0 + 1) / (iy1 - iy0 + 1)
+                cx, cy = (wx0 + wx1) / 2, (wy0 + wy1) / 2
+                for x, y in white:
+                    lx, ly = int(icx + (x - cx) / k), int(icy + (y - cy) / k)
+                    if 0 <= lx < lw and 0 <= ly < lh:
+                        ir, ig, ib, _ = lpx[lx, ly]
+                        r, g_, b_, a_ = cpx[x, y]
+                        cpx[x, y] = (r * ir // 255, g_ * ig // 255, b_ * ib // 255, a_)
+    col.save(path)
+    return name
+
+
+# MR-8: a rule of the importer runs only on the kinds of model it was counted and looked at for. The eye rules
+# (EY-1 to EY-7, with EY-4's resting translate) and the clearness rule (D-284, MF-13) were counted over Pokemon packs
+# only, so they run only on a Pokemon model; every other model (the player, the rival, every person) is made exactly
+# as v0.7.3 made it until someone counts and looks at it.
+POKEMON_ONLY_RULES = ('eye layer by its switches (EY-1 to EY-7)', 'eye resting translate (EY-4)',
+                      'drawn by the clearness of the texels read (D-284, MF-13)')
+
+
+def is_pokemon_model(m):
+    """What the pack is, read from the model itself: a Pokemon model is drawn only with Let's Go's Pokemon shaders
+    (every material's shader name starts "Poke": PokeDefaultShader, PokeFireCoreShader1, PokeSmokeMaskShader1...);
+    a person's is drawn with the character shaders (CharaDefaultShader, CharaEyeShader). Checked over the 209 Pokemon
+    packs (all Poke*) and the 11 people's packs (all Chara*)."""
+    shaders = [x['shader'] or '' for x in m['materials']]
+    return bool(shaders) and all(s.startswith('Poke') for s in shaders)
+
+
+def rules_for(m):
+    """The importer's model rules that run on this model (MR-8): the Pokemon-only rules for a Pokemon model, none of
+    them for any other."""
+    return POKEMON_ONLY_RULES if is_pokemon_model(m) else ()
+
+
+def material_rules(m, mat, texdir, tn, poly, cols, flip_v):
+    """The colour map, the colour translate, and whether the material is cut out or blended, by the rules that run on
+    this model (MR-8). Returns (tn, (tu, tv), cut, blend)."""
+    sw, v = mat['switches'], mat['values']
+    layer = tex_name(m, mat, 'LyCol0Tex')
+    has_layer = bool(tn and layer and not layer.startswith('dummy') and os.path.exists(os.path.join(texdir, layer + '.png')) and 3 in cols)
+    cut = sw.get('TextureAlphaTestEnable', False) or sw.get('DiscardEnable', False)
+    if not is_pokemon_model(m):
+        # v0.7.3, unchanged: the layer baked whenever it is named, the material's own translate, cut out only by switch.
+        if has_layer:
+            tn = iris_baked_073(texdir, tn, layer, mat, [cols[3][vx] for vx in set(poly['faces'])], flip_v)
+        return tn, (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0)), cut, False
+    raw = [cols[3][vx] for vx in set(poly['faces'])] if 3 in cols else []
+    # The eye's second picture by its own switches and UV transform (EY-1 to EY-7): baked into this eye's own
+    # copy of the colour map. Without Layer1Enable there is no layer, whatever the sampler names (EY-3).
+    if has_layer and sw.get('Layer1Enable'):
+        tn = eye_layered(texdir, tn, layer, mat, raw, flip_v)
+    # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for.
+    tu, tv = (eye_rest_translate(mat, raw) if 3 in cols and sw.get('Layer1Enable')
+              else (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0)))
+    # D-284: a material no switch marks is drawn with the clearness of the texels it reads: blended where they are
+    # mostly partly clear (SCYTHER's wings), cut out where some are clear (PARAS's eye cover, all clear), never solid
+    # over clear texels. Read after the eye bake, so a baked eye is solid.
+    blend = False
+    if not cut:
+        clear, partly = alpha_in_use(os.path.join(texdir, tn + '.png') if tn else None, mat, poly, cols, flip_v, (tu, tv))
+        blend = partly >= 0.5
+        cut = not blend and clear > 0
+    return tn, (tu, tv), cut, blend
+
+
 def travel_speed(a):
     tr = (a['bones'].get('Origin') or {}).get('trans')
     if not tr or len(tr) < 2: return 0.0
@@ -424,15 +519,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
         for poly in mesh['polys']:
             mat = m['materials'][poly['material']]
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
-            layer = tex_name(m, mat, 'LyCol0Tex')
-            # The eye's second picture by its own switches and UV transform (EY-1 to EY-7): baked into this eye's own
-            # copy of the colour map. Without Layer1Enable there is no layer, whatever the sampler names (EY-3).
-            if (tn and layer and not layer.startswith('dummy') and mat['switches'].get('Layer1Enable')
-                    and os.path.exists(os.path.join(texdir, layer + '.png')) and 3 in cols):
-                tn = eye_layered(texdir, tn, layer, mat, [cols[3][vx] for vx in set(poly['faces'])], flip_v)
-            # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for.
-            tu, tv = (eye_rest_translate(mat, [cols[3][vx] for vx in set(poly['faces'])]) if 3 in cols and mat['switches'].get('Layer1Enable')
-                      else (mat['values'].get('ColorUVTranslateU', 0.0), mat['values'].get('ColorUVTranslateV', 0.0)))
+            # The eye, translate and clearness rules run only on the kinds of model they were counted for (MR-8).
+            tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v)
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
@@ -447,16 +535,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 fm['emissiveTexture'] = fm['pbrMetallicRoughness']['baseColorTexture']
             else:
                 # Cut-out surfaces (Grimer's and Muk's slime, Muk's eyes): Let's Go alpha-tests them. Drawn
-                # opaque, the slime layer's clear texels covered the body almost black (look report, D-34).
-                cut = mat['switches'].get('TextureAlphaTestEnable', False) or mat['switches'].get('DiscardEnable', False)
-                # D-284: a material no switch marks is drawn with the clearness of the texels it reads: blended where
-                # they are mostly partly clear (SCYTHER's wings), cut out where some are clear (PARAS's eye cover, all
-                # clear), never solid over clear texels. Read after the eye bake, so a baked eye is solid.
-                blend = False
-                if not cut:
-                    clear, partly = alpha_in_use(os.path.join(texdir, tn + '.png') if tn else None, mat, poly, cols, flip_v, (tu, tv))
-                    blend = partly >= 0.5
-                    cut = not blend and clear > 0
+                # opaque, the slime layer's clear texels covered the body almost black (look report, D-34). `cut` and
+                # `blend` come from material_rules: the switches for every model, the clearness rule for Pokemon only.
                 mid = g.material(mat['name'] + ('__blend' if blend else ''), os.path.join(texdir, tn + '.png') if tn else None, cut, cut, None, ex)
                 if blend:
                     g.j['materials'][mid]['alphaMode'] = 'BLEND'
