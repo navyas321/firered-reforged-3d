@@ -165,13 +165,20 @@ mod tests {
     fn a_later_turn_s_lines_are_its_own() {
         let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
         crate::engine::load_for_tests(all.clone());
+        // Off again when the test ends, a failed assert included (Workhorse's review of 85250c1).
+        struct Off;
+        impl Drop for Off {
+            fn drop(&mut self) {
+                crate::engine::set_on(false);
+            }
+        }
+        let _off = Off;
         crate::engine::set_on(true);
         let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
         let case = serde_json::json!({ "name": "log", "p1": { "species": "Geodude", "level": 50, "moves": ["teleport", "splash"] },
             "p2": { "species": "Pidgey", "level": 50, "moves": ["meanlook"] },
             "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }, { "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
         let out = super::run_case(&case, &crate::battle::Data::source(), &all).unwrap();
-        crate::engine::set_on(false);
         let log = |t: usize| out["turns"][t]["log"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().replace('\n', " ")).collect::<Vec<_>>();
         assert!(log(0).iter().any(|l| l == "GEODUDE used TELEPORT!"), "{:?}", log(0));
         assert!(log(1).iter().any(|l| l == "GEODUDE used TELEPORT!") && log(1).iter().any(|l| l.contains("used MEAN LOOK!")), "{:?}", log(1));

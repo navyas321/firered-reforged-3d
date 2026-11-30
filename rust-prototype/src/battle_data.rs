@@ -86,8 +86,11 @@ impl BattleData {
             }
             let (power, accuracy, pp, move_type, priority) =
                 crate::battle::modern_numbers(id).ok_or_else(|| format!("{id}: not in Modern's table"))?;
-            let kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?;
-            (mv.power, mv.accuracy, mv.pp, mv.kind, mv.priority) = (power.into(), accuracy.into(), pp.into(), (*kind).to_string(), priority);
+            (mv.power, mv.accuracy, mv.pp, mv.priority) = (power.into(), accuracy.into(), pp.into(), priority);
+            // A type with no number yet (FAIRY's placeholder) keeps the move's own until MB-7 (D-308 1).
+            if let Some(move_type) = move_type {
+                mv.kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?.to_string();
+            }
         }
         Ok(out)
     }

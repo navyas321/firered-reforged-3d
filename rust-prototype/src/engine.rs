@@ -7959,9 +7959,11 @@ old {:?}", new.log, old.log);
         let (d, all) = data();
         let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/modern.json").unwrap()).unwrap();
         let modern = all.with_modern_numbers().unwrap();
+        // A type with no number yet (FAIRY's placeholder, D-308 1) is the move's FireRed type until MB-7.
         let want = |id: &str| {
             let m = &table["moves"][id];
-            (m["power"].as_u64().unwrap() as u16, m["accuracy"].as_u64().unwrap_or(0) as u16, m["pp"].as_u64().unwrap() as u8, m["type"].as_u64().unwrap() as u8, m["priority"].as_i64().unwrap() as i32)
+            let fire = move_of(&all, id).unwrap().move_type;
+            (m["power"].as_u64().unwrap() as u16, m["accuracy"].as_u64().unwrap_or(0) as u16, m["pp"].as_u64().unwrap() as u8, m["type"].as_u64().map_or(fire, |t| t as u8), m["priority"].as_i64().unwrap() as i32)
         };
         let mut differ = Vec::new();
         let mut checked = 0;

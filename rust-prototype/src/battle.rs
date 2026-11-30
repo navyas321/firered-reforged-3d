@@ -82,14 +82,20 @@ pub fn modern_table() -> &'static serde_json::Value {
 
 /// A move's numbers in Modern's table, as FireRed holds them: (power, accuracy, PP, type, priority). Showdown's
 /// "never misses" (accuracy null) is FireRed's accuracy 0, which the accuracy check passes without a draw
-/// (accuracy_roll_with). None for a move the table lacks.
-pub fn modern_numbers(id: &str) -> Option<(u16, u16, u8, u8, i32)> {
-    let m = modern_table()["moves"].get(id)?;
+/// (accuracy_roll_with). The type is None for a row whose type has no number yet (FAIRY's placeholder -1: CHARM,
+/// SWEET KISS, MOONLIGHT, D-308 1): the move keeps the type it has until MB-7 gives FAIRY its number. None for a
+/// move the table lacks.
+pub fn modern_numbers(id: &str) -> Option<(u16, u16, u8, Option<u8>, i32)> {
+    numbers_of(modern_table()["moves"].get(id)?)
+}
+
+/// `modern_numbers` of one row of the table.
+fn numbers_of(m: &serde_json::Value) -> Option<(u16, u16, u8, Option<u8>, i32)> {
     Some((
         m["power"].as_u64()? as u16,
         m["accuracy"].as_u64().unwrap_or(0) as u16,
         m["pp"].as_u64()? as u8,
-        m["type"].as_u64()? as u8,
+        m["type"].as_u64().map(|t| t as u8),
         m["priority"].as_i64()? as i32,
     ))
 }
@@ -226,7 +232,10 @@ impl Data {
         let mut out = self.clone();
         let set = |id: &str, mv: &mut Move| -> Result<(), String> {
             let (power, accuracy, pp, move_type, _) = modern_numbers(id).ok_or_else(|| format!("{id}: not in Modern's table"))?;
-            (mv.power, mv.accuracy, mv.pp, mv.move_type) = (power, accuracy, pp, move_type);
+            (mv.power, mv.accuracy, mv.pp) = (power, accuracy, pp);
+            if let Some(move_type) = move_type {
+                mv.move_type = move_type;
+            }
             Ok(())
         };
         // MOVE_NONE keeps its zeros, as in BattleData::with_modern_numbers.
@@ -5024,6 +5033,16 @@ mod tests {
         assert_eq!(category("MOVE_BITE"), Some(Category::Physical));
         assert_eq!(category("MOVE_SPLASH"), Some(Category::Status));
         assert_eq!(category("MOVE_NONE"), None);
+    }
+
+    /// D-308 1: a row whose type has no number yet (FAIRY's placeholder -1, as the importer writes CHARM) gives no
+    /// type, so the move keeps its own until MB-7; its other numbers are read as usual.
+    #[test]
+    fn a_fairy_placeholder_keeps_the_move_s_type() {
+        let charm = serde_json::json!({ "power": 0, "accuracy": 100, "pp": 20, "type": -1, "type_name": "FAIRY", "category": "Status", "priority": 0 });
+        assert_eq!(numbers_of(&charm), Some((0, 100, 20, None, 0)));
+        let curse = serde_json::json!({ "power": 0, "accuracy": null, "pp": 10, "type": 7, "type_name": "GHOST", "category": "Status", "priority": 0 });
+        assert_eq!(numbers_of(&curse), Some((0, 0, 10, Some(7), 0)));
     }
 
     #[test]
