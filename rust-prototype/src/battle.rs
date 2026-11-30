@@ -357,6 +357,10 @@ pub struct CatchContext {
     pub target_is_water_or_bug: bool,
     pub underwater: bool,
     pub target_previously_caught: bool,
+    /// CT-6i: met while the player is on the water or fishing (the DIVE BALL's condition under Modern).
+    pub on_water: bool,
+    /// CT-6d: how many kinds the player has caught (the critical capture's chance grows with it).
+    pub kinds_caught: u16,
 }
 /// What the player's RUN did: away, a failed try (the foe's turn follows), or not allowed (back to the menu, no
 /// turn spent).
@@ -2045,6 +2049,10 @@ pub struct Battle {
     /// DISABLE's 4 turns, HIDDEN POWER's fixed power. Only the comparison runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_details: bool,
+    /// CT-6a (BL-3119): the CATCH FORMULA row's MODERN: a ball is worked out the newest generation's way
+    /// (modern_shakes); off, FireRed's (CT-1).
+    #[serde(default)]
+    pub modern_catch: bool,
     /// MB-8 (modern_details): MUD SPORT's and WATER SPORT's turns left as a field state, in that order.
     #[serde(default)]
     pub modern_sports: [u8; 2],
@@ -2187,6 +2195,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
             exp_share: 0,
@@ -2277,6 +2286,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
             exp_share: 0,
@@ -2355,6 +2365,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
             exp_share: 0,
@@ -2520,6 +2531,77 @@ impl Battle {
             _ => return Err(format!("Ball item {ball} is not ported")),
         })
     }
+    /// CT-6e, CT-6h, CT-6i (research\\catch-formula-modern.md section 6): a ball's factor under the CATCH FORMULA row's
+    /// MODERN, in 4096ths, the newest numbers for FireRed's balls (a fraction rounded half up). The MASTER BALL is not
+    /// here: it always catches.
+    fn modern_ball(&self, ball: u16) -> Result<u32, String> {
+        let level = u32::from(self.mons[1].level);
+        let c = &self.catch_context;
+        Ok(match ball {
+            2 => 8192,                                                        // ULTRA BALL 2
+            3 | 5 => 6144,                                                    // GREAT BALL 1.5; SAFARI BALL 1.5 (CT-6h)
+            4 | 11 | 12 => 4096,                                              // POKe, LUXURY, PREMIER 1
+            6 => if c.target_is_water_or_bug { 14336 } else { 4096 },         // NET BALL 3.5
+            7 => if c.on_water { 14336 } else { 4096 },                       // DIVE BALL 3.5 on the water (CT-6i)
+            8 => if level < 30 { ((41 - level) * 4096 + 5) / 10 } else { 4096 }, // NEST BALL (41 - level) / 10
+            9 => if c.target_previously_caught { 14336 } else { 4096 },       // REPEAT BALL 3.5
+            10 => (4096 + u32::from(self.turn) * 1229).min(16384),           // TIMER BALL 1 + turns * 1229 / 4096, at most 4
+            _ => return Err(format!("Ball item {ball} is not ported")),
+        })
+    }
+    /// CT-6a to CT-6j (D-300; research\\catch-formula-modern.md): the newest generation's catch. The value a, in
+    /// 4096ths, is the floor of (3 most HP - 2 HP) / (3 most HP) * the catch rate * the ball, then times the low-level
+    /// bonus ((36 - 2 level) / 10 at level 13 and under) and the status (2.5 asleep or frozen, 1.5 poisoned, paralysed
+    /// or burned); no badge penalty (CT-6c). 255 or more, or the MASTER BALL, catches (CT-6j). Else a critical capture
+    /// (CT-6d: a draw 0 to 255 below min(255, X) * P / 6, P by kinds caught) makes one shake check, otherwise four; each
+    /// a draw 0 to 65535 below 65536 * (a / 1044480)^0.1875. Returns the checks passed and whether it was critical.
+    fn modern_shakes(&mut self, ball: u16) -> Result<(u8, bool), String> {
+        if ball == 1 {
+            return Ok((4, false));
+        }
+        let a = self.modern_value(ball)?;
+        if a >= 255 * 4096 {
+            return Ok((4, false));
+        }
+        let x = a as f64 / 4096.0;
+        let p = match self.catch_context.kinds_caught {
+            0..=30 => 0.0,
+            31..=150 => 0.5,
+            151..=300 => 1.0,
+            301..=450 => 1.5,
+            451..=600 => 2.0,
+            _ => 2.5,
+        };
+        let cc = (x.min(255.0) * p / 6.0).floor() as u16;
+        let critical = self.rng.next() % 256 < cc;
+        let threshold = (65536.0 * (a as f64 / 1_044_480.0).powf(0.1875)).floor() as u32;
+        let checks = if critical { 1 } else { 4 };
+        let mut passed = 0;
+        while passed < checks && u32::from(self.rng.next()) < threshold {
+            passed += 1;
+        }
+        // A critical capture's one passed check catches (four shakes' worth).
+        Ok((if critical && passed == 1 { 4 } else { passed }, critical))
+    }
+    /// The Modern catch's value a, in 4096ths (CT-6b): HP, catch rate and ball floored together, then the low-level
+    /// bonus and the status.
+    fn modern_value(&self, ball: u16) -> Result<u64, String> {
+        let factor = u64::from(self.modern_ball(ball)?);
+        let max_hp = u64::from(self.mons[1].stats[0].max(1));
+        let hp = u64::from(self.mons[1].hp);
+        let mut a = (3 * max_hp - 2 * hp) * u64::from(self.catch_rate) * factor / (3 * max_hp);
+        let level = u64::from(self.mons[1].level);
+        let low = if level <= 13 { 36 - 2 * level } else { 10 };
+        let status = if self.mons[1].status & (0x7 | 0x20) != 0 {
+            25
+        } else if self.mons[1].status & (0x8 | 0x10 | 0x40 | 0x80) != 0 {
+            15
+        } else {
+            10
+        };
+        a = a * low * status / 100;
+        Ok(a)
+    }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155): the FURY CUTTER count and
@@ -2530,6 +2612,38 @@ impl Battle {
             self.log.push("The trainer blocked the BALL!".into());
             return Ok(false);
         }
+        // CT-6a: the CATCH FORMULA row's MODERN (on in the Modern preset); FireRed's own below otherwise.
+        let (shakes, critical) = if self.modern_catch {
+            self.modern_shakes(ball)?
+        } else {
+            (self.firered_shakes(ball)?, false)
+        };
+        if critical {
+            // CT-6d: a critical capture has its own line (K-8's added lines: FireRed has none).
+            self.log.push("A critical capture!".into());
+        }
+        if shakes == 4 {
+            self.mons[1].poke_ball = ball;
+            self.caught = true;
+            self.winner = Some(0);
+            self.log
+                .push(format!("Gotcha! {} was caught!", self.mons[1].name));
+            Ok(true)
+        } else {
+            self.log.push(
+                match shakes {
+                    0 => "Oh no! The Pokémon broke free!",
+                    1 => "Aww! It appeared to be caught!",
+                    2 => "Aargh! Almost had it!",
+                    _ => "Shoot! It was so close too!",
+                }
+                .into(),
+            );
+            Ok(false)
+        }
+    }
+    /// Cmd_handleballthrow's shakes (FireRed's formula, CT-1).
+    fn firered_shakes(&mut self, ball: u16) -> Result<u8, String> {
         let multiplier = self.ball_multiplier(ball)?;
         let max_hp = (self.mons[1].stats[0] as u32).max(1);
         let cur_hp = self.mons[1].hp as u32;
@@ -2558,25 +2672,7 @@ impl Battle {
         if ball == 1 {
             shakes = 4;
         }
-        if shakes == 4 {
-            self.mons[1].poke_ball = ball;
-            self.caught = true;
-            self.winner = Some(0);
-            self.log
-                .push(format!("Gotcha! {} was caught!", self.mons[1].name));
-            Ok(true)
-        } else {
-            self.log.push(
-                match shakes {
-                    0 => "Oh no! The Pokémon broke free!",
-                    1 => "Aww! It appeared to be caught!",
-                    2 => "Aargh! Almost had it!",
-                    _ => "Shoot! It was so close too!",
-                }
-                .into(),
-            );
-            Ok(false)
-        }
+        Ok(shakes)
     }
     fn damaging_secondary(&mut self, mv: &Move, foe: usize, no_effect: bool) {
         if !matches!(
@@ -4404,6 +4500,60 @@ mod tests {
         assert!(!trainer_b.catch(4).unwrap());
     }
 
+    /// BL-3119 (CT-6a to CT-6j, research\catch-formula-modern.md): the Modern catch's value against hand-worked
+    /// numbers (most HP 100, full HP, catch rate 45, a POKe BALL: (300 - 200) * 45 * 4096 / 300 = 61440, X 15); the
+    /// low-level bonus ((36 - 10) / 10 at level 5) and the status (2.5 asleep) multiply it; the NEST BALL rounds its
+    /// (41 - level) / 10 half up; 255 or more is certain, with no draw; a critical capture needs more than 30 kinds
+    /// caught; with the row off FireRed's catch draws as before.
+    #[test]
+    fn the_modern_catch_formula_is_the_newest_generation_s() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0);
+        let mut foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0);
+        (foe.stats[0], foe.hp) = (100, 100);
+        let fresh = |foe: &Mon| {
+            let mut b = Battle::wild(&d, me.clone(), foe.clone(), 45, 7);
+            b.modern_catch = true;
+            b
+        };
+        assert_eq!(fresh(&foe).modern_value(4).unwrap(), 61440);
+        let mut young = foe.clone();
+        young.level = 5;
+        assert_eq!(fresh(&young).modern_value(4).unwrap(), 61440 * 26 / 10);
+        let mut asleep = foe.clone();
+        asleep.status = 2;
+        assert_eq!(fresh(&asleep).modern_value(4).unwrap(), 61440 * 25 / 10);
+        assert_eq!(fresh(&young).modern_ball(8).unwrap(), (36 * 4096 + 5) / 10);
+        // Certain at 255 or more: no draw.
+        let mut weak = foe.clone();
+        (weak.hp, weak.status) = (1, 2);
+        let mut b = Battle::wild(&d, me.clone(), weak, 255, 7);
+        b.modern_catch = true;
+        assert!(b.catch(2).unwrap());
+        assert_eq!(b.rng.calls, 0);
+        // A critical capture: never with 30 kinds caught; some of 200 throws with 600 (catch rate 80, 1 HP, asleep: X about
+        // 199, below the certain 255, so the critical draw is made).
+        let mut near = foe.clone();
+        (near.hp, near.status) = (1, 2);
+        let crits = |kinds: u16| {
+            (0..200u32)
+                .filter(|seed| {
+                    let mut b = Battle::wild(&d, me.clone(), near.clone(), 80, *seed);
+                    b.modern_catch = true;
+                    b.catch_context.kinds_caught = kinds;
+                    let _ = b.catch(4).unwrap();
+                    b.log.iter().any(|l| l == "A critical capture!")
+                })
+                .count()
+        };
+        assert_eq!(crits(30), 0);
+        assert!(crits(600) > 0);
+        // The row off: FireRed's catch, as before (the same draws for the same seed).
+        let mut fire = Battle::wild(&d, me.clone(), foe.clone(), 45, 7);
+        let mut again = Battle::wild(&d, me.clone(), foe.clone(), 45, 7);
+        assert_eq!(fire.catch(4).unwrap(), again.catch(4).unwrap());
+        assert_eq!(fire.rng.calls, again.rng.calls);
+    }
     #[test]
     fn run_attempts_and_basic_ball_rng_follow_source_order() {
         let d = Data::source();
@@ -4457,6 +4607,7 @@ mod tests {
             target_is_water_or_bug: true,
             underwater: true,
             target_previously_caught: true,
+            ..CatchContext::default()
         });
         assert_eq!(battle.ball_multiplier(6).unwrap(), 30);
         assert_eq!(battle.ball_multiplier(7).unwrap(), 35);
