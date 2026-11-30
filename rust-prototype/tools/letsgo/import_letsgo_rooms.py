@@ -95,7 +95,7 @@ def room_kinds(world_map, table, corrections):
             if world_map["behaviors"][i] == 0 and (v >> 10) & 3 == 0:
                 # RC-15: a rug or a chair at a table is a plain cell, named by its metatile.
                 k = by.get((ts, mid))
-                if k is not None and table["kinds"].get(k, {}).get("class") in ("cover", "tucked"):
+                if k is not None and table["kinds"].get(k, {}).get("class") in ("cover", "cushion"):
                     kinds.setdefault(k, set()).add((x, z))
                 continue
             k = fixed.get((x, z)) or by.get((ts, mid))
@@ -146,7 +146,8 @@ def room_kinds(world_map, table, corrections):
             if size[0] * size[1] > best[0] * best[1]:
                 best = size
         # A chair at a table is drawn tucked against it, on a strip six tenths of a cell deep (FA-8).
-        out[k] = (1, 0.6, False) if table["kinds"].get(k, {}).get("class") == "tucked" else best
+        # RC-15a: a seat on an open cell is a flat cushion laid on its own cell.
+        out[k] = (1, 1, False) if table["kinds"].get(k, {}).get("class") == "cushion" else best
     room_kinds.groups = groups
     return out, missing
 
@@ -445,18 +446,24 @@ def mirrored(tris, cx):
 
 
 def doubled_bases(manifest):
-    """Parts cut into more than one piece of a room (each room's pieces' sources): wants none."""
+    """RC-13a: bases drawn twice in one room: a base two pieces stand on, or a base that is also a piece of its own.
+    Wants none. (Two kinds may each take the same Let's Go piece: two cuts of one model, nothing drawn twice.)"""
     out = []
     for name, room in manifest["rooms"].items():
-        seen = {}
+        parts, bases = {}, {}
         for kind, item in room["pieces"].items():
             if "joined_into" in item:
                 continue
             model, bones = item["source"].split(":")
-            for b in bones.split("+"):
-                if (model, b) in seen:
-                    out.append((name, model, b, seen[(model, b)], kind))
-                seen[(model, b)] = kind
+            names = bones.split("+")
+            parts.setdefault((model, names[0]), kind)
+            for b in names[1:]:
+                if (model, b) in bases:
+                    out.append((name, model, b, bases[(model, b)], kind))
+                bases[(model, b)] = kind
+        for key, kind in bases.items():
+            if key in parts and parts[key] != kind:
+                out.append((name, key[0], key[1], parts[key], kind))
     return out
 
 
@@ -541,11 +548,11 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             continue
                         box = room_box(mdl)
                         for rank, bone, e in mdl.candidates(words, stairs):
-                            if info["class"] in ("piece", "tucked") and e[1][0] > 150:
+                            if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
                             if stairs and (e[1][1] <= 5.0) != (kind == "stairs down"):
                                 continue  # stairs down sink below the floor, stairs up rise above it
-                            under = support(mdl, bone, e) if info["class"] in ("piece", "tucked") else None
+                            under = support(mdl, bone, e) if info["class"] == "piece" else None
                             # RC-13: a part on a base that is a neighbouring FireRed piece's kind: one candidate
                             # over both pieces' cells.
                             joins, cells = None, want
@@ -557,23 +564,27 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                             joins, cells = other, both
                                             break
                             ext = mdl.extent([bone] + ([under] if under is not None else []))
+                            if info["class"] == "piece" and ext[1][0] >= 20:
+                                continue  # RC-13b: a top whose base is the room's own shell is no piece alone
                             q = front_of(mdl, ext, box)
-                            scale = 1.0 if info["class"] in ("wall", "cover") else fit(ext, q, cells)
+                            scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else fit(ext, q, cells)
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
                             if nearest is None or cost < nearest[0][0]:
                                 nearest = (item, place)
-                            # RC-11c: it fits when one scale within a quarter either way fills its cells (a small piece
-                            # is never blown up beyond a quarter).
-                            if 0.75 <= scale <= 1.25 and (info["class"] in ("wall", "cover") or covers_half(ext, scale, cells)) and (best is None or cost < best[0]):
+                            # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
+                            # beyond its cells and covers at least half of them; it need not fill them.
+                            flat = info["class"] in ("wall", "cover", "cushion")
+                            if (flat or (scale >= 0.75 and covers_half(ext, min(scale, 1.0), cells))) and (best is None or cost < best[0]):
                                 best = item
                     if best:
                         found = best[1:] + (place,)
                         break
                 if not found and nearest:
                     item, place = nearest
-                    found = item[1:] + (place + ", scaled beyond a quarter",)
-                    scaled.append((name, kind, round(item[6], 2)))
+                    found = item[1:] + (place + ", scaled down beyond a quarter",)
+                    if item[6] < 0.75:
+                        scaled.append((name, kind, round(item[6], 2)))
             if not found:
                 log(f"rooms: {name}: no Let's Go piece of kind {kind}; FA-9 wants a corrections row")
                 continue
@@ -649,7 +660,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
-    log(f"rooms: pieces scaled beyond a quarter (RC-11d): {len(scaled)} {scaled}")
+    log(f"rooms: pieces scaled down beyond a quarter (RC-11d): {len(scaled)} {scaled}")
     if doubled:
         raise SystemExit(f"rooms: a base is drawn twice in one room (RC-13a): {doubled}")
     built = len(manifest["rooms"])

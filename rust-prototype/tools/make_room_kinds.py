@@ -57,7 +57,7 @@ WALKABLE = [
     ("Building", [0x043, 0x044, 0x045, 0x046, 0x053, 0x056, 0x05b, 0x05c, 0x05e], "rug",
      "green rug with a dotted border (Red's house, both floors); walkable"),
     ("GenericBuilding1", [0x296], "rug", "the rug's cell in front of Red's console, with the console's cable; walkable"),
-    ("Building", [0x04b, 0x04e], "chair at a table", "blue chair beside the table (Red's house 1F); walkable"),
+    ("Building", [0x04b, 0x04e], "seat", "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"),
 ]
 
 
@@ -134,10 +134,10 @@ def make(names, root):
         kinds[k] = {"class": "piece", "letsgo": words, **({"stand": True} if k in STAND else {})}
     # FA-11: an unclear metatile is named before its room is released; a room that holds one is not built.
     kinds["unclear"] = {"class": "unclear"}
-    # RC-15: a floor covering is laid on its cells (stretched on each axis by itself; one walks on it); a chair at a
-    # table is drawn tucked against it (FA-8), its cell left open.
+    # RC-15, RC-15a: a floor covering is laid on its cells, stretched on each axis by itself; one walks on it. A seat
+    # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
-    kinds["chair at a table"] = {"class": "tucked", "letsgo": ["chair"]}
+    kinds["seat"] = {"class": "cushion", "letsgo": ["zabuton", "cushion"], "stand": True}
     for ts, ids, kind, note in WALKABLE:
         folder = sets[ts][0]
         ids = [i for i in ids if (folder, i) not in seen]

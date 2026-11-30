@@ -1774,6 +1774,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         walls.block(b.rect, b.height, look.wall.1);
     }
     walls.spawn(c, meshes, look.wall.0.clone());
+    // RC-11g: the wall's foot is capped.
+    for b in plan.walls.iter().filter(|b| b.height == firered_native_prototype::rooms::LEDGE) {
+        let [cx, cz] = b.rect.centre();
+        let [w, d] = b.rect.size();
+        block(c, a, Vec3::new(cx, b.height + 0.02, cz), Vec3::new(w, 0.04, d + 0.04), WOOD);
+    }
     // RC-16: one mat per doorway, reaching its opening; nothing else beyond the room's last row.
     let doors: Vec<firered_native_prototype::Mat> = plan
         .door_mats
@@ -1824,7 +1830,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         };
         let scene = if mirror { art.mirror.clone().unwrap_or(scene) } else { scene };
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
-        if matches!(p.class, Class::Piece | Class::Tucked) && !p.stand {
+        if p.class == Class::Piece && !p.stand {
             let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
             let outline = Rect { lo: [at.x - hx * s / 2., at.z - hz * s / 2.], hi: [at.x + hx * s / 2., at.z + hz * s / 2.] };
             let over = firered_native_prototype::rooms::open_cover(m, outline);
@@ -1849,7 +1855,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
         }
         // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself.
-        let scale = if p.class == Class::Cover { Vec3::new(want_w / art.size.x, 1., want_d / art.size.z) } else { Vec3::splat(s) };
+        let scale = if matches!(p.class, Class::Cover | Class::Cushion) { Vec3::new(want_w / art.size.x, 1., want_d / art.size.z) } else { Vec3::splat(s) };
         c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
     }
 }

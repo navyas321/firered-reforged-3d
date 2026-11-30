@@ -544,11 +544,13 @@
    ],
    "stand": true
   },
-  "chair at a table": {
-   "class": "tucked",
+  "seat": {
+   "class": "cushion",
    "letsgo": [
-    "chair"
-   ]
+    "zabuton",
+    "cushion"
+   ],
+   "stand": true
   }
  },
  "rows": [
@@ -2505,8 +2507,8 @@
     "04b",
     "04e"
    ],
-   "kind": "chair at a table",
-   "note": "blue chair beside the table (Red's house 1F); walkable"
+   "kind": "seat",
+   "note": "blue seat beside the table (Red's house 1F); walkable: a flat cushion (RC-15a)"
   }
  ]
 }

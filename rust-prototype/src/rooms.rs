@@ -21,6 +21,8 @@ const PRIMARY_COUNT: u16 = 0x280;
 /// cut low so the camera always sees the player (RC-7).
 pub const WALL_HIGH: f32 = 2.8;
 pub const WALL_LOW: f32 = 0.55;
+/// RC-11g: the wall's foot, a ledge filling each cell of the foot row that holds no piece: a quarter of the wall.
+pub const LEDGE: f32 = WALL_HIGH / 4.;
 /// A piece is drawn this far inside its cells' edge, so two pieces side by side read as two.
 pub const INSET: f32 = 0.04;
 
@@ -36,8 +38,8 @@ pub enum Class {
     Unclear,
     /// RC-15: a floor covering (a rug) laid exactly on its cells; one walks on it.
     Cover,
-    /// RC-15, FA-8: a chair at a table, on a cell FireRed leaves open: drawn tucked against its table.
-    Tucked,
+    /// RC-15a: a seat on a cell one walks on: a flat cushion laid on its own cell.
+    Cushion,
 }
 
 #[derive(Clone, Debug)]
@@ -82,7 +84,7 @@ fn parse_kinds(text: &str) -> Kinds {
                 Some("wall") => Class::Wall,
                 Some("piece") => Class::Piece,
                 Some("cover") => Class::Cover,
-                Some("tucked") => Class::Tucked,
+                Some("cushion") => Class::Cushion,
                 _ => Class::Unclear,
             };
             let letsgo = i["letsgo"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(String::from)).collect();
@@ -187,7 +189,7 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
         let walk_on = kinds()
             .by_metatile
             .get(&metatile(map, c))
-            .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Tucked)));
+            .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion)));
         return walk_on.map_or(CellKind::Plain, |k| CellKind::Kind(k.clone()));
     }
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
@@ -345,8 +347,12 @@ pub fn plan(map: &Map) -> Plan {
             && !base_foot(Cell(c.0, c.1 - 1))
     };
     let band = |c: Cell| base_band(c) || top(c);
-    // RC-11e: a wall cell is wall to its edge, so a piece in the first row against it has its whole cell.
-    let foot = |_: Cell| false;
+    // RC-11g: the back wall is one plane at the far edge of its foot row (the row between the wall above and the
+    // room below); a foot-row cell that holds no piece is the wall's foot, a ledge as deep as the cell.
+    let foot = |c: Cell| {
+        let (n, s) = (Cell(c.0, c.1 - 1), Cell(c.0, c.1 + 1));
+        band(c) && map.in_bounds(n) && band(n) && map.in_bounds(s) && !band(s)
+    };
     // RC-14, RC-7: the back and side walls stand full height; only the near wall (a wall with the room on its
     // north side) is cut low.
     let height = |c: Cell| {
@@ -361,11 +367,8 @@ pub fn plan(map: &Map) -> Plan {
             out.openings.push(c);
             continue;
         }
-        let mut r = Rect::of_cell(c);
-        if foot(c) {
-            r.hi[1] = c.1 as f32;
-        }
-        out.walls.push(WallBox { rect: r, height: height(c) });
+        let h = if foot(c) { LEDGE } else { height(c) };
+        out.walls.push(WallBox { rect: Rect::of_cell(c), height: h });
     }
     // RC-16: one mat per doorway, across the row inside its opening.
     let mut runs: Vec<Vec<Cell>> = Vec::new();
@@ -415,19 +418,11 @@ pub fn plan(map: &Map) -> Plan {
         let Some(info) = k.kinds.get(n) else { continue };
         let hung = info.class == Class::Wall;
         let stairs = STAIRS.contains(&n);
-        if info.class == Class::Tucked && !band(c) {
-            // FA-8: tucked against the table beside it, half under its edge; its own cell stays open.
-            let table = [Side::East, Side::West, Side::South, Side::North]
-                .into_iter()
-                .find(|d| class(c.offset(d.step())) == Some(Class::Piece) && blocked(c.offset(d.step())));
-            let side = table.unwrap_or(Side::South);
-            let (ex, ez) = (c.0 as f32 + side.step().0 as f32 * 0.5, c.1 as f32 + side.step().1 as f32 * 0.5);
-            let rect = if matches!(side, Side::East | Side::West) {
-                Rect { lo: [ex - 0.3, c.1 as f32 - 0.5 + INSET], hi: [ex + 0.3, c.1 as f32 + 0.5 - INSET] }
-            } else {
-                Rect { lo: [c.0 as f32 - 0.5 + INSET, ez - 0.3], hi: [c.0 as f32 + 0.5 - INSET, ez + 0.3] }
-            };
-            out.pieces.push(Piece { kind: n.to_string(), class: Class::Tucked, cells: vec![c], rect, front: side, stand: false, against_wall: false, stairs: None });
+        if info.class == Class::Cushion && !band(c) {
+            // RC-15a: a flat cushion on its own cell; one walks over it.
+            let r = Rect::of_cell(c);
+            let rect = Rect { lo: [r.lo[0] + INSET * 2., r.lo[1] + INSET * 2.], hi: [r.hi[0] - INSET * 2., r.hi[1] - INSET * 2.] };
+            out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front: Side::South, stand: true, against_wall: false, stairs: None });
             continue;
         }
         if seen.contains(&c) || !(hung || stairs || matches!(info.class, Class::Piece | Class::Cover)) || (!hung && band(c)) {
@@ -509,8 +504,9 @@ fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot:
     let (z0, z1) = (cells.iter().map(|c| c.1).min().unwrap(), cells.iter().map(|c| c.1).max().unwrap());
     let open = |d: Cell| cells.iter().any(|&c| !cells.contains(&c.offset(d)) && inside(c.offset(d)));
     let (front, rect) = if open(Cell(0, 1)) {
+        // RC-11g: a thing on a foot-row cell hangs on the wall's plane above the foot.
         let bottom = cells.iter().filter(|c| c.1 == z1).any(|&c| foot(c));
-        let z = if bottom { z1 as f32 } else { z1 as f32 + 0.5 };
+        let z = if bottom { z1 as f32 - 0.5 } else { z1 as f32 + 0.5 };
         (Side::South, Rect { lo: [x0 as f32 - 0.5, z], hi: [x1 as f32 + 0.5, z] })
     } else if open(Cell(1, 0)) {
         (Side::East, Rect { lo: [x1 as f32 + 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z1 as f32 + 0.5] })
@@ -588,7 +584,7 @@ mod tests {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
                     // RC-15: rugs and chairs at a table count as their pieces' cells too.
-                    let walk_on = matches!(cell_kind(m, c), CellKind::Kind(ref k) if kinds().kinds.get(k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Tucked)));
+                    let walk_on = matches!(cell_kind(m, c), CellKind::Kind(ref k) if kinds().kinds.get(k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion)));
                     if walk_on {
                         assert!(p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: a rug or chair cell with no piece", m.source, c);
                     }
@@ -626,7 +622,7 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && matches!(q.class, Class::Piece | Class::Tucked)).map(|q| q.rect.covers(c)).sum::<f32>()
+                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.rect.covers(c)).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>();
                     let free = p.floor.contains(&c) && on <= 0.5;
                     if m.terrain_walkable(c) {
@@ -717,10 +713,12 @@ mod tests {
         assert!(!p.floor.contains(&Cell(8, 2)), "the stairwell is a hole in the floor");
         assert!(p.floor.contains(&Cell(10, 2)), "the landing is floor");
         assert_eq!(find("notice").front, Side::South);
-        // RC-11e: the wall stands at the far edge of the first row that holds floor or furniture.
-        let face = |x: i32| p.walls.iter().filter(|b| b.rect.lo[0] < x as f32 && b.rect.hi[0] > x as f32 && b.rect.lo[1] < 1.6).map(|b| b.rect.hi[1]).fold(f32::MIN, f32::max);
+        // RC-11g: the back wall is one plane at the far edge of the foot row; a foot-row cell with no piece is the
+        // wall's foot, a ledge a quarter of the wall high.
+        let face = |x: i32| p.walls.iter().filter(|b| b.height == WALL_HIGH && b.rect.lo[0] < x as f32 && b.rect.hi[0] > x as f32 && b.rect.lo[1] < 1.6).map(|b| b.rect.hi[1]).fold(f32::MIN, f32::max);
         assert_eq!(face(1), 0.5, "behind the PC");
-        assert_eq!(face(7), 1.5, "the bare wall's foot is wall");
+        assert_eq!(face(7), 0.5, "behind the bare wall's foot");
+        assert!(p.walls.iter().any(|b| b.height == LEDGE && b.rect.covers(Cell(7, 1)) > 0.99), "the foot's ledge");
         assert_eq!(find("PC").rect.lo[1], 0.5 + INSET, "the PC has its whole cell");
         // RC-14: side walls full height, the near wall low.
         let wall_at = |c: Cell| p.walls.iter().find(|b| b.rect.covers(c) > 0.99).map(|b| b.height);
@@ -734,9 +732,11 @@ mod tests {
         // RC-15: the rug under the table and the four chairs tucked against it.
         let rug = p.pieces.iter().find(|q| q.kind == "rug").expect("the rug");
         assert_eq!((rug.rect.lo, rug.rect.hi), ([3.5, 2.5], [9.5, 6.5]));
-        let chairs: Vec<&Piece> = p.pieces.iter().filter(|q| q.kind == "chair at a table").collect();
-        assert_eq!(chairs.len(), 4);
-        assert!(chairs.iter().all(|q| q.rect.covers(q.cells[0]) <= 0.3 && matches!(q.front, Side::East | Side::West)), "tucked against the table");
+        let seats: Vec<&Piece> = p.pieces.iter().filter(|q| q.kind == "seat").collect();
+        assert_eq!(seats.len(), 4);
+        assert!(seats.iter().all(|q| q.stand && q.class == Class::Cushion && q.rect.covers(q.cells[0]) > 0.7), "a flat cushion on its own cell (RC-15a)");
+        // The window on the foot row hangs on the wall's plane.
+        assert_eq!(p.pieces.iter().find(|q| q.kind == "window").unwrap().rect.lo[1], 0.5);
         let up = p.pieces.iter().find(|q| q.kind == "stairs up").unwrap();
         assert_eq!(up.cells, vec![Cell(11, 2), Cell(12, 2)]);
         assert_eq!(up.stairs, Some((true, Side::West)));
