@@ -1,0 +1,20 @@
+$ErrorActionPreference = 'Stop'
+# BL-3039 (D-148, D-231, D-233): Modern's numbers come from Pokemon Showdown's base data (MIT) at one pinned commit,
+# an approved source; only the files the importer reads are checked out (import_modern.py's PINNED: the base data
+# and, since MA-1, Let's Go's and Brilliant Diamond's learn lists and the rule sets their moves inherit through), and
+# import_modern.py checks each one's SHA-256 before it reads it.
+$root = Split-Path $PSScriptRoot -Parent
+$reference = Join-Path $root 'reference/pokemon-showdown'
+$revision = '51d66c4096cbc62343fd76d075810e5bf269a8d1'
+if (!(Test-Path $reference)) {
+    git clone --filter=blob:none --no-checkout https://github.com/smogon/pokemon-showdown.git $reference
+    if ($LASTEXITCODE) { throw 'Showdown clone failed' }
+}
+# The paths are read from import_modern.py's PINNED table (its 'data/...': 'sha256' lines), so the two cannot drift.
+$pinned = @(Select-String -Path (Join-Path $PSScriptRoot 'import_modern.py') -Pattern "^\s*'(data/[^']+)':\s*'[0-9a-f]{64}'" |
+    ForEach-Object { '/' + $_.Matches[0].Groups[1].Value })
+if ($pinned.Count -lt 3) { throw "fetch-modern.ps1: found only $($pinned.Count) pinned paths in import_modern.py" }
+git -C $reference sparse-checkout set --no-cone @pinned
+if ($LASTEXITCODE) { throw 'Showdown sparse checkout failed' }
+git -C $reference checkout --detach $revision
+if ($LASTEXITCODE) { throw 'Pinned Showdown checkout failed' }

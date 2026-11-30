@@ -1,0 +1,262 @@
+"""BL-3039, D-148/D-233: Modern's numbers from Pokemon Showdown's base data (the ninth generation's), at the pinned
+commit 51d66c4096cbc62343fd76d075810e5bf269a8d1 (MIT). Reads data/moves.ts, pokedex.ts and typechart.ts from the
+checkout given, checks each file's SHA-256 against the pinned list, and writes data/modern.json (generated, not
+committed) and data/modern-provenance.json (committed).
+
+For each of FireRed's 354 moves: power, accuracy, PP, type, category, priority. For each of the 386 kinds: base
+stats. The type chart. Nothing is typed by hand; a FireRed move with no row stops the import with its name.
+
+usage: python -I tools/import_modern.py [showdown checkout] [battle_all.json] [out dir]
+(defaults: reference/pokemon-showdown, data/battle_all.json, data; fetch-modern.ps1 fetches the first)
+"""
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+COMMIT = '51d66c4096cbc62343fd76d075810e5bf269a8d1'
+PINNED = {
+    'data/moves.ts': '7f7ca039190ebf3a86aa58f254e22d4b196857977781560d4c8d41a6c0ef6db2',
+    'data/pokedex.ts': '5e572601f4700f99835845eee5cd3e53362e43d885e2753fcc32418f636b83ed',
+    'data/typechart.ts': '9b4cd632118111e4f3154e2ad50e752e07463fbae655e85f44304101bd90b1ad',
+    # The moves Modern adds (MA-1, D-301): Let's Go's and Brilliant Diamond's learn lists, and the rule sets their
+    # numbers inherit through (gen8bdsp from gen8; gen7letsgo from gen7, from gen8).
+    'data/mods/gen7letsgo/learnsets.ts': 'ef2965eb8838794deb230c025323c8de4429f5ef5cd333e8cde07a7da4dcf8fc',
+    'data/mods/gen7letsgo/moves.ts': 'b3355fc0c36ae170d37cfde9b81d5208b4647220637c9d98fd3f3f7debe3a3cc',
+    'data/mods/gen8bdsp/learnsets.ts': '645ede52d10b77caf94d5bc46535c11599a6fb488e94e39b6786a3739f9fc4cf',
+    'data/mods/gen8bdsp/moves.ts': '8c292719fa5d2ea310608f8c63831495821e74ae9871a54e114534c0917958f5',
+    'data/mods/gen8/moves.ts': 'd75a2e25ce019c8619a71bd271ebb3521d8ed54b33540a0961f67320f5231f2e',
+    'data/mods/gen7/moves.ts': 'd043fc23b4a812ba8734d3520c8f4d7ee629b42b24d005382a447b050db9f8bc',
+}
+# FireRed's last move (MOVE_PSYCHO_BOOST, include/constants/moves.h): the moves Modern adds are numbered above it.
+FIRERED_LAST = 354
+# A move with code of its own in the simulator (design BATTLE-modern-added-moves.md section 1, the count tool's rule).
+CODE = re.compile(r'\bon[A-Z]\w*\s*[(:]|\w*Callback\s*[(:]|\bcondition\s*:\s*\{')
+NUMBERS = ('num', 'name', 'basePower', 'accuracy', 'pp', 'type', 'category', 'priority', 'isNonstandard')
+CHAINS = {'gen8bdsp': ['gen8', 'gen8bdsp'], 'gen7letsgo': ['gen8', 'gen7', 'gen7letsgo']}
+# FireRed's constant names whose Showdown id is not the name without underscores (the move was renamed later).
+RENAMED = {
+    'MOVE_FAINT_ATTACK': 'feintattack',
+    'MOVE_HI_JUMP_KICK': 'highjumpkick',
+    'MOVE_SMELLING_SALT': 'smellingsalts',
+    'MOVE_VICE_GRIP': 'visegrip',
+}
+SPECIES_RENAMED = {
+    'SPECIES_NIDORAN_F': 'nidoranf',
+    'SPECIES_NIDORAN_M': 'nidoranm',
+    'SPECIES_MR_MIME': 'mrmime',
+    'SPECIES_FARFETCHD': 'farfetchd',
+    'SPECIES_HO_OH': 'hooh',
+}
+# FireRed's type numbers, then FAIRY as 18 (MB-7, EM-15: Modern's eighteenth type; FireRed's own data never holds it).
+TYPES = ['Normal', 'Fighting', 'Flying', 'Poison', 'Ground', 'Rock', 'Bug', 'Ghost', 'Steel', '???', 'Fire', 'Water',
+         'Grass', 'Electric', 'Psychic', 'Ice', 'Dragon', 'Dark', 'Fairy']
+
+
+def rows(text):
+    """The top-level entries of a Showdown data file, by its fixed layout (one tab before an entry's `id: {` and
+    its closing `},`, two before each of its own fields): id -> the entry's lines."""
+    out, key, lines = {}, None, []
+    for line in text.splitlines():
+        m = re.match(r'\t"?(\w+)"?: \{$', line)
+        if m and key is None:
+            key, lines = m.group(1), []
+        elif key is not None and line == '\t},':
+            out[key] = '\n'.join(lines)
+            key = None
+        elif key is not None:
+            lines.append(line)
+    return out
+
+
+def field(row, name):
+    m = re.search(r'(?m)^\t\t' + name + r': (.+?),$', row)
+    return m.group(1) if m else None
+
+
+def learnsets(text):
+    """A learnsets.ts table: kind id -> {move id: [ways, e.g. "7L13" level 13, "8M" a machine]}."""
+    out = {}
+    for kind, row in rows(text).items():
+        out[kind] = {m: re.findall(r'"([^"]+)"', ways) for m, ways in re.findall(r'(?m)^\t\t\t"?(\w+)"?: \[(.*?)\],$', row)}
+    return out
+
+
+def numbers(base, mods, mid, chain):
+    """A move's numbers in a rule set: the base row's, each mod's row (inherit: true) laid over in chain order."""
+    vals = {k: field(base[mid], k) for k in NUMBERS}
+    for mod in chain:
+        row = mods[mod].get(mid)
+        if row is None:
+            continue
+        for k in NUMBERS:
+            v = field(row, k)
+            if v is not None:
+                vals[k] = v
+    return vals
+
+
+def added_moves(src, dex, species):
+    """MA-1 (EM-13a, MM-2): every move a kind numbered 1 to 151 learns in Let's Go (the partner PIKACHU and EEVEE
+    included) or a kind numbered 152 to 386 learns in Brilliant Diamond, numbered above FireRed's 354. Its numbers are
+    the newest generation's where it still exists there, else the rule set that last had it (Brilliant Diamond's, else
+    Let's Go's): "from" says which. With the Modern learn lists (the kind's FireRed name, partner or not, the game, its
+    ways) and whether the simulator gives it code of its own."""
+    base = rows((src / 'data/moves.ts').read_text(encoding='utf-8'))
+    mods = {m: rows((src / f'data/mods/{m}/moves.ts').read_text(encoding='utf-8')) for m in ('gen8', 'gen7', 'gen8bdsp', 'gen7letsgo')}
+    by_sid = {v['showdown']: k for k, v in species.items()}
+    learned = {}
+    for game, folder, gen, lo, hi in (('letsgo', 'gen7letsgo', '7', 1, 151), ('bdsp', 'gen8bdsp', '8', 152, 386)):
+        table = learnsets((src / f'data/mods/{folder}/learnsets.ts').read_text(encoding='utf-8'))
+        for kid, row in dex.items():
+            num = int(field(row, 'num') or 0)
+            forme = (field(row, 'forme') or '').strip('"')
+            if not lo <= num <= hi or (forme and not (game == 'letsgo' and forme == 'Starter')):
+                continue
+            base_kid = kid[:-len('starter')] if forme == 'Starter' else kid
+            for mid, ways in table.get(kid, {}).items():
+                own = [w for w in ways if w.startswith(gen)]
+                if not own or mid not in base or int(field(base[mid], 'num')) <= FIRERED_LAST:
+                    continue
+                learned.setdefault(mid, []).append({'kind': by_sid[base_kid], 'partner': forme == 'Starter', 'game': game, 'ways': own})
+    out = {}
+    for mid, who in learned.items():
+        vals = {k: field(base[mid], k) for k in NUMBERS}
+        frm = 'gen9'
+        if vals['isNonstandard'] not in (None, 'null'):
+            bd = numbers(base, mods, mid, CHAINS['gen8bdsp'])
+            if bd['isNonstandard'] in (None, 'null'):
+                frm, vals = 'gen8bdsp', bd
+            else:
+                frm, vals = 'gen7letsgo', numbers(base, mods, mid, CHAINS['gen7letsgo'])
+        name = vals['name'].strip('"')
+        tname = vals['type'].strip('"')
+        acc = vals['accuracy']
+        out['MOVE_' + re.sub(r'[^A-Z0-9]+', '_', name.upper()).strip('_')] = {
+            'showdown': mid, 'num': int(vals['num']), 'from': frm,
+            'power': int(vals['basePower']), 'accuracy': None if acc == 'true' else int(acc), 'pp': int(vals['pp']),
+            # The type by its name is what the game reads (FAIRY is Modern's, A-32, A-111, EM-15); the number is a
+            # placeholder -1 until EM-15's type list gives FAIRY one (untyped() names those rows).
+            'type': TYPES.index(tname) if tname in TYPES else -1, 'type_name': tname.upper(),
+            'category': vals['category'].strip('"'), 'priority': int(vals['priority']),
+            'code': bool(CODE.search(base[mid])),
+            'learned_by': sorted(who, key=lambda w: (w['game'], w['kind'], w['partner'])),
+        }
+    return out
+
+
+def fire_move_row(sid, row):
+    """One of FireRed's moves in Modern's table: its newest power, accuracy (None: never misses), PP, category and
+    priority, and its type by name with the number of TYPES. A move the newest games made FAIRY (CHARM, SWEET KISS,
+    MOONLIGHT) is FAIRY under Modern by the owner's word (A-111, D-308 1): type_name FAIRY and the placeholder -1, as
+    the added moves have, until EM-15 gives FAIRY its number (untyped() names it)."""
+    acc = field(row, 'accuracy')
+    tname = field(row, 'type').strip('"')
+    return {
+        'showdown': sid,
+        'power': int(field(row, 'basePower')),
+        'accuracy': None if acc == 'true' else int(acc),
+        'pp': int(field(row, 'pp')),
+        'type': TYPES.index(tname) if tname in TYPES else -1, 'type_name': tname.upper(),
+        'category': field(row, 'category').strip('"'),
+        'priority': int(field(row, 'priority')),
+    }
+
+
+def untyped(rows):
+    """The rows whose type has no number in TYPES yet (FAIRY's: three FireRed moves and ten added ones until EM-15
+    adds the type)."""
+    return sorted(name for name, row in rows.items() if row['type'] == -1)
+
+
+def write(path, text):
+    """LF endings on every system, so the committed provenance reads the same in CI."""
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text + '\n')
+
+
+def main():
+    here = Path(__file__).resolve().parent.parent
+    args = sys.argv[1:] + [None] * 3
+    src = Path(args[0] or here / 'reference/pokemon-showdown')
+    battle_all = Path(args[1] or here / 'data/battle_all.json')
+    out = Path(args[2] or here / 'data')
+    hashes = {}
+    for rel in PINNED:
+        hashes[rel] = hashlib.sha256((src / rel).read_bytes()).hexdigest()
+    for rel, h in hashes.items():
+        if PINNED[rel] != h:
+            sys.exit(f'{rel}: hash {h} is not the pinned one')
+    fr = json.loads(battle_all.read_text(encoding='utf-8'))
+    moves_ts = rows((src / 'data/moves.ts').read_text(encoding='utf-8'))
+    moves, missing = {}, []
+    for name in fr['moves']:
+        if name == 'MOVE_NONE':
+            continue
+        sid = RENAMED.get(name, name[5:].lower().replace('_', ''))
+        row = moves_ts.get(sid)
+        if row is None:
+            missing.append(name)
+            continue
+        moves[name] = fire_move_row(sid, row)
+    if missing:
+        sys.exit(f'no Showdown row: {missing}')
+    dex = rows((src / 'data/pokedex.ts').read_text(encoding='utf-8'))
+    species, missing = {}, []
+    for name in fr['species']:
+        if name in ('SPECIES_NONE', 'SPECIES_EGG') or name.startswith('SPECIES_OLD_UNOWN') or name.startswith('SPECIES_UNOWN_'):
+            continue
+        sid = SPECIES_RENAMED.get(name, name[8:].lower().replace('_', ''))
+        row = dex.get(sid)
+        if row is None:
+            missing.append(name)
+            continue
+        stats = re.search(r'baseStats: \{ hp: (\d+), atk: (\d+), def: (\d+), spa: (\d+), spd: (\d+), spe: (\d+) \}', row)
+        if not stats:
+            sys.exit(f'{sid}: no baseStats')
+        hp, atk, de, spa, spd, spe = map(int, stats.groups())
+        # FireRed's order: HP, Attack, Defense, Speed, Sp. Atk, Sp. Def.
+        # The kind's newest types (MB-7, EM-15: CLEFAIRY FAIRY, JIGGLYPUFF NORMAL and FAIRY, ...), by number; one type
+        # is written twice, as FireRed's gSpeciesInfo does.
+        tnames = re.search(r'types: \[([^\]]*)\]', row).group(1).replace('"', '').replace(' ', '').split(',')
+        types = [TYPES.index(t) for t in tnames]
+        species[name] = {'showdown': sid, 'base_stats': [hp, atk, de, spe, spa, spd], 'types': (types * 2)[:2]}
+    if missing:
+        sys.exit(f'no Showdown row: {missing}')
+    chart_ts = rows((src / 'data/typechart.ts').read_text(encoding='utf-8'))
+    # damageTaken: 0 normal, 1 super effective, 2 not very effective, 3 no effect (attacker -> this defender).
+    to_mult = {0: 10, 1: 20, 2: 5, 3: 0}
+    chart = []
+    for d, dname in enumerate(TYPES):
+        if dname == '???':
+            continue
+        row = chart_ts[dname.lower()]
+        for a, aname in enumerate(TYPES):
+            if aname == '???':
+                continue
+            m = re.search(r'\b' + aname + r': (\d)', row)
+            v = to_mult[int(m.group(1))]
+            if v != 10:
+                chart.append([a, d, v])
+    added = added_moves(src, dex, species)
+    # MA-2: the added moves that are FireRed effects with numbers, as rows of FireRed's move table (Modern only).
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from modern_class_a import class_a, document
+    class_rows, class_left = class_a(src, added, fr['moves'])
+    out.mkdir(parents=True, exist_ok=True)
+    write(out / 'modern-class-a.json', document(class_rows, class_left).rstrip('\n'))
+    write(out / 'modern.json', json.dumps({'commit': COMMIT, 'moves': moves, 'species': species, 'type_chart': chart, 'added_moves': added}, indent=1, sort_keys=True))
+    write(out / 'modern-provenance.json', json.dumps({
+        'source': 'https://github.com/smogon/pokemon-showdown', 'commit': COMMIT, 'licence': 'MIT', 'files': hashes,
+        'counts': {'moves': len(moves), 'species': len(species), 'type_chart_rows': len(chart), 'added_moves': len(added),
+                   'added_with_code': sum(1 for a in added.values() if a['code']),
+                   'class_a_rows': len(class_rows), 'class_a_left': len(class_left)},
+    }, indent=1, sort_keys=True))
+    print(f'{len(moves)} moves, {len(species)} kinds, {len(chart)} type-chart rows, {len(added)} added moves')
+    if untyped(moves) or untyped(added):
+        print(f'type with no number yet (EM-15): {", ".join(untyped(moves) + untyped(added))}')
+
+
+if __name__ == '__main__':
+    main()

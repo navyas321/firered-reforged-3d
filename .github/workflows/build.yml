@@ -207,6 +207,9 @@ jobs:
       - name: Fetch the pinned pret/pokefirered decomp
         run: ./tools/fetch-reference.ps1
 
+      - name: Fetch Pokemon Showdown's base data at its pinned commit (Modern's numbers, MIT, D-231/D-233)
+        run: ./tools/fetch-modern.ps1
+
       - name: Generate game data from the decomp (no ROM)
         run: |
           foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle') {
@@ -215,6 +218,11 @@ jobs:
           }
           python tools/check_battle_source.py
           if ($LASTEXITCODE) { throw 'battle reference vectors failed' }
+          # Every FireRed move and kind must have its Showdown row, and each file its pinned hash.
+          python -I tools/import_modern.py
+          if ($LASTEXITCODE) { throw 'import_modern failed' }
+          git diff --exit-code -- data/modern-provenance.json
+          if ($LASTEXITCODE) { throw 'modern-provenance.json differs from what the importer writes' }
 
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI
