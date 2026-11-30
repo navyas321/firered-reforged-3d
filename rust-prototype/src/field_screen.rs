@@ -1074,6 +1074,30 @@ pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
     }
 }
 
+/// The Story game's net before the shop (D-378, #115's ruling): POKe BALLS given to a player with none.
+pub(super) const STORY_NET_BALLS: u16 = 5;
+
+/// A Story game's clerk before S-6's shop (D-378, #115's ruling): nothing, except five POKe BALLS to a player who has
+/// none at all, whatever their money (BL-2964 E-4's net; with the shop it becomes "none and cannot afford one").
+/// None when nothing is given: the clerk's script goes on to its own closing line.
+pub(super) fn story_ball_net(session: &mut Session) -> Option<Vec<String>> {
+    let Session { data, state, .. } = session;
+    let ball = *data.ids.get("ITEM_POKE_BALL")?;
+    let have = data
+        .pocket(ball)
+        .and_then(|p| state.bag.pockets[p].iter().find(|s| s.item == ball))
+        .map_or(0, |s| s.quantity);
+    if have > 0 {
+        return None;
+    }
+    let firered_native_prototype::core::State { bag, events, .. } = state;
+    Some(if bag.add(data, events, ball, STORY_NET_BALLS) {
+        vec![format!("You have no POKé BALLS?\nHere, take {STORY_NET_BALLS} to catch POKéMON with.")]
+    } else {
+        vec!["Your BAG has no room for POKé BALLS.".into()]
+    })
+}
+
 /// The keyboard's cancel line on a multiple choice B may cancel (field_hud::reading puts it in the bar).
 pub(super) const MULTI_CANCEL: &str = "    Esc: Cancel";
 
@@ -1886,18 +1910,22 @@ pub(super) fn update(
                             simulation.dirty = true;
                         }
                     }
-                    // The shop's screen is S-6's. Until it is in, a Story game gets nothing early (Y-9, O-13): the
-                    // clerk's script ends safely there (Y-11). Free play keeps the clerk's free POKe BALLS
-                    // (Service::Balls), said and waited for as the shop would be.
+                    // The shop's screen is S-6's. Until it is in (D-378, #115's ruling): in a Story game the clerk's
+                    // script goes on to its own closing line, and only a player with no POKe BALLS is given five
+                    // (story_ball_net); Free play keeps the clerk's free top-up (Service::Balls). Either is said and
+                    // waited for as the shop would be.
                     Host::Pokemart(_) => {
-                        if session.state.play() == firered_native_prototype::core::Play::Story {
-                            return Err("pokemart: the shop is not in the game yet (S-6)".into());
+                        let lines = if session.state.play() == firered_native_prototype::core::Play::Story {
+                            story_ball_net(&mut session)
+                        } else {
+                            Some(top_up_balls(&mut session))
+                        };
+                        if let Some(lines) = lines {
+                            simulation.game.dialogue = Some((field.name.clone(), lines, 0));
+                            field.message_ack = false;
+                            field.waiting = Some(Host::WaitButton);
+                            return Ok(());
                         }
-                        let lines = top_up_balls(&mut session);
-                        simulation.game.dialogue = Some((field.name.clone(), lines, 0));
-                        field.message_ack = false;
-                        field.waiting = Some(Host::WaitButton);
-                        return Ok(());
                     }
                     Host::WaitState => {}
                     Host::Warp {
@@ -3040,6 +3068,27 @@ mod trainer_battle_tests {
     /// to its party slot exactly as a switch made in the battle's own flow does (one write-back, Mon::sync_to_pokemon):
     /// the same party record either way, and the one dragged in is the one in battle. On the trainer's side the one
     /// that left goes back on the bench in its party place and the dragged-in one leaves the bench.
+    /// #115's ruling (D-378): a Story game's clerk gives five POKe BALLS only to a player with none, whatever the
+    /// money; with any, nothing (the script goes on to the clerk's closing line).
+    #[test]
+    fn a_story_clerk_gives_five_balls_only_to_a_player_with_none() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_mart");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let ball = session.data.ids["ITEM_POKE_BALL"];
+        let count = |session: &Session| {
+            let p = session.data.pocket(ball).unwrap();
+            session.state.bag.pockets[p].iter().find(|s| s.item == ball).map_or(0, |s| s.quantity)
+        };
+        for p in 0..session.state.bag.pockets.len() {
+            session.state.bag.pockets[p].retain(|s| s.item != ball);
+        }
+        session.state.money = 100_000;
+        assert!(story_ball_net(&mut session).is_some());
+        assert_eq!(count(&session), STORY_NET_BALLS);
+        assert!(story_ball_net(&mut session).is_none(), "with balls: nothing");
+        assert_eq!(count(&session), STORY_NET_BALLS);
+    }
     /// S-2: GetLeadMonFriendship's seven bands and Daisy's massage (FireRed's numbers).
     #[test]
     fn the_lead_s_friendship_bands_and_daisy_s_massage() {
