@@ -56,7 +56,11 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::Digit4, "DIAGONAL STEPS", "Tile by tile, also step diagonally."),
         row(KeyCode::Digit2, "SMOOTH MOVEMENT", "Glide between tiles instead of stepping."),
     ]),
-    ("SOUND", &[row(KeyCode::Digit7, "MUSIC", "FireRed's music, made at Setup from your own FireRed file.")]),
+    ("SOUND", &[
+        row(KeyCode::Digit7, "MUSIC", "FireRed's music, made at Setup from your own FireRed file."),
+        row(KeyCode::F21, "MUSIC VOLUME", "How loud the music is, 0 to 10. A Pokémon's cry turns it down for a moment, as in FireRed."),
+        row(KeyCode::F22, "SOUND VOLUME", "How loud FireRed's sound effects, fanfares and cries are, 0 to 10. They are made at Setup from your own FireRed file."),
+    ]),
     ("HELP", &[
         row(KeyCode::KeyU, "I'M STUCK", "Go back to the last place you healed. Nothing is lost."),
         row(KeyCode::F18, "RETURN TO TITLE", "Back to the first screen. You are asked whether to save first."),
@@ -195,6 +199,11 @@ pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode
             KeyCode::KeyQ => pad.row = change_group(pad.row, -1),
             KeyCode::KeyE => pad.row = change_group(pad.row, 1),
             KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
+                pad.option_dir = match key {
+                    KeyCode::ArrowLeft => -1,
+                    KeyCode::ArrowRight => 1,
+                    _ => 0,
+                };
                 pad.option_pick = Some(at(pad.row).key);
             }
             _ => {}
@@ -245,7 +254,11 @@ pub(super) fn draw(
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let rules = session.state.rules();
-    let special = |label: &str| special_value(label, p.battle_set, p.game_speed, p.roaming, rules);
+    let special = |label: &str| match label {
+        "MUSIC VOLUME" => Some(p.music_volume.to_string()),
+        "SOUND VOLUME" => Some(p.sound_volume.to_string()),
+        _ => special_value(label, p.battle_set, p.game_speed, p.roaming, rules),
+    };
     let mut shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
     if at(pad.row).label == "GPU PREPROCESSING" {
         shown.help = help_for(at(pad.row), p.gpu_preprocessing != p.gpu_preprocessing_at_start);

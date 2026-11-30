@@ -25,6 +25,7 @@ mod field_screen;
 mod gamepad;
 mod input_gate;
 mod music;
+mod sound_device;
 mod models;
 mod files;
 mod imports;
@@ -135,6 +136,9 @@ struct Preferences {
     battle_slice: bool,
     source_art: bool,
     music: bool,
+    /// The two volume rows of OPTION SOUND, 0 to 10 (W-3, Z-6).
+    music_volume: u8,
+    sound_volume: u8,
     free_move: bool,
     diagonal: bool,
     third_person: bool,
@@ -193,6 +197,16 @@ impl Plugin for CpuPreprocessingEverywhere {
     }
 }
 /// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
+/// A volume row's value from config.ini: 0 to 10, 10 (full) when the line is missing or not a number.
+fn volume_line(ini: &str, key: &str) -> u8 {
+    ini.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse::<u8>().ok()).map_or(10, |v| v.min(10))
+}
+/// The next value of a volume row: left and right step by one without wrapping; A, Space and Enter step up and
+/// come round from 10 to 0.
+pub(crate) fn next_volume(value: u8, direction: i8, wraps: bool) -> u8 {
+    let v = i16::from(value.min(10)) + i16::from(direction.signum());
+    if v > 10 { if wraps { 0 } else { 10 } } else { v.max(0) as u8 }
+}
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
     match speed {
         1 => 2,
@@ -229,6 +243,8 @@ impl Preferences {
             battle_slice: !ini.contains("battle_slice=0"),
             source_art: !ini.contains("source_textures=0"),
             music: ini.contains("music=1"),
+            music_volume: volume_line(&ini, "music_volume="),
+            sound_volume: volume_line(&ini, "sound_volume="),
             free_move: !ini.contains("free_movement=0"),
             diagonal: !ini.contains("diagonal_movement=0"),
             third_person: !ini.contains("third_person=0"),
@@ -279,7 +295,7 @@ impl Preferences {
             if self.battle_set { "set" } else { "shift" },
             u8::from(self.autosave)
         );
-        let text = format!("{text}gpu_preprocessing={}\n", u8::from(self.gpu_preprocessing));
+        let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume);
         let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
 ", self.import_line) };
         if let Err(e) = std::fs::write(&self.path, text) {
@@ -918,6 +934,7 @@ fn main() {
         // hidden on a PC someone may be using or streaming from. music::SoundGate also keeps any hidden
         // window silent, in case a test run is missing from TEST_FLAGS.
         .insert_resource(music::Music::new(asset_root.clone(), qa))
+        .insert_resource(sound_device::SoundPlayer::new(asset_root.join("music/sound"), qa))
         .insert_resource(prefs)
         .insert_resource(bot)
         .insert_resource(Capture {
@@ -1132,7 +1149,7 @@ fn main() {
                 (menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, trainer_card::controls, pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, battle_director::run).chain(),
-                advance,
+                (advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
                 persistence::update,
@@ -1142,7 +1159,7 @@ fn main() {
                 (battle_stage::update, battle_stage::camera, battle_stage::ball).chain(),
                 presentation::sway,
                 models::update,
-                music::update,
+                (music::update, sound_device::output).chain(),
                 hud,
                 (battle_screen::draw, battle_stage::hud_style).chain(),
                 (
@@ -1377,6 +1394,16 @@ fn input(
         }
         if pick == Some(KeyCode::Digit7) {
             p.music = !p.music;
+            p.save();
+        }
+        // The two volume rows (W-3, Z-6): left and right step, A comes round.
+        if matches!(pick, Some(KeyCode::F21 | KeyCode::F22)) {
+            let (direction, wraps) = if pad.option_dir == 0 { (1, true) } else { (pad.option_dir, false) };
+            if pick == Some(KeyCode::F21) {
+                p.music_volume = next_volume(p.music_volume, direction, wraps);
+            } else {
+                p.sound_volume = next_volume(p.sound_volume, direction, wraps);
+            }
             p.save();
         }
         // GAME SPEED (BL-3025 point 10): the same steps as Z on the field; never saved (D-24).

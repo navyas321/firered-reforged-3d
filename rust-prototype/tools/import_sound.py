@@ -17,6 +17,8 @@ CRY_COUNT=388    # entries of gCryTable, one per cry sample
 # gDeltaEncodingTable (src/m4a_tables.c): the 16 steps a 4-bit index stands for.
 DELTAS=(0,1,4,9,16,25,36,49,-64,-49,-36,-25,-16,-9,-4,-1)
 CAP_SECONDS=120  # the longest entry is 51 s
+TAIL_FLOOR=4     # a sample this small or smaller is silence
+TAIL_FRAMES=256  # the cut keeps this many frames after the last audible one
 
 def unpack_cry(rom,wave_offset):
     """The samples (signed 8-bit values) of one delta-packed wave, as the game's own decoder makes them
@@ -112,6 +114,12 @@ def main():
             pcm=b''.join(chunks)
             a=array.array('h',pcm);peak=max((max(a),-min(a))) if len(a) else 0
             if peak>=32767:raise ValueError('clipped')
+            # A song's data may run on past its last note (the Poke Flute's is 51 s of which 7.1 s sound): what
+            # follows the last audible frame, but a short tail, is silence and is cut.
+            loud=next((i for i in range(len(a)-1,-1,-1) if abs(a[i])>TAIL_FLOOR),None)
+            if loud is not None:
+                keep=min(frames,loud//2+1+TAIL_FRAMES)
+                pcm=pcm[:keep*4];frames=keep
             path=out/f'se-{number}.wav';write_wav(path,2,MP2K_SAMPLE_RATE,pcm)
             provenance['effects'][str(number)]={'player':player,'seconds':round(frames/MP2K_SAMPLE_RATE,3),'peak':peak,'silent':peak<100,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()}
         except (ValueError,AssertionError,struct.error) as e:
