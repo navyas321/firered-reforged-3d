@@ -1374,7 +1374,7 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
         r.buff2 = format!("{}fell!", if change == -2 { "harshly " } else { "" });
         r.chooser = if b.mons[active].stages[i] == 0 { 2 } else { usize::from(r.foe == active) };
     } else {
-        r.buff2 = format!("{}rose!", if change == 2 { "sharply " } else { "" });
+        r.buff2 = rose_words(i32::from(change));
         r.chooser = if b.mons[active].stages[i] == 12 { 2 } else { usize::from(r.foe == active) };
     }
     b.mons[active].stages[i] = (i16::from(b.mons[active].stages[i]) + i16::from(change)).clamp(0, 12) as u8;
@@ -1774,6 +1774,12 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         5 => "BattleScript_MoveEffectParalysis",
         _ => "BattleScript_MoveEffectToxic",
     }))
+}
+
+/// gBattleTextBuff2 of a stat that rose by `change` stages: sText_StatSharply, then gBattleText_Rose ("rose!", "sharply
+/// rose!"). One place for the words: a move's stat change and an X item (item_use::stat_booster_lines) both use it.
+pub fn rose_words(change: i32) -> String {
+    format!("{}rose!", if change >= 2 { "sharply " } else { "" })
 }
 
 /// BattleScript_PlayerUseItem (battle_scripts_2.s): the script FireRed runs for the player's item, after its menu has

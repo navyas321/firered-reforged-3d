@@ -338,7 +338,7 @@ impl Screen {
         }
         let mon = &state.party[slot];
         let lines: Vec<String> = if kind == iu::Kind::XItem {
-            iu::stat_booster_lines(data, item, &name)
+            iu::stat_booster_lines(data, item, &name, if self.battle.split { 2 } else { 1 })
         } else if iu::heals_hp(row) && !hp_full && mon.hp != out.hp_before {
             vec![iu::hp_line(data, &name, mon.hp - hp_before)]
         } else {

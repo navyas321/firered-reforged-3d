@@ -609,13 +609,14 @@ pub fn wont_have_effect(data: &Data) -> String {
     expand(word(data, "gText_WontHaveEffect"), "", "")
 }
 
-/// Battle_PrintStatBoosterEffectMessage (pokemon.c 4965-4997): the lines of an X item, DIRE HIT or GUARD SPEC.
-pub fn stat_booster_lines(data: &Data, item: u16, name: &str) -> Vec<String> {
+/// Battle_PrintStatBoosterEffectMessage (pokemon.c 4965-4997): the lines of an X item, DIRE HIT or GUARD SPEC. `stages` is how
+/// many stages the stat rose (1, or 2 under MODERN BATTLES): the words follow it, "rose!" or "sharply rose!", from the engine.
+pub fn stat_booster_lines(data: &Data, item: u16, name: &str, stages: i32) -> Vec<String> {
     let Some(row) = row(data, item) else { return Vec::new() };
     let stats = ["sText_Attack2", "sText_Attack2", "sText_Speed", "sText_Defense2", "sText_SpAtk2", "sText_Accuracy"];
     let rose = |n: usize| {
         let stat = word(data, stats[n]);
-        let text = word(data, "gText_DefendersStatRose").replace("{B_DEF_NAME_WITH_PREFIX}", name).replace("{B_BUFF1}", stat).replace("{B_BUFF2}", word(data, "gBattleText_Rose"));
+        let text = word(data, "gText_DefendersStatRose").replace("{B_DEF_NAME_WITH_PREFIX}", name).replace("{B_BUFF1}", stat).replace("{B_BUFF2}", &crate::engine::rose_words(stages));
         text.replace("\\n", "\n")
     };
     let mut lines = Vec::new();
@@ -907,6 +908,12 @@ mod tests {
             apply(&data, id(&data, "ITEM_GUARD_SPEC"), &mut m, 0, Some(&mut bt));
             assert_eq!((bt.status2 & STATUS2_FOCUS_ENERGY != 0, bt.mist_turns), (true, 5));
         }
+        // The line says the stages: one "rose!", two "sharply rose!", by the engine's own words.
+        let x = id(&data, "ITEM_X_ATTACK");
+        assert_eq!(stat_booster_lines(&data, x, "PIDGEY", 1), vec!["PIDGEY's ATTACK
+rose!".to_string()]);
+        assert_eq!(stat_booster_lines(&data, x, "PIDGEY", 2), vec!["PIDGEY's ATTACK
+sharply rose!".to_string()]);
         // The battle's own Pokemon carries the rule: Battler::of(mon, mist, modern).
         let b = crate::battle::Battle::new(&crate::battle::Data::source(), 1);
         assert_eq!(Battler::of(&b.mons[0], 0, true).stage_factor, 2);
