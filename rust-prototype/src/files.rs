@@ -5,8 +5,9 @@
 //!   their number. The AUTOSAVE is today's autosave file (`native-state.recovery.json`), one for all three:
 //!   a 0.6.0 folder is SAVE 1 and the AUTOSAVE with no step that could fail.
 //! - CONTINUE loads the newest of the four, whichever kind (H-4).
-//! - The game never deletes a save. REMOVE and PUT BACK move files to the SAVE RECYCLE BIN (`<save>.<kind>-<time>.bak`;
-//!   the autosave's are `native-state.autosave-<time>.bak`), as a new game and an unreadable save already did.
+//! - Version 3 (section 11, D-281): DELETE deletes a save for good, with everything the game kept of it. Each of
+//!   SAVE 1 to SAVE 3 keeps one previous file (`<save>.bak`) as the unseen guard against a failed write (V3-5);
+//!   the AUTOSAVE keeps none (V3-13). Copies that older versions kept are moved once into `old saves` (V3-6).
 // The picker's parts are used by the launcher (T2); until then only by their tests.
 #![allow(dead_code)]
 use firered_native_prototype::World;
@@ -57,6 +58,9 @@ fn stem(file: &Path) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Card {
     Empty,
+    /// V3-5: the save could not be read and its one previous file was: "This save was damaged. The last good
+    /// one was loaded." The summary is the previous file's.
+    Damaged(Summary),
     /// "This save can't be read."
     Unreadable,
     /// "Made by a newer version of the game."
@@ -73,6 +77,8 @@ pub(super) struct Summary {
     pub pokedex: usize,
     /// The team's kinds, in party order.
     pub team: Vec<u16>,
+    /// The game's own trainer ID, drawn at its start: which game a save holds (V3-3, V3-4).
+    pub trainer_id: u32,
 }
 
 /// The card of one save. Reading a save never changes it.
@@ -86,7 +92,10 @@ pub(super) fn card(base: &Path, slot: Slot, world: &World) -> Card {
     let data = firered_native_prototype::core::Data::source();
     match super::persistence::read_summary(&file, &data, world) {
         Ok(s) => Card::Game(s),
-        Err(_) => Card::Unreadable,
+        Err(_) => match previous(base, slot).map(|p| super::persistence::read_summary(&p, &data, world)) {
+            Some(Ok(s)) => Card::Damaged(s),
+            _ => Card::Unreadable,
+        },
     }
 }
 
@@ -96,105 +105,87 @@ pub(super) fn newest(base: &Path, world: &World) -> Option<Slot> {
     Slot::ALL
         .into_iter()
         .filter_map(|slot| match card(base, slot, world) {
-            Card::Game(s) => Some((slot, s.saved_at)),
+            Card::Game(s) | Card::Damaged(s) => Some((slot, s.saved_at)),
             _ => None,
         })
         .max_by_key(|(slot, at)| (*at, std::fs::metadata(path(base, *slot)).and_then(|m| m.modified()).ok()))
         .map(|(slot, _)| slot)
 }
 
-/// One of a save's copies in the SAVE RECYCLE BIN.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Copy {
-    pub path: PathBuf,
-    /// What made it, in the list's words.
-    pub why: &'static str,
-    /// Seconds since 1970 (from its name, else its file time).
-    pub at: u64,
-}
-
-/// A save's copies in the SAVE RECYCLE BIN, newest first. The copy kept on every save (`<save>.bak`) is not one: it is
-/// replaced each time. The autosave's copies are its own; SAVE 1's are the rest of `native-state.*.bak`.
-pub(super) fn earlier_copies(base: &Path, slot: Slot) -> Vec<Copy> {
-    let prefix = match slot {
-        Slot::Autosave => "native-state.".to_string(),
-        Slot::Manual(_) => format!("{}.", stem(&path(base, slot))),
-    };
-    let Ok(entries) = std::fs::read_dir(base) else { return Vec::new() };
-    let mut copies: Vec<Copy> = entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let middle = name.strip_prefix(&prefix)?.strip_suffix(".bak")?;
-            let (kind, time) = middle.rsplit_once('-').unwrap_or((middle, ""));
-            // The autosave's copies belong to the AUTOSAVE card, every other kind to its manual save.
-            if (kind == "autosave") != (slot == Slot::Autosave) {
-                return None;
-            }
-            let why = match kind {
-                "format1" => "Kept before an update",
-                "unreadable" => "Could not be read",
-                "reset" => "Replaced by a new game",
-                "removed" => "Removed",
-                "replaced" => "Replaced by PUT BACK",
-                "overwritten" => "Replaced by another game",
-                "autosave" => "An earlier autosave",
-                _ => return None,
-            };
-            let at = time.parse().ok().or_else(|| e.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs()))?;
-            Some(Copy { path: e.path(), why, at })
-        })
-        .collect();
-    copies.sort_by(|a, b| b.at.cmp(&a.at).then(b.path.cmp(&a.path)));
-    copies
-}
-
-/// A name for a new copy of a save in the SAVE RECYCLE BIN that no file has yet.
-fn copy_name(base: &Path, slot: Slot, kind: &str) -> PathBuf {
-    let mut t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let (owner, kind) = match slot {
-        Slot::Autosave => (path(base, Slot::Manual(1)), "autosave"),
-        Slot::Manual(_) => (path(base, slot), kind),
-    };
-    loop {
-        let p = owner.with_extension(format!("{kind}-{t}.bak"));
-        if !p.exists() {
-            return p;
-        }
-        t += 1;
+/// The one previous file of SAVE 1 to SAVE 3 (V3-5), kept until the next save succeeds; the AUTOSAVE has none
+/// (V3-13).
+pub(super) fn previous(base: &Path, slot: Slot) -> Option<PathBuf> {
+    match slot {
+        Slot::Autosave => None,
+        Slot::Manual(_) => Some(path(base, slot).with_extension("bak")),
     }
 }
 
-/// REMOVE: the save becomes empty; what it held goes to the SAVE RECYCLE BIN.
-pub(super) fn remove(base: &Path, slot: Slot) -> Result<(), String> {
+/// DELETE (V3-2): the save and everything the game kept of it (its previous file, a write left half way) are
+/// removed from the disk for good.
+pub(super) fn delete(base: &Path, slot: Slot) -> Result<(), String> {
     let file = path(base, slot);
-    if file.exists() {
-        std::fs::rename(&file, copy_name(base, slot, "removed")).map_err(|e| e.to_string())?;
+    for f in [Some(file.clone()), previous(base, slot), Some(file.with_extension("pending"))].into_iter().flatten() {
+        match std::fs::remove_file(&f) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{} could not be deleted: {e}", slot.name()));
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
 
-/// Deletes one copy in the SAVE RECYCLE BIN for good (H-18): the only place the game deletes a save file. Refuses anything
-/// that is not a copy in the SAVE RECYCLE BIN (`native-state*.<kind>-<time>.bak`).
-pub(super) fn delete_copy(copy: &Path) -> Result<(), String> {
-    let name = copy.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let is_copy = name.starts_with("native-state") && name.ends_with(".bak") && name.matches('.').count() >= 2;
-    if !is_copy {
-        return Err("Only a save in the SAVE RECYCLE BIN can be deleted for good.".into());
-    }
-    std::fs::remove_file(copy).map_err(|e| e.to_string())
+/// The folder the copies older versions kept are moved into (V3-6); the game never reads it again.
+pub(super) const OLD_SAVES: &str = "old saves";
+
+/// Whether a file in the saves' folder is a copy an older version kept (removed, overwritten, put back, reset,
+/// unreadable, autosave and update copies, all `native-state*.bak`). Not one: a save's own previous file (V3-5).
+fn is_old_copy(name: &str) -> bool {
+    let guard = (1..=MANUAL).any(|n| path(Path::new(""), Slot::Manual(n)).with_extension("bak").to_str() == Some(name));
+    name.starts_with("native-state") && name.ends_with(".bak") && !guard
 }
 
-/// PUT BACK: the copy becomes the save; what the save held (if anything) becomes a copy.
-pub(super) fn put_back(base: &Path, slot: Slot, copy: &Path) -> Result<(), String> {
-    if !copy.exists() {
-        return Err("That copy is no longer there.".into());
+/// V3-6: every copy older versions kept is moved, untouched, into `old saves` beside the saves. Returns how many
+/// moved now (0 when there were none: the title's line is said only then).
+pub(super) fn move_old_copies(base: &Path) -> Result<usize, String> {
+    let Ok(entries) = std::fs::read_dir(base) else { return Ok(0) };
+    let old: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_old_copy(&e.file_name().to_string_lossy()))
+        .map(|e| e.path())
+        .collect();
+    if old.is_empty() {
+        return Ok(0);
     }
-    let file = path(base, slot);
-    if file.exists() {
-        std::fs::rename(&file, copy_name(base, slot, "replaced")).map_err(|e| e.to_string())?;
+    let into = base.join(OLD_SAVES);
+    std::fs::create_dir_all(&into).map_err(|e| format!("could not make the folder '{OLD_SAVES}': {e}"))?;
+    for f in &old {
+        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // A name already there (moved by an earlier start) gets a number; nothing is written over.
+        let target = (0..)
+            .map(|k| if k == 0 { into.join(&name) } else { into.join(format!("{k} {name}")) })
+            .find(|t| !t.exists())
+            .unwrap_or_else(|| into.join(&name));
+        std::fs::rename(f, target).map_err(|e| format!("could not move {name}: {e}"))?;
     }
-    std::fs::rename(copy, file).map_err(|e| e.to_string())
+    Ok(old.len())
+}
+
+/// V3-4: the AUTOSAVE's game when no SAVE holds that game (by its trainer ID), so a new game's first autosave
+/// would be its last trace; None otherwise.
+pub(super) fn autosave_only(base: &Path, world: &World) -> Option<Summary> {
+    let Card::Game(auto) = card(base, Slot::Autosave, world) else { return None };
+    let held = (1..=MANUAL).any(|n| match card(base, Slot::Manual(n), world) {
+        Card::Game(s) | Card::Damaged(s) => s.trainer_id == auto.trainer_id,
+        _ => false,
+    });
+    (!held).then_some(auto)
+}
+
+/// A game's facts in a question: "(RED, ROUTE 4, 1:12)" (V3-3, V3-4). The player is always RED in this game.
+pub(super) fn facts(s: &Summary) -> String {
+    format!("(RED, {}, {}:{:02})", s.place.to_uppercase(), s.play_seconds / 3600, s.play_seconds / 60 % 60)
 }
 
 #[cfg(test)]
@@ -275,43 +266,172 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Nothing is deleted: REMOVE keeps the save as a copy, PUT BACK restores it byte for byte, and the
-    /// autosave's copies are its own.
+    /// V3 test 1: DELETE leaves no file of that save (nor its previous file or a half write) and touches no other
+    /// save; the AUTOSAVE is deleted the same way.
     #[test]
-    fn nothing_is_ever_deleted() {
+    fn delete_removes_a_save_for_good() {
         let world = world();
-        let base = folder("copies");
+        let base = folder("delete");
         play(&base, 2, Cell(1, 0), &world);
-        let old = std::fs::read(path(&base, Slot::Manual(2))).unwrap();
-        remove(&base, Slot::Manual(2)).unwrap();
-        assert_eq!(card(&base, Slot::Manual(2), &world), Card::Empty);
-        let copies = earlier_copies(&base, Slot::Manual(2));
-        assert_eq!(copies.len(), 1, "{copies:?}");
-        assert_eq!(copies[0].why, "Removed");
-        assert!(earlier_copies(&base, Slot::Manual(1)).is_empty());
-        // A new game in SAVE 2, then PUT BACK: the old game is back byte for byte; the new one is a copy.
         play(&base, 2, Cell(0, 1), &world);
-        let new = std::fs::read(path(&base, Slot::Manual(2))).unwrap();
-        put_back(&base, Slot::Manual(2), &copies[0].path).unwrap();
-        assert_eq!(std::fs::read(path(&base, Slot::Manual(2))).unwrap(), old);
-        let copies = earlier_copies(&base, Slot::Manual(2));
-        assert_eq!(copies.len(), 1);
-        assert_eq!(copies[0].why, "Replaced by PUT BACK");
-        assert_eq!(std::fs::read(&copies[0].path).unwrap(), new);
-        // The autosave: removed, it is a copy of the AUTOSAVE card, not of SAVE 1.
+        play(&base, 3, Cell(1, 0), &world);
+        assert!(previous(&base, Slot::Manual(2)).unwrap().exists(), "the second save's previous file");
+        std::fs::write(path(&base, Slot::Manual(2)).with_extension("pending"), b"half").unwrap();
+        let three = std::fs::read(path(&base, Slot::Manual(3))).unwrap();
+        delete(&base, Slot::Manual(2)).unwrap();
+        assert_eq!(card(&base, Slot::Manual(2), &world), Card::Empty);
+        let left: Vec<String> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(!left.iter().any(|n| n.starts_with("native-state-2")), "{left:?}");
+        assert_eq!(std::fs::read(path(&base, Slot::Manual(3))).unwrap(), three);
         std::fs::write(path(&base, Slot::Autosave), b"an autosave").unwrap();
-        remove(&base, Slot::Autosave).unwrap();
-        assert_eq!(card(&base, Slot::Autosave, &world), Card::Empty);
-        let autos = earlier_copies(&base, Slot::Autosave);
-        assert_eq!(autos.len(), 1);
-        assert_eq!(autos[0].why, "An earlier autosave");
-        assert!(earlier_copies(&base, Slot::Manual(1)).is_empty());
-        // H-18: a copy deleted for good is gone; nothing but a copy can be deleted that way.
-        delete_copy(&autos[0].path).unwrap();
-        assert!(!autos[0].path.exists() && earlier_copies(&base, Slot::Autosave).is_empty());
-        assert!(delete_copy(&path(&base, Slot::Manual(2))).is_err(), "a save itself is never deleted");
-        assert!(path(&base, Slot::Manual(2)).exists());
+        delete(&base, Slot::Autosave).unwrap();
+        assert!(!path(&base, Slot::Autosave).exists());
+        delete(&base, Slot::Manual(1)).unwrap();
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// V3 test 4: the copies an older version kept are moved, byte-identical, into `old saves`; the saves and their
+    /// previous files stay; a second start moves nothing (the line is said once).
+    #[test]
+    fn old_copies_move_to_old_saves_once() {
+        let world = world();
+        let base = folder("old-copies");
+        play(&base, 1, Cell(1, 0), &world);
+        play(&base, 1, Cell(0, 1), &world);
+        let old = [
+            "native-state.removed-1700000000.bak",
+            "native-state-2.overwritten-1700000001.bak",
+            "native-state.autosave-1700000002.bak",
+            "native-state.format1.bak",
+            "native-state.unreadable-1700000003.bak",
+            "native-state.reset-1700000004.bak",
+            "native-state-3.replaced-1700000005.bak",
+        ];
+        for (i, n) in old.iter().enumerate() {
+            std::fs::write(base.join(n), format!("copy {i}")).unwrap();
+        }
+        std::fs::write(base.join("native-integration-1.json"), b"not ours").unwrap();
+        let save = std::fs::read(path(&base, Slot::Manual(1))).unwrap();
+        let prev = std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap();
+        assert_eq!(move_old_copies(&base).unwrap(), old.len());
+        for (i, n) in old.iter().enumerate() {
+            assert!(!base.join(n).exists(), "{n} moved");
+            assert_eq!(std::fs::read(base.join(OLD_SAVES).join(n)).unwrap(), format!("copy {i}").into_bytes(), "{n} untouched");
+        }
+        assert_eq!(std::fs::read(path(&base, Slot::Manual(1))).unwrap(), save);
+        assert_eq!(std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap(), prev, "the guard stays");
+        assert!(base.join("native-integration-1.json").exists());
+        assert_eq!(move_old_copies(&base).unwrap(), 0, "the second start moves nothing");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The Workhorse's review: the copy 0.7.3 kept on every save is `native-state-2.json` -> `native-state-2.bak`
+    /// (its persistence.rs:461, path.with_extension("bak")), which is this version's previous file. After an
+    /// update it stays beside the save (the old copies move, it does not) and a damaged save loads from it at once.
+    #[test]
+    fn the_copy_0_7_3_kept_is_the_previous_file_after_an_update() {
+        let world = world();
+        let base = folder("from-0-7-3");
+        play(&base, 2, Cell(1, 0), &world);
+        let good = std::fs::read(path(&base, Slot::Manual(2))).unwrap();
+        // As 0.7.3 left the folder: its copy under its own name, an old bin copy, and the save damaged since.
+        std::fs::write(base.join("native-state-2.bak"), &good).unwrap();
+        std::fs::write(base.join("native-state-2.overwritten-1700000000.bak"), b"old").unwrap();
+        std::fs::write(path(&base, Slot::Manual(2)), b"{ damaged").unwrap();
+        assert_eq!(previous(&base, Slot::Manual(2)), Some(base.join("native-state-2.bak")));
+        assert_eq!(move_old_copies(&base).unwrap(), 1, "only the bin copy moves");
+        assert_eq!(std::fs::read(base.join("native-state-2.bak")).unwrap(), good, "0.7.3's copy stays, untouched");
+        assert!(matches!(card(&base, Slot::Manual(2), &world), Card::Damaged(_)), "and the damaged save loads from it");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// V3-4: the AUTOSAVE's game counts as held when a SAVE holds the same game (its trainer ID), else it is the
+    /// game's only trace; the facts read "(RED, PLACE, h:mm)".
+    #[test]
+    fn an_autosave_no_save_holds_is_found() {
+        let world = world();
+        let base = folder("autosave-only");
+        assert_eq!(autosave_only(&base, &world), None, "no autosave");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(path(&base, Slot::Manual(1)), true, &mut game, &world, 9);
+        session.autosave = true;
+        session.state.play_seconds = 72 * 60;
+        session.save_recovery(&game).unwrap();
+        let only = autosave_only(&base, &world).expect("no SAVE holds it");
+        assert_eq!(facts(&only), "(RED, PALLET TOWN, 1:12)");
+        session.save_now(&game).unwrap();
+        assert_eq!(autosave_only(&base, &world), None, "SAVE 1 holds the same game");
+        let mut other = Game::new(&world, "pallet");
+        let mut new_game = Session::new_game(path(&base, Slot::Manual(1)), &mut other, &world);
+        new_game.save_now(&other).unwrap();
+        assert!(autosave_only(&base, &world).is_some(), "SAVE 1 now holds another game");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// V3 test 5 (V3-1): no text the game or Setup shows names the old bin (the string literals of their sources),
+    /// but V3-6's one line, which has to name what is gone. The team screen's "PUT BACK" (a picked Pokemon put
+    /// back, nothing of saves) is its own word.
+    #[test]
+    fn no_text_names_the_recycle_bin() {
+        let lit = regex_lite_strings;
+        let mut hits = Vec::new();
+        for dir in ["src", "../installer/src"] {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                let body = std::fs::read_to_string(&p).unwrap();
+                for (n, line) in body.lines().enumerate() {
+                    for s in lit(line) {
+                        let upper = s.to_uppercase();
+                        let bin = upper.contains("RECYCLE BIN") || upper.contains("EARLIER COPIES") || upper.contains("PUT BACK");
+                        // Allowed (section 11, test 5): V3-6's line, which has to name what is gone; the team and
+                        // Boxes screens' own "put back", which is about a Pokemon, not about saves (planning
+                        // session, 2026-11-30); and this test's own words.
+                        let allowed = s == super::super::launcher::OLD_SAVES_LINE
+                            || (name == "pokemon_screen.rs" && s == "PUT BACK")
+                            || (name == "controller_routes.rs" && s == "back; put back")
+                            || (name == "files.rs" && (line.contains("upper.contains") || line.contains("_screen.rs") || line.contains("controller_routes.rs")));
+                        if bin && !allowed {
+                            hits.push(format!("{name}:{}: {s}", n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(), "{hits:#?}");
+    }
+
+    /// The string literals on one line of Rust (escapes kept as written; enough for a text search).
+    fn regex_lite_strings(line: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut chars = line.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if c == '/' && line[i..].starts_with("//") {
+                break;
+            }
+            if c != '"' {
+                continue;
+            }
+            let mut s = String::new();
+            let mut escaped = false;
+            for (_, d) in chars.by_ref() {
+                if escaped {
+                    escaped = false;
+                    s.push(d);
+                } else if d == '\\' {
+                    escaped = true;
+                } else if d == '"' {
+                    break;
+                } else {
+                    s.push(d);
+                }
+            }
+            out.push(s);
+        }
+        out
     }
 
     /// Design section 7, test 4: an unreadable save and a newer version's save say so on their cards.

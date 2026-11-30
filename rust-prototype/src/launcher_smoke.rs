@@ -1,9 +1,9 @@
 //! `--launcher-smoke` (BL-3014 T2d, design LAUNCHER-title-and-files.md section 7, test 6), hidden and silent,
 //! in a fresh folder of its own: NEW GAME, SAVE (SAVE 1), a new area (the autosave), RETURN TO TITLE,
-//! CONTINUE (the autosave, newest, still saving to SAVE 1), RETURN TO TITLE, NEW GAME, SAVE with E then Q
-//! (SAVE 2, proposed as the first empty one), RETURN TO TITLE, LOAD GAME SAVE 1, RETURN TO TITLE, then the
-//! delete key on LOAD GAME (H-18): NO keeps SAVE 2; YES moves it to the SAVE RECYCLE BIN byte for byte; PUT BACK
-//! restores it; a copy deleted for good is gone; the key does nothing on an empty card. It checks the place,
+//! CONTINUE (the autosave, newest, still saving to SAVE 1), RETURN TO TITLE, NEW GAME, SAVE's menu (V3-7: it
+//! opens on SAVE 2, the first empty one; Down and Up), RETURN TO TITLE, LOAD GAME SAVE 1, RETURN TO TITLE, then
+//! the delete key on LOAD GAME (V3-2): NO keeps SAVE 2; YES deletes it for good, no file of it left; the key does
+//! nothing on an empty card. It checks the place,
 //! the save in use and the files after each step, and never touches the player's saves.
 //!
 //! Pictures launcher-fresh.png, launcher-save-box.png, launcher-continue.png, launcher-picker.png and
@@ -159,7 +159,7 @@ pub(super) fn drive(
                 if sm.t % 20 == 0 {
                     keys.press(KeyCode::Enter);
                 }
-            } else if menu.open && menu.asking.is_none() {
+            } else if menu.open && menu.asking.is_none() && menu.picking.is_none() {
                 if sm.t % 10 == 0 {
                     if menu.current(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)) == Some(start_menu::Entry::Save) {
                         keys.press(KeyCode::Space);
@@ -167,29 +167,40 @@ pub(super) fn drive(
                         keys.press(KeyCode::ArrowDown);
                     }
                 }
-            } else if menu.asking.is_some() {
-                // The save box: proposed save, then (game B) E and Q move it and back; then YES (and YES to
-                // FireRed's overwrite question if it comes).
+            } else if menu.picking.is_some() && menu.asking.is_none() {
+                // SAVE's menu (V3-7): it opens on the first empty save; (game B) Down moves to SAVE 3 and Up back;
+                // A on an empty save writes it at once.
                 let a = sm.asked.map_or(0, |a| a + 1);
                 sm.asked = Some(a);
                 match a {
                     20 => {
-                        let proposed = session.manual();
-                        sm.check(&format!("SAVE proposes SAVE {want}, the first empty save"), proposed == Some(want), format!("{proposed:?}, file {}", session.folder().display()));
+                        let picked = menu.picking;
+                        sm.check(&format!("SAVE's menu opens on SAVE {want}, the first empty save"), picked == Some(want), format!("{picked:?}, file {}", session.folder().display()));
                         if sm.step == 1 {
                             let bad = misfits(menu.root(), &texts, &nodes, &children);
-                            sm.check("SAVE's question: every text on one line, inside its box", bad.is_empty(), format!("{bad:?}"));
-                            shot(sm, &mut c, "launcher-save-box");
+                            sm.check("SAVE's menu: every text on one line, inside its box", bad.is_empty(), format!("{bad:?}"));
+                            shot(sm, &mut c, "launcher-save-menu");
+                        } else {
+                            // Game B: SAVE 1 holds game A, with its facts (V3-7).
+                            let bad = misfits(menu.root(), &texts, &nodes, &children);
+                            sm.check("SAVE's menu with a filled save: every text on one line, inside its box", bad.is_empty(), format!("{bad:?}"));
+                            shot(sm, &mut c, "launcher-save-menu-filled");
                         }
                     }
-                    50 if sm.step == 6 => keys.press(KeyCode::KeyE),
+                    50 if sm.step == 6 => keys.press(KeyCode::ArrowDown),
                     70 if sm.step == 6 => {
-                        let moved = session.manual();
-                        sm.check("E moves SAVE's save to SAVE 3", moved == Some(3), format!("{moved:?}"));
-                        keys.press(KeyCode::KeyQ);
+                        let moved = menu.picking;
+                        sm.check("Down moves SAVE's menu to SAVE 3", moved == Some(3), format!("{moved:?}"));
+                        keys.press(KeyCode::ArrowUp);
                     }
-                    100 | 130 => keys.press(KeyCode::Space),
+                    100 => keys.press(KeyCode::Space),
                     _ => {}
+                }
+            } else if menu.asking.is_some() {
+                // A question would mean a save was not empty: answer it so the run ends, and say so.
+                if sm.t % 30 == 0 {
+                    sm.check("an empty save is written with no question", false, format!("{:?}", menu.save_ask));
+                    keys.press(KeyCode::Space);
                 }
             } else if file(want).exists() && !menu.open {
                 let ok = sm.step == 1 || std::fs::read(file(1)).ok().as_deref() == Some(&sm.save1[..]);
@@ -343,7 +354,6 @@ pub(super) fn drive(
             sm.t = 0;
             let sub = sm.sub;
             sm.sub += 1;
-            let copies = || files::earlier_copies(&saves, Slot::Manual(2));
             match sub {
                 0 => keys.press(KeyCode::ArrowDown),
                 1 => keys.press(KeyCode::Space),
@@ -373,44 +383,19 @@ pub(super) fn drive(
                 11 => keys.press(KeyCode::ArrowUp),
                 12 => keys.press(KeyCode::Space),
                 13 => {
-                    let kept = copies();
-                    let same = kept.first().and_then(|c| std::fs::read(&c.path).ok()).as_deref() == Some(&sm.save2[..]);
-                    sm.check("YES moves SAVE 2 to the SAVE RECYCLE BIN, byte for byte", !file(2).exists() && kept.len() == 1 && same, format!("file {}, copies {}", file(2).exists(), kept.len()));
-                    keys.press(KeyCode::Space);
-                }
-                14 => keys.press(KeyCode::Space),
-                15 => {
+                    // V3-2: YES deletes for good: no file of SAVE 2 is left beside the saves.
+                    let left: Vec<String> = std::fs::read_dir(&saves)
+                        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("native-state-2")).collect())
+                        .unwrap_or_default();
+                    sm.check("YES deletes SAVE 2 for good, no file of it left", !file(2).exists() && left.is_empty(), format!("left {left:?}"));
                     let bad = misfits(title.root(), &texts, &nodes, &children);
-                    sm.check("SAVE RECYCLE BIN: every row one line, inside its box", bad.is_empty(), format!("{bad:?}"));
-                    shot(sm, &mut c, "launcher-copies");
-                }
-                16 => keys.press(KeyCode::Space),
-                17 => keys.press(KeyCode::ArrowUp),
-                18 => keys.press(KeyCode::Space),
-                19 => {
-                    let back = std::fs::read(file(2)).ok().as_deref() == Some(&sm.save2[..]);
-                    sm.check("PUT BACK restores SAVE 2 byte for byte", back, format!("file {}", file(2).exists()));
+                    sm.check("LOAD GAME after DELETE: every row one line, inside its box", bad.is_empty(), format!("{bad:?}"));
+                    shot(sm, &mut c, "launcher-deleted");
                     keys.press(KeyCode::Delete);
                 }
-                20 => keys.press(KeyCode::ArrowUp),
-                21 => keys.press(KeyCode::Space),
-                22 | 23 => keys.press(KeyCode::Space),
-                24 => keys.press(KeyCode::Delete),
-                25 => {
-                    let asking = title.asking();
-                    sm.check("Delete on a copy asks first", asking, format!("{asking}"));
-                    keys.press(KeyCode::ArrowUp);
-                }
-                26 => keys.press(KeyCode::Space),
-                27 => {
-                    let left = copies();
-                    sm.check("a copy deleted for good is gone from the folder", left.is_empty() && !file(2).exists(), format!("copies {}", left.len()));
-                    keys.press(KeyCode::ArrowDown);
-                }
-                28 => keys.press(KeyCode::Delete),
                 _ => {
                     let asking = title.asking();
-                    sm.check("Delete does nothing on an empty card", title.card_cursor() == 3 && !asking, format!("card {}, asking {asking}", title.card_cursor()));
+                    sm.check("Delete does nothing on an empty card", title.card_cursor() == 2 && !asking, format!("card {}, asking {asking}", title.card_cursor()));
                     sm.step = 13;
                     sm.t = 0;
                 }

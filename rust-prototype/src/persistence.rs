@@ -4,18 +4,14 @@
 //! - You choose when to save (SAVE in the start menu, or F5). Nothing is written every frame.
 //! - A recovery point (`native-state.recovery.json`) is written after each battle, each heal, each map
 //!   change and on a normal exit, never during a battle, a script or a dialogue (an exit then keeps the
-//!   last one). It is OPTION's AUTOSAVE (BL-2960), off by default: off, nothing is written, and an
-//!   autosave already there is offered once and then kept aside as `native-state.autosave-<time>.bak`. If it is newer than your save
-//!   when the game starts, you are asked which one to continue from.
+//!   last one). It is OPTION's AUTOSAVE (BL-2960): off, nothing is written.
 //! - `save_format`: missing means 1 (v0.2.0); this version writes 2 (nicknames, saved_at). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
 //! - One bag: the Route 1 Potion of the scripts-off game goes straight into the real bag.
-//! - The first save over a file an older version wrote (format 1: v0.2.0, v0.3.0) first keeps a copy
-//!   of it as `native-state.format1.bak`, made once and never overwritten: an update must never cost a
-//!   player their save. Setup keeps it with the save (it is a `native-state*.bak` file).
-//! - A save that cannot be read (damaged, or made by a newer version) is kept as it was; the first save
-//!   after it sets it aside as `native-state.unreadable-<time>.bak`, a name never reused, instead of
-//!   writing over it. Its recovery point, if readable, is still offered at start.
+//! - The guard against a failed write (V3-5 of the launcher design, D-281): a save is written beside the old
+//!   one and swapped in when whole, and SAVE 1 to SAVE 3 keep the one previous file (`<save>.bak`) until the
+//!   next save succeeds. It is never shown and is deleted with its save. A save that cannot be read is loaded
+//!   from that file, with a line saying so. No other copy of a save is ever made (no SAVE RECYCLE BIN).
 use super::{Preferences, Simulation};
 use bevy::prelude::*;
 use firered_native_prototype::{
@@ -25,35 +21,8 @@ use firered_native_prototype::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// The one-time copy of a save written by an older version, beside it (see the module notes).
-pub(super) const OLDER_SAVE_COPY: &str = "native-state.format1.bak";
-
-/// Before the first write over a save an older version made: keeps one copy of it, never replaced.
-/// Returns whether a copy was made now. A file that is not a save is left to the reader's report.
-pub(super) fn keep_older_save(path: &Path) -> Result<bool, String> {
-    let Ok(bytes) = std::fs::read(path) else { return Ok(false) };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Ok(false) };
-    let format = value.get("save_format").and_then(serde_json::Value::as_u64).unwrap_or(1);
-    let copy = path.with_file_name(OLDER_SAVE_COPY);
-    if format >= u64::from(SAVE_FORMAT) || copy.exists() {
-        return Ok(false);
-    }
-    std::fs::write(&copy, &bytes).map_err(|e| format!("could not keep a copy of the older save: {e}"))?;
-    Ok(true)
-}
-
-/// Before the first write over a save that could not be read: moves it aside under a name that is never
-/// reused (`<name>.unreadable-<time>.bak`), so no later save can write over it. Returns where it went.
-pub(super) fn set_aside_unreadable(path: &Path) -> Result<PathBuf, String> {
-    let stem = path.file_stem().map_or_else(|| "native-state".to_string(), |s| s.to_string_lossy().into_owned());
-    let base = format!("{stem}.unreadable-{}", now_secs());
-    let aside = (0..)
-        .map(|n| path.with_file_name(if n == 0 { format!("{base}.bak") } else { format!("{base}-{n}.bak") }))
-        .find(|p| !p.exists())
-        .unwrap_or_else(|| path.with_extension("unreadable.bak"));
-    std::fs::rename(path, &aside).map_err(|e| format!("could not set the unreadable save aside: {e}"))?;
-    Ok(aside)
-}
+/// V3-5: the line when a save could not be read and its previous file was loaded instead.
+pub(super) const DAMAGED_LINE: &str = "This save was damaged. The last good one was loaded.";
 
 /// The save format this version writes.
 pub(super) const SAVE_FORMAT: u32 = 2;
@@ -106,12 +75,12 @@ pub(super) struct Session {
     pub(super) actor_initialized: bool,
     path: PathBuf,
     pub(super) active: bool,
-    /// The save file could not be read at start: the first save sets it aside instead of writing over it.
+    /// The save file could not be read at start: its previous file is not replaced by it at the next save.
     unreadable: bool,
-    /// Which file the unreadable one is (SAVE moves between saves, H-6).
+    /// Which file the unreadable one is (SAVE's menu moves between saves, V3-7).
     unreadable_at: Option<PathBuf>,
-    /// The save this game came from or was last saved to: SAVE over any other save keeps that one in
-    /// the SAVE RECYCLE BIN first (H-8). None for a new game.
+    /// The save this game came from or was last saved to: any other save is another game's, saved over only
+    /// after V3-3's question, and then nothing of it is left. None for a new game.
     loaded_from: Option<PathBuf>,
     pub error: String,
     /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
@@ -238,6 +207,7 @@ pub(super) fn read_summary(path: &Path, data: &Data, world: &World) -> Result<su
         badges: (0..8u16).filter(|i| st.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + i)).count(),
         pokedex: usize::from(st.pokedex.count(true, st.national_pokedex_enabled())),
         team: st.party.iter().map(|m| m.species).collect(),
+        trainer_id: st.trainer_id,
     })
 }
 
@@ -284,17 +254,9 @@ impl Session {
     fn recovery_path(&self) -> PathBuf {
         recovery_path(&self.path)
     }
-    /// Start a new game (Settings), keeping the old save as a backup.
+    /// Start a new game over this save (the packaged check's): written like any save, so the old one is replaced
+    /// only once the new one is whole; the old game's autosave goes with it. No copy is kept (D-281).
     pub fn reset(&mut self, game: &mut Game, enabled: bool) -> Result<(), String> {
-        let backup = self.path.with_extension(format!("reset-{}.bak", now_secs()));
-        let had_save = self.path.exists();
-        if had_save {
-            std::fs::rename(&self.path, &backup).map_err(|e| e.to_string())?;
-        }
-        // The old game's autosave goes to the SAVE RECYCLE BIN too (the launcher design, H-5: nothing deleted).
-        if self.recovery_path().exists() {
-            let _ = std::fs::rename(self.recovery_path(), self.path.with_extension(format!("autosave-{}.bak", now_secs())));
-        }
         let old_state = self.state.clone();
         let old_actors = std::mem::take(&mut self.actors);
         let old_initialized = self.actor_initialized;
@@ -310,14 +272,11 @@ impl Session {
             self.state = old_state;
             self.actors = old_actors;
             self.actor_initialized = old_initialized;
-            if had_save {
-                std::fs::rename(&backup, &self.path).map_err(|restore| format!("{e}; restore failed: {restore}"))?;
-            }
             return Err(e);
         }
+        let _ = std::fs::remove_file(self.recovery_path());
         *game = fresh;
         self.active = enabled;
-        // The old file, readable or not, is now the reset backup.
         self.unreadable = false;
         self.error.clear();
         Ok(())
@@ -351,10 +310,19 @@ impl Session {
             match read_save(&session.path, &session.data, world) {
                 Ok(saved) => Some(saved),
                 Err(e) => {
-                    session.error = format!("Your save could not be read ({e}). The file is kept as it was, and set aside when you next save.");
                     session.unreadable = true;
                     session.unreadable_at = Some(session.path.clone());
-                    None
+                    // V3-5: tried from its one previous file; that file stays the guard until a save succeeds.
+                    match previous_of(&session.path).and_then(|p| read_save(&p, &session.data, world).ok()) {
+                        Some(saved) => {
+                            session.notice = Some((DAMAGED_LINE.into(), 8.));
+                            Some(saved)
+                        }
+                        None => {
+                            session.error = format!("Your save could not be read ({e}).");
+                            None
+                        }
+                    }
                 }
             }
         } else {
@@ -383,8 +351,12 @@ impl Session {
         match found {
             // The autosave's game saves to its own manual save (H-9); one from before 0.7.0 is SAVE 1's.
             Ok(saved) => {
+                // Review F1: that SAVE is this game's own only while it is empty or holds this same game (its
+                // trainer ID); another game saved there since is asked about first (V3-3), not overwritten.
+                let own = !session.path.exists()
+                    || read_save(&session.path, &session.data, world).is_ok_and(|s| s.state.trainer_id == saved.state.trainer_id);
                 session.apply(saved, game, world);
-                session.loaded_from = Some(session.path.clone());
+                session.loaded_from = own.then(|| session.path.clone());
             }
             Err(e) => session.error = format!("The autosave could not be read ({e})."),
         }
@@ -446,20 +418,19 @@ impl Session {
             manual: super::files::manual_of(&self.path).map(|n| n as u8),
         };
         let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
-        // Write a temporary file, keep the previous save as .bak, then move the new one in.
+        // V3-5: write a temporary file, keep the save it replaces as the one previous file, then move the new one
+        // in. A save that could not be read does not replace its previous file (the last good one). The AUTOSAVE
+        // keeps none (V3-13).
         let pending = path.with_extension("pending");
         std::fs::write(&pending, bytes).map_err(|e| e.to_string())?;
-        if path.exists() && path == self.path {
-            if self.unreadable {
-                // A save that could not be read is never written over: it goes aside first.
-                set_aside_unreadable(path)?;
-                self.unreadable = false;
-                self.unreadable_at = None;
-            } else {
-                // Never write over an older version's save without its one-time copy.
-                keep_older_save(path)?;
-                let _ = std::fs::copy(path, path.with_extension("bak"));
+        if path == self.path {
+            if path.exists() && !self.unreadable {
+                if let Some(previous) = previous_of(path) {
+                    std::fs::copy(path, previous).map_err(|e| format!("could not keep the previous save: {e}"))?;
+                }
             }
+            self.unreadable = false;
+            self.unreadable_at = None;
         }
         std::fs::rename(pending, path).map_err(|e| e.to_string())?;
         Ok(())
@@ -514,7 +485,7 @@ impl Session {
     pub fn folder(&self) -> PathBuf {
         self.path.parent().map(Path::to_path_buf).unwrap_or_default()
     }
-    /// SAVE's Left and Right (H-6): the manual save the next SAVE writes.
+    /// SAVE's menu (V3-7): the manual save the next save writes.
     pub fn choose_manual(&mut self, n: usize) {
         if self.manual().is_none() || !(1..=super::files::MANUAL).contains(&n) {
             return;
@@ -540,24 +511,32 @@ impl Session {
         };
         serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())
     }
+    /// Whether SAVE `n` holds this game's own save (the one it came from or last saved to): saving there asks
+    /// FireRed's question; any other filled save is another game's (V3-3) or cannot be read (V3-10).
+    pub fn is_own(&self, n: usize) -> bool {
+        self.loaded_from.as_deref() == Some(super::files::path(&self.folder(), super::files::Slot::Manual(n)).as_path())
+    }
     /// Save now (SAVE or F5). Returns FireRed's line for the text box (save.inc gText_PlayerSavedTheGame).
+    /// Over another game's save (asked first, V3-3 / V3-10) nothing of that game is left: once this save is
+    /// whole, the previous file holding it is deleted too.
     pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
         if !self.active {
             return Err("Saving is off for this run".into());
         }
-        // Another game's save is kept in the SAVE RECYCLE BIN before this game takes its place (H-8).
-        if self.path.is_file() && !self.unreadable && self.loaded_from.as_ref() != Some(&self.path) {
-            let mut t = now_secs();
-            let copy = loop {
-                let c = self.path.with_extension(format!("overwritten-{t}.bak"));
-                if !c.exists() {
-                    break c;
-                }
-                t += 1;
-            };
-            std::fs::rename(&self.path, copy).map_err(|e| e.to_string())?;
-        }
+        // Another game's save (by its trainer ID; review N1: an older save of this same game is not one, and keeps
+        // its previous file, which holds nothing of another game).
+        let same_game = std::fs::read(&self.path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v["state"]["trainer_id"].as_u64())
+            .is_some_and(|id| id == u64::from(self.state.trainer_id));
+        let another = self.path.is_file() && self.loaded_from.as_ref() != Some(&self.path) && !same_game;
         self.store(&self.path.clone(), game)?;
+        if another {
+            if let Some(previous) = previous_of(&self.path) {
+                let _ = std::fs::remove_file(previous);
+            }
+        }
         self.loaded_from = Some(self.path.clone());
         // The one autosave is left as it is: it may be another game's (H-3), and CONTINUE takes the newer.
         Ok("RED saved the game.".into())
@@ -575,6 +554,12 @@ impl Session {
 /// A recovery point written at any other time would bring the player back into the middle of it.
 pub(super) fn quiet(in_battle: bool, game: &Game) -> bool {
     !in_battle && !game.busy() && game.dialogue.is_none()
+}
+
+/// The one previous file of a save (V3-5): `<save>.bak`; none for an autosave (V3-13).
+pub(super) fn previous_of(save: &Path) -> Option<PathBuf> {
+    let name = save.file_name()?.to_string_lossy();
+    (!name.ends_with(".recovery.json")).then(|| save.with_extension("bak"))
 }
 
 /// The autosave beside a save. SAVE 1 to SAVE 3 share one AUTOSAVE, today's `native-state.recovery.json`
@@ -711,39 +696,6 @@ pub(super) fn check_world(world: &World, directory: &std::path::Path) -> Result<
 }
 
 #[cfg(test)]
-mod older_save_tests {
-    /// The first 0.4.0 save keeps a byte-identical copy of a format-1 save,
-    /// once; a later save never replaces it; a current save makes none.
-    #[test]
-    fn an_older_save_is_copied_once_before_it_is_rewritten() {
-        let dir = std::env::temp_dir().join(format!("fr3d-older-save-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let save = dir.join("native-state.json");
-        let copy = dir.join(super::OLDER_SAVE_COPY);
-        // Format 1 has no save_format field.
-        let old = br#"{"state":{"money":3000},"exploration_fixture":{}}"#;
-        std::fs::write(&save, old).unwrap();
-        assert!(super::keep_older_save(&save).unwrap());
-        assert_eq!(std::fs::read(&copy).unwrap(), old);
-        // Rewritten in format 2, saved again: the copy stays the original.
-        std::fs::write(&save, br#"{"save_format":2,"state":{"money":10}}"#).unwrap();
-        assert!(!super::keep_older_save(&save).unwrap());
-        std::fs::write(&save, br#"{"state":{"money":1}}"#).unwrap();
-        assert!(!super::keep_older_save(&save).unwrap());
-        assert_eq!(std::fs::read(&copy).unwrap(), old);
-        // A current save, or no save at all, makes no copy.
-        std::fs::remove_file(&copy).unwrap();
-        std::fs::write(&save, br#"{"save_format":2}"#).unwrap();
-        assert!(!super::keep_older_save(&save).unwrap());
-        assert!(!copy.exists());
-        std::fs::remove_file(&save).unwrap();
-        assert!(!super::keep_older_save(&save).unwrap());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -768,53 +720,70 @@ mod tests {
         }
     }
 
-    // Fable's release review: a save that cannot be read is set aside at the first save, byte-identical,
-    // under its own name, and never written over; its recovery point is offered at start.
+    /// V3 test 3 (V3-5): a save damaged after it was written loads from its one previous file, with the line;
+    /// its card says so; the next save replaces the damaged file and keeps the good one as the previous file. A
+    /// write cut off before the swap leaves the old save whole.
     #[test]
-    fn an_unreadable_save_is_set_aside_and_its_recovery_point_offered() {
+    fn a_damaged_save_loads_from_its_previous_file() {
+        use super::super::files::{Card, Slot, card, path, previous};
         let world = world();
-        let dir = std::env::temp_dir().join(format!("fr3d-unreadable-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("native-state.json");
-        // A recovery point from an earlier session, then a save file that cannot be read.
+        let base = std::env::temp_dir().join(format!("fr3d-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let save = path(&base, Slot::Manual(1));
         let mut game = Game::new(&world, "pallet");
-        let mut earlier = Session::open_with_seed(path.clone(), true, &mut game, &world, 3);
+        let mut session = Session::open_with_seed(save.clone(), true, &mut game, &world, 3);
+        game.facing = Cell(1, 0);
+        session.save_now(&game).unwrap();
+        game.facing = Cell(0, 1);
+        session.save_now(&game).unwrap();
+        // Cut off before the swap: a temporary file is left, the save itself is whole.
+        std::fs::write(save.with_extension("pending"), b"half a save").unwrap();
+        let mut whole = Game::new(&world, "pallet");
+        let s = Session::open(save.clone(), true, &mut whole, &world);
+        assert!(s.error.is_empty() && s.notice.is_none() && whole.facing == Cell(0, 1));
+        // Damaged: the previous file (facing east) loads, with the line.
+        std::fs::write(&save, b"{ damaged").unwrap();
+        assert!(matches!(card(&base, Slot::Manual(1), &world), Card::Damaged(_)));
+        let mut got = Game::new(&world, "pallet");
+        let mut loaded = Session::open(save.clone(), true, &mut got, &world);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert_eq!(loaded.notice.as_ref().map(|n| n.0.as_str()), Some(DAMAGED_LINE));
+        assert_eq!(got.facing, Cell(1, 0), "the last good one");
+        let good = std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap();
+        loaded.save_now(&got).unwrap();
+        assert_eq!(std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap(), good, "the damaged file never became the previous one");
+        assert!(matches!(card(&base, Slot::Manual(1), &world), Card::Game(_)));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// V3-5, V3-10: a save that cannot be read and has no readable previous file says so; saving over it (after
+    /// its question) leaves a readable save and no copy of the bad one anywhere; its autosave still loads.
+    #[test]
+    fn an_unreadable_save_is_written_over_with_no_copy() {
+        use super::super::files::{Card, Slot, card, path};
+        let world = world();
+        let base = std::env::temp_dir().join(format!("fr3d-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let save = path(&base, Slot::Manual(1));
+        let mut game = Game::new(&world, "pallet");
+        let mut earlier = Session::open_with_seed(save.clone(), true, &mut game, &world, 3);
         earlier.autosave = true;
         game.facing = Cell(1, 0);
         earlier.save_recovery(&game).unwrap();
-        let bad = b"not a save".to_vec();
-        std::fs::write(&path, &bad).unwrap();
+        std::fs::write(&save, b"not a save").unwrap();
+        assert_eq!(card(&base, Slot::Manual(1), &world), Card::Unreadable);
         let mut game = Game::new(&world, "pallet");
-        let session = Session::open_with_seed(path.clone(), true, &mut game, &world, 3);
-        assert!(!session.error.is_empty());
-        // The autosave can still be loaded (the launcher's LOAD GAME); saving then sets the bad file aside.
+        assert!(!Session::open_with_seed(save.clone(), true, &mut game, &world, 3).error.is_empty());
         let mut game = Game::new(&world, "pallet");
-        let mut session = Session::open_from_autosave(&path, &mut game, &world);
-        assert_eq!(game.facing, Cell(1, 0));
-        let aside = |dir: &Path| {
-            let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
-                .unwrap()
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("native-state.unreadable-"))
-                .collect();
-            v.sort();
-            v
-        };
-        // The first save sets the unreadable file aside, byte-identical; the save is readable again.
+        let mut session = Session::open_from_autosave(&save, &mut game, &world);
+        assert_eq!(game.facing, Cell(1, 0), "its autosave loads");
         session.save_now(&game).unwrap();
-        let first = aside(&dir);
-        assert_eq!(first.len(), 1);
-        assert_eq!(std::fs::read(&first[0]).unwrap(), bad);
-        let mut reload = Game::new(&world, "pallet");
-        assert!(Session::open_with_seed(path.clone(), true, &mut reload, &world, 3).error.is_empty());
-        // Later saves never touch it and make no second one.
-        session.save_now(&game).unwrap();
-        session.save_now(&game).unwrap();
-        assert_eq!(aside(&dir), first);
-        assert_eq!(std::fs::read(&first[0]).unwrap(), bad);
-        let _ = std::fs::remove_dir_all(&dir);
+        let names: Vec<String> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(!names.iter().any(|n| n.ends_with(".bak")), "no copy of the bad save: {names:?}");
+        assert!(matches!(card(&base, Slot::Manual(1), &world), Card::Game(_)));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     // Test 13: two new games differ; --seed repeats.
@@ -896,37 +865,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// H-6, H-8: SAVE writes the save chosen with Left and Right; writing over another game's save keeps that
-    /// one in the SAVE RECYCLE BIN first; saving again over its own does not.
+    /// V3 test 2 (V3-3, V3-7): SAVE's menu chooses the save written; writing over another game's save leaves no
+    /// file of that game; saving again over its own keeps one previous file, of this game.
     #[test]
-    fn save_moves_between_saves_and_keeps_another_game_s() {
-        use super::super::files::{Slot, earlier_copies, path};
+    fn saving_over_another_game_leaves_nothing_of_it() {
+        use super::super::files::{Slot, path, previous};
         let world = world();
         let base = std::env::temp_dir().join(format!("fr3d-save-choice-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
-        // Game A in SAVE 1.
+        // Game A in SAVE 1, saved twice (so it has a previous file).
         let mut a = Game::new(&world, "pallet");
         let mut first = Session::open_with_seed(path(&base, Slot::Manual(1)), true, &mut a, &world, 1);
         first.save_now(&a).unwrap();
-        let game_a = std::fs::read(path(&base, Slot::Manual(1))).unwrap();
-        // Game B, a new game, proposed the first empty save: SAVE 2. Right moves it to SAVE 3, Left back to 1.
+        a.facing = Cell(-1, 0);
+        first.save_now(&a).unwrap();
+        let game_a = [std::fs::read(path(&base, Slot::Manual(1))).unwrap(), std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap()];
+        // Game B, a new game: SAVE's menu picks SAVE 3, then SAVE 1, which holds game A.
         let mut b = Game::new(&world, "pallet");
         let mut second = Session::new_game(path(&base, Slot::Manual(2)), &mut b, &world);
-        assert_eq!(second.manual(), Some(2));
         second.choose_manual(3);
         assert_eq!(second.manual(), Some(3));
         second.choose_manual(1);
-        assert!(second.has_save(), "SAVE 1 holds game A: FireRed's overwrite question follows");
+        assert!(second.has_save() && !second.is_own(1), "SAVE 1 holds another game: V3-3's question");
         b.facing = Cell(1, 0);
         second.save_now(&b).unwrap();
-        let copies = earlier_copies(&base, Slot::Manual(1));
-        assert_eq!(copies.len(), 1, "game A kept: {copies:?}");
-        assert_eq!(copies[0].why, "Replaced by another game");
-        assert_eq!(std::fs::read(&copies[0].path).unwrap(), game_a);
-        // Saving game B again over its own save keeps no copy.
+        for f in std::fs::read_dir(&base).unwrap().flatten() {
+            let bytes = std::fs::read(f.path()).unwrap();
+            assert!(!game_a.contains(&bytes), "{:?} still holds game A", f.file_name());
+        }
+        assert!(second.is_own(1));
+        // Saving game B again over its own save keeps its previous file, of game B.
+        let before = std::fs::read(path(&base, Slot::Manual(1))).unwrap();
         second.save_now(&b).unwrap();
-        assert_eq!(earlier_copies(&base, Slot::Manual(1)).len(), 1);
+        assert_eq!(std::fs::read(previous(&base, Slot::Manual(1)).unwrap()).unwrap(), before);
         let _ = std::fs::remove_dir_all(&base);
     }
 
