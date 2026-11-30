@@ -100,6 +100,25 @@ pub(super) fn all() -> impl Iterator<Item = &'static Row> {
 pub(super) fn count() -> usize {
     GROUPS.iter().map(|(_, r)| r.len()).sum()
 }
+/// A Story game is being played (#110's read, point 2): a row it does not obey is not shown. Set by `follow_play`.
+static STORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn set_story(story: bool) {
+    STORY.store(story, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The row a Story game does not show (its scenes are always on).
+const STORY_HIDES: &str = "MAP SCENES";
+
+fn story() -> bool {
+    STORY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8).
+pub(super) fn visible(row: &Row, story: bool) -> bool {
+    !(story && row.label == STORY_HIDES)
+}
+
 pub(super) fn at(i: usize) -> &'static Row {
     all().nth(i % count()).expect("a row")
 }
@@ -115,17 +134,31 @@ pub(super) fn group_of(i: usize) -> (usize, usize) {
     }
     (0, 0)
 }
-/// Up (-1) or down (+1) inside the row's group, wrapping.
+/// Up (-1) or down (+1) inside the row's group to the next row shown, wrapping; 0 keeps the row, or moves off a row
+/// not shown.
 pub(super) fn step(i: usize, d: i32) -> usize {
+    step_in(i, d, story())
+}
+fn step_in(i: usize, d: i32, story: bool) -> usize {
     let (g, first) = group_of(i);
     let n = GROUPS[g].1.len() as i32;
-    first + ((i - first) as i32 + d).rem_euclid(n) as usize
+    let mut k = (i - first) as i32;
+    for _ in 0..n {
+        k = (k + d).rem_euclid(n);
+        if visible(&GROUPS[g].1[k as usize], story) {
+            break;
+        }
+        if d == 0 {
+            k += 1;
+        }
+    }
+    first + k.rem_euclid(n) as usize
 }
-/// The first row of the previous (-1) or next (+1) group, wrapping.
+/// The first row shown of the previous (-1) or next (+1) group, wrapping.
 pub(super) fn change_group(i: usize, d: i32) -> usize {
     let (g, _) = group_of(i);
     let g = (g as i32 + d).rem_euclid(GROUPS.len() as i32) as usize;
-    GROUPS[..g].iter().map(|(_, r)| r.len()).sum()
+    step(GROUPS[..g].iter().map(|(_, r)| r.len()).sum(), 0)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -148,9 +181,14 @@ pub(super) struct OptionScreen {
 
 /// What the screen shows for the cursor `i`.
 pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad) -> Shown {
+    shown_in(i, on, special, pad_ui, pad, story())
+}
+fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool) -> Shown {
+    let i = step_in(i % count(), 0, story);
     let (g, first) = group_of(i);
-    let rows = GROUPS[g].1;
-    let cursor = i % count() - first;
+    // The group's rows the game shows (`visible`), the cursor counted among them.
+    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story)).collect();
+    let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
     let top = cursor.saturating_sub(ROWS_SHOWN - 1).min(rows.len().saturating_sub(ROWS_SHOWN));
     let shown_rows = rows
         .iter()
@@ -313,6 +351,25 @@ pub(super) fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #110's read, point 2: a Story game does not show MAP SCENES, the one row it does not obey; the cursor steps
+    /// over it and a group change never lands on it. In Free play it is shown.
+    #[test]
+    fn a_story_game_does_not_show_map_scenes() {
+        let m = all().position(|r| r.label == STORY_HIDES).expect("MAP SCENES");
+        let (g, first) = group_of(m);
+        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        assert!(labels(false).iter().any(|l| l == "MAP SCENES"));
+        assert!(!labels(true).iter().any(|l| l == "MAP SCENES"), "{:?}", labels(true));
+        let n = GROUPS[g].1.len();
+        let mut i = first;
+        for _ in 0..2 * n {
+            i = step_in(i, 1, true);
+            assert_ne!(i, m, "the cursor never stops on MAP SCENES in a Story game");
+        }
+        assert_ne!(step_in(m, 0, true), m, "a cursor left on it moves off");
+        assert_eq!(step_in(m, 0, false), m);
+    }
 
     /// D-185 (BL-3067): every group and row name is in capitals, as FireRed has them.
     #[test]
