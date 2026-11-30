@@ -1963,7 +1963,7 @@ mod font_safe_tests {
             if raw.chars().any(japanese) {
                 continue;
             }
-            if let Ok(pages) = super::field_screen::decode_pages(raw, &[]) {
+            if let Ok(pages) = super::field_screen::decode_pages(raw, &[], &["RED".to_string(), "BLUE".to_string()]) {
                 shown += 1;
                 for page in pages {
                     check(&page, &format!("field text {address}"));

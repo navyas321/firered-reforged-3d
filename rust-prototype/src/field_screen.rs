@@ -79,6 +79,8 @@ pub(super) struct Field {
     exp_credited: bool,
     /// The battle's end has been said (say_battle_end): once per battle.
     end_said: bool,
+    /// The save's player and rival names ({PLAYER}, {RIVAL}) for the scripts' texts (Y-6), kept from the session.
+    pub names: [String; 2],
     /// The one in battle has been offered its level-up moves at the battle's end (BL-2967).
     learned: bool,
     trainer_party_slot: usize,
@@ -130,6 +132,7 @@ impl Field {
             participants: 0,
             exp_credited: false,
             end_said: false,
+            names: ["RED".into(), "BLUE".into()],
             learned: false,
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
@@ -331,17 +334,17 @@ impl Field {
         // A text the script shows in place of the original (the aide's last line under EXP. SHARE ON, A-149).
         if let Some((at, raw)) = vm.text_override.as_ref().filter(|(at, _)| *at == address) {
             let _ = at;
-            return decode_pages(raw, &vm.strings);
+            return decode_pages(raw, &vm.strings, &self.names);
         }
-        decode_pages(self.data.text(address)?, &vm.strings)
+        decode_pages(self.data.text(address)?, &vm.strings, &self.names)
     }
 }
 
 /// An original text as the field shows it: split into pages, line breaks, the player's and rival's
 /// names and the script's string variables filled in. Err for a placeholder or control code that is
 /// not ported (the game does not show those).
-pub(super) fn decode_pages(raw: &str, strings: &[String]) -> Result<Vec<String>, String> {
-    let mut text = raw.trim_end_matches('$').replace("{PLAYER}", "RED").replace("{RIVAL}", "BLUE");
+pub(super) fn decode_pages(raw: &str, strings: &[String], names: &[String; 2]) -> Result<Vec<String>, String> {
+    let mut text = raw.trim_end_matches('$').replace("{PLAYER}", &names[0]).replace("{RIVAL}", &names[1]);
     for (i, value) in strings.iter().enumerate() {
         text = text.replace(&format!("{{STR_VAR_{}}}", i + 1), value);
     }
@@ -500,7 +503,7 @@ fn start_trainer_battle(
     field.trainer_bench_index = (1..field.trainer_party_len).collect();
     field.trainer_fainted.clear();
     field.trainer_bench = foes;
-    field.trainer_label = t.label();
+    field.trainer_label = t.label(session.state.rival_name());
     battle.opening = super::battle_director::opening_lines(Some(&field.trainer_label), &battle.battle.mons[1].name);
     battle.learn.clear();
     Ok(())
@@ -580,7 +583,7 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
         Some(Host::WildBattle) => (None, 0),
         _ => return,
     };
-    let player = firered_native_prototype::battle::PLAYER_NAME;
+    let player = session.state.player_name();
     let script_text = |field: &Field, address: u32| if address == 0 { Vec::new() } else { field.text(address).unwrap_or_default() };
     let mut lines = Vec::new();
     match battle.battle.winner {
@@ -599,7 +602,7 @@ fn say_battle_end(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                     lines.extend(OAK_WIN_EARNS_PRIZE_MONEY.iter().map(|l| l.to_string()));
                 }
             }
-            lines.extend(battle.battle.payday_line());
+            lines.extend(battle.battle.payday_line(player));
         }
         Some(1) => {
             // Still the winner after team_in_battle: no one is left to send in (it clears the winner otherwise).
@@ -1261,6 +1264,10 @@ pub(super) fn update(
     team: Res<super::team_screen::Team>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
+    // Y-6: the scripts' texts say the save's names.
+    if field.names[0] != session.state.player_name() || field.names[1] != session.state.rival_name() {
+        field.names = [session.state.player_name().into(), session.state.rival_name().into()];
+    }
     if prefs.menu || team.open {
         return;
     }
@@ -2905,8 +2912,8 @@ mod text_tests {
     fn script_text_keeps_the_accent_the_ellipsis_and_the_gender_signs() {
         let field = firered_native_prototype::field::Data::source();
         for mark in ["POK\u{e9}MON", "\u{2026}", "\u{2642}", "\u{2640}"] {
-            let (address, raw) = field.texts.iter().find(|(_, raw)| raw.contains(mark) && super::decode_pages(raw, &[]).is_ok()).expect(mark);
-            let pages = super::decode_pages(raw, &[]).unwrap();
+            let (address, raw) = field.texts.iter().find(|(_, raw)| raw.contains(mark) && super::decode_pages(raw, &[], &["RED".to_string(), "BLUE".to_string()]).is_ok()).expect(mark);
+            let pages = super::decode_pages(raw, &[], &["RED".to_string(), "BLUE".to_string()]).unwrap();
             assert!(pages.iter().any(|p| p.contains(mark)), "text {address}: {mark} lost in {pages:?}");
         }
     }

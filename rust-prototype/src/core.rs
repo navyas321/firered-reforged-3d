@@ -43,9 +43,12 @@ impl Trainer {
         let last = self.party.last().map_or(0, |m| u32::from(m.1));
         u32::from(self.money) * last * 4 * if self.double { 2 } else { 1 }
     }
-    /// The battle text's name for the trainer ("BUG CATCHER RICK"); the rival is the player's rival, BLUE.
-    pub fn label(&self) -> String {
-        if self.cls == "RIVAL" { "BLUE".into() } else { format!("{} {}", self.cls, self.name) }
+    /// The battle text's name for the trainer, {B_TRAINER1_CLASS} {B_TRAINER1_NAME} ("BUG CATCHER RICK"). A RIVAL or
+    /// CHAMPION class is named by the player's rival (`rival`, State::rival_name), not by its own data
+    /// (battle_message.c 2077-2081: PLACEHOLDER_ID_RIVAL): "RIVAL BLUE".
+    pub fn label(&self, rival: &str) -> String {
+        let name = if matches!(self.cls.as_str(), "RIVAL" | "CHAMPION") { rival } else { self.name.as_str() };
+        format!("{} {}", self.cls, name)
     }
     /// The party's personalities as CreateNPCTrainerParty makes them: 0x88 (0x78 for a female trainer)
     /// plus, shifted left 8, a hash of the trainer's name and every kind's name so far, in FireRed's
@@ -970,6 +973,12 @@ pub struct State {
     /// play for good (A-18, D-145): it is never turned into a Story save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub play: Option<Play>,
+    /// Y-6 (0.10.0 S-3): the player's and the rival's names, chosen in Oak's welcome. A save without them says
+    /// FireRed's defaults, RED and BLUE (player_name, rival_name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rival_name: Option<String>,
 }
 
 /// Y-8: the two ways to play, remembered by the save. Story: every new game; FireRed's scripts and the map's scenes
@@ -1202,7 +1211,17 @@ impl State {
             met_here: Default::default(),
             rules: Some(Rules::modern()),
             play: None,
+            player_name: None,
+            rival_name: None,
         }
+    }
+    /// The player's name for every line that says it ({PLAYER}, {B_PLAYER_NAME}); RED when none was chosen.
+    pub fn player_name(&self) -> &str {
+        self.player_name.as_deref().unwrap_or("RED")
+    }
+    /// The rival's name ({RIVAL}); BLUE when none was chosen.
+    pub fn rival_name(&self) -> &str {
+        self.rival_name.as_deref().unwrap_or("BLUE")
     }
     /// Y-8: how this game is played; a save with none (made before 0.10.0) is Free play.
     pub fn play(&self) -> Play {
@@ -1796,14 +1815,14 @@ mod trainer_tests {
     fn trainers_have_firered_s_parties_prizes_and_names() {
         let data = Data::source();
         let rick = data.trainer(102).unwrap();
-        assert_eq!(rick.label(), "BUG CATCHER RICK");
+        assert_eq!(rick.label("BLUE"), "BUG CATCHER RICK");
         assert_eq!(rick.party.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), [(data.ids["SPECIES_WEEDLE"], 6), (data.ids["SPECIES_CATERPIE"], 6)]);
         // Bug Catcher: base 3, last level 6: 3 x 6 x 4.
         assert_eq!(rick.prize(), 72);
         // The old one-Pokémon fixtures' prizes come out the same (BL-2951).
         assert_eq!(data.trainer(104).unwrap().prize(), 108);
         assert_eq!(data.trainer(326).unwrap().prize(), 80);
-        assert_eq!(data.trainer(326).unwrap().label(), "BLUE");
+        assert_eq!(data.trainer(326).unwrap().label("BLUE"), "RIVAL BLUE");
         assert_eq!(super::gba_char('A'), 0xBB);
         assert_eq!(rick.personalities(|_| "A".into()).len(), 2);
     }

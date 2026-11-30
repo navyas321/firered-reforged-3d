@@ -49,7 +49,7 @@ pub(super) fn shown(session: &persistence::Session) -> Shown {
     }
     Shown {
         rows: vec![
-            ("NAME".into(), "RED".into()),
+            ("NAME".into(), st.player_name().into()),
             ("IDNo.".into(), format!("{:05}", st.trainer_id & 0xFFFF)),
             ("MONEY".into(), format!("${}", super::start_menu::group_thousands(st.money))),
             ("POKéDEX".into(), st.pokedex.count(true, st.national_pokedex_enabled()).to_string()),
