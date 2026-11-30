@@ -315,7 +315,7 @@ impl Screen {
             self.battle.mons[0].sync_to_pokemon(&mut state.party[slot]);
         }
         let name = party_name_of(data, &state.party[slot]);
-        let mut battler = active.then(|| iu::Battler::of(&self.battle.mons[0], self.battle.mist_turns[0]));
+        let mut battler = active.then(|| iu::Battler::of(&self.battle.mons[0], self.battle.mist_turns[0], self.battle.split));
         let shedinja = data.ids.get("SPECIES_SHEDINJA") == Some(&state.party[slot].species);
         let wont = (kind == iu::Kind::HpEv && shedinja) || iu::would_do_nothing(data, item, &state.party[slot], mv, battler.as_ref());
         // X items and GUARD SPEC act on the battler: with none (a Pokemon on the bench) they do nothing.

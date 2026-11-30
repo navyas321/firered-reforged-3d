@@ -100,15 +100,16 @@ pub(super) fn found_here(data: &Data, st: &State, map: &str, land: Option<&WildG
 }
 
 /// Opens or closes on its keys; up / down with repeat; left / right a page; LB / RB the tab.
-pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>, repeat: Res<super::menu_repeat::MenuRepeat>) {
+pub(super) fn controls(mut dex: ResMut<PokedexScreen>, keys: Res<ButtonInput<KeyCode>>, session: Res<persistence::Session>, repeat: Res<super::menu_repeat::MenuRepeat>, mut hand: ResMut<super::hand_back::HandBack>) {
     dex.just_closed = false;
-    if !dex.open {
+    if !dex.open || hand.keys_used() {
         return;
     }
     let len = dex_list(&session.data, session.state.national_pokedex_enabled()).len().max(1);
     if [KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape].iter().any(|k| keys.just_pressed(*k)) {
         dex.open = false;
         dex.just_closed = true;
+        hand.by_key();
         return;
     }
     // A held key repeats by the one rule for every list (menu_repeat.rs, BL-3025 point 8).

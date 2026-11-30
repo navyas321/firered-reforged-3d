@@ -58,8 +58,6 @@ pub(super) struct BagScreen {
     pub just_closed: bool,
     /// An item is being used on the POKéMON screen (item_flow.rs): the BAG waits, not drawn, and comes back.
     pub hidden: bool,
-    /// The POKéMON screen gave the BAG back this frame: the key that closed it must not also act on the BAG.
-    pub skip_keys: bool,
 }
 
 /// One press on the open screen.
@@ -232,12 +230,14 @@ pub(super) fn controls(
     mut session: ResMut<persistence::Session>,
     mut team: ResMut<super::team_screen::Team>,
     evolution: Res<super::evolution_screen::Evolution>,
+    mut hand: ResMut<super::hand_back::HandBack>,
 ) {
     bag.just_closed = false;
     if !bag.open || bag.hidden || evolution.run.is_some() {
         return;
     }
-    if std::mem::take(&mut bag.skip_keys) {
+    // The screen that gave the BAG back spent this frame's key (hand_back.rs).
+    if hand.keys_used() {
         return;
     }
     let presses = [
@@ -280,6 +280,9 @@ pub(super) fn controls(
                 super::item_flow::begin(&mut team, state, data, id);
                 bag.hidden = true;
             }
+        }
+        if bag.just_closed {
+            hand.by_key();
         }
         // The list may have shrunk: keep the cursor on an item.
         let len = items(&session, bag.pocket).len();

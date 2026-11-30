@@ -118,7 +118,7 @@ fn use_plain(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnabl
     let mon = &state.party[slot];
     let mut lines = Vec::new();
     if kind == iu::Kind::RaiseLevel {
-        lines.push(firered_native_prototype::battle::grew_line(&name.to_uppercase(), u16::from(mon.level)));
+        lines.push(iu::level_line(data, &name, mon.level));
         let from = before_level;
         let mut mon = state.party[slot].clone();
         match learn::level_up(data, &mut mon, from, |id| runnable.contains(&id)) {
@@ -365,8 +365,7 @@ mod tests {
         begin(&mut team, &mut state, &data, candy);
         press(&mut team, Press::Confirm, &mut state, &data, &run);
         assert_eq!(state.party[0].level, 9);
-        assert_eq!(lines(&team)[0], "CHARMANDER grew to
-LV. 9!");
+        assert_eq!(lines(&team)[0], "CHARMANDER was elevated to Lv. 9.");
         // Fill the moves, then a level that teaches a move asks which to forget.
         state.party[0].moves = [data.ids["MOVE_SCRATCH"], data.ids["MOVE_GROWL"], data.ids["MOVE_TACKLE"], data.ids["MOVE_LEER"]];
         state.party[0].level = 12;

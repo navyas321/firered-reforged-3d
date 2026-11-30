@@ -185,10 +185,13 @@ pub struct Battler {
     pub permanent: [bool; 4],
     /// gSideTimers[].mistTimer of the Pokemon's side.
     pub mist_turns: u8,
+    /// How many stages an X item's step counts for: 1 as FireRed's table has it, 2 under MODERN BATTLES (today's games
+    /// and Let's Go raise an X item's stat by two stages).
+    pub stage_factor: u8,
 }
 impl Battler {
     /// A battler from a battle's Pokemon.
-    pub fn of(mon: &crate::battle::Mon, mist_turns: u8) -> Self {
+    pub fn of(mon: &crate::battle::Mon, mist_turns: u8, modern: bool) -> Self {
         let mut pp = [0u8; 4];
         let mut permanent = [false; 4];
         for i in 0..4 {
@@ -196,7 +199,7 @@ impl Battler {
             permanent[i] = mon.status2 & STATUS2_TRANSFORMED == 0 && mon.mimicked & (1 << i) == 0;
         }
         let stages = mon.stages;
-        Self { hp: mon.hp, status: mon.status, status2: mon.status2, stages, pp, permanent, mist_turns }
+        Self { hp: mon.hp, status: mon.status, status2: mon.status2, stages, pp, permanent, mist_turns, stage_factor: if modern { 2 } else { 1 } }
     }
     /// Writes the changes back to the battle's Pokemon.
     pub fn write_to(&self, mon: &mut crate::battle::Mon) {
@@ -285,7 +288,7 @@ fn raise_ev(mon: &mut Pokemon, slot: usize, add: u8, no_effect: &mut bool, data:
 /// One stat stage raised by an X item (pokemon.c 4040-4140): up to +6, and only while it is below it.
 fn stage_up(bt: &mut Battler, index: usize, add: u8, no_effect: &mut bool) {
     if bt.stages[index] < MAX_STAT_STAGE {
-        bt.stages[index] = (bt.stages[index] + add).min(MAX_STAT_STAGE);
+        bt.stages[index] = (bt.stages[index] + add * bt.stage_factor).min(MAX_STAT_STAGE);
         *no_effect = false;
     }
 }
@@ -597,6 +600,10 @@ pub fn medicine_line(data: &Data, kind: Kind, name: &str) -> String {
 pub fn hp_line(data: &Data, name: &str, points: u16) -> String {
     expand(word(data, "gText_PkmnHPRestoredByVar2"), name, &points.to_string())
 }
+/// "{name} was elevated to Lv. N." (gText_PkmnElevatedToLvVar2): FireRed's own line for a RARE CANDY.
+pub fn level_line(data: &Data, name: &str, level: u8) -> String {
+    expand(word(data, "gText_PkmnElevatedToLvVar2"), name, &level.to_string())
+}
 /// "It won't have any effect."
 pub fn wont_have_effect(data: &Data) -> String {
     expand(word(data, "gText_WontHaveEffect"), "", "")
@@ -720,7 +727,7 @@ mod tests {
             m.pp = [3, 2, 0, 0];
             m.hp = 5;
             m.status = STATUS1_SLEEP & 3 | STATUS1_POISON | STATUS1_BURN | STATUS1_FREEZE | STATUS1_PARALYSIS;
-            let mut bt = Battler { hp: m.hp, status: m.status, status2: STATUS2_CONFUSION & 1 | STATUS2_INFATUATION, stages: [6; 7], pp: m.pp, permanent: [true; 4], mist_turns: 0 };
+            let mut bt = Battler { hp: m.hp, status: m.status, status2: STATUS2_CONFUSION & 1 | STATUS2_INFATUATION, stages: [6; 7], pp: m.pp, permanent: [true; 4], mist_turns: 0, stage_factor: 1 };
             let before = m.clone();
             let out = apply(&data, item, &mut m, 0, Some(&mut bt));
             let changed = m.hp != before.hp || m.status != before.status || m.pp != before.pp || m.evs != before.evs || m.level != before.level
@@ -770,7 +777,7 @@ mod tests {
         let data = Data::source();
         let mut m = mon(&data, "SPECIES_PIKACHU", 12);
         m.status = STATUS1_POISON;
-        let mut bt = Battler { hp: m.hp, status: STATUS1_POISON, status2: 0, stages: [6; 7], pp: m.pp, permanent: [true; 4], mist_turns: 0 };
+        let mut bt = Battler { hp: m.hp, status: STATUS1_POISON, status2: 0, stages: [6; 7], pp: m.pp, permanent: [true; 4], mist_turns: 0, stage_factor: 1 };
         // A BURN HEAL does not cure poison; the ANTIDOTE does, in the party and in the battle.
         assert!(apply(&data, id(&data, "ITEM_BURN_HEAL"), &mut m, 0, Some(&mut bt)).no_effect);
         assert!(!apply(&data, id(&data, "ITEM_ANTIDOTE"), &mut m, 0, Some(&mut bt)).no_effect);
@@ -862,7 +869,7 @@ mod tests {
     fn x_items_dire_hit_and_guard_spec_work_on_the_battler() {
         let data = Data::source();
         let mut m = mon(&data, "SPECIES_PIDGEY", 5);
-        let mut bt = Battler { hp: m.hp, status: 0, status2: 0, stages: [6; 7], pp: m.pp, permanent: [true; 4], mist_turns: 0 };
+        let mut bt = Battler { hp: m.hp, status: 0, status2: 0, stages: [6; 7], pp: m.pp, permanent: [true; 4], mist_turns: 0, stage_factor: 1 };
         // Outside a battle they do nothing.
         assert!(would_do_nothing(&data, id(&data, "ITEM_X_ATTACK"), &m, 0, None));
         for (name, stage) in [("ITEM_X_ATTACK", 0), ("ITEM_X_DEFEND", 1), ("ITEM_X_SPEED", 2), ("ITEM_X_SPECIAL", 3), ("ITEM_X_ACCURACY", 5)] {
@@ -878,6 +885,32 @@ mod tests {
         apply(&data, id(&data, "ITEM_GUARD_SPEC"), &mut m, 0, Some(&mut bt));
         assert_eq!(bt.mist_turns, 5);
         assert!(apply(&data, id(&data, "ITEM_GUARD_SPEC"), &mut m, 0, Some(&mut bt)).no_effect);
+    }
+
+    /// An X item raises its stat one stage under FireRed's rules (its table's step) and two under MODERN BATTLES (today's
+    /// games and Let's Go); DIRE HIT and GUARD SPEC are not stages and are the same under both.
+    #[test]
+    fn x_items_raise_one_stage_under_firered_s_rules_and_two_under_modern_battles() {
+        let data = Data::source();
+        for (modern, steps) in [(false, 1u8), (true, 2u8)] {
+            let mut m = mon(&data, "SPECIES_PIDGEY", 5);
+            let mut bt = Battler { hp: m.hp, status: 0, status2: 0, stages: [6; 7], pp: m.pp, permanent: [true; 4], mist_turns: 0, stage_factor: if modern { 2 } else { 1 } };
+            for (name, stage) in [("ITEM_X_ATTACK", 0), ("ITEM_X_DEFEND", 1), ("ITEM_X_SPEED", 2), ("ITEM_X_SPECIAL", 3), ("ITEM_X_ACCURACY", 5)] {
+                apply(&data, id(&data, name), &mut m, 0, Some(&mut bt));
+                assert_eq!(bt.stages[stage], 6 + steps, "{name}, modern {modern}");
+            }
+            // Never past +6.
+            bt.stages[0] = 11;
+            apply(&data, id(&data, "ITEM_X_ATTACK"), &mut m, 0, Some(&mut bt));
+            assert_eq!(bt.stages[0], 12);
+            apply(&data, id(&data, "ITEM_DIRE_HIT"), &mut m, 0, Some(&mut bt));
+            apply(&data, id(&data, "ITEM_GUARD_SPEC"), &mut m, 0, Some(&mut bt));
+            assert_eq!((bt.status2 & STATUS2_FOCUS_ENERGY != 0, bt.mist_turns), (true, 5));
+        }
+        // The battle's own Pokemon carries the rule: Battler::of(mon, mist, modern).
+        let b = crate::battle::Battle::new(&crate::battle::Data::source(), 1);
+        assert_eq!(Battler::of(&b.mons[0], 0, true).stage_factor, 2);
+        assert_eq!(Battler::of(&b.mons[0], 0, false).stage_factor, 1);
     }
 
     #[test]
@@ -914,6 +947,7 @@ mod tests {
         let data = Data::source();
         assert_eq!(wont_have_effect(&data), "It won't have any effect.");
         assert_eq!(hp_line(&data, "RED", 20), "RED's HP was restored by 20 point(s).");
+        assert_eq!(level_line(&data, "RED", 11), "RED was elevated to Lv. 11.");
         assert_eq!(medicine_line(&data, Kind::CureAllStatus, "RED"), "RED became healthy.");
         assert_eq!(medicine_line(&data, Kind::HpEv, "RED"), "RED's base HP stat was raised.");
         assert_eq!(expand(word(&data, "gText_UseOnWhichPokemon"), "", ""), "Use on which POKéMON?");

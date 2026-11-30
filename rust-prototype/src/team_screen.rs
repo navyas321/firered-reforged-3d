@@ -299,6 +299,7 @@ pub(super) fn controls(
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut evolution: ResMut<super::evolution_screen::Evolution>,
+    mut hand: ResMut<super::hand_back::HandBack>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     team.just_closed = false;
@@ -330,11 +331,11 @@ pub(super) fn controls(
                 super::item_flow::Then::Stay => {}
                 super::item_flow::Then::Left => {
                     bag.hidden = false;
-                    bag.skip_keys = true;
+                    hand.by_key();
                 }
                 super::item_flow::Then::Evolve(slot, into) => {
                     bag.hidden = false;
-                    bag.skip_keys = true;
+                    hand.by_key();
                     let name = super::battle_screen::party_name_of(data, &state.party[slot]);
                     evolution.run = Some(super::evolution_screen::Run { slot, name, into, phase: super::evolution_screen::Phase::Hold(0.) });
                 }
@@ -345,6 +346,8 @@ pub(super) fn controls(
         team.cursor = team.cursor.min(len.saturating_sub(1));
         return;
     }
+    // Whatever closes the screen below hands back by its key.
+    let was_open = team.open;
     if team.naming() {
         for press in name_presses(&keys, &typed) {
             if let Effect::Rename(slot, name) = team.name_press(press) {
@@ -399,6 +402,9 @@ pub(super) fn controls(
         break;
     }
     team.just_closed = !team.open;
+    if was_open && !team.open {
+        hand.by_key();
+    }
     team.cursor = team.cursor.min(len.saturating_sub(1));
 }
 
