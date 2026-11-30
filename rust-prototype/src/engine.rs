@@ -994,7 +994,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             }
             // CANCELLER_FROZEN: four in five stays frozen (a thawing move waits for the THAW step); else thaws.
             2 if mon.status & (1 << 5) != 0 => {
-                if b.rng.next() % 5 != 0 {
+                if b.rng.told("onBeforeMove:1/5", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % 5 != 0 {
                     if r.mv.effect != "EFFECT_THAW_HIT" {
                         r.hit_marker |= hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
                         return Some(Then::Goto("BattleScript_MoveUsedIsFrozen"));
@@ -1046,7 +1046,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 if mon.status2 & 7 == 0 {
                     return Some(Then::CursorCall("BattleScript_MoveUsedIsConfusedNoMore"));
                 }
-                if b.rng.next() & 1 != 0 {
+                if b.rng.told("onBeforeMove:1/2", |v| u16::from(v.as_bool().unwrap_or(true))) & 1 != 0 {
                     r.chooser = 0;
                     return Some(Then::CursorCall("BattleScript_MoveUsedIsConfused"));
                 }
@@ -1058,7 +1058,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 return Some(Then::Goto("BattleScript_MoveUsedIsConfused"));
             }
             // CANCELLER_PARALYSED: one in four (its script ends a locked move).
-            10 if mon.status & (1 << 6) != 0 && b.rng.next() % 4 == 0 => {
+            10 if mon.status & (1 << 6) != 0 && b.rng.told("onBeforeMove:1/4", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % 4 == 0 => {
                 b.unable[a] = true;
                 return Some(Then::Goto("BattleScript_MoveUsedIsParalyzed"));
             }
@@ -1112,7 +1112,7 @@ fn critcalc(b: &mut Battle, r: &Run, item: u8) -> bool {
     if matches!(b.mons[r.foe].ability, 4 | 75) {
         return false;
     }
-    b.rng.next() % CHANCE[chance] == 0 && b.flags & 1 != 0
+    b.rng.told("crit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % CHANCE[chance] == 0 && b.flags & 1 != 0
 }
 
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
@@ -1288,7 +1288,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 return Ok(Then::Next); // VITAL SPIRIT, INSOMNIA
             }
             cancel_multi(b, e);
-            b.mons[e].status |= u32::from(b.rng.next() & 3) + 2;
+            b.mons[e].status |= u32::from(b.rng.told("onStart:2-5", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2))& 3) + 2;
             r.chooser = statused_by(r);
             return Ok(Then::Call("BattleScript_MoveEffectSleep"));
         }
@@ -1336,7 +1336,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             if ability == 20 || mon.status2 & 7 != 0 {
                 return Ok(Then::Next); // OWN TEMPO, or confused already
             }
-            b.mons[e].status2 |= u32::from(b.rng.next() % 4 + 2);
+            b.mons[e].status2 |= u32::from(b.rng.told("onStart:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2)) % 4 + 2);
             return Ok(Then::Call("BattleScript_MoveEffectConfusion"));
         }
         8 => {
@@ -2076,7 +2076,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // ApplyRandomDmgMultiplier (85 to 100 percent, drawn even for no damage); FOCUS BAND and ENDURE wait
             // for held items and ENDURE.
             "adjustnormaldamage2" => {
-                let random = 100 - i64::from(b.rng.next() % 16);
+                let random = 100 - i64::from(b.rng.told("damage", |v| match v.as_str() { Some("high") => 0, Some("low") => 15, _ => v.as_u64().unwrap_or(0) as u16 }) % 16);
                 if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
                 }
@@ -2250,7 +2250,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_adjustnormaldamage: ApplyRandomDmgMultiplier (a draw every time; 85 to 100 percent of a damage that
             // is not 0, at least 1), then FALSE SWIPE and ENDURE (FOCUS BAND waits for held items).
             "adjustnormaldamage" => {
-                let random = 100 - i64::from(b.rng.next() % 16);
+                let random = 100 - i64::from(b.rng.told("damage", |v| match v.as_str() { Some("high") => 0, Some("low") => 15, _ => v.as_u64().unwrap_or(0) as u16 }) % 16);
                 if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
                 }
@@ -3067,7 +3067,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let t = if r.effect & CERTAIN != 0 && r.out.result & NO_EFFECT == 0 {
                     r.effect &= !CERTAIN;
                     set_move_effect(b, &mut r, false, true)?
-                } else if b.rng.next() % 100 <= chance && r.effect != 0 && r.out.result & NO_EFFECT == 0 {
+                } else if b.rng.told("secondary", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 <= chance && r.effect != 0 && r.out.result & NO_EFFECT == 0 {
                     r.effect &= !CERTAIN;
                     set_move_effect(b, &mut r, false, chance >= 100)?
                 } else {
@@ -3511,7 +3511,7 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         items_normal(b, data, side, true)?;
     }
     // gRandomTurnNumber (HandleEndTurn_ContinueBattle, battle_main.c 2999): kept for the next turn's QUICK CLAW.
-    b.random_turn = b.rng.next();
+    b.random_turn = b.rng.told("turnnumber", |v| v.as_u64().unwrap_or(0xFFFF) as u16);
     Ok(())
 }
 
@@ -3619,7 +3619,7 @@ const STATUS3_INTIMIDATE_POKES: u32 = 1 << 19;
 pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
     let (s0, s1) = (battle::weather_speed(&b.mons[0], weather), battle::weather_speed(&b.mons[1], weather));
-    let second_first = if s0 == s1 { b.rng.next() & 1 != 0 } else { s0 < s1 };
+    let second_first = if s0 == s1 { b.rng.told("speedtie", |v| u16::from(v.as_str() == Some("swap"))) & 1 != 0 } else { s0 < s1 };
     let order = if second_first { [1, 0] } else { [0, 1] };
     for side in order {
         on_switch_in(b, side);
@@ -3631,7 +3631,7 @@ pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     }
     // gRandomTurnNumber (2926), for the first turn's QUICK CLAW. The order above reads no held item: the number it
     // would read is the one left from before the battle (not kept here).
-    b.random_turn = b.rng.next();
+    b.random_turn = b.rng.told("turnnumber", |v| v.as_u64().unwrap_or(0xFFFF) as u16);
     Ok(())
 }
 
@@ -3687,7 +3687,7 @@ fn end_turn_order(b: &mut Battle, data: &BattleData) -> [usize; 2] {
     let priority = |side: usize| b.chosen_move[side].as_ref().and_then(|m| data.moves.get(m)).map_or(0, |m| m.priority);
     let (p0, p1) = (priority(0), priority(1));
     let (s0, s1) = (speed(0), speed(1));
-    let second_first = if p0 != p1 { p0 < p1 } else if s0 == s1 { b.rng.next() & 1 != 0 } else { s0 < s1 };
+    let second_first = if p0 != p1 { p0 < p1 } else if s0 == s1 { b.rng.told("speedtie", |v| u16::from(v.as_str() == Some("swap"))) & 1 != 0 } else { s0 < s1 };
     if second_first { [1, 0] } else { [0, 1] }
 }
 

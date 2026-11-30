@@ -1,0 +1,150 @@
+//! MA-0's engine side (D-301; design BATTLE-modern-added-moves.md section 3; showdown-src\harness\CASES.md): one
+//! comparison case run on the engine (the new engine on, as `--new-engine` has it) with every roll fixed by name
+//! (battle::tell), and the state after every turn in the simulator's names, for harness\compare.js. Development only:
+//! it changes nothing in a battle that is not told, and nothing calls it but its own runner test.
+//!
+//! Run: set MA0_CASE=<case.json> and MA0_OUT=<out.json>, then
+//! `cargo test --lib --no-default-features ma0::tests::run_one_case -- --ignored --exact`.
+use crate::battle::{self, Battle};
+use crate::battle_data::BattleData;
+use serde_json::{json, Map, Value};
+
+fn norm(s: &str) -> String {
+    s.to_ascii_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+/// A case's Pokemon as the engine's battle copy: the kind by its simulator id, its level, its moves by FireRed's
+/// constants (the simulator's id is the name without spaces), IVs 31 and EVs 0, personality 0 (HARDY).
+fn mon(data: &battle::Data, all: &BattleData, p: &Value) -> Result<battle::Mon, String> {
+    let species = p["species"].as_str().ok_or("no species")?;
+    let index = data.species.iter().position(|s| norm(&s.name) == norm(species)).ok_or_else(|| format!("no kind {species}"))?;
+    let level = p["level"].as_u64().unwrap_or(50) as u16;
+    let mut m = battle::Mon::create_at_level(data, index, level, [31; 6], [0; 6], 0);
+    let mut moves = Vec::new();
+    for id in p["moves"].as_array().ok_or("no moves")? {
+        let id = id.as_str().unwrap_or("");
+        let name = all.moves.keys().find(|k| norm(k.trim_start_matches("MOVE_")) == norm(id)).ok_or_else(|| format!("no move {id}"))?;
+        moves.push(name.clone());
+    }
+    m.pp = moves.iter().map(|mv| all.moves[mv].pp as u8).collect();
+    m.moves = moves;
+    if let Some(hp) = p["hp"].as_u64() {
+        m.hp = hp as u16;
+    }
+    Ok(m)
+}
+
+const STAGES: [&str; 7] = ["atk", "def", "spe", "spa", "spd", "accuracy", "evasion"];
+
+fn side(b: &Battle, s: usize, name: &str) -> Value {
+    let m = &b.mons[s];
+    let status = match m.status {
+        x if x & 7 != 0 => Some("slp"),
+        x if x & (1 << 7) != 0 => Some("tox"),
+        x if x & (1 << 3) != 0 => Some("psn"),
+        x if x & (1 << 4) != 0 => Some("brn"),
+        x if x & (1 << 5) != 0 => Some("frz"),
+        x if x & (1 << 6) != 0 => Some("par"),
+        _ => None,
+    };
+    let mut boosts = Map::new();
+    for (i, k) in STAGES.iter().enumerate() {
+        boosts.insert((*k).into(), json!(i64::from(m.stages[i]) - 6));
+    }
+    let mut vol = Map::new();
+    if m.status2 & 7 != 0 {
+        vol.insert("confusion".into(), json!(m.status2 & 7));
+    }
+    if m.status3 & (1 << 2) != 0 {
+        vol.insert("leechseed".into(), Value::Null);
+    }
+    json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
+            "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
+            "boosts": boosts, "volatiles": vol, "side": {}, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
+}
+
+/// The turn's events by kind and side, as run-case.js reports them: a miss, a move that failed or did not affect, a
+/// Pokemon that could not move.
+fn events(lines: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in lines {
+        // The battle text breaks its lines; the events are read across them.
+        let l = &l.replace('\n', " ");
+        let tag = if l.contains("missed") || l.contains("avoided") {
+            "-miss"
+        } else if l.contains("But it failed") {
+            "-fail"
+        } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
+            "-immune"
+        } else if l.contains("can't move") || l.contains("asleep") || l.contains("frozen solid") || l.contains("flinched") {
+            "cant"
+        } else {
+            continue;
+        };
+        out.push(tag.to_string());
+    }
+    out
+}
+
+/// Runs one case; Err names the first roll the case did not fix.
+pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<Value, String> {
+    // Kinds by the simulator's id (lower case, letters and digits), as run-case.js prints them.
+    let names = [norm(case["p1"]["species"].as_str().unwrap_or("")), norm(case["p2"]["species"].as_str().unwrap_or(""))];
+    let mut b = Battle::new(data, 1);
+    b.mons = [mon(data, all, &case["p1"])?, mon(data, all, &case["p2"])?];
+    b.flags = 3;
+    b.is_wild = true;
+    // Modern's physical / special split (RULES; the comparison is under Modern's rules).
+    // Not set: with the split on every case stops with "Unsupported move effect" (reported, D-301: not fixed here).
+    b.log.clear();
+    // The battle's start (its speed order and turn number) as the first turn's rolls say.
+    let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
+    battle::tell(first);
+    b.begin();
+    let t = battle::untell();
+    if let Some(e) = t.unnamed {
+        return Err(format!("battle start: {e}"));
+    }
+    let mut turns = Vec::new();
+    for (i, turn) in case["turns"].as_array().ok_or("no turns")?.iter().enumerate() {
+        let slot = |k: &str| turn[k].as_str().and_then(|c| c.strip_prefix("move ")).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1) - 1;
+        let mut rolls = turn["rolls"].as_object().cloned().unwrap_or_default();
+        rolls.insert("foe_slot".into(), json!(slot("p2")));
+        let from = b.log.len();
+        let used_from = b.used.len();
+        battle::tell(rolls);
+        let played = b.play(data, slot("p1"));
+        let t = battle::untell();
+        if let Some(e) = t.unnamed {
+            return Err(format!("turn {}: {e}", i + 1));
+        }
+        played?;
+        let lines: Vec<String> = b.log.iter().skip(from.min(b.log.len())).cloned().collect();
+        let order: Vec<&str> = b.used.iter().skip(used_from).map(|(_, s)| if *s == 0 { "p1" } else { "p2" }).collect();
+        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else { Value::Null };
+        turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "rolls_used": t.used,
+            "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]),
+            "field": { "weather": weather, "weather_turns": if weather.is_null() { Value::Null } else { json!(b.weather_turns) },
+                       "terrain": Value::Null, "terrain_turns": Value::Null, "pseudo": {} } }));
+    }
+    Ok(json!({ "case": case["name"], "simulator": "firered engine (new engine on)", "turns": turns }))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The runner, by hand: MA0_CASE and MA0_OUT name the files.
+    #[test]
+    #[ignore]
+    fn run_one_case() {
+        let case: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("MA0_CASE").unwrap()).unwrap()).unwrap();
+        let data = crate::battle::Data::source();
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        crate::engine::enable(all.clone());
+        crate::engine::set_on(true);
+        let out = match super::run_case(&case, &data, &all) {
+            Ok(v) => v,
+            Err(e) => serde_json::json!({ "case": case["name"], "error": e }),
+        };
+        std::fs::write(std::env::var("MA0_OUT").unwrap(), serde_json::to_string_pretty(&out).unwrap()).unwrap();
+    }
+}

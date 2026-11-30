@@ -175,10 +175,69 @@ pub struct Rng {
 impl Rng {
     /// src/random.c: ISO_RANDOMIZE1; wrapping is GBA unsigned arithmetic.
     pub fn next(&mut self) -> u16 {
+        // MA-0 (D-301): while a comparison case is told (development only), a roll without a name stops the case.
+        // Unset, this is the one extra branch and the numbers are FireRed's.
+        if TELLING.with(std::cell::Cell::get) {
+            TELLER.with(|t| {
+                let mut t = t.borrow_mut();
+                if t.unnamed.is_none() {
+                    t.unnamed = Some(format!("an engine roll with no name (call {} of this battle)", self.calls + 1));
+                }
+            });
+        }
         self.state = self.state.wrapping_mul(1103515245).wrapping_add(24691);
         self.calls += 1;
         (self.state >> 16) as u16
     }
+    /// A roll with a name (MA-0, design BATTLE-modern-added-moves.md section 3, harness CASES.md): FireRed's draw, the
+    /// same as `next`, unless a comparison case is told; then the case's value for `name`, turned by `answer` into the
+    /// number this place compares (a hit's roll that hits, the damage roll's 0 to 15, ...). A name the case does not fix
+    /// stops the case. The generator still moves on, as FireRed's would.
+    pub fn told(&mut self, name: &str, answer: impl FnOnce(&serde_json::Value) -> u16) -> u16 {
+        if !TELLING.with(std::cell::Cell::get) {
+            return self.next();
+        }
+        TELLING.with(|t| t.set(false));
+        let drawn = self.next();
+        TELLING.with(|t| t.set(true));
+        TELLER.with(|t| {
+            let mut t = t.borrow_mut();
+            match t.rolls.get(name).cloned() {
+                Some(v) => {
+                    t.used.push(name.to_owned());
+                    answer(&v)
+                }
+                None => {
+                    if t.unnamed.is_none() {
+                        t.unnamed = Some(format!("roll \"{name}\" not fixed by the case"));
+                    }
+                    drawn
+                }
+            }
+        })
+    }
+}
+
+/// A comparison case's rolls by name (MA-0), and what happened to them: the names used, the first roll that was not
+/// fixed (which stops the case).
+#[derive(Default)]
+pub struct Teller {
+    pub rolls: serde_json::Map<String, serde_json::Value>,
+    pub used: Vec<String>,
+    pub unnamed: Option<String>,
+}
+thread_local! {
+    static TELLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static TELLER: std::cell::RefCell<Teller> = std::cell::RefCell::new(Teller::default());
+}
+/// Starts telling a turn's rolls (MA-0); `untell` stops it. Development only.
+pub fn tell(rolls: serde_json::Map<String, serde_json::Value>) {
+    TELLER.with(|t| *t.borrow_mut() = Teller { rolls, ..Teller::default() });
+    TELLING.with(|t| t.set(true));
+}
+pub fn untell() -> Teller {
+    TELLING.with(|t| t.set(false));
+    TELLER.with(|t| std::mem::take(&mut *t.borrow_mut()))
 }
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct CatchContext {
@@ -941,7 +1000,7 @@ fn accuracy_roll_with(
             accuracy = accuracy * 80 / 100;
         }
         accuracy = crate::engine_items::evasion_up(target_item, accuracy);
-        if u32::from(rng.next() % 100 + 1) > accuracy {
+        if u32::from(rng.told("hit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 + 1) > accuracy {
             return false;
         }
     }
@@ -960,7 +1019,7 @@ pub fn critical_roll(mv: &Move, flags: u8, defender: &Mon, rng: &mut Rng) -> boo
     } else {
         16
     };
-    let roll = rng.next() % divisor == 0;
+    let roll = rng.told("crit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % divisor == 0;
     roll && flags & 1 != 0
 }
 
@@ -2736,7 +2795,8 @@ impl Battle {
             return Err("The wild Pok\u{e9}mon has no move".into());
         }
         loop {
-            let slot = usize::from(self.rng.next() & 3);
+            // MA-0: a case names the foe's choice ("foe_slot", the slot of its "move N").
+            let slot = usize::from(self.rng.told("foe_slot", |v| v.as_u64().unwrap_or(0) as u16) & 3);
             if slot < self.mons[1].moves.len() {
                 return Ok(slot);
             }

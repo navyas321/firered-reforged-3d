@@ -13,6 +13,7 @@ pub mod encounter;
 pub mod field;
 pub mod free;
 pub mod learn;
+pub mod ma0;
 pub mod roam;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
