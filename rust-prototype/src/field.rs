@@ -1002,7 +1002,7 @@ impl Vm {
             "bufferboxname" => {
                 let i = self.byte(data)? as usize;
                 let box_id = usize::from(self.value(data, state)?);
-                let name = state.storage.names.get(box_id).cloned().unwrap_or_default();
+                let name = state.storage.name(box_id).to_string();
                 *self.strings.get_mut(i).ok_or("Invalid string buffer")? = name;
             }
             // ScrCmd_erasebox (scrcmd.c 1494-1503): its four bytes read, nothing else; FireRed's own body is commented

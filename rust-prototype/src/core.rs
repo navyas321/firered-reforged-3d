@@ -661,11 +661,16 @@ pub struct PokemonStorage {
     pub wallpapers: Vec<u8>,
 }
 impl PokemonStorage {
+    /// The box's own name, the one every line that names a box reads (bufferboxname, the catch line, the BOXES
+    /// screen): FireRed's default (firered_box_name) or the name the player gave.
+    pub fn name(&self, box_id: usize) -> &str {
+        self.names.get(box_id).map_or("", String::as_str)
+    }
     /// A box never renamed holds FireRed's name (firered_box_name). A save from before this rule holds this game's old
     /// default, "Box n", for such a box: it becomes FireRed's. A name the player gave is kept.
     pub fn firered_box_names(&mut self) {
         for (i, name) in self.names.iter_mut().enumerate() {
-            if *name == format!("Box {}", i + 1) {
+            if *name == format!("Box {}", i + 1) { // box-name-source: this game's old default, to be replaced
                 *name = firered_box_name(i + 1);
             }
         }
@@ -696,7 +701,7 @@ pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
 /// ResetPokemonStorageSystem (pokemon_storage_system_menu.c 415-416): a box is named gText_Box ("BOX", strings.c 684)
 /// and its number, BOX1 to BOX14.
 pub fn firered_box_name(number: usize) -> String {
-    format!("BOX{number}")
+    format!("BOX{number}") // box-name-source: FireRed's default name
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2062,5 +2067,34 @@ mod pickup_tests {
                 assert_eq!(state.party[0].held_item, item);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod box_name_tests {
+    /// #167: a box's name is made in one place. No source line builds one (a BOX or Box and a number) but the two
+    /// marked box-name-source in this file (FireRed's default and the old default replaced on load); every line that
+    /// names a box reads PokemonStorage::name.
+    #[test]
+    fn a_box_s_name_is_made_in_one_place() {
+        let quote = char::from(34);
+        let patterns = [format!("{quote}bo{}", "x {"), format!("{quote}bo{}", "x{"), format!("to bo{}", "x {")];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let lower = line.to_ascii_lowercase();
+                if patterns.iter().any(|p| lower.contains(p.as_str())) && !line.contains("box-name-source") {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a box's name built outside PokemonStorage::name: {found:?}");
+        assert_eq!(super::PokemonStorage::default().name(0), "BOX1");
     }
 }
