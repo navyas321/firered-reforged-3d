@@ -1120,12 +1120,12 @@ pub fn choose_as(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool)
                         };
                     }
                     // Cmd_if_doesnt_have_move_with_effect (1628-1660): for the user, jump when none of its
-                    // moves has the effect; for the target, when none of the moves it has been seen to use has
-                    // (the battle keeps no such list yet, so none has).
+                    // moves has the effect; for the target the original never jumps (its loop's result is not
+                    // used: `sAIScriptPtr += 7`), and neither does this.
                     "if_doesnt_have_move_with_effect" => {
                         jump = match a[0].as_str() {
                             "AI_USER" | "AI_USER_PARTNER" => !user.moves.iter().any(|m| data.moves.get(m).is_some_and(|m| m.effect == a[1])),
-                            _ => true,
+                            _ => false,
                         };
                     }
                     "if_random_less_than" => {
@@ -4362,6 +4362,28 @@ mod tests {
         m.moves = moves.iter().map(|s| s.to_string()).collect();
         m.pp = moves.iter().map(|s| data.moves[*s].pp).collect();
         m
+    }
+
+    /// AI_CV_Heal5 (battle_ai_scripts.s 1417-1423): `if_doesnt_have_move_with_effect AI_TARGET, EFFECT_SNATCH`
+    /// never jumps in the original, so a RECOVER below 70% HP against a faster foe gets +2 only past two draws
+    /// (100 and 20 in 256: about 56% of the time), not past one (about 92%, as when it jumped to AI_CV_Heal6).
+    #[test]
+    fn a_trainers_recover_reaches_the_heal_lines_as_firered_does() {
+        let data = Data::source();
+        let mut counts = std::collections::BTreeMap::<i16, usize>::new();
+        let runs = 4000;
+        for seed in 1..=runs {
+            let mut rng = Rng { state: seed, calls: 0 };
+            let mut user = kind(&data, "Kadabra", 30, &["MOVE_RECOVER"]);
+            user.hp = user.stats[0] * 2 / 5;
+            let mut foe = kind(&data, "Pidgeotto", 30, &["MOVE_GUST"]);
+            foe.stats[3] = user.stats[3] + 50;
+            let ai = choose_as(&data, &user, &foe, &mut rng, false).unwrap();
+            *counts.entry(ai.scores[0]).or_default() += 1;
+        }
+        let top = *counts.keys().max().unwrap();
+        let share = counts[&top] as f64 / runs as f64;
+        assert!((0.50..0.62).contains(&share), "{counts:?}: +2 in {share:.3} of the runs, FireRed about 0.562");
     }
 
     /// BL-3088: a wild foe chooses as the original does (battle_controller_opponent.c): draws of Random() & 3
