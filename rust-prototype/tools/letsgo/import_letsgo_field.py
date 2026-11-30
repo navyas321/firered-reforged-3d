@@ -175,13 +175,18 @@ def main(romfs, out, work):
                 lift = lambda x, z, old=old, new=new, res=res, tx=tx, tz=tz, sc=sc: (
                     terrain.sample(res, new, x * sc + tx, z * sc + tz) - terrain.sample(res, old, x * sc + tx, z * sc + tz)) / sc
                 print(mid, 'ground from FireRed: raised', round(offset, 3), 'south edge', round(new[-1][0], 2), 'north edge', round(new[0][0], 2))
-            if cfg['overlay']:
-                cull, trunks, keep = terrain.tree_filter(m, root, fm['tiles'])
+            if i == 0:
+                # Let's Go's trees: on a map whose layout differs only those on FireRed's blocking cells; on every map
+                # none whose canopy covers a cell one can walk on (WR-4).
+                res0, grid0 = terrain.heightmap(m, root, w, h)
+                at = lambda x, z, g=grid0, r=res0: terrain.sample(r, g, x, z)
+                cull, trunks, keep = terrain.tree_filter(m, root, fm['tiles'], cull_walkable=cfg['overlay'], ground=at)
                 own_ground = cfg.get('ground') == 'firered'
                 drop = lambda n, c, cull=cull, bad=bad, own=own_ground: any(b in n for b in bad) or cull(n, c) or (own and terrain.is_ground(n))
                 print(mid, name, 'trees kept %d / %d' % (sum(keep), len(keep)))
                 tx, tz, s = root
-                kept_trees = [[round(x * s + tx, 2), round(z * s + tz, 2)] for (x, z), k in zip(trunks, keep) if k]
+                if cfg['overlay']:
+                    kept_trees = [[round(x * s + tx, 2), round(z * s + tz, 2)] for (x, z), k in zip(trunks, keep) if k]
             dst = os.path.join(out, '%s_%d.glb' % (mid, i))
             info = gf2glb.convert(tmp, texdir, dst, root=root, clip=clip, drop=drop, lift=lift, shift=shift)
             entries.append(dict(path='letsgo/%s_%d.glb' % (mid, i), source='bin/archive/field/%s/%s.gfpak' % (area, name),
@@ -211,7 +216,8 @@ def main(romfs, out, work):
         # How much of each cell the area's models cover, as the game draws them (after every move).
         node_tris = [t for e in entries for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])))]
         g = heights
-        heights['cover'] = world_fit.cover([t for _, t in node_tris], lambda x, z, g=g: terrain.sample(g['res'], g['grid'], x, z), w, h)
+        heights['cover'] = world_fit.cover([t for p, t in node_tris if not world_fit.walk_through(p)],
+                                           lambda x, z, g=g: terrain.sample(g['res'], g['grid'], x, z), w, h)
         # A fence the game fits onto its run, and a sign on its cell, show their cells (world_fit.line_pieces).
         for x, z in world_fit.line_pieces(fm, node_tris):
             heights['cover'][z][x] = 1.0
