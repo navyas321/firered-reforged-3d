@@ -143,7 +143,11 @@ def room_kinds(world_map, table, corrections):
                         left.discard(o)
                         todo.append(o)
             groups.setdefault(k, []).append(group)
-            xs, zs = [c[0] for c in group], [c[1] for c in group]
+            # RC-11: a piece whose cells are not a rectangle is drawn as its rectangles (rooms.rs `rectangles`); its
+            # size is its largest one's.
+            shapes = rectangles(group) if table["kinds"].get(k, {}).get("class") == "piece" else [group]
+            big = max(shapes, key=len)
+            xs, zs = [c[0] for c in big], [c[1] for c in big]
             size = (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1, tall.get(k, False))
             if size[0] * size[1] > best[0] * best[1]:
                 best = size
@@ -152,6 +156,25 @@ def room_kinds(world_map, table, corrections):
         out[k] = (1, 1, False) if table["kinds"].get(k, {}).get("class") == "cushion" else best
     room_kinds.groups = groups
     return out, missing
+
+
+def rectangles(cells):
+    """A set of cells as rectangles, as rooms.rs `rectangles` makes them: from the first cell (row by row), as far right
+    as the cells go, then as far down as the whole run goes; again with what is left."""
+    left = sorted(cells, key=lambda c: (c[1], c[0]))
+    out = []
+    while left:
+        x0, z0 = left[0]
+        x1 = x0
+        while (x1 + 1, z0) in left:
+            x1 += 1
+        z1 = z0
+        while all((x, z1 + 1) in left for x in range(x0, x1 + 1)):
+            z1 += 1
+        rect = {(x, z) for z in range(z0, z1 + 1) for x in range(x0, x1 + 1)}
+        left = [c for c in left if c not in rect]
+        out.append(rect)
+    return out
 
 
 def neighbours(groups, a, b):
@@ -529,6 +552,50 @@ def base_texture(model, texdir, bone):
     return t, round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
 
 
+def wall_texture(model, texdir):
+    """RC-2, by shape: the wall picture is the material covering the most area of the model's own upright faces at
+    the room's outer bounds (the walls the model really has; the floor part's outline is the bounds). Returns
+    (texture, cells per repeat, area share) or (None, None, 0) when the model has no upright faces at its bounds."""
+    (x0, x1), (z0, z1) = room_box(model)
+    if x0 < -1e8:
+        return None, None, 0.0
+    near = 40.0
+    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    area, span = {}, {}
+    for mi, f, cols, nr in model.triangles(roots):
+        pa, pb, pc = (cols[0][v] for v in f)
+        ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+        vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        size = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if size < 1e-6 or abs(ny) / size > 0.3:
+            continue  # not upright
+        cx, cz = (pa[0] + pb[0] + pc[0]) / 3, (pa[2] + pb[2] + pc[2]) / 3
+        inside = x0 - near <= cx <= x1 + near and z0 - near <= cz <= z1 + near
+        edge = min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) <= near
+        if not (inside and edge):
+            continue
+        mat = model.m["materials"][mi]
+        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        t = gf2glb.tex_name(model.m, mat, sh) if sh else None
+        if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
+            continue
+        area[t] = area.get(t, 0.0) + size / 2
+        uv = cols.get(3)
+        if uv:
+            for a, b in ((f[0], f[1]), (f[1], f[2])):
+                d = math.dist(cols[0][a][:3], cols[0][b][:3])
+                du = math.dist(uv[a][:2], uv[b][:2])
+                if d > 1 and du > 1e-4:
+                    span.setdefault(t, []).append(du / d)
+    if not area:
+        return None, None, 0.0
+    t = max(area, key=area.get)
+    rates = sorted(span.get(t, [0.01]))
+    per_unit = rates[len(rates) // 2]
+    return t, (round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0), round(area[t] / sum(area.values()), 2)
+
+
 def textures_for(romfs, folder, work):
     texdir = os.path.join(work, "tex", "rooms_" + folder)
     if not os.path.isdir(texdir):
@@ -624,7 +691,9 @@ def doubled_bases(manifest):
 
 
 def room_box(model):
-    f = model.surface("floor") or model.surface("wall")
+    f = model.surface("floor")
+    if f is None:
+        f = model.surface("wall")
     e = model.extent([f]) if f is not None else None
     return ((e[0][0], e[0][1]), (e[2][0], e[2][1])) if e else ((-1e9, 1e9), (-1e9, 1e9))
 
@@ -650,6 +719,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
     manifest = {"recipe": RECIPE, "rooms": {}}
     scaled = []
+    walls = []
     for room in rooms_data["rooms"]:
         name = room["map"]
         fr = world.get(name)
@@ -663,15 +733,23 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         own = model(room["letsgo"])
         texdir = textures_for(romfs, own.folder, work)
         entry = {"letsgo": room["letsgo"], "pieces": {}}
-        for words, key in ((("floor",), "floor"), (("wall", "flame", "frame"), "wall")):
-            # RC-2: the room's own floor and wall; a room with no part called wall has its walls in its frame (Let's Go
-            # calls it "flame": com_pc_flame_01 in the Pokemon Centers).
-            bone = next((b for b in (own.surface(w) for w in words) if b is not None), None)
-            t, cells = base_texture(own, texdir, bone) if bone is not None else (None, None)
-            if t:
-                file = f"{own.folder}_{t}.png"
-                shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
-                entry[key] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{own.name(bone)}"}
+        # RC-2: the room's own floor (its floor part's picture) and wall (by shape, wall_texture).
+        bone = own.surface("floor")
+        t, cells = base_texture(own, texdir, bone) if bone is not None else (None, None)
+        if t:
+            file = f"{own.folder}_{t}.png"
+            shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
+            entry["floor"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{own.name(bone)}"}
+        t, cells, share = wall_texture(own, texdir)
+        named = own.surface("wall")
+        before = base_texture(own, texdir, named)[0] if named is not None else None
+        if t:
+            file = f"{own.folder}_{t}.png"
+            shutil.copy2(os.path.join(texdir, t + ".png"), os.path.join(dest, file))
+            entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
+            walls.append((name, t, before))
+        else:
+            log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
         for kind, want in sorted(kinds.items()):
@@ -835,6 +913,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
     log(f"rooms: pieces scaled down beyond a quarter (RC-11d): {len(scaled)} {scaled}")
+    changed = [(n, before, t) for n, t, before in walls if before and before != t]
+    log(f"rooms: wall pictures by shape: {len(walls)} rooms; differing from the part called wall: {len(changed)} {changed}; "
+        f"rooms with no part called wall: {[n for n, t, before in walls if not before]}")
     if doubled:
         raise SystemExit(f"rooms: a base is drawn twice in one room (RC-13a): {doubled}")
     built = len(manifest["rooms"])
