@@ -8,6 +8,10 @@
 //! - `look`: the compass direction the camera looks in, in degrees: 0 north, 90 east, 180 south, 270 west;
 //! - `pitch`: radians above the horizon (the game's own is 0.42; the player can reach 0.05 to 1.2);
 //! - `boom`: optional, the camera's distance from the player in tiles (the game's own is 4.6).
+//!
+//! `--sky-probe` (with `--shots`): wherever nothing of the world is drawn the picture is pure magenta (the clear
+//! colour; the sky dome hidden; no fog, bloom or edge smoothing to blend it), so tools/sky_probe.py can count the
+//! pixels below the horizon one sees through the world, telling them from water and light things exactly.
 use super::{Preferences, Simulation, display};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
@@ -48,7 +52,11 @@ pub(super) struct WorldShots {
     wait: f32,
     taken: bool,
     first: bool,
+    probe: bool,
 }
+
+/// The clear colour of a `--sky-probe` picture: no world colour is pure magenta.
+pub(super) const PROBE: Color = Color::srgb(1., 0., 1.);
 
 /// Parses shots.json.
 pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
@@ -86,10 +94,14 @@ impl WorldShots {
             Vec::new()
         });
         let _ = std::fs::create_dir_all(&dir);
-        Self { dir: Some(dir), shots, first: true, ..default() }
+        Self { dir: Some(dir), shots, first: true, probe: args.iter().any(|a| a == "--sky-probe"), ..default() }
     }
     pub fn active(&self) -> bool {
         self.dir.is_some()
+    }
+    /// A `--sky-probe` run: the sky dome stays hidden (letsgo_material::sky).
+    pub fn probe(&self) -> bool {
+        self.probe
     }
 }
 
@@ -103,9 +115,14 @@ pub(super) fn drive(
     target: Res<display::SceneTarget>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
+    mut clear: ResMut<ClearColor>,
 ) {
     let w = &mut *w;
     let Some(dir) = w.dir.clone() else { return };
+    if w.probe {
+        clear.0 = PROBE;
+        p.effects = false;
+    }
     let Some(shot) = w.shots.get(w.index).cloned() else {
         if w.since >= 0. {
             println!("world shots: {} pictures in {}", w.shots.len(), dir.display());

@@ -429,6 +429,7 @@ pub(super) fn sky(
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     mut domes: Query<(&mut Transform, &mut Visibility), With<FieldSky>>,
     mut spawned: Local<bool>,
+    shots: Res<super::world_shots::WorldShots>,
 ) {
     if !*spawned {
         *spawned = true;
@@ -441,7 +442,7 @@ pub(super) fn sky(
         return;
     }
     let indoor = s.world.map(&s.game.map).indoor;
-    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !battle.active;
+    let show = p.letsgo_scenery && p.letsgo_shading && !indoor && !battle.active && !shots.probe();
     let at = camera.iter().next().map(|t| t.translation());
     for (mut t, mut v) in &mut domes {
         let want = if show { Visibility::Inherited } else { Visibility::Hidden };
