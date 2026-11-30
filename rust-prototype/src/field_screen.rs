@@ -86,6 +86,8 @@ pub(super) struct Field {
     trainer_bench_index: std::collections::VecDeque<usize>,
     trainer_active_index: usize,
     trainer_party_len: usize,
+    /// The trainer's fainted Pokemon with their party indexes (ASSIST draws from their moves too).
+    trainer_fainted: Vec<(usize, firered_native_prototype::battle::Mon)>,
     trainer_label: String,
     /// BATTLE STYLE SHIFT (N-7): the question is up after a trainer's Pokémon fainted; its next one waits
     /// until the player has switched or kept theirs.
@@ -128,6 +130,7 @@ impl Field {
             trainer_bench_index: Default::default(),
             trainer_active_index: 0,
             trainer_party_len: 0,
+            trainer_fainted: Vec::new(),
             trainer_label: String::new(),
             shift_pending: false,
         }
@@ -374,6 +377,8 @@ pub(super) fn trainer_foes(
         mon.held_item = (*item != 0)
             .then(|| data.ids.iter().find(|(k, v)| **v == *item && k.starts_with("ITEM_")).map(|(k, _)| k.clone()))
             .flatten();
+        mon.held_item_id = *item;
+        mon.held_item_name = data.items.get(item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string();
         foes.push_back(mon);
     }
     Ok((t, foes))
@@ -463,6 +468,7 @@ fn start_trainer_battle(
     field.trainer_party_len = foes.len() + 1;
     field.trainer_active_index = 0;
     field.trainer_bench_index = (1..field.trainer_party_len).collect();
+    field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label();
     battle.learn.clear();
@@ -567,6 +573,7 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
 /// The trainer's next Pokémon comes in.
 fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
     let Some(next) = field.trainer_bench.pop_front() else { return };
+    field.trainer_fainted.push((field.trainer_active_index, battle.battle.mons[1].clone()));
     if let Some(index) = field.trainer_bench_index.pop_front() {
         field.trainer_active_index = index;
     }
@@ -612,7 +619,7 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
             .map(|i| match field.trainer_bench_index.iter().position(|&x| x == i) {
                 Some(p) => field.trainer_bench[p].clone(),
                 None if i == field.trainer_active_index => battle.mons[1].clone(),
-                None => fainted_copy(battle, 1),
+                None => field.trainer_fainted.iter().find(|(x, _)| *x == i).map_or_else(|| fainted_copy(battle, 1), |(_, m)| m.clone()),
             })
             .collect();
         battle.party_active[1] = field.trainer_active_index;

@@ -407,6 +407,14 @@ pub struct Mon {
     /// The party Pokemon's PP Ups, two bits a slot (MON_DATA_PP_BONUSES), for CalculatePPWithBonus (LEPPA BERRY).
     #[serde(default)]
     pub pp_bonuses: u8,
+    /// The held item's number in the save (an ITEM_ id's value), 0 for none or one not from the save: what the
+    /// write-back gives the party Pokemon when it holds an item it did not hold before (a THIEF or COVET).
+    #[serde(default)]
+    pub held_item_id: u16,
+    /// Its item was knocked off this battle (gWishFutureKnock.knockedOffMons): the party Pokemon keeps its own item
+    /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
+    #[serde(default)]
+    pub knocked_off: bool,
 }
 impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
@@ -492,6 +500,8 @@ impl Mon {
             held_item: None,
             held_item_name: String::new(),
             pp_bonuses: 0,
+            held_item_id: 0,
+            knocked_off: false,
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -629,6 +639,8 @@ impl Mon {
                 .flatten()
                 .map(|(k, _)| k.clone()),
             pp_bonuses: pokemon.pp_bonuses,
+            held_item_id: pokemon.held_item,
+            knocked_off: false,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }
@@ -649,9 +661,14 @@ impl Mon {
         }
         // An item used up in battle is gone from the party Pokemon too: removeitem sends REQUEST_HELDITEM_BATTLE
         // with 0 at once (Cmd_removeitem, battle_script_commands.c 6447-6457), so an eaten berry does not come
-        // back after the battle. Nothing in battle gives an item yet, so only the loss is carried back.
-        if self.held_item.is_none() {
+        // back after the battle. One taken with THIEF or COVET is the party Pokemon's from then on (STEAL_ITEM sends
+        // REQUEST_HELDITEM_BATTLE, 2657-2659). One knocked off is gone for the battle only: KNOCK OFF changes
+        // gBattleMons alone, so the party Pokemon keeps it.
+        if self.knocked_off {
+        } else if self.held_item.is_none() {
             pokemon.held_item = 0;
+        } else if self.held_item_id != 0 {
+            pokemon.held_item = self.held_item_id;
         }
     }
 }
@@ -1877,6 +1894,16 @@ pub struct Battle {
     /// Each side's party in party order as battle-ready Mons, and the index of the one in battle (its entry is stale
     /// while it battles): the field fills them where it fills party_others. ROAR and WHIRLWIND draw over this order
     /// (Cmd_forcerandomswitch); empty in a battle the field does not run (the rival practice), where they fail.
+    /// gWishFutureKnock's FUTURE SIGHT and DOOM DESIRE, by target: the turns left, the move, its user's side and the
+    /// damage worked out when it was used (Cmd_trysetfutureattack).
+    #[serde(default)]
+    pub future_counter: [u8; 2],
+    #[serde(default)]
+    pub future_move: [Option<String>; 2],
+    #[serde(default)]
+    pub future_attacker: [usize; 2],
+    #[serde(default)]
+    pub future_damage: [i64; 2],
     #[serde(skip)]
     pub party_order: [Vec<Mon>; 2],
     #[serde(skip)]
@@ -2229,6 +2256,10 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
+            future_counter: [0; 2],
+            future_move: [None, None],
+            future_attacker: [0; 2],
+            future_damage: [0; 2],
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
@@ -2330,6 +2361,10 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
+            future_counter: [0; 2],
+            future_move: [None, None],
+            future_attacker: [0; 2],
+            future_damage: [0; 2],
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
@@ -2419,6 +2454,10 @@ impl Battle {
             modern_sports: [0; 2],
             benched_standing: 0,
             ground: crate::ground::PLAIN,
+            future_counter: [0; 2],
+            future_move: [None, None],
+            future_attacker: [0; 2],
+            future_damage: [0; 2],
             party_order: Default::default(),
             party_active: [0; 2],
             forced_switch: [None; 2],
