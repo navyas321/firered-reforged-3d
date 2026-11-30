@@ -4039,8 +4039,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 };
                 let (fails, hit_type) = if b.modern_details {
                     // MB-8: the newest games read the target's last move used, landed or not (Showdown conversion2:
-                    // target.lastMoveUsed, STRUGGLE as NORMAL); the type is drawn as FireRed draws it.
-                    match b.mons[r.foe].last_move.as_deref() {
+                    // target.lastMoveUsed, STRUGGLE as NORMAL); the type is drawn as FireRed draws it. CONVERSION 2 aims at
+                    // its user in FireRed (gBattlerTarget is the user), so the foe is the other battler.
+                    match b.mons[1 - actor].last_move.as_deref() {
                         None | Some("MOVE_UNAVAILABLE") | Some("MOVE_NONE") => (true, 0),
                         Some(battle::STRUGGLE) => (false, 0),
                         Some(m) => (false, move_of(data, m)?.move_type),
