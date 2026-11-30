@@ -148,7 +148,22 @@ struct Preferences {
     /// The fullscreen value config.ini holds. `--fullscreen` / `--windowed` change only
     /// `fullscreen` for that run, so saving another setting does not store the override.
     saved_fullscreen: bool,
+    /// GPU PREPROCESSING (BL-3098, D-255): Bevy's GPU mesh preprocessing, `gpu_preprocessing=` in config.ini, on
+    /// when the line is missing. Read once, before the window is made; a change takes effect at the next start.
+    gpu_preprocessing: bool,
+    /// The value config.ini held when the game started: OPTION says the change waits for the next start.
+    gpu_preprocessing_at_start: bool,
     pub(crate) path: PathBuf,
+}
+/// Whether this run uses GPU preprocessing (BL-3098, D-255): the player's setting, unless the hidden
+/// `--no-gpu-preprocessing` switch (BL-3081's measurements) turns it off for this run.
+fn gpu_preprocessing_on(setting: bool, hidden_off: bool) -> bool {
+    setting && !hidden_off
+}
+/// This run's choice from the settings and the command line. It only reads the settings: the hidden switch is
+/// never written back, and the game never changes the setting by itself (D-255).
+fn gpu_preprocessing_for_run(p: &Preferences, args: &[String]) -> bool {
+    gpu_preprocessing_on(p.gpu_preprocessing, args.iter().any(|a| a == "--no-gpu-preprocessing"))
 }
 /// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
 pub(crate) fn next_game_speed(speed: u8) -> u8 {
@@ -201,6 +216,8 @@ impl Preferences {
             fullscreen: ini.contains("fullscreen=1"),
             hud_hidden: false,
             saved_fullscreen: ini.contains("fullscreen=1"),
+            gpu_preprocessing: !ini.contains("gpu_preprocessing=0"),
+            gpu_preprocessing_at_start: !ini.contains("gpu_preprocessing=0"),
             path,
         }
     }
@@ -235,6 +252,7 @@ impl Preferences {
             if self.battle_set { "set" } else { "shift" },
             u8::from(self.autosave)
         );
+        let text = format!("{text}gpu_preprocessing={}\n", u8::from(self.gpu_preprocessing));
         let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
 ", self.import_line) };
         if let Err(e) = std::fs::write(&self.path, text) {
@@ -745,6 +763,9 @@ fn main() {
         prefs.fullscreen = false;
     }
     let start_mode = display::startup_mode(prefs.fullscreen);
+    // GPU PREPROCESSING (BL-3098, D-255): read before the window is made. A test run follows the config.ini of its
+    // own copy, as most settings do (only the window mode is forced for tests).
+    let gpu_preprocessing = gpu_preprocessing_for_run(&prefs, &args);
     if args.iter().any(|a| a == "--orbit") {
         prefs.angle = 2.2;
     }
@@ -868,12 +889,8 @@ fn main() {
         .add_plugins(
             DefaultPlugins
                 .set(bevy::log::LogPlugin { custom_layer: report::log_layer, ..default() })
-                // `--no-gpu-preprocessing` (hidden, BL-3081 (b)): Bevy's GPU mesh preprocessing off, to test
-                // whether the device lost at start comes from its compute passes. Not a default.
-                .set(bevy::pbr::PbrPlugin {
-                    use_gpu_instance_buffer_builder: !args.iter().any(|a| a == "--no-gpu-preprocessing"),
-                    ..default()
-                })
+                // GPU PREPROCESSING (BL-3098): decided above, before the window is made.
+                .set(bevy::pbr::PbrPlugin { use_gpu_instance_buffer_builder: gpu_preprocessing, ..default() })
                 .set(AssetPlugin {
                     file_path: asset_root.to_string_lossy().into_owned(),
                     ..default()
@@ -1370,6 +1387,11 @@ fn input(
         if pick == Some(KeyCode::KeyF) {
             p.toggle_fullscreen();
         }
+        // GPU PREPROCESSING (BL-3098): saved now, used from the next start; the running game is unchanged.
+        if pick == Some(KeyCode::F20) {
+            p.gpu_preprocessing = !p.gpu_preprocessing;
+            p.save();
+        }
         // I'm stuck (BL-2926): the last place you healed, with no money lost, through the same move
         // a whiteout uses, so any future way of getting stuck has a way out. A script that is running
         // or waiting ends first (BL-2932): moved but still locked was no way out.
@@ -1565,6 +1587,7 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyG => p.battle_3d,
         KeyCode::KeyH => p.letsgo_shading,
         KeyCode::KeyF => p.fullscreen,
+        KeyCode::F20 => p.gpu_preprocessing,
         _ => false,
     }
 }
@@ -1709,6 +1732,68 @@ mod test_run_tests {
         assert!(run(&["game.exe", "--battle-smoke"]) && run(&["game.exe", "--battle-turns"]));
         assert!(!run(&["game.exe"]));
         assert!(!run(&["game.exe", "--fullscreen"]) && !run(&["game.exe", "--windowed"]));
+    }
+}
+
+#[cfg(test)]
+mod gpu_preprocessing_tests {
+    use super::{Preferences, gpu_preprocessing_for_run, gpu_preprocessing_on, setting_on};
+    use bevy::prelude::KeyCode;
+
+    /// The Workhorse's review: with the setting at 1, the hidden `--no-gpu-preprocessing` wins for the run, and
+    /// the setting is never written back from it (the game never changes it by itself, D-255).
+    #[test]
+    fn the_hidden_switch_wins_for_one_run_and_is_never_saved() {
+        let dir = std::env::temp_dir().join(format!("fr3d-gpu-hidden-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.ini");
+        std::fs::write(&path, "[Prototype]\ngpu_preprocessing=1\n").unwrap();
+        let p = Preferences::load(path.clone());
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!gpu_preprocessing_for_run(&p, &args(&["game.exe", "--launcher-smoke", "--no-gpu-preprocessing"])));
+        assert!(gpu_preprocessing_for_run(&p, &args(&["game.exe", "--launcher-smoke"])));
+        assert!(p.gpu_preprocessing, "the switch left the setting as it was");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("gpu_preprocessing=1\n"), "nothing was written");
+        assert!(Preferences::load(path.clone()).gpu_preprocessing);
+        p.save();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("gpu_preprocessing=1\n"), "and saving keeps 1");
+        // A test run follows its own copy's config.ini: off there is off.
+        std::fs::write(&path, "[Prototype]\ngpu_preprocessing=0\n").unwrap();
+        assert!(!gpu_preprocessing_for_run(&Preferences::load(path.clone()), &args(&["game.exe", "--launcher-smoke"])));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// BL-3098: the start decision, all four cases: on only when the setting is on and the hidden switch is
+    /// not given.
+    #[test]
+    fn the_start_uses_the_setting_unless_the_hidden_switch_is_given() {
+        assert!(gpu_preprocessing_on(true, false));
+        assert!(!gpu_preprocessing_on(true, true));
+        assert!(!gpu_preprocessing_on(false, false));
+        assert!(!gpu_preprocessing_on(false, true));
+    }
+
+    /// BL-3098: `gpu_preprocessing=` round-trips through config.ini; a missing line is on; OPTION's row reads it.
+    #[test]
+    fn the_setting_round_trips_and_a_missing_line_is_on() {
+        let dir = std::env::temp_dir().join(format!("fr3d-gpu-pre-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.ini");
+        std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
+        let mut p = Preferences::load(path.clone());
+        assert!(p.gpu_preprocessing && p.gpu_preprocessing_at_start, "a missing line is on");
+        assert!(setting_on(&p, KeyCode::F20));
+        p.gpu_preprocessing = false;
+        p.save();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("gpu_preprocessing=0\n"));
+        let p = Preferences::load(path.clone());
+        assert!(!p.gpu_preprocessing && !p.gpu_preprocessing_at_start && !setting_on(&p, KeyCode::F20));
+        let mut p = p;
+        p.gpu_preprocessing = true;
+        p.save();
+        assert!(Preferences::load(path.clone()).gpu_preprocessing);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("gpu_preprocessing=1\n"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
