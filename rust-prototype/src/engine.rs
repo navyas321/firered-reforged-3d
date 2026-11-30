@@ -1911,15 +1911,25 @@ fn row_after(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), String> {
         b.mons[r.foe].stages = [6; 7];
         say(b, data, "STRINGID_MODERN_CLEAR_SMOG", r)?;
     }
-    // D-374 (MM-5): after a hit that worked, the user still standing leaves for the one chosen (U-TURN; the player's
-    // choice is made with the move, Battle::baton_target; a trainer's next able one), passing nothing.
-    if row.self_switch && worked && r.out.hit && b.mons[r.actor].hp != 0 {
+    // D-374 (MM-5): after a move that worked, the user still standing leaves for the one chosen (U-TURN; the player's
+    // choice is made with the move, Battle::baton_target; a trainer's next able one), passing nothing. A hit on a
+    // SUBSTITUTE still sends it out (Showdown's selfSwitch asks only that the move worked), so out.hit is not asked.
+    if row.self_switch && worked && b.mons[r.actor].hp != 0 {
         interpret(b, data, script_run(data, "BattleScript_ModernSelfSwitch", r.actor, 0)?, 0)?;
     }
     // D-374 (MM-5): after a hit that worked, a target still standing is forced out (DRAGON TAIL): in a wild battle the
     // battle ends, as ROAR ends it; a trainer's is replaced by a random able one (ROAR's own draw, "forcerandomswitch");
-    // none, nothing. The newest games have no level test for it (ROAR's TryDoForceSwitchOut is FireRed's).
-    if row.force_switch && worked && r.out.hit && r.foe < 2 && b.mons[r.foe].hp != 0 {
+    // none, nothing. The newest games have no level test for it (ROAR's TryDoForceSwitchOut is FireRed's). A SUCTION
+    // CUPS (ability 21) or rooted (INGRAIN) target is not moved, as ROAR's script asks before its force-out (Showdown's
+    // onDragOut); the hit stands.
+    if row.force_switch
+        && worked
+        && r.out.hit
+        && r.foe < 2
+        && b.mons[r.foe].hp != 0
+        && b.mons[r.foe].ability != 21
+        && b.mons[r.foe].status3 & STATUS3_ROOTED == 0
+    {
         let t = r.foe;
         let able = |b: &Battle, i: usize| i != b.party_active[t] && b.party_order[t].get(i).is_some_and(|m| m.hp != 0);
         let mut s = script_run(data, "BattleScript_ModernForceOut", r.actor, 0)?;
@@ -7932,6 +7942,18 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
         assert!(b.mons[1].hp < 999 && b.forced_switch[0].is_none() && b.mons[0].species.to_uppercase() == "PIDGEY", "{:?}", b.log);
+        // U-TURN into a SUBSTITUTE: the substitute takes the hit, and the user still leaves.
+        let mut b = fresh(&["MOVE_U_TURN"]);
+        let bench = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        b.party_order[0] = vec![b.mons[0].clone(), bench];
+        b.baton_target[0] = Some(1);
+        b.mons[1].status2 |= 1 << 24;
+        b.substitute_hp[1] = 500;
+        tell(&[]);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let _ = battle::untell();
+        assert!(b.substitute_hp[1] < 500 && b.mons[1].hp == 999, "{:?}", b.log);
+        assert_eq!((b.forced_switch[0], b.mons[0].species.to_uppercase()), (Some(1), "RATTATA".to_string()), "{:?}", b.log);
         // DRAGON TAIL against a trainer with a bench: the target replaced (told slot 1).
         let mut b = fresh(&["MOVE_DRAGON_TAIL"]);
         b.is_wild = false;
@@ -7941,6 +7963,21 @@ mod tests {
         run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
         assert_eq!((b.forced_switch[1], b.mons[1].species.to_uppercase()), (Some(1), "CHARMANDER".to_string()), "{:?}", b.log);
+        // DRAGON TAIL against a SUCTION CUPS or a rooted target: the hit, and it stays.
+        for (ability, rooted) in [(21, false), (0, true)] {
+            let mut b = fresh(&["MOVE_DRAGON_TAIL"]);
+            b.is_wild = false;
+            b.mons[1].ability = ability;
+            if rooted {
+                b.mons[1].status3 |= STATUS3_ROOTED;
+            }
+            let foe_bench = mon(&d, "Charmander", 30, &["MOVE_SCRATCH"], &all);
+            b.party_order[1] = vec![b.mons[1].clone(), foe_bench];
+            tell(&[("forcerandomswitch:0-5", serde_json::json!(1))]);
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let _ = battle::untell();
+            assert!(b.mons[1].hp < 999 && b.forced_switch[1].is_none() && b.mons[1].species.to_uppercase() == "BULBASAUR", "{ability} {rooted}: {:?}", b.log);
+        }
         // DRAGON TAIL in a wild battle: it ends.
         let mut b = fresh(&["MOVE_DRAGON_TAIL"]);
         b.is_wild = true;
