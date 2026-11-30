@@ -108,6 +108,17 @@ pub fn size_of(archive: &mut Archive, prefix: &str) -> u64 {
         .sum()
 }
 
+/// When the commit this setup was built from was made (`made.txt`, unix seconds); 0 when the payload carries
+/// none. It tells two setups of one version number apart, and an install made before a release was withdrawn
+/// from the one that took its place (D-234).
+pub fn made(archive: &mut Archive) -> u64 {
+    let mut text = String::new();
+    if let Ok(mut f) = archive.by_name("made.txt") {
+        let _ = f.read_to_string(&mut text);
+    }
+    text.trim().parse().unwrap_or(0)
+}
+
 /// Extracts every entry under `prefix` into `dest` (prefix stripped). `keep(rel)` returning true
 /// skips files that already exist there (the player's settings). `progress(bytes_done)` is
 /// called as data is written; returning false cancels.
@@ -271,6 +282,8 @@ mod tests {
             let o = zip::write::SimpleFileOptions::default();
             w.start_file("version.txt", o).unwrap();
             w.write_all(b"9.8.7\n").unwrap();
+            w.start_file("made.txt", o).unwrap();
+            w.write_all(b"1764450000\n").unwrap();
             w.start_file("game/a/b.txt", o).unwrap();
             w.write_all(b"hello").unwrap();
             w.start_file("game/config.ini", o).unwrap();
@@ -290,6 +303,7 @@ mod tests {
         let src = Source { path: exe, appended: true };
         let mut archive = src.open().unwrap();
         assert_eq!(version(&mut archive), "9.8.7");
+        assert_eq!(made(&mut archive), 1_764_450_000);
         assert_eq!(size_of(&mut archive, "game/"), 12);
         let out = dir.join("install");
         std::fs::create_dir_all(&out).unwrap();

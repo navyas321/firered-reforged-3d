@@ -10,6 +10,8 @@ pub const GAME_EXE: &str = "FireRed Reforged 3D.exe";
 pub const SETUP_EXE: &str = "Setup.exe";
 pub const ICON_FILE: &str = "FireRed Reforged 3D.ico";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D";
+/// The Add/Remove Programs entry's own value for when the installed game's commit was made (D-234).
+const MADE_VALUE: &str = "FireRedMade";
 /// CREATE_NO_WINDOW: helper programs run with no console window popping up.
 pub const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -123,7 +125,7 @@ pub fn shortcut_paths() -> Vec<PathBuf> {
     out
 }
 
-pub fn register_uninstall(dir: &Path, version: &str, size_kb: u64) -> Result<(), String> {
+pub fn register_uninstall(dir: &Path, version: &str, made: u64, size_kb: u64) -> Result<(), String> {
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(UNINSTALL_KEY).map_err(|e| e.to_string())?;
@@ -132,6 +134,7 @@ pub fn register_uninstall(dir: &Path, version: &str, size_kb: u64) -> Result<(),
     let set = |name: &str, value: &str| key.set_value(name, &value.to_string()).map_err(|e| e.to_string());
     set("DisplayName", APP_NAME)?;
     set("DisplayVersion", version)?;
+    set(MADE_VALUE, &made.to_string())?;
     set("Publisher", APP_NAME)?;
     set("InstallLocation", &dir.to_string_lossy())?;
     set("DisplayIcon", &dir.join(ICON_FILE).to_string_lossy())?;
@@ -157,6 +160,72 @@ pub fn installed() -> Option<(PathBuf, String)> {
     let version: String = key.get_value("DisplayVersion").unwrap_or_default();
     let dir = PathBuf::from(dir);
     looks_installed(&dir).then_some((dir, version))
+}
+
+/// When the installed game's commit was made, as the setup that installed it wrote it down: 0 for an install
+/// made by a setup older than D-234 (none of them wrote it). None when `dir` is not the registered install.
+pub fn installed_made(dir: &Path) -> Option<u64> {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).ok()?;
+    let registered: String = key.get_value("InstallLocation").ok()?;
+    let tidy = |p: &str| p.trim_end_matches(['\\', '/']).to_lowercase();
+    if tidy(&registered) != tidy(&dir.to_string_lossy()) {
+        return None;
+    }
+    let made: String = key.get_value(MADE_VALUE).unwrap_or_default();
+    Some(made.trim().parse().unwrap_or(0))
+}
+
+/// True when `candidate` (this setup) is a newer release than `installed` ("0.3.0" vs "0.2.0";
+/// "-dev..." suffixes are ignored). Never offers an older setup as an "update".
+pub fn version_newer(candidate: &str, installed: &str) -> bool {
+    let parse = |v: &str| -> Option<(u32, u32, u32)> {
+        let core = v.trim().split(['-', '+']).next()?;
+        let mut parts = core.split('.').map(|p| p.parse::<u32>().ok());
+        Some((parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0)))
+    };
+    matches!((parse(candidate), parse(installed)), (Some(c), Some(i)) if c > i)
+}
+
+/// What this setup is to the installed game (D-234).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offer {
+    /// The same game or an older one: Play, and Repair for who wants the files copied again.
+    Nothing,
+    /// A higher version number.
+    Newer,
+    /// The same number, made later: a release published again under its number.
+    SameNumber,
+    /// A lower number, made later: the installed version was withdrawn and this one took its place.
+    Replaces,
+}
+
+impl Offer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Offer::Nothing => "Nothing",
+            Offer::Newer => "Newer",
+            Offer::SameNumber => "SameNumber",
+            Offer::Replaces => "Replaces",
+        }
+    }
+}
+
+/// `setup` and `installed` are (version, when its commit was made). A higher number is an update, as it always
+/// was. Below that the date decides: a setup made later than the installed game is an update whatever the
+/// numbers say, and an install with no date (0) was made by a setup older than any that carries one. A setup
+/// with no date offers only what its number says.
+pub fn offer(setup: (&str, u64), installed: (&str, u64)) -> Offer {
+    if version_newer(setup.0, installed.0) {
+        Offer::Newer
+    } else if setup.1 <= installed.1 {
+        Offer::Nothing
+    } else if version_newer(installed.0, setup.0) {
+        Offer::Replaces
+    } else {
+        Offer::SameNumber
+    }
 }
 
 /// The install this setup acts on (BL-2893 N5): the folder it runs from when that is an install (the copy
@@ -396,6 +465,31 @@ pub fn config_value(dir: &Path, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D-234: the owner had 0.7.2 published again under its number and 0.7.3 withdrawn. Each install that is
+    /// out there must be offered the update by the setup that carries a date, and by no other.
+    #[test]
+    fn a_later_setup_is_an_update_whatever_the_numbers_say() {
+        let later = 1_764_460_000;
+        // A higher number, as always, with or without dates.
+        assert_eq!(offer(("0.7.2", later), ("0.7.1", 0)), Offer::Newer);
+        assert_eq!(offer(("0.8.0", 0), ("0.7.2", later)), Offer::Newer);
+        // The first 0.7.2 (no date) under the 0.7.2 published again.
+        assert_eq!(offer(("0.7.2", later), ("0.7.2", 0)), Offer::SameNumber);
+        // The withdrawn 0.7.3 (no date) under it.
+        assert_eq!(offer(("0.7.2", later), ("0.7.3", 0)), Offer::Replaces);
+        // Itself, once installed: nothing more to offer.
+        assert_eq!(offer(("0.7.2", later), ("0.7.2", later)), Offer::Nothing);
+        // An older setup never calls itself an update: the first 0.7.2's file over the new one, an old
+        // file over a newer number, and a setup with no date against the same number.
+        assert_eq!(offer(("0.7.2", 0), ("0.7.2", later)), Offer::Nothing);
+        assert_eq!(offer(("0.7.2", later - 5), ("0.7.2", later)), Offer::Nothing);
+        assert_eq!(offer(("0.7.2", later - 5), ("0.8.0", later)), Offer::Nothing);
+        assert_eq!(offer(("0.7.2", 0), ("0.7.3", 0)), Offer::Nothing);
+        // A version Windows holds no number for (an entry damaged by hand): the date still decides.
+        assert_eq!(offer(("0.7.2", later), ("", 0)), Offer::SameNumber);
+        assert_eq!(offer(("0.7.2", 0), ("", 0)), Offer::Nothing);
+    }
 
     /// BL-2893: Setup acts on its own folder; the fullscreen choice comes from the chosen folder.
     #[test]

@@ -83,6 +83,14 @@ try {
     $old = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).DisplayVersion
     Test-Check 'previous version registered' ([bool]$old) "($old)"
 
+    # 1a. The window's own question (D-234): this setup must offer itself as an update to that install, also
+    #     when both carry one version number (a release published again) or the installed number is higher (a
+    #     withdrawn release). --status changes nothing.
+    $s = Invoke-Setup $Setup @('--unattended', '--status', '--dir', $dir, '--result', $result)
+    $offer = "$($s.Json.update.offer)"
+    Test-Check 'this setup offers the update' ($offer -in @('Newer', 'SameNumber', 'Replaces')) "($offer; installed $($s.Json.update.installed.version), this $($s.Json.update.setup.version) made $($s.Json.update.setup.made))"
+    $oldMade = "$((Get-ItemProperty $regPath -ErrorAction SilentlyContinue).FireRedMade)"
+
     # 2. Its game writes a save: the given one loaded and saved again, or a new game's.
     if ($Save) { Copy-Item (Resolve-Path $Save).Path $state -Force }
     if ($Config) { Copy-Item (Resolve-Path $Config).Path $ini -Force }
@@ -97,7 +105,11 @@ try {
     Test-Check 'update exits 0' ($r.Code -eq 0) "(exit $($r.Code))"
     Test-Check 'update result ok' ([bool]$r.Json.ok) (($r.Json.parts | ForEach-Object { "$($_.part)=$($_.state)" }) -join ', ')
     $new = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).DisplayVersion
-    Test-Check 'Add/Remove Programs shows the new version' ([bool]$new -and $new -ne $old) "($old -> $new)"
+    $newMade = "$((Get-ItemProperty $regPath -ErrorAction SilentlyContinue).FireRedMade)"
+    Test-Check 'Add/Remove Programs shows the new version' ([bool]$new -and ($new -ne $old -or $newMade -ne $oldMade)) "($old -> $new, made '$oldMade' -> '$newMade')"
+    Test-Check 'the install records when its game was made' ($newMade -match '^[1-9][0-9]+$') "('$newMade')"
+    $s = Invoke-Setup $Setup @('--unattended', '--status', '--dir', $dir, '--result', $result)
+    Test-Check 'nothing more is offered after the update' ("$($s.Json.update.offer)" -eq 'Nothing') "($($s.Json.update.offer))"
     Test-Check 'the update left the save and the settings byte-identical' (((Get-Sum $state) + ' ' + (Get-Sum $ini)) -eq $before)
 
     # 4. The new game reads the same progress, saves it, and reads it again.

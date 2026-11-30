@@ -801,7 +801,8 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
     }
     let mut archive = plan.source.open()?;
     let version = payload::version(&mut archive);
-    system::register_uninstall(dir, &version, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
+    let made = payload::made(&mut archive);
+    system::register_uninstall(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
     cx.log("shortcuts and uninstall entry added");
     Ok(())
 }

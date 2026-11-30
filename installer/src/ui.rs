@@ -4,7 +4,7 @@
 use crate::files::{self, Keys, Nsp, Rom};
 use crate::install::{self, Job, LetsGo, Plan, State};
 use crate::payload::Source;
-use crate::system::{self, APP_NAME, GAME_EXE};
+use crate::system::{self, APP_NAME, GAME_EXE, Offer};
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Vec2};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -76,6 +76,10 @@ pub struct App {
     page: Page,
     source: Source,
     version: String,
+    /// When this setup's commit was made (payload::made), and the installed game's (system::installed_made):
+    /// with the two versions, what this setup offers the install (system::offer, D-234).
+    made: u64,
+    installed_made: u64,
     payload_error: Option<String>,
     installed: Option<(PathBuf, String)>,
     dir: String,
@@ -108,15 +112,17 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, source: Source, uninstall: bool, pictures: Option<PathBuf>) -> Self {
         style(&cc.egui_ctx);
-        let (version, payload_error) = match source.open() {
-            Ok(mut a) => (crate::payload::version(&mut a), None),
+        let (version, made, payload_error) = match source.open() {
+            Ok(mut a) => (crate::payload::version(&mut a), crate::payload::made(&mut a), None),
             // Pictures need no payload: the version is this build's own.
-            Err(_) if pictures.is_some() => (env!("CARGO_PKG_VERSION").to_string(), None),
-            Err(e) => (String::new(), Some(e)),
+            Err(_) if pictures.is_some() => (env!("CARGO_PKG_VERSION").to_string(), 0, None),
+            Err(e) => (String::new(), 0, Some(e)),
         };
         // Pictures show a first install in a made-up folder: never this PC's install or its user name.
         let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
         let installed = if pictures.is_some() { None } else { system::installed_for(here.as_deref(), system::installed(), &version) };
+        // A copy Windows does not name (this setup run from its own game folder) is this setup's own game.
+        let installed_made = installed.as_ref().map_or(0, |(d, _)| system::installed_made(d).unwrap_or(made));
         let dir = match (&installed, pictures.is_some()) {
             (_, true) => PathBuf::from(r"C:\Games\FireRed Reforged 3D"),
             (Some((d, _)), _) => d.clone(),
@@ -144,6 +150,8 @@ impl App {
             page: if uninstall && installed.is_some() { Page::Uninstall } else { Page::Welcome },
             source,
             version,
+            made,
+            installed_made,
             payload_error,
             installed,
             dir: dir.to_string_lossy().into_owned(),
@@ -306,15 +314,11 @@ impl App {
     }
 }
 
-/// True when `candidate` (this setup) is a newer release than `installed` ("0.3.0" vs "0.2.0";
-/// "-dev..." suffixes are ignored). Never offers an older setup as an "update".
-fn version_newer(candidate: &str, installed: &str) -> bool {
-    let parse = |v: &str| -> Option<(u32, u32, u32)> {
-        let core = v.trim().split(['-', '+']).next()?;
-        let mut parts = core.split('.').map(|p| p.parse::<u32>().ok());
-        Some((parts.next()??, parts.next()??, parts.next().flatten().unwrap_or(0)))
-    };
-    matches!((parse(candidate), parse(installed)), (Some(c), Some(i)) if c > i)
+impl App {
+    /// What this setup is to the installed game of `installed_version` (system::offer).
+    fn offer(&self, installed_version: &str) -> Offer {
+        system::offer((&self.version, self.made), (installed_version, self.installed_made))
+    }
 }
 
 fn primary(text: &str) -> egui::Button<'_> {
@@ -761,6 +765,7 @@ impl App {
             Page::Done => {
                 if ui.add(secondary("Back to game files")).clicked() || esc {
                     self.installed = system::installed().or(self.installed.take());
+                    self.installed_made = self.installed.as_ref().map_or(0, |(d, _)| system::installed_made(d).unwrap_or(self.made));
                     self.imports = None;
                     self.page = Page::GameFiles;
                 }
@@ -794,7 +799,7 @@ impl App {
                             if main(ui, ready, "Repair") {
                                 self.update_game(ctx);
                             }
-                        } else if version_newer(&self.version, &installed_version) {
+                        } else if self.offer(&installed_version) != Offer::Nothing {
                             // A newer setup's main job is the update; Play would start the old version.
                             if main(ui, true, "Update") {
                                 self.update_game(ctx);
@@ -915,14 +920,18 @@ impl App {
             return;
         }
         if let Some((dir, version)) = self.installed.clone() {
-            if version_newer(&self.version, &version) {
-                ui.heading(format!("Version {} is ready to install", self.version));
-            } else {
-                ui.heading(format!("{APP_NAME} is installed"));
-            }
+            let offer = self.offer(&version);
+            match offer {
+                Offer::Nothing => ui.heading(format!("{APP_NAME} is installed")),
+                Offer::SameNumber => ui.heading(format!("An update to version {} is ready to install", self.version)),
+                Offer::Newer | Offer::Replaces => ui.heading(format!("Version {} is ready to install", self.version)),
+            };
             ui.add_space(6.0);
             let v = if version.is_empty() { String::new() } else { format!(" (version {version})") };
             ui.label(RichText::new(format!("It's in {}{v}.", dir.display())).color(DIM));
+            if offer == Offer::Replaces {
+                ui.label(RichText::new(format!("Version {version} was withdrawn. Version {} takes its place.", self.version)).color(DIM));
+            }
             ui.add_space(18.0);
             let has = |p: &str| dir.join("assets").join(p).is_dir();
             card(ui, |ui| {
@@ -939,7 +948,7 @@ impl App {
                 if ui.add(primary("Add or change game files")).clicked() {
                     self.page = Page::GameFiles;
                 }
-                let label = if version_newer(&self.version, &version) {
+                let label = if offer != Offer::Nothing {
                     format!("Update to version {}", self.version)
                 } else {
                     "Repair the game".to_string()
@@ -1224,7 +1233,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileChip, file_chip, version_newer};
+    use super::{FileChip, file_chip};
+    use crate::system::version_newer;
 
     #[test]
     fn setup_and_the_readme_say_the_same_about_the_games_setup_does_not_read() {
