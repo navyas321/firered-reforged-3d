@@ -669,8 +669,12 @@ pub(super) struct PreviewCamera;
 /// The model that draws a person or thing FireRed places, from the people table (people-models.json, BL-3109): the
 /// field draws the stand-in for a kind it has no row for, or whose model was not imported (`Catalog::has`).
 pub(super) fn npc_key(graphics: &str) -> Option<&'static str> {
-    firered_native_prototype::people_models::model_key(graphics)
+    let held = HELD_KEYS.get();
+    firered_native_prototype::people_models::model_key_in(graphics, |k| held.is_some_and(|h| h.contains(k)))
 }
+/// The keys the catalog holds, set once when it is made: an install whose models are an older import's draws its
+/// people by their older keys until Setup adds the files again (BL-3109 review N1).
+static HELD_KEYS: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
         Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, last_hp: None, action: None, pending: 0, react_at: None, first_seen: None, grown_from: None, animated: false, hold: None },
@@ -730,6 +734,7 @@ pub(super) fn setup(
             m.path = MISSING.into();
         }
     }
+    let _ = HELD_KEYS.set(catalog.0.keys().cloned().collect());
     let key = args.iter().position(|a| a == "--model-key").and_then(|i| args.get(i + 1)).map_or("red", String::as_str);
     assert!(catalog.0.contains_key(key), "Unknown preview model {key}");
     spawn(&mut c, &catalog, key, Role::Player, Vec3::ZERO);
