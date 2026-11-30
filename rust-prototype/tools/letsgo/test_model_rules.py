@@ -59,7 +59,8 @@ def test_which_rules_run_on_which_kind_of_pack():
     pokemon = dict(materials=[dict(shader='PokeDefaultShader'), dict(shader='PokeFireCoreShader1'), dict(shader='PokeSmokeMaskShader1')])
     mixed = dict(materials=[dict(shader='PokeDefaultShader'), dict(shader='CharaEyeShader')])
     assert char2glb.rules_for(pokemon) == ('eye layer by its switches (EY-1 to EY-7)', 'eye resting translate (EY-4)',
-                                           'drawn by the clearness of the texels read (D-284, MF-13)')
+                                           'drawn by the clearness of the texels read (D-284, MF-13)',
+                                           'eye pair shows one frame, mirrored (EY-10)')
     assert char2glb.rules_for(person) == ()
     assert char2glb.rules_for(mixed) == (), 'a model with any non-Pokemon shader is not counted as a Pokemon'
     assert char2glb.rules_for(dict(materials=[])) == ()

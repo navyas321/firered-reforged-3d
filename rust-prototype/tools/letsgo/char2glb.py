@@ -5,7 +5,7 @@ Clips Idle / Walk / Run are found by motion: Walk/Run are the field loops whose
 Origin travels forward (Run the faster), Idle is the still loop stored just before
 Walk. Forward root travel is removed so the slice moves the character itself.
 """
-import sys, os, math, struct, json
+import sys, os, math, struct, json, re
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, gfbmdl, gfbanm, bntx
@@ -240,7 +240,7 @@ def alpha_in_use(texpath, mat, poly, cols, flip_v, ct=None):
     return float((al < 0.5).mean()), float(((al > 0.02) & (al < 0.98)).mean())
 
 
-def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
+def eye_layered(texdir, base, layer, mat, raw_uv, flip_v, ct=None):
     """A Pokemon's eye with its second picture (LyCol0Tex), by the files' own switches (BL-2947, D-259; rules EY-1 to
     EY-7 of MODELS-import-faults-and-fixes.md section 3), baked into this material's own copy of the eye sheet:
     - Layer1Enable off: no layer (EY-3); the caller does not ask.
@@ -255,7 +255,8 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     - The tints L1ConstantColor0 (times) and L1AddColor0 (plus) apply where they are not plain (EY-5).
     - Every frame of the sheet gets the layer at the same place in its frame (EY-6): a texel is mapped back to the
       eye's raw UV through every step of the colour translate by whole frames.
-    - Nothing is searched for or centred by guess (EY-7)."""
+    - Nothing is searched for or centred by guess (EY-7).
+    ct, when given, is the colour translate the eye rests at (EY-10 moves a left and right pair together); else EY-4's."""
     import numpy as np
     from PIL import Image
     v, sw = mat['values'], mat['switches']
@@ -266,7 +267,8 @@ def eye_layered(texdir, base, layer, mat, raw_uv, flip_v):
     H, W = col.shape[:2]
     lh, lw = lay.shape[:2]
     cs = (v.get('ColorUVScaleU', 1.0), v.get('ColorUVScaleV', 1.0))
-    ct = eye_rest_translate(mat, raw_uv)
+    if ct is None:
+        ct = eye_rest_translate(mat, raw_uv)
     ls = (v.get('Layer1UVScaleU', 1.0), v.get('Layer1UVScaleV', 1.0))
     lt = (v.get('Layer1UVTranslateU', 0.0), v.get('Layer1UVTranslateV', 0.0))
     wraps = mat.get('wraps', {})
@@ -372,7 +374,8 @@ def iris_baked_073(texdir, base, iris, mat, raw_uv, flip_v):
 # only, so they run only on a Pokemon model; every other model (the player, the rival, every person) is made exactly
 # as v0.7.3 made it until someone counts and looks at it.
 POKEMON_ONLY_RULES = ('eye layer by its switches (EY-1 to EY-7)', 'eye resting translate (EY-4)',
-                      'drawn by the clearness of the texels read (D-284, MF-13)')
+                      'drawn by the clearness of the texels read (D-284, MF-13)',
+                      'eye pair shows one frame, mirrored (EY-10)')
 
 
 def is_pokemon_model(m):
@@ -390,9 +393,230 @@ def rules_for(m):
     return POKEMON_ONLY_RULES if is_pokemon_model(m) else ()
 
 
-def material_rules(m, mat, texdir, tn, poly, cols, flip_v):
+# EY-10 (D-306, MF-14): a left and right eye pair shows one frame, mirrored.
+# Mirror-equal is measured on the region of the shared picture each eye reads: of the points of the right eye's
+# triangles whose mirror image lies in the left eye's triangles, at most PAIR_SHARE may read a texel more than PAIR_TEXELS
+# away (on either axis) from the texel the left eye reads at the mirror image. Measured on where the eyes read, not on
+# the colours there: two eyes reading two different flat parts of a picture are not the same frame (GASTLY: both flat
+# lavender, from different frames).
+PAIR_TEXELS = 1
+PAIR_SHARE = 0.02
+PAIR_RES = 64
+_SIDE = re.compile(r'^(?:(?P<a>[LR])(?P<rest1>.*eye.*)|(?P<rest2>.*eye.*?)(?P<b>[LR]))$', re.I)
+
+
+def _side(name):
+    """('L' or 'R', the name without its side) for a material named as one eye of a pair (EyeL, LEye, ...), else None.
+    Only a capital L or R at the very start or end counts, and the rest must name an eye."""
+    m = _SIDE.match(name or '')
+    if not m:
+        return None
+    s = m.group('a') or m.group('b')
+    if s not in ('L', 'R'):
+        return None
+    return s, (m.group('rest1') if m.group('a') else m.group('rest2')).lower()
+
+
+def eye_pairs(m, decoded):
+    """EY-10's pairs, read from the pack itself: two materials named as the left and the right one of the same eye
+    (EyeL and EyeR, LEye and REye), with the same colour picture and the same colour scale, whose raw UV ranges lie
+    side by side, apart, along an axis the colour picture mirrors across (wrap mode 2), each as wide as the other within
+    a tenth. decoded: {mesh index: (n, cols)}. Returns a list of dicts: left, right (material indices), axis, raw
+    (material index -> list of raw UVs), tris (material index -> (T, 3, 2) raw UV triangles)."""
+    raw, tris = {}, {}
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decoded[grp['mesh']]
+        if 3 not in cols:
+            continue
+        uv = np.array([c[:2] for c in cols[3]], dtype=np.float64)
+        for poly in mesh['polys']:
+            k = poly['material']
+            raw.setdefault(k, []).extend(cols[3][vx] for vx in set(poly['faces']))
+            tris.setdefault(k, []).append(uv[np.array(poly['faces']).reshape(-1, 3)])
+    sides = {}
+    for k, mat in enumerate(m['materials']):
+        s = _side(mat['name'])
+        if s and k in raw:
+            sides.setdefault(s[1], {})[s[0]] = k
+    out = []
+    for key in sorted(sides):
+        if set(sides[key]) != {'L', 'R'}:
+            continue
+        kl, kr = sides[key]['L'], sides[key]['R']
+        ml, mr = m['materials'][kl], m['materials'][kr]
+        pic = lambda x: tex_name(m, x, 'L0ColTex') or tex_name(m, x, 'Col0Tex')
+        if not pic(ml) or pic(ml) != pic(mr):
+            continue
+        scale = lambda x: (x['values'].get('ColorUVScaleU', 1.0), x['values'].get('ColorUVScaleV', 1.0))
+        if scale(ml) != scale(mr):
+            continue
+        wrap = ml['wraps'].get('L0ColTex') or ml['wraps'].get('Col0Tex') or (0, 0)
+        for axis in (0, 1):
+            lo_l, hi_l = min(u[axis] for u in raw[kl]), max(u[axis] for u in raw[kl])
+            lo_r, hi_r = min(u[axis] for u in raw[kr]), max(u[axis] for u in raw[kr])
+            apart = hi_l <= lo_r + 1e-6 or hi_r <= lo_l + 1e-6
+            wl, wr = hi_l - lo_l, hi_r - lo_r
+            if wrap[axis] == 2 and apart and abs(wl - wr) <= 0.1 * max(wl, wr, 1e-9):
+                out.append(dict(left=kl, right=kr, axis=axis, raw=raw, tris={kl: np.vstack(tris[kl]), kr: np.vstack(tris[kr])}))
+                break
+    return out
+
+
+def _inside(tri, pts):
+    """Which points (N, 2) lie in any of the triangles (T, 3, 2)."""
+    ok = np.zeros(len(pts), bool)
+    for a, b, c in tri:
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-12:
+            continue
+        w0 = ((b[1] - c[1]) * (pts[:, 0] - c[0]) + (c[0] - b[0]) * (pts[:, 1] - c[1])) / d
+        w1 = ((c[1] - a[1]) * (pts[:, 0] - c[0]) + (a[0] - c[0]) * (pts[:, 1] - c[1])) / d
+        ok |= (w0 >= -1e-9) & (w1 >= -1e-9) & (1 - w0 - w1 >= -1e-9)
+    return ok
+
+
+def texels_read(mat, pts, ct, flip_v, size):
+    """The texel (column, row) of a picture of `size` (W, H) the eye reads at raw UVs pts: raw * ColorUVScale + ct
+    through the colour sampler's wrap, V flipped as written (the glb's own reading)."""
+    v = mat['values']
+    w = mat['wraps'].get('L0ColTex') or mat['wraps'].get('Col0Tex') or (0, 0)
+    u = _wrap(pts[:, 0] * v.get('ColorUVScaleU', 1.0) + ct[0], w[0])
+    vv = _wrap(pts[:, 1] * v.get('ColorUVScaleV', 1.0) + ct[1], w[1])
+    if flip_v:
+        vv = 1.0 - vv
+    W, H = size
+    return np.stack([np.clip((u * W).astype(int), 0, W - 1), np.clip((vv * H).astype(int), 0, H - 1)], 1)
+
+
+def mirror_mismatch(m, texdir, pair, rests, flip_v):
+    """EY-10's measure: the share of the right eye's points whose mirror image in the left eye reads a texel of the
+    shared picture more than PAIR_TEXELS away from the one the right eye reads, the two eyes resting at rests
+    {material: (tu, tv)}; and how many points were compared. The mirror is across the pair's centre on the pair's
+    axis, in raw UV."""
+    from PIL import Image
+    kl, kr, ax = pair['left'], pair['right'], pair['axis']
+    raw = pair['raw']
+    allu = [u[ax] for u in raw[kl] + raw[kr]]
+    centre = (min(allu) + max(allu)) / 2
+    tri_r, tri_l = pair['tris'][kr], pair['tris'][kl]
+    lo, hi = tri_r.reshape(-1, 2).min(0), tri_r.reshape(-1, 2).max(0)
+    gx, gy = np.meshgrid((np.arange(PAIR_RES) + 0.5) / PAIR_RES, (np.arange(PAIR_RES) + 0.5) / PAIR_RES)
+    pts = np.stack([lo[0] + gx.ravel() * (hi[0] - lo[0]), lo[1] + gy.ravel() * (hi[1] - lo[1])], 1)
+    pts = pts[_inside(tri_r, pts)]
+    mir = pts.copy()
+    mir[:, ax] = 2 * centre - mir[:, ax]
+    keep = _inside(tri_l, mir)
+    pts, mir = pts[keep], mir[keep]
+    if not len(pts):
+        return 1.0, 0
+    mat_r = m['materials'][kr]
+    size = Image.open(os.path.join(texdir, (tex_name(m, mat_r, 'L0ColTex') or tex_name(m, mat_r, 'Col0Tex')) + '.png')).size
+    a = texels_read(mat_r, pts, rests[kr], flip_v, size)
+    b = texels_read(m['materials'][kl], mir, rests[kl], flip_v, size)
+    return float((np.abs(a - b).max(-1) > PAIR_TEXELS).mean()), int(len(pts))
+
+
+def rest_of(mat, raw):
+    """The colour translate an eye rests at before EY-10: EY-4's for an eye with a layer, else its own translate."""
+    v = mat['values']
+    if mat['switches'].get('Layer1Enable'):
+        return tuple(eye_rest_translate(mat, raw))
+    return (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0))
+
+
+def frames_read(m, texdir, pair, k, rest, flip_v):
+    """Which frames of the shared picture, along the pair's axis, eye k reads when it rests at rest: the picture is
+    round(ColorUVScale) frames across that axis; a frame is counted when at least 2% of the eye's points read it."""
+    from PIL import Image
+    mat, ax = m['materials'][k], pair['axis']
+    s = (mat['values'].get('ColorUVScaleU', 1.0), mat['values'].get('ColorUVScaleV', 1.0))[ax]
+    cells = max(1, int(round(s)))
+    size = Image.open(os.path.join(texdir, (tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')) + '.png')).size
+    tri = pair['tris'][k]
+    lo, hi = tri.reshape(-1, 2).min(0), tri.reshape(-1, 2).max(0)
+    gx, gy = np.meshgrid((np.arange(PAIR_RES) + 0.5) / PAIR_RES, (np.arange(PAIR_RES) + 0.5) / PAIR_RES)
+    pts = np.stack([lo[0] + gx.ravel() * (hi[0] - lo[0]), lo[1] + gy.ravel() * (hi[1] - lo[1])], 1)
+    pts = pts[_inside(tri, pts)]
+    if not len(pts):
+        return frozenset()
+    t = texels_read(mat, pts, rest, flip_v, size)[:, ax]
+    f = np.minimum(t * cells // size[ax], cells - 1).astype(int)
+    vals, counts = np.unique(f, return_counts=True)
+    return frozenset(int(x) for x, c in zip(vals, counts) if c >= 0.02 * len(f))
+
+
+def eye_pair_rests(m, texdir, flip_v, decoded=None, pack=None):
+    """EY-10 over a Pokemon model (D-306, as ruled): {material index: (tu, tv)} for the eyes of every pair the rule
+    moves, and a report (one dict per pair with its numbers and its state):
+    - 'equal': mirror-equal at EY-4's rest; left alone, byte for byte.
+    - 'one picture, two drawn eyes': not mirror-equal, but the picture is one frame across the pair's axis (colour
+      scale under 2 there): it holds both eyes, each drawn in its own half (JIGGLYPUFF, WIGGLYTUFF); left alone.
+    - 'same frame': not mirror-equal, yet both eyes read the same frames; left alone and listed.
+    - 'moved': the two eyes read different frames; both move by the one smallest step that puts the pair's written
+      centre on a mirror edge (an integer of the colour coordinate), and the pair is then mirror-equal (GASTLY, MEOWTH).
+    - 'tie': two steps are as small (KOFFING: centre 1.5); the rule does not choose. A fine-tune row (eye_pair_step,
+      part "<left>/<right>") names the step, which must be one of the tied steps ('moved by row'); without a row the
+      pair is left alone and waits for one.
+    - 'listed': the step does not make the pair mirror-equal; left alone, for the fine-tune table (FT-1)."""
+    import model_tuning
+    if decoded is None:
+        decoded = {grp['mesh']: decode_vertices(m['meshes'][grp['mesh']]) for grp in m['groups']}
+    pack = pack or CURRENT_PACK
+    out, report = {}, []
+    for pair in eye_pairs(m, decoded):
+        kl, kr, ax = pair['left'], pair['right'], pair['axis']
+        ml, mr = m['materials'][kl], m['materials'][kr]
+        rests = {kl: rest_of(ml, pair['raw'][kl]), kr: rest_of(mr, pair['raw'][kr])}
+        s = (ml['values'].get('ColorUVScaleU', 1.0), ml['values'].get('ColorUVScaleV', 1.0))[ax]
+        written = [u[ax] * s + rests[k][ax] for k in (kl, kr) for u in pair['raw'][k]]
+        centre = (min(written) + max(written)) / 2
+        before, n = mirror_mismatch(m, texdir, pair, rests, flip_v)
+        rec = dict(left=ml['name'], right=mr['name'], axis=ax, scale=s, rest=[list(rests[kl]), list(rests[kr])],
+                   written_centre=round(centre, 4), mismatch_before=round(before, 4), compared=n)
+        report.append(rec)
+        if before <= PAIR_SHARE:
+            rec['state'] = 'equal'
+            continue
+        if int(round(s)) < 2:
+            rec['state'] = 'one picture, two drawn eyes'
+            continue
+        fl, fr = frames_read(m, texdir, pair, kl, rests[kl], flip_v), frames_read(m, texdir, pair, kr, rests[kr], flip_v)
+        rec['frames'] = [sorted(fl), sorted(fr)]
+        if fl == fr:
+            rec['state'] = 'same frame'
+            continue
+        lo_e, hi_e = math.floor(centre), math.ceil(centre)
+        steps = sorted({lo_e - centre, hi_e - centre}, key=lambda d: (abs(d), d))
+        tied = len(steps) == 2 and abs(abs(steps[0]) - abs(steps[1])) < 1e-6
+        rec['steps'] = [round(d, 4) for d in (steps if tied else steps[:1])]
+        if tied:
+            row = model_tuning.find(pack, '%s/%s' % (ml['name'], mr['name']), 'eye_pair_step') if pack else None
+            if row is None:
+                rec['state'] = 'tie'
+                continue
+            match = [d for d in steps if abs(d - float(row)) < 1e-4]
+            if not match:
+                raise ValueError('model_tuning: %s %s/%s eye_pair_step %r is not one of the tied steps %s'
+                                 % (pack, ml['name'], mr['name'], row, rec['steps']))
+            step, state = match[0], 'moved by row'
+        else:
+            step, state = steps[0], 'moved'
+        moved = {k: tuple(r + (step if i == ax else 0.0) for i, r in enumerate(rests[k])) for k in (kl, kr)}
+        after, _ = mirror_mismatch(m, texdir, pair, moved, flip_v)
+        rec.update(step=round(step, 4), mismatch_after=round(after, 4))
+        if after <= PAIR_SHARE:
+            out.update(moved)
+            rec.update(state=state, rest_after=[list(moved[kl]), list(moved[kr])])
+        else:
+            rec['state'] = 'listed'
+    return out, report
+
+
+def material_rules(m, mat, texdir, tn, poly, cols, flip_v, rest=None):
     """The colour map, the colour translate, and whether the material is cut out or blended, by the rules that run on
-    this model (MR-8). Returns (tn, (tu, tv), cut, blend)."""
+    this model (MR-8). rest: the translate EY-10 moved this eye to (a Pokemon's eye pair), else None.
+    Returns (tn, (tu, tv), cut, blend)."""
     sw, v = mat['switches'], mat['values']
     layer = tex_name(m, mat, 'LyCol0Tex')
     has_layer = bool(tn and layer and not layer.startswith('dummy') and os.path.exists(os.path.join(texdir, layer + '.png')) and 3 in cols)
@@ -406,10 +630,14 @@ def material_rules(m, mat, texdir, tn, poly, cols, flip_v):
     # The eye's second picture by its own switches and UV transform (EY-1 to EY-7): baked into this eye's own
     # copy of the colour map. Without Layer1Enable there is no layer, whatever the sampler names (EY-3).
     if has_layer and sw.get('Layer1Enable'):
-        tn = eye_layered(texdir, tn, layer, mat, raw, flip_v)
-    # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for.
-    tu, tv = (eye_rest_translate(mat, raw) if 3 in cols and sw.get('Layer1Enable')
-              else (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0)))
+        tn = eye_layered(texdir, tn, layer, mat, raw, flip_v, rest)
+    # An eye with a second picture rests at EY-4's translate, the same one its picture was baked for; an eye of a pair
+    # EY-10 moved rests where it was moved to (its picture baked there too).
+    if rest is not None:
+        tu, tv = rest
+    else:
+        tu, tv = (eye_rest_translate(mat, raw) if 3 in cols and sw.get('Layer1Enable')
+                  else (v.get('ColorUVTranslateU', 0.0), v.get('ColorUVTranslateV', 0.0)))
     # D-284: a material no switch marks is drawn with the clearness of the texels it reads: blended where they are
     # mostly partly clear (SCYTHER's wings), cut out where some are clear (PARAS's eye cover, all clear), never solid
     # over clear texels. Read after the eye bake, so a baked eye is solid.
@@ -490,6 +718,8 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     def kept(grp):
         return bones[grp['bone']]['name'] not in hidden
     mesh_nodes = []
+    # EY-10: a Pokemon's left and right eye pair shows one frame, mirrored (a Pokemon-only rule, MR-8).
+    pair_rests, pair_report = eye_pair_rests(m, texdir, flip_v) if is_pokemon_model(m) else ({}, [])
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
@@ -520,7 +750,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
             mat = m['materials'][poly['material']]
             tn = tex_name(m, mat, 'L0ColTex') or tex_name(m, mat, 'Col0Tex')
             # The eye, translate and clearness rules run only on the kinds of model they were counted for (MR-8).
-            tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v)
+            tn, (tu, tv), cut, blend = material_rules(m, mat, texdir, tn, poly, cols, flip_v, pair_rests.get(poly['material']))
             ex = char_extras(g, m, mat, texdir, tn)
             if ex is None:
                 continue
@@ -706,7 +936,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     return dict(bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
-                walk_touch_m=walk_touch, field_low_m=field_low)
+                walk_touch_m=walk_touch, field_low_m=field_low, eye_pairs=pair_report)
 
 if __name__ == '__main__':
     a = sys.argv[1:]

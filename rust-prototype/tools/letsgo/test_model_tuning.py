@@ -46,6 +46,28 @@ def test_every_row_names_a_real_part_and_changes_something():
             failures.append('%s: no such pack' % r['pack'])
             continue
         m = normal_model(path)
+        if r['fix'] == 'eye_pair_step':
+            # EY-10's tie: the row's pair must be a tie the rule leaves alone, and its step one of the tied steps.
+            import gfpak, bntx
+            left, _, right = r['part'].partition('/')
+            with tempfile.TemporaryDirectory() as t:
+                for _, d in gfpak.read(path):
+                    if d[:4] == b'BNTX':
+                        bntx.export(d, t)
+                real = model_tuning.find
+                model_tuning.find = lambda *a: None
+                try:
+                    _, rep = char2glb.eye_pair_rests(m, t, True, None, r['pack'])
+                finally:
+                    model_tuning.find = real
+            hit = [x for x in rep if x['left'] == left and x['right'] == right]
+            if not hit:
+                failures.append('%s %s: no such eye pair' % (r['pack'], r['part']))
+            elif hit[0]['state'] != 'tie':
+                failures.append('%s %s: the rule does not leave this pair to the table (%s)' % (r['pack'], r['part'], hit[0]['state']))
+            elif not any(abs(s - r['value']) < 1e-4 for s in hit[0]['steps']):
+                failures.append('%s %s: %r is not one of the tied steps %s' % (r['pack'], r['part'], r['value'], hit[0]['steps']))
+            continue
         mats = [(i, x) for i, x in enumerate(m['materials']) if x['name'] == r['part']]
         if not mats:
             failures.append('%s %s: no such part' % (r['pack'], r['part']))
