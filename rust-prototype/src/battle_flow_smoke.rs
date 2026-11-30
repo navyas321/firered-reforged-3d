@@ -254,6 +254,18 @@ pub(super) fn drive(
                 }
                 return;
             }
+            // The cases are FireRed's (pokefirered's lines, its learn list: TACKLE first, LEECH SEED at 7, VINE
+            // WHIP at 10, SWEET SCENT at 25), so the run plays by FireRed's rules; a new game starts under MODERN
+            // BATTLES, whose list (Let's Go's) differs. The starter is given the moves FireRed's list gives it.
+            {
+                session.state.rules = Some(firered_native_prototype::core::Rules::firered());
+                session.follow_rules();
+                let persistence::Session { data, state, .. } = &mut *session;
+                if let Some(m) = state.party.first_mut() {
+                    m.moves = data.initial_moves(m.species, m.level);
+                    m.pp = m.moves.map(|id| data.moves.get(&id).map_or(0, |mv| mv.pp));
+                }
+            }
             // Route 1, a Poke Ball supply for the catches.
             s.place("route1", Cell(10, 6), None);
             let ball = session.data.ids["ITEM_POKE_BALL"];
