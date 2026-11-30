@@ -11529,7 +11529,8 @@ mod tests {
         let start = fresh();
         let mut stopped = start.clone();
         stopped.ask_mid_move = true;
-        stopped.play(&d, 0).unwrap();
+        // The run stops with its question (battle_screen takes it as the stop, not as a fault).
+        assert!(stopped.play(&d, 0).is_err());
         assert!(stopped.awaiting_pick, "the run stops at openpartyscreen: {:?}", stopped.log);
         // The pick replays the turn from the copy taken before it.
         let mut replayed = start.clone();
