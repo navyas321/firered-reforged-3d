@@ -47,6 +47,7 @@ The setup program does this for players. By hand, from `rust-prototype`:
 python tools\import_battle_art.py
 .\tools\fetch-music-reference.ps1
 python tools\import_music.py
+python tools\import_sound.py   # FireRed's sound effects, fanfares and 388 cries (assets\music\sound)
 
 # Let's Go models, scenery and battle arenas from an extracted Let's Go RomFS (the folder holding bin\archive)
 python -m pip install numpy lz4 texture2ddecoder pillow

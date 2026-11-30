@@ -12,7 +12,7 @@
 > [!IMPORTANT]
 > **This is a work in progress.** You can walk from Pallet Town to Fuchsia City, with wild battles from Route 1 to Route 4, and the story stops after your first rival battle. See [how far you can go today](#how-far-you-can-go-today).
 >
-> **No game files are included.** To get the battle sprites, the music and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
+> **No game files are included.** To get the battle sprites, the music, the sound effects and cries and the Let's Go look, setup uses your own copies of the games. Please don't ask for game files or share them.
 
 ## What makes it special
 
@@ -99,7 +99,7 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 
 Setup only reads these files.
 
-- **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites and music.
+- **Pokémon FireRed** (.gba): a copy of your own FireRed cartridge, USA version (original or Rev 1). Adds the battle sprites, the music, and FireRed's sound effects, fanfares and Pokémon cries (the volume of music and sound is set under OPTION, SOUND).
 - **Pokémon: Let's Go game** (.nsp): your own copy of Let's Go, Pikachu! or Let's Go, Eevee!, copied from your Switch. Adds the 3D characters, scenery and battle arenas.
 - **Let's Go update** (.nsp): the game's update 1.0.2 (v131072), copied the same way. Recommended: it's the version setup was tested with. Other versions may work too.
 - **Keys** (prod.keys): the keys file from your own Switch, the same file Switch emulators ask for. Needed to open the Let's Go files.

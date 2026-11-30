@@ -20,6 +20,7 @@ for m in world['maps']:
         symbols.update([obj['flag'],obj['movement'],obj['trainer_type']])
     for event in m['coords']:
         if event['type']=='trigger': symbols.update([event['var'],event['var_value']])
+    for hidden in m.get('hidden_items',[]): symbols.add(hidden['flag'])
 # RC-10 (BL-3140): what a map's own entering script (MAP_SCRIPT_ON_TRANSITION, with the labels of the same file it
 # calls or jumps to) does to its people: the flags it sets or clears and the objects it places, retypes, adds or
 # removes. Such a person is not drawn from a neighbouring map, since entering may change it.
@@ -80,10 +81,14 @@ for m in world['maps']:
     names = {obj['local_name']: obj['local_id'] for obj in m['npcs'] if obj.get('local_name')}
     flags, touched = entry[m['id']]
     entry_objects = sorted({names[t] if t in names else int(t,0) for t in touched if t in names or re.fullmatch(r'\d+|0x[0-9a-fA-F]+',t)})
+    # The hidden items (SO-8): the cell, its height, the item by name, its own flag by number (GetHiddenItemAttr's
+    # HIDDEN_ITEM_FLAG is the FLAG_HIDDEN_ITEM_ constant's own value), how many and whether it lies underfoot.
+    hidden = [dict(at=h['at'],elevation=h['elevation'],item=h['item'],flag=value(h['flag']),quantity=h['quantity'],
+        underfoot=h['underfoot']) for h in m.get('hidden_items',[])]
     maps[m['id']] = dict(number=numbers[m['source']],script=m['source']+'_MapScripts',objects=objects,coords=coords,
-        entry_flags=sorted({value(f) for f in flags}),entry_objects=entry_objects)
+        entry_flags=sorted({value(f) for f in flags}),entry_objects=entry_objects,hidden=hidden)
 for path in ['src/script_movement.c','src/event_object_movement.c','src/script.c','src/scrcmd.c','src/field_control_avatar.c']:
     read(path)
 (ROOT/'data/actors.json').write_text(json.dumps(dict(revision=REV,maps=maps),indent=2)+'\n')
 (ROOT/'data/actors-provenance.json').write_text(json.dumps(dict(revision=REV,sources=sources,status='Native partial actor/scene port; detailed fidelity unverified.'),indent=2)+'\n')
-print('Imported',sum(len(m['objects']) for m in maps.values()),'objects and',sum(len(m['coords']) for m in maps.values()),'coordinate triggers')
+print('Imported',sum(len(m['objects']) for m in maps.values()),'objects,',sum(len(m['coords']) for m in maps.values()),'coordinate triggers and',sum(len(m['hidden']) for m in maps.values()),'hidden items')

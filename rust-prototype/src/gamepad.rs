@@ -218,6 +218,9 @@ pub(super) struct Pad {
     /// This frame's OPTION row to change (its settings key), from A, left, right, Space or Enter. Only
     /// OPTION changes settings: the old Settings screen's number and letter keys are gone (D-101).
     pub option_pick: Option<KeyCode>,
+    /// Which way a left or right press changed the row (-1, +1); 0 for A, Space and Enter (a volume row steps up and
+    /// comes round).
+    pub option_dir: i8,
 }
 
 impl Pad {
@@ -584,6 +587,7 @@ pub(super) fn translate(
     let (p, s, battle, field, session, menu, launcher) = state;
     let pad = &mut *pad;
     pad.option_pick = None;
+    pad.option_dir = 0;
     let own = *SMOKE_PAD.lock().unwrap_or_else(|e| e.into_inner());
     let read = |e: Entity| pad_is_read(e, controllers_ignored(), own_pad_only(), own);
     pad.connected = pads.iter().any(|(e, _)| read(e));

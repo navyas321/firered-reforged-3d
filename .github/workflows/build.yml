@@ -226,6 +226,9 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
+          python -I tools/test_import_sound.py
+          if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }
 
       - name: Build and test the game (release)
         run: ./tools/build.ps1 -Release -CI
