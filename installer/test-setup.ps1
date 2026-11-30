@@ -73,7 +73,7 @@ try {
     Test-Check 'install exits 0' ($r.Code -eq 0) "(exit $($r.Code))"
     Test-Check 'leftovers of a killed setup removed' (-not (Test-Path $staleWork) -and -not (Test-Path (Join-Path $temp 'fr3d-setup-1.out')) -and -not (Test-Path $staleNext) -and -not (Test-Path (Join-Path $temp 'fr3d-setup-work.txt')))
     Test-Check 'install result ok' ([bool]$r.Json.ok) (($r.Json.parts | ForEach-Object { "$($_.part)=$($_.state)" }) -join ', ')
-    foreach ($f in 'FireRed Reforged 3D.exe', 'Setup.exe', 'config.ini', 'FireRed Reforged 3D.ico', 'data\world.json', 'dataattle_all.json', 'assets\shaders\letsgo_field.wgsl') {
+    foreach ($f in 'FireRed Reforged 3D.exe', 'Setup.exe', 'config.ini', 'FireRed Reforged 3D.ico', 'data\world.json', 'data\battle_all.json', 'assets\shaders\letsgo_field.wgsl') {
         Test-Check "installed $f" (Test-Path (Join-Path $dir $f))
     }
     foreach ($private in 'battle', 'music', 'letsgo', 'models') {
