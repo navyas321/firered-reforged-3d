@@ -710,6 +710,8 @@ struct Run {
     modern_stab: bool,
     modern_steps: i32,
     modern_screen: bool,
+    /// MB-6: a burned user's physical hit, its ATTACK cut applied after the type (modern_final).
+    modern_burn: bool,
 }
 
 /// B_MSG_TURN1_* (include/constants/battle_string_ids.h).
@@ -1056,7 +1058,14 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 // MA-0: a told value is what the simulator's chance call returns. Its generation 3 confusion (gen4
                 // conditions.ts 74, inherited) is `if (this.randomChance(1, 2)) return;`: true moves, false hits itself,
                 // as FireRed's odd roll moves (CANCELLER_CONFUSED, Random() & 1). So true -> 1 here (review F1).
-                if b.rng.told("onBeforeMove:1/2", |v| u16::from(v.as_bool().unwrap_or(true))) & 1 != 0 {
+                // MB-6 with Modern's status rules: it hurts itself one time in three (Showdown conditions.ts confusion,
+                // randomChance(33, 100): true hurts), so it moves on a draw of 33 to 99 out of 100.
+                let moves = if b.modern_status {
+                    b.rng.told("onBeforeMove:33/100", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 >= 33
+                } else {
+                    b.rng.told("onBeforeMove:1/2", |v| u16::from(v.as_bool().unwrap_or(true))) & 1 != 0
+                };
+                if moves {
                     r.chooser = 0;
                     return Some(Then::CursorCall("BattleScript_MoveUsedIsConfused"));
                 }
@@ -1321,7 +1330,10 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 return Ok(Then::Next); // VITAL SPIRIT, INSOMNIA
             }
             cancel_multi(b, e);
-            b.mons[e].status |= u32::from(b.rng.told("onStart:2-5", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2))& 3) + 2;
+            // FireRed's (Random() & 3) + 2: 2 to 5 (1 to 4 turns asleep); MB-6 with Modern's status rules: 2 to 4 (1 to 3
+            // turns, Showdown conditions.ts slp random(2, 5)), the same count down after it.
+            let drawn = b.rng.told("onStart:2-5", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+            b.mons[e].status |= u32::from(if b.modern_status { drawn % 3 } else { drawn & 3 }) + 2;
             r.chooser = statused_by(r);
             return Ok(Then::Call("BattleScript_MoveEffectSleep"));
         }
@@ -1585,6 +1597,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         modern_stab: false,
         modern_steps: 0,
         modern_screen: false,
+        modern_burn: false,
     }
 }
 
@@ -2302,7 +2315,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.modern_screen = screen && !r.out.critical;
                     // MB-4: one and a half times for a critical hit with Modern's critical hits, else FireRed's two.
                     let crit = if b.modern_crit { (3, 2) } else { (2, 1) };
-                    battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM")
+                    // MB-6: the burn's ATTACK cut waits for the end too (modern_final), with Modern's status rules.
+                    r.modern_burn = b.modern_status && physical && atk.status & (1 << 4) != 0 && atk.ability != 62;
+                    battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status)
                 } else {
                     battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen)
                 };
@@ -2321,7 +2336,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // STRUGGLE skips typecalc: no bonus, no type (typeless in the newest games).
                     if r.damage != 0 && r.out.result & DOESNT_AFFECT_FOE == 0 {
                         let damage = (r.damage * random / 100).clamp(0, i64::from(u32::MAX)) as u32;
-                        r.damage = i64::from(battle::modern_final(damage, r.modern_stab, r.modern_steps, r.modern_screen));
+                        r.damage = i64::from(battle::modern_final(damage, r.modern_stab, r.modern_steps, r.modern_burn, r.modern_screen));
                     }
                 } else if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
@@ -3472,7 +3487,9 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             run_script(b, data, "BattleScript_PoisonTurnDmg", side, (max / 16).max(1) * count)?;
         }
         if b.mons[side].status & (1 << 4) != 0 && b.mons[side].hp != 0 {
-            run_script(b, data, "BattleScript_BurnTurnDmg", side, (max / 8).max(1))?;
+            // MB-6: 1/16 with Modern's status rules (Showdown conditions.ts brn onResidual), FireRed's 1/8 without.
+            let share = if b.modern_status { 16 } else { 8 };
+            run_script(b, data, "BattleScript_BurnTurnDmg", side, (max / share).max(1))?;
         }
         // ENDTURN_NIGHTMARES (battle_util.c 841-860): asleep, a quarter (at least 1) with its line; awake, the
         // nightmare ends.
@@ -3691,7 +3708,7 @@ const STATUS3_INTIMIDATE_POKES: u32 = 1 << 19;
 /// on coming in; the weather abilities, TRACE and FORECAST come with theirs.
 pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
-    let (s0, s1) = (battle::weather_speed(&b.mons[0], weather), battle::weather_speed(&b.mons[1], weather));
+    let (s0, s1) = (battle::weather_speed(&b.mons[0], weather, b.modern_status), battle::weather_speed(&b.mons[1], weather, b.modern_status));
     let second_first = if s0 == s1 { b.rng.told("speedtie", |v| u16::from(v.as_str() == Some("swap"))) & 1 != 0 } else { s0 < s1 };
     let order = if second_first { [1, 0] } else { [0, 1] };
     for side in order {
@@ -3756,7 +3773,7 @@ fn intimidate(b: &mut Battle, data: &BattleData) -> Result<(), String> {
 /// on a tie. No badge boost yet.
 fn end_turn_order(b: &mut Battle, data: &BattleData) -> [usize; 2] {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
-    let speed = |side: usize| battle::strike_speed(&b.mons[side], weather, built_held(b, data, side).as_ref(), b.random_turn);
+    let speed = |side: usize| battle::strike_speed(&b.mons[side], weather, built_held(b, data, side).as_ref(), b.random_turn, b.modern_status);
     let priority = |side: usize| b.chosen_move[side].as_ref().and_then(|m| data.moves.get(m)).map_or(0, |m| m.priority);
     let (p0, p1) = (priority(0), priority(1));
     let (s0, s1) = (speed(0), speed(1));
@@ -6890,10 +6907,10 @@ old {:?}", new.log, old.log);
         // Speed.
         let mut m = a.clone();
         m.ability = 33;
-        assert_eq!(battle::weather_speed(&m, 1), battle::stage(m.stats[3] * 2, m.stages[2]));
-        assert_eq!(battle::weather_speed(&m, 1 << 5), battle::stage(m.stats[3], m.stages[2]));
+        assert_eq!(battle::weather_speed(&m, 1, false), battle::stage(m.stats[3] * 2, m.stages[2]));
+        assert_eq!(battle::weather_speed(&m, 1 << 5, false), battle::stage(m.stats[3], m.stages[2]));
         m.ability = 34;
-        assert_eq!(battle::weather_speed(&m, 1 << 5), battle::stage(m.stats[3] * 2, m.stages[2]));
+        assert_eq!(battle::weather_speed(&m, 1 << 5, false), battle::stage(m.stats[3] * 2, m.stages[2]));
     }
 
     /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)
@@ -8016,6 +8033,30 @@ old {:?}", new.log, old.log);
         let none = battle::Move { category: None, ..mv };
         let err = physical(&b, &new_run(0, 0, "MOVE_UNLISTED".into(), none, false)).unwrap_err();
         assert!(err.contains("MOVE_UNLISTED") && err.contains("D-223"), "{err}");
+    }
+
+    /// MB-6 (D-303): sleep's count. FireRed's (Random() & 3) + 2 starts it at 2 to 5; with Modern's status rules 2 to
+    /// 4 (Showdown random(2, 5): 1 to 3 turns asleep). SLEEP POWDER over 300 seeds each way.
+    #[test]
+    fn modern_sleep_lasts_one_to_three_turns() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        for modern in [false, true] {
+            let mut seen = std::collections::BTreeSet::new();
+            for seed in 1..300 {
+                let (mut b, _) = engine_battle(&d, &all, seed, &["MOVE_SLEEP_POWDER"], &["MOVE_SPLASH"]);
+                b.modern_status = modern;
+                run_move(&mut b, &all, 0, 0).unwrap();
+                let count = b.mons[1].status & 7;
+                if count != 0 {
+                    seen.insert(count);
+                }
+            }
+            let want: Vec<u32> = if modern { vec![2, 3, 4] } else { vec![2, 3, 4, 5] };
+            assert_eq!(seen.into_iter().collect::<Vec<_>>(), want, "modern {modern}");
+        }
+        set_on(false);
     }
 
     /// MB-5 (D-303): recoil and drain rounded as the newest games round. TAKE DOWN's quarter of what the hit took,

@@ -38,6 +38,19 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value) -> Result<battle::Mon, 
     if let Some(hp) = p["hp"].as_u64() {
         m.hp = hp as u16;
     }
+    // A status the case starts with (MB-6), as run-case.js's setStatus: sleep for `status_turns` (else 3), bad
+    // poison at its first count.
+    let bits = match p["status"].as_str() {
+        Some("slp") => p["status_turns"].as_u64().unwrap_or(3) as u32 & 7,
+        Some("psn") => 1 << 3,
+        Some("brn") => 1 << 4,
+        Some("frz") => 1 << 5,
+        Some("par") => 1 << 6,
+        Some("tox") => 1 << 7,
+        Some(other) => return Err(format!("status {other} not known")),
+        None => 0,
+    };
+    m.status |= bits;
     // A move's PP left, by slot (STRUGGLE's case: no usable move, D-308 4).
     if let Some(pp) = p["pp"].as_array() {
         for (slot, v) in m.pp.iter_mut().zip(pp) {
@@ -123,6 +136,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.modern_formula = rules_modern(case);
     b.modern_crit = rules_modern(case);
     b.modern_fractions = rules_modern(case);
+    b.modern_status = rules_modern(case);
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();
@@ -205,6 +219,27 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
         };
         assert_eq!(crit("modern"), 61);
         assert!(crit("firered") < 61);
+        // MB-6: a burned RATTATA (105 HP) loses 1/16 at the turn's end under Modern's rules (99, harness mb6-burn) and
+        // FireRed's 1/8 (92); confused on turn 2 with the self-hit told true, it hurts itself under Modern (one in
+        // three's roll) and moves under FireRed's (one in two's roll, told: it moves).
+        let one = |rules: &str, p1: serde_json::Value, p2: serde_json::Value, extra: serde_json::Value| {
+            let mut rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535, "onStart:2-6": 3, "onBeforeMove:1/2": true });
+            rolls.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let turn = serde_json::json!({ "p1": "move 1", "p2": "move 1", "rolls": rolls });
+            let case = serde_json::json!({ "name": "status", "rules": rules, "p1": p1, "p2": p2, "turns": [turn.clone(), { "p1": "move 1", "p2": "move 2", "rolls": rolls }] });
+            super::run_case(&case, &crate::battle::Data::source(), &all).unwrap()
+        };
+        let burned = serde_json::json!({ "species": "Rattata", "level": 50, "moves": ["splash"], "status": "brn" });
+        let pidgey = serde_json::json!({ "species": "Pidgey", "level": 50, "moves": ["splash", "splash"] });
+        let hp = |out: &serde_json::Value| out["turns"][0]["p1"]["hp"].as_u64().unwrap();
+        assert_eq!(hp(&one("modern", burned.clone(), pidgey.clone(), serde_json::json!({}))), 99);
+        assert_eq!(hp(&one("firered", burned, pidgey, serde_json::json!({}))), 92);
+        let rattata = serde_json::json!({ "species": "Rattata", "level": 50, "moves": ["splash"] });
+        let confuser = serde_json::json!({ "species": "Pidgey", "level": 50, "moves": ["confuseray", "splash"] });
+        let hurt = serde_json::json!({ "onBeforeMove:33/100": true });
+        let after = |out: &serde_json::Value| out["turns"][1]["p1"]["hp"].as_u64().unwrap();
+        assert!(after(&one("modern", rattata.clone(), confuser.clone(), hurt.clone())) < 105, "hurts itself");
+        assert_eq!(after(&one("firered", rattata, confuser, hurt)), 105, "FireRed's roll is its own");
     }
 
     /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines

@@ -823,7 +823,7 @@ pub fn modern_modify(value: u32, num: u32, den: u32) -> u32 {
 /// burn's halving inside the formula (MB-6). The screens
 /// come at the end (`modern_final`), not here; the same-type bonus and the type after the random factor.
 #[allow(clippy::too_many_arguments)]
-pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool) -> u32 {
+pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool) -> u32 {
     if move_type == 9 {
         return 2;
     }
@@ -842,8 +842,8 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
     let sun = weather & (0b11 << 5) != 0;
     let power = if solar_beam && weather & (0b111 | 0b11 << 3 | 1 << 7) != 0 && !sun { modern_modify(u32::from(power), 1, 2) } else { u32::from(power) };
     let mut damage = (2 * u32::from(attacker.level) / 5 + 2) * power * atk / def.max(1) / 50;
-    // FireRed's burn (until MB-6): halves the physical branch inside the formula.
-    if physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
+    // FireRed's burn: halves the physical branch inside the formula; with MB-6's switch modern_final does it.
+    if !modern_burn && physical && attacker.status & (1 << 4) != 0 && attacker.ability != 62 {
         damage /= 2;
     }
     damage += 2;
@@ -859,9 +859,10 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
 }
 
 /// MB-3: what the newest games do after the random factor (modifyDamage): the same-type bonus (1.5, as a
-/// modifier), the type's effect (`type_steps` doublings, or halvings each rounded down), then REFLECT or LIGHT
-/// SCREEN (`screen`, not on a critical hit: 0.5 as a modifier, ModifyDamage), and at least 1.
-pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, screen: bool) -> u32 {
+/// modifier), the type's effect (`type_steps` doublings, or halvings each rounded down), the burn's ATTACK cut
+/// (`burn`, MB-6: 0.5 as a modifier, a physical move of a burned user without GUTS), then REFLECT or LIGHT SCREEN
+/// (`screen`, not on a critical hit: 0.5 as a modifier, ModifyDamage), and at least 1.
+pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, burn: bool, screen: bool) -> u32 {
     if stab {
         damage = modern_modify(damage, 3, 2);
     }
@@ -870,6 +871,9 @@ pub fn modern_final(mut damage: u32, stab: bool, type_steps: i32, screen: bool) 
     }
     for _ in type_steps.min(0)..0 {
         damage /= 2;
+    }
+    if burn {
+        damage = modern_modify(damage, 1, 2);
     }
     if screen {
         damage = modern_modify(damage, 1, 2);
@@ -1219,6 +1223,8 @@ pub struct AiView {
     /// as GetWhoStrikesFirst does (WEATHER_HAS_EFFECT); `weather` itself is raw (get_weather reads it so).
     pub damage_weather: u16,
     pub speed_weather: u16,
+    /// MB-6: paralysis halves SPEED (Battle::modern_status) in the AI's comparisons too.
+    pub modern_status: bool,
     /// gRandomTurnNumber, for QUICK CLAW in GetWhoStrikesFirst (if_user_faster, if_target_faster).
     pub random_turn: u16,
     /// The battle's record of the player's side's ability (Battle::ability_record) and the target's kind's two
@@ -1432,17 +1438,18 @@ fn stat_index(arg: &str) -> Result<usize, String> {
 }
 
 fn effective_speed(mon: &Mon) -> u32 {
-    weather_speed(mon, 0)
+    weather_speed(mon, 0, false)
 }
 /// GetWhoStrikesFirst's speed (battle_main.c 3409-3440): SWIFT SWIM in rain and CHLOROPHYLL in sun double it
 /// before its stage, when `weather` (gBattleWeather, or 0 when CLOUD NINE or AIR LOCK is out) says so;
-/// paralysis quarters it. No held items or badge boost yet.
-pub fn weather_speed(mon: &Mon, weather: u16) -> u32 {
+/// paralysis quarters it (halves it with `modern_status`, MB-6: Showdown conditions.ts par, floor(spe * 50 / 100)).
+/// No held items or badge boost yet.
+pub fn weather_speed(mon: &Mon, weather: u16, modern_status: bool) -> u32 {
     let doubled = (mon.ability == 33 && weather & 0b111 != 0) || (mon.ability == 34 && weather & (0b11 << 5) != 0);
     let base = if doubled { mon.stats[3].saturating_mul(2) } else { mon.stats[3] };
     let mut speed = stage(base, mon.stages[2]);
     if mon.status & (1 << 6) != 0 {
-        speed /= 4;
+        speed /= if modern_status { 2 } else { 4 };
     }
     speed
 }
@@ -1450,8 +1457,8 @@ pub fn weather_speed(mon: &Mon, weather: u16) -> u32 {
 /// GetWhoStrikesFirst's speed with the held items (battle_main.c 3423-3478, D-275): weather_speed, then MACHO BRACE
 /// halves it and a QUICK CLAW that draws under the turn's number (gRandomTurnNumber) makes it the highest. `held` is the
 /// built held item on the engine's path (none on today's rules); no badge boost yet.
-pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16) -> u32 {
-    let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather));
+pub fn strike_speed(mon: &Mon, weather: u16, held: Option<&crate::engine_items::Held>, random_turn: u16, modern_status: bool) -> u32 {
+    let speed = crate::engine_items::macho_brace_speed(held, weather_speed(mon, weather, modern_status));
     if crate::engine_items::quick_claw(held, random_turn) { u32::MAX } else { speed }
 }
 /// The built held item of a Pokemon in an engine battle (what strike_speed reads), else None.
@@ -1663,7 +1670,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     // if_user_faster: Cmd_if_would_go_first 0: GetWhoStrikesFirst(user, target, TRUE) is 0, the user
                     // faster or, on a tie, the draw's low bit 0.
                     "if_user_faster" => {
-                        let speed = |m: &Mon| if view.engine { strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn) } else { effective_speed(m) };
+                        let speed = |m: &Mon| if view.engine { strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status) } else { effective_speed(m) };
                         let (u, t) = (speed(user), speed(foe));
                         jump = if u == t { rng.next() & 1 == 0 } else { u > t };
                     }
@@ -1747,7 +1754,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                     "if_target_faster" => {
                         // GetWhoStrikesFirst(user, target, TRUE) (battle_main.c 3409-3421): the weather's speed on the
                         // engine's path; today's rules know no weather.
-                        let speed = |m: &Mon| if view.engine { strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn) } else { effective_speed(m) };
+                        let speed = |m: &Mon| if view.engine { strike_speed(m, view.speed_weather, engine_held(m).as_ref(), view.random_turn, view.modern_status) } else { effective_speed(m) };
                         let user_speed = speed(user);
                         let target_speed = speed(foe);
                         // GetWhoStrikesFirst consumes Random on equal speed even though
@@ -1997,6 +2004,11 @@ pub struct Battle {
     /// runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_fractions: bool,
+    /// MB-6 (D-303, EM-9): the status conditions as the newest games have them: burn 1/16 and its ATTACK cut as a
+    /// modifier after the type, paralysis halving SPEED, sleep of 1 to 3 turns, confusion hurting one time in three.
+    /// Only the comparison runner turns it on until 0.8.0 (D-308 2).
+    #[serde(default)]
+    pub modern_status: bool,
 }
 impl Battle {
     fn move_power(&self, mv: &Move) -> u16 {
@@ -2133,6 +2145,7 @@ impl Battle {
             modern_formula: false,
             modern_crit: false,
             modern_fractions: false,
+            modern_status: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2210,6 +2223,7 @@ impl Battle {
             modern_formula: false,
             modern_crit: false,
             modern_fractions: false,
+            modern_status: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2283,6 +2297,7 @@ impl Battle {
             modern_formula: false,
             modern_crit: false,
             modern_fractions: false,
+            modern_status: false,
             benched_standing: 0,
             exp_share: 0,
             bench_exp_shares: 0,
@@ -2960,6 +2975,7 @@ impl Battle {
             weather: self.weather,
             damage_weather: if all.is_some() && crate::engine::weather_has_effect2(self) { self.weather } else { 0 },
             speed_weather: if all.is_some() && crate::engine::weather_has_effect(self) { self.weather } else { 0 },
+            modern_status: self.modern_status,
             random_turn: self.random_turn,
             protect_uses: [self.protect_uses[1], self.protect_uses[0]],
             first_turn: [self.first_turn[1], self.first_turn[0]],
@@ -3615,8 +3631,8 @@ impl Battle {
         let weather = if self.mons.iter().any(|m| m.hp != 0 && matches!(m.ability, 13 | 77)) { 0 } else { self.weather };
         // With the held items on the engine's path (MACHO BRACE, QUICK CLAW; D-275).
         let held = |side: usize| engine_on.filter(|_| crate::engine::battle_whole(self)).and_then(|_| engine_held(&self.mons[side]));
-        let p_speed = strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn);
-        let e_speed = strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn);
+        let p_speed = strike_speed(&self.mons[0], weather, held(0).as_ref(), self.random_turn, self.modern_status);
+        let e_speed = strike_speed(&self.mons[1], weather, held(1).as_ref(), self.random_turn, self.modern_status);
         let first = if p_prio != e_prio {
             if p_prio > e_prio {
                 0
@@ -5152,8 +5168,8 @@ mod tests {
         for (a, d, id, random, stab, steps, want) in cases {
             let mv = &data.moves[id];
             let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
-            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false);
-            assert_eq!(modern_final(base * random / 100, stab, steps, false), want, "{a} -> {d} {id}");
+            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false);
+            assert_eq!(modern_final(base * random / 100, stab, steps, false, false), want, "{a} -> {d} {id}");
             // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
             let mut fr = if stab { base * 15 / 10 } else { base };
             fr = match steps { -1 => fr * 5 / 10, 1 => fr * 20 / 10, _ => fr };
@@ -5183,10 +5199,30 @@ mod tests {
             ("Squirtle", "Charmander", "MOVE_WATER_GUN", true, 1, 84),
         ] {
             let mv = &data.moves[id];
-            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false), stab, steps, false);
+            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false), stab, steps, false, false);
             assert_eq!(hit((3, 2)), want, "{id}");
             assert!(hit((2, 1)) > want, "{id}: FireRed's two times");
         }
+    }
+
+    /// MB-6 (D-303): paralysis halves SPEED with Modern's status rules and quarters it in FireRed; a burned user's
+    /// physical hit is halved as a modifier after the type (rounded half down: 41 -> 20) with them, inside the
+    /// formula without them.
+    #[test]
+    fn modern_paralysis_and_burn() {
+        let data = Data::source();
+        let mut m = Mon::create_at_level(&data, 0, 50, [31; 6], [0; 6], 0);
+        let speed = weather_speed(&m, 0, false);
+        m.status = 1 << 6;
+        assert_eq!(weather_speed(&m, 0, true), speed / 2);
+        assert_eq!(weather_speed(&m, 0, false), speed / 4);
+        assert_eq!(modern_final(41, false, 0, true, false), 20);
+        assert_eq!(modern_final(41, false, 0, false, false), 41);
+        let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0);
+        m.status = 1 << 4;
+        let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false);
+        let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true);
+        assert!(modern > fire, "the newest games leave the burn's cut to the end: {modern} {fire}");
     }
 
     /// D-308 1: a row whose type has no number yet (FAIRY's placeholder -1, as the importer writes CHARM) gives no
