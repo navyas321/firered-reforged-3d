@@ -240,12 +240,18 @@ def main():
             if v != 10:
                 chart.append([a, d, v])
     added = added_moves(src, dex, species)
+    # MA-2: the added moves that are FireRed effects with numbers, as rows of FireRed's move table (Modern only).
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from modern_class_a import class_a, document
+    class_rows, class_left = class_a(src, added, fr['moves'])
     out.mkdir(parents=True, exist_ok=True)
+    write(out / 'modern-class-a.json', document(class_rows, class_left).rstrip('\n'))
     write(out / 'modern.json', json.dumps({'commit': COMMIT, 'moves': moves, 'species': species, 'type_chart': chart, 'added_moves': added}, indent=1, sort_keys=True))
     write(out / 'modern-provenance.json', json.dumps({
         'source': 'https://github.com/smogon/pokemon-showdown', 'commit': COMMIT, 'licence': 'MIT', 'files': hashes,
         'counts': {'moves': len(moves), 'species': len(species), 'type_chart_rows': len(chart), 'added_moves': len(added),
-                   'added_with_code': sum(1 for a in added.values() if a['code'])},
+                   'added_with_code': sum(1 for a in added.values() if a['code']),
+                   'class_a_rows': len(class_rows), 'class_a_left': len(class_left)},
     }, indent=1, sort_keys=True))
     print(f'{len(moves)} moves, {len(species)} kinds, {len(chart)} type-chart rows, {len(added)} added moves')
     if untyped(moves) or untyped(added):
