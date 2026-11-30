@@ -650,8 +650,14 @@ def main(argv=None):
 MB_JUMP_SOUTH = 0x3b  # world_fill.rs, pokefirered include/constants/metatile_behaviors.h
 # world_fill.rs ledge_drop: MB_JUMP_EAST, MB_JUMP_WEST, MB_JUMP_NORTH, MB_JUMP_SOUTH and the way each is jumped.
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), MB_JUMP_SOUTH: (0, 1)}
-# world_fill.rs KIT_LEDGE_TOP: the height a kit map's ledge ridge rises to at its jump edge (D-360).
-KIT_LEDGE_TOP = 0.5
+# The height a kit map's ledge ridge rises to at its jump edge (D-360): one number, read from world_fill.rs.
+def _kit_ledge_top():
+    import re
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'world_fill.rs'), encoding='utf-8').read()
+    return float(re.search(r'pub const KIT_LEDGE_TOP: f32 = ([0-9.]+);', src).group(1))
+
+
+KIT_LEDGE_TOP = _kit_ledge_top()
 
 
 def ledges(m, heights, lips, ridge=False):
