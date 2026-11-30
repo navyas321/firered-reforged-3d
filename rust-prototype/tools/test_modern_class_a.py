@@ -195,13 +195,13 @@ def test_the_stat_a_secondary_lowers_decides_the_effect():
     assert rows['MOVE_SPLASHY_SPD']['effect'] == 'EFFECT_SPECIAL_DEFENSE_DOWN_HIT'
 
 
-def test_a_class_b_field_rides_on_the_row_and_a_switch_is_left_out():
+def test_a_class_b_field_and_a_switch_ride_on_the_row():
     rows, left = run()
     # MA-3 part 1: the target's ATTACK (FOUL PLAY's field) is a Modern-only field of the row.
     assert rows['MOVE_BORROWED_FIST']['offensive_pokemon'] == 'target'
     assert rows['MOVE_BORROWED_FIST']['effect'] == 'EFFECT_HIT'
-    # A switch with the hit waits for the engine's switching: no half moves.
-    assert 'switch' in left['MOVE_FLIP_OUT']
+    # D-374 (MM-5): a switch with the hit is the engine's switch after the move, a row field.
+    assert rows['MOVE_FLIP_OUT'].get('self_switch') is True, rows.get('MOVE_FLIP_OUT', left.get('MOVE_FLIP_OUT'))
 
 
 def test_the_rule_set_s_chain_is_read_whole():

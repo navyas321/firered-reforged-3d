@@ -50,7 +50,7 @@ FLAG = {'protect': 'FLAG_PROTECT_AFFECTED', 'mirror': 'FLAG_MIRROR_MOVE_AFFECTED
 SAFE = {'num', 'accuracy', 'basePower', 'category', 'name', 'pp', 'priority', 'flags', 'target', 'type', 'contestType',
         'isNonstandard', 'maxMove', 'zMove', 'critRatio', 'drain', 'recoil', 'multihit', 'secondary', 'secondaries',
         'self', 'boosts', 'volatileStatus', 'status', 'inherit'} | {'willCrit', 'breaksProtect', 'overrideDefensiveStat',
-        'overrideOffensivePokemon', 'thawsTarget'}
+        'overrideOffensivePokemon', 'thawsTarget', 'selfSwitch', 'forceSwitch'}
 # MA-3 part 1 (MM-5, ruled 2026-11-30): five simulator fields FireRed has no command for are Modern-only fields of the
 # row, read at the FireRed command that already decides that point (the engine: critcalc, PROTECT's stop,
 # calculate_base_damage, where the hit lands). FireRed's own rows never carry them.
@@ -84,8 +84,14 @@ def effect_of(m, raw_keys=()):
     # moves, PLAY NICE): a row field the engine reads at each place FireRed asks about the target's SUBSTITUTE.
     if flags.get('bypasssub'):
         m['_bypass_substitute'] = True
-    if set(raw_keys) & SWITCHING:
-        return None, "a switch with the hit: waits for the engine's switching (no half moves)"
+    # D-374 (MM-5): a switch with the hit is the engine's own switch after the move (Battle::forced_switch): the user
+    # leaving (selfSwitch: U-TURN, VOLT SWITCH) or the target forced out (forceSwitch: DRAGON TAIL, CIRCLE THROW).
+    if m.get('selfSwitch') is True:
+        m['_self_switch'] = True
+    if m.get('forceSwitch') is True:
+        m['_force_switch'] = True
+    if set(raw_keys) & SWITCHING and not (m.get('_self_switch') or m.get('_force_switch')):
+        return None, f"a switch of its own kind ({sorted(set(raw_keys) & SWITCHING)})"
     other = sorted(set(raw_keys) - SAFE)
     if other:
         return None, 'fields FireRed has no command for: ' + ', '.join(other)
@@ -260,6 +266,10 @@ def row(m, effect, sid, source, kings_rock=frozenset(), fixed_chance=None):
         extra['recoil'] = m['_recoil']
     if m.get('_bypass_substitute'):
         extra['bypass_substitute'] = True
+    if m.get('_self_switch'):
+        extra['self_switch'] = True
+    if m.get('_force_switch'):
+        extra['force_switch'] = True
     return {**extra,
         'effect': effect, 'power': m.get('basePower') or 0, 'type': 'TYPE_' + m['type'].upper(),
         # FireRed's table writes 0 for a move that never misses.
