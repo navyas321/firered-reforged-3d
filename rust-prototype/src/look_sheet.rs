@@ -16,7 +16,7 @@
 //! look-sheet.json (run it with and without `--char-shading classic` to compare); then the same in a wild battle
 //! against Pidgey once its menu is up, and in each the meshes drawn (visible to a view) at the end (BL-3081's
 //! cost check: run with and without `--gpu-preprocessing` or `--no-gpu-preprocessing`).
-use super::{Preferences, SceneCamera, Simulation, battle_director, battle_screen, battle_stage, display, field_screen, letsgo_material, models, persistence};
+use super::{SceneCamera, Simulation, battle_director, battle_screen, battle_stage, display, field_screen, letsgo_material, models, persistence};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -114,13 +114,7 @@ pub(super) fn drive(
     cameras: Query<(&Camera, &GlobalTransform), With<SceneCamera>>,
     (mut exit, meshes): (MessageWriter<AppExit>, Query<&ViewVisibility, With<Mesh3d>>),
     (mut look, mut only): (ResMut<letsgo_material::LookPass>, ResMut<letsgo_material::LookOnly>),
-    (scenery, preferences): (Res<models::Scenery>, Res<Preferences>),
 ) {
-    // A model shown on the field stands on the ground of its own spot, as the game stands a person there
-    // (presentation.rs, models.rs: ground + 0.025), not at the player's height: the player's spot on Route 1 is
-    // 0.5 m below the spot ahead of him (beyond the ledge), and every model of the 0.7.6 face sheet stood 0.5 m in
-    // the ground (D-318).
-    let on_ground = |map: &str, at: Vec3| Vec3::new(at.x, 0.025 + scenery.ground(preferences.letsgo_scenery, map, at.x, at.z), at.z);
     let sheet = &mut *sheet;
     let Some(dir) = sheet.dir.clone() else { return };
     if sheet.stage == Stage::Done {
@@ -249,7 +243,7 @@ pub(super) fn drive(
                 let side = Vec3::new(-ahead.z, 0., ahead.x);
                 let kinds: Vec<String> = sheet.keys.iter().filter(|k| catalog.dex(k) > 0).take(8).cloned().collect();
                 for (i, k) in kinds.iter().enumerate() {
-                    let at = on_ground(&s.game.map, player + ahead * (3.0 + (i % 2) as f32 * 1.6) + side * ((i / 2) as f32 * 1.7 - 2.55));
+                    let at = player + ahead * (3.0 + (i % 2) as f32 * 1.6) + side * ((i / 2) as f32 * 1.7 - 2.55);
                     let to_eye = eye.translation() - at;
                     let e = models::spawn(&mut c, &catalog, k, models::Role::Shown, at);
                     c.entity(e).insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(to_eye.x.atan2(to_eye.z))));
@@ -316,7 +310,7 @@ pub(super) fn drive(
                 ahead.y = 0.;
                 let ahead = ahead.normalize_or(Vec3::NEG_Z);
                 let side = Vec3::new(-ahead.z, 0., ahead.x);
-                let at = on_ground(&s.game.map, player + ahead * 2.4 + side * 0.9);
+                let at = player + ahead * 2.4 + side * 0.9;
                 let to_eye = eye.translation() - at;
                 let e = models::spawn(&mut c, &catalog, &key, models::Role::Shown, at);
                 c.entity(e).insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_y(to_eye.x.atan2(to_eye.z))));
