@@ -1,4 +1,8 @@
 {
  "about": "The fine-tune step's table (D-278, FT-1 to FT-7): one row per Pokemon kind and thing corrected after the general rules. Our own numbers only.",
- "rows": []
+ "rows": [
+  {"pack": "pm0052_00", "part": "EyeL/EyeR", "fix": "eye_pair_step", "value": 0.5,
+   "why": "EY-10 tie (pair centre 2.5): the import's own EY-4 gave the two eyes different translates (1.0 and 0), so one eye was half closed and one open; +0.5 gives two open slits (D-306, D-313, chosen by eye)",
+   "pictures": "research/people-eyes-work/owner/meowth_both_steps.png"}
+ ]
 }
