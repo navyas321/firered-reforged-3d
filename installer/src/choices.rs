@@ -284,7 +284,7 @@ mod tests {
         std::fs::write(&update, vec![9u8; 2048]).unwrap();
         let r = ready(&dir);
         assert_eq!(r.letsgo, None);
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon and MEOWTH's eyes as they should be."]);
+        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get all 151 Pokémon, Bulbasaur's eyes, the other Pokémon's eyes, GASTLY's and MEOWTH's eyes and the right animations for nineteen Pokémon, MEOWTH's eyes as they should be and Pokémon that blink, drifting gas and moving flames."]);
     }
 
     /// 0.7.4 changed the scenery's recipe and not only the Pokémon's: an update adds Let's Go again when the
