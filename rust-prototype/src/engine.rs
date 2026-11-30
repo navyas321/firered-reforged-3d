@@ -4602,6 +4602,26 @@ old {:?}", new.log, old.log);
         }
     }
 
+    /// Review F2: under ENCORE a trainer's AI is not asked (battle_main.c 3155-3160): no decision is recorded.
+    #[test]
+    fn an_encored_trainer_foe_is_not_asked() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.is_wild = false;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+        b.encored_move[1] = Some("MOVE_GROWL".into());
+        b.encore_pos[1] = 0;
+        b.encore_timer[1] = 4;
+        set_on(true);
+        b.play(&d, 0).unwrap();
+        set_on(false);
+        assert!(b.last_ai.is_none(), "the AI ran under ENCORE");
+        assert_eq!(b.chosen_move[1].as_deref(), Some("MOVE_GROWL"));
+    }
+
     /// Review F1: an ENCORE that moves first takes hold in the same turn (HandleAction_UseMove, battle_main.c
     /// 3994-3999): the slower foe chose TACKLE, its last move was GROWL, so it uses GROWL now and GROWL's PP drops.
     #[test]
@@ -4620,8 +4640,8 @@ old {:?}", new.log, old.log);
             set_on(true);
             b.play(&d, 0).unwrap();
             set_on(false);
-            if b.encored_move[1].is_none() {
-                continue; // the wild foe drew GROWL itself or ENCORE missed: nothing to show this seed
+            if b.encored_move[1].is_none() || b.chosen_move[1].as_deref() != Some("MOVE_TACKLE") {
+                continue; // ENCORE missed, or the wild foe chose GROWL itself: nothing to show this seed
             }
             assert!(b.log.iter().any(|l| l == "Foe PIDGEY used GROWL!" || l == "Wild PIDGEY used GROWL!"), "seed {seed}: {:?}", b.log);
             assert!(!b.log.iter().any(|l| l.ends_with("used TACKLE!")), "seed {seed}: {:?}", b.log);
