@@ -177,7 +177,8 @@ pub(super) fn drive(
         0 => {
             if sm.t == 60 {
                 let entries = launcher::entries(title.newest, false);
-                sm.check("a first start shows NEW GAME, OPTION and QUIT", title.open && entries == [launcher::Entry::New, launcher::Entry::Option, launcher::Entry::Quit], format!("open {}, {entries:?}", title.open));
+                // Y-8 (S-3): FREE PLAY under NEW GAME.
+                sm.check("a first start shows NEW GAME, FREE PLAY, OPTION and QUIT", title.open && entries == [launcher::Entry::New, launcher::Entry::FreePlay, launcher::Entry::Option, launcher::Entry::Quit], format!("open {}, {entries:?}", title.open));
                 shot(sm, &mut c, "launcher-fresh");
             } else if sm.t == 80 {
                 // The mouse (H-14): over NEW GAME, the first entry here, then a left click.

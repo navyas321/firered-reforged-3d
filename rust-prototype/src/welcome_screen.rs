@@ -14,7 +14,7 @@ use super::portraits::{self, Portraits};
 use super::ui_icons::Icons;
 use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens::{self as t, Accent, Fonts};
-use super::welcome::{Key, Welcome};
+use super::welcome::{Figure, Key, Welcome};
 use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 use firered_native_prototype::intro::Intro;
@@ -84,14 +84,24 @@ impl WelcomeScreen {
     pub fn blocks_field(&self) -> bool {
         self.welcome.is_some() || self.just_changed
     }
-    /// The models the welcome's stage shows, drawn as portraits while it is up (S-3): OAK (FireRed's PROF_OAK
-    /// picture, by the people table) and NIDORAN F. Nothing when it is closed.
+    /// The models the welcome's stage shows, drawn as portraits while it is up (S-3): OAK and the rival (FireRed's
+    /// PROF_OAK and BLUE pictures, by the people table) and NIDORAN F; the player is RED's picture, drawn with every
+    /// set. Nothing when it is closed.
     pub fn stage_keys(&self, catalog: Option<&Catalog>) -> Vec<String> {
         if self.welcome.is_none() {
             return vec![];
         }
-        let oak = firered_native_prototype::people_models::model_key_in("OBJ_EVENT_GFX_PROF_OAK", |k| catalog.is_some_and(|c| c.has(k)));
-        oak.into_iter().map(str::to_string).chain([NIDORAN_F.to_string()]).collect()
+        let key = |graphics: &str| firered_native_prototype::people_models::model_key_in(graphics, |k| catalog.is_some_and(|c| c.has(k)));
+        [key("OBJ_EVENT_GFX_PROF_OAK"), key("OBJ_EVENT_GFX_BLUE")].into_iter().flatten().map(str::to_string).chain([NIDORAN_F.to_string()]).collect()
+    }
+    /// The model key of who stands on the stage (Welcome::figure).
+    fn figure_key(figure: Figure, catalog: Option<&Catalog>) -> Option<&'static str> {
+        let key = |graphics: &str| firered_native_prototype::people_models::model_key_in(graphics, |k| catalog.is_some_and(|c| c.has(k)));
+        match figure {
+            Figure::Oak => key("OBJ_EVENT_GFX_PROF_OAK"),
+            Figure::Rival => key("OBJ_EVENT_GFX_BLUE"),
+            Figure::Player => key("OBJ_EVENT_GFX_RED_NORMAL"),
+        }
     }
     /// The controller reads as on the launcher, Y changing the name entry's page.
     pub fn open_now(&self) -> bool {
@@ -171,12 +181,11 @@ pub(super) fn draw(
     };
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let pad_ui = pad.shows_pad();
-    // The stage: OAK once his model is drawn (no stand-in picture of him), NIDORAN F while it is out (its model's
-    // picture, else its other picture).
-    let keys = s.stage_keys(catalog.as_deref());
-    let oak = keys.first().filter(|k| *k != NIDORAN_F).and_then(|k| pictures.extra(k)).filter(|_| w.oak_shown());
+    // The stage: who FireRed shows (OAK, the player, the rival) once that model is drawn (no stand-in picture of a
+    // person), and NIDORAN F while it is out (its model's picture, else its other picture).
+    let oak = w.figure().and_then(|f| WelcomeScreen::figure_key(f, catalog.as_deref())).and_then(|k| pictures.extra(k));
     let nidoran = w.nidoran_shown().then(|| pictures.extra(NIDORAN_F).unwrap_or_else(|| portraits::fallback(&server, NIDORAN_F)));
-    let state = format!("{} {:?} {:?} {} {:?} {pad_ui} {} {}", w.on_controls(), w.line, w.answers(), w.cursor, w.entry, oak.is_some(), nidoran.is_some());
+    let state = format!("{} {:?} {:?} {} {:?} {pad_ui} {:?} {} {}", w.on_controls(), w.line, w.answers(), w.cursor, w.entry, w.figure(), oak.is_some(), nidoran.is_some());
     if s.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -205,7 +214,7 @@ pub(super) fn draw(
                 name_entry(root, &kit, w.entry_title().unwrap_or_default(), entry);
             } else {
                 if oak.is_some() || nidoran.is_some() {
-                    // Oak in the middle, NIDORAN F beside him (FireRed: Oak centred, NIDORAN F to his left).
+                    // The figure in the middle, NIDORAN F beside Oak (FireRed: Oak centred, NIDORAN F to his left).
                     root.spawn(Node {
                         position_type: PositionType::Absolute,
                         width: percent(100.),

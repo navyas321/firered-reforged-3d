@@ -30,6 +30,14 @@ pub enum Key {
     Name(name_entry::Press),
 }
 
+/// Who FireRed shows beside the lines (its trainer pictures: OAK_PIC, the player's, RIVAL_PIC).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figure {
+    Oak,
+    Player,
+    Rival,
+}
+
 /// The question that is up with the line, if any.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
@@ -133,9 +141,18 @@ impl Welcome {
             None => vec![],
         }
     }
-    /// Oak is on the stage, from his first line to the last (the screen shows him).
-    pub fn oak_shown(&self) -> bool {
-        !matches!(self.stage, Stage::Controls | Stage::Adventure(_) | Stage::Done)
+    /// Who stands on the stage, as FireRed's LoadTrainerPic calls change it (oak_speech.c 1114, 1343, 1551, 1582):
+    /// OAK from his first line through BOY or GIRL; the player from "your name" to its YES; the rival from "what was
+    /// his name" through RememberRivalsName; the player again for LetsGo. Nobody on the controls and adventure pages.
+    pub fn figure(&self) -> Option<Figure> {
+        match self.stage {
+            Stage::Controls | Stage::Adventure(_) | Stage::Done => None,
+            Stage::Oak | Stage::Gender => Some(Figure::Oak),
+            Stage::YourName | Stage::TypingPlayer | Stage::ConfirmPlayer => Some(Figure::Player),
+            Stage::WhatWasHisName | Stage::RivalMenu | Stage::TypingRival | Stage::ConfirmRival => Some(Figure::Rival),
+            Stage::Closing if self.said == "gOakSpeech_Text_LetsGo" => Some(Figure::Player),
+            Stage::Closing => Some(Figure::Rival),
+        }
     }
     /// NIDORAN F is out of its ball: from IsInhabitedFarAndWide to the end of IStudyPokemon (FireRed releases it
     /// after ThisWorld and returns it after IStudyPokemon, oak_speech.c 1155-1222).
@@ -315,7 +332,7 @@ mod tests {
         assert!(w.line.starts_with("In the world"), "B goes back a page");
         let mut seen = Vec::new();
         while w.entry.is_none() {
-            seen.push((w.oak_shown(), w.nidoran_shown()));
+            seen.push((w.figure() == Some(Figure::Oak), w.nidoran_shown()));
             w.press(Key::A).unwrap();
         }
         assert!(seen.contains(&(true, true)) && seen.contains(&(true, false)), "Oak, then NIDORAN F out and back");
@@ -323,6 +340,7 @@ mod tests {
         assert_eq!(w.gender, Who::Boy);
         type_name(&mut w, "FIRE");
         assert_eq!((w.player.as_str(), w.asking()), ("FIRE", Some(Ask::YesNo)), "a one-page line: YES / NO with it");
+        assert_eq!(w.figure(), Some(Figure::Player));
         assert!(w.line.contains("So your name is FIRE."), "{}", w.line);
         read_on(&mut w);
         assert_eq!(w.asking(), Some(Ask::YesNo));
@@ -331,6 +349,7 @@ mod tests {
         assert_eq!(w.asking(), Some(Ask::RivalMenu(vec!["NEW NAME".into(), "GREEN".into(), "GARY".into(), "KAZ".into(), "TORU".into()])));
         w.press(Key::B).unwrap();
         assert!(w.asking().is_some(), "B does nothing on the rival's menu");
+        assert_eq!(w.figure(), Some(Figure::Rival));
         w.press(Key::Down).unwrap();
         w.press(Key::Down).unwrap();
         w.press(Key::A).unwrap();
@@ -339,6 +358,11 @@ mod tests {
         read_on(&mut w);
         w.press(Key::A).unwrap();
         assert!(w.line.contains("His name is GARY!"), "{}", w.line);
+        assert_eq!(w.figure(), Some(Figure::Rival), "RememberRivalsName with the rival");
+        while !w.done() && !w.line.starts_with("FIRE!") {
+            w.press(Key::A).unwrap();
+        }
+        assert_eq!(w.figure(), Some(Figure::Player), "LetsGo with the player");
         read_on(&mut w);
         assert!(w.done());
     }
