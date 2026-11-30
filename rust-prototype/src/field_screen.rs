@@ -2345,6 +2345,18 @@ pub(super) fn update(
                         | "SetWalkingIntoSignVars"
                         | "SetHelpContextForMap"
                         | "Script_SetHelpContext"
+                        // FireRed's help system (help_system.c: Backup/RestoreHelpContext keep and give back its context id;
+                        // HelpSystem_Disable/Enable switch its L button off and on). The game has no help system, so they
+                        // change nothing, as Script_SetHelpContext above.
+                        | "BackupHelpContext"
+                        | "RestoreHelpContext"
+                        | "HelpSystem_Disable"
+                        | "HelpSystem_Enable"
+                        // Every Center's 1F resumes into CableClub_OnResume's InitUnionRoom (union_room.c 3515): the wireless
+                        // union room's task, and the game has no link play. The quest log's deferred event: the game keeps no
+                        // quest log (as the other QuestLog_ specials here).
+                        | "InitUnionRoom"
+                        | "QuestLog_StartRecordingInputsAfterDeferredEvent"
                         | "OpenMuseumFossilPic"
                         | "CloseMuseumFossilPic"
                         | "AnimatePcTurnOn"

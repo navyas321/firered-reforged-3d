@@ -24,6 +24,7 @@ pub mod shops;
 pub mod tm_case;
 pub mod route;
 pub mod sound;
+pub mod sound_hooks;
 pub mod sound_names;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;

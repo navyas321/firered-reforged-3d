@@ -231,6 +231,9 @@ jobs:
           # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
           python -I tools/test_world_objects.py
           if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
+          # Every script of the first part's maps uses only commands and specials the runner has (or a gap listed with why).
+          python -I tools/test_script_coverage.py
+          if ($LASTEXITCODE) { throw 'a first-part script uses a command or special the runner lacks (test_script_coverage.py)' }
           # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
           # purpose (python tools/test_walkable_unchanged.py --record), never by accident.
           python -I tools/test_walkable_unchanged.py

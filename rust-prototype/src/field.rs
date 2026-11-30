@@ -13,7 +13,48 @@ pub struct Data {
     pub handlers: Vec<String>,
     pub std: Vec<u32>,
     pub texts: HashMap<u32, String>,
+    /// Oak's rating of the POKeDEX (prof_pc.c GetProfOaksRatingMessageByCount), imported: tools/import_field.py.
+    #[serde(default)]
+    pub rating: Rating,
 }
+
+/// GetProfOaksRatingMessageByCount's table (prof_pc.c 38-104): the text below each count, the text for all of Kanto but
+/// MEW with MEW caught, the complete text, and the text for any other count.
+#[derive(Deserialize, Default)]
+pub struct Rating {
+    pub below: Vec<(u16, String)>,
+    pub without_mew: String,
+    pub complete: String,
+    pub beyond: String,
+}
+
+/// KANTO_DEX_COUNT, JOHTO_DEX_COUNT and NATIONAL_DEX_COUNT (include/constants/pokedex.h 424-426: MEW, CELEBI, DEOXYS).
+const KANTO_DEX_COUNT: u16 = 151;
+const JOHTO_DEX_COUNT: u16 = 251;
+const NATIONAL_DEX_COUNT: u16 = 386;
+
+/// GetProfOaksRatingMessageByCount (prof_pc.c 38-104) for `count` caught: the rating text's label and whether the
+/// POKeDEX is complete (gSpecialVar_Result). All of Kanto but one with MEW caught is not complete: MEW does not count.
+pub fn rating_text(rating: &Rating, count: u16, mew_caught: bool) -> (&str, bool) {
+    if let Some((_, text)) = rating.below.iter().find(|(n, _)| count < *n) {
+        return (text, false);
+    }
+    match count {
+        c if c == KANTO_DEX_COUNT - 1 && mew_caught => (&rating.without_mew, false),
+        c if c == KANTO_DEX_COUNT - 1 || c == KANTO_DEX_COUNT => (&rating.complete, true),
+        _ => (&rating.beyond, false),
+    }
+}
+
+/// HasAllMons (pokedex.c 123-150): every Pokemon caught but MEW, LUGIA, HO-OH, CELEBI, JIRACHI and DEOXYS.
+pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
+    (1..KANTO_DEX_COUNT).chain(KANTO_DEX_COUNT + 1..=JOHTO_DEX_COUNT - 3).chain(JOHTO_DEX_COUNT + 1..=NATIONAL_DEX_COUNT - 2).all(caught)
+}
+
+/// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
+/// rematch question with no VS SEEKER in the game, the party's count, the Mystery Gift card's check. tools/
+/// test_script_coverage.py reads this list.
+pub const VM_SPECIALS: [&str; 5] = ["GetProfOaksRatingMessage", "HasAllMons", "ShouldTryRematchBattle", "CalculatePlayerPartyCount", "ValidateSavedWonderCard"];
 impl Data {
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/field.json"))
@@ -716,6 +757,41 @@ impl Vm {
                     .get(&address)
                     .ok_or("Unresolved special")?
                     .clone();
+                let result = destination.unwrap_or(0x800d);
+                match name.as_str() {
+                    // GetProfOaksRatingMessage (prof_pc.c 106-109): ShowFieldMessage of the rating for VAR_0x8004's count,
+                    // VAR_RESULT TRUE when complete; the script waits on it (waitmessage) as on any message.
+                    "GetProfOaksRatingMessage" => {
+                        let count = state.events.var_get(0x8004)?;
+                        let (text, complete) = rating_text(&data.rating, count, state.pokedex.caught_national(KANTO_DEX_COUNT));
+                        state.events.var_set(0x800d, u16::from(complete))?;
+                        return Ok(Some(Host::Message(data.label(text)?)));
+                    }
+                    // HasAllMons (pokedex.c 123-150).
+                    "HasAllMons" => {
+                        state.events.var_set(result, u16::from(has_all_mons(|n| state.pokedex.caught_national(n))))?;
+                        return Ok(None);
+                    }
+                    // ShouldTryRematchBattle (vs_seeker.c 1013-1020): TRUE only for a trainer the VS SEEKER made ready, or
+                    // whose rematch was already fought. The VS SEEKER is not in the game yet, so neither can be: FALSE, as
+                    // FireRed answers for a player who never used it.
+                    "ShouldTryRematchBattle" => {
+                        state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // ValidateSavedWonderCard (mystery_gift.c 180-189): TRUE only for a saved Wonder Card. The game has no
+                    // Mystery Gift, so no card can be saved: FALSE, and a Center's 2F hides its deliveryman as FireRed does.
+                    "ValidateSavedWonderCard" => {
+                        state.events.var_set(result, 0)?;
+                        return Ok(None);
+                    }
+                    // CalculatePlayerPartyCount (pokemon.c): how many Pokemon the team holds.
+                    "CalculatePlayerPartyCount" => {
+                        state.events.var_set(result, state.party.len() as u16)?;
+                        return Ok(None);
+                    }
+                    _ => {}
+                }
                 return Ok(Some(Host::Special { name, destination }));
             }
             "givemon" => {
@@ -896,6 +972,13 @@ impl Vm {
                     trainer: self.battle_trainer,
                     flags: self.battle_flags,
                 }));
+            }
+            // ScrCmd_erasebox (scrcmd.c 1494-1503): its four bytes read, nothing else; FireRed's own body is commented
+            // out.
+            "erasebox" => {
+                for _ in 0..4 {
+                    self.byte(data)?;
+                }
             }
             "gotopostbattlescript" => {
                 self.pc = self.post_battle_pc.take();
@@ -1522,5 +1605,101 @@ mod tests {
         actors.load(&actor_data, "viridian_gym", &state, &[]).unwrap();
         actors.sync(&mut world, &state);
         assert!(gym.hidden.iter().any(|h| h.underfoot) && world.map("viridian_gym").hidden.iter().all(|h| !h.underfoot));
+    }
+
+
+    /// GetProfOaksRatingMessageByCount (prof_pc.c 38-104), imported: below 10 the first text, each ten its own, all of
+    /// Kanto but MEW complete unless MEW itself is caught, all of Kanto complete, any other count the first text again.
+    #[test]
+    fn oak_rates_the_pokedex_by_firered_s_thresholds() {
+        let field = Data::source();
+        let r = &field.rating;
+        assert_eq!(r.below.len(), 15);
+        assert_eq!(rating_text(r, 0, false), ("PokedexRating_Text_LessThan10", false));
+        assert_eq!(rating_text(r, 9, false).0, "PokedexRating_Text_LessThan10");
+        assert_eq!(rating_text(r, 10, false).0, "PokedexRating_Text_LessThan20");
+        assert_eq!(rating_text(r, 149, false).0, "PokedexRating_Text_LessThan150");
+        assert_eq!(rating_text(r, 150, false), ("PokedexRating_Text_Complete", true), "all but MEW");
+        assert_eq!(rating_text(r, 150, true), ("PokedexRating_Text_LessThan150", false), "MEW does not count");
+        assert_eq!(rating_text(r, 151, true), ("PokedexRating_Text_Complete", true));
+        assert_eq!(rating_text(r, 152, false).0, "PokedexRating_Text_LessThan10");
+        for (_, text) in &r.below {
+            assert!(field.labels.contains_key(text), "{text} is a text of the archive");
+        }
+        // HasAllMons: all but MEW, LUGIA, HO-OH, CELEBI, JIRACHI, DEOXYS.
+        let skipped = [151u16, 249, 250, 251, 385, 386];
+        assert!(has_all_mons(|n| !skipped.contains(&n)));
+        assert!(!has_all_mons(|n| n != 1 && !skipped.contains(&n)));
+    }
+
+    /// Talks to Oak from RatePokedexOrTryGiveBalls (the lab's scene 6, from the POKeDEX on) to the script's end as the
+    /// field runs it: the texts shown (by address). The field's own specials as the field answers them: GetPokedexCount's
+    /// two counts, the quest log never recording.
+    fn talk_to_oak(field: &Data, core: &crate::core::Data, state: &mut State) -> Vec<u32> {
+        let mut vm = Vm::start(field, "PalletTown_ProfessorOaksLab_EventScript_RatePokedexOrTryGiveBalls").unwrap();
+        let mut shown = Vec::new();
+        for _ in 0..512 {
+            match vm.run(field, core, state, 64).unwrap() {
+                Step::End => return shown,
+                Step::Host(Host::Message(a)) => shown.push(a),
+                Step::Host(Host::Special { name, destination }) => {
+                    if name == "GetPokedexCount" {
+                        let (seen, caught) = (state.pokedex.count(false, false), state.pokedex.count(true, false));
+                        state.events.var_set(0x8005, seen).unwrap();
+                        state.events.var_set(0x8006, caught).unwrap();
+                    }
+                    state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                }
+                _ => {}
+            }
+        }
+        panic!("Oak's script did not end");
+    }
+
+    /// The four specials of Oak's rating (the first part's script coverage): with only the starter caught he asks after the team
+    /// (no rating); with two kinds caught he rates the POKeDEX in FireRed's words; with only the starter, no POKe BALL
+    /// and Route 22's rival met, he gives five POKe BALLS.
+    #[test]
+    fn oak_rates_the_pokedex_or_gives_balls() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let ball = core.ids["ITEM_POKE_BALL"];
+        let rating = field.labels["PokedexRating_Text_LessThan10"];
+        let fresh = |kinds: &[&str], balls: u16| {
+            let mut state = State::new(&core, 42, 1234);
+            for k in kinds {
+                state.pokedex.set_caught(core.ids[*k], 1).unwrap();
+            }
+            for slot in state.bag.pockets.iter_mut().flatten() {
+                if slot.item == ball {
+                    *slot = crate::core::Slot::default();
+                }
+            }
+            if balls > 0 {
+                let State { bag, events, .. } = &mut state;
+                assert!(bag.add(&core, events, ball, balls));
+            }
+            state
+        };
+        let held = |state: &State| state.bag.pockets.iter().flatten().filter(|s| s.item == ball).map(|s| s.quantity).sum::<u16>();
+        // Only the starter, with POKe BALLS: no rating.
+        let mut state = fresh(&["SPECIES_BULBASAUR"], 5);
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(!shown.is_empty() && !shown.contains(&rating), "{shown:?}");
+        // Two kinds: FireRed's rating for fewer than ten, not complete.
+        let mut state = fresh(&["SPECIES_BULBASAUR", "SPECIES_PIDGEY"], 5);
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(shown.contains(&rating), "{shown:?}");
+        assert_eq!(state.events.var_get(0x800d).unwrap(), 0, "not complete");
+        // Only the starter, no POKe BALL, Route 22's rival met (VAR_MAP_SCENE_ROUTE22 >= 2, read from the script's own
+        // compare): five POKe BALLS.
+        let at = field.labels["PalletTown_ProfessorOaksLab_EventScript_PlayerOutOfBalls"] as usize;
+        assert_eq!(field.handlers[field.bytes[at] as usize], "ScrCmd_compare_var_to_value");
+        let route22 = u16::from_le_bytes([field.bytes[at + 1], field.bytes[at + 2]]);
+        let mut state = fresh(&["SPECIES_BULBASAUR"], 0);
+        state.events.var_set(route22, 2).unwrap();
+        let shown = talk_to_oak(&field, &core, &mut state);
+        assert!(shown.contains(&field.labels["PalletTown_ProfessorOaksLab_Text_ReceivedFivePokeBalls"]), "{shown:?}");
+        assert_eq!(held(&state), 5);
     }
 }
