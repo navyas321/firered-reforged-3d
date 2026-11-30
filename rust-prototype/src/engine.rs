@@ -2018,6 +2018,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let screen = if physical { b.reflect_turns[r.foe] != 0 } else { b.light_screen_turns[r.foe] != 0 };
                 let base = battle::base_damage_screened(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen);
                 r.damage = i64::from(base) * i64::from(r.multiplier);
+                // CHARGE doubles the user's ELECTRIC move (1217-1218).
+                if b.mons[actor].status3 & STATUS3_CHARGED_UP != 0 && r.mv.move_type == 13 {
+                    r.damage *= 2;
+                }
             }
             // Cmd_adjustnormaldamage: ApplyRandomDmgMultiplier (a draw every time; 85 to 100 percent of a damage that
             // is not 0, at least 1), then FALSE SWIPE and ENDURE (FOCUS BAND waits for held items).
@@ -2602,6 +2606,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // getifcantrunfrombattle (VARIOUS_IS_RUNNING_IMPOSSIBLE): gBattleCommunication[0] =
             // IsRunningFromBattleImpossible() for the user (battle_main.c 3002-3059).
             "getifcantrunfrombattle" => r.comm0 = running_impossible(b, &mut r, actor),
+            // Cmd_setcharge (battle_script_commands.c 8709-8715): CHARGED_UP for two of the user's turns' ends.
+            "setcharge" => {
+                b.mons[actor].status3 |= STATUS3_CHARGED_UP;
+                b.charge_timer[actor] = 2;
+            }
             // Cmd_setminimize (battle_script_commands.c 8656-8662): MINIMIZED when the move obeyed (STOMP doubles).
             "setminimize" => {
                 if r.obeys {
@@ -2798,8 +2807,8 @@ const BUILT: &[&str] = &[
     "setforesight",
     // M3: LOCK-ON, MIND READER.
     "setalwayshitflag",
-    // M3: MINIMIZE.
-    "setminimize",
+    // M3: MINIMIZE, CHARGE.
+    "setminimize", "setcharge",
     // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
     "damagetohalftargethp", "cureifburnedparalysedorpoisoned", "copyfoestats",
     // M3: SWAGGER, FLATTER.
@@ -3079,6 +3088,13 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         if b.mons[side].status3 & (0b11 << 3) != 0 {
             b.mons[side].status3 -= 1 << 3;
         }
+        // ENDTURN_CHARGE (battle_util.c 1022-1026): a turn less; at 0 the charge is gone.
+        if b.charge_timer[side] != 0 {
+            b.charge_timer[side] -= 1;
+            if b.charge_timer[side] == 0 {
+                b.mons[side].status3 &= !STATUS3_CHARGED_UP;
+            }
+        }
     }
     // gRandomTurnNumber.
     b.rng.next();
@@ -3129,6 +3145,9 @@ fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str,
     let physical = battle::is_physical(split, &mv);
     let screen = foe_side & if physical { 1 } else { 1 << 1 } != 0;
     let mut damage = i64::from(battle::base_damage_screened(user, foe, power, mv.move_type, false, physical, weather, id == "MOVE_SOLAR_BEAM", screen));
+    if user.status3 & STATUS3_CHARGED_UP != 0 && mv.move_type == 13 {
+        damage *= 2; // AI_CalcDmg 1234-1235
+    }
     if user.types.contains(&mv.move_type) {
         damage = damage * 15 / 10;
     }
@@ -3172,6 +3191,9 @@ pub fn kind_abilities(data: &BattleData, m: &battle::Mon) -> [u8; 2] {
     let id = |i: usize| names.get(i).and_then(|n| n.as_str()).and_then(|n| data.abilities.iter().position(|a| a == n)).map_or(0, |i| i as u8);
     [id(0), id(1)]
 }
+
+/// STATUS3_CHARGED_UP (include/constants/battle.h 142).
+const STATUS3_CHARGED_UP: u32 = 1 << 9;
 
 /// STATUS3_INTIMIDATE_POKES (include/constants/battle.h 152).
 const STATUS3_INTIMIDATE_POKES: u32 = 1 << 19;
@@ -4201,6 +4223,41 @@ old {:?}", new.log, old.log);
         assert!(tackle_r < tackle && tackle_r * 2 <= tackle + 3 && tackle_l == tackle, "{tackle} {tackle_r} {tackle_l}");
         let (ember, ember_l, ember_r) = (hit("MOVE_EMBER", false, false), hit("MOVE_EMBER", false, true), hit("MOVE_EMBER", true, false));
         assert!(ember_l < ember && ember_l * 2 <= ember + 3 && ember_r == ember, "{ember} {ember_l} {ember_r}");
+    }
+
+    /// M3: CHARGE doubles its user's next ELECTRIC hit, said with its line; the charge lasts to the end of the
+    /// next turn (two ends of turn) and then is gone.
+    #[test]
+    fn charge_doubles_the_next_electric_move() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_CHARGE"), "{:?}", missing(&all, "MOVE_CHARGE", BUILT));
+        let hit = |charged: bool| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Pikachu", 20, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 4;
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            if charged {
+                b.mons[0].status3 |= STATUS3_CHARGED_UP;
+            }
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        let (plain, charged) = (hit(false), hit(true));
+        assert!(charged >= plain * 2 - 2 && charged <= plain * 2 + 2, "{plain} {charged}");
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Pikachu", 20, &["MOVE_CHARGE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].status3 & STATUS3_CHARGED_UP, b.charge_timer[0]), (STATUS3_CHARGED_UP, 2), "{:?}", b.log);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].status3 & STATUS3_CHARGED_UP, STATUS3_CHARGED_UP);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].status3 & STATUS3_CHARGED_UP, 0);
     }
 
     /// M3: MINIMIZE raises evasion and leaves its user MINIMIZED (STOMP's double); SMELLING SALT doubles against a

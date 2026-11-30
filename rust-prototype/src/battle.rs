@@ -1618,6 +1618,9 @@ pub struct Battle {
     /// side's STATUS3_ALWAYS_HITS bits.
     #[serde(default)]
     pub sure_hit_by: [Option<usize>; 2],
+    /// gDisableStructs[].chargeTimer: CHARGE's turns (2 from the move; at 0 STATUS3_CHARGED_UP goes).
+    #[serde(default)]
+    pub charge_timer: [u8; 2],
     /// gProtectStructs[].physicalDmg / specialDmg and who dealt them (physicalBattlerId, specialBattlerId): the HP
     /// the last physical and special hit of this turn took from each side (COUNTER, MIRROR COAT, REVENGE). Today's
     /// rules record them at their damage too. Physical or special by the move's type (IS_TYPE_PHYSICAL), or by
@@ -1799,6 +1802,7 @@ impl Battle {
             protect_uses: [0; 2],
             ability_record: 0,
             party_others: Default::default(),
+            charge_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1859,6 +1863,7 @@ impl Battle {
             protect_uses: [0; 2],
             ability_record: 0,
             party_others: Default::default(),
+            charge_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -1915,6 +1920,7 @@ impl Battle {
             protect_uses: [0; 2],
             ability_record: 0,
             party_others: Default::default(),
+            charge_timer: [0; 2],
             last_resulting_move: [None, None],
             sure_hit_by: [None, None],
             physical_dmg: [0; 2],
@@ -2449,6 +2455,7 @@ impl Battle {
         self.truant[side] = false;
         self.recharge_timer[side] = 0;
         self.sure_hit_by[side] = None;
+        self.charge_timer[side] = 0;
         self.first_turn[side] = 2;
         self.last_resulting_move[side] = None;
         self.locked_move[side] = None;
