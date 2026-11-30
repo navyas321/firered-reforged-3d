@@ -663,8 +663,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         own = model(room["letsgo"])
         texdir = textures_for(romfs, own.folder, work)
         entry = {"letsgo": room["letsgo"], "pieces": {}}
-        for word, key in (("floor", "floor"), ("wall", "wall")):
-            bone = own.surface(word)
+        for words, key in ((("floor",), "floor"), (("wall", "flame", "frame"), "wall")):
+            # RC-2: the room's own floor and wall; a room with no part called wall has its walls in its frame (Let's Go
+            # calls it "flame": com_pc_flame_01 in the Pokemon Centers).
+            bone = next((b for b in (own.surface(w) for w in words) if b is not None), None)
             t, cells = base_texture(own, texdir, bone) if bone is not None else (None, None)
             if t:
                 file = f"{own.folder}_{t}.png"
