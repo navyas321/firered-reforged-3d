@@ -86,6 +86,12 @@ fn events(lines: &[String]) -> Vec<String> {
     out
 }
 
+/// Whether a run is under Modern's rules: the case's "rules" field, else MA0_RULES, says "modern".
+pub fn rules_modern(case: &Value) -> bool {
+    let rules = case["rules"].as_str().map(str::to_string).or_else(|| std::env::var("MA0_RULES").ok()).unwrap_or_default();
+    rules.eq_ignore_ascii_case("modern")
+}
+
 /// Runs one case; Err names the first roll the case did not fix.
 pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<Value, String> {
     // Kinds by the simulator's id (lower case, letters and digits), as run-case.js prints them.
@@ -94,8 +100,9 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     b.mons = [mon(data, all, &case["p1"])?, mon(data, all, &case["p2"])?];
     b.flags = 3;
     b.is_wild = true;
-    // Modern's physical / special split (RULES; the comparison is under Modern's rules).
-    // Not set: with the split on every case stops with "Unsupported move effect" (reported, D-301: not fixed here).
+    // The rules the case is compared under (D-303, EM-9: each rule a named switch). "modern" turns on Modern's rows
+    // that reach the engine today: the physical / special split (MB-1). Anything else is FireRed's rules.
+    b.split = rules_modern(case);
     b.log.clear();
     // The battle's start (its speed order and turn number) as the first turn's rolls say.
     let first = case["turns"][0]["rolls"].as_object().cloned().unwrap_or_default();

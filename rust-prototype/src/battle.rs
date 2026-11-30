@@ -3687,6 +3687,8 @@ impl Battle {
                         self.set_safeguard(actor);
                     }
                     "EFFECT_PARALYZE" | "EFFECT_POISON" | "EFFECT_CONFUSE" => self.status_move(&mv, foe),
+                    // BattleScript_EffectSplash (battle_scripts_1.s 1168-1177): STRINGID_BUTNOTHINGHAPPENED (BL-3115).
+                    "EFFECT_SPLASH" => self.log.push("But nothing happened!".into()),
                     _ => return Err("Unsupported move effect".into()),
                 }
             }

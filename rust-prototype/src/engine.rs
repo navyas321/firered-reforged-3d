@@ -474,7 +474,9 @@ pub fn battle_whole(b: &Battle) -> bool {
 /// split, a row in the category table (battle::category). A move with no row is not the engine's under the
 /// split, so it is never played as special by default; the full table comes with Q-5's data.
 pub fn claims(data: &BattleData, move_id: &str, split: bool) -> bool {
-    runs_today(data, move_id) && (!split || battle::category(move_id).is_some())
+    // Under the split a damaging move needs its category row (D-223); a move with no power (SPLASH, the status moves)
+    // is neither physical nor special, so it needs none (BL-3115).
+    runs_today(data, move_id) && (!split || battle::category(move_id).is_some() || data.moves.get(move_id).is_some_and(|m| m.power == 0))
 }
 
 /// The physical-or-special question on the engine's path: under the split a move with no category row is an
@@ -7942,6 +7944,34 @@ old {:?}", new.log, old.log);
         b.split = false;
         b.mons[1].hp = b.mons[1].stats[0];
         run_move(&mut b, &all, 0, 0).unwrap();
+    }
+
+    /// BL-3115 (MB-1): under the split a move with no power and no category row (SPLASH) is still the engine's,
+    /// and a whole turn of it plays FireRed's BattleScript_EffectSplash line, "But nothing happened!"
+    /// (battle_scripts_1.s 1168, STRINGID_BUTNOTHINGHAPPENED), with the split on or off and the engine on or off.
+    /// Before the fix every turn with SPLASH under the split stopped with "Unsupported move effect".
+    #[test]
+    fn splash_plays_under_the_split_on_both_paths() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_SPLASH") && battle::category("MOVE_SPLASH").is_none());
+        assert!(claims(&all, "MOVE_SPLASH", true) && claims(&all, "MOVE_SPLASH", false));
+        // A damaging move with no row stays out (D-223 unchanged).
+        assert!(!claims(&all, "MOVE_FIRE_PUNCH", true));
+        let _ = DATA.set(all.clone());
+        for engine in [true, false] {
+            set_on(engine);
+            for split in [true, false] {
+                let (mut b, d2) = engine_battle(&d, &all, 1, &["MOVE_SPLASH"], &["MOVE_GROWL"]);
+                b.split = split;
+                let foe_hp = b.mons[1].hp;
+                b.play(&d2, 0).unwrap_or_else(|e| panic!("engine {engine} split {split}: {e}"));
+                let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+                let used = log.iter().position(|l| l.contains("used SPLASH!")).unwrap_or_else(|| panic!("{log:?}"));
+                assert_eq!(log.get(used + 1).map(String::as_str), Some("But nothing happened!"), "engine {engine} split {split}: {log:?}");
+                assert_eq!(b.mons[1].hp, foe_hp);
+            }
+        }
+        set_on(false);
     }
 
     /// M3 (D-225): the last three of the 52 released moves. LOW KICK's power by the target kind's weight (PIDGEY,
