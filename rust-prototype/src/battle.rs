@@ -1994,6 +1994,10 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
+    /// (BL-3144; Battle::after_replacement).
+    #[serde(skip)]
+    pub end_turn_owed: bool,
     /// gProtectStructs[i].bounceMove: MAGIC COAT is up for side i this turn (the next move it is the target of with
     /// FLAG_MAGIC_COAT_AFFECTED comes back at its user).
     #[serde(default)]
@@ -2350,6 +2354,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -2459,6 +2464,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -2556,6 +2562,7 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
             last_landed: [None, None],
@@ -3588,6 +3595,61 @@ impl Battle {
     /// BattleScript_DestinyBondTakesLife runs before the target's BattleScript_FaintTarget, battle_script_commands.c
     /// 2870-2893) or STRUGGLE's user (its recoil's tryfaintmon first) faints first, then the other; checkteamslost
     /// gives DREW, a loss (battle_main.c 585).
+    /// Whether a battle goes on after this turn's faints: every side with its Pokemon down has another able to come
+    /// in (FireRed's gBattleOutcome stays 0: checkteamslost). A wild foe has no other.
+    fn battle_goes_on(&self) -> bool {
+        (0..2).all(|side| self.mons[side].hp != 0 || self.party_others[side].iter().any(|(hp, _)| *hp != 0))
+    }
+    /// A turn on the engine in which a Pokemon fainted (BL-3144; BattleTurnPassed, battle_main.c 2953-2969). The faint
+    /// and its experience come first, in the move's own script (tryfaintmon); then, while the battle's outcome is
+    /// undecided, the end of the turn's effects run for those standing (poison, weather, LEECH SEED, WISH, YAWN...:
+    /// engine::end_of_turn_effects), a faint they cause resolved after; HandleWishPerishSongOnTurnEnd (FUTURE SIGHT,
+    /// DOOM DESIRE) and the turn's number wait for the replacement (after_replacement). `actor`: whose move it was, the
+    /// first down when both went down in it.
+    fn resolve_turn_faints(&mut self, data: &Data, actor: usize) {
+        let goes_on = self.battle_goes_on();
+        let down = [self.mons[0].hp == 0, self.mons[1].hp == 0];
+        if down[0] && down[1] {
+            self.resolve_both_down(data, actor);
+        } else if down[0] {
+            self.resolve_faint(data, 1);
+        } else {
+            self.resolve_faint(data, 0);
+        }
+        if !goes_on {
+            return;
+        }
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+            match crate::engine::end_of_turn_effects(self, all) {
+                Ok(()) => self.end_turn_owed = true,
+                Err(e) => eprintln!("[engine] {e}; no end of the turn after the faint"),
+            }
+        }
+        // One the end of the turn took down too (poison after the other's faint): its faint as well.
+        if !down[0] && self.mons[0].hp == 0 {
+            self.resolve_faint(data, 1);
+        } else if !down[1] && self.mons[1].hp == 0 {
+            self.resolve_faint(data, 0);
+        }
+    }
+    /// After a fainted Pokemon's replacement has come in (the field's send-in): the rest of the turn a faint ended
+    /// (BL-3144), HandleWishPerishSongOnTurnEnd and the turn's number (engine::turn_end_wishes), so a FUTURE SIGHT due
+    /// at that place hits the newcomer, as in FireRed; a faint it causes is resolved here. Nothing owed, nothing done.
+    pub fn after_replacement(&mut self, data: &Data) {
+        if !std::mem::take(&mut self.end_turn_owed) {
+            return;
+        }
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+            if let Err(e) = crate::engine::turn_end_wishes(self, all) {
+                eprintln!("[engine] {e}; no future attack after the replacement");
+            }
+            if self.mons[0].hp == 0 {
+                self.resolve_faint(data, 1);
+            } else if self.mons[1].hp == 0 {
+                self.resolve_faint(data, 0);
+            }
+        }
+    }
     fn resolve_both_down(&mut self, data: &Data, first: usize) {
         self.log.push(format!("{} fainted.", self.mons[first].name));
         if first == 1 {
@@ -3778,12 +3840,8 @@ impl Battle {
         }
         if let Some(all) = engine {
             crate::engine::run_move_in_turn(self, all, 1, slot, false)?;
-            if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
-                self.resolve_both_down(data, 1);
-            } else if self.mons[0].hp == 0 {
-                self.resolve_faint(data, 1);
-            } else if self.mons[1].hp == 0 {
-                self.resolve_faint(data, 0);
+            if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
+                self.resolve_turn_faints(data, 1);
             } else {
                 self.end_turn_status_damage(data);
             }
@@ -4037,6 +4095,8 @@ impl Battle {
         } else {
             0
         };
+        // A faint on the engine ends the actions; resolved with the end of the turn after the loop (BL-3144).
+        let mut engine_faint: Option<usize> = None;
         for actor in [first, first ^ 1] {
             let foe = actor ^ 1;
             if self.mons[actor].hp == 0 || self.mons[foe].hp == 0 {
@@ -4076,17 +4136,10 @@ impl Battle {
                     self.encore_slot(actor).unwrap_or(slots[actor])
                 };
                 crate::engine::run_move_in_turn(self, all, actor, slot, actor == first)?;
-                // Both last Pokemon down (DESTINY BOND): checkteamslost gives DREW, a loss (battle_main.c 585).
-                if self.mons[0].hp == 0 && self.mons[1].hp == 0 {
-                    self.resolve_both_down(data, actor);
-                    break;
-                }
-                if self.mons[0].hp == 0 {
-                    self.resolve_faint(data, 1);
-                    break;
-                }
-                if self.mons[1].hp == 0 {
-                    self.resolve_faint(data, 0);
+                // A faint ends the turn's actions; the end of the turn and the faint are resolved after the loop
+                // (resolve_turn_faints, BL-3144).
+                if self.mons[0].hp == 0 || self.mons[1].hp == 0 {
+                    engine_faint = Some(actor);
                     break;
                 }
                 if self.winner.is_some() {
@@ -4290,7 +4343,9 @@ impl Battle {
                 break;
             }
         }
-        if self.winner.is_none() {
+        if let Some(actor) = engine_faint {
+            self.resolve_turn_faints(data, actor);
+        } else if self.winner.is_none() {
             self.end_turn_status_damage(data);
         }
         Ok(())

@@ -4311,7 +4311,18 @@ pub fn missing_from(data: &BattleData, label: &str, built: &[&str]) -> Vec<Strin
 /// poison and burn damage, LEECH SEED's drain and a trap's turns. A state whose end-of-turn step is not built yet
 /// (a nightmare, a curse) stops with its name. UPROAR's and THRASH's turns run down here too. Not yet: the end-of-turn abilities (SPEED BOOST, SHED SKIN, M3's
 /// abilities part) and held items. The faints are the battle's to resolve after (M4 note 10).
+/// BattleTurnPassed (battle_main.c 2953-2969) is two parts: end_of_turn_effects (DoFieldEndTurnEffects and
+/// DoBattlerEndTurnEffects), then, after a fainted Pokemon's replacement, turn_end_wishes (HandleWishPerishSongOnTurnEnd
+/// and the turn's number). A turn with no faint runs both here, one after the other (BL-3144).
 pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    end_of_turn_effects(b, data)?;
+    turn_end_wishes(b, data)
+}
+
+/// DoFieldEndTurnEffects and DoBattlerEndTurnEffects (battle_util.c 505-1068): run while the battle's outcome is
+/// undecided, a turn with a faint among them (BL-3144); a Pokemon that has fainted is passed over, as FireRed passes
+/// over an absent battler.
+pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // A status whose end-of-turn step is not built yet.
     for (side, mon) in b.mons.iter().enumerate() {
         let unbuilt = [
@@ -4422,8 +4433,11 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         r.turn_order = order;
         interpret(b, data, r, 0)?;
     }
-    // DoBattlerEndTurnEffects, each battler through every step before the next.
+    // DoBattlerEndTurnEffects, each battler through every step before the next; a fainted one is absent.
     for side in order {
+        if b.mons[side].hp == 0 {
+            continue;
+        }
         let max = i64::from(b.mons[side].stats[0]);
         // ENDTURN_INGRAIN (battle_util.c 760-772): rooted, hurt and not fainted, a sixteenth back (at least 1).
         let m = &b.mons[side];
@@ -4618,6 +4632,13 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         // only what acts on a move's turn too acts here (a status berry for a status taken this turn; not LEFTOVERS).
         items_normal(b, data, side, true)?;
     }
+    Ok(())
+}
+
+/// HandleWishPerishSongOnTurnEnd's first part and the turn's number (battle_main.c 2968, 2999): after a fainted
+/// Pokemon's replacement has come in, so a FUTURE SIGHT due at a fainted one's place hits the one that took it
+/// (BL-3144); with no faint, straight after end_of_turn_effects.
+pub fn turn_end_wishes(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // HandleWishPerishSongOnTurnEnd's first part (battle_util.c 1070-1097), after every battler's end of the turn, by
     // battler: a FUTURE SIGHT or DOOM DESIRE coming counts down, and at 0, the target still standing, it hits with the
     // damage worked out at its use (BattleScript_MonTookFutureAttack: its line, the move's accuracy, the random factor).
@@ -4922,6 +4943,52 @@ mod tests {
 
     /// D-275 hooks in CalculateBaseDamage: a PIKACHU's LIGHT BALL doubles its Sp. Atk (THUNDERSHOCK about twice as hard
     /// on the same draws), a MAGNET gives an ELECTRIC move a tenth more, a CHARCOAL nothing; none changes the draws.
+    /// BL-3144 (BattleTurnPassed, battle_main.c 2953-2969): a turn in which the trainer's Pokemon faints still runs the
+    /// end of the turn for the one standing (the player's poison hurts it) while the battle goes on (the trainer has
+    /// another); a wild foe's faint decides the battle and nothing more runs. FUTURE SIGHT due at the fainted one's
+    /// place waits for the replacement and hits it (Battle::after_replacement).
+    #[test]
+    fn a_faint_turn_still_runs_the_end_of_the_turn() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let turn = |wild: bool| {
+            let mut b = Battle::new(&d, 11);
+            b.flags = 3;
+            b.is_wild = wild;
+            b.mons[0] = mon(&d, "Pikachu", 40, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 40, &["MOVE_TAIL_WHIP"], &all);
+            b.mons[0].status = 1 << 3;
+            b.mons[1].hp = 1;
+            if !wild {
+                b.party_others[1] = vec![(30, 0)];
+            }
+            (b.future_counter[1], b.future_damage[1], b.future_attacker[1], b.future_move[1]) = (1, 20, 0, Some("MOVE_FUTURE_SIGHT".into()));
+            battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("crit".to_string(), serde_json::json!(false)), ("damage".to_string(), serde_json::json!("high")), ("secondary".to_string(), serde_json::json!(false)), ("turnnumber".to_string(), serde_json::json!(0))]));
+            set_on(true);
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            let _ = battle::untell();
+            b
+        };
+        let b = turn(false);
+        let max = b.mons[0].stats[0];
+        assert_eq!((b.winner, b.mons[0].hp, b.end_turn_owed), (Some(0), max - max / 8, true), "{:?}", b.log);
+        assert_eq!(b.future_counter[1], 1, "FUTURE SIGHT waits for the replacement");
+        let mut b = b;
+        let mut next = mon(&d, "Pidgey", 40, &["MOVE_GROWL"], &all);
+        (next.stats[0], next.hp) = (999, 999);
+        b.send_in(1, next);
+        b.winner = None;
+        battle::tell(serde_json::Map::from_iter([("hit".to_string(), serde_json::json!(true)), ("damage".to_string(), serde_json::json!("high")), ("turnnumber".to_string(), serde_json::json!(0))]));
+        set_on(true);
+        b.after_replacement(&d);
+        set_on(false);
+        let _ = battle::untell();
+        assert_eq!((b.mons[1].hp, b.future_counter[1], b.end_turn_owed), (979, 0, false), "{:?}", b.log);
+        let b = turn(true);
+        assert_eq!((b.winner, b.mons[0].hp, b.end_turn_owed), (Some(0), b.mons[0].stats[0], false), "a wild foe's faint decides the battle");
+    }
+
     #[test]
     fn held_items_in_the_damage_formula() {
         let (d, all) = data();

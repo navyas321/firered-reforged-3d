@@ -592,6 +592,8 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
     b.log.push(format!("{} sent out {}!", field.trainer_label, next.name.to_uppercase()));
     b.send_in(1, next);
     b.winner = None;
+    // The rest of the turn a faint ended (BL-3144): FUTURE SIGHT and the turn's number, now the newcomer is in.
+    b.after_replacement(&battle.data);
     b.exp_share = 0;
     let current = field.wild_party_slot;
     field.participants = 1 << current;
@@ -714,6 +716,8 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
                 screen.battle.send_in(0, incoming);
             }
             screen.battle.log.push(format!("Go! {name}!"));
+            // The rest of the turn a faint ended (BL-3144), now the newcomer is in; nothing after a chosen switch.
+            screen.battle.after_replacement(&screen.data);
             field.wild_party_slot = next;
             screen.party_slot = next;
             field.participants |= 1 << next;
@@ -908,6 +912,7 @@ fn send_now(
     let name = incoming.name.to_uppercase();
     screen.battle.send_in(0, incoming);
     screen.battle.log.push(format!("Go! {name}!"));
+    screen.battle.after_replacement(&screen.data);
     field.wild_party_slot = next;
     screen.party_slot = next;
     field.participants |= 1 << next;
