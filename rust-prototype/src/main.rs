@@ -617,6 +617,10 @@ fn main() {
     if qa && !scene_smoke && !args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = false;
     }
+    if args.iter().any(|a| a == "--story-smoke") {
+        // Y-10: the story smoke walks by the grid's rules (route.rs), tile by tile as FireRed does.
+        prefs.free_move = false;
+    }
     if bot.enabled {
         // The bot plays the real story on the grid, like the original.
         prefs.field_scripts = true;

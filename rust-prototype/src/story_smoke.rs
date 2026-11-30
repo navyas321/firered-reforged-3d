@@ -194,6 +194,8 @@ pub(super) fn drive(
         let why = format!("not reached in {} frames: map {} {:?}, busy {busy}, last line {:?}", BEAT_FRAMES, s.game.map, s.game.position, sm.last_text);
         sm.stopped_at = Some(format!("{}: {why}", beat.name));
         sm.note(format!("STOPPED at {}: {why}", beat.name));
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-stopped.png")));
+        sm.shots.push("story-stopped.png".into());
         finish(sm, &path, &session, &mut exit);
         return;
     }
@@ -245,7 +247,13 @@ pub(super) fn drive(
     match act {
         Act::Go(map, cell) => match route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) {
             Some(path) if path.is_empty() => next(sm),
-            Some(path) => keys.press(arrow(path[0], &p)),
+            Some(path) => {
+                if sm.act_t % 1200 == 0 {
+                    let left = path.len();
+                    sm.note(format!("walking to {map}: at {} {:?} facing {:?}, {left} steps left, next {:?}", at.map, at.cell, s.game.facing, path[0]));
+                }
+                keys.press(arrow(path[0], &p));
+            }
             None => {
                 if sm.act_t % 600 == 1 {
                     sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell));
