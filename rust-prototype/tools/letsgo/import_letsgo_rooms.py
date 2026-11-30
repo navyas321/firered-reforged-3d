@@ -200,8 +200,7 @@ class Model:
             if HASH.match(name) or b["parent"] < 0:
                 continue
             tk = tokens(name)
-            joined = name.lower().replace("_", "")
-            hit = [w for w in words if w in tk or (len(w) >= 6 and w in joined)]
+            hit = [w for w in words if w in tk]
             if not hit:
                 continue
             if not stairs and tk & SURFACE - {"base"} and not (tk & set(words)):
