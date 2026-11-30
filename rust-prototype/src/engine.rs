@@ -3016,7 +3016,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         x if x & FOE_ENDURED != 0 => {
                             // BattleScript_EnduredMsg (battle_scripts_1.s 3628): the line, the flag cleared, then back
                             // into resultmessage for the flags left ("It's super effective!" after it).
-                            r.out.result &= !FOE_ENDURED;
+                            r.out.result &= !(FOE_ENDURED | FOE_HUNG_ON); // both, as 1986-1990
                             again = true;
                             "STRINGID_PKMNENDUREDHIT"
                         }
