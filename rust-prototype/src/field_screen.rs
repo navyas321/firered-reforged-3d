@@ -1314,10 +1314,7 @@ fn friendship_band(f: u8) -> u16 {
 /// LUXURY BALL, at most 255. FireRed's one more when it was met where it is now (MON_DATA_MET_LOCATION) is left
 /// out: the save keeps no met place.
 fn massage(data: &firered_native_prototype::core::Data, m: &mut firered_native_prototype::core::Pokemon) {
-    let bell = data.ids.get("ITEM_SOOTHE_BELL").is_some_and(|&i| i == m.held_item);
-    let luxury = data.ids.get("ITEM_LUXURY_BALL").is_some_and(|&i| i == m.poke_ball);
-    let delta: u16 = if bell { 150 * 3 / 100 } else { 3 };
-    m.friendship = (u16::from(m.friendship) + delta + u16::from(luxury)).min(255) as u8;
+    m.adjust_friendship(data, firered_native_prototype::core::FriendshipEvent::Massage);
 }
 
 /// A party Pokemon's name as FireRed shows it: its nickname, else its kind's name.
@@ -1596,7 +1593,10 @@ pub(super) fn update(
                 return;
             }
             if !firered_native_prototype::encounter::forced_movement(behavior) {
-                let poison = match session.state.field_poison_step(secret_base) {
+                let poison = match {
+                    let Session { data, state, .. } = &mut *session;
+                    state.field_poison_step(data, secret_base)
+                } {
                     Ok(result) => result,
                     Err(e) => {
                         session.error = format!("Original field poison unavailable: {e}");
@@ -2923,7 +2923,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         session.state.party.truncate(1);
         session.state.party[0].hp = 1;
         session.state.party[0].status = 1 << 3;
-        session.state.party[0].friendship = 200;
+        session.state.party[0].friendship = 200; // a check's starting value, not a change
         session.state.money = 3000;
         session.state.respawn = 2;
         session.state.events.var_set(0x4022, 4)?;

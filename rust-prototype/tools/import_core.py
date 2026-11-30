@@ -84,15 +84,19 @@ experience_source = read('src/data/pokemon/experience_tables.h')
 effect_source = read('src/data/pokemon/item_effects.h')
 effect_rows = re.findall(r'\[(ITEM_\w+)\s*-\s*ITEM_POTION\]\s*=\s*(sItemEffect_\w+)', effect_source)
 assert len(effect_rows) == 63, len(effect_rows)
+# Which TMs and HMs each kind can learn (sTMHMLearnsets, a 64-bit mask over the machines, in two words): evaluated by the
+# authoring compiler from the table's own macros.
+tmhm_source = read('src/data/pokemon/tmhm_learnsets.h')
 # Let the authoring compiler evaluate original C table expressions and symbolic
 # aliases. This avoids duplicating growth formulas or losing reserved IDs.
-authoring = '#include <stdio.h>\ntypedef unsigned int u32;\ntypedef unsigned char u8;\n' + prefix + experience_source
-authoring += '\n#include "data/pokemon/item_effects.h"\n'
+authoring = '#include <stdio.h>\ntypedef unsigned int u32;\ntypedef unsigned char u8;\ntypedef unsigned long long u64;\n' + prefix + experience_source
+authoring += '\n#include "data/pokemon/item_effects.h"\n#include "data/pokemon/tmhm_learnsets.h"\n'
 authoring += '\nint main(void) {\n' + '\n'.join(
     'printf("ID ' + name + ' %u\\n", (unsigned)(' + name + '));' for name in symbols)
 authoring += '\n' + '\n'.join(
     'printf("EFFECT ' + item + ' %d", (int)sizeof(' + row + '));for(int i=0;i<(int)sizeof(' + row + ');i++)printf(" %u",(unsigned)' + row + '[i]);printf("\\n");'
     for item, row in effect_rows)
+authoring += '\nfor (int s=0;s<(int)(sizeof(sTMHMLearnsets)/sizeof(sTMHMLearnsets[0]));s++) printf("TMHM %d %u %u\\n",s,sTMHMLearnsets[s][0],sTMHMLearnsets[s][1]);'
 authoring += '\nfor (int g=0;g<6;g++) for (int n=0;n<=100;n++) printf("EXP %d %d %u\\n",g,n,gExperienceTables[g][n]);\nreturn 0; }\n'
 with tempfile.TemporaryDirectory(dir=ROOT/'tools', prefix='core-import-') as temp:
     exe = Path(temp)/'tables.exe'
@@ -107,6 +111,8 @@ item_effects = {}
 for item, count, *row in (line.split()[1:] for line in resolved.splitlines() if line.startswith('EFFECT ')):
     assert len(row) == int(count)
     item_effects[str(ids[item])] = [int(b) for b in row]
+tmhm_learnsets = {int(s): [int(lo), int(hi)] for s, lo, hi in re.findall(r'^TMHM (\d+) (\d+) (\d+)$', resolved, re.M) if int(lo) or int(hi)}
+assert len(tmhm_learnsets) > 300 and (tmhm_learnsets[ids['SPECIES_GEODUDE']][0] | tmhm_learnsets[ids['SPECIES_GEODUDE']][1] << 32) >> (ids['ITEM_TM39'] - ids['ITEM_TM01']) & 1, len(tmhm_learnsets)
 assert len(item_effects) == 63 == len(effect_rows), (len(item_effects), [l for l in resolved.splitlines() if l.startswith('EFFECT ')][:3])
 for sid, name in pointer_pairs:
     if sid in species and name in sets:
@@ -248,12 +254,16 @@ item_word_names = ['gText_WontHaveEffect', 'gText_UseOnWhichPokemon', 'gText_Res
     'gText_PkmnElevatedToLvVar2', 'gText_PkmnBaseVar2StatIncreased', 'gText_PkmnSnappedOutOfConfusion',
     'gText_PkmnGotOverInfatuation', 'gText_PkmnHPRestoredByVar2', 'gText_ItemEffect_HP', 'gText_ItemEffect_Attack',
     'gText_ItemEffect_Defense', 'gText_ItemEffect_SpAtk', 'gText_ItemEffect_SpDef', 'gText_ItemEffect_Speed',
-    'gText_PkmnCantLearnMove', 'gText_PkmnAlreadyKnows', 'gText_PkmnNeedsToReplaceMove', 'gText_PkmnLearnedMove3']
+    'gText_PkmnCantLearnMove', 'gText_PkmnAlreadyKnows', 'gText_PkmnNeedsToReplaceMove', 'gText_PkmnLearnedMove3',
+    'gText_WhichMoveToForget', 'gText_StopLearningMove2', 'gText_MoveNotLearned', 'gText_12PoofForgotMove',
+    'gText_TeachWhichPokemon', 'gText_Var1IsSelected', 'gOtherText_Use', 'gOtherText_Exit', 'gText_TmCase',
+    'gText_PokeSum_HmMovesCantBeForgotten']
 item_words = {}
 for name in item_word_names:
     found = re.search(r'const u8 ' + name + r'\[\]\s*=\s*_\("((?:[^"\\]|\\.)*)"\)', strings_c)
     assert found, name
-    item_words[name] = found[1]
+    # The ellipsis FireRed's font draws as two dots is three plain dots here, as the game's other lines write it.
+    item_words[name] = found[1].replace('‥', '...')
 battle_word_names = ['gBattleText_MistShroud', 'gBattleText_GetPumped', 'gText_DefendersStatRose', 'gBattleText_Rose',
     'sText_PlayerUsedItem', 'sText_ItemsCantBeUsedNow', 'sText_HP2', 'sText_Attack2', 'sText_Defense2', 'sText_Speed',
     'sText_SpAtk2', 'sText_SpDef2', 'sText_Accuracy', 'sText_Evasiveness']
@@ -300,7 +310,7 @@ tm_block = tm_text[tm_text.index('sTMHMMoves[] ='):]
 tm_moves = [ids[m] for m in re.findall(r'\b(MOVE_\w+)', tm_block[:tm_block.index('};')])]
 assert len(tm_moves) == 58 and tm_moves[0] == ids['MOVE_FOCUS_PUNCH'] and ids['ITEM_HM08'] - ids['ITEM_TM01'] == 57
 data = dict(revision=REV, species=species, moves=moves, items=item_data, ids=ids, trainers=trainers,
-    natures=natures, experience=experience, text=text, tm_moves=tm_moves, item_effects=item_effects)
+    natures=natures, experience=experience, text=text, tm_moves=tm_moves, item_effects=item_effects, tmhm_learnsets=tmhm_learnsets)
 (ROOT/'data/core.json').write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
 (ROOT/'data/core-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources,
     status='Imported tables; new runtime behaviour unverified against original C.',
