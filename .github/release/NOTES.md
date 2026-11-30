@@ -8,9 +8,11 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 ### What's new in 0.8.0: FireRed's moves
 
-- **331 of FireRed's 354 moves now work in battle; before it was 52.** Your Pokémon learn them at the levels FireRed gives them, the wild Pokémon and trainers you can meet today use them, and each does what it does in FireRed, compared move by move against the original game's own code. A move your Pokémon should have learned earlier is offered at its next level-up, and from REMEMBER MOVES on its Summary. This is for the Pokémon that can battle today: 55 kinds, the ones you meet up to Route 4.
-- **MODERN BATTLES.** The rule that was called PHYSICAL / SPECIAL is now MODERN BATTLES and does more. ON (it is on in the Modern rules): battles follow today's games. Each move is physical or special by itself, critical hits do one and a half times the damage, burn, paralysis and the other conditions do what they do today, the type chart is today's and has the FAIRY type, and Pokémon and moves have today's numbers. OFF (FireRed original): battles play as the 2004 game did, nothing changed.
-- **Your screens show the rules you play.** The Summary, the moves screen and the POKéDEX show a Pokémon's types and a move's type, power and accuracy as the battle uses them.
+- **Battles run on a new engine that plays FireRed's own battle scripts, and every one of FireRed's 354 moves works.** Until now the game knew 52 moves. Your Pokémon learn FireRed's moves at FireRed's levels, wild Pokémon and trainers use them, and each move does what it does in FireRed, compared move by move against the original game's own code. A move your Pokémon should have learned earlier is offered at its next level-up, and from REMEMBER MOVES on its Summary.
+- **MODERN BATTLES.** The rule that was called PHYSICAL / SPECIAL is now MODERN BATTLES and does more. ON (it is on in the Modern rules): battles follow today's games. Each move is physical or special by itself, critical hits do one and a half times the damage, burn, paralysis and the other conditions do what they do today, the type chart is today's and has the FAIRY type, and Pokémon and moves have today's numbers. OFF (FireRed original): battles play as the 2004 game did.
+- **Newer moves under MODERN BATTLES.** The first 151 Pokémon learn by Let's Go's lists: FireRed's moves and 28 newer ones (AIR SLASH, DARK PULSE, DAZZLING GLEAM, FLARE BLITZ, MOONBLAST, PLAY ROUGH, STEALTH ROCK, U-TURN and the rest), at the levels Let's Go gives them. Switch MODERN BATTLES off and a newer move stays with your Pokémon but cannot be chosen.
+- **Your screens show the rules you play.** The Summary and the moves screen show a Pokémon's types and a move's type, power and accuracy as the battle uses them.
+- **A battle begins and ends in FireRed's own words:** "BUG CATCHER RICK would like to battle!", "Wild PIDGEY appeared!", "Foe WEEDLE fainted!", the EXP. Points and level lines, the trainer's last words and your prize money, and PROF. OAK's lessons in your first battle.
 - **Held items work in battle.** A Pokémon holding a berry eats it when it should, and the other held items do their part, your Pokémon's and trainers' alike.
 - **EXP. SHARE is a setting** under OPTION, RULES. ON (Modern): Pokémon in your team that did not battle get half the experience. OFF (FireRed original): only a Pokémon holding the EXP. SHARE item, as in FireRed.
 - **On a controller, LB now runs from a wild battle and RB throws a Poké Ball.** They were the other way round. The keyboard keys are unchanged.
@@ -23,10 +25,10 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the Pokémon models again from your Let's Go files, which takes a few minutes.
 
 **Not yet:**
-- METRONOME, SLEEP TALK, MIRROR MOVE, TRANSFORM, SUBSTITUTE, BATON PASS, EXPLOSION, SELF-DESTRUCT, MEMENTO, PERISH SONG, CURSE, TRIPLE KICK, SPIKES, TRICK, SKETCH, CONVERSION, FOCUS PUNCH, PAY DAY, RAGE, BRICK BREAK, AROMATHERAPY, HEAL BELL and TEETER DANCE. A Pokémon that would know one of these uses its other moves until the next version, and is offered the move then.
+- Wild battles past Route 4. The Pokémon you meet up to Route 4 can battle (55 kinds); the others need their abilities first, which come next.
 - Under MODERN BATTLES a move's PP is still FireRed's.
-- Moves from later games: none can be learned yet.
-- Wild battles past Route 4 work in part: where the Pokémon there are of kinds that cannot battle yet, those wait (their kinds and abilities come next).
+- Moves that only Pokémon from later regions learn.
+- Items from your BAG in battle, other than the POKé BALL.
 - Move animations and battle sound effects; two-against-two battles.
 
 ### In 0.7.6: every town reads as it plays, and people look like themselves
