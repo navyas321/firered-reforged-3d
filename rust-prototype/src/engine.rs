@@ -1606,6 +1606,38 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     run_and_finish(b, data, r, script, slot)
 }
 
+/// gTypeNames (FireRed's six-letter type names, for gBattleTextBuff1's PREPARE_TYPE_BUFFER).
+const TYPE_SHORT_NAMES: [&str; 18] =
+    ["NORMAL", "FIGHT", "FLYING", "POISON", "GROUND", "ROCK", "BUG", "GHOST", "STEEL", "???", "FIRE", "WATER", "GRASS", "ELECTR", "PSYCHC", "ICE", "DRAGON", "DARK"];
+
+/// Cmd_settypetorandomresistance (battle_script_commands.c 7699-7752) after its two failure tests: up to 1000
+/// tries, each drawing Random() % 128 until it is at most the table's length counting TYPE_ENDTABLE (an entry
+/// past the table matches nothing), for an entry of the type that hit the user, at most NOT_EFFECTIVE, whose
+/// defending type the user is not; then FireRed's walk of the table, which tests the user against the
+/// defending type of the LAST drawn entry (its `i`) but sets the walked entry's: the source's own slip, kept.
+fn random_resistance(b: &mut Battle, table: &[(u8, u8, u8)], hit_type: u8, user_types: [u8; 2]) -> Option<u8> {
+    let count = table.len() + 1;
+    let mut i = 0usize;
+    for _ in 0..1000 {
+        loop {
+            i = usize::from(b.rng.next() % 128);
+            if i <= count {
+                break;
+            }
+        }
+        if let Some(&(atk, def, mul)) = table.get(i) {
+            if atk == hit_type && mul <= 5 && !user_types.contains(&def) {
+                return Some(def);
+            }
+        }
+    }
+    let last_def = table.get(i).map_or(0xFF, |e| e.1);
+    table
+        .iter()
+        .find(|&&(atk, _, mul)| atk != FORESIGHT && atk == hit_type && mul <= 5 && !user_types.contains(&last_def))
+        .map(|e| e.1)
+}
+
 fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot: usize) -> Result<Outcome, String> {
     let actor = r.actor;
     eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
@@ -1615,6 +1647,10 @@ fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot:
     if b.modern_details {
         modern_extra_boosts(b, actor, &move_id, before, &r.out);
     }
+    // HandleAction_ActionFinished (battle_main.c 4468-4469): the user's own record of what landed on it ends with
+    // its action (the user as the run left it: MAGIC COAT and SNATCH change it).
+    b.last_landed[r.actor] = None;
+    b.last_hit_type[r.actor] = 0;
     Ok(r.out)
 }
 
@@ -1913,6 +1949,23 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     // last_move, set at attackstring) takes the same mark at M4 (note 17).
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
+                        // The same step (4262-4280): the target's gLastHitBy (unless it fainted), and its
+                        // gLastLandedMoves and gLastHitByType when the move obeyed and had effect, else
+                        // MOVE_UNAVAILABLE. A move at its own user lands on the user, whose record its own
+                        // ActionFinished then clears, so only a move at the other side is kept.
+                        let at_user = data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER");
+                        let t = r.foe;
+                        if !at_user && t != r.actor {
+                            if b.mons[t].hp != 0 {
+                                b.last_hit_by[t] = Some(r.actor);
+                            }
+                            if r.obeys && r.out.result & NO_EFFECT == 0 {
+                                b.last_landed[t] = Some(r.move_id.clone());
+                                b.last_hit_type[t] = r.mv.move_type;
+                            } else {
+                                b.last_landed[t] = Some("MOVE_UNAVAILABLE".into());
+                            }
+                        }
                     }
                     // MOVEEND_SYNCHRONIZE_TARGET (4121-4125) and MOVEEND_SYNCHRONIZE_ATTACKER (4137-4141), the state
                     // going on.
@@ -3528,6 +3581,29 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     }
                 }
             }
+            // Cmd_settypetorandomresistance (7699-7752): no move landed on the user (or one without effect), or a
+            // two-turn move whose user is still between its turns, and it jumps (fails); else the user takes a type
+            // that resists the type that hit it (both its types), its name in gBattleTextBuff1, or it fails.
+            "settypetorandomresistance" => {
+                let landed = b.last_landed[actor].clone();
+                let two_turn = |m: &str| {
+                    data.moves.get(m).is_some_and(|mv| {
+                        matches!(mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE" | "EFFECT_BIDE")
+                    })
+                };
+                let fails = match landed.as_deref() {
+                    None | Some("MOVE_UNAVAILABLE") => true,
+                    Some(m) => two_turn(m) && b.last_hit_by[actor].is_some_and(|h| b.mons[h].status2 & (1 << 12) != 0),
+                };
+                let found = if fails { None } else { random_resistance(b, &type_table(data)?, b.last_hit_type[actor], b.mons[actor].types) };
+                match found {
+                    Some(ty) => {
+                        b.mons[actor].types = [ty, ty];
+                        r.buff1 = TYPE_SHORT_NAMES.get(usize::from(ty)).copied().unwrap_or("???").into();
+                    }
+                    None => jump(&mut r, arg(0))?,
+                }
+            }
             // Cmd_trysetsnatch (9160-9172): moving last it jumps (fails), else its steal is up for the rest of the turn.
             "trysetsnatch" => {
                 if !r.foe_moves_later {
@@ -3682,7 +3758,7 @@ const BUILT: &[&str] = &[
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
     // M3: DESTINY BOND, TAUNT, TORMENT, ENCORE.
-    "setdestinybond", "trysetgrudge", "tryimprison", "trysetmagiccoat", "setmagiccoattarget", "trysetsnatch", "snatchsetbattlers", "swapattackerwithtarget", "settaunt", "settorment", "trysetencore",
+    "setdestinybond", "trysetgrudge", "tryimprison", "trysetmagiccoat", "setmagiccoattarget", "trysetsnatch", "snatchsetbattlers", "swapattackerwithtarget", "settypetorandomresistance", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // Engine tail (D-308 4): ENDEAVOR, PAIN SPLIT.
@@ -5959,6 +6035,35 @@ old {:?}", new.log, old.log);
         run_move(&mut b2, &all, 0, 0).unwrap();
         run_move(&mut b2, &all, 1, 0).unwrap();
         assert!(b2.mons[1].hp > 0);
+    }
+
+    /// Engine tail: CONVERSION 2 (Cmd_settypetorandomresistance, gLastLandedMoves): with nothing landed it fails;
+    /// after the foe's TACKLE the user takes a type resisting NORMAL (ROCK, GHOST or STEEL) with FireRed's line;
+    /// its own action ending clears the record, so a second use fails.
+    #[test]
+    fn conversion_2_resists_the_last_hit() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_CONVERSION_2"), "{:?}", missing(&all, "MOVE_CONVERSION_2", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_CONVERSION_2"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.last_landed[0].as_deref(), Some("MOVE_TACKLE"), "{:?}", b.log);
+        assert_eq!(b.last_hit_by[0], Some(1));
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        let ty = b.mons[0].types;
+        assert!(ty[0] == ty[1] && [5, 7, 8].contains(&ty[0]), "{ty:?} {:?}", b.log);
+        let name = TYPE_SHORT_NAMES[usize::from(ty[0])];
+        assert!(b.log.iter().any(|l| *l == format!("RATTATA transformed into the {name} type!")), "{:?}", b.log);
+        assert_eq!(b.last_landed[0], None);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
     }
 
     /// Engine tail: SNATCH (Cmd_trysetsnatch, attackcanceler 876-887, BattleScript_SnatchedMove): moving last it

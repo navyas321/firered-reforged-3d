@@ -1898,6 +1898,15 @@ pub struct Battle {
     /// uses is taken and used by i instead).
     #[serde(default)]
     pub steal_move: [bool; 2],
+    /// gLastLandedMoves: the last move that landed on side i (MOVE_UNAVAILABLE as that name when one reached it
+    /// without effect), gLastHitByType its type, gLastHitBy who used it. Set at MOVEEND_UPDATE_LAST_MOVES, cleared
+    /// when side i's own action ends (HandleAction_ActionFinished) and when it comes in. CONVERSION 2 reads them.
+    #[serde(default)]
+    pub last_landed: [Option<String>; 2],
+    #[serde(default)]
+    pub last_hit_type: [u8; 2],
+    #[serde(default)]
+    pub last_hit_by: [Option<usize>; 2],
     #[serde(default)]
     pub wish_counter: [u8; 2],
     /// The name the line gives the one who wished (PREPARE_MON_NICK_WITH_PREFIX_BUFFER of wishMonId).
@@ -2208,6 +2217,9 @@ impl Battle {
             stockpile: [0; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
+            last_landed: [None, None],
+            last_hit_type: [0; 2],
+            last_hit_by: [None; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2302,6 +2314,9 @@ impl Battle {
             stockpile: [0; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
+            last_landed: [None, None],
+            last_hit_type: [0; 2],
+            last_hit_by: [None; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2384,6 +2399,9 @@ impl Battle {
             stockpile: [0; 2],
             bounce_move: [false; 2],
             steal_move: [false; 2],
+            last_landed: [None, None],
+            last_hit_type: [0; 2],
+            last_hit_by: [None; 2],
             wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
@@ -2948,6 +2966,10 @@ impl Battle {
         new.status2 = 0;
         new.status3 = 0;
         new.last_move = None;
+        // SwitchInClearSetData (battle_main.c 2398-2402): no move has landed on the newcomer.
+        self.last_landed[side] = None;
+        self.last_hit_type[side] = 0;
+        self.last_hit_by[side] = None;
         let other = &mut self.mons[side ^ 1];
         other.status2 &= !((1 << 26) | (1 << (16 + side)) | (0b111 << 13)); // ESCAPE_PREVENTION, INFATUATED_WITH, WRAPPED
         if self.sure_hit_by[side ^ 1] == Some(side) {
