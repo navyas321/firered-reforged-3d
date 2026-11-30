@@ -75,6 +75,53 @@ impl BattleData {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
+    /// MB-2 (D-303, EM-13a): this data with Modern's numbers for every move (power, accuracy, PP, type, priority:
+    /// battle::modern_numbers), what the engine reads when Modern's table is on. MOVE_NONE keeps its zeros; Err
+    /// names any other move the table lacks.
+    pub fn with_modern_numbers(&self) -> Result<Self, String> {
+        let mut out = self.clone();
+        for (id, mv) in &mut out.moves {
+            if id == "MOVE_NONE" {
+                continue;
+            }
+            let (power, accuracy, pp, move_type, priority) =
+                crate::battle::modern_numbers(id).ok_or_else(|| format!("{id}: not in Modern's table"))?;
+            // A move whose power its effect works out (RETURN, FRUSTRATION, ...): Modern's table gives 0, so the
+            // move keeps FireRed's (MB-8).
+            let power = if power == 0 && mv.power != 0 { mv.power } else { u32::from(power) };
+            (mv.power, mv.accuracy, mv.pp, mv.priority) = (power, accuracy.into(), pp.into(), priority);
+            // A type with no number yet (FAIRY's placeholder) keeps the move's own until MB-7 (D-308 1).
+            if let Some(move_type) = move_type {
+                mv.kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?.to_string();
+            }
+        }
+        // MB-7 (EM-15): Modern's type chart with FAIRY in gTypeEffectiveness's shape: every row but NORMAL and
+        // FIGHTING against GHOST, the TYPE_FORESIGHT separator, then those two (FORESIGHT lifts them, as in FireRed).
+        let chart = crate::battle::modern_table()["type_chart"].as_array().ok_or("no type chart in Modern's table")?;
+        let name = |t: &serde_json::Value| -> Result<String, String> {
+            t.as_u64().and_then(|t| crate::battle::TYPE_NAMES.get(t as usize)).map(|t| t.to_string()).ok_or_else(|| format!("type {t}"))
+        };
+        let mul = |m: u64| match m {
+            0 => "TYPE_MUL_NO_EFFECT",
+            5 => "TYPE_MUL_NOT_EFFECTIVE",
+            20 => "TYPE_MUL_SUPER_EFFECTIVE",
+            _ => "TYPE_MUL_NORMAL",
+        }
+        .to_string();
+        let (mut rows, mut lifted) = (Vec::new(), Vec::new());
+        for r in chart {
+            let row = [name(&r[0])?, name(&r[1])?, mul(r[2].as_u64().unwrap_or(10))];
+            if row[1] == "TYPE_GHOST" && (row[0] == "TYPE_NORMAL" || row[0] == "TYPE_FIGHTING") && row[2] == "TYPE_MUL_NO_EFFECT" {
+                lifted.push(row);
+            } else {
+                rows.push(row);
+            }
+        }
+        rows.push(["TYPE_FORESIGHT".into(), "TYPE_FORESIGHT".into(), "TYPE_MUL_NO_EFFECT".into()]);
+        rows.extend(lifted);
+        out.type_effectiveness = rows;
+        Ok(out)
+    }
     /// The script a move runs: its effect's.
     pub fn script_of(&self, move_name: &str) -> Option<&str> {
         let effect = &self.moves.get(move_name)?.effect;

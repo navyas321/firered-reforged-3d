@@ -5,6 +5,7 @@ pub mod actors;
 pub mod battle;
 pub mod battle_data;
 pub mod engine;
+pub mod engine_items;
 #[cfg(test)]
 mod engine_sweep;
 pub mod core;
@@ -13,6 +14,7 @@ pub mod field;
 pub mod free;
 pub mod learn;
 pub mod people_models;
+pub mod ma0;
 pub mod roam;
 pub mod starter;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;

@@ -149,6 +149,17 @@ impl Data {
             .find(|(method, at, _)| method == "EVO_LEVEL" && u16::from(level) >= *at)
             .map(|(_, _, into)| *into)
     }
+    /// GetEvolutionTargetSpecies(mon, EVO_MODE_NORMAL) for the methods built (level): none while it holds an item with
+    /// HOLD_EFFECT_PREVENT_EVOLVE, the EVERSTONE (pokemon.c 5044-5045; D-275), else level_evolution.
+    pub fn evolution_target(&self, mon: &Pokemon) -> Option<u16> {
+        let everstone = self
+            .items
+            .get(&mon.held_item)
+            .and_then(|i| i.fields.get("holdEffect"))
+            .and_then(serde_json::Value::as_str)
+            == Some("HOLD_EFFECT_PREVENT_EVOLVE");
+        if everstone { None } else { self.level_evolution(mon.species, mon.level) }
+    }
     pub fn trainer(&self, number: u16) -> Option<&Trainer> {
         self.trainers.get(&number.to_string())
     }
@@ -1461,6 +1472,18 @@ mod repel_tests {
 mod evolution_tests {
     use super::{Data, OtId, Pokemon, State};
 
+    /// Part 5c (D-275): an EVERSTONE holder does not evolve (GetEvolutionTargetSpecies, pokemon.c 5044-5045).
+    #[test]
+    fn an_everstone_holder_does_not_evolve() {
+        let data = Data::source();
+        let mut rng = super::Rng { state: 3, calls: 0 };
+        let mut mon = Pokemon::create(&data, &mut rng, data.ids["SPECIES_CHARMANDER"], 16, 31, None, OtId::Player, 1).unwrap();
+        assert_eq!(data.evolution_target(&mon), Some(data.ids["SPECIES_CHARMELEON"]));
+        mon.held_item = data.ids["ITEM_EVERSTONE"];
+        assert_eq!(data.evolution_target(&mon), None, "HOLD_EFFECT_PREVENT_EVOLVE");
+        mon.held_item = data.ids["ITEM_LEFTOVERS"];
+        assert_eq!(data.evolution_target(&mon), Some(data.ids["SPECIES_CHARMELEON"]));
+    }
     /// Every level evolution of the first 151 fires at its level and not one level before (BL-3010).
     #[test]
     fn every_kanto_level_evolution_fires_at_its_level() {

@@ -256,6 +256,49 @@ fn sweep_prints_where_the_engines_part() {
     }
 }
 
+/// A line as both rule sets can be compared: in capitals, without line breaks, the "Foe" / "Wild" / "Ally"
+/// prefixes, the fighters' names or numbers, spaces, hyphens, and without the damage today's rules add after a hit.
+fn plain(line: &str, mons: &[Mon; 2]) -> String {
+    let mut s = line.replace('\n', " ").to_uppercase();
+    for m in mons {
+        s = s.replace(&m.name.to_uppercase(), "NAME");
+    }
+    for prefix in ["FOE NAME", "WILD NAME", "ALLY NAME"] {
+        s = s.replace(prefix, "NAME");
+    }
+    // Every run of digits becomes one '#', so today's "12 damage" is cut as "5 damage" is.
+    let mut t = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            if !t.ends_with('#') {
+                t.push('#');
+            }
+        } else {
+            t.push(c);
+        }
+    }
+    let s = t;
+    // Move names and dots are spelt two ways ("SAND-ATTACK", "THUNDERSHOCK", "…"): spaces and hyphens go.
+    s.split(" # DAMAGE").next().unwrap_or("").replace('…', "...").replace([' ', '-'], "")
+}
+
+/// The first line of the engine's that today's rules do not say, and the ability that line names (the one that
+/// read it: the engine names an ability in the line it acts with), or "none named".
+fn first_new_line(today: &[String], engine: &[String], mons: &[Mon; 2], abilities: &[String]) -> (String, String) {
+    let said: std::collections::HashSet<String> = today.iter().map(|l| plain(l, mons)).collect();
+    let Some(line) = engine.iter().find(|l| !said.contains(&plain(l, mons))) else {
+        return ("(no new line)".into(), "none named".into());
+    };
+    let upper = line.replace('\n', " ").to_uppercase();
+    let ability = abilities
+        .iter()
+        .map(|a| a.trim_start_matches("ABILITY_").replace('_', " "))
+        .filter(|a| a != "NONE" && upper.contains(a.as_str()))
+        .max_by_key(|a| a.len())
+        .unwrap_or_else(|| "none named".into());
+    (line.replace('\n', " "), ability)
+}
+
 /// The first number that differs when the draws are left out (see `sweep_one_move_at_a_time`).
 fn first_difference_but_draws(old: &Numbers, new: &Numbers) -> Option<(&'static str, String)> {
     let mut new = new.clone();
@@ -296,6 +339,8 @@ fn sweep_one_move_at_a_time() {
     let harden_pp = data.moves[&harden].pp;
     // move -> (scenarios, partings by what -> (count, example))
     let mut by_move: BTreeMap<String, (u64, BTreeMap<String, (u64, Parting)>)> = BTreeMap::new();
+    // move -> the ability named by the first engine line today's rules do not say -> (count, that line)
+    let mut by_ability: BTreeMap<String, BTreeMap<String, (u64, String)>> = BTreeMap::new();
     let kinds = data.species.len();
     let mut turns_compared = 0u64;
     for attacker in 0..kinds {
@@ -312,6 +357,9 @@ fn sweep_one_move_at_a_time() {
                             entry.0 += 1;
                             let mut base = Battle::new(&data, seed);
                             base.flags = 3;
+                            // A wild foe: its one move drawn the same on both engines. A trainer's decisions differ
+                            // between the two by design (D-241), which would part every battle after it.
+                            base.is_wild = true;
                             let mut a = fighter(&data, attacker, level, 0);
                             a.moves = vec![mv.clone()];
                             a.pp = vec![data.moves[mv].pp];
@@ -355,6 +403,14 @@ fn sweep_one_move_at_a_time() {
                                     _ => first_difference_but_draws(&numbers(&old), &numbers(&new)).map(|(f, detail)| (format!("{f} differs"), detail)),
                                 };
                                 if let Some((what, detail)) = what {
+                                    let (line, mut ability) = first_new_line(&old.log, &new.log, &base.mons, &all.abilities);
+                                    // No ability named: say which are in play, as one may have drawn a number
+                                    // without a line on an earlier turn (a contact ability's miss, SHED SKIN's).
+                                    if ability == "none named" {
+                                        let names: Vec<String> = base.mons.iter().map(|m| all.abilities.get(usize::from(m.ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "))).collect();
+                                        ability = format!("none named (in play: {})", names.join(", "));
+                                    }
+                                    by_ability.entry(mv.clone()).or_default().entry(ability).or_insert((0, line)).0 += 1;
                                     let p = Parting { what: what.clone(), detail, setup, today: old.log.clone(), engine: new.log.clone() };
                                     entry.1.entry(what).or_insert((0, p)).0 += 1;
                                     break;
@@ -384,6 +440,13 @@ fn sweep_one_move_at_a_time() {
         let mine = if crate::engine::runs_today(&all, mv) { "" } else { "   (NOT ON THE ENGINE: today's rules against themselves)" };
         let on = engine_played.get(*mv).copied().unwrap_or(0);
         println!("{:<22} {n:>6} battles, {on:>6} on the engine, {bad:>6} part{mine}", mv.trim_start_matches("MOVE_"));
+        if let Some(named) = by_ability.get(*mv) {
+            let mut named: Vec<_> = named.iter().collect();
+            named.sort_by_key(|(_, (c, _))| std::cmp::Reverse(*c));
+            for (ability, (count, line)) in named {
+                println!("      {count:>6}  by the ability its first new engine line names: {ability}  (\"{line}\")");
+            }
+        }
         let mut kinds: Vec<_> = partings.iter().collect();
         kinds.sort_by_key(|(_, p)| std::cmp::Reverse(p.0));
         for (what, (count, p)) in kinds.iter().take(4) {
@@ -393,6 +456,164 @@ fn sweep_one_move_at_a_time() {
             println!("              engine: {}", p.engine.join(" | ").replace('\n', " "));
         }
     }
+}
+
+/// Proof 6, the soak (design section 4; gate line 5 at a small size, FireRed original only): random legal
+/// battles of released kinds with their own moves at random levels, wild or a trainer's, the player choosing at
+/// random among its moves with PP, fixed seeds, the new engine on, no window. None may panic or stop with an
+/// error, none may go on past 300 turns, and HP and PP stay in range. A side out of PP STRUGGLES (BL-3091), so
+/// that is no ending; the turns it happens in are counted. SOAK_BATTLES sets how many (default 2000).
+#[test]
+#[ignore = "by hand: the gate before M4 (proof 6)"]
+fn soak_firered_original() {
+    soak(false);
+}
+
+/// The soak over every move the engine claims: each fighter gets four of them at random (REFLECT, MIST, CHARGE,
+/// MINIMIZE, DISABLE... that no released kind knows yet).
+#[test]
+#[ignore = "by hand: the gate before M4 (proof 6)"]
+fn soak_every_engine_move() {
+    soak(true);
+}
+
+fn soak(every_move: bool) {
+    let mut data = battle::Data::source();
+    let known: std::collections::HashSet<String> = data.moves.keys().cloned().collect();
+    for s in &mut data.species {
+        s.moves.retain(|m| known.contains(m));
+    }
+    let data = data;
+    let all = BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+    crate::engine::load_for_tests(all.clone());
+    crate::engine::set_on(true);
+    let n: u32 = std::env::var("SOAK_BATTLES").ok().and_then(|s| s.parse().ok()).unwrap_or(2000);
+    // SOAK_TURNS: the turns a battle may take before it counts as stuck (default 300).
+    let max_turns: u32 = std::env::var("SOAK_TURNS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+    let mut longest = (0u32, 0u32);
+    // Legal teams: a kind with no move of today's data left (BEEDRILL's are all outside it) cannot battle.
+    let legal: Vec<usize> = (0..data.species.len()).filter(|k| !data.species[*k].moves.is_empty()).collect();
+    let mut claimed: Vec<String> = all.moves.keys().filter(|m| *m != "MOVE_NONE" && *m != battle::STRUGGLE && crate::engine::claims(&all, m, false)).cloned().collect();
+    claimed.sort();
+    let mut pick = battle::Rng { state: 0x50AC, calls: 0 };
+    let (mut won, mut no_pp, mut turns_played, mut on_engine) = (0u32, 0u32, 0u64, 0u32);
+    let mut faults: Vec<String> = Vec::new();
+    for i in 0..n {
+        let (k0, k1) = (legal[pick.next() as usize % legal.len()], legal[pick.next() as usize % legal.len()]);
+        let (l0, l1) = (5 + pick.next() % 46, 5 + pick.next() % 46);
+        let mut b = Battle::new(&data, 1000 + i);
+        b.flags = 3;
+        b.split = false;
+        b.is_wild = pick.next() & 1 == 0;
+        b.mons = [fighter(&data, k0, l0, pick.next() as usize), fighter(&data, k1, l1, pick.next() as usize)];
+        if every_move {
+            for m in &mut b.mons {
+                // Four different moves, as a Pokemon never knows one twice (GiveMoveToMon, pokemon.c 2225-2226).
+                m.moves.clear();
+                while m.moves.len() < 4 {
+                    let id = &claimed[pick.next() as usize % claimed.len()];
+                    if !m.moves.contains(id) {
+                        m.moves.push(id.clone());
+                    }
+                }
+                m.pp = m.moves.iter().map(|id| all.moves[id].pp as u8).collect();
+            }
+        }
+        // The engine really plays it: every move claimed and both abilities built whole (D-222).
+        if b.mons.iter().all(|m| m.moves.iter().all(|id| crate::engine::claims(&all, id, b.split))) && crate::engine::abilities_whole(&b) {
+            on_engine += 1;
+        }
+        let max_pp: [Vec<u8>; 2] = [b.mons[0].pp.clone(), b.mons[1].pp.clone()];
+        let setup = format!("#{i}: {} Lv{l0} {:?} against {} Lv{l1} {:?} ({})", data.species[k0].name, b.mons[0].moves, data.species[k1].name, b.mons[1].moves, if b.is_wild { "wild" } else { "trainer" });
+        let mut ended = false;
+        let mut turn = 0;
+        while turn < max_turns {
+            turn += 1;
+            if let Some(w) = b.winner {
+                won += 1;
+                ended = true;
+                if turn > longest.1 {
+                    longest = (i, turn);
+                }
+                // The loser is the one with no HP left; 2 is an escape (TELEPORT, running), both still standing.
+                let consistent = match w {
+                    0 => b.mons[1].hp == 0 && b.mons[0].hp > 0,
+                    1 => b.mons[0].hp == 0,
+                    2 => b.fled && b.mons.iter().all(|m| m.hp > 0),
+                    _ => false,
+                };
+                if !consistent {
+                    faults.push(format!("{setup}: winner {w} but HP {} / {}", b.mons[0].hp, b.mons[1].hp));
+                }
+                break;
+            }
+            let usable: Vec<usize> = (0..b.mons[0].moves.len()).filter(|s| b.mons[0].pp[*s] > 0).collect();
+            if usable.is_empty() || b.mons[1].pp.iter().all(|p| *p == 0) {
+                no_pp += 1;
+            }
+            let slot = if usable.is_empty() { 0 } else { usable[pick.next() as usize % usable.len()] };
+            turns_played += 1;
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.play(&data, slot))) {
+                Err(_) => {
+                    faults.push(format!("{setup}: panicked"));
+                    ended = true;
+                    break;
+                }
+                // DISABLE, TORMENT or TAUNT can shut off the slot drawn: the player chooses again, as in the game.
+                Ok(Err(e)) if e.ends_with("is disabled!") || e.ends_with("the TORMENT!") || e.ends_with("after the TAUNT!") => {}
+                Ok(Err(e)) => {
+                    faults.push(format!("{setup}: {e}"));
+                    ended = true;
+                    break;
+                }
+                Ok(Ok(())) => {}
+            }
+            for side in 0..2 {
+                let m = &b.mons[side];
+                if m.hp > m.stats[0] || m.pp.iter().zip(&max_pp[side]).any(|(p, max)| p > max) {
+                    faults.push(format!("{setup}: side {side} out of range: HP {}/{} PP {:?} of {:?}", m.hp, m.stats[0], m.pp, max_pp[side]));
+                }
+            }
+            if b.winner.is_none() && b.mons.iter().any(|m| m.hp == 0) {
+                faults.push(format!("{setup}: a side at 0 HP and no winner"));
+                ended = true;
+                break;
+            }
+        }
+        if !ended {
+            faults.push(format!("{setup}: still going after {max_turns} turns"));
+        }
+    }
+    crate::engine::set_on(false);
+    println!(
+        "
+=== soak ({}), FireRed original, new engine: {n} battles, {on_engine} played by the engine, {turns_played} turns; {won} won, {no_pp} turns with a side out of PP; {} faults ===",
+        if every_move { "every move the engine claims" } else { "the released moves" },
+        faults.len()
+    );
+    println!("  the longest battle: #{} with {} turns", longest.0, longest.1);
+    for f in faults.iter().take(30) {
+        println!("  {f}");
+    }
+    assert_eq!(on_engine, n, "every battle must be the engine's");
+    assert!(faults.is_empty(), "{} faults, the first: {:?}", faults.len(), faults.first());
+}
+
+/// The attribution reads the engine's first line that today's rules do not say, prefixes, names, numbers and
+/// today's damage aside, and names the longest ability in it.
+#[test]
+fn a_parting_names_the_ability_of_its_first_new_line() {
+    let data = battle::Data::source();
+    let index = |n: &str| data.species.iter().position(|s| s.name == n).unwrap();
+    let mons = [fighter(&data, index("Rattata"), 12, 0), fighter(&data, index("Pidgey"), 12, 0)];
+    let abilities: Vec<String> = ["ABILITY_NONE", "ABILITY_STATIC", "ABILITY_POISON_POINT", "ABILITY_POISON"].iter().map(|s| s.to_string()).collect();
+    let today = vec!["Rattata used TACKLE! 123 damage".to_string()];
+    assert_eq!(plain("Rattata used TACKLE! 12 damage - critical hit!", &mons), plain("RATTATA used TACKLE!", &mons));
+    let engine = vec!["RATTATA used TACKLE!".to_string(), "Wild PIDGEY's POISON POINT\npoisoned RATTATA!".to_string()];
+    let (line, ability) = first_new_line(&today, &engine, &mons, &abilities);
+    assert_eq!((line.as_str(), ability.as_str()), ("Wild PIDGEY's POISON POINT poisoned RATTATA!", "POISON POINT"));
+    let (_, none) = first_new_line(&today, &engine[..1], &mons, &abilities);
+    assert_eq!(none, "none named");
 }
 
 /// The comparison itself is trustworthy: a turn played twice on the same engine never parts, and a change made

@@ -28,6 +28,12 @@ pub fn enable(data: BattleData) {
     let _ = DATA.set(data);
     ON.store(true, std::sync::atomic::Ordering::Relaxed);
 }
+/// Tests only: the data loaded and the global switch left alone (each test turns the engine on for its own
+/// thread with `set_on`, so tests running side by side never see it on).
+#[cfg(test)]
+pub fn load_for_tests(data: BattleData) {
+    let _ = DATA.set(data);
+}
 /// The engine's data while it is on.
 pub fn active() -> Option<&'static BattleData> {
     let on = TEST_ON.with(|t| t.get()).unwrap_or_else(|| ON.load(std::sync::atomic::Ordering::Relaxed));
@@ -62,11 +68,18 @@ pub const DOESNT_AFFECT_FOE: u8 = 1 << 3;
 pub const ONE_HIT_KO: u8 = 1 << 4;
 pub const FAILED: u8 = 1 << 5;
 pub const FOE_ENDURED: u8 = 1 << 6;
+/// MOVE_RESULT_FOE_HUNG_ON: FOCUS BAND held the target at 1 HP.
+pub const FOE_HUNG_ON: u8 = 1 << 7;
+/// resultmessage's mark for FOCUS BAND's script (not a string id).
+const FOCUS_BAND: &str = "FOCUS_BAND";
 /// MOVE_RESULT_NO_EFFECT.
 pub const NO_EFFECT: u8 = MISSED | DOESNT_AFFECT_FOE | FAILED;
 
 /// FireRed's move effects a hit can carry (include/constants/battle.h), as far as M3 has built them.
 const BUILT_EFFECTS: &[(&str, u8)] = &[
+    ("MOVE_EFFECT_REMOVE_PARALYSIS", 36),
+    ("MOVE_EFFECT_PREVENT_ESCAPE", 32),
+    ("MOVE_EFFECT_NIGHTMARE", 33),
     ("MOVE_EFFECT_SLEEP", 1),
     ("MOVE_EFFECT_POISON", 2),
     ("MOVE_EFFECT_BURN", 3),
@@ -102,16 +115,21 @@ fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
 
 /// The end of Cmd_adjustnormaldamage, adjustnormaldamage2 (no FALSE SWIPE check) and adjustsetdamage: a hit that
 /// would faint the target leaves it 1 HP for FALSE SWIPE or ENDURE (MOVE_RESULT_FOE_ENDURED), not behind a
-/// substitute. FOCUS BAND waits for held items in battle.
-fn hang_on(b: &Battle, r: &mut Run, false_swipe: bool) {
+/// substitute. A target's built FOCUS BAND draws Random() % 100 first, only for a holder and even behind a substitute
+/// (battle_script_commands.c 1596-1613), and holds it at 1 HP below its param (MOVE_RESULT_FOE_HUNG_ON, ENDURE first).
+fn hang_on(b: &mut Battle, data: &BattleData, r: &mut Run, false_swipe: bool) {
+    let band = built_held(b, data, r.foe).filter(|h| crate::engine_items::holds_focus_band(Some(h)));
+    let banded = band.is_some_and(|h| crate::engine_items::focus_band(&h, b.rng.next() % 100));
     let t = &b.mons[r.foe];
     if t.status2 & (1 << 24) == 0
-        && ((false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE") || b.endured[r.foe])
+        && ((false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE") || b.endured[r.foe] || banded)
         && i64::from(t.hp) <= r.damage
     {
         r.damage = i64::from(t.hp) - 1;
         if b.endured[r.foe] {
             r.out.result |= FOE_ENDURED;
+        } else if banded {
+            r.out.result |= FOE_HUNG_ON;
         }
     }
 }
@@ -129,6 +147,8 @@ const STATUS3_MUDSPORT: u32 = 1 << 16;
 const STATUS3_WATERSPORT: u32 = 1 << 17;
 /// STATUS2_FORESIGHT (include/constants/battle.h).
 const STATUS2_FORESIGHT: u32 = 1 << 29;
+const STATUS2_DESTINY_BOND: u32 = 1 << 25;
+const STATUS2_TORMENT: u32 = 1 << 31;
 /// TYPE_FORESIGHT in gTypeEffectiveness: the entries after it are skipped for a target under FORESIGHT.
 const FORESIGHT: u8 = 0xFE;
 /// gTypeEffectiveness in its order from FireRed's data (tools/import_battle_all.py reads it from battle_main.c):
@@ -423,6 +443,14 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (69, "ROCK HEAD: battle_scripts_1.s 3901 (the recoil script's jumpifability)"),
     (75, "SHELL ARMOR: battle_script_commands.c 1196 (critcalc)"),
     (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
+    (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
+    (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
+    (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (YAWN not built: nobody can be drowsy; build both with it), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
+    (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (not built)"),
+    (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463)"),
+    (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386"),
+    (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
+    (50, "RUN AWAY: battle_main.c 3015 (IsRunningFromBattleImpossible), 4246 (TryRunFromBattle)"),
     (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE)"),
     (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
     (38, "POISON POINT: battle_util.c 2020 (ABILITYEFFECT_ON_DAMAGE)"),
@@ -435,18 +463,27 @@ pub fn abilities_whole(b: &Battle) -> bool {
     b.mons.iter().all(|m| ABILITIES_WHOLE.iter().any(|(a, _)| *a == m.ability))
 }
 
+/// The battle gate (BATTLE-every-move-in-one-go.md 5c; D-222 for abilities, D-275 for held items): a battle is the
+/// engine's only when every fighter's ability is whole and every held item's effect is built (no item and
+/// HOLD_EFFECT_NONE count as built). Otherwise today's rules play it, so the engine never plays one it would get wrong.
+pub fn battle_whole(b: &Battle) -> bool {
+    abilities_whole(b) && DATA.get().is_none_or(|all| b.mons.iter().all(|m| crate::engine_items::built(mon_held(all, m).as_ref())))
+}
+
 /// D-223: whether the engine plays `move_id` in a battle: its whole script built (runs_today) and, under the
-/// split, a row in the category table (battle::category). A move with no row is not the engine's under the
-/// split, so it is never played as special by default; the full table comes with Q-5's data.
+/// split, a category in Modern's table (battle::category, data/modern.json since MB-1). Every FireRed move but
+/// MOVE_NONE has one there, the status moves (SPLASH among them, BL-3115) as Status, so under the split every
+/// move the engine has built is the engine's; a move the table lacks is not, and is never played as special.
 pub fn claims(data: &BattleData, move_id: &str, split: bool) -> bool {
     runs_today(data, move_id) && (!split || battle::category(move_id).is_some())
 }
 
-/// The physical-or-special question on the engine's path: under the split a move with no category row is an
-/// error (D-223), never a silent "special"; without the split, the type (IS_TYPE_PHYSICAL).
+/// The physical-or-special question on the engine's path: under the split a move with no category in Modern's
+/// table stops the battle by its name (D-223, D-303 MB-1), never a silent "special"; without the split, the type
+/// (IS_TYPE_PHYSICAL).
 fn physical(b: &Battle, r: &Run) -> Result<bool, String> {
     if b.split && r.mv.category.is_none() {
-        return Err(format!("{}: no category row under the split (D-223)", r.move_id));
+        return Err(format!("{}: no category in Modern's table under the split (D-223)", r.move_id));
     }
     Ok(battle::is_physical(b.split, &r.mv))
 }
@@ -469,21 +506,29 @@ fn species_of<'a>(data: &'a BattleData, m: &battle::Mon) -> Option<&'a std::coll
 /// (sBATTLER that foe, for the ability's line); 1 it is wrapped, kept from escaping or rooted, or it is the first
 /// battle.
 fn running_impossible(b: &Battle, r: &mut Run, side: usize) -> usize {
+    let (kind, by) = run_impossible(b, side);
+    if let Some(foe) = by {
+        r.scr = foe;
+    }
+    kind
+}
+/// `running_impossible` without a script run: the answer and the foe whose ability stops it (the RUN choice
+/// asks it too, battle_main.c 3246).
+pub fn run_impossible(b: &Battle, side: usize) -> (usize, Option<usize>) {
     let (me, foe) = (&b.mons[side], &b.mons[side ^ 1]);
     if me.always_run {
-        return 0;
+        return (0, None);
     }
     if foe.ability == 23
         || (foe.ability == 71 && me.ability != 26 && !me.types.contains(&2))
         || (foe.ability == 42 && me.types.contains(&8))
     {
-        r.scr = side ^ 1;
-        return 2;
+        return (2, Some(side ^ 1));
     }
     if me.status2 & ((1 << 26) | (0b111 << 13)) != 0 || me.status3 & STATUS3_ROOTED != 0 || b.flags & 2 == 0 {
-        return 1;
+        return (1, None);
     }
-    0
+    (0, None)
 }
 
 /// A battler's friendship: the party Pokémon's own, or its kind's base friendship (gBaseStats[].friendship) for
@@ -512,6 +557,9 @@ fn status2_bits(arg: &str) -> Option<u32> {
         "STATUS2_SUBSTITUTE" => Some(1 << 24),
         "STATUS2_CONFUSION" => Some(7),
         "STATUS2_MULTIPLETURNS" => Some(1 << 12),
+        "STATUS2_FOCUS_ENERGY" => Some(1 << 20),
+        "STATUS2_ESCAPE_PREVENTION" => Some(1 << 26),
+        "STATUS2_NIGHTMARE" => Some(1 << 27),
         _ => None,
     }
 }
@@ -544,7 +592,7 @@ fn args_built(op: &str, args: &[String]) -> bool {
             compare(a(0), 0, 0).is_some()
                 && ((a(1) == "gHitMarker" && bits_of(a(2), hit_marker_bit).is_some()) || (a(1) == "gBattleMoveDamage" && (a(2) == "NULL" || a(2).parse::<i64>().is_ok())))
         }
-        "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER"),
+        "addbyte" => matches!(a(0), "sMULTIHIT_STRING + 4" | "gBattleCommunication" | "sBATTLER" | "gBattlerTarget"),
         "jumpifbytenotequal" => matches!(a(0), "gBattleCommunication" | "sBATTLER") && a(1) == "gBattlersCount",
         "setword" => a(0) == "gBattleMoveDamage" && a(1).parse::<i64>().is_ok(),
         "jumpifnostatus3" => matches!(a(0), "BS_TARGET" | "BS_ATTACKER") && status3_bits(a(1)).is_some(),
@@ -614,6 +662,8 @@ struct Run {
     buff2: String,
     /// gBattleScripting.battler.
     scr: usize,
+    /// gLastUsedItem's name (B_LAST_ITEM): the held item whose script runs (D-275).
+    last_item: String,
     /// gSpecialStatuses[].statLowered: an ability's "prevents stat loss" said once a move.
     stat_lowered: [bool; 2],
     /// gMultiHitCounter, the hits shown in "Hit N time(s)!" and sMULTIHIT_EFFECT.
@@ -632,6 +682,8 @@ struct Run {
     /// taken in this action only (SpecialStatusesClear after each action, battle_main.c 4457), which
     /// TARGET_TURN_DAMAGED reads; b.physical_dmg / special_dmg are gProtectStructs', kept the whole turn.
     damaged: [bool; 2],
+    /// gBattleStruct->synchronizeMoveEffect: the effect SetMoveEffect last gave with HITMARKER_SYNCHRONISE_EFFECT.
+    sync_effect: u8,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
     /// gDynamicBasePower: the move's power for this use when a command set it (ROLLOUT, FURY CUTTER), else 0.
@@ -653,6 +705,13 @@ struct Run {
     /// gBattleStruct->atkCancellerTracker: the next AtkCanceller step (it goes on from there when a step's
     /// script returns to attackcanceler).
     canceller: u8,
+    /// MB-3 (b.modern_formula): what typecalc found, for adjustnormaldamage to apply after the random factor in the
+    /// newest games' order: the same-type bonus, the type's doublings (or halvings, below 0), the screen.
+    modern_stab: bool,
+    modern_steps: i32,
+    modern_screen: bool,
+    /// MB-6: a burned user's physical hit, its ATTACK cut applied after the type (modern_final).
+    modern_burn: bool,
 }
 
 /// B_MSG_TURN1_* (include/constants/battle_string_ids.h).
@@ -668,7 +727,7 @@ fn twoturn_value(arg: &str) -> Option<usize> {
 /// for a plain reason each: nobody can be in the air, underground or underwater, behind a substitute or charging
 /// until those moves are built, and passive damage, damage tracking, a grudge and the wake-up clear belong to
 /// end-of-turn and status scripts still to come.
-const HIT_MARKERS: [&str; 14] = [
+const HIT_MARKERS: [&str; 16] = [
     "HITMARKER_ATTACKSTRING_PRINTED",
     "HITMARKER_NO_PPDEDUCT",
     "HITMARKER_ALLOW_NO_PP",
@@ -685,6 +744,10 @@ const HIT_MARKERS: [&str; 14] = [
     // A status given by an ability (a contact ability through BattleScript_ApplySecondaryEffect): SHIELD DUST and
     // SAFEGUARD do not stop it, and its line names the ability (B_MSG_STATUSED_BY_ABILITY).
     "HITMARKER_STATUS_ABILITY_EFFECT",
+    // A poison, toxic, burn or paralysis was just given (SetMoveEffect 2376-2386): SYNCHRONIZE may pass it back.
+    "HITMARKER_SYNCHRONISE_EFFECT",
+    // The target's DESTINY BOND is armed by this move (TrySetDestinyBondToHappen): its faint takes the user too.
+    "HITMARKER_DESTINYBOND",
 ];
 fn hit_marker_bit(name: &str) -> Option<u32> {
     HIT_MARKERS.iter().position(|n| *n == name).map(|i| 1 << i)
@@ -723,15 +786,40 @@ fn immunity_cure(b: &mut Battle) -> Option<(usize, &'static str)> {
             _ => None,
         };
         if let Some((word, kind)) = cure {
+            let ability = m.ability;
             match kind {
                 1 => m.status = 0,
                 2 => m.status2 &= !7,
                 _ => m.status2 &= !0xf_0000,
             }
+            // Called with battler 0 (battle_script_commands.c 4132): the record goes to battler 0 (2421-2422).
+            record_ability(b, 0, ability);
             return Some((side, word));
         }
     }
     None
+}
+
+/// ABILITYEFFECT_SYNCHRONIZE and _ATK_SYNCHRONIZE (battle_util.c 2185-2216), at MOVEEND_SYNCHRONIZE_TARGET (the
+/// target, `attacker` false) and MOVEEND_SYNCHRONIZE_ATTACKER: a SYNCHRONIZE holder that was just given a poison,
+/// burn or paralysis gives it back (a toxic as a poison) through BattleScript_SynchronizeActivates, a primary
+/// effect with the ability's marker; the marker of what was given is spent.
+fn synchronize(b: &mut Battle, r: &mut Run, attacker: bool) -> bool {
+    let holder = if attacker { r.actor } else { r.foe };
+    let bit = hit_marker_bit("HITMARKER_SYNCHRONISE_EFFECT").unwrap_or(0);
+    if b.mons[holder].ability != 28 || r.hit_marker & bit == 0 {
+        return false;
+    }
+    r.hit_marker &= !bit;
+    let mut effect = r.sync_effect & !(AFFECTS_USER | CERTAIN);
+    if effect == 6 {
+        effect = 2;
+    }
+    r.effect = if attacker { effect } else { effect | AFFECTS_USER };
+    r.scr = holder;
+    r.hit_marker |= hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
+    record_ability(b, holder, 28);
+    true
 }
 
 /// Cmd_moveend's cases (include/constants/battle_script_commands.h).
@@ -748,6 +836,10 @@ const MOVEEND_COUNT: u8 = 17;
 
 /// The status1 bits jumpifstatus can test.
 fn status1_bits(arg: &str) -> Option<u32> {
+    // A mask of several, "A | B" (FACADE's).
+    if arg.contains('|') {
+        return arg.split('|').map(str::trim).try_fold(0, |all, one| Some(all | status1_bits(one)?));
+    }
     Some(match arg {
         "STATUS1_SLEEP" => 7,
         "STATUS1_POISON" => 1 << 3,
@@ -770,6 +862,7 @@ fn result_flag(arg: &str) -> Option<u8> {
         "MOVE_RESULT_DOESNT_AFFECT_FOE" => DOESNT_AFFECT_FOE,
         "MOVE_RESULT_FAILED" => FAILED,
         "MOVE_RESULT_FOE_ENDURED" => 1 << 6,
+        "MOVE_RESULT_FOE_HUNG_ON" => 1 << 7,
         "MOVE_RESULT_NO_EFFECT" => NO_EFFECT,
         _ => return None,
     })
@@ -831,12 +924,17 @@ fn line(b: &Battle, data: &BattleData, text: &str, r: &Run) -> String {
         .replace("{B_DEF_PREFIX3}", if foe == 0 { "Ally" } else { "Foe" })
         .replace("{B_SCR_ACTIVE_NAME_WITH_PREFIX}", &name(r.scr))
         .replace("{B_SCR_ACTIVE_ABILITY}", &ability(r.scr))
+        .replace("{B_LAST_ITEM}", &r.last_item)
         .replace("{B_CURRENT_MOVE}", &move_name)
+        .replace("{B_ACTIVE_NAME_WITH_PREFIX}", &name(actor))
         .replace("{B_BUFF1}", status_word(&r.buff1).unwrap_or(&r.buff1))
         .replace("{B_BUFF2}", &r.buff2)
         .replace("\\n", " ")
         .replace("\\l", " ")
         .replace("\\p", " ")
+        // A line ending in a page break ("is disabled!\p") ends there.
+        .trim_end()
+        .to_string()
 }
 
 /// Shows a FireRed line. One with a placeholder the engine does not fill yet stops the move, named.
@@ -851,10 +949,21 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
     Ok(())
 }
 
+/// TrySetDestinyBondToHappen (battle_script_commands.c 7910-7919): a target under DESTINY BOND on the other side
+/// arms HITMARKER_DESTINYBOND (no GRUDGE is built). From JumpIfMoveFailed (913-929) only when the move had effect.
+fn arm_destiny_bond(b: &Battle, r: &mut Run, only_with_effect: bool) {
+    if only_with_effect && r.out.result & NO_EFFECT != 0 {
+        return;
+    }
+    if b.mons[r.foe].status2 & STATUS2_DESTINY_BOND != 0 && r.foe != r.actor {
+        r.hit_marker |= hit_marker_bit("HITMARKER_DESTINYBOND").unwrap_or(0);
+    }
+}
+
 /// AtkCanceller_UnableToUseMove (battle_util.c), its steps in order, from where the last one left off. A step that
 /// stops the move sends the script to its own; asleep-but-waking, a thaw and confusion without a hit come back to
 /// attackcanceler (BattleScriptPushCursor) and the next step. Not built yet, as nothing can set them: DISABLE,
-/// TAUNT, IMPRISON, love, a Pokémon Tower GHOST, and the flags step's DESTINY BOND and GRUDGE.
+/// TAUNT, IMPRISON, a Pokémon Tower GHOST, and the flags step's DESTINY BOND and GRUDGE.
 fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then> {
     const END: u8 = 15;
     let a = r.actor;
@@ -863,6 +972,9 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
         r.canceller += 1;
         let mon = &mut b.mons[a];
         match step {
+            // CANCELLER_FLAGS (battle_util.c 1260-1264): the user's DESTINY BOND ends as it moves again (GRUDGE is
+            // not built).
+            0 => mon.status2 &= !STATUS2_DESTINY_BOND,
             // CANCELLER_ASLEEP: an UPROAR wakes it (not SOUNDPROOF), else one turn less (EARLY BIRD two).
             1 if mon.status & 7 != 0 => {
                 let uproar = mon.ability != 43 && b.mons.iter().any(|m| m.status2 & 0x70 != 0);
@@ -891,7 +1003,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
             }
             // CANCELLER_FROZEN: four in five stays frozen (a thawing move waits for the THAW step); else thaws.
             2 if mon.status & (1 << 5) != 0 => {
-                if b.rng.next() % 5 != 0 {
+                if b.rng.told("onBeforeMove:1/5", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % 5 != 0 {
                     if r.mv.effect != "EFFECT_THAW_HIT" {
                         r.hit_marker |= hit_marker_bit("HITMARKER_NO_ATTACKSTRING").unwrap_or(0);
                         return Some(Then::Goto("BattleScript_MoveUsedIsFrozen"));
@@ -923,6 +1035,19 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 cancel_multi(b, a);
                 return Some(Then::Goto("BattleScript_MoveUsedFlinched"));
             }
+            // CANCELLER_DISABLED (battle_util.c 1373-1384): the disabled move stops with "is disabled!".
+            6 if b.disabled_move[a].as_deref() == Some(r.move_id.as_str()) => {
+                r.scr = a;
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::Goto("BattleScript_MoveUsedIsDisabled"));
+            }
+            // CANCELLER_TAUNTED (battle_util.c 1385-1394): a move without power stops ("can't use X after the TAUNT!").
+            7 if b.taunt_timer[a] != 0 && r.mv.power == 0 => {
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::Goto("BattleScript_MoveUsedIsTaunted"));
+            }
             // CANCELLER_CONFUSED: one turn less; still confused, half the time it hits itself (POUND's power 40 at
             // itself, the random multiplier in the script).
             9 if mon.status2 & 7 != 0 => {
@@ -930,7 +1055,17 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 if mon.status2 & 7 == 0 {
                     return Some(Then::CursorCall("BattleScript_MoveUsedIsConfusedNoMore"));
                 }
-                if b.rng.next() & 1 != 0 {
+                // MA-0: a told value is what the simulator's chance call returns. Its generation 3 confusion (gen4
+                // conditions.ts 74, inherited) is `if (this.randomChance(1, 2)) return;`: true moves, false hits itself,
+                // as FireRed's odd roll moves (CANCELLER_CONFUSED, Random() & 1). So true -> 1 here (review F1).
+                // MB-6 with Modern's status rules: it hurts itself one time in three (Showdown conditions.ts confusion,
+                // randomChance(33, 100): true hurts), so it moves on a draw of 33 to 99 out of 100.
+                let moves = if b.modern_status {
+                    b.rng.told("onBeforeMove:33/100", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 >= 33
+                } else {
+                    b.rng.told("onBeforeMove:1/2", |v| u16::from(v.as_bool().unwrap_or(true))) & 1 != 0
+                };
+                if moves {
                     r.chooser = 0;
                     return Some(Then::CursorCall("BattleScript_MoveUsedIsConfused"));
                 }
@@ -942,9 +1077,20 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 return Some(Then::Goto("BattleScript_MoveUsedIsConfused"));
             }
             // CANCELLER_PARALYSED: one in four (its script ends a locked move).
-            10 if mon.status & (1 << 6) != 0 && b.rng.next() % 4 == 0 => {
+            10 if mon.status & (1 << 6) != 0 && b.rng.told("onBeforeMove:1/4", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % 4 == 0 => {
                 b.unable[a] = true;
                 return Some(Then::Goto("BattleScript_MoveUsedIsParalyzed"));
+            }
+            // CANCELLER_IN_LOVE (battle_util.c 1463-1482): "is in love with X!", then half the time "immobilized by
+            // love!" and the move ends (a locked move with it); else the move goes on.
+            12 if mon.status2 & 0xf_0000 != 0 => {
+                r.scr = ((mon.status2 & 0xf_0000) >> 16).trailing_zeros() as usize;
+                if b.rng.next() & 1 != 0 {
+                    return Some(Then::CursorCall("BattleScript_MoveUsedIsInLove"));
+                }
+                b.unable[a] = true;
+                cancel_multi(b, a);
+                return Some(Then::PushGoto("BattleScript_MoveUsedIsInLoveCantAttack".into(), "BattleScript_MoveUsedIsInLove"));
             }
             // CANCELLER_BIDE: a turn less; still storing ("is storing energy!"); at the end, twice the damage
             // taken back at whoever gave it, or "But it failed!" when there was none.
@@ -975,16 +1121,53 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
 
 /// Cmd_critcalc: FOCUS ENERGY counts two, a high-critical move effect one, into sCriticalHitChance (16, 8, 4, 3,
 /// 2); BATTLE ARMOR and SHELL ARMOR are tested before the draw, the first battle's gate after it. No Pokémon holds
-/// an item in a battle yet, so SCOPE LENS, LUCKY PUNCH and STICK add nothing.
-fn critcalc(b: &mut Battle, r: &Run) -> bool {
-    const CHANCE: [u16; 5] = [16, 8, 4, 3, 2];
+/// an item in a battle yet, so SCOPE LENS, LUCKY PUNCH and STICK add nothing. MB-4 (b.modern_crit): the same stages
+/// into the newest games' chances, 1/24, 1/8, 1/2 and always from stage 3 (Showdown battle-actions.ts critMult
+/// [0, 24, 8, 2, 1], the ratio one above the stage, clamped at 4); the draw is made either way.
+fn critcalc(b: &mut Battle, r: &Run, item: u8) -> bool {
+    const FIRERED: [u16; 5] = [16, 8, 4, 3, 2];
+    const MODERN: [u16; 4] = [24, 8, 2, 1];
+    let table: &[u16] = if b.modern_crit { &MODERN } else { &FIRERED };
     let focus = b.mons[r.actor].status2 & (1 << 20) != 0;
     let high = matches!(r.mv.effect.as_str(), "EFFECT_HIGH_CRITICAL" | "EFFECT_SKY_ATTACK" | "EFFECT_BLAZE_KICK" | "EFFECT_POISON_TAIL");
-    let chance = (2 * usize::from(focus) + usize::from(high)).min(CHANCE.len() - 1);
+    // The attacker's held item's stages (SCOPE LENS, LUCKY PUNCH, STICK; battle_script_commands.c 1189-1191, D-275).
+    let chance = (2 * usize::from(focus) + usize::from(high) + usize::from(item)).min(table.len() - 1);
     if matches!(b.mons[r.foe].ability, 4 | 75) {
         return false;
     }
-    b.rng.next() % CHANCE[chance] == 0 && b.flags & 1 != 0
+    b.rng.told("crit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 1 }) % table[chance] == 0 && b.flags & 1 != 0
+}
+
+/// `dealt * num / den` rounded to the nearest, a half up (JavaScript's Math.round on a positive number).
+fn round_share(dealt: u16, num: i64, den: i64) -> i64 {
+    (2 * i64::from(dealt) * num + den) / (2 * den)
+}
+
+/// MB-5: the newest games' recoil (Showdown battle-actions.ts applyRecoilDamage, at least 1): STRUGGLE a quarter of
+/// the user's most HP; DOUBLE-EDGE and the other third-share moves 33/100 of what the hit took (moves.ts recoil
+/// [33, 100]); TAKE DOWN and the other quarter-share moves 1/4; each rounded to the nearest.
+fn recoil_share(move_id: &str, effect: u8, dealt: u16, max_hp: u16) -> i64 {
+    let share = if move_id == battle::STRUGGLE {
+        round_share(max_hp, 1, 4)
+    } else if effect == 38 {
+        round_share(dealt, 33, 100)
+    } else {
+        round_share(dealt, 1, 4)
+    };
+    share.max(1)
+}
+
+/// MB-7 (b.modern_types): a move the newest types make no effect on its target (Showdown's powder immunity of GRASS,
+/// moves.ts flags powder: SLEEP POWDER, STUN SPORE, POISON POWDER, SPORE, COTTON SPORE; and ELECTRIC's to paralysis
+/// for a move that only paralyses: THUNDER WAVE, STUN SPORE, GLARE; and GHOST's to being held: MEAN LOOK, BLOCK, SPIDER WEB).
+fn modern_immune(b: &Battle, r: &Run) -> bool {
+    if !b.modern_types || r.foe == r.actor {
+        return false;
+    }
+    let types = b.mons[r.foe].types;
+    let powder = matches!(r.move_id.as_str(), "MOVE_SLEEP_POWDER" | "MOVE_STUN_SPORE" | "MOVE_POISON_POWDER" | "MOVE_SPORE" | "MOVE_COTTON_SPORE");
+    // GHOST cannot be held by MEAN LOOK, BLOCK or SPIDER WEB (EFFECT_MEAN_LOOK; the simulator answers -immune).
+    (powder && types.contains(&12)) || (r.mv.effect == "EFFECT_PARALYZE" && types.contains(&13)) || (r.mv.effect == "EFFECT_MEAN_LOOK" && types.contains(&7))
 }
 
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
@@ -1012,14 +1195,24 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
         (false, Then::PushGoto(ptr.into(), script))
     };
     if change < 0 {
+        if b.mist_turns[active] != 0 && !certain && !curse {
+            return stopped_by(r, "BattleScript_MistProtected", true); // MIST
+        }
+        // Each records the ability when its line is shown (6721, 6736, 6749).
+        let shown = |b: &mut Battle, out: (bool, Then)| {
+            if matches!(out.1, Then::PushGoto(..)) {
+                record_ability(b, active, ability);
+            }
+            out
+        };
         if matches!(ability, 29 | 73) && !certain && !curse {
-            return stopped_by(r, "BattleScript_AbilityNoStatLoss", true); // CLEAR BODY, WHITE SMOKE
+            return shown(b, stopped_by(r, "BattleScript_AbilityNoStatLoss", true)); // CLEAR BODY, WHITE SMOKE
         }
         if ability == 51 && !certain && stat == 6 {
-            return stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false); // KEEN EYE
+            return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // KEEN EYE
         }
         if ability == 52 && !certain && stat == 1 {
-            return stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false); // HYPER CUTTER
+            return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // HYPER CUTTER
         }
         if ability == 19 && rest == 0 {
             return (false, Then::Next); // SHIELD DUST
@@ -1057,7 +1250,7 @@ fn statused_by(r: &mut Run) -> usize {
 /// on a contact move that had an effect and damaged the target in this action, the user still standing and not hit by
 /// itself in confusion. The draws only once the rest holds, in the source's order. Sets the effect on the user
 /// with the ability's marker; COLOR CHANGE, ROUGH SKIN and CUTE CHARM are not built (not on ABILITIES_WHOLE).
-fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
+fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&'static str> {
     let (a, t) = (r.actor, r.foe);
     let contact = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT"));
     let holds = r.out.result & NO_EFFECT == 0
@@ -1066,7 +1259,20 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
         && r.damaged[t]
         && contact;
     if !holds {
-        return false;
+        return None;
+    }
+    // CUTE CHARM (2065-2083): the target still standing, one in three, then the user not OBLIVIOUS, the two of
+    // different genders, neither genderless, the user not in love already: the user falls in love with it.
+    if b.mons[t].ability == 56 {
+        if b.mons[t].hp != 0 && b.rng.next() % 3 == 0 && b.mons[a].ability != 12 {
+            let (ga, gt) = (gender(data, &b.mons[a]), gender(data, &b.mons[t]));
+            if ga != gt && b.mons[a].status2 & 0xf_0000 == 0 && ga != 255 && gt != 255 {
+                b.mons[a].status2 |= 1 << (16 + t);
+                record_ability(b, t, 56);
+                return Some("BattleScript_CuteCharmActivates");
+            }
+        }
+        return None;
     }
     let effect = match b.mons[t].ability {
         27 if b.rng.next() % 10 == 0 => {
@@ -1080,11 +1286,31 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
         38 if b.rng.next() % 3 == 0 => 2,
         9 if b.rng.next() % 3 == 0 => 5,
         49 if b.rng.next() % 3 == 0 => 3,
-        _ => return false,
+        _ => return None,
     };
     r.effect = effect | AFFECTS_USER;
     r.hit_marker |= hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
-    true
+    let ability = b.mons[t].ability;
+    record_ability(b, t, ability);
+    Some("BattleScript_ApplySecondaryEffect")
+}
+
+/// GetGenderFromSpeciesAndPersonality (pokemon.c 2733-2747): 0 male, 254 female, 255 genderless. A kind that is
+/// all male, all female or genderless is so; else female when its ratio (PERCENT_FEMALE(p), species_info.h 3:
+/// min(254, p * 255 / 100), so 12.5 gives 31) is above the personality's low byte. A kind not found reads as
+/// genderless (no infatuation).
+pub fn gender(data: &BattleData, m: &battle::Mon) -> u8 {
+    let ratio = species_of(data, m).and_then(|s| s.get("genderRatio")?.as_str().map(str::to_string)).unwrap_or_default();
+    let threshold = match ratio.as_str() {
+        "MON_MALE" => return 0,
+        "MON_FEMALE" => return 254,
+        "MON_GENDERLESS" => return 255,
+        p => match p.strip_prefix("PERCENT_FEMALE(").and_then(|x| x.strip_suffix(')')).and_then(|x| x.parse::<f64>().ok()) {
+            Some(percent) => (percent * 255.0 / 100.0).min(254.0) as u8,
+            None => return 255,
+        },
+    };
+    if threshold > (m.personality & 0xff) as u8 { 254 } else { 0 }
 }
 
 fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) -> Result<Then, String> {
@@ -1096,6 +1322,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     let (e, effect) = (r.eff, r.effect);
     let sure = primary || certain;
     let by_ability = r.hit_marker & hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0) != 0;
+    let modern_types = b.modern_types;
     let mon = &b.mons[e];
     let of_type = |t: u8| mon.types.contains(&t);
     if mon.ability == 19 && !by_ability && !primary && effect <= 9 {
@@ -1117,17 +1344,33 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
                 return Ok(Then::Next); // VITAL SPIRIT, INSOMNIA
             }
             cancel_multi(b, e);
-            b.mons[e].status |= u32::from(b.rng.next() & 3) + 2;
+            // FireRed's (Random() & 3) + 2: 2 to 5 (1 to 4 turns asleep); MB-6 with Modern's status rules: 2 to 4 (1 to 3
+            // turns, Showdown conditions.ts slp random(2, 5)), the same count down after it.
+            let drawn = b.rng.told("onStart:2-5", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+            b.mons[e].status |= u32::from(if b.modern_status { drawn % 3 } else { drawn & 3 }) + 2;
             r.chooser = statused_by(r);
             return Ok(Then::Call("BattleScript_MoveEffectSleep"));
         }
+        // An ability's sure status (SYNCHRONIZE's) on a POISON or STEEL target (2198-2206, 2322-2330): "had no
+        // effect", the marker kept.
+        2 | 6 if (of_type(3) || of_type(8)) && by_ability && sure && ability != 17 => {
+            r.chooser = 2; // B_MSG_STATUS_HAD_NO_EFFECT
+            return Ok(Then::Call("BattleScript_PSNPrevention"));
+        }
         2 | 6 if ability == 17 && sure => {
+            record_ability(b, e, 17);
             r.chooser = statused_by(r); // B_MSG_ABILITY_PREVENTS_MOVE_STATUS (or _ABILITY_STATUS): IMMUNITY
             return Ok(Then::Call("BattleScript_PSNPrevention"));
         }
         2 => !of_type(3) && !of_type(8) && status == 0 && ability != 17,
         3 if ability == 41 && sure => {
+            record_ability(b, e, 41);
             r.chooser = statused_by(r); // WATER VEIL
+            return Ok(Then::Call("BattleScript_BRNPrevention"));
+        }
+        // The same for a FIRE target of an ability's sure burn (2239-2247).
+        3 if of_type(10) && by_ability && sure => {
+            r.chooser = 2; // B_MSG_STATUS_HAD_NO_EFFECT
             return Ok(Then::Call("BattleScript_BRNPrevention"));
         }
         3 => !of_type(10) && ability != 41 && status == 0,
@@ -1135,11 +1378,14 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         4 => !sunny && !of_type(15) && status == 0 && ability != 40,
         5 if ability == 7 => {
             if sure {
+                record_ability(b, e, 7);
                 r.chooser = statused_by(r); // LIMBER
                 return Ok(Then::Call("BattleScript_PRLZPrevention"));
             }
             false
         }
+        // MB-7: an ELECTRIC Pokemon cannot be paralysed with the newest types' immunities.
+        5 if modern_types && of_type(13) => false,
         5 => status == 0,
         6 if status != 0 => false,
         6 if of_type(3) || of_type(8) => {
@@ -1151,7 +1397,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             if ability == 20 || mon.status2 & 7 != 0 {
                 return Ok(Then::Next); // OWN TEMPO, or confused already
             }
-            b.mons[e].status2 |= u32::from(b.rng.next() % 4 + 2);
+            b.mons[e].status2 |= u32::from(b.rng.told("onStart:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2)) % 4 + 2);
             return Ok(Then::Call("BattleScript_MoveEffectConfusion"));
         }
         8 => {
@@ -1160,6 +1406,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             }
             if ability == 39 {
                 // INNER FOCUS: said only when the flinch was sure.
+                if sure {
+                    record_ability(b, e, 39);
+                }
                 return Ok(if sure { Then::Goto("BattleScript_FlinchPrevention") } else { Then::Next });
             }
             if r.foe_moves_later {
@@ -1188,7 +1437,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             }
             b.mons[e].status2 |= 1 << 12;
             b.locked_move[e] = Some(r.move_id.clone());
-            b.mons[e].status2 |= ((u32::from(b.rng.next()) & 3) + 2) << 4;
+            // MA-0 name (MB-8): the simulator's generation 3 uproar durationCallback random(2, 6): the count itself.
+            let n = b.rng.told("durationCallback:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+            b.mons[e].status2 |= ((u32::from(n) & 3) + 2) << 4;
             return Ok(Then::Call("BattleScript_MoveEffectUproar"));
         }
         // WRAP: trapped for three to six turns (the counter runs down at the end of each turn), with the line of
@@ -1197,7 +1448,16 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             if mon.status2 & (0b111 << 13) != 0 {
                 return Ok(Then::Next);
             }
-            b.mons[e].status2 |= ((u32::from(b.rng.next()) & 3) + 3) << 13;
+            // MA-0 name (MB-8): the simulator's generation 3 partiallytrapped durationCallback random(3, 7).
+            let count = if b.modern_details {
+                // MB-8: the newest games' 4 or 5 turns (Showdown partiallytrapped durationCallback random(5, 7), the
+                // count as FireRed counts it).
+                u32::from(b.rng.told("durationCallback:5-7", |v| (v.as_u64().unwrap_or(5) as u16).saturating_sub(5)) % 2) + 5
+            } else {
+                let n = b.rng.told("durationCallback:3-7", |v| (v.as_u64().unwrap_or(3) as u16).saturating_sub(3));
+                (u32::from(n) & 3) + 3
+            };
+            b.mons[e].status2 |= count << 13;
             b.wrapped_move[e] = Some(r.move_id.clone());
             const TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SPIN", "MOVE_CLAMP", "MOVE_WHIRLPOOL", "MOVE_SAND_TOMB"];
             r.chooser = TRAPPING.iter().position(|m| *m == r.move_id).unwrap_or(TRAPPING.len() - 1).min(TRAPPING.len() - 1);
@@ -1208,7 +1468,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             if mon.status2 & (0b11 << 10) == 0 {
                 b.mons[e].status2 |= 1 << 12;
                 b.locked_move[e] = Some(r.move_id.clone());
-                b.mons[e].status2 |= ((u32::from(b.rng.next()) & 1) + 2) << 10;
+                // MA-0 name (MB-8): the simulator's lockedmove onStart random(2, 4).
+                let n = b.rng.told("onStart:2-4", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+                b.mons[e].status2 |= ((u32::from(n) & 1) + 2) << 10;
             }
             return Ok(Then::Next);
         }
@@ -1229,12 +1491,37 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         34 => return Ok(Then::Call("BattleScript_AllStatsUp")),
         // RAPIDSPIN (2686): its script, rapidspinfree.
         35 => return Ok(Then::Call("BattleScript_RapidSpinAway")),
+        // PREVENT_ESCAPE (MEAN LOOK, BLOCK, SPIDER WEB; 2673-2677): the target cannot run or switch (the user
+        // leaving lifts it, send_in); NIGHTMARE (2678-2681): the target's nightmare.
+        32 => {
+            b.mons[r.foe].status2 |= 1 << 26;
+            return Ok(Then::Next);
+        }
+        33 => {
+            b.mons[r.foe].status2 |= 1 << 27;
+            return Ok(Then::Next);
+        }
+        // REMOVE_PARALYSIS (SMELLING SALT, battle_script_commands.c 2690-2706): the target's paralysis healed, with
+        // its line; nothing without one.
+        36 => {
+            let t = r.foe;
+            if b.mons[t].status & (1 << 6) == 0 {
+                return Ok(Then::Next);
+            }
+            b.mons[t].status &= !(1 << 6);
+            return Ok(Then::Call("BattleScript_TargetPRLZHeal"));
+        }
         // ATK_DEF_DOWN (SUPERPOWER, 2707): its script, the user's ATTACK and DEFENSE one each.
         37 => return Ok(Then::Call("BattleScript_AtkDefDown")),
         59 => return Ok(Then::Call("BattleScript_SAtkDown2")),
         // RECOIL_25 (TAKE DOWN, STRUGGLE) and RECOIL_33 (DOUBLE-EDGE): a share of what the hit took, at least 1.
+        // MB-5 (b.modern_fractions): the newest games' share, rounded to the nearest (recoil_share).
         14 | 38 => {
-            r.damage = i64::from((r.hp_dealt / if effect == 14 { 4 } else { 3 }).max(1));
+            r.damage = if b.modern_fractions {
+                recoil_share(&r.move_id, effect, r.hp_dealt, b.mons[r.actor].stats[0])
+            } else {
+                i64::from((r.hp_dealt / if effect == 14 { 4 } else { 3 }).max(1))
+            };
             return Ok(Then::Call("BattleScript_MoveEffectRecoil"));
         }
         9 => {
@@ -1256,6 +1543,11 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     }
     b.mons[e].status |= 1 << (effect + 1);
     r.chooser = statused_by(r); // B_MSG_STATUSED, or B_MSG_STATUSED_BY_ABILITY
+    // For SYNCHRONIZE (2376-2386): a poison, toxic, burn or paralysis given is kept with the marker.
+    if matches!(effect, 2 | 3 | 5 | 6) {
+        r.sync_effect = effect;
+        r.hit_marker |= hit_marker_bit("HITMARKER_SYNCHRONISE_EFFECT").unwrap_or(0);
+    }
     Ok(Then::Call(match effect {
         2 => "BattleScript_MoveEffectPoison",
         3 => "BattleScript_MoveEffectBurn",
@@ -1276,15 +1568,39 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     let script = data.script_of(&move_id).ok_or_else(|| format!("{move_id} has no script"))?;
     let pc = *data.labels.get(script).ok_or_else(|| format!("no label {script}"))?;
     let mv = move_of(data, &move_id)?;
-    let r = new_run(pc, actor, move_id, mv, foe_moves_later);
+    let mut r = new_run(pc, actor, move_id, mv, foe_moves_later);
+    // GetMoveTarget (battle_util.c): a MOVE_TARGET_USER move's target is its user (REST's sleep check reads it).
+    if data.moves.get(&r.move_id).is_some_and(|m| m.target == "MOVE_TARGET_USER") {
+        r.foe = actor;
+    }
     run_and_finish(b, data, r, script, slot)
 }
 
 fn run_and_finish(b: &mut Battle, data: &BattleData, r: Run, script: &str, slot: usize) -> Result<Outcome, String> {
     let actor = r.actor;
     eprintln!("[engine] {} by side {actor} runs {script}", r.move_id);
+    let before = b.mons[actor].stages;
+    let move_id = r.move_id.clone();
     let r = interpret(b, data, r, slot)?;
+    if b.modern_details {
+        modern_extra_boosts(b, actor, &move_id, before, &r.out);
+    }
     Ok(r.out)
+}
+
+/// MB-8: the stat changes the newest games added to FireRed's moves, after FireRed's own (Showdown moves.ts): GROWTH
+/// raises ATTACK with SP. ATK, CHARGE raises SP. DEF, RAPID SPIN raises SPEED after its hit. Each only when the
+/// move worked (GROWTH's SP. ATK rose, CHARGE charged, RAPID SPIN hit), never past +6. The battle's lines for them
+/// come with the game's wiring (0.8.0); the comparison reads the stages.
+fn modern_extra_boosts(b: &mut Battle, actor: usize, move_id: &str, before: [u8; 7], out: &Outcome) {
+    let m = &mut b.mons[actor];
+    let stat = match move_id {
+        "MOVE_GROWTH" if m.stages[3] > before[3] => 0,
+        "MOVE_CHARGE" if m.status3 & STATUS3_CHARGED_UP != 0 => 4,
+        "MOVE_RAPID_SPIN" if out.hit => 2,
+        _ => return,
+    };
+    m.stages[stat] = (m.stages[stat] + 1).min(12);
 }
 
 fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves_later: bool) -> Run {
@@ -1307,6 +1623,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         buff1: String::new(),
         buff2: String::new(),
         scr: actor,
+        last_item: String::new(),
         stat_lowered: [false; 2],
         hits_left: 0,
         hits: 0,
@@ -1316,6 +1633,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         hit_marker: 0,
         self_hit: false,
         damaged: [false; 2],
+        sync_effect: 0,
         twoturn: 0,
         bide_damage: 0,
         dynamic_power: 0,
@@ -1325,6 +1643,10 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         scr_counter: 0,
         turn_order: [0, 1],
         canceller: 0,
+        modern_stab: false,
+        modern_steps: 0,
+        modern_screen: false,
+        modern_burn: false,
     }
 }
 
@@ -1338,6 +1660,83 @@ fn script_run(data: &BattleData, label: &str, attacker: usize, damage: i64) -> R
     // not count for BIDE (the first datahpupdate clears it).
     r.hit_marker |= hit_marker_bit("HITMARKER_SKIP_DMG_TRACK").unwrap_or(0);
     Ok(r)
+}
+
+/// A battler argument: BS_ATTACKER the attacker, BS_SCRIPTING gBattleScripting.battler, anything else the target.
+fn who(r: &Run, arg: &str) -> usize {
+    match arg {
+        "BS_ATTACKER" => r.actor,
+        "BS_SCRIPTING" => r.scr,
+        _ => r.foe,
+    }
+}
+
+/// The hold effect of a battler's item from the battle data's item_holds (ItemId_GetHoldEffect and its param).
+fn held_of(b: &Battle, data: &BattleData, side: usize) -> Option<crate::engine_items::Held> {
+    mon_held(data, &b.mons[side])
+}
+
+/// The same for any fighter, built or not (the caller gates).
+pub(crate) fn mon_held(data: &BattleData, m: &battle::Mon) -> Option<crate::engine_items::Held> {
+    let (effect, param) = data.item_holds.get(m.held_item.as_deref()?)?;
+    (effect != "HOLD_EFFECT_NONE").then(|| crate::engine_items::Held { effect: effect.clone(), param: *param as u8 })
+}
+
+/// ItemBattleEffects(ITEMEFFECT_NORMAL, side, moveTurn) for the built held items (D-275; battle_util.c 2552-2843): STARF
+/// through random_stat_up (it draws), the rest through engine_items::normal, then the item's own script. A hold
+/// effect not built yet does nothing (the battle gate, BATTLE-every-move-in-one-go.md 5c, keeps such a battle off the
+/// engine). MOVE_IS_PERMANENT is always true: TRANSFORM and MIMIC are not built.
+fn items_normal(b: &mut Battle, data: &BattleData, side: usize, move_turn: bool) -> Result<(), String> {
+    let Some(held) = held_of(b, data, side) else { return Ok(()) };
+    if !crate::engine_items::built(Some(&held)) || b.mons[side].hp == 0 {
+        return Ok(());
+    }
+    let used = if held.effect == "HOLD_EFFECT_RANDOM_STAT_UP" {
+        crate::engine_items::random_stat_up(&b.mons[side], &held, move_turn, || b.rng.next())
+    } else {
+        // CalculatePPWithBonus: the move's PP plus a fifth for each PP Up.
+        let (moves, ups) = (b.mons[side].moves.clone(), b.mons[side].pp_bonuses);
+        let max_pp = |i: usize| {
+            let base = moves.get(i).and_then(|m| move_of(data, m).ok()).map_or(0, |m| u16::from(m.pp));
+            let n = u16::from((ups >> (2 * i)) & 3);
+            (base + base * 20 * n / 100) as u8
+        };
+        crate::engine_items::normal(&mut b.mons[side], &held, move_turn, max_pp, |_| true)
+    };
+    match used {
+        Some(used) => apply_item(b, data, side, &used),
+        None => Ok(()),
+    }
+}
+
+/// A battler's held item when its effect is built (the gate's rule, D-275); None for none or one not built yet.
+fn built_held(b: &Battle, data: &BattleData, side: usize) -> Option<crate::engine_items::Held> {
+    held_of(b, data, side).filter(|h| crate::engine_items::built(Some(h)))
+}
+
+/// ItemBattleEffects(ITEMEFFECT_MOVE_END) over the battlers in order (battle_util.c 2847-2992): the first built held
+/// item that acts (a status berry, WHITE HERB), with what it did; the holder's state is changed. None when none acts.
+fn items_move_end(b: &mut Battle, data: &BattleData) -> Option<(usize, crate::engine_items::Used)> {
+    (0..2).find_map(|side| {
+        let held = held_of(b, data, side).filter(|h| crate::engine_items::built(Some(h)))?;
+        crate::engine_items::move_end(&mut b.mons[side], &held).map(|u| (side, u))
+    })
+}
+
+/// D-275: what a held item did (engine_items: `normal`, `move_end`, `white_herb`, ...) said and done by its own script for
+/// its holder, as BattleScriptExecute runs it from ItemBattleEffects: the holder is the attacker and gBattleScripting.battler,
+/// gLastUsedItem its item. engine_items has already given a heal; FireRed gives it at the script's datahpupdate
+/// (gBattleMoveDamage negative), so it is taken back first and the script gives it, in its place among the lines. A
+/// stat berry's raise is SET_STATCHANGER(stat, n, FALSE) for the script's statbuffchange.
+pub(crate) fn apply_item(b: &mut Battle, data: &BattleData, holder: usize, used: &crate::engine_items::Used) -> Result<(), String> {
+    b.mons[holder].hp -= used.healed;
+    let mut r = script_run(data, used.script, holder, -i64::from(used.healed))?;
+    r.scr = holder;
+    r.last_item = b.mons[holder].held_item_name.clone();
+    if let Some((stage, n)) = used.raise {
+        r.stat = ((stage + 1) as _, n as i8);
+    }
+    interpret(b, data, r, 0).map(|_| ())
 }
 
 /// Runs a script that is not a move's, to its end.
@@ -1408,7 +1807,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !std::mem::take(&mut r.moveend_again) {
                     r.moveend_state = start;
                 }
-                let (mut shown, mut cured, mut contact) = (false, false, false);
+                let (mut shown, mut cured, mut synced) = (false, false, false);
+                let mut contact: Option<&'static str> = None;
+                let mut item: Option<&'static str> = None;
                 while r.moveend_state != MOVEEND_COUNT && !shown {
                     // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
                     let t = r.foe;
@@ -1429,9 +1830,31 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
                     }
+                    // MOVEEND_SYNCHRONIZE_TARGET (4121-4125) and MOVEEND_SYNCHRONIZE_ATTACKER (4137-4141), the state
+                    // going on.
+                    let at_attacker = r.moveend_state == 5;
+                    if matches!(r.moveend_state, 2 | 5) && synchronize(b, &mut r, at_attacker) {
+                        (shown, synced) = (true, true);
+                    }
+                    // MOVEEND_CHOICE_MOVE (4142-4163): an obeying CHOICE BAND holder not yet held to a move is held to the
+                    // one chosen (no called move is built, so gChosenMove is the move), never STRUGGLE, and not a BATON
+                    // PASS that worked; then the hold ends if the move is no longer its own.
+                    if r.moveend_state == 6 {
+                        let band = built_held(b, data, actor).is_some_and(|h| h.effect == "HOLD_EFFECT_CHOICE_BAND");
+                        if r.obeys && band && r.move_id != battle::STRUGGLE && b.choiced_move[actor].is_none()
+                            && !(r.mv.effect == "EFFECT_BATON_PASS" && r.out.result & FAILED == 0)
+                        {
+                            b.choiced_move[actor] = Some(r.move_id.clone());
+                        }
+                        if b.choiced_move[actor].as_ref().is_some_and(|c| !b.mons[actor].moves.contains(c)) {
+                            b.choiced_move[actor] = None;
+                        }
+                    }
                     // MOVEEND_ON_DAMAGE_ABILITIES (4126-4130): the target's contact ability, the state going on.
-                    if r.moveend_state == 3 && on_damage_ability(b, data, &mut r) {
-                        (shown, contact) = (true, true);
+                    if r.moveend_state == 3 {
+                        if let Some(label) = on_damage_ability(b, data, &mut r) {
+                            (shown, contact) = (true, Some(label));
+                        }
                     }
                     // MOVEEND_IMMUNITY_ABILITIES (battle_script_commands.c 4131-4136): a cure shows its line and the
                     // case runs again (the state stays), until no battler has one.
@@ -1442,7 +1865,39 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                             (shown, cured) = (true, true);
                         }
                     }
-                    if !cured {
+                    // MOVEEND_ITEM_EFFECTS_ALL (4176-4181; ITEMEFFECT_MOVE_END, battle_util.c 2847-2992): each battler in
+                    // turn, a status berry or WHITE HERB acts and runs its Ret script with gBattleScripting.battler (not
+                    // the attacker) set to the holder; the case runs again (the state stays) until none acts.
+                    if r.moveend_state == 11 {
+                        if let Some((side, used)) = items_move_end(b, data) {
+                            r.scr = side;
+                            r.last_item = b.mons[side].held_item_name.clone();
+                            (shown, item) = (true, Some(used.script));
+                        }
+                    }
+                    // MOVEEND_KINGSROCK_SHELLBELL (4182-4186; ITEMEFFECT_KINGSROCK_SHELLBELL, battle_util.c 2996-3031), only
+                    // while gBattleMoveDamage is not 0: the attacker's KING'S ROCK draws after its conditions and may
+                    // flinch the target (SetMoveEffect(FALSE, 0), no line); its SHELL BELL gives back dealt / param with
+                    // BattleScript_ItemHealHP_Ret. The state goes on either way.
+                    if r.moveend_state == 12 {
+                        let held = built_held(b, data, actor);
+                        let move_damage = r.damage.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                        let had_effect = r.out.result & NO_EFFECT == 0;
+                        if crate::engine_items::kings_rock_draws(held.as_ref(), move_damage, had_effect, r.out.damage != 0) {
+                            let roll = b.rng.next() % 100;
+                            let affected = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_KINGS_ROCK_AFFECTED"));
+                            if held.as_ref().is_some_and(|h| crate::engine_items::kings_rock(h, roll, affected, b.mons[r.foe].hp)) {
+                                r.effect = 8; // MOVE_EFFECT_FLINCH
+                                set_move_effect(b, &mut r, false, false)?;
+                            }
+                        } else if let Some(heal) = crate::engine_items::shell_bell(held.as_ref(), move_damage, had_effect, r.out.damage, r.foe == actor, b.mons[actor].hp, b.mons[actor].stats[0]) {
+                            r.scr = actor;
+                            r.last_item = b.mons[actor].held_item_name.clone();
+                            r.damage = -i64::from(heal);
+                            (shown, item) = (true, Some("BattleScript_ItemHealHP_Ret"));
+                        }
+                    }
+                    if !cured && (item.is_none() || r.moveend_state == 12) {
                         r.moveend_state += 1;
                     }
                     if (mode == 1 && !shown) || (mode == 2 && stop == r.moveend_state) {
@@ -1454,10 +1909,14 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.stack.push(r.pc - 1);
                     jump(
                         &mut r,
-                        if cured {
+                        if let Some(label) = item {
+                            label
+                        } else if cured {
                             "BattleScript_AbilityCuredStatus"
-                        } else if contact {
-                            "BattleScript_ApplySecondaryEffect"
+                        } else if let Some(label) = contact {
+                            label
+                        } else if synced {
+                            "BattleScript_SynchronizeActivates"
                         } else {
                             "BattleScript_DefrostedViaFireMove"
                         },
@@ -1473,7 +1932,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_jumpifnostatus3: jump when the battler has none of the bits (GUST and TWISTER at FLY and
             // BOUNCE, EARTHQUAKE at DIG, SURF and WHIRLPOOL at DIVE, STOMP at MINIMIZE).
             "jumpifnostatus3" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let bits = status3_bits(arg(1)).ok_or_else(|| format!("{}: jumpifnostatus3 {}", r.move_id, arg(1)))?;
                 if b.mons[side].status3 & bits == 0 {
                     jump(&mut r, arg(2))?;
@@ -1490,6 +1949,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "setbyte" => match arg(0) {
                 "sDMG_MULTIPLIER" => r.multiplier = arg(1).parse().unwrap_or(1),
+                // INTIMIDATE's walk over the targets starts at battler 0.
+                "gBattlerTarget" => r.foe = arg(1).parse().unwrap_or(0),
                 "cMULTISTRING_CHOOSER" => r.chooser = chooser_value(arg(1)).ok_or_else(|| format!("{}: setbyte cMULTISTRING_CHOOSER {}", r.move_id, arg(1)))?,
                 "sTWOTURN_STRINGID" => r.twoturn = twoturn_value(arg(1)).ok_or_else(|| format!("{}: {}", r.move_id, arg(1)))?,
                 // The animation's turn and whether the stats' animation has played: the director's (M4).
@@ -1519,28 +1980,30 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "jumpifstatus" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let bits = status1_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus {} is not built yet", r.move_id, arg(1)))?;
                 if b.mons[side].status & bits != 0 {
                     jump(&mut r, arg(2))?;
                 }
             }
             "jumpifability" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let ability = data.abilities.iter().position(|a| a == arg(1)).ok_or_else(|| format!("{}: no ability {}", r.move_id, arg(1)))?;
                 if usize::from(b.mons[side].ability) == ability {
+                    // Cmd_jumpifability records the ability it jumped on (battle_script_commands.c 3008).
+                    record_ability(b, side, ability as u8);
                     jump(&mut r, arg(2))?;
                 }
             }
             "jumpiftype" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 if b.mons[side].types.contains(&battle::type_value(arg(1))?) {
                     jump(&mut r, arg(2))?;
                 }
             }
             // Only SAFEGUARD is a side status so far.
             "jumpifsideaffecting" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 if arg(1) != "SIDE_STATUS_SAFEGUARD" {
                     return Err(format!("{}: jumpifsideaffecting {} is not built yet", r.move_id, arg(1)));
                 }
@@ -1557,6 +2020,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     r.chooser = if i == t { 0 } else { 1 }; // B_MSG_CANT_SLEEP_UPROAR, B_MSG_UPROAR_KEPT_AWAKE
                     jump(&mut r, arg(0))?;
                 } else if matches!(b.mons[t].ability, 15 | 72) {
+                    let ability = b.mons[t].ability;
+                    record_ability(b, t, ability); // 6560
                     r.chooser = 2; // B_MSG_STAYED_AWAKE_USING
                     jump(&mut r, arg(0))?;
                 }
@@ -1571,7 +2036,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 then(&mut r, t)?;
             }
             "jumpifhasnohp" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 if b.mons[side].hp == 0 {
                     jump(&mut r, arg(1))?;
                 }
@@ -1602,8 +2067,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.hits_left = match arg(0).parse::<u8>().unwrap_or(0) {
                     0 => {
                         // Two or three hits three times in eight each, four or five once in eight each.
-                        let n = (b.rng.next() & 3) as u8;
-                        if n > 1 { (b.rng.next() & 3) as u8 + 2 } else { n + 2 }
+                        // MA-0 name (MB-8): the simulator's generation 3 hit count, a position in its sample list
+                        // [2, 2, 2, 3, 3, 3, 4, 5]; FireRed's first draw (2 -> 0, 3 -> 1, 4 or 5 -> 2) and second
+                        // (the count less 2) give the same count.
+                        const LIST: [u16; 8] = [2, 2, 2, 3, 3, 3, 4, 5];
+                        let count = |v: &serde_json::Value| LIST.get(v.as_u64().unwrap_or(0) as usize).copied().unwrap_or(2);
+                        let n = (b.rng.told("hitStepMoveHitLoop:sample", |v| match count(v) { 2 => 0, 3 => 1, _ => 2 }) & 3) as u8;
+                        if n > 1 { (b.rng.told("hitStepMoveHitLoop:sample", |v| count(v) - 2) & 3) as u8 + 2 } else { n + 2 }
                     }
                     n => n,
                 };
@@ -1611,6 +2081,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "initmultihitstring" => r.hits = 0,
             "addbyte" => match arg(0) {
                 "sMULTIHIT_STRING + 4" => r.hits += 1,
+                "gBattlerTarget" => r.foe += 1,
                 "gBattleCommunication" => r.comm0 += 1,
                 "sBATTLER" => r.scr_counter += 1,
                 other => return Err(format!("{}: addbyte {other} is not built yet", r.move_id)),
@@ -1642,7 +2113,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.effect = 0;
             }
             "jumpifstatus2" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let bits = status2_bits(arg(1)).ok_or_else(|| format!("{}: jumpifstatus2 {} is not built yet", r.move_id, arg(1)))?;
                 if b.mons[side].status2 & bits != 0 {
                     jump(&mut r, arg(2))?;
@@ -1652,6 +2123,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "setstatchanger" => {
                 let stat = stat_id(arg(0)).ok_or_else(|| format!("{}: setstatchanger {}", r.move_id, arg(0)))?;
                 let n: i8 = arg(1).parse().map_err(|_| format!("{}: setstatchanger {}", r.move_id, arg(1)))?;
+                // MB-8: the newest games' MINIMIZE raises evasion two stages (Showdown minimize boosts evasion 2).
+                // TAIL GLOW raises SP. ATK three stages in the newest games (Showdown tailglow boosts spa 3).
+                let n = match r.move_id.as_str() {
+                    "MOVE_MINIMIZE" if b.modern_details => 2,
+                    "MOVE_TAIL_GLOW" if b.modern_details => 3,
+                    _ => n,
+                };
                 r.stat = (stat, if arg(2) == "TRUE" { -n } else { n });
             }
             "statbuffchange" => {
@@ -1667,6 +2145,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "setgraphicalstatchangevalues" => {}
+            // Cmd_trygetintimidatetarget (battle_script_commands.c 9174-9195): the scripting battler is the
+            // intimidating one (the run's actor), its ability in the buffer; the target moves on past its own side;
+            // past the last battler, to the label.
+            "trygetintimidatetarget" => {
+                r.scr = r.actor;
+                r.buff1 = data.abilities.get(usize::from(b.mons[r.actor].ability)).map_or(String::new(), |a| a.trim_start_matches("ABILITY_").replace('_', " "));
+                while r.foe < b.mons.len() && r.foe == r.actor {
+                    r.foe += 1;
+                }
+                if r.foe >= b.mons.len() {
+                    jump(&mut r, arg(0))?;
+                }
+            }
             // The move's turn.
             // Cmd_attackcanceler: AtkCanceller_UnableToUseMove, the steps that stop a Pokémon before its move.
             "attackcanceler" => {
@@ -1694,24 +2185,24 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             "cancelmultiturnmoves" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 cancel_multi(b, side);
             }
             // ApplyRandomDmgMultiplier (85 to 100 percent, drawn even for no damage); FOCUS BAND and ENDURE wait
             // for held items and ENDURE.
             "adjustnormaldamage2" => {
-                let random = 100 - i64::from(b.rng.next() % 16);
+                let random = 100 - i64::from(b.rng.told("damage", |v| match v.as_str() { Some("high") => 0, Some("low") => 15, _ => v.as_u64().unwrap_or(0) as u16 }) % 16);
                 if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
                 }
-                hang_on(b, &mut r, false);
+                hang_on(b, data, &mut r, false);
             }
             "status2animation" | "nop" => {}
             // Cmd_playstatchangeanimation only chooses and plays the animation (the director's, M4).
             "playstatchangeanimation" => {}
             // Cmd_jumpifstat: a stat stage against a value (MIN_STAT_STAGE 0 to MAX_STAT_STAGE 12).
             "jumpifstat" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let stat = stat_id(arg(2)).filter(|s| *s > 0).ok_or_else(|| format!("{}: jumpifstat {}", r.move_id, arg(2)))?;
                 let value = stage_value(arg(3)).ok_or_else(|| format!("{}: jumpifstat {}", r.move_id, arg(3)))?;
                 let stage = usize::from(b.mons[side].stages[usize::from(stat) - 1]);
@@ -1723,6 +2214,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // no roll; a target out of reach makes it jump (no MISSED flag), else a protected one makes it miss.
             // LOCK-ON and MIND READER's sure hit (STATUS3_ALWAYS_HITS, set by this user) passes CHECK_LOCK_ON.
             "accuracycheck" if matches!(arg(1), "NO_ACC_CALC" | "NO_ACC_CALC_CHECK_LOCK_ON") => {
+                // No JumpIfMoveFailed on these paths (battle_script_commands.c 1019-1027): DESTINY BOND is not armed
+                // here (OHKO arms it itself after tryKO).
                 if sure_hit(b, &r) && arg(1) == "NO_ACC_CALC_CHECK_LOCK_ON" {
                     // Taken aim at: on, with no PROTECT test.
                 } else if b.mons[r.foe].status3 & battle::SEMI_INVULNERABLE != 0 {
@@ -1730,6 +2223,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 } else if protected_from(b, data, &r) {
                     r.out.result |= MISSED;
                     r.miss_type = 1; // B_MSG_PROTECTED
+                    jump(&mut r, arg(0))?;
+                } else if modern_immune(b, &r) {
+                    // MB-7: MEAN LOOK and its kin on a GHOST, the newest types' immunity: "It doesn't affect" (the
+                    // result message reads DOESNT_AFFECT_FOE before FAILED).
+                    r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                    r.miss_type = 0;
                     jump(&mut r, arg(0))?;
                 }
             }
@@ -1741,12 +2240,21 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(0))?;
                     continue;
                 }
+                // MB-7: the newest types' immunities, where the simulator tries them (hitStepTryImmunity, before
+                // the accuracy roll): FireRed's "It doesn't affect" result.
+                if modern_immune(b, &r) {
+                    r.out.result |= MISSED | DOESNT_AFFECT_FOE;
+                    r.miss_type = 0;
+                    jump(&mut r, arg(0))?;
+                    continue;
+                }
                 // AccuracyCalcHelper (battle_script_commands.c 958-984): a target in the air, underground or
                 // underwater is missed (no draw) unless the script set the matching HITMARKER_IGNORE_* (GUST,
                 // TWISTER, THUNDER, SKY UPPERCUT; EARTHQUAKE, MAGNITUDE; SURF, WHIRLPOOL); each marker is cleared
                 // once its check is passed. Before them all: a target this user took aim at (LOCK-ON, MIND
                 // READER) is hit with no roll, out of reach or not (960-964).
                 if sure_hit(b, &r) {
+                    arm_destiny_bond(b, &mut r, true);
                     continue;
                 }
                 let mut semi_miss = false;
@@ -1769,9 +2277,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if target.status2 & STATUS2_FORESIGHT != 0 {
                     target.stages[6] = 6;
                 }
-                if !battle::accuracy_roll_in(&r.mv, actor, b.flags, &b.mons[actor], &target, &mut b.rng, weather) {
+                let powder = built_held(b, data, r.foe);
+                if !battle::accuracy_roll_held(&r.mv, actor, b.flags, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref()) {
                     r.out.result |= MISSED;
                     jump(&mut r, arg(0))?;
+                } else {
+                    arm_destiny_bond(b, &mut r, true);
                 }
             }
             "attackstring" => {
@@ -1794,7 +2305,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     *pp = pp.saturating_sub(1);
                 }
             }
-            "critcalc" => r.out.critical = critcalc(b, &r),
+            "critcalc" => {
+                let item = crate::engine_items::crit_stages(built_held(b, data, actor).as_ref(), &b.mons[actor].species);
+                r.out.critical = critcalc(b, &r, item);
+            }
             // Cmd_typecalc: damagecalc has applied the type already (typed_damage_as); what is left is its result
             // flags for a move without damagecalc (THUNDER WAVE), and LEVITATE against a GROUND move.
             // Cmd_typecalc (battle_script_commands.c 1274-1342): not for STRUGGLE. STAB (x 15 / 10); LEVITATE
@@ -1804,9 +2318,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "typecalc" => {
                 if r.move_id != "MOVE_STRUGGLE" {
                     let move_type = r.mv.move_type;
-                    if b.mons[actor].types.contains(&move_type) {
+                    let stab = b.mons[actor].types.contains(&move_type);
+                    // MB-3: under the newest games' order the bonus and the type wait for the random factor
+                    // (adjustnormaldamage); here they are only found.
+                    if stab && !b.modern_formula {
                         r.damage = r.damage * 15 / 10;
                     }
+                    r.modern_stab = stab;
                     let t = b.mons[r.foe].clone();
                     if t.ability == 26 && move_type == 4 {
                         r.out.result |= MISSED | DOESNT_AFFECT_FOE;
@@ -1814,7 +2332,19 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     } else {
                         let power = data.moves.get(&r.move_id).map_or(0, |m| m.power);
                         let foresight = t.status2 & STATUS2_FORESIGHT != 0;
-                        (r.damage, r.out.result) = type_walk(&type_table(data)?, r.damage, r.out.result, move_type, t.types, foresight, power);
+                        if b.modern_formula {
+                            // The type's effect as a power of two, read by walking FireRed's table over 2^20 (each
+                            // step x2 or x0.5 exactly); the result flags as FireRed sets them.
+                            const PROBE: i64 = 1 << 20;
+                            let (probe, result) = type_walk(&type_table(data)?, PROBE, r.out.result, move_type, t.types, foresight, power);
+                            r.out.result = result;
+                            r.modern_steps = if probe == 0 { 0 } else { (probe.ilog2() as i32) - 20 };
+                            if result & DOESNT_AFFECT_FOE != 0 {
+                                r.damage = 0;
+                            }
+                        } else {
+                            (r.damage, r.out.result) = type_walk(&type_table(data)?, r.damage, r.out.result, move_type, t.types, foresight, power);
+                        }
                     }
                     if t.ability == 25 && r.out.result & NO_EFFECT == 0 {
                         return Err(format!("{}: WONDER GUARD is not built yet", r.move_id));
@@ -1833,7 +2363,13 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let mut power = if r.dynamic_power != 0 { r.dynamic_power } else { r.mv.power };
                 // CalculateBaseDamage (pokemon.c 2492-2495): MUD SPORT on any battler halves an ELECTRIC move's
                 // power, WATER SPORT a FIRE move's (ABILITYEFFECT_FIELD_SPORT, no HP test).
-                if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
+                if b.modern_details {
+                    // MB-8: the newest games' field sports take an ELECTRIC / FIRE move's power to 1352/4096
+                    // (Showdown chainModify([1352, 4096]), rounded half down as a modifier).
+                    if (r.mv.move_type == 13 && b.modern_sports[0] != 0) || (r.mv.move_type == 10 && b.modern_sports[1] != 0) {
+                        power = battle::modern_modify(u32::from(power), 1352, 4096) as u16;
+                    }
+                } else if (r.mv.move_type == 13 && b.mons.iter().any(|m| m.status3 & STATUS3_MUDSPORT != 0))
                     || (r.mv.move_type == 10 && b.mons.iter().any(|m| m.status3 & STATUS3_WATERSPORT != 0))
                 {
                     power /= 2;
@@ -1844,17 +2380,49 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if user.hp <= user.stats[0] / 3 && matches!((user.ability, r.mv.move_type), (65, 12) | (66, 10) | (67, 11) | (68, 6)) {
                     power = (150 * u32::from(power) / 100) as u16;
                 }
-                let base = battle::base_damage_in(&b.mons[actor], &b.mons[r.foe], power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM");
+                // REFLECT halves the physical branch, LIGHT SCREEN the special (by the split's branch, RULES s3).
+                let screen = if physical { b.reflect_turns[r.foe] != 0 } else { b.light_screen_turns[r.foe] != 0 };
+                // CalculateBaseDamage's held items (pokemon.c 2450-2477), on the raw stats before GUTS: the attacker's
+                // type boost, then each kind's own item and CHOICE BAND's Attack (the in-battle kinds; built items
+                // only, D-275). The formula then reads copies with those stats.
+                let (ah, dh) = (built_held(b, data, actor), built_held(b, data, r.foe));
+                let (mut atk, mut def) = (b.mons[actor].clone(), b.mons[r.foe].clone());
+                let (attack, sp_attack) = crate::engine_items::type_boost(ah.as_ref(), r.mv.move_type, atk.stats[1], atk.stats[4]);
+                let held_stats = crate::engine_items::Stats { attack, defense: def.stats[2], sp_attack, sp_defense: def.stats[5] };
+                let s = crate::engine_items::stat_items((ah.as_ref(), &atk.species), (dh.as_ref(), &def.species), false, held_stats);
+                (atk.stats[1], atk.stats[4], def.stats[2], def.stats[5]) = (s.attack, s.sp_attack, s.defense, s.sp_defense);
+                let base = if b.modern_formula {
+                    // MB-3: the newest games' order; the screen waits for the end (adjustnormaldamage).
+                    r.modern_screen = screen && !r.out.critical;
+                    // MB-4: one and a half times for a critical hit with Modern's critical hits, else FireRed's two.
+                    let crit = if b.modern_crit { (3, 2) } else { (2, 1) };
+                    // MB-6: the burn's ATTACK cut waits for the end too (modern_final), with Modern's status rules.
+                    r.modern_burn = b.modern_status && physical && atk.status & (1 << 4) != 0 && atk.ability != 62;
+                    battle::base_damage_modern(&atk, &def, power, r.mv.move_type, r.out.critical, crit, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", b.modern_status)
+                } else {
+                    battle::base_damage_screened(&atk, &def, power, r.mv.move_type, r.out.critical, physical, weather, r.move_id == "MOVE_SOLAR_BEAM", screen)
+                };
                 r.damage = i64::from(base) * i64::from(r.multiplier);
+                // CHARGE doubles the user's ELECTRIC move (1217-1218).
+                if b.mons[actor].status3 & STATUS3_CHARGED_UP != 0 && r.mv.move_type == 13 {
+                    r.damage *= 2;
+                }
             }
             // Cmd_adjustnormaldamage: ApplyRandomDmgMultiplier (a draw every time; 85 to 100 percent of a damage that
             // is not 0, at least 1), then FALSE SWIPE and ENDURE (FOCUS BAND waits for held items).
             "adjustnormaldamage" => {
-                let random = 100 - i64::from(b.rng.next() % 16);
-                if r.damage != 0 {
+                let random = 100 - i64::from(b.rng.told("damage", |v| match v.as_str() { Some("high") => 0, Some("low") => 15, _ => v.as_u64().unwrap_or(0) as u16 }) % 16);
+                if b.modern_formula {
+                    // MB-3: the random factor, then the same-type bonus, the type and the screen (modern_final).
+                    // STRUGGLE skips typecalc: no bonus, no type (typeless in the newest games).
+                    if r.damage != 0 && r.out.result & DOESNT_AFFECT_FOE == 0 {
+                        let damage = (r.damage * random / 100).clamp(0, i64::from(u32::MAX)) as u32;
+                        r.damage = i64::from(battle::modern_final(damage, r.modern_stab, r.modern_steps, r.modern_burn, r.modern_screen));
+                    }
+                } else if r.damage != 0 {
                     r.damage = (r.damage * random / 100).max(1);
                 }
-                hang_on(b, &mut r, true);
+                hang_on(b, data, &mut r, true);
             }
             // What is shown: the director plays these as beats (M4); the lines come from FireRed's strings.
             "attackanimation" | "waitanimation" | "effectivenesssound" | "hitanimation" | "waitstate" | "healthbarupdate" | "waitmessage" | "pause" | "playanimation" => {}
@@ -1862,7 +2430,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // below zero (RECOVER), never past the most.
             "datahpupdate" => {
                 if r.out.result & NO_EFFECT == 0 {
-                    let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                    let side = who(&r, arg(0));
                     let ignore = hit_marker_bit("HITMARKER_IGNORE_SUBSTITUTE").unwrap_or(0);
                     if b.mons[side].status2 & (1 << 24) != 0 && r.hit_marker & ignore == 0 {
                         return Err(format!("{}: damage to a substitute is not built yet", r.move_id));
@@ -1917,7 +2485,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // worked out after the script (M4 note 10).
             "checkteamslost" => {}
             "clearstatusfromeffect" => {
-                let side = if arg(0) == "BS_ATTACKER" { r.actor } else { r.foe };
+                let side = who(&r, arg(0));
                 let (s1, s2) = status_flags(r.effect).ok_or_else(|| format!("{}: clearstatusfromeffect for effect {} is not built yet", r.move_id, r.effect))?;
                 b.mons[side].status &= !s1;
                 b.mons[side].status2 &= !s2;
@@ -1966,7 +2534,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 _ => return Err(format!("{}: copyword {} {} is not built yet", r.move_id, arg(0), arg(1))),
             },
             // Cmd_adjustsetdamage: FOCUS BAND and ENDURE only, neither in a battle yet.
-            "adjustsetdamage" => hang_on(b, &mut r, true),
+            "adjustsetdamage" => hang_on(b, data, &mut r, true),
             // Cmd_typecalc2: LEVITATE against GROUND, and "doesn't affect" (the other flags come with damagecalc).
             // WONDER GUARD waits for its ability.
             "typecalc2" => {
@@ -2028,6 +2596,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_setdefensecurlbit (DEFENSE CURL; ROLLOUT reads it).
             "setdefensecurlbit" => b.mons[actor].status2 |= 1 << 30,
+            // Cmd_removeitem (battle_script_commands.c 5642-5655): the item is used up; usedHeldItems keeps which.
+            "removeitem" => {
+                let side = who(&r, arg(0));
+                b.used_held_item[side] = b.mons[side].held_item.take();
+            }
             // Cmd_setrain, setsunny, setsandstorm, sethail (battle_script_commands.c): five turns of the weather, or
             // "But it failed!" (MISSED, B_MSG_WEATHER_FAILED) when it is already that weather.
             "setrain" | "setsunny" | "setsandstorm" | "sethail" => {
@@ -2130,7 +2703,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_negativedamage (battle_script_commands.c): half the HP the hit took back, at least 1 (ABSORB,
             // MEGA DRAIN, GIGA DRAIN, LEECH LIFE, DREAM EATER).
-            "negativedamage" => r.damage = -(i64::from(r.hp_dealt / 2).max(1)),
+            // MB-5 (b.modern_fractions): half rounded to the nearest (Showdown battle.ts drain, generation 5 on).
+            "negativedamage" => r.damage = -(if b.modern_fractions { round_share(r.hp_dealt, 1, 2) } else { i64::from(r.hp_dealt / 2) }).max(1),
             // Cmd_setprotectlike (battle_script_commands.c 6221): the uses in a row start again unless the last
             // move tried was PROTECT, DETECT or ENDURE; it works when a draw is at most sProtectSuccessRates[uses]
             // and the user is not the turn's last to act (the draw is made either way). Past four uses FireRed
@@ -2142,7 +2716,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 const RATES: [u16; 8] = [u16::MAX, u16::MAX / 2, u16::MAX / 4, u16::MAX / 8, 118, 165, 166, 102];
                 let rate = *RATES.get(usize::from(b.protect_uses[actor])).ok_or_else(|| format!("{}: protect used {} times in a row", r.move_id, b.protect_uses[actor]))?;
-                if rate >= b.rng.next() && r.foe_moves_later {
+                // MA-0 name (MB-8): the simulator's generation 3 stall onStallMove randomChance(1, 2) (true works: 0;
+                // false: the highest draw, which only the first use's sure rate passes).
+                let drawn = b.rng.told("onStallMove:1/2", |v| if v.as_bool().unwrap_or(true) { 0 } else { u16::MAX });
+                if rate >= drawn && r.foe_moves_later {
                     if r.mv.effect == "EFFECT_PROTECT" {
                         b.protected[actor] = true;
                         r.chooser = 0; // B_MSG_PROTECTED_ITSELF
@@ -2202,6 +2779,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "tryKO" => {
                 let (user, target) = (&b.mons[actor], &b.mons[r.foe]);
                 if target.ability == 5 {
+                    record_ability(b, r.foe, 5);
                     r.out.result |= MISSED;
                     jump(&mut r, "BattleScript_SturdyPreventsOHKO")?;
                     continue;
@@ -2212,7 +2790,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     true
                 } else {
                     let chance = (r.mv.accuracy as u16).wrapping_add(ul.wrapping_sub(tl));
-                    b.rng.next() % 100 + 1 < chance && ul >= tl
+                    // MA-0 name (MB-8): the simulator's accuracy roll ("hit": true hits).
+                    b.rng.told("hit", |v| if v.as_bool().unwrap_or(true) { 0 } else { 99 }) % 100 + 1 < chance && ul >= tl
                 };
                 if hits {
                     let hp = i64::from(b.mons[r.foe].hp);
@@ -2229,12 +2808,42 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     jump(&mut r, arg(0))?;
                 }
             }
-            // Cmd_trysetdestinybondtohappen: DESTINY BOND is not built, so its bit cannot be up; a stop if it is.
-            "trysetdestinybondtohappen" => {
-                if b.mons[r.foe].status2 & (1 << 25) != 0 {
-                    return Err(format!("{}: DESTINY BOND is not built yet", r.move_id));
+            // Cmd_trysetdestinybondtohappen (battle_script_commands.c 7922-7926): with no test of the move's result.
+            "trysetdestinybondtohappen" => arm_destiny_bond(b, &mut r, false),
+            // Cmd_settaunt (battle_script_commands.c 8765-8777): 2 turns, or to the label while it runs.
+            "settaunt" => {
+                if b.taunt_timer[r.foe] == 0 {
+                    b.taunt_timer[r.foe] = 2;
+                } else {
+                    jump(&mut r, arg(0))?;
                 }
             }
+            // Cmd_trysetencore (battle_script_commands.c 7642-7672): the target's last move (gLastMoves; not STRUGGLE,
+            // ENCORE or MIRROR MOVE) in its slot with PP, and no ENCORE yet: held to it for 3 to 6 turns (one draw);
+            // else to the label.
+            "trysetencore" => {
+                let t = r.foe;
+                let last = b.last_resulting_move[t].clone();
+                let slot = last.as_ref().filter(|m| !matches!(m.as_str(), "MOVE_STRUGGLE" | "MOVE_ENCORE" | "MOVE_MIRROR_MOVE")).and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
+                match slot {
+                    Some(i) if b.encored_move[t].is_none() && b.mons[t].pp[i] != 0 => {
+                        b.encored_move[t] = Some(b.mons[t].moves[i].clone());
+                        b.encore_pos[t] = i;
+                        b.encore_timer[t] = (b.rng.next() & 3) as u8 + 3;
+                    }
+                    _ => jump(&mut r, arg(0))?,
+                }
+            }
+            // Cmd_settorment (battle_script_commands.c 8744-8755): to the label when already tormented.
+            "settorment" => {
+                if b.mons[r.foe].status2 & STATUS2_TORMENT != 0 {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    b.mons[r.foe].status2 |= STATUS2_TORMENT;
+                }
+            }
+            // Cmd_setdestinybond (7904-7908).
+            "setdestinybond" => b.mons[actor].status2 |= STATUS2_DESTINY_BOND,
             // Cmd_selectfirstvalidtarget: the first battler that is not the user and is in (a single battle: the foe).
             "selectfirstvalidtarget" => r.foe = 1 - actor,
             // Cmd_jumpifnexttargetvalid: only a double battle has a next target; in a single battle it goes on.
@@ -2242,7 +2851,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_magnitudedamagecalculation: Random() % 100 picks MAGNITUDE 4 to 10 (5, 10, 20, 30, 20, 10, 5 in
             // 100) and its power (10 to 150), the number in gBattleTextBuff1; the target as selectfirstvalidtarget.
             "magnitudedamagecalculation" => {
-                let roll = b.rng.next() % 100;
+                // MA-0 name (MB-8): the simulator's onModifyMove random(100), FireRed's own table.
+                let roll = b.rng.told("onModifyMove:100-undefined", |v| v.as_u64().unwrap_or(50) as u16) % 100;
                 let (power, magnitude) = match roll {
                     0..=4 => (10, 4),
                     5..=14 => (30, 5),
@@ -2282,15 +2892,41 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_setalwayshitflag: the target can be hit for sure by this user through the end of the next
             // turn (STATUS3_ALWAYS_HITS_TURN(2), a two-bit counter; gDisableStructs.battlerWithSureHit the user).
             "setalwayshitflag" => {
+                // MB-8: with the newest games' details a LOCK-ON while still aimed fails (Showdown lockon onTryHit:
+                // the user's lockon volatile); FireRed's script has no such branch (battle_scripts_1.s 1282-1292).
+                if b.modern_details && b.sure_hit_by[r.foe] == Some(actor) && b.mons[r.foe].status3 & (0b11 << 3) != 0 {
+                    jump(&mut r, "BattleScript_ButItFailed")?;
+                    continue;
+                }
                 b.mons[r.foe].status3 = (b.mons[r.foe].status3 & !(0b11 << 3)) | (2 << 3);
                 b.sure_hit_by[r.foe] = Some(actor);
             }
             // Cmd_setforesight: STATUS2_FORESIGHT on the target (FORESIGHT, ODOR SLEUTH).
-            "setforesight" => b.mons[r.foe].status2 |= STATUS2_FORESIGHT,
+            "setforesight" => {
+                // MB-8: with the newest games' details FORESIGHT on a target already identified fails (Showdown: the
+                // foresight volatile is not added twice); FireRed's script has no such branch (battle_scripts_1.s
+                // 1551-1561).
+                if b.modern_details && b.mons[r.foe].status2 & STATUS2_FORESIGHT != 0 {
+                    jump(&mut r, "BattleScript_ButItFailed")?;
+                    continue;
+                }
+                b.mons[r.foe].status2 |= STATUS2_FORESIGHT;
+            }
             // Cmd_settypebasedhalvers: MUD SPORT and WATER SPORT on the user (STATUS3_MUDSPORT / WATERSPORT, until
             // it leaves the battle), with gSportsUsedStringIds' line; already up, it jumps (fails).
             "settypebasedhalvers" => {
                 let (bit, chooser) = if r.mv.effect == "EFFECT_MUD_SPORT" { (STATUS3_MUDSPORT, 0) } else { (STATUS3_WATERSPORT, 1) };
+                // MB-8: with the newest games' details a field state for 5 turns, failing while it is up (Showdown
+                // mudsport / watersport pseudoWeather, duration 5).
+                if b.modern_details {
+                    if b.modern_sports[chooser] == 0 {
+                        b.modern_sports[chooser] = 5;
+                        r.chooser = chooser;
+                    } else {
+                        jump(&mut r, arg(0))?;
+                    }
+                    continue;
+                }
                 if b.mons[actor].status3 & bit == 0 {
                     b.mons[actor].status3 |= bit;
                     r.chooser = chooser;
@@ -2313,7 +2949,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_hiddenpowercalc: power 30 to 70 from the second bit of each IV, the type from the lowest bits
             // (FIGHTING to DARK, MYSTERY skipped); the type also picks physical or special (today's split aside).
-            "hiddenpowercalc" => (r.dynamic_power, r.mv.move_type) = hidden_power(b.mons[actor].ivs),
+            "hiddenpowercalc" => {
+                (r.dynamic_power, r.mv.move_type) = hidden_power(b.mons[actor].ivs);
+                // MB-8: the newest games' HIDDEN POWER has a fixed power of 60 (Showdown hiddenpower basePower 60), its type
+                // still by the IVs; 60 itself, not the move's table power, so the rule stands without Modern's numbers
+                // (FireRed's own is 1; build session's review of 8985baa).
+                if b.modern_details {
+                    r.dynamic_power = 60;
+                }
+            }
             // Cmd_maxattackhalvehp: BELLY DRUM, with ATTACK below +6 and more HP than half the most (at least 1):
             // ATTACK to +6 and half the most HP as damage to the user; otherwise it jumps (fails).
             "maxattackhalvehp" => {
@@ -2369,7 +3013,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_psywavedamageeffect: a draw Random() % 16 until it is at most 10 (each draw made), then the
             // user's level x (draw x 10 + 50) / 100. PSYWAVE.
             "psywavedamageeffect" => {
-                let mut n = b.rng.next() % 16;
+                // MA-0 name (MB-8): the simulator's damageCallback random(50, 151), a percent of the level: FireRed's
+                // draw (percent - 50) / 10.
+                let mut n = b.rng.told("damageCallback:50-151", |v| (v.as_u64().unwrap_or(100) as u16).saturating_sub(50) / 10) % 16;
                 while n > 10 {
                     n = b.rng.next() % 16;
                 }
@@ -2379,7 +3025,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // BattleScript_HitFromCritCalc); else a quarter of the target's most HP back (at least 1): "already at
             // full HP" when it is, else BattleScript_PresentHealTarget with DOESNT_AFFECT_FOE cleared. PRESENT.
             "presentdamagecalculation" => {
-                let roll = b.rng.next() & 0xFF;
+                // MA-0 name (MB-8): the simulator's onModifyMove random(10) (0-1 heals, 2-5 power 40, 6-8 80, 9 120):
+                // a FireRed draw of the same outcome.
+                let roll = b.rng.told("onModifyMove:10-undefined", |v| match v.as_u64().unwrap_or(5) { 0 | 1 => 204, 2..=5 => 0, 6..=8 => 102, _ => 178 }) & 0xFF;
                 if roll < 204 {
                     r.dynamic_power = if roll < 102 { 40 } else if roll < 178 { 80 } else { 120 };
                     jump(&mut r, "BattleScript_HitFromCritCalc")?;
@@ -2429,6 +3077,123 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // getifcantrunfrombattle (VARIOUS_IS_RUNNING_IMPOSSIBLE): gBattleCommunication[0] =
             // IsRunningFromBattleImpossible() for the user (battle_main.c 3002-3059).
             "getifcantrunfrombattle" => r.comm0 = running_impossible(b, &mut r, actor),
+            // Cmd_disablelastusedattack (battle_script_commands.c 7617-7640): the target's last move, while it has
+            // PP and nothing is disabled yet, is shut off for 2 to 5 turns (one draw); else to the label.
+            "disablelastusedattack" => {
+                let t = r.foe;
+                let last = b.mons[t].last_move.clone();
+                // STRUGGLE is never one of the four moves (its slot here lasts one turn): never found, so it fails.
+                let slot = last.as_ref().filter(|m| m.as_str() != battle::STRUGGLE).and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
+                match slot {
+                    Some(i) if b.disabled_move[t].is_none() && b.mons[t].pp[i] != 0 => {
+                        let m = b.mons[t].moves[i].clone();
+                        r.buff1 = data.move_names.get(&m).cloned().unwrap_or_else(|| m.trim_start_matches("MOVE_").replace('_', " "));
+                        b.disabled_move[t] = Some(m);
+                        // MA-0 name (MB-8): the simulator's generation 3 disable durationCallback random(2, 6).
+                        // MB-8: the newest games' DISABLE lasts 4 turns, no draw (Showdown disable duration 4).
+                        b.disable_timer[t] = if b.modern_details {
+                            4
+                        } else {
+                            let n = b.rng.told("durationCallback:2-6", |v| (v.as_u64().unwrap_or(2) as u16).saturating_sub(2));
+                            (n & 3) as u8 + 2
+                        };
+                    }
+                    _ => jump(&mut r, arg(0))?,
+                }
+            }
+            // Cmd_setfocusenergy (battle_script_commands.c 7383-7396): pumped, or FAILED with "But it failed!".
+            "setfocusenergy" => {
+                if b.mons[actor].status2 & (1 << 20) != 0 {
+                    r.out.result |= FAILED;
+                    r.chooser = 1; // B_MSG_FOCUS_ENERGY_FAILED
+                } else {
+                    b.mons[actor].status2 |= 1 << 20;
+                    r.chooser = 0; // B_MSG_GETTING_PUMPED
+                }
+            }
+            // Cmd_trysetrest (battle_script_commands.c 6480-6502): at full HP to the label; else asleep for 3 turns
+            // (B_MSG_REST_STATUSED when it had another status) and all its HP back (the heal script that follows).
+            "trysetrest" => {
+                r.foe = actor;
+                r.damage = -i64::from(b.mons[actor].stats[0]);
+                if b.mons[actor].hp == b.mons[actor].stats[0] {
+                    jump(&mut r, arg(0))?;
+                } else {
+                    r.chooser = usize::from(b.mons[actor].status & !7 & 0xff != 0);
+                    b.mons[actor].status = 3;
+                }
+            }
+            // Cmd_tryinfatuating (7275-7318): OBLIVIOUS says so; the same gender, a genderless one or one in love
+            // already go to the label; else the target falls in love with the user.
+            "tryinfatuating" => {
+                let t = r.foe;
+                if b.mons[t].ability == 12 {
+                    record_ability(b, t, 12);
+                    jump(&mut r, "BattleScript_ObliviousPreventsAttraction")?;
+                } else {
+                    let (ga, gt) = (gender(data, &b.mons[actor]), gender(data, &b.mons[t]));
+                    if ga == gt || b.mons[t].status2 & 0xf_0000 != 0 || ga == 255 || gt == 255 {
+                        jump(&mut r, arg(0))?;
+                    } else {
+                        b.mons[t].status2 |= 1 << (16 + actor);
+                    }
+                }
+            }
+            // Cmd_tryspiteppreduce (7943-7993): the target's last move, with more than 1 PP, loses 2 to 5 (one
+            // draw; not below 0), "Reduced X's MOVE by N!"; at 0 its locked move ends; else to the label.
+            "tryspiteppreduce" => {
+                let t = r.foe;
+                // As DISABLE: STRUGGLE is never found among the four moves.
+                let slot = b.mons[t].last_move.as_ref().filter(|m| m.as_str() != battle::STRUGGLE).and_then(|m| b.mons[t].moves.iter().position(|x| x == m));
+                match slot {
+                    Some(i) if b.mons[t].pp[i] > 1 => {
+                        let cut = (b.rng.next() & 3) as u8 + 2;
+                        let cut = cut.min(b.mons[t].pp[i]);
+                        let m = b.mons[t].moves[i].clone();
+                        r.buff1 = data.move_names.get(&m).cloned().unwrap_or_else(|| m.trim_start_matches("MOVE_").replace('_', " "));
+                        r.buff2 = cut.to_string();
+                        b.mons[t].pp[i] -= cut;
+                        if b.mons[t].pp[i] == 0 {
+                            cancel_multi(b, t);
+                        }
+                    }
+                    _ => jump(&mut r, arg(0))?,
+                }
+            }
+            // Cmd_setcharge (battle_script_commands.c 8709-8715): CHARGED_UP for two of the user's turns' ends.
+            "setcharge" => {
+                b.mons[actor].status3 |= STATUS3_CHARGED_UP;
+                b.charge_timer[actor] = 2;
+            }
+            // Cmd_setminimize (battle_script_commands.c 8656-8662): MINIMIZED when the move obeyed (STOMP doubles).
+            "setminimize" => {
+                if r.obeys {
+                    b.mons[actor].status3 |= 1 << 8;
+                }
+            }
+            // Cmd_setreflect, setlightscreen (battle_script_commands.c): five turns on the user's side, or MISSED
+            // with B_MSG_SIDE_STATUS_FAILED; set, B_MSG_SET_REFLECT_SINGLE (1) or LIGHTSCREEN_SINGLE (3).
+            "setreflect" | "setlightscreen" => {
+                let reflect = op == "setreflect";
+                let turns = if reflect { &mut b.reflect_turns[actor] } else { &mut b.light_screen_turns[actor] };
+                if *turns != 0 {
+                    r.out.result |= MISSED;
+                    r.chooser = 0;
+                } else {
+                    *turns = 5;
+                    r.chooser = if reflect { 1 } else { 3 };
+                }
+            }
+            // Cmd_setmist: five turns of MIST on the user's side, or FAILED with B_MSG_MIST_FAILED.
+            "setmist" => {
+                if b.mist_turns[actor] != 0 {
+                    r.out.result |= FAILED;
+                    r.chooser = 1;
+                } else {
+                    b.mist_turns[actor] = 5;
+                    r.chooser = 0;
+                }
+            }
             // Cmd_setbide: locked into BIDE for two more turns, the damage taken counted from now.
             "setbide" => {
                 b.mons[actor].status2 |= (1 << 12) | (2 << 8);
@@ -2471,6 +3236,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         SUPER_EFFECTIVE => "STRINGID_SUPEREFFECTIVE",
                         NOT_VERY_EFFECTIVE => "STRINGID_NOTVERYEFFECTIVE",
                         FOE_ENDURED => "STRINGID_PKMNENDUREDHIT",
+                        FOE_HUNG_ON => FOCUS_BAND,
                         FAILED => "STRINGID_BUTITFAILED",
                         DOESNT_AFFECT_FOE => "STRINGID_ITDOESNTAFFECT",
                         ONE_HIT_KO => "STRINGID_ONEHITKO",
@@ -2483,15 +3249,26 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         x if x & FOE_ENDURED != 0 => {
                             // BattleScript_EnduredMsg (battle_scripts_1.s 3628): the line, the flag cleared, then back
                             // into resultmessage for the flags left ("It's super effective!" after it).
-                            r.out.result &= !FOE_ENDURED;
+                            r.out.result &= !(FOE_ENDURED | FOE_HUNG_ON); // both, as 1986-1990
                             again = true;
                             "STRINGID_PKMNENDUREDHIT"
                         }
+                        // After ENDURE (1986-2000): FOCUS BAND's script, then back into resultmessage.
+                        x if x & FOE_HUNG_ON != 0 => FOCUS_BAND,
                         x if x & FAILED != 0 => "STRINGID_BUTITFAILED",
                         _ => "",
                     };
                     id.to_string()
                 };
+                // MOVE_RESULT_FOE_HUNG_ON (1965-1971, 1992-2000): gLastUsedItem the target's, both flags cleared, the
+                // cursor pushed and BattleScript_FocusBandActivates run; its return comes back into resultmessage.
+                if id == FOCUS_BAND {
+                    r.last_item = b.mons[r.foe].held_item_name.clone();
+                    r.out.result &= !(FOE_ENDURED | FOE_HUNG_ON);
+                    r.stack.push(r.pc - 1);
+                    jump(&mut r, "BattleScript_FocusBandActivates")?;
+                    continue;
+                }
                 say(b, data, &id, &r)?;
                 if again {
                     r.pc -= 1;
@@ -2509,7 +3286,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let t = if r.effect & CERTAIN != 0 && r.out.result & NO_EFFECT == 0 {
                     r.effect &= !CERTAIN;
                     set_move_effect(b, &mut r, false, true)?
-                } else if b.rng.next() % 100 <= chance && r.effect != 0 && r.out.result & NO_EFFECT == 0 {
+                } else if b.rng.told("secondary", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 <= chance && r.effect != 0 && r.out.result & NO_EFFECT == 0 {
                     r.effect &= !CERTAIN;
                     set_move_effect(b, &mut r, false, chance >= 100)?
                 } else {
@@ -2528,6 +3305,15 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "tryfaintmon" => {
                 if arg(0) != "BS_ATTACKER" && b.mons[r.foe].hp == 0 {
                     r.out.fainted = true;
+                    // Cmd_tryfaintmon (2887-2893): an armed DESTINY BOND, the user still standing, takes all its HP
+                    // (BattleScript_DestinyBondTakesLife, "X took Y with it!"), then the move goes on.
+                    let bond = hit_marker_bit("HITMARKER_DESTINYBOND").unwrap_or(0);
+                    if r.hit_marker & bond != 0 && b.mons[actor].hp != 0 {
+                        r.hit_marker &= !bond;
+                        r.damage = i64::from(b.mons[actor].hp);
+                        r.stack.push(r.pc);
+                        jump(&mut r, "BattleScript_DestinyBondTakesLife")?;
+                    }
                 }
             }
             other => return Err(format!("{}: the command {other} is not built yet", r.move_id)),
@@ -2563,6 +3349,8 @@ const BUILT: &[&str] = &[
     "setbide", "adjustsetdamage",
     // M3: ROLLOUT, ICE BALL, FURY CUTTER, DEFENSE CURL.
     "typecalc2", "rolloutdamagecalculation", "furycuttercalc", "setdefensecurlbit",
+    // D-275: held items.
+    "removeitem",
     // M3: UPROAR.
     "nop",
     // M3: moves that change two stats (BULK UP, CALM MIND, COSMIC POWER, DRAGON DANCE, TICKLE).
@@ -2578,6 +3366,8 @@ const BUILT: &[&str] = &[
     "setsemiinvulnerablebit", "clearsemiinvulnerablebit",
     // M3 (D-225, the released moves): LOW KICK, RAPID SPIN, TELEPORT.
     "weightdamagecalculation", "rapidspinfree", "jumpifbattletype", "getifcantrunfrombattle",
+    // M3: REFLECT, LIGHT SCREEN, MIST.
+    "setreflect", "setlightscreen", "setmist",
     // M3: PSYWAVE, PRESENT (with ATK_DEF_DOWN, SUPERPOWER, in BUILT_EFFECTS).
     "psywavedamageeffect", "presentdamagecalculation",
     // M3: COUNTER, MIRROR COAT, REVENGE.
@@ -2594,6 +3384,10 @@ const BUILT: &[&str] = &[
     "setforesight",
     // M3: LOCK-ON, MIND READER.
     "setalwayshitflag",
+    // M3: MINIMIZE, CHARGE, DISABLE, REST, ATTRACT, SPITE.
+    "setminimize", "setcharge", "disablelastusedattack", "trysetrest", "tryinfatuating", "tryspiteppreduce",
+    // M3: FOCUS ENERGY.
+    "setfocusenergy",
     // M3: SUPER FANG, REFRESH, PSYCH UP (with ALL_STATS_UP and SP_ATK_TWO_DOWN in BUILT_EFFECTS).
     "damagetohalftargethp", "cureifburnedparalysedorpoisoned", "copyfoestats",
     // M3: SWAGGER, FLATTER.
@@ -2602,6 +3396,8 @@ const BUILT: &[&str] = &[
     "selectfirstvalidtarget", "jumpifnexttargetvalid", "magnitudedamagecalculation",
     // M3: one-hit KO moves, and the NO_ACC_CALC accuracy paths.
     "tryKO", "trysetdestinybondtohappen",
+    // M3: DESTINY BOND, TAUNT, TORMENT, ENCORE.
+    "setdestinybond", "settaunt", "settorment", "trysetencore",
     // M3: damage by level, friendship and HP.
     "dmgtolevel", "friendshiptodamagecalculation", "remaininghptopower", "scaledamagebyhealthratio",
     // M3: LEECH SEED and the trap's turns.
@@ -2618,7 +3414,13 @@ pub fn runs_today(data: &BattleData, move_id: &str) -> bool {
 /// What keeps a move off the engine: each command (with its first argument) its script can reach that is not built
 /// yet; empty when the move runs. "no script" for a move without one.
 pub fn missing(data: &BattleData, move_id: &str, built: &[&str]) -> Vec<String> {
-    let Some(start) = data.script_of(move_id).and_then(|s| data.labels.get(s)) else { return vec!["no script".into()] };
+    let Some(label) = data.script_of(move_id) else { return vec!["no script".into()] };
+    missing_from(data, label, built)
+}
+
+/// The same for any script by its label (an item's or an ability's, D-275): what it can reach that is not built.
+pub fn missing_from(data: &BattleData, label: &str, built: &[&str]) -> Vec<String> {
+    let Some(start) = data.labels.get(label) else { return vec!["no script".into()] };
     let mut out = Vec::new();
     // Follow the script and every label it can reach.
     let mut seen = std::collections::HashSet::new();
@@ -2659,7 +3461,6 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
     // A status whose end-of-turn step is not built yet.
     for (side, mon) in b.mons.iter().enumerate() {
         let unbuilt = [
-            (mon.status2 & (1 << 27), "a nightmare"),
             (mon.status2 & (1 << 28), "a curse"),
         ];
         if let Some((_, what)) = unbuilt.iter().find(|(bits, _)| *bits != 0) {
@@ -2667,7 +3468,26 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
         }
     }
     let order = end_turn_order(b, data);
-    // DoFieldEndTurnEffects: REFLECT, LIGHT SCREEN and MIST cannot be up yet; SAFEGUARD, side 0 then 1.
+    // DoFieldEndTurnEffects (battle_util.c 505-578): REFLECT, then LIGHT SCREEN, then MIST, side 0 then 1: a turn
+    // less, at 0 "<side>'s <move> wore off!" (BattleScript_SideStatusWoreOff, the setter's side). Then SAFEGUARD.
+    for (which, name) in [(0, "MOVE_REFLECT"), (1, "MOVE_LIGHT_SCREEN"), (2, "MOVE_MIST")] {
+        for side in 0..2 {
+            let turns = match which {
+                0 => &mut b.reflect_turns[side],
+                1 => &mut b.light_screen_turns[side],
+                _ => &mut b.mist_turns[side],
+            };
+            if *turns != 0 {
+                *turns -= 1;
+                if *turns == 0 {
+                    let mut r = script_run(data, "BattleScript_SideStatusWoreOff", side, 0)?;
+                    r.buff1 = data.move_names.get(name).cloned().unwrap_or_default();
+                    interpret(b, data, r, 0)?;
+                }
+            }
+        }
+    }
+    // SAFEGUARD, side 0 then 1.
     for side in 0..2 {
         if b.safeguard_turns[side] != 0 {
             b.safeguard_turns[side] -= 1;
@@ -2675,6 +3495,10 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                 run_script(b, data, "BattleScript_SafeguardEnds", side, 0)?;
             }
         }
+    }
+    // MB-8: the newest games' field sports count down at the turn's end.
+    for t in b.modern_sports.iter_mut() {
+        *t = t.saturating_sub(1);
     }
     // ENDTURN_RAIN, SANDSTORM, SUN, HAIL (DoFieldEndTurnEffects, battle_util.c 624-711; after SAFEGUARD, and WISH
     // is not built yet): a turn less unless the weather is permanent, then its line; a sandstorm or hail also
@@ -2748,6 +3572,7 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             match b.mons[side].ability {
                 54 => b.truant[side] = !b.truant[side],
                 44 if weather_has_effect(b) && b.weather & WEATHER_RAIN != 0 && b.mons[side].hp < b.mons[side].stats[0] => {
+                    record_ability(b, side, 44);
                     run_script(b, data, "BattleScript_RainDishActivates", side, -(max / 16).max(1))?;
                 }
                 61 if b.mons[side].status & 0xff != 0 && b.rng.next() % 3 == 0 => {
@@ -2767,15 +3592,19 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                     };
                     b.mons[side].status = 0;
                     b.mons[side].status2 &= !(1 << 27);
+                    record_ability(b, side, 61);
                     run_script_with(b, data, "BattleScript_ShedSkinActivates", side, 0, word.into())?;
                 }
                 3 if b.mons[side].stages[2] < 12 && b.first_turn[side] != 2 => {
                     b.mons[side].stages[2] += 1;
+                    record_ability(b, side, 3);
                     run_script(b, data, "BattleScript_SpeedBoostActivates", side, 0)?;
                 }
                 _ => {}
             }
         }
+        // ENDTURN_ITEMS1 (after the abilities): ItemBattleEffects(ITEMEFFECT_NORMAL, battler, FALSE).
+        items_normal(b, data, side, false)?;
         // ENDTURN_LEECH_SEED (after INGRAIN, the end-of-turn abilities and the first item step): the seeded one
         // loses an eighth, the one that seeded it gains what it lost (LIQUID OOZE: loses it instead).
         let seed = b.mons[side].status3;
@@ -2793,14 +3622,27 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
             run_script(b, data, "BattleScript_PoisonTurnDmg", side, (max / 16).max(1) * count)?;
         }
         if b.mons[side].status & (1 << 4) != 0 && b.mons[side].hp != 0 {
-            run_script(b, data, "BattleScript_BurnTurnDmg", side, (max / 8).max(1))?;
+            // MB-6: 1/16 with Modern's status rules (Showdown conditions.ts brn onResidual), FireRed's 1/8 without.
+            let share = if b.modern_status { 16 } else { 8 };
+            run_script(b, data, "BattleScript_BurnTurnDmg", side, (max / share).max(1))?;
+        }
+        // ENDTURN_NIGHTMARES (battle_util.c 841-860): asleep, a quarter (at least 1) with its line; awake, the
+        // nightmare ends.
+        if b.mons[side].status2 & (1 << 27) != 0 && b.mons[side].hp != 0 {
+            if b.mons[side].status & 7 != 0 {
+                run_script(b, data, "BattleScript_NightmareTurnDmg", side, (max / 4).max(1))?;
+            } else {
+                b.mons[side].status2 &= !(1 << 27);
+            }
         }
         // ENDTURN_WRAP (after nightmares and curse): one turn less; still trapped, a sixteenth; else freed.
         if b.mons[side].status2 & (0b111 << 13) != 0 && b.mons[side].hp != 0 {
             b.mons[side].status2 -= 1 << 13;
             let by = b.wrapped_move[side].as_ref().map(|m| data.move_names.get(m).cloned().unwrap_or_default()).unwrap_or_default();
             if b.mons[side].status2 & (0b111 << 13) != 0 {
-                run_script_with(b, data, "BattleScript_WrapTurnDmg", side, (max / 16).max(1), by)?;
+                // MB-8: 1/8 a turn with the newest games' details (Showdown partiallytrapped onResidual), FireRed 1/16.
+                let share = if b.modern_details { 8 } else { 16 };
+                run_script_with(b, data, "BattleScript_WrapTurnDmg", side, (max / share).max(1), by)?;
             } else {
                 run_script_with(b, data, "BattleScript_WrapEnds", side, 0, by)?;
             }
@@ -2847,26 +3689,232 @@ pub fn end_of_turn(b: &mut Battle, data: &BattleData) -> Result<(), String> {
                 }
             }
         }
-        // ENDTURN_LOCK_ON (after DISABLE and ENCORE, not built): the sure hit's turns run down.
+        // ENDTURN_DISABLE (battle_util.c 975-995): a turn less; a move no longer known lifts it silently; at 0 "is
+        // disabled no more!".
+        if b.disable_timer[side] != 0 {
+            let known = b.disabled_move[side].as_ref().is_some_and(|m| b.mons[side].moves.contains(m));
+            if !known {
+                b.disabled_move[side] = None;
+                b.disable_timer[side] = 0;
+            } else {
+                b.disable_timer[side] -= 1;
+                if b.disable_timer[side] == 0 {
+                    b.disabled_move[side] = None;
+                    run_script(b, data, "BattleScript_DisabledNoMore", side, 0)?;
+                }
+            }
+        }
+        // ENDTURN_ENCORE (battle_util.c 998-1014): a move no longer in its slot lifts it silently; else a turn less,
+        // and at 0 or with its PP gone "X's ENCORE ended!".
+        if b.encore_timer[side] != 0 {
+            let pos = b.encore_pos[side];
+            if b.mons[side].moves.get(pos) != b.encored_move[side].as_ref() {
+                b.encored_move[side] = None;
+                b.encore_timer[side] = 0;
+            } else {
+                b.encore_timer[side] -= 1;
+                if b.encore_timer[side] == 0 || b.mons[side].pp[pos] == 0 {
+                    b.encored_move[side] = None;
+                    b.encore_timer[side] = 0;
+                    run_script(b, data, "BattleScript_EncoredNoMore", side, 0)?;
+                }
+            }
+        }
+        // ENDTURN_LOCK_ON (after DISABLE and ENCORE): the sure hit's turns run down.
         if b.mons[side].status3 & (0b11 << 3) != 0 {
             b.mons[side].status3 -= 1 << 3;
         }
+        // ENDTURN_CHARGE (battle_util.c 1022-1026): a turn less; at 0 the charge is gone.
+        if b.charge_timer[side] != 0 {
+            b.charge_timer[side] -= 1;
+            if b.charge_timer[side] == 0 {
+                b.mons[side].status3 &= !STATUS3_CHARGED_UP;
+            }
+        }
+        // ENDTURN_TAUNT (1027-1031): a turn less, silently.
+        b.taunt_timer[side] = b.taunt_timer[side].saturating_sub(1);
+        // ENDTURN_ITEMS2 (battle_util.c 784-788; YAWN is not built): ITEMEFFECT_NORMAL again with moveTurn TRUE, so
+        // only what acts on a move's turn too acts here (a status berry for a status taken this turn; not LEFTOVERS).
+        items_normal(b, data, side, true)?;
     }
-    // gRandomTurnNumber.
-    b.rng.next();
+    // gRandomTurnNumber (HandleEndTurn_ContinueBattle, battle_main.c 2999): kept for the next turn's QUICK CLAW.
+    b.random_turn = b.rng.told("turnnumber", |v| v.as_u64().unwrap_or(0xFFFF) as u16);
+    Ok(())
+}
+
+/// Cmd_if_type_effectiveness's number (battle_ai_script_commands.c 1240-1274 with TypeCalc, battle_script_commands.c
+/// 1455-1511): 40 (x1), half again for STAB, then gTypeEffectiveness in its order (FORESIGHT's cut); LEVITATE and
+/// WONDER GUARD only set TypeCalc's flags, which the command does not read. Then 120 is x2 (80), 240 x4 (160), 30
+/// x0.5 (20), 15 x0.25 (10): a STAB move of no special effectiveness (60) matches none of them, as in FireRed.
+pub fn ai_effectiveness(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, move_type: u8, power: u16) -> Result<u8, String> {
+    let mut damage: i64 = 40;
+    if user.types.contains(&move_type) {
+        damage = damage * 15 / 10;
+    }
+    if !(foe.ability == 26 && move_type == 4) {
+        let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
+        damage = type_walk(&type_table(data)?, damage, 0, move_type, foe.types, foresight, u32::from(power)).0;
+    }
+    Ok(match damage {
+        120 => 80,
+        240 => 160,
+        30 => 20,
+        15 => 10,
+        d => d.clamp(0, 255) as u8,
+    })
+}
+
+/// sDiscouragedPowerfulMoveEffects (battle_ai_script_commands.c 245-260).
+const AI_DISCOURAGED: [&str; 12] = [
+    "EFFECT_EXPLOSION", "EFFECT_DREAM_EATER", "EFFECT_RAZOR_WIND", "EFFECT_SKY_ATTACK", "EFFECT_RECHARGE", "EFFECT_SKULL_BASH",
+    "EFFECT_SOLAR_BEAM", "EFFECT_SPIT_UP", "EFFECT_FOCUS_PUNCH", "EFFECT_SUPERPOWER", "EFFECT_ERUPTION", "EFFECT_OVERHEAT",
+];
+
+/// AI_CalcDmg then TypeCalc (battle_script_commands.c 1225-1238, 1455-1511): what the decisions weigh for `id`:
+/// CalculateBaseDamage with no dynamic power, no critical hit and no random roll (the sports and the pinch
+/// abilities in it), then STAB and the type chart. `weather` is gBattleWeather.
+fn ai_damage(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, id: &str, split: bool, weather: u16, foe_side: u32) -> Result<i64, String> {
+    let mv = move_of(data, id)?;
+    let mut power = mv.power;
+    if (mv.move_type == 13 && (user.status3 | foe.status3) & STATUS3_MUDSPORT != 0) || (mv.move_type == 10 && (user.status3 | foe.status3) & STATUS3_WATERSPORT != 0) {
+        power /= 2;
+    }
+    if user.hp <= user.stats[0] / 3 && matches!((user.ability, mv.move_type), (65, 12) | (66, 10) | (67, 11) | (68, 6)) {
+        power = (150 * u32::from(power) / 100) as u16;
+    }
+    // CalculateBaseDamage reads the target side's REFLECT and LIGHT SCREEN (sideStatus, AI_CalcDmg 1227).
+    let physical = battle::is_physical(split, &mv);
+    let screen = foe_side & if physical { 1 } else { 1 << 1 } != 0;
+    let mut damage = i64::from(battle::base_damage_screened(user, foe, power, mv.move_type, false, physical, weather, id == "MOVE_SOLAR_BEAM", screen));
+    if user.status3 & STATUS3_CHARGED_UP != 0 && mv.move_type == 13 {
+        damage *= 2; // AI_CalcDmg 1234-1235
+    }
+    if user.types.contains(&mv.move_type) {
+        damage = damage * 15 / 10;
+    }
+    if !(foe.ability == 26 && mv.move_type == 4) {
+        let foresight = foe.status2 & STATUS2_FORESIGHT != 0;
+        damage = type_walk(&type_table(data)?, damage, 0, mv.move_type, foe.types, foresight, u32::from(mv.power)).0;
+    }
+    Ok(damage)
+}
+
+/// Cmd_get_how_powerful_move_is (battle_ai_script_commands.c 966-1028): MOVE_POWER_DISCOURAGED for a move of
+/// power 1 or less or of a discouraged effect; else each of the user's moves that is neither has its AI_CalcDmg
+/// and TypeCalc times its simulated roll / 100 (at least 1), the rest 0, and the considered move is
+/// MOVE_MOST_POWERFUL unless one does more.
+#[allow(clippy::too_many_arguments)]
+pub fn ai_how_powerful(data: &BattleData, user: &battle::Mon, foe: &battle::Mon, considered: usize, simulated: &[u16; 4], split: bool, weather: u16, foe_side: u32) -> Result<&'static str, String> {
+    let counts = |id: &str| data.moves.get(id).is_some_and(|m| m.power > 1 && !AI_DISCOURAGED.contains(&m.effect.as_str()));
+    if !user.moves.get(considered).is_some_and(|id| counts(id)) {
+        return Ok("MOVE_POWER_DISCOURAGED");
+    }
+    let mut damage = [0i64; 4];
+    for (i, id) in user.moves.iter().enumerate().take(4) {
+        if counts(id) {
+            damage[i] = (ai_damage(data, user, foe, id, split, weather, foe_side)? * i64::from(simulated[i]) / 100).max(1);
+        }
+    }
+    Ok(if damage.iter().any(|d| *d > damage[considered]) { "MOVE_NOT_MOST_POWERFUL" } else { "MOVE_MOST_POWERFUL" })
+}
+
+/// RecordAbilityBattle (battle_ai_script_commands.c 481-485): the battle notes an ability it showed, for the
+/// player's side only (what the trainers' get_ability may read).
+fn record_ability(b: &mut Battle, battler: usize, ability: u8) {
+    if battler == 0 {
+        b.ability_record = ability;
+    }
+}
+
+/// A Pokémon's kind's two abilities (gSpeciesInfo[].abilities), as numbers; ABILITY_NONE is 0.
+pub fn kind_abilities(data: &BattleData, m: &battle::Mon) -> [u8; 2] {
+    let names = species_of(data, m).and_then(|s| s.get("abilities")).and_then(|a| a.as_array()).cloned().unwrap_or_default();
+    let id = |i: usize| names.get(i).and_then(|n| n.as_str()).and_then(|n| data.abilities.iter().position(|a| a == n)).map_or(0, |i| i as u8);
+    [id(0), id(1)]
+}
+
+/// STATUS3_CHARGED_UP (include/constants/battle.h 142).
+const STATUS3_CHARGED_UP: u32 = 1 << 9;
+
+/// STATUS3_INTIMIDATE_POKES (include/constants/battle.h 152).
+const STATUS3_INTIMIDATE_POKES: u32 = 1 << 19;
+
+/// TryDoEventsBeforeFirstTurn's abilities (battle_main.c 2862-2892), on the new engine: the battlers in
+/// GetWhoStrikesFirst(i, j, TRUE) order (speed, no move; a draw on a tie), each one's ABILITYEFFECT_ON_SWITCHIN in
+/// that order, then ABILITYEFFECT_INTIMIDATE1 for each marked holder. Of the abilities built only INTIMIDATE acts
+/// on coming in; the weather abilities, TRACE and FORECAST come with theirs.
+pub fn battle_start(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    let weather = if weather_has_effect(b) { b.weather } else { 0 };
+    let (s0, s1) = (battle::weather_speed(&b.mons[0], weather, b.modern_status), battle::weather_speed(&b.mons[1], weather, b.modern_status));
+    let second_first = if s0 == s1 { b.rng.told("speedtie", |v| u16::from(v.as_str() == Some("swap"))) & 1 != 0 } else { s0 < s1 };
+    let order = if second_first { [1, 0] } else { [0, 1] };
+    for side in order {
+        on_switch_in(b, side);
+    }
+    intimidate(b, data)?;
+    // Then ITEMEFFECT_ON_SWITCH_IN for each battler in the same order (battle_main.c 2893-2898, D-275).
+    for side in order {
+        items_switch_in(b, data, side)?;
+    }
+    // gRandomTurnNumber (2926), for the first turn's QUICK CLAW. The order above reads no held item: the number it
+    // would read is the one left from before the battle (not kept here).
+    b.random_turn = b.rng.told("turnnumber", |v| v.as_u64().unwrap_or(0xFFFF) as u16);
+    Ok(())
+}
+
+/// Cmd_switchineffects's abilities for a Pokémon just sent in (battle_script_commands.c 4961-5010:
+/// ABILITYEFFECT_ON_SWITCHIN), then the INTIMIDATE1 that follows the action (battle_util.c 1209), on the new engine.
+pub fn switch_in_effects(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
+    on_switch_in(b, side);
+    intimidate(b, data)?;
+    // Cmd_switchineffects: then ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN) for the one switched in (D-275).
+    items_switch_in(b, data, side)
+}
+
+/// ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN, side) (battle_util.c 2511-2550): of the built effects, WHITE HERB puts
+/// every lowered stage back with BattleScript_WhiteHerbEnd2 (a stage lowered before the switch reaches here only through
+/// BATON PASS, not built yet). SMOKE BALL's and AMULET COIN's parts are read where they act (DOUBLE_PRIZE at the money).
+fn items_switch_in(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
+    let Some(held) = built_held(b, data, side).filter(|h| h.effect == "HOLD_EFFECT_RESTORE_STATS") else { return Ok(()) };
+    match crate::engine_items::white_herb(&mut b.mons[side], &held, true) {
+        Some(used) => apply_item(b, data, side, &used),
+        None => Ok(()),
+    }
+}
+
+/// ABILITYEFFECT_ON_SWITCHIN (battle_util.c 1775-1781): INTIMIDATE marks its holder.
+fn on_switch_in(b: &mut Battle, side: usize) {
+    if b.mons[side].ability == 22 {
+        b.mons[side].status3 |= STATUS3_INTIMIDATE_POKES;
+    }
+}
+
+/// ABILITYEFFECT_INTIMIDATE1 (battle_util.c 2219-2232; at the battle's start, and after each action in
+/// HandleFaintedMonActions, 1209, which is how one sent in acts; INTIMIDATE2 has no caller): the first marked holder in
+/// battler order loses its mark and runs BattleScript_IntimidateActivates (each foe's ATTACK one down, with
+/// "X's INTIMIDATE cuts Y's ATTACK!"; a SUBSTITUTE, CLEAR BODY, HYPER CUTTER or WHITE SMOKE stops it); again
+/// while one is marked.
+fn intimidate(b: &mut Battle, data: &BattleData) -> Result<(), String> {
+    while let Some(holder) = (0..b.mons.len()).find(|&i| b.mons[i].ability == 22 && b.mons[i].status3 & STATUS3_INTIMIDATE_POKES != 0) {
+        b.mons[holder].status3 &= !STATUS3_INTIMIDATE_POKES;
+        // AbilityBattleEffects(ABILITYEFFECT_INTIMIDATE1, 0, ...) records INTIMIDATE for battler 0, whoever has it
+        // (battle_util.c 2421-2422).
+        record_ability(b, 0, 22);
+        run_script(b, data, "BattleScript_IntimidateActivatesEnd3", holder, 0)?;
+    }
     Ok(())
 }
 
 /// ENDTURN_ORDER: GetWhoStrikesFirst(0, 1) with this turn's chosen moves (their priority), speed with SWIFT SWIM
-/// or CHLOROPHYLL in their weather, its stage and paralysis, and a draw on a tie. No held items (QUICK CLAW,
-/// MACHO BRACE) or badge boost yet.
+/// or CHLOROPHYLL in their weather, its stage, MACHO BRACE, paralysis and QUICK CLAW (this turn's number), and a draw
+/// on a tie. No badge boost yet.
 fn end_turn_order(b: &mut Battle, data: &BattleData) -> [usize; 2] {
     let weather = if weather_has_effect(b) { b.weather } else { 0 };
-    let speed = |m: &battle::Mon| battle::weather_speed(m, weather);
+    let speed = |side: usize| battle::strike_speed(&b.mons[side], weather, built_held(b, data, side).as_ref(), b.random_turn, b.modern_status);
     let priority = |side: usize| b.chosen_move[side].as_ref().and_then(|m| data.moves.get(m)).map_or(0, |m| m.priority);
     let (p0, p1) = (priority(0), priority(1));
-    let (s0, s1) = (speed(&b.mons[0]), speed(&b.mons[1]));
-    let second_first = if p0 != p1 { p0 < p1 } else if s0 == s1 { b.rng.next() & 1 != 0 } else { s0 < s1 };
+    let (s0, s1) = (speed(0), speed(1));
+    let second_first = if p0 != p1 { p0 < p1 } else if s0 == s1 { b.rng.told("speedtie", |v| u16::from(v.as_str() == Some("swap"))) & 1 != 0 } else { s0 < s1 };
     if second_first { [1, 0] } else { [0, 1] }
 }
 
@@ -2886,6 +3934,415 @@ mod tests {
 
     fn data() -> (battle::Data, BattleData) {
         (battle::Data::source(), BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap())
+    }
+
+    /// D-275 hooks: an ORAN BERRY at half HP and a LIECHI BERRY at a quarter, through apply_item: each item's own
+    /// script says its line with the item's FireRed name, the heal is given once (at the script's datahpupdate), the
+    /// raise by the script's statbuffchange, and the item is gone and kept in usedHeldItems.
+    #[test]
+    fn a_held_berry_runs_its_own_script() {
+        let (d, all) = data();
+        let core = crate::core::Data::source();
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        b.mons[0].hp = b.mons[0].stats[0] / 2;
+        b.mons[0].held_item = Some("ITEM_ORAN_BERRY".into());
+        b.mons[0].held_item_name = "ORAN BERRY".into();
+        let before = b.mons[0].hp;
+        let oran = crate::engine_items::held(&core, "ITEM_ORAN_BERRY").unwrap();
+        let used = crate::engine_items::normal(&mut b.mons[0], &oran, false, |_| 35, |_| false).unwrap();
+        apply_item(&mut b, &all, 0, &used).unwrap();
+        assert_eq!(b.mons[0].hp, before + 10, "healed once: {:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("ORAN BERRY") && !l.contains('{')), "{:?}", b.log);
+        assert_eq!((b.mons[0].held_item.clone(), b.used_held_item[0].clone()), (None, Some("ITEM_ORAN_BERRY".into())));
+        // LIECHI: ATTACK +1 at a quarter HP (its script raises it).
+        b.mons[1].hp = b.mons[1].stats[0] / 4;
+        b.mons[1].held_item = Some("ITEM_LIECHI_BERRY".into());
+        b.mons[1].held_item_name = "LIECHI BERRY".into();
+        let liechi = crate::engine_items::held(&core, "ITEM_LIECHI_BERRY").unwrap();
+        let used = crate::engine_items::normal(&mut b.mons[1], &liechi, false, |_| 35, |_| false).unwrap();
+        assert_eq!(b.mons[1].stages[0], 6, "engine_items leaves the stage to the script");
+        apply_item(&mut b, &all, 1, &used).unwrap();
+        assert_eq!(b.mons[1].stages[0], 7, "{:?}", b.log);
+        assert_eq!(b.used_held_item[1].as_deref(), Some("ITEM_LIECHI_BERRY"));
+        assert!(!b.log.iter().any(|l| l.contains('{')), "every buffer filled: {:?}", b.log);
+    }
+
+    /// D-275 hooks at the end of the turn: LEFTOVERS gives a sixteenth with its line at ENDTURN_ITEMS1 only (ITEMS2
+    /// passes moveTurn TRUE) and stays; an ORAN BERRY below half is eaten once, at ITEMS1.
+    #[test]
+    fn held_items_act_at_the_end_of_the_turn() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 5);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = mon(&d, "Pidgey", 30, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        b.mons[0].hp = 10;
+        b.mons[0].held_item = Some("ITEM_LEFTOVERS".into());
+        b.mons[0].held_item_name = "LEFTOVERS".into();
+        b.mons[1].hp = b.mons[1].stats[0] / 2;
+        b.mons[1].held_item = Some("ITEM_ORAN_BERRY".into());
+        b.mons[1].held_item_name = "ORAN BERRY".into();
+        let (max0, hp1) = (b.mons[0].stats[0], b.mons[1].hp);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].hp, 10 + (max0 / 16).max(1), "a sixteenth once: ITEMS2 passes moveTurn TRUE: {:?}", b.log);
+        assert_eq!(b.mons[0].held_item.as_deref(), Some("ITEM_LEFTOVERS"), "LEFTOVERS stays");
+        assert_eq!(b.mons[1].hp, hp1 + 10, "the ORAN BERRY once: {:?}", b.log);
+        assert_eq!((b.mons[1].held_item.clone(), b.used_held_item[1].as_deref()), (None, Some("ITEM_ORAN_BERRY")));
+        assert!(b.log.iter().any(|l| l.contains("LEFTOVERS")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
+    }
+
+    /// D-275 hooks at a move's end (MOVEEND_ITEM_EFFECTS_ALL): THUNDER WAVE paralyses a foe holding a CHERI BERRY,
+    /// and the berry cures it at once with its own line (BattleScript_BerryCureParRet) and is gone.
+    #[test]
+    fn a_status_berry_cures_at_the_move_s_end() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut b = Battle::new(&d, 9);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = mon(&d, "Pikachu", 30, &["MOVE_THUNDER_WAVE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 10, &["MOVE_TAIL_WHIP"], &all);
+        b.mons[1].types = [0, 0];
+        b.mons[1].held_item = Some("ITEM_CHERI_BERRY".into());
+        b.mons[1].held_item_name = "CHERI BERRY".into();
+        set_on(true);
+        let played = b.play(&d, 0);
+        set_on(false);
+        played.unwrap();
+        let wave = b.log.iter().position(|l| l.contains("is paralyzed") || l.contains("paralyzed!"));
+        let cure = b.log.iter().position(|l| l.contains("CHERI BERRY"));
+        assert!(wave.is_some() && cure > wave, "{:?}", b.log);
+        assert_eq!(b.mons[1].status & crate::engine_items::STATUS1_PARALYSIS, 0, "cured");
+        assert_eq!((b.mons[1].held_item.clone(), b.used_held_item[1].as_deref()), (None, Some("ITEM_CHERI_BERRY")));
+        assert!(!b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
+    }
+
+    /// D-275 hooks in CalculateBaseDamage: a PIKACHU's LIGHT BALL doubles its Sp. Atk (THUNDERSHOCK about twice as hard
+    /// on the same draws), a MAGNET gives an ELECTRIC move a tenth more, a CHARCOAL nothing; none changes the draws.
+    #[test]
+    fn held_items_in_the_damage_formula() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let hit = |item: Option<&str>| {
+            let mut b = Battle::new(&d, 11);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 40, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 40, &["MOVE_TAIL_WHIP"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.mons[0].held_item = item.map(str::to_string);
+            set_on(true);
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            (999 - b.mons[1].hp, b.rng.calls)
+        };
+        let (plain, calls) = hit(None);
+        let (club, club_calls) = hit(Some("ITEM_LIGHT_BALL"));
+        let (magnet, _) = hit(Some("ITEM_MAGNET"));
+        let (charcoal, charcoal_calls) = hit(Some("ITEM_CHARCOAL"));
+        // Doubled before the formula, whose flat +2 is not doubled: a little under twice (57 to 109 here).
+        assert!(plain > 0 && club * 10 > plain * 18 && club <= 2 * plain, "{plain} {club}");
+        assert_eq!(charcoal, plain, "a FIRE boost on an ELECTRIC move");
+        assert!(magnet > plain && magnet <= plain * 12 / 10 + 1, "{plain} {magnet}");
+        assert_eq!((club_calls, charcoal_calls), (calls, calls), "no draw added");
+    }
+
+    /// D-275 hooks in accuracycheck and critcalc: a target's BRIGHT POWDER (param 10) takes TACKLE's 95 to 85 (95 x
+    /// 90 / 100: about 15 misses in 100 instead of 5); a held item's crit stage moves the chance from 1/16 to 1/8.
+    #[test]
+    fn held_items_in_accuracy_and_crits() {
+        let (d, all) = data();
+        let core = crate::core::Data::source();
+        let tackle = move_of(&all, "MOVE_TACKLE").unwrap();
+        let a = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        let t = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        let powder = crate::engine_items::held(&core, "ITEM_BRIGHT_POWDER").unwrap();
+        let mut rng = battle::Rng { state: 3, calls: 0 };
+        let misses = |item: Option<&crate::engine_items::Held>, rng: &mut battle::Rng| (0..4000).filter(|_| !battle::accuracy_roll_held(&tackle, 1, 3, &a, &t, rng, 0, item)).count();
+        let (plain, m) = (misses(None, &mut rng), misses(Some(&powder), &mut rng));
+        assert!((130..270).contains(&plain) && (480..720).contains(&m), "5% then 15%: {plain} {m}");
+        let mut b = Battle::new(&d, 5);
+        b.flags = 3;
+        b.mons[0] = a.clone();
+        b.mons[1] = t.clone();
+        let r = new_run(0, 0, "MOVE_TACKLE".into(), tackle.clone(), false);
+        let crits = |b: &mut Battle, item: u8| (0..8000).filter(|_| critcalc(b, &r, item)).count();
+        let (plain, lens) = (crits(&mut b, 0), crits(&mut b, 1));
+        assert!((400..600).contains(&plain) && (850..1150).contains(&lens), "1/16 then 1/8: {plain} {lens}");
+    }
+
+    /// D-275 hooks in adjustnormaldamage: a foe holding FOCUS BAND (param 10) that a hit would faint hangs on at 1 HP
+    /// about one time in ten, with FireRed's line naming the band, and stays in the battle; it is kept.
+    #[test]
+    fn focus_band_holds_about_one_time_in_ten() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(missing_from(&all, "BattleScript_FocusBandActivates", BUILT).is_empty());
+        let mut held_on = 0;
+        for seed in 1..=200 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 50, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 5, &["MOVE_TAIL_WHIP"], &all);
+            b.mons[1].held_item = Some("ITEM_FOCUS_BAND".into());
+            b.mons[1].held_item_name = "FOCUS BAND".into();
+            set_on(true);
+            let _ = b.play(&d, 0);
+            set_on(false);
+            if b.mons[1].hp == 1 {
+                held_on += 1;
+                assert!(b.log.iter().any(|l| l.contains("hung on") && l.contains("FOCUS BAND")), "{:?}", b.log);
+                assert_eq!(b.mons[1].held_item.as_deref(), Some("ITEM_FOCUS_BAND"), "the band is kept");
+            }
+        }
+        assert!((8..40).contains(&held_on), "about a tenth of 200: {held_on}");
+    }
+
+    /// D-275 hooks in getexp: a LUCKY EGG holder gets its share x1.5 (rounded down) on the new engine; the same
+    /// battle without it, the plain share.
+    #[test]
+    fn a_lucky_egg_holder_gets_half_again() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let gained = |egg: bool, foe_item: Option<&str>| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 50, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 5, &["MOVE_TAIL_WHIP"], &all);
+            if egg {
+                b.mons[0].held_item = Some("ITEM_LUCKY_EGG".into());
+            }
+            b.mons[1].held_item = foe_item.map(str::to_string);
+            let before = b.mons[0].experience;
+            set_on(true);
+            for _ in 0..5 {
+                if b.winner.is_some() {
+                    break;
+                }
+                let _ = b.play(&d, 0);
+            }
+            set_on(false);
+            assert_eq!(b.winner, Some(0), "{:?}", b.log);
+            b.mons[0].experience - before
+        };
+        let (plain, egg) = (gained(false, None), gained(true, None));
+        assert!(plain > 0);
+        assert_eq!(egg, plain * 150 / 100);
+        // A battle today's rules play (an unbuilt item in it) gets no egg (review F1, D-221).
+        assert_eq!(gained(true, Some("ITEM_UP_GRADE")), plain);
+    }
+
+    /// D-275 hooks at MOVEEND_KINGSROCK_SHELLBELL: a faster PIKACHU's KING'S ROCK (10) flinches the slower foe about
+    /// one time in ten; its SHELL BELL (8) gives back an eighth of the damage dealt, with its line, and is kept.
+    #[test]
+    fn kings_rock_and_shell_bell_after_a_hit() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let fight = |seed: u32, item: &str, name: &str| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 40, &["MOVE_QUICK_ATTACK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 10, &["MOVE_TAIL_WHIP"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            b.mons[0].hp = b.mons[0].stats[0] / 2;
+            b.mons[0].held_item = Some(item.into());
+            b.mons[0].held_item_name = name.into();
+            set_on(true);
+            let _ = b.play(&d, 0);
+            set_on(false);
+            b
+        };
+        let flinched = (1..=300).filter(|&s| fight(s, "ITEM_KINGS_ROCK", "KING'S ROCK").log.iter().any(|l| l.contains("flinched"))).count();
+        assert!((12..60).contains(&flinched), "about a tenth of 300: {flinched}");
+        let b = fight(7, "ITEM_SHELL_BELL", "SHELL BELL");
+        let dealt = 999 - b.mons[1].hp;
+        let half = b.mons[0].stats[0] / 2;
+        assert!(dealt > 0 && b.mons[0].hp == half + (dealt / 8).max(1), "{dealt} {} {:?}", b.mons[0].hp, b.log);
+        assert!(b.log.iter().any(|l| l.contains("SHELL BELL")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
+        assert_eq!(b.mons[0].held_item.as_deref(), Some("ITEM_SHELL_BELL"), "kept");
+    }
+
+    /// The battle gate with held items (D-275): no item or a built one keeps a battle on the engine; one whose effect is
+    /// not built yet (UP-GRADE: trading is not built) gives it to today's rules.
+    #[test]
+    fn a_held_item_not_built_keeps_the_battle_off_the_engine() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut b = Battle::new(&d, 2);
+        b.mons[0] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        assert!(battle_whole(&b), "no items");
+        b.mons[1].held_item = Some("ITEM_LEFTOVERS".into());
+        assert!(battle_whole(&b), "a built item");
+        b.mons[0].held_item = Some("ITEM_UP_GRADE".into());
+        assert!(!battle_whole(&b), "UP-GRADE is not built");
+        b.mons[0].held_item = Some("ITEM_CHOICE_BAND".into());
+        assert!(battle_whole(&b), "CHOICE BAND, its lock built (part 5)");
+    }
+
+    /// Held items part 5 (D-275), GetWhoStrikesFirst (battle_main.c 3423-3478): a slower QUICK CLAW holder (20) moves
+    /// first when the turn's number (gRandomTurnNumber) is under 0xFFFF * 20 / 100, not above it; a faster MACHO BRACE
+    /// holder at half its speed moves second. The engine draws the next turn's number at the turn's end.
+    #[test]
+    fn quick_claw_and_macho_brace_in_the_turn_order() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let first = |item: (&str, &str), side: usize, random_turn: u16| {
+            let mut b = Battle::new(&d, 9);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Rattata", 30, &["MOVE_TAIL_WHIP"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            (b.mons[0].stats[3], b.mons[1].stats[3]) = (30, 20);
+            b.mons[side].held_item = Some(item.0.into());
+            b.mons[side].held_item_name = item.1.into();
+            b.random_turn = random_turn;
+            set_on(true);
+            assert!(battle_whole(&b));
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            let at = |who: &str| b.log.iter().position(|l| l.contains(who) && l.contains("used")).unwrap_or(usize::MAX);
+            (at("RATTATA") < at("PIKACHU"), b.random_turn)
+        };
+        let claw = ("ITEM_QUICK_CLAW", "QUICK CLAW");
+        assert_eq!(first(claw, 1, 0).0, true, "the claw's draw: the slower RATTATA first");
+        assert_eq!(first(claw, 1, (0xFFFF_u32 * 20 / 100 - 1) as u16).0, true);
+        assert_eq!(first(claw, 1, (0xFFFF_u32 * 20 / 100) as u16).0, false, "not under the line: PIKACHU first");
+        assert_eq!(first(claw, 0, 0).0, false, "on the faster one it changes nothing");
+        let brace = ("ITEM_MACHO_BRACE", "MACHO BRACE");
+        assert_eq!(first(brace, 0, 0xFFFF).0, true, "PIKACHU at 15 against 20: RATTATA first");
+        assert_eq!(first(brace, 1, 0xFFFF).0, false);
+        let (_, next) = first(claw, 1, 0x1234);
+        assert_ne!(next, 0x1234, "the turn's end drew the next number");
+    }
+
+    /// Held items part 5 (D-275), Cmd_getexp in a battle the engine plays: with an EXP SHARE on the bench, the one in
+    /// battle gets half the yield and the holders' half is kept for the field; with none, the one in battle gets it
+    /// all. MACHO BRACE doubles its effort values.
+    #[test]
+    fn exp_share_on_the_bench_halves_the_one_in_battle() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let win = |bench_shares: u32, item: Option<(&str, &str)>| {
+            let mut b = Battle::new(&d, 4);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].hp = 1;
+            b.bench_exp_shares = bench_shares;
+            if let Some((id, name)) = item {
+                b.mons[0].held_item = Some(id.into());
+                b.mons[0].held_item_name = name.into();
+            }
+            let (exp, evs) = (b.mons[0].experience, b.mons[0].evs);
+            set_on(true);
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            assert_eq!(b.winner, Some(0), "{:?}", b.log);
+            (b.mons[0].experience - exp, b.exp_share, b.exp_share_holder, b.exp_items, b.mons[0].evs[3] - evs[3])
+        };
+        let calculated = d.species.iter().find(|s| s.name == "Pidgey").unwrap().exp_yield * 20 / 7;
+        assert_eq!(win(0, None), (calculated, calculated, 0, true, 1), "no EXP SHARE: all of it; PIDGEY's 1 Speed EV");
+        assert_eq!(win(1, None), (calculated / 2, calculated / 2, calculated / 2, true, 1), "a holder on the bench: half each");
+        let (gain, _, holders, _, _) = win(1, Some(("ITEM_EXP_SHARE", "EXP. SHARE")));
+        assert_eq!((gain, holders), (calculated / 2 + calculated / 4, calculated / 4), "it holds one too: its share and a holder's");
+        assert_eq!(win(0, Some(("ITEM_MACHO_BRACE", "MACHO BRACE"))).4, 2, "MACHO BRACE: 2 Speed EVs");
+    }
+
+    /// Held items part 5 (D-275), CHOICE BAND's lock: the move its holder uses first is the only one it may choose
+    /// (MOVEEND_CHOICE_MOVE), the others refused with sText_ItemAllowsOnlyYMove (TrySetCantSelectMoveBattleScript) and
+    /// ruled out for STRUGGLE's question (CheckMoveLimitations); a send-in ends it, and so does forgetting the move.
+    /// Without the band, nothing is held.
+    #[test]
+    fn choice_band_holds_its_holder_to_one_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let fight = |item: Option<(&str, &str)>| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Pikachu", 40, &["MOVE_QUICK_ATTACK", "MOVE_TAIL_WHIP"], &all);
+            b.mons[1] = mon(&d, "Rattata", 10, &["MOVE_TAIL_WHIP"], &all);
+            (b.mons[1].stats[0], b.mons[1].hp) = (999, 999);
+            if let Some((id, name)) = item {
+                b.mons[0].held_item = Some(id.into());
+                b.mons[0].held_item_name = name.into();
+            }
+            set_on(true);
+            assert!(battle_whole(&b));
+            b.play(&d, 0).unwrap();
+            let refused = b.play(&d, 1).err();
+            set_on(false);
+            (b, refused)
+        };
+        let (mut b, refused) = fight(Some(("ITEM_CHOICE_BAND", "CHOICE BAND")));
+        assert_eq!(b.choiced_move[0].as_deref(), Some("MOVE_QUICK_ATTACK"));
+        assert_eq!(refused.as_deref(), Some("CHOICE BAND's effect allows only QUICK ATTACK to be used!"));
+        set_on(true);
+        assert!(b.is_limited(0, 1) && !b.is_limited(0, 0));
+        set_on(false);
+        // Forgetting the move it is held to ends the hold (VARIOUS_UPDATE_CHOICE_MOVE_ON_LVL_UP).
+        let mut learned = b.clone();
+        learned.mons[0].moves[0] = "MOVE_THUNDER_SHOCK".into();
+        learned.update_choice_after_learning(0);
+        assert_eq!(learned.choiced_move[0], None);
+        // A send-in ends it.
+        let again = b.mons[0].clone();
+        b.send_in(0, again);
+        assert_eq!(b.choiced_move[0], None);
+        // No band: both moves, nothing held.
+        let (b, refused) = fight(None);
+        assert_eq!((b.choiced_move[0].as_deref(), refused), (None, None));
+    }
+
+    /// D-275 hooks on switching in: a WHITE HERB holder that comes in with a lowered stage (as BATON PASS will pass
+    /// one) has it put back by BattleScript_WhiteHerbEnd2, with its line; the herb is gone.
+    #[test]
+    fn white_herb_on_switching_in() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 2);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        b.mons[0].stages[1] = 4;
+        b.mons[0].held_item = Some("ITEM_WHITE_HERB".into());
+        b.mons[0].held_item_name = "WHITE HERB".into();
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert_eq!(b.mons[0].stages[1], 6, "{:?}", b.log);
+        assert_eq!(b.used_held_item[0].as_deref(), Some("ITEM_WHITE_HERB"));
+        assert!(b.log.iter().any(|l| l.contains("WHITE HERB")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
+    }
+
+    /// D-275 hooks: what each held item's own script (the ones engine_items.rs hands back) can reach that the
+    /// engine has not built. Run with --nocapture to read the list; it fails only on a script name not in the data.
+    #[test]
+    fn what_the_item_scripts_need() {
+        let (_, all) = data();
+        let src = include_str!("engine_items.rs");
+        let mut labels: Vec<&str> = src.match_indices("BattleScript_").map(|(i, _)| &src[i..]).map(|s| &s[..s.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(s.len())]).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        let mut gaps = std::collections::BTreeMap::<String, Vec<&str>>::new();
+        for l in &labels {
+            let m = missing_from(&all, l, BUILT);
+            assert!(m != ["no script"], "{l}: not in battle_all.json");
+            for what in m {
+                gaps.entry(what).or_default().push(l);
+            }
+        }
+        println!("{} item scripts; not built:", labels.len());
+        for (what, by) in &gaps {
+            println!("  {what}: {}", by.len());
+        }
     }
 
     /// M2: TACKLE runs BattleScript_EffectHit: FireRed's lines, one PP spent, and the damage the checked rules
@@ -2996,6 +4453,9 @@ old {:?}", new.log, old.log);
             b.mons[0] = mon(&d, "Charmander", 14, &["MOVE_EMBER", "MOVE_CONFUSION"], &all);
             b.mons[1] = mon(&d, "Pidgey", 13, &["MOVE_POISON_STING", "MOVE_THUNDER_SHOCK"], &all);
             assert!(abilities_whole(&b), "seed {seed}: {} {}", b.mons[0].ability, b.mons[1].ability);
+            // A wild foe: its move is drawn the same on both; a trainer's decisions follow the source on the
+            // engine only (D-241), which this test is not about.
+            b.is_wild = true;
             for m in ["MOVE_EMBER", "MOVE_CONFUSION", "MOVE_POISON_STING", "MOVE_THUNDER_SHOCK"] {
                 assert!(claims(&all, m, b.split), "{m}");
             }
@@ -3358,11 +4818,12 @@ old {:?}", new.log, old.log);
             assert!(b.log.iter().all(|l| !l.contains('{')), "{:?}", b.log);
             (b.log.last().cloned().unwrap_or_default(), b.rng.calls - calls, b)
         };
-        let cases: [(&str, &dyn Fn(&mut Battle), &str); 8] = [
+        let cases: [(&str, &dyn Fn(&mut Battle), &str); 9] = [
             ("MOVE_THUNDER_WAVE", &|b| b.mons[1].status = 1 << 6, " PIDGEY is already paralyzed!"),
             ("MOVE_THUNDER_WAVE", &|b| b.mons[1].types = [4, 4], "It doesn't affect"),
             ("MOVE_THUNDER_WAVE", &|b| b.mons[1].ability = 7, "'s LIMBER prevents paralysis!"),
             ("MOVE_SING", &|b| b.mons[1].ability = 15, " PIDGEY stayed awake using its INSOMNIA!"),
+            ("MOVE_SING", &|b| b.mons[1].ability = 72, " PIDGEY stayed awake using its VITAL SPIRIT!"),
             ("MOVE_SING", &|b| b.mons[1].status = 2, " PIDGEY is already asleep!"),
             ("MOVE_SUPERSONIC", &|b| b.mons[1].ability = 20, "'s OWN TEMPO prevents confusion!"),
             ("MOVE_POISON_POWDER", &|b| b.mons[1].types = [3, 3], "It doesn't affect"),
@@ -3605,8 +5066,8 @@ old {:?}", new.log, old.log);
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!(b.rng.calls - calls, 2);
         // What is not built yet is named.
-        b.mons[1].status2 |= 1 << 27;
-        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("a nightmare"));
+        b.mons[1].status2 |= 1 << 28;
+        assert!(end_of_turn(&mut b, &all).unwrap_err().contains("a curse"));
     }
 
     /// M3: WRAP traps for three to six turns from one draw, with the trapping move's line; each end of turn takes
@@ -3768,11 +5229,545 @@ old {:?}", new.log, old.log);
                 let mut r = new_run(0, 0, "MOVE_TACKLE".into(), move_of(&all, "MOVE_TACKLE").unwrap(), false);
                 r.foe = 1;
                 r.damaged[1] = now;
-                given[usize::from(now)] += usize::from(on_damage_ability(&mut b, &all, &mut r));
+                given[usize::from(now)] += usize::from(on_damage_ability(&mut b, &all, &mut r).is_some());
             }
         }
         assert_eq!(given[0], 0, "no damage in this action, no STATIC");
         assert!((70..130).contains(&given[1]), "{given:?}: one in three with it");
+    }
+
+    /// M3: REFLECT, LIGHT SCREEN and MIST. Five turns on the user's side with their lines ("But it failed!" when
+    /// up); REFLECT halves a physical hit and LIGHT SCREEN a special one (not a critical one), before the +2;
+    /// MIST stops the foe's stat drops with its line; each wears off with "<side>'s <move> wore off!".
+    #[test]
+    fn reflect_light_screen_and_mist() {
+        let (d, all) = data();
+        for m in ["MOVE_REFLECT", "MOVE_LIGHT_SCREEN", "MOVE_MIST"] {
+            assert!(runs_today(&all, m), "{m}");
+        }
+        let use_it = |m: &str| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 30, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+            b.chosen_move = [Some(m.into()), Some("MOVE_GROWL".into())];
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let mut b = use_it("MOVE_REFLECT");
+        assert_eq!((b.reflect_turns[0], b.log.last().map(|l| l.replace('\n', " "))), (5, Some("Ally's REFLECT raised DEFENSE!".to_string())));
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.log.last().map(String::as_str), Some("But it failed!"));
+        for _ in 0..4 {
+            b.log.clear();
+            end_of_turn(&mut b, &all).unwrap();
+            assert!(b.log.is_empty(), "{:?}", b.log);
+        }
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>(), vec!["Ally's REFLECT wore off!"]);
+        let b = use_it("MOVE_LIGHT_SCREEN");
+        assert_eq!((b.light_screen_turns[0], b.log.last().map(|l| l.replace('\n', " "))), (5, Some("Ally's LIGHT SCREEN raised SP. DEF!".to_string())));
+        // MIST: the foe's GROWL does nothing, with MIST's line.
+        let mut b = use_it("MOVE_MIST");
+        assert_eq!(b.mist_turns[0], 5);
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[0].stages[0], 6);
+        assert_eq!(b.log.last().map(String::as_str), Some("BULBASAUR is protected by MIST!"), "{:?}", b.log);
+        // The halving, by the branch: same draws with and without the screen; a critical hit ignores it.
+        let hit = |m: &str, reflect: bool, light: bool| {
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Bulbasaur", 50, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 50, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[1].ability = 4; // BATTLE ARMOR: no critical hit
+            b.reflect_turns[1] = if reflect { 5 } else { 0 };
+            b.light_screen_turns[1] = if light { 5 } else { 0 };
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        let (tackle, tackle_r, tackle_l) = (hit("MOVE_TACKLE", false, false), hit("MOVE_TACKLE", true, false), hit("MOVE_TACKLE", false, true));
+        assert!(tackle_r < tackle && tackle_r * 2 <= tackle + 3 && tackle_l == tackle, "{tackle} {tackle_r} {tackle_l}");
+        let (ember, ember_l, ember_r) = (hit("MOVE_EMBER", false, false), hit("MOVE_EMBER", false, true), hit("MOVE_EMBER", true, false));
+        assert!(ember_l < ember && ember_l * 2 <= ember + 3 && ember_r == ember, "{ember} {ember_l} {ember_r}");
+    }
+
+    /// M3: DISABLE shuts off the target's last move for 2 to 5 turns (one draw) with its line, or fails without
+    /// one; the disabled move stops at the canceller ("is disabled!"); the end of the turn counts it down to "is
+    /// disabled no more!"; a Pokemon whose only move is disabled STRUGGLES.
+    #[test]
+    fn disable_and_its_turns() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_DISABLE"), "{:?}", missing(&all, "MOVE_DISABLE", BUILT));
+        let flat = |log: &[String]| log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>();
+        let mut b = Battle::new(&d, 11);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_DISABLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(flat(&b.log).last().map(String::as_str), Some("But it failed!"), "no last move yet");
+        b.mons[1].last_move = Some("MOVE_TACKLE".into());
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(flat(&b.log).last().map(String::as_str), Some("Foe PIDGEY's TACKLE was disabled!"), "{:?}", b.log);
+        assert!(b.disabled_move[1].as_deref() == Some("MOVE_TACKLE") && (2..=5).contains(&b.disable_timer[1]));
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(flat(&b.log), vec!["Foe PIDGEY's TACKLE is disabled!"]);
+        let turns = b.disable_timer[1];
+        for _ in 1..turns {
+            end_of_turn(&mut b, &all).unwrap();
+            assert!(b.disabled_move[1].is_some());
+        }
+        b.log.clear();
+        end_of_turn(&mut b, &all).unwrap();
+        assert!(b.disabled_move[1].is_none() && flat(&b.log).contains(&"Foe PIDGEY is disabled no more!".to_string()), "{:?}", b.log);
+    }
+
+    /// M3: MEAN LOOK keeps the target from running (once; "can't escape now!"), FOCUS ENERGY pumps once,
+    /// NIGHTMARE only works on a sleeper and costs it a quarter of its HP at each end of turn while it sleeps.
+    #[test]
+    fn mean_look_focus_energy_and_nightmare() {
+        let (d, all) = data();
+        for m in ["MOVE_MEAN_LOOK", "MOVE_BLOCK", "MOVE_SPIDER_WEB", "MOVE_FOCUS_ENERGY", "MOVE_NIGHTMARE"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let fight = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log = b.log.clone();
+            (b, log)
+        };
+        let (b, log) = fight("MOVE_MEAN_LOOK", &|_| {});
+        assert!(b.mons[1].status2 & (1 << 26) != 0, "{log:?}");
+        let (_, log) = fight("MOVE_MEAN_LOOK", &|b| b.mons[1].status2 |= 1 << 26);
+        assert_eq!(log.last().map(String::as_str), Some("But it failed!"));
+        let (b, _) = fight("MOVE_FOCUS_ENERGY", &|_| {});
+        assert!(b.mons[0].status2 & (1 << 20) != 0);
+        let (_, log) = fight("MOVE_FOCUS_ENERGY", &|b| b.mons[0].status2 |= 1 << 20);
+        assert_eq!(log.last().map(String::as_str), Some("But it failed!"));
+        let (_, log) = fight("MOVE_NIGHTMARE", &|_| {});
+        assert_eq!(log.last().map(String::as_str), Some("But it failed!"), "awake");
+        let (mut b, log) = fight("MOVE_NIGHTMARE", &|b| b.mons[1].status = 3);
+        assert!(b.mons[1].status2 & (1 << 27) != 0, "{log:?}");
+        let (hp, quarter) = (b.mons[1].hp, (b.mons[1].stats[0] / 4).max(1));
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].hp, hp - quarter);
+        b.mons[1].status = 0;
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].status2 & (1 << 27), 0, "awake, the nightmare ends");
+    }
+
+    /// Review (batch 1): with both last Pokemon down by DESTINY BOND both faint lines are said, the taker's first,
+    /// and it is the player's loss; a failed run and a ball end the FURY CUTTER count; the player's refusal is the
+    /// last limit that applies (TAUNT over TORMENT over DISABLE), and only TORMENT's ends a multi-turn count.
+    #[test]
+    fn destiny_bond_faints_both_and_the_refusals_follow_the_source() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        // The player's RATTATA (faster) bonds; the wild PIDGEY's TACKLE faints it and is taken too.
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.is_wild = true;
+        b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_DESTINY_BOND"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_TACKLE"], &all);
+        b.mons[0].hp = 1;
+        set_on(true);
+        b.play(&d, 0).unwrap();
+        set_on(false);
+        let at = |p: &dyn Fn(&str) -> bool| b.log.iter().position(|l| p(l));
+        let took = at(&|l| l.ends_with("with it!") && l.contains(" took "));
+        let foe = at(&|l| l == format!("{} fainted.", b.mons[1].name));
+        let mine = at(&|l| l.starts_with(&format!("{} fainted. ", b.mons[0].name)));
+        assert!(took.is_some() && took < foe && foe < mine, "{:?}", b.log);
+        assert_eq!((b.mons[0].hp, b.mons[1].hp, b.winner), (0, 0, Some(1)));
+        // A failed run ends the FURY CUTTER count.
+        let mut r = Battle::new(&d, 3);
+        r.is_wild = true;
+        r.mons[0] = mon(&d, "Rattata", 5, &["MOVE_TACKLE"], &all);
+        r.mons[1] = mon(&d, "Pidgey", 50, &["MOVE_TACKLE"], &all);
+        r.fury_cutter[0] = 2;
+        for _ in 0..20 {
+            if r.run() == battle::RunResult::Failed {
+                break;
+            }
+            r.winner = None;
+            r.fled = false;
+        }
+        assert_eq!(r.fury_cutter[0], 0);
+        // The refusals: DISABLE alone, then TORMENT's line over it, then TAUNT's over both.
+        let mut c = Battle::new(&d, 3);
+        c.flags = 3;
+        c.mons[0] = mon(&d, "Rattata", 20, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+        c.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        c.disabled_move[0] = Some("MOVE_GROWL".into());
+        set_on(true);
+        let says = |c: &mut Battle| c.play(&d, 0).unwrap_err();
+        assert_eq!(says(&mut c), "RATTATA's GROWL is disabled!");
+        c.mons[0].status2 |= STATUS2_TORMENT;
+        c.last_resulting_move[0] = Some("MOVE_GROWL".into());
+        c.fury_cutter[0] = 1;
+        assert_eq!(says(&mut c), "RATTATA can't use the same move in a row due to the TORMENT!");
+        assert_eq!(c.fury_cutter[0], 0, "CancelMultiTurnMoves on the TORMENT refusal");
+        c.taunt_timer[0] = 2;
+        assert_eq!(says(&mut c), "RATTATA can't use GROWL after the TAUNT!");
+        set_on(false);
+    }
+
+    /// DISABLE and SPITE look for the last move among the four (battle_script_commands.c 7617-7640, 7943-7993):
+    /// STRUGGLE never is one, so both fail on a Pokemon that STRUGGLED, even while its STRUGGLE slot is there.
+    #[test]
+    fn disable_and_spite_fail_on_struggle() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for m in ["MOVE_DISABLE", "MOVE_SPITE"] {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            b.mons[1].moves.push(battle::STRUGGLE.into());
+            // PP 10, so SPITE (which needs more than 1) would have something to take if it found STRUGGLE.
+            b.mons[1].pp.push(10);
+            b.mons[1].last_move = Some(battle::STRUGGLE.into());
+            b.last_resulting_move[1] = Some(battle::STRUGGLE.into());
+            run_move(&mut b, &all, 0, 0).unwrap();
+            assert!(b.log.iter().any(|l| l == "But it failed!"), "{m}: {:?}", b.log);
+            if m == "MOVE_DISABLE" {
+                assert!(b.disabled_move[1].is_none(), "{m}: {:?}", b.log);
+            } else {
+                assert_eq!(b.mons[1].pp[1], 10, "SPITE took no PP: {:?}", b.log);
+                assert!(!b.log.iter().any(|l| l.starts_with("Reduced")), "{:?}", b.log);
+            }
+        }
+    }
+
+    /// Review F2: under ENCORE a trainer's AI is not asked (battle_main.c 3155-3160): no decision is recorded.
+    #[test]
+    fn an_encored_trainer_foe_is_not_asked() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.is_wild = false;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+        b.encored_move[1] = Some("MOVE_GROWL".into());
+        b.encore_pos[1] = 0;
+        b.encore_timer[1] = 4;
+        set_on(true);
+        b.play(&d, 0).unwrap();
+        set_on(false);
+        assert!(b.last_ai.is_none(), "the AI ran under ENCORE");
+        assert_eq!(b.chosen_move[1].as_deref(), Some("MOVE_GROWL"));
+    }
+
+    /// Review F1: an ENCORE that moves first takes hold in the same turn (HandleAction_UseMove, battle_main.c
+    /// 3994-3999): the slower foe chose TACKLE, its last move was GROWL, so it uses GROWL now and GROWL's PP drops.
+    #[test]
+    fn encore_takes_hold_in_the_turn_it_is_used() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for seed in 1..=8 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_ENCORE"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+            b.last_resulting_move[1] = Some("MOVE_GROWL".into());
+            b.mons[1].last_move = Some("MOVE_GROWL".into());
+            let growl_pp = b.mons[1].pp[0];
+            set_on(true);
+            b.play(&d, 0).unwrap();
+            set_on(false);
+            if b.encored_move[1].is_none() || b.chosen_move[1].as_deref() != Some("MOVE_TACKLE") {
+                continue; // ENCORE missed, or the wild foe chose GROWL itself: nothing to show this seed
+            }
+            assert!(b.log.iter().any(|l| l == "Foe PIDGEY used GROWL!" || l == "Wild PIDGEY used GROWL!"), "seed {seed}: {:?}", b.log);
+            assert!(!b.log.iter().any(|l| l.ends_with("used TACKLE!")), "seed {seed}: {:?}", b.log);
+            assert_eq!(b.mons[1].pp[0], growl_pp - 1, "GROWL's PP pays");
+            return;
+        }
+        panic!("no seed showed ENCORE taking hold");
+    }
+
+    /// M3: ENCORE: the target's last move for 3 to 6 turns; its other moves are limited (the AI's view and
+    /// STRUGGLE), its choice is made for it, and the end of turn says "ENCORE ended!"; it fails on a move not used.
+    #[test]
+    fn encore_holds_the_last_move_and_ends() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_ENCORE"), "{:?}", missing(&all, "MOVE_ENCORE", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_ENCORE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+        // Nothing used yet: it fails.
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.encored_move[1].is_none() && b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(!b.log.iter().any(|l| l.contains("missed")), "seed 7 hits: {:?}", b.log);
+        assert_eq!(b.encored_move[1].as_deref(), Some("MOVE_GROWL"), "{:?}", b.log);
+        assert!((3..=6).contains(&b.encore_timer[1]));
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY got an ENCORE!"), "{:?}", b.log);
+        assert_eq!(b.encore_slot(1), Some(0));
+        assert_eq!(b.ai_view().user_limited, [false, true, false, false], "TACKLE is ruled out");
+        assert!(b.ai_view().encored[0]);
+        // The end of turn counts it down to its line.
+        let turns = b.encore_timer[1];
+        b.log.clear();
+        for _ in 0..turns {
+            end_of_turn(&mut b, &all).unwrap();
+        }
+        assert!(b.encored_move[1].is_none() && b.encore_timer[1] == 0);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY's ENCORE ended!"), "{:?}", b.log);
+        // A switch clears it.
+        b.encored_move[1] = Some("MOVE_GROWL".into());
+        b.encore_timer[1] = 3;
+        let fresh = b.mons[1].clone();
+        b.switch_in(1, fresh);
+        assert!(b.encored_move[1].is_none() && b.encore_timer[1] == 0);
+    }
+
+    /// M3: TORMENT: the move used last cannot be chosen again (the AI's limited slot), until a switch; a second
+    /// TORMENT fails.
+    #[test]
+    fn torment_rules_out_the_last_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_TORMENT"), "{:?}", missing(&all, "MOVE_TORMENT", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TORMENT"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE", "MOVE_GROWL"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_ne!(b.mons[1].status2 & STATUS2_TORMENT, 0, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY was subjected to TORMENT!"), "{:?}", b.log);
+        assert_eq!(b.ai_view().user_limited, [false; 4], "nothing used yet");
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.ai_view().user_limited, [true, false, false, false]);
+        run_move(&mut b, &all, 1, 1).unwrap();
+        assert_eq!(b.ai_view().user_limited, [false, true, false, false]);
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        // A switch ends it.
+        let fresh = b.mons[1].clone();
+        b.switch_in(1, fresh);
+        assert_eq!(b.mons[1].status2 & STATUS2_TORMENT, 0);
+    }
+
+    /// M3: TAUNT: 2 turns with no move without power ("can't use X after the TAUNT!"), counted down at the turn's
+    /// end; a second TAUNT while it runs fails.
+    #[test]
+    fn taunt_stops_moves_without_power_for_two_turns() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_TAUNT"), "{:?}", missing(&all, "MOVE_TAUNT", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TAUNT"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL", "MOVE_TACKLE"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        if b.log.iter().any(|l| l.contains("missed")) {
+            return;
+        }
+        assert_eq!(b.taunt_timer[1], 2, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY fell for the TAUNT!"), "{:?}", b.log);
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.mons[0].stages[0], 6, "GROWL stopped: {:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY can't use GROWL after the TAUNT!"), "{:?}", b.log);
+        let hp = b.mons[0].hp;
+        run_move(&mut b, &all, 1, 1).unwrap();
+        assert!(b.mons[0].hp < hp || b.log.iter().any(|l| l.contains("missed")), "TACKLE goes on: {:?}", b.log);
+        // A second TAUNT fails while it runs.
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "{:?}", b.log);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.taunt_timer[1], 1);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.taunt_timer[1], 0);
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert!(!b.log.iter().any(|l| l.contains("TAUNT")), "{:?}", b.log);
+    }
+
+    /// M3: DESTINY BOND: the user's faint by the foe's move takes the foe too ("took X with it!"); it ends when its
+    /// user moves again.
+    #[test]
+    fn destiny_bond_takes_the_foe_and_ends_on_the_next_move() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        assert!(runs_today(&all, "MOVE_DESTINY_BOND"), "{:?}", missing(&all, "MOVE_DESTINY_BOND", BUILT));
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_DESTINY_BOND", "MOVE_GROWL"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_ne!(b.mons[0].status2 & STATUS2_DESTINY_BOND, 0);
+        assert!(b.log.iter().any(|l| l == "RATTATA is trying to take its foe with it!"), "{:?}", b.log);
+        // Its next move ends it, before anything else (CANCELLER_FLAGS).
+        let mut later = b.clone();
+        run_move(&mut later, &all, 0, 1).unwrap();
+        assert_eq!(later.mons[0].status2 & STATUS2_DESTINY_BOND, 0);
+        // The foe's hit that faints it takes the foe too (TACKLE never misses at these stages).
+        b.mons[0].hp = 1;
+        b.log.clear();
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!((b.mons[0].hp, b.mons[1].hp), (0, 0), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "RATTATA took Foe PIDGEY with it!"), "{:?}", b.log);
+        // A move with no damage arms it but faints nothing: the foe stands.
+        let mut b2 = Battle::new(&d, 7);
+        b2.flags = 3;
+        b2.mons[0] = mon(&d, "Rattata", 20, &["MOVE_DESTINY_BOND"], &all);
+        b2.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        run_move(&mut b2, &all, 0, 0).unwrap();
+        run_move(&mut b2, &all, 1, 0).unwrap();
+        assert!(b2.mons[1].hp > 0);
+    }
+
+    /// M3: REST (full HP back, asleep for 3 turns; fails at full HP), ATTRACT (love of the other gender;
+    /// OBLIVIOUS says so), SPITE (2 to 5 PP off the target's last move), FACADE (twice the power with a status).
+    #[test]
+    fn rest_attract_spite_and_facade() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for m in ["MOVE_REST", "MOVE_ATTRACT", "MOVE_SPITE", "MOVE_FACADE"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let fight = |m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, 5);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log: Vec<String> = b.log.clone();
+            (b, log)
+        };
+        let (b, log) = fight("MOVE_REST", &|b| {
+            b.mons[0].hp = 5;
+            b.mons[0].status = 1 << 3;
+        });
+        assert_eq!((b.mons[0].hp, b.mons[0].status), (b.mons[0].stats[0], 3), "{log:?}");
+        let (b, log) = fight("MOVE_REST", &|_| {});
+        assert!(b.mons[0].status == 0 && log.iter().any(|l| l.contains("HP is full")), "{log:?}");
+        // ATTRACT: RATTATA's low byte 200 is male, PIDGEY's 0 female (both 50%).
+        let (b, log) = fight("MOVE_ATTRACT", &|b| {
+            b.mons[0].personality = (b.mons[0].personality & !0xff) | 200;
+            b.mons[1].personality &= !0xff;
+        });
+        if !log.iter().any(|l| l.contains("missed")) {
+            assert_eq!(b.mons[1].status2 & 0xf_0000, 1 << 16, "in love with side 0: {log:?}");
+            assert!(log.iter().any(|l| l == "Foe PIDGEY fell in love!"), "{log:?}");
+        }
+        let (b, _) = fight("MOVE_ATTRACT", &|b| {
+            b.mons[0].personality &= !0xff;
+            b.mons[1].personality &= !0xff;
+        });
+        assert_eq!(b.mons[1].status2 & 0xf_0000, 0, "same gender");
+        // SPITE.
+        let (b, log) = fight("MOVE_SPITE", &|b| b.mons[1].last_move = Some("MOVE_TACKLE".into()));
+        if !log.iter().any(|l| l.contains("missed")) {
+            let cut = 35 - b.mons[1].pp[0];
+            assert!((2..=5).contains(&cut), "{cut}");
+            assert_eq!(log.last().map(String::as_str), Some(format!("Reduced Foe PIDGEY's TACKLE by {cut}!").as_str()), "{log:?}");
+        }
+        // FACADE: twice the power with a status.
+        let hit = |status: u32| {
+            let (b, _) = fight("MOVE_FACADE", &|b| {
+                b.mons[0].status = status;
+                b.mons[1].ability = 4;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+            });
+            999 - b.mons[1].hp
+        };
+        let (plain, poisoned) = (hit(0), hit(1 << 3));
+        assert!(poisoned >= plain * 2 - 2 && poisoned <= plain * 2 + 2, "{plain} {poisoned}");
+    }
+
+    /// M3: CHARGE doubles its user's next ELECTRIC hit, said with its line; the charge lasts to the end of the
+    /// next turn (two ends of turn) and then is gone.
+    #[test]
+    fn charge_doubles_the_next_electric_move() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_CHARGE"), "{:?}", missing(&all, "MOVE_CHARGE", BUILT));
+        let hit = |charged: bool| {
+            let mut b = Battle::new(&d, 7);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Pikachu", 20, &["MOVE_THUNDER_SHOCK"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 4;
+            b.mons[1].types = [0, 0];
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            if charged {
+                b.mons[0].status3 |= STATUS3_CHARGED_UP;
+            }
+            run_move(&mut b, &all, 0, 0).unwrap();
+            999 - b.mons[1].hp
+        };
+        let (plain, charged) = (hit(false), hit(true));
+        assert!(charged >= plain * 2 - 2 && charged <= plain * 2 + 2, "{plain} {charged}");
+        let mut b = Battle::new(&d, 7);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Pikachu", 20, &["MOVE_CHARGE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].status3 & STATUS3_CHARGED_UP, b.charge_timer[0]), (STATUS3_CHARGED_UP, 2), "{:?}", b.log);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].status3 & STATUS3_CHARGED_UP, STATUS3_CHARGED_UP);
+        end_of_turn(&mut b, &all).unwrap();
+        assert_eq!(b.mons[0].status3 & STATUS3_CHARGED_UP, 0);
+    }
+
+    /// M3: MINIMIZE raises evasion and leaves its user MINIMIZED (STOMP's double); SMELLING SALT doubles against a
+    /// paralysed target and heals it with its line, and is a plain hit otherwise.
+    #[test]
+    fn minimize_and_smelling_salt() {
+        let (d, all) = data();
+        for m in ["MOVE_MINIMIZE", "MOVE_SMELLING_SALT"] {
+            assert!(runs_today(&all, m), "{m}: {:?}", missing(&all, m, BUILT));
+        }
+        let mut b = Battle::new(&d, 3);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_MINIMIZE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!((b.mons[0].stages[6], b.mons[0].status3 & (1 << 8)), (7, 1 << 8), "{:?}", b.log);
+        let salt = |status: u32, seed: u32| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_SMELLING_SALT"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 4; // no critical hit
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.mons[1].status = status;
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            (999 - b.mons[1].hp, b.mons[1].status, b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>())
+        };
+        let (plain, status, _) = salt(0, 5);
+        let (doubled, healed, log) = salt(1 << 6, 5);
+        assert_eq!((status, healed), (0, 0));
+        assert!(doubled >= plain * 2 - 2 && doubled <= plain * 2 + 2, "{plain} {doubled}");
+        assert_eq!(log.last().map(String::as_str), Some("Foe PIDGEY was healed of paralysis!"), "{log:?}");
     }
 
     /// BL-3091: STRUGGLE turn by turn, the same on both engines: a player out of PP STRUGGLES into a wild foe,
@@ -3798,6 +5793,454 @@ old {:?}", new.log, old.log);
             assert!(last.winner.is_some(), "seed {seed}: no end in 60 turns");
             assert!(last.mons[0].hp < last.mons[0].stats[0], "seed {seed}: the recoil");
         }
+    }
+
+    /// STRUGGLE's recoil faints its user as its hit faints the last foe: the recoil's tryfaintmon runs first, so
+    /// the user's line comes first, then the foe's; checkteamslost gives DREW, a loss (battle_script_commands.c
+    /// 3385-3413, battle_main.c 585). The same on today's rules and on the engine's path.
+    #[test]
+    fn struggle_recoil_with_both_down_is_the_user_first_and_a_loss() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for engine in [false, true] {
+            let mut hit = 0;
+            for seed in 1..=8 {
+                let mut b = Battle::new(&d, seed);
+                b.flags = 3;
+                b.is_wild = true;
+                b.mons[0] = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+                b.mons[0].pp = vec![0];
+                b.mons[0].hp = 1;
+                b.mons[1] = mon(&d, "Pidgey", 2, &["MOVE_TACKLE"], &all);
+                b.mons[1].hp = 1;
+                set_on(engine);
+                let _ = b.play(&d, 0);
+                set_on(false);
+                if b.mons[1].hp != 0 {
+                    continue; // STRUGGLE missed: the foe's TACKLE ends it another way
+                }
+                hit += 1;
+                let at = |p: &dyn Fn(&str) -> bool| b.log.iter().position(|l| p(l));
+                // The script's own lines print the name in capitals (FireRed's buffer); the test's Pokemon is "Rattata".
+                let recoil = at(&|l| l.to_uppercase().starts_with(&format!("{} IS HIT WITH RECOIL!", b.mons[0].name.to_uppercase())));
+                let mine = at(&|l| l == format!("{} fainted.", b.mons[0].name));
+                let foe = at(&|l| l.starts_with(&format!("{} fainted. Wild Pokémon won!", b.mons[1].name)));
+                assert!(recoil.is_some() && recoil < mine && mine < foe, "engine {engine}, seed {seed}: {:?}", b.log);
+                assert_eq!((b.mons[0].hp, b.winner), (0, Some(1)), "engine {engine}, seed {seed}: a loss");
+            }
+            assert!(hit > 0, "engine {engine}: STRUGGLE never landed in 8 seeds");
+        }
+    }
+
+    /// HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155): throwing a BALL ends the
+    /// FURY CUTTER count and DESTINY BOND, whether the wild Pokemon is caught or the trainer blocks it.
+    #[test]
+    fn a_ball_ends_the_fury_cutter_count_and_destiny_bond() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        for wild in [true, false] {
+            let mut b = Battle::new(&d, 5);
+            b.is_wild = wild;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_FURY_CUTTER"], &all);
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+            b.fury_cutter[0] = 3;
+            b.mons[0].status2 |= 1 << 25;
+            b.catch(4).unwrap();
+            assert_eq!((b.fury_cutter[0], b.mons[0].status2 & (1 << 25)), (0, 0), "wild {wild}");
+        }
+    }
+
+    /// M3 AI (D-241): Cmd_if_type_effectiveness's numbers, with FireRed's quirks (a STAB move of plain
+    /// effectiveness is 60 and matches none; LEVITATE changes nothing here); Cmd_get_how_powerful_move_is by the
+    /// moves' damage; and a decision: on the engine's path a trainer never chooses a NORMAL move against a GHOST
+    /// (CheckBadMove's x0, -10), where today's shortcut (always x1) does.
+    #[test]
+    fn the_decisions_see_effectiveness_and_power_on_the_engine() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut user = mon(&d, "Charmander", 20, &["MOVE_SCRATCH", "MOVE_EMBER"], &all);
+        user.types = [10, 10];
+        let mut foe = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        foe.types = [12, 12]; // GRASS
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 10, 40).unwrap(), 80, "FIRE on GRASS with STAB: 120, read as x2");
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 0, 40).unwrap(), 40, "NORMAL, no STAB: x1");
+        foe.types = [0, 0];
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 10, 40).unwrap(), 60, "FIRE with STAB, plain: 60, no match");
+        foe.types = [7, 7];
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 0, 40).unwrap(), 0, "NORMAL on GHOST");
+        foe.types = [4, 4];
+        foe.ability = 26;
+        assert_eq!(ai_effectiveness(&all, &user, &foe, 4, 40).unwrap(), 40, "LEVITATE: flags only");
+        foe.ability = 0;
+        // EMBER (40, STAB, x2 on GRASS) does more than SCRATCH (40): SCRATCH is not the most powerful.
+        foe.types = [12, 12];
+        let rolls = [100u16; 4];
+        assert_eq!(ai_how_powerful(&all, &user, &foe, 0, &rolls, false, 0, 0).unwrap(), "MOVE_NOT_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &foe, 1, &rolls, false, 0, 0).unwrap(), "MOVE_MOST_POWERFUL");
+        // The target side's LIGHT SCREEN halves EMBER in AI_CalcDmg (sideStatus): SCRATCH becomes the most powerful.
+        let mut plain = foe.clone();
+        plain.types = [0, 0];
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 0).unwrap(), "MOVE_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 1, &rolls, false, 0, 1 << 1).unwrap(), "MOVE_NOT_MOST_POWERFUL");
+        assert_eq!(ai_how_powerful(&all, &user, &plain, 0, &rolls, false, 0, 1 << 1).unwrap(), "MOVE_MOST_POWERFUL");
+        // CHARGE doubles an ELECTRIC move in AI_CalcDmg too (1234-1235): THUNDERSHOCK passes TACKLE only charged.
+        let mut zapper = mon(&d, "Pikachu", 20, &["MOVE_TACKLE", "MOVE_THUNDER_SHOCK"], &all);
+        zapper.types = [0, 0];
+        let plain_foe = { let mut f = foe.clone(); f.types = [0, 0]; f };
+        let shock_first = |z: &battle::Mon| ai_how_powerful(&all, z, &plain_foe, 1, &rolls, false, 0, 0).unwrap();
+        assert_eq!(shock_first(&zapper), "MOVE_NOT_MOST_POWERFUL");
+        zapper.status3 |= STATUS3_CHARGED_UP;
+        assert_eq!(shock_first(&zapper), "MOVE_MOST_POWERFUL");
+        let growl = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+        assert_eq!(ai_how_powerful(&all, &growl, &foe, 0, &rolls, false, 0, 0).unwrap(), "MOVE_POWER_DISCOURAGED");
+        // The decision against a GHOST.
+        foe.types = [7, 7];
+        let picks = |engine: bool| {
+            set_on(engine);
+            let view = battle::AiView { engine, ..Default::default() };
+            let n = (1..=200)
+                .filter(|seed| {
+                    let mut rng = battle::Rng { state: *seed, calls: 0 };
+                    battle::choose_in(&d, &user, &foe, &mut rng, false, view).unwrap().slot == 0
+                })
+                .count();
+            set_on(false);
+            n
+        };
+        assert_eq!(picks(true), 0, "the engine's decisions never pick SCRATCH against a GHOST");
+        assert!(picks(false) > 20, "today's shortcut does");
+        // With GROWL beside it SCRATCH is still the most powerful move: only the x0 (CheckBadMove's -10) keeps
+        // it from being chosen.
+        let user = mon(&d, "Charmander", 20, &["MOVE_SCRATCH", "MOVE_GROWL"], &all);
+        set_on(true);
+        let view = battle::AiView { engine: true, ..Default::default() };
+        let scratch = (1..=200)
+            .filter(|seed| battle::choose_in(&d, &user, &foe, &mut battle::Rng { state: *seed, calls: 0 }, false, view).unwrap().slot == 0)
+            .count();
+        set_on(false);
+        assert_eq!(scratch, 0, "x0 against a GHOST");
+    }
+
+    /// M3 AI (D-241): the battle records an ability it shows for the player's side (RecordAbilityBattle), and
+    /// on the engine's path get_ability reads it: own ability known; the player's from the record, else the kind's
+    /// only ability, or one of its two by a draw; today's shortcut says BLAZE or TORRENT.
+    #[test]
+    fn the_decisions_read_the_battle_s_record_of_abilities() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        // Shown by SING's stop ("stayed awake using its VITAL SPIRIT"): recorded for side 0 only.
+        let mut b = Battle::new(&d, 5);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Rattata", 14, &["MOVE_TACKLE"], &all);
+        b.mons[0].ability = 72;
+        b.mons[1] = mon(&d, "Jigglypuff", 13, &["MOVE_SING"], &all);
+        run_move(&mut b, &all, 1, 0).unwrap();
+        assert_eq!(b.ability_record, 72, "{:?}", b.log);
+        let mut b2 = b.clone();
+        b2.ability_record = 0;
+        b2.mons[1].ability = 72;
+        b2.mons[0].ability = 0;
+        b2.mons.swap(0, 1);
+        run_move(&mut b2, &all, 0, 0).unwrap();
+        assert_eq!(b2.ability_record, 0, "the foe's ability is not recorded");
+        // INTIMIDATE's start records for battler 0, whoever has it (FireRed's call with battler 0).
+        let mut b3 = Battle::new(&d, 8);
+        b3.flags = 3;
+        b3.mons[0] = mon(&d, "Rattata", 12, &["MOVE_TACKLE"], &all);
+        b3.mons[1] = mon(&d, "Ekans", 12, &["MOVE_WRAP"], &all);
+        b3.mons[1].ability = 22;
+        battle_start(&mut b3, &all).unwrap();
+        assert_eq!(b3.ability_record, 22);
+        // get_ability: kind_abilities, and what the scripts read.
+        let rattata = mon(&d, "Rattata", 12, &["MOVE_TACKLE"], &all);
+        let names: Vec<_> = kind_abilities(&all, &rattata).iter().map(|a| all.abilities[usize::from(*a)].clone()).collect();
+        assert_eq!(names, ["ABILITY_RUN_AWAY", "ABILITY_GUTS"]);
+        // A decision: WATER ABSORB on record keeps WATER GUN out (CheckBadMove, -12); nothing on record, a guess
+        // between RUN AWAY and GUTS, does not.
+        let absorb = all.abilities.iter().position(|a| a == "ABILITY_WATER_ABSORB").unwrap() as u8;
+        let user = mon(&d, "Squirtle", 12, &["MOVE_WATER_GUN", "MOVE_TACKLE"], &all);
+        let water_gun = |recorded: u8| {
+            set_on(true);
+            let view = battle::AiView { engine: true, recorded_ability: recorded, target_abilities: kind_abilities(&all, &rattata), ..Default::default() };
+            let n = (1..=200).filter(|s| battle::choose_in(&d, &user, &rattata, &mut battle::Rng { state: *s, calls: 0 }, false, view).unwrap().slot == 0).count();
+            set_on(false);
+            n
+        };
+        assert_eq!(water_gun(absorb), 0);
+        assert!(water_gun(0) > 20);
+    }
+
+    /// INTIMIDATE: at the battle's start the holder cuts the foe's ATTACK one stage with its line, after a
+    /// speed-ordered pass (a draw only on a tie); a Pokémon sent in with it does the same; not at -6.
+    #[test]
+    fn intimidate_at_the_start_and_on_coming_in() {
+        let (d, all) = data();
+        let fresh = |speed_tie: bool| {
+            let mut b = Battle::new(&d, 8);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Ekans", 12, &["MOVE_WRAP"], &all);
+            b.mons[0].ability = 22;
+            b.mons[1] = mon(&d, "Pidgey", 12, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 51;
+            if speed_tie {
+                b.mons[1].stats[3] = b.mons[0].stats[3];
+            } else {
+                b.mons[1].stats[3] = b.mons[0].stats[3] + 1;
+            }
+            b.log.clear();
+            b
+        };
+        let mut b = fresh(false);
+        let calls = b.rng.calls;
+        battle_start(&mut b, &all).unwrap();
+        assert_eq!(b.rng.calls - calls, 1, "no draw for the order without a tie; gRandomTurnNumber (2926)");
+        assert_eq!(b.mons[1].stages[0], 5);
+        assert_eq!(b.mons[0].status3 & STATUS3_INTIMIDATE_POKES, 0);
+        assert_eq!(b.log.iter().map(|l| l.replace('\n', " ")).collect::<Vec<_>>(), vec!["EKANS's INTIMIDATE cuts Wild PIDGEY's ATTACK!".to_string()]);
+        let mut b = fresh(true);
+        let calls = b.rng.calls;
+        battle_start(&mut b, &all).unwrap();
+        assert_eq!(b.rng.calls - calls, 2, "a tie draws once, then gRandomTurnNumber");
+        // Coming in with it.
+        let mut b = fresh(false);
+        b.mons[0].ability = 0;
+        let mut ekans = mon(&d, "Ekans", 12, &["MOVE_WRAP"], &all);
+        ekans.ability = 22;
+        b.send_in(0, ekans);
+        switch_in_effects(&mut b, &all, 0).unwrap();
+        assert_eq!(b.mons[1].stages[0], 5);
+        // At -6 it says so instead.
+        let mut b = fresh(false);
+        b.mons[1].stages[0] = 0;
+        battle_start(&mut b, &all).unwrap();
+        assert_eq!(b.mons[1].stages[0], 0);
+        assert!(b.log.iter().all(|l| !l.contains("cuts")), "{:?}", b.log);
+        // No holder, nothing.
+        let mut b = fresh(false);
+        b.mons[0].ability = 0;
+        battle_start(&mut b, &all).unwrap();
+        assert!(b.log.is_empty() && b.mons[1].stages[0] == 6);
+    }
+
+    /// CUTE CHARM: a contact hit on it makes a user of the other gender fall in love one time in three, with the
+    /// ability's line; never one of the same gender, a genderless one or an OBLIVIOUS one. In love, the user is
+    /// "in love with" the holder each turn and half the time "immobilized by love!" with its move lost.
+    #[test]
+    fn cute_charm_and_love() {
+        let (d, all) = data();
+        assert_eq!(gender(&all, &mon(&d, "Staryu", 10, &["MOVE_TACKLE"], &all)), 255);
+        // RATTATA is PERCENT_FEMALE(50) = 127: female while the low byte is below it.
+        let rattata = |low: u32| {
+            let mut m = mon(&d, "Rattata", 10, &["MOVE_TACKLE"], &all);
+            m.personality = (m.personality & !0xff) | low;
+            gender(&all, &m)
+        };
+        assert_eq!((rattata(126), rattata(127)), (254, 0));
+        let go = |seed: u32, user_low: u32, user_ability: u8, user: &str| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, user, 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = user_ability;
+            b.mons[0].personality = (b.mons[0].personality & !0xff) | user_low;
+            b.mons[1] = mon(&d, "Jigglypuff", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 56;
+            b.mons[1].personality &= !0xff; // 0: female (JIGGLYPUFF is 75% female, 191)
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let count = |user_low: u32, ability: u8, user: &str| (1..=600).filter(|s| go(*s, user_low, ability, user).mons[0].status2 & 0xf_0000 != 0).count();
+        // RATTATA is 50% female (127): a low byte of 200 is male, 0 female.
+        let male = count(200, 0, "Rattata");
+        assert!((140..260).contains(&male), "{male} of 600");
+        assert_eq!(count(0, 0, "Rattata"), 0, "same gender");
+        assert_eq!(count(200, 12, "Rattata"), 0, "OBLIVIOUS");
+        assert_eq!(count(200, 0, "Staryu"), 0, "genderless");
+        let b = (1..600).map(|s| go(s, 200, 0, "Rattata")).find(|b| b.mons[0].status2 & 0xf_0000 != 0).unwrap();
+        assert_eq!(b.mons[0].status2 & 0xf_0000, 1 << 17, "in love with side 1");
+        assert_eq!(b.log.last().map(|l| l.replace('\n', " ")), Some("Foe JIGGLYPUFF's CUTE CHARM infatuated RATTATA!".to_string()));
+        // In love: every move says so; about half are lost.
+        let mut lost = 0;
+        for seed in 1..=400 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].status2 |= 1 << 17;
+            b.mons[1] = mon(&d, "Jigglypuff", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            assert_eq!(log.first().map(String::as_str), Some("RATTATA is in love with Foe JIGGLYPUFF!"), "{log:?}");
+            if log.iter().any(|l| l == "RATTATA is immobilized by love!") {
+                assert_eq!(b.mons[1].hp, 999, "{log:?}");
+                lost += 1;
+            }
+        }
+        assert!((160..240).contains(&lost), "{lost} of 400");
+    }
+
+    /// SYNCHRONIZE: a holder poisoned, burned or paralysed by a move gives the same back to its user, with the
+    /// ability's line (a toxic as a poison); a POISON user is not affected ("had no effect"); a holder that gives a
+    /// status through STATIC... is not in play here; a user statused by the holder's contact ability with
+    /// SYNCHRONIZE of its own passes it on (MOVEEND_SYNCHRONIZE_ATTACKER).
+    #[test]
+    fn synchronize_gives_it_back() {
+        let (d, all) = data();
+        let go_seed = |m: &str, user: &str, prep: &dyn Fn(&mut Battle), seed: u32| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, user, 20, &[m], &all);
+            b.mons[0].ability = 0;
+            b.mons[1] = mon(&d, "Abra", 20, &["MOVE_TELEPORT"], &all);
+            b.mons[1].ability = 28;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            assert!(log.iter().all(|l| !l.contains('{')), "{log:?}");
+            (b, log)
+        };
+        let go = |m: &str, user: &str, prep: &dyn Fn(&mut Battle)| go_seed(m, user, prep, 4);
+        // The first seed on which the move lands on the holder.
+        let landed = |m: &str, user: &str| (1..100).map(|seed| go_seed(m, user, &|_| {}, seed)).find(|(b, _)| b.mons[1].status != 0).unwrap();
+        let (b, log) = go("MOVE_THUNDER_WAVE", "Pikachu", &|_| {});
+        assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 6, 1 << 6), "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("Foe ABRA's SYNCHRONIZE paralyzed PIKACHU! It may be unable to move!"), "{log:?}");
+        let (b, log) = landed("MOVE_TOXIC", "Rattata");
+        assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 3, 1 << 7), "a toxic comes back as a poison: {log:?}");
+        let (b, log) = landed("MOVE_POISON_POWDER", "Oddish");
+        assert_eq!(b.mons[0].status, 0, "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("Foe ABRA's SYNCHRONIZE had no effect on ODDISH!"), "{log:?}");
+        // Without SYNCHRONIZE nothing comes back.
+        let (b, _) = go("MOVE_THUNDER_WAVE", "Pikachu", &|b| b.mons[1].ability = 0);
+        assert_eq!(b.mons[0].status, 0);
+        // The user's own SYNCHRONIZE passes on what the holder's STATIC gave it (MOVEEND_SYNCHRONIZE_ATTACKER).
+        let mut passed = 0;
+        for seed in 1..60 {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Abra", 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = 28;
+            b.mons[1] = mon(&d, "Pikachu", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 9;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            if b.mons[0].status == 1 << 6 {
+                assert_eq!(b.mons[1].status, 1 << 6, "seed {seed}: {:?}", b.log);
+                passed += 1;
+            }
+        }
+        assert!(passed > 5, "{passed}");
+    }
+
+    /// NATURAL CURE: a Pokémon leaving by choice loses its status on the new engine; not on today's rules, and
+    /// not without the ability.
+    #[test]
+    fn natural_cure_on_the_way_out() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let go = |ability: u8, on: bool| {
+            set_on(on);
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Staryu", 10, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = ability;
+            b.mons[0].status = 1 << 3;
+            b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 51;
+            b.switch_out_abilities(0);
+            set_on(false);
+            b.mons[0].status
+        };
+        assert_eq!(go(30, true), 0);
+        assert_eq!(go(30, false), 1 << 3, "today's rules unchanged");
+        assert_eq!(go(0, true), 1 << 3);
+    }
+
+    /// RUN AWAY on the new engine: a sure escape with its own line, past being wrapped; without it a wrapped
+    /// player cannot choose RUN (no turn spent, "Can't escape!"); a SMOKE BALL is read first, with its line.
+    /// Today's rules keep their path.
+    #[test]
+    fn run_away_and_the_run_choice() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let go = |ability: u8, wrapped: bool, smoke: bool, on: bool| {
+            set_on(on);
+            let mut b = Battle::new(&d, 3);
+            b.flags = 3;
+            b.is_wild = true;
+            b.mons[0] = mon(&d, "Rattata", 10, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = ability;
+            b.mons[0].always_run = ability == 50 || smoke;
+            b.mons[0].smoke_ball = smoke;
+            b.mons[0].stats[3] = 1; // slow: an ordinary try can fail
+            b.mons[1] = mon(&d, "Pidgey", 10, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 51;
+            if wrapped {
+                b.mons[0].status2 |= 3 << 13;
+            }
+            b.log.clear();
+            let out = b.run();
+            set_on(false);
+            (out, b.fled, b.log.last().cloned().unwrap_or_default().replace('\n', " "))
+        };
+        assert_eq!(go(50, false, false, true), (battle::RunResult::Escaped, true, "RATTATA fled using RUN AWAY!".into()));
+        assert_eq!(go(50, true, false, true), (battle::RunResult::Escaped, true, "RATTATA fled using RUN AWAY!".into()));
+        assert_eq!(go(50, true, true, true), (battle::RunResult::Escaped, true, "RATTATA fled using its SMOKE BALL!".into()));
+        assert_eq!(go(0, true, false, true), (battle::RunResult::Forbidden, false, "Can't escape!".into()));
+        // Today's rules: their line, and no check at the choice.
+        assert_eq!(go(50, true, false, false), (battle::RunResult::Escaped, true, "Got away safely!".into()));
+        assert_ne!(go(0, true, false, false).0, battle::RunResult::Forbidden);
+    }
+
+    /// COMPOUND EYES multiplies the move's accuracy after the stages by 130 / 100 (a 70 becomes 91); GUTS gives
+    /// half again the ATTACK (before its stage) with any status, and a burn does not halve it; neither changes
+    /// today's rules (D-221).
+    #[test]
+    fn compound_eyes_and_guts() {
+        let (d, all) = data();
+        let user = mon(&d, "Butterfree", 30, &["MOVE_STUN_SPORE"], &all);
+        let foe = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        let stun = move_of(&all, "MOVE_STUN_SPORE").unwrap();
+        let hits = |ability: u8, engine: bool| {
+            let mut a = user.clone();
+            a.ability = ability;
+            let mut rng = battle::Rng { state: 7, calls: 0 };
+            (0..10_000)
+                .filter(|_| if engine { battle::accuracy_roll_in(&stun, 1, 3, &a, &foe, &mut rng, 0) } else { battle::accuracy_roll(&stun, 1, 3, &a, &foe, &mut rng) })
+                .count()
+        };
+        // STUN SPORE: accuracy 75; 75 x 1.3 = 97.
+        let (plain, eyes, today) = (hits(0, true), hits(14, true), hits(14, false));
+        assert!((7300..7700).contains(&plain) && (9550..9850).contains(&eyes), "{plain} {eyes}");
+        assert!((7300..7700).contains(&today), "today's rules unchanged: {today}");
+        let mut a = mon(&d, "Rattata", 30, &["MOVE_TACKLE"], &all);
+        let mut t = foe.clone();
+        t.types = [0, 0];
+        let dmg = |a: &battle::Mon, engine: bool| if engine { battle::base_damage_in(a, &t, 35, 0, false, true, 0, false) } else { battle::base_damage_as(a, &t, 35, 0, false, true) };
+        a.ability = 62;
+        let healthy = dmg(&a, true);
+        a.status = 1 << 3; // poisoned
+        let poisoned = dmg(&a, true);
+        a.status = 1 << 4; // burned: boosted and not halved
+        let burned = dmg(&a, true);
+        assert!(poisoned > healthy * 13 / 10 && burned == poisoned, "{healthy} {poisoned} {burned}");
+        a.stages[0] = 8; // the boost is on the stat before its stage
+        let staged = dmg(&a, true);
+        let mut plain_a = a.clone();
+        plain_a.status = 0;
+        assert!(staged > dmg(&plain_a, true) * 13 / 10, "{staged}");
+        a.stages[0] = 6;
+        assert_eq!(dmg(&a, false), healthy, "today's rules: burned, no boost, no halving");
+        a.ability = 0;
+        assert!(dmg(&a, true) < healthy, "a burn halves without GUTS");
     }
 
     /// M3: MOVEEND_IMMUNITY_ABILITIES. At a move's end each battler, in order, whose ability cures what it has is
@@ -4302,6 +6745,14 @@ old {:?}", new.log, old.log);
         }
         let on = all.moves.keys().filter(|m| *m != "MOVE_NONE" && runs_today(&all, m)).count();
         println!("{on} moves on the engine, {} still off", all.moves.len() - 1 - on);
+        // SWEEP_DETAIL=1: each move still off with everything it lacks.
+        if std::env::var("SWEEP_DETAIL").is_ok() {
+            let mut off: Vec<_> = all.moves.keys().filter(|m| *m != "MOVE_NONE").map(|m| (m.clone(), missing(&all, m, BUILT))).filter(|(_, x)| !x.is_empty()).collect();
+            off.sort_by_key(|(m, x)| (x.len(), m.clone()));
+            for (m, x) in off {
+                println!("  {m}: {}", x.join("; "));
+            }
+        }
         let mut v: Vec<_> = count.into_iter().collect();
         v.sort_by(|a, b| (b.1 .0, b.1 .1).cmp(&(a.1 .0, a.1 .1)));
         for (what, (all_n, alone)) in v.iter().take(30) {
@@ -4593,10 +7044,10 @@ old {:?}", new.log, old.log);
         // Speed.
         let mut m = a.clone();
         m.ability = 33;
-        assert_eq!(battle::weather_speed(&m, 1), battle::stage(m.stats[3] * 2, m.stages[2]));
-        assert_eq!(battle::weather_speed(&m, 1 << 5), battle::stage(m.stats[3], m.stages[2]));
+        assert_eq!(battle::weather_speed(&m, 1, false), battle::stage(m.stats[3] * 2, m.stages[2]));
+        assert_eq!(battle::weather_speed(&m, 1 << 5, false), battle::stage(m.stats[3], m.stages[2]));
         m.ability = 34;
-        assert_eq!(battle::weather_speed(&m, 1 << 5), battle::stage(m.stats[3] * 2, m.stages[2]));
+        assert_eq!(battle::weather_speed(&m, 1 << 5, false), battle::stage(m.stats[3] * 2, m.stages[2]));
     }
 
     /// M3: draining moves. ABSORB's family gives back half the HP the hit took (at least 1, never past the most)
@@ -5593,12 +8044,12 @@ old {:?}", new.log, old.log);
 
     /// M3 (Fable, part 31): under the split a hit is recorded for COUNTER and MIRROR COAT by its category, without
     /// it by its type (RULES-modern-mechanics.md section 3). VINE WHIP: physical by category, special by its GRASS
-    /// type. COUNTER and MIRROR COAT themselves have no category row yet, so under the split they are not the
-    /// engine's (D-223); the record is checked directly.
+    /// type. COUNTER and MIRROR COAT take their own category from Modern's table since MB-1, so under the split
+    /// they are the engine's; the record is checked directly.
     #[test]
     fn hits_are_recorded_by_the_split() {
         let (d, all) = data();
-        assert!(!claims(&all, "MOVE_COUNTER", true) && !claims(&all, "MOVE_MIRROR_COAT", true));
+        assert!(claims(&all, "MOVE_COUNTER", true) && claims(&all, "MOVE_MIRROR_COAT", true));
         let recorded = |split: bool| {
             (1..50)
                 .map(|seed| {
@@ -5695,26 +8146,219 @@ old {:?}", new.log, old.log);
         }
     }
 
-    /// D-223: under the split a move with no category row (FIRE PUNCH: D-111 has the 52 released moves) is not the
-    /// engine's (claims), and the engine's own path stops on it rather than play it as special; with a row
-    /// (TACKLE), or without the split, it is.
+    /// D-223 with D-303 MB-1: under the split the category comes from Modern's table. FIRE PUNCH (no D-111 row,
+    /// FIRE so special by type in FireRed) is physical there and the engine's; BITE likewise. A move the table
+    /// lacks is not the engine's, and the engine's own path stops on it by name rather than play it as special.
     #[test]
-    fn under_the_split_a_move_without_a_category_row_is_not_the_engines() {
+    fn under_the_split_the_category_is_modern_s() {
         let (d, all) = data();
-        assert!(runs_today(&all, "MOVE_FIRE_PUNCH") && battle::category("MOVE_FIRE_PUNCH").is_none());
-        assert!(!claims(&all, "MOVE_FIRE_PUNCH", true) && claims(&all, "MOVE_FIRE_PUNCH", false));
-        assert!(claims(&all, "MOVE_TACKLE", true) && claims(&all, "MOVE_TACKLE", false));
+        for m in ["MOVE_FIRE_PUNCH", "MOVE_BITE", "MOVE_TACKLE"] {
+            assert_eq!(battle::category(m), Some(battle::Category::Physical), "{m}");
+            assert!(runs_today(&all, m) && claims(&all, m, true) && claims(&all, m, false), "{m}");
+        }
         let mut b = Battle::new(&d, 1);
         b.flags = 3;
         b.split = true;
         b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_FIRE_PUNCH"], &all);
         b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
-        let err = (1..20).find_map(|_| run_move(&mut b, &all, 0, 0).err()).expect("stops");
-        assert!(err.contains("MOVE_FIRE_PUNCH") && err.contains("D-223"), "{err}");
-        // Without the split it runs (FIRE is special by type).
+        let mv = move_of(&all, "MOVE_FIRE_PUNCH").unwrap();
+        assert_eq!(physical(&b, &new_run(0, 0, "MOVE_FIRE_PUNCH".into(), mv.clone(), false)), Ok(true));
         b.split = false;
-        b.mons[1].hp = b.mons[1].stats[0];
-        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(physical(&b, &new_run(0, 0, "MOVE_FIRE_PUNCH".into(), mv.clone(), false)), Ok(false));
+        // A move with no category in the table: under the split, a stop that names it.
+        b.split = true;
+        let none = battle::Move { category: None, ..mv };
+        let err = physical(&b, &new_run(0, 0, "MOVE_UNLISTED".into(), none, false)).unwrap_err();
+        assert!(err.contains("MOVE_UNLISTED") && err.contains("D-223"), "{err}");
+    }
+
+    /// MB-7 (D-303, EM-15; D-312 ruling): FAIRY is type 18 under Modern only. A FireRed-original battle never meets it:
+    /// not in FireRed's chart, on a kind, on a move or on STRUGGLE. With Modern's table: CLEFAIRY FAIRY, JIGGLYPUFF
+    /// NORMAL and FAIRY, CHARM FAIRY; DRAGON does nothing to FAIRY, STEEL and POISON hit it twice as hard, BUG, DARK
+    /// and FIGHTING half; DARK and GHOST no longer halved by STEEL; NORMAL and FIGHTING against GHOST still after the
+    /// FORESIGHT separator.
+    #[test]
+    fn fairy_is_modern_s_alone() {
+        let (d, all) = data();
+        let fire = type_table(&all).unwrap();
+        assert!(fire.iter().all(|&(a, t, _)| a != 18 && t != 18), "FireRed's chart");
+        assert!(all.moves.values().all(|m| m.kind != "TYPE_FAIRY"), "FireRed's moves");
+        assert!(d.species.iter().all(|s| !s.types.contains(&18)), "FireRed's kinds");
+        assert!(d.moves.values().chain(d.struggle.iter()).all(|m| m.move_type != 18), "the battle's moves");
+        let modern = all.with_modern_numbers().unwrap();
+        let dm = d.with_modern_numbers().unwrap();
+        let kind = |n: &str| dm.species.iter().find(|s| s.name == n).unwrap().types;
+        assert_eq!(kind("Clefairy"), [18, 18]);
+        assert_eq!(kind("Jigglypuff"), [0, 18]);
+        assert_eq!(kind("Pikachu"), [13, 13]);
+        assert_eq!(move_of(&modern, "MOVE_CHARM").unwrap().move_type, 18);
+        let chart = type_table(&modern).unwrap();
+        let mul = |a: u8, t: u8| chart.iter().find(|&&(x, y, _)| x == a && y == t).map_or(10, |&(_, _, m)| m);
+        assert_eq!((mul(16, 18), mul(8, 18), mul(3, 18)), (0, 20, 20));
+        assert_eq!((mul(6, 18), mul(17, 18), mul(1, 18)), (5, 5, 5));
+        assert_eq!((mul(17, 8), mul(7, 8)), (10, 10));
+        let sep = chart.iter().position(|&(a, _, _)| a == FORESIGHT).unwrap();
+        assert!(chart[sep + 1..].iter().all(|&(a, t, m)| t == 7 && m == 0 && (a == 0 || a == 1)), "{:?}", &chart[sep..]);
+    }
+
+    /// MB-6 (D-303): sleep's count. FireRed's (Random() & 3) + 2 starts it at 2 to 5; with Modern's status rules 2 to
+    /// 4 (Showdown random(2, 5): 1 to 3 turns asleep). SLEEP POWDER over 300 seeds each way.
+    #[test]
+    fn modern_sleep_lasts_one_to_three_turns() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        set_on(true);
+        for modern in [false, true] {
+            let mut seen = std::collections::BTreeSet::new();
+            for seed in 1..300 {
+                let (mut b, _) = engine_battle(&d, &all, seed, &["MOVE_SLEEP_POWDER"], &["MOVE_SPLASH"]);
+                b.modern_status = modern;
+                run_move(&mut b, &all, 0, 0).unwrap();
+                let count = b.mons[1].status & 7;
+                if count != 0 {
+                    seen.insert(count);
+                }
+            }
+            let want: Vec<u32> = if modern { vec![2, 3, 4] } else { vec![2, 3, 4, 5] };
+            assert_eq!(seen.into_iter().collect::<Vec<_>>(), want, "modern {modern}");
+        }
+        set_on(false);
+    }
+
+    /// MB-5 (D-303): recoil and drain rounded as the newest games round. TAKE DOWN's quarter of what the hit took,
+    /// from the simulator's generation 9 (RATTATA into PIDGEY; harness takedown high, low, crit): 78 -> 20, 66 -> 17,
+    /// 115 -> 29, where FireRed's rounding down gives 19, 16, 28; DOUBLE-EDGE 33/100; STRUGGLE a quarter of the most HP
+    /// (105 -> 26, harness mb2-struggle); half of what was drained, a half up; at least 1.
+    #[test]
+    fn modern_recoil_and_drain_round_to_the_nearest() {
+        for (dealt, want, firered) in [(78, 20, 19), (66, 17, 16), (115, 29, 28)] {
+            assert_eq!(recoil_share("MOVE_TAKE_DOWN", 14, dealt, 105), want);
+            assert_eq!(i64::from(dealt / 4), firered);
+        }
+        assert_eq!(recoil_share("MOVE_DOUBLE_EDGE", 38, 100, 105), 33);
+        assert_eq!(recoil_share("MOVE_DOUBLE_EDGE", 38, 50, 105), 17, "16.5 rounds up");
+        assert_eq!(recoil_share(battle::STRUGGLE, 14, 3, 105), 26, "STRUGGLE: a quarter of the most HP, not of the hit");
+        assert_eq!(recoil_share("MOVE_TAKE_DOWN", 14, 1, 105), 1, "at least 1");
+        assert_eq!(round_share(13, 1, 2), 7, "drain: 6.5 rounds up");
+        assert_eq!(round_share(12, 1, 2), 6);
+    }
+
+    /// MB-4 (D-303): a critical hit's chance by stage. With Modern's critical hits the same stages (FOCUS ENERGY two, a
+    /// high-critical move one) take 1/24, 1/8, 1/2 and always (stage 3 and up, FOCUS ENERGY with SLASH); FireRed's
+    /// stay 1/16, 1/8, 1/4, 1/3. For 500 seeds each, critcalc says critical exactly when the draw is a multiple of
+    /// the stage's chance.
+    #[test]
+    fn critical_chances_by_stage() {
+        let (d, all) = data();
+        let mut b = Battle::new(&d, 1);
+        b.flags = 3;
+        b.mons[0] = mon(&d, "Bulbasaur", 30, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Pidgey", 30, &["MOVE_GROWL"], &all);
+        // (Modern's critical hits, FOCUS ENERGY, the move, its chance)
+        for (modern, focus, id, chance) in [
+            (false, false, "MOVE_TACKLE", 16),
+            (false, false, "MOVE_SLASH", 8),
+            (false, true, "MOVE_TACKLE", 4),
+            (false, true, "MOVE_SLASH", 3),
+            (true, false, "MOVE_TACKLE", 24),
+            (true, false, "MOVE_SLASH", 8),
+            (true, true, "MOVE_TACKLE", 2),
+            (true, true, "MOVE_SLASH", 1),
+        ] {
+            b.modern_crit = modern;
+            b.mons[0].status2 = if focus { 1 << 20 } else { 0 };
+            let r = new_run(0, 0, id.into(), move_of(&all, id).unwrap(), false);
+            let mut crits = 0;
+            for seed in 0..500 {
+                b.rng = battle::Rng { state: seed, calls: 0 };
+                let drawn = b.rng.clone().next();
+                let crit = critcalc(&mut b, &r, 0);
+                assert_eq!(crit, drawn % chance == 0, "{id} modern {modern} focus {focus} seed {seed}");
+                crits += usize::from(crit);
+            }
+            if chance == 1 {
+                assert_eq!(crits, 500, "always at stage 3");
+            }
+        }
+    }
+
+    /// MB-2 (D-303) gate: with Modern's table on, the numbers the engine plays every FireRed move with (move_of:
+    /// power, accuracy, PP, type; the data's priority) equal data/modern.json's, read here from the file and not
+    /// through the game's reader; a null accuracy is FireRed's 0 (no draw). The battle data's moves, STRUGGLE and
+    /// kinds' base stats too. THUNDER WAVE (accuracy 100 -> 90) and CURSE (??? -> GHOST) are named.
+    #[test]
+    fn modern_numbers_equal_the_table() {
+        let (d, all) = data();
+        let table: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("data/modern.json").unwrap()).unwrap();
+        let modern = all.with_modern_numbers().unwrap();
+        // A type with no number yet (FAIRY's placeholder, D-308 1) is the move's FireRed type until MB-7.
+        let want = |id: &str| {
+            let m = &table["moves"][id];
+            let fire = move_of(&all, id).unwrap().move_type;
+            // A move whose power its effect works out keeps FireRed's when the table has none (MB-8).
+            let fire_power = move_of(&all, id).unwrap().power;
+            let power = m["power"].as_u64().unwrap() as u16;
+            (if power == 0 && fire_power != 0 { fire_power } else { power }, m["accuracy"].as_u64().unwrap_or(0) as u16, m["pp"].as_u64().unwrap() as u8, m["type"].as_u64().map_or(fire, |t| t as u8), m["priority"].as_i64().unwrap() as i32)
+        };
+        // Only FAIRY's placeholder may lack a type number: anything else would be the importer dropping a real type
+        // (Workhorse's review of 6509d24).
+        let untyped: Vec<&String> = table["moves"].as_object().unwrap().iter().filter(|(_, m)| m["type"].as_u64().is_none()).map(|(id, _)| id).collect();
+        for id in &untyped {
+            assert_eq!(table["moves"][id.as_str()]["type_name"], "FAIRY", "{id} has no type number and is not FAIRY");
+        }
+        let mut differ = Vec::new();
+        let mut checked = 0;
+        for id in all.moves.keys().filter(|id| *id != "MOVE_NONE") {
+            let mv = move_of(&modern, id).unwrap();
+            let got = (mv.power, mv.accuracy, mv.pp, mv.move_type, modern.moves[id].priority);
+            if got != want(id) {
+                differ.push(format!("{id}: {got:?} vs {:?}", want(id)));
+            }
+            checked += 1;
+        }
+        assert!(differ.is_empty() && checked == 354, "{checked} checked; {differ:?}");
+        assert_eq!(move_of(&modern, "MOVE_THUNDER_WAVE").unwrap().accuracy, 90);
+        assert_eq!(move_of(&all, "MOVE_THUNDER_WAVE").unwrap().accuracy, 100);
+        assert_eq!(modern.moves["MOVE_CURSE"].kind, "TYPE_GHOST");
+        assert_eq!(modern.moves["MOVE_ROAR"].accuracy, 0);
+        // The shipped path's table and the kinds.
+        let dm = d.with_modern_numbers().unwrap();
+        let struggle = dm.struggle.clone().expect("STRUGGLE");
+        for (id, mv) in dm.moves.iter().map(|(id, mv)| (id.as_str(), mv)).chain([(battle::STRUGGLE, &struggle)]) {
+            let w = want(id);
+            assert_eq!((mv.power, mv.accuracy, mv.pp, mv.move_type), (w.0, w.1, w.2, w.3), "{id}");
+        }
+        for s in &dm.species {
+            let b: Vec<u16> = table["species"][format!("SPECIES_{}", s.name.to_ascii_uppercase())]["base_stats"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u16).collect();
+            assert_eq!(s.base.to_vec(), b, "{}", s.name);
+        }
+        assert!(dm.species.iter().zip(&d.species).any(|(m, f)| m.base != f.base), "some kind's stats changed (e.g. PIDGEOT's SPEED)");
+    }
+
+    /// BL-3115 (MB-1): under the split SPLASH (Status in Modern's table) is the engine's, and a whole turn of it
+    /// plays FireRed's BattleScript_EffectSplash line, "But nothing happened!" (battle_scripts_1.s 1168,
+    /// STRINGID_BUTNOTHINGHAPPENED), with the split on or off and the engine on or off. Before the fix every turn
+    /// with SPLASH under the split stopped with "Unsupported move effect".
+    #[test]
+    fn splash_plays_under_the_split_on_both_paths() {
+        let (d, all) = data();
+        assert!(runs_today(&all, "MOVE_SPLASH") && battle::category("MOVE_SPLASH") == Some(battle::Category::Status));
+        assert!(claims(&all, "MOVE_SPLASH", true) && claims(&all, "MOVE_SPLASH", false));
+        let _ = DATA.set(all.clone());
+        for engine in [true, false] {
+            set_on(engine);
+            for split in [true, false] {
+                let (mut b, d2) = engine_battle(&d, &all, 1, &["MOVE_SPLASH"], &["MOVE_GROWL"]);
+                b.split = split;
+                let foe_hp = b.mons[1].hp;
+                b.play(&d2, 0).unwrap_or_else(|e| panic!("engine {engine} split {split}: {e}"));
+                let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+                let used = log.iter().position(|l| l.contains("used SPLASH!")).unwrap_or_else(|| panic!("{log:?}"));
+                assert_eq!(log.get(used + 1).map(String::as_str), Some("But nothing happened!"), "engine {engine} split {split}: {log:?}");
+                assert_eq!(b.mons[1].hp, foe_hp);
+            }
+        }
+        set_on(false);
     }
 
     /// M3 (D-225): the last three of the 52 released moves. LOW KICK's power by the target kind's weight (PIDGEY,
@@ -5824,7 +8468,7 @@ old {:?}", new.log, old.log);
         b.mons[0].ability = 65;
         b.mons[1].ability = 51;
         assert!(abilities_whole(&b));
-        b.mons[1].ability = 22; // INTIMIDATE, not built
+        b.mons[1].ability = 23; // SHADOW TAG, not built
         assert!(!abilities_whole(&b));
         let hit = |m: &str, ability: u8, hp: u16| {
             let mut b = Battle::new(&d, 9);
