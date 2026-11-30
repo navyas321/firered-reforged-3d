@@ -168,6 +168,10 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
+    /// What the field is waiting for, in words (the story smoke's stop line).
+    pub fn waiting_on(&self) -> String {
+        format!("{:?}", self.waiting)
+    }
     /// A Yes/No or multichoice prompt is waiting, so a controller maps A/B to 1/2.
     /// While a script's multiple choice waits: whether B may cancel it (FireRed's ignore-B is off).
     pub fn multichoice_b_cancels(&self) -> Option<bool> {

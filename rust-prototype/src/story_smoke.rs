@@ -116,6 +116,8 @@ pub(super) struct StorySmoke {
     grass: Option<(Cell, Cell)>,
     flip: bool,
     lead_level: u8,
+    /// Stopped: the frame the result is written on (a few frames on, so the stop's picture is saved first).
+    finish_at: Option<u32>,
 }
 
 impl StorySmoke {
@@ -240,6 +242,12 @@ pub(super) fn drive(
     if sm.done {
         return;
     }
+    if let Some(at) = sm.finish_at {
+        if sm.frames >= at {
+            finish(sm, &path, &session, &mut exit);
+        }
+        return;
+    }
     // A new game of the story, as NEW GAME starts one, in the run's own saves folder.
     if sm.frames < 30 {
         return;
@@ -296,12 +304,25 @@ pub(super) fn drive(
         return;
     }
     if sm.beat_t > BEAT_FRAMES {
-        let why = format!("not reached in {} frames: map {} {:?}, busy {busy}, last line {:?}", BEAT_FRAMES, s.game.map, s.game.position, sm.last_text);
+        // What holds it, part by part, so a stop says why (the field's wait, a script, the lock, a step, a battle).
+        let why = format!(
+            "not reached in {} frames: map {} {:?}, busy {busy} (field waits {}, script running {}, locked {}, stepping {}, battle {}, pending {:?}), last line {:?}",
+            BEAT_FRAMES,
+            s.game.map,
+            s.game.position,
+            field.waiting_on(),
+            field.active(),
+            s.game.script_locked,
+            s.game.motion.is_some(),
+            battle.active,
+            s.game.pending_script,
+            sm.last_text
+        );
         sm.stopped_at = Some(format!("{}: {why}", beat.name));
         sm.note(format!("STOPPED at {}: {why}", beat.name));
         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name("story-stopped.png")));
         sm.shots.push("story-stopped.png".into());
-        finish(sm, &path, &session, &mut exit);
+        sm.finish_at = Some(sm.frames + 30);
         return;
     }
     // Oak's welcome: the launcher smoke's walk, one press every 12 frames.
