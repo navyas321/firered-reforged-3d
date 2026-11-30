@@ -347,7 +347,8 @@ mod tests {
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.clone()).unwrap();
         assert_eq!(of("letsgo_pokemon"), State::CanBeImproved(vec!["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into()]));
         assert_eq!(of("firered_music"), State::CanBeImproved(vec!["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into()]));
-        assert_eq!(of("letsgo_people"), State::UpToDate);
+        // Recipe 2 (MR-8): the people made again as v0.7.3 made them, so a 0.2.0 install's people can be improved.
+        assert_eq!(of("letsgo_people"), State::CanBeImproved(vec!["The player's and everyone's eyes as they should be".into()]));
         // An import at the current recipe writes notes; two groups share assets/models.
         let src = Source { name: "game.nsp".into(), size: 7, fingerprint: "abc".into() };
         write(&dir, &[note("letsgo_pokemon", vec![src.clone()], "151 of 151 Pokémon"), note("letsgo_people", vec![src], "11 people")]).unwrap();
