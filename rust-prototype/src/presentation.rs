@@ -1693,6 +1693,7 @@ pub(super) fn animate(
     shift: Res<WorldShift>,
     scenery: Res<models::Scenery>,
     mut close: ResMut<CameraClose>,
+    view: Res<super::world_shots::ViewOverride>,
 ) {
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
@@ -1790,6 +1791,8 @@ pub(super) fn animate(
                 break;
             }
         }
+        // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
+        let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
         rig.1 = boom;
         // Ride over Let's Go terrain instead of collapsing into the player on slopes.

@@ -1,0 +1,172 @@
+//! `--capture <dir> --shots <shots.json>` (BL-3101 to BL-3104, hidden and silent): pictures of the world from given
+//! places and camera directions, for the before and after sheets of the world fixes. Each shot puts the player at
+//! a point of a map, turns the player's own third-person camera to a compass direction and pitch (and, for a view
+//! from high above, a longer boom that no tree shortens), waits for the place to be drawn, and saves the scene
+//! picture (no text or buttons) as `<dir>/<name>.png`. Then the run ends.
+//!
+//! shots.json: `[{"name": "seam-top", "map": "pallet", "x": 12.5, "z": 0.5, "look": 0, "pitch": 1.5, "boom": 9}]`
+//! - `look`: the compass direction the camera looks in, in degrees: 0 north, 90 east, 180 south, 270 west;
+//! - `pitch`: radians above the horizon (the game's own is 0.42; the player can reach 0.05 to 1.2);
+//! - `boom`: optional, the camera's distance from the player in tiles (the game's own is 4.6).
+use super::{Preferences, Simulation, display};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use firered_native_prototype::Cell;
+use std::path::PathBuf;
+
+/// Seconds before the first picture (the area models and every texture load), and before each next one (a new
+/// map: its pieces are made and drawn; the same map: the camera settles).
+const FIRST: f32 = 14.;
+const NEW_MAP: f32 = 5.;
+const SAME_MAP: f32 = 1.6;
+const AFTER: f32 = 0.6;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Shot {
+    pub name: String,
+    pub map: String,
+    pub x: f32,
+    pub z: f32,
+    pub look: f32,
+    pub pitch: f32,
+    pub boom: Option<f32>,
+}
+
+/// The camera override a shot asks for: the boom's length, never shortened by scenery.
+#[derive(Resource, Default)]
+pub(super) struct ViewOverride {
+    pub boom: Option<f32>,
+}
+
+#[derive(Resource, Default)]
+pub(super) struct WorldShots {
+    dir: Option<PathBuf>,
+    shots: Vec<Shot>,
+    index: usize,
+    placed: bool,
+    since: f32,
+    wait: f32,
+    taken: bool,
+    first: bool,
+}
+
+/// Parses shots.json.
+pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let list = v.as_array().ok_or("shots.json is not a list")?;
+    list.iter()
+        .map(|s| {
+            let num = |k: &str| s[k].as_f64().map(|v| v as f32).ok_or(format!("shot without {k}: {s}"));
+            Ok(Shot {
+                name: s["name"].as_str().ok_or("shot without a name")?.to_string(),
+                map: s["map"].as_str().ok_or("shot without a map")?.to_string(),
+                x: num("x")?,
+                z: num("z")?,
+                look: num("look")?,
+                pitch: num("pitch")?,
+                boom: s["boom"].as_f64().map(|v| v as f32),
+            })
+        })
+        .collect()
+}
+
+/// The game's camera angle (the direction from the player to the eye, `presentation::animate`) for a compass
+/// direction the camera looks in.
+pub(super) fn camera_angle(look_degrees: f32) -> f32 {
+    -look_degrees.to_radians()
+}
+
+impl WorldShots {
+    pub fn from_args(args: &[String]) -> Self {
+        let dir = args.iter().position(|a| a == "--capture").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+        let file = args.iter().position(|a| a == "--shots").and_then(|i| args.get(i + 1));
+        let (Some(dir), Some(file)) = (dir, file) else { return Self::default() };
+        let shots = std::fs::read_to_string(file).map_err(|e| e.to_string()).and_then(|t| parse(&t)).unwrap_or_else(|e| {
+            eprintln!("world shots: {e}");
+            Vec::new()
+        });
+        let _ = std::fs::create_dir_all(&dir);
+        Self { dir: Some(dir), shots, first: true, ..default() }
+    }
+    pub fn active(&self) -> bool {
+        self.dir.is_some()
+    }
+}
+
+/// Places the player and the camera for each shot in turn and takes the pictures (PreUpdate).
+pub(super) fn drive(
+    mut c: Commands,
+    mut w: ResMut<WorldShots>,
+    mut s: ResMut<Simulation>,
+    mut p: ResMut<Preferences>,
+    mut view: ResMut<ViewOverride>,
+    target: Res<display::SceneTarget>,
+    time: Res<Time<Real>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let w = &mut *w;
+    let Some(dir) = w.dir.clone() else { return };
+    let Some(shot) = w.shots.get(w.index).cloned() else {
+        if w.since >= 0. {
+            println!("world shots: {} pictures in {}", w.shots.len(), dir.display());
+            w.since = -1.;
+            exit.write(AppExit::Success);
+        }
+        return;
+    };
+    w.since += time.delta_secs();
+    if !w.placed {
+        let new_map = s.game.map != shot.map;
+        if new_map {
+            s.place(&shot.map, Cell(shot.x.round() as i32, shot.z.round() as i32), Some(Cell(0, -1)));
+        }
+        s.free.position = [shot.x, shot.z];
+        s.game.position = Cell(shot.x.round() as i32, shot.z.round() as i32);
+        p.angle = camera_angle(shot.look);
+        p.pitch = shot.pitch;
+        // The player faces the way the camera looks, as when walking away from it.
+        s.free.yaw = p.angle + std::f32::consts::PI;
+        view.boom = shot.boom;
+        w.wait = if w.first { FIRST } else if new_map { NEW_MAP } else { SAME_MAP };
+        w.first = false;
+        w.placed = true;
+        w.taken = false;
+        w.since = 0.;
+        return;
+    }
+    // Keep the camera where the shot put it (nothing else turns it in a test run, but a crossing can re-base).
+    p.angle = camera_angle(shot.look);
+    p.pitch = shot.pitch;
+    if !w.taken && w.since >= w.wait {
+        c.spawn(Screenshot::image(target.0.clone())).observe(save_to_disk(dir.join(format!("{}.png", shot.name))));
+        w.taken = true;
+        w.since = 0.;
+    } else if w.taken && w.since >= AFTER {
+        w.index += 1;
+        w.placed = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shots_parse_and_the_compass_turns_the_camera() {
+        let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12.5, "z": 0.5, "look": 90, "pitch": 1.5, "boom": 9},
+            {"name": "b", "map": "route1", "x": 3, "z": 4, "look": 0, "pitch": 0.42}]"#).unwrap();
+        assert_eq!(shots.len(), 2);
+        assert_eq!(shots[0].boom, Some(9.));
+        assert_eq!(shots[1].boom, None);
+        assert!(parse(r#"[{"name": "a"}]"#).is_err());
+        // Looking north the eye is south of the player (+z), looking east it is west (-x).
+        let eye = |look: f32| {
+            let a = camera_angle(look);
+            (a.sin(), a.cos())
+        };
+        let (x, z) = eye(0.);
+        assert!(x.abs() < 1e-5 && z > 0.99);
+        let (x, z) = eye(90.);
+        assert!(x < -0.99 && z.abs() < 1e-5);
+    }
+}

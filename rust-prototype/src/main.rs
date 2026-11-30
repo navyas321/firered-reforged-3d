@@ -50,6 +50,7 @@ mod roam_smoke;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
+mod world_shots;
 mod portraits;
 mod start_menu;
 mod style_sheet;
@@ -1014,6 +1015,10 @@ fn main() {
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
+        // Pictures of the world from given places and camera directions (--capture <dir> --shots <file>).
+        .insert_resource(world_shots::WorldShots::from_args(&args))
+        .init_resource::<world_shots::ViewOverride>()
+        .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
@@ -1952,8 +1957,9 @@ fn max_fps(cap: Res<MaxFps>, mut last: Local<Option<std::time::Instant>>) {
     *last = Some(std::time::Instant::now());
 }
 
-fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>) {
-    if c.path.is_none() {
+fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: MessageWriter<AppExit>, time: Res<Time<Real>>, shots: Res<world_shots::WorldShots>) {
+    // With --shots the capture folder takes a sheet of pictures (world_shots), not the one picture.
+    if c.path.is_none() || shots.active() {
         return;
     }
     c.frame += 1;
