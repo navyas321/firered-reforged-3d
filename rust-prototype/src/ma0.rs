@@ -38,6 +38,14 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value) -> Result<battle::Mon, 
     if let Some(hp) = p["hp"].as_u64() {
         m.hp = hp as u16;
     }
+    // A move's PP left, by slot (STRUGGLE's case: no usable move, D-308 4).
+    if let Some(pp) = p["pp"].as_array() {
+        for (slot, v) in m.pp.iter_mut().zip(pp) {
+            if let Some(v) = v.as_u64() {
+                *slot = v as u8;
+            }
+        }
+    }
     Ok(m)
 }
 
@@ -126,6 +134,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
         let mut rolls = turn["rolls"].as_object().cloned().unwrap_or_default();
         rolls.insert("foe_slot".into(), json!(slot("p2")));
         let from = b.log.len();
+        let starts = b.log_starts;
         let used_from = b.used.len();
         battle::tell(rolls);
         let played = b.play(data, slot("p1"));
@@ -134,10 +143,13 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
             return Err(format!("turn {}: {e}", i + 1));
         }
         played?;
-        let lines: Vec<String> = b.log.iter().skip(from.min(b.log.len())).cloned().collect();
+        // A turn that starts a new log (Battle::play clears it, log_starts counts) is all of it; one that adds to
+        // the last turn's is what follows. Reading `from` on a cleared log lost a later turn's lines (D-308 4).
+        let from = if b.log_starts != starts { 0 } else { from.min(b.log.len()) };
+        let lines: Vec<String> = b.log.iter().skip(from).cloned().collect();
         let order: Vec<&str> = b.used.iter().skip(used_from).map(|(_, s)| if *s == 0 { "p1" } else { "p2" }).collect();
         let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else { Value::Null };
-        turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "rolls_used": t.used,
+        turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "log": lines, "rolls_used": t.used,
             "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]),
             "field": { "weather": weather, "weather_turns": if weather.is_null() { Value::Null } else { json!(b.weather_turns) },
                        "terrain": Value::Null, "terrain_turns": Value::Null, "pseudo": {} } }));
@@ -147,6 +159,24 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
 
 #[cfg(test)]
 mod tests {
+    /// D-308 4: Battle::play starts each turn's log afresh, so a later turn shorter than the one before kept no lines
+    /// and no events. TELEPORT's case: turn 1 has four lines; turn 2 (MEAN LOOK again, TELEPORT held) has its own.
+    #[test]
+    fn a_later_turn_s_lines_are_its_own() {
+        let all = crate::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        crate::engine::load_for_tests(all.clone());
+        crate::engine::set_on(true);
+        let rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "speedtie": "keep", "secondary": false, "turnnumber": 65535 });
+        let case = serde_json::json!({ "name": "log", "p1": { "species": "Geodude", "level": 50, "moves": ["teleport", "splash"] },
+            "p2": { "species": "Pidgey", "level": 50, "moves": ["meanlook"] },
+            "turns": [{ "p1": "move 1", "p2": "move 1", "rolls": rolls }, { "p1": "move 1", "p2": "move 1", "rolls": rolls }] });
+        let out = super::run_case(&case, &crate::battle::Data::source(), &all).unwrap();
+        crate::engine::set_on(false);
+        let log = |t: usize| out["turns"][t]["log"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().replace('\n', " ")).collect::<Vec<_>>();
+        assert!(log(0).iter().any(|l| l == "GEODUDE used TELEPORT!"), "{:?}", log(0));
+        assert!(log(1).iter().any(|l| l == "GEODUDE used TELEPORT!") && log(1).iter().any(|l| l.contains("used MEAN LOOK!")), "{:?}", log(1));
+    }
+
     /// The runner, by hand: MA0_CASE and MA0_OUT name the files.
     #[test]
     #[ignore]
