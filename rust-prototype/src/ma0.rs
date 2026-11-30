@@ -676,6 +676,11 @@ fell asleep!".to_string(), "Wild PIDGEY is fast asleep.".to_string()];
                 let want = if name == "tackle" { crate::show::AttackClass::Physical } else { crate::show::AttackClass::Special };
                 assert_eq!(class, Some(want), "{name}: {first:?}");
             }
+            // A miss (FireRed's own miss script): the move is said, no clip plays, the miss is the sound's result, the line says it.
+            if name == "miss" {
+                assert!(first.iter().any(|e| matches!(e, crate::show::ShowEvent::EffectivenessSound { side: 1, result: crate::show::Effect::Missed })), "{name}: {first:?}");
+                assert!(!first.iter().any(|e| matches!(e, crate::show::ShowEvent::HitAnimation { side: 1, plays: true })), "{name}: {first:?}");
+            }
             if name == "harden" {
                 let class = first.iter().find_map(|e| if let crate::show::ShowEvent::AttackAnimation { class, side: 0, at_self, .. } = e { Some((*class, *at_self)) } else { None });
                 assert_eq!(class, Some((crate::show::AttackClass::Status, true)), "{name}: {first:?}");

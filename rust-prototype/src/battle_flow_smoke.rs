@@ -616,19 +616,30 @@ pub(super) fn drive(
                         // rules' own roll, found by playing a copy of the battle from other seeds (TACKLE is 95 accurate),
                         // then given to the real one.
                         // The foe's SAND-ATTACKs must not decide it: the stage is the move's own.
+                        // TACKLE is 100 accurate under MODERN BATTLES: the foe's evasion at the top stage makes a miss likely.
                         battle.battle.mons[0].stages[5] = 6;
+                        battle.battle.mons[1].stages[6] = 12;
                         let mut found = None;
-                        for seed in 1..5_000u32 {
+                        let (mut played, mut first_error) = (0u32, None);
+                        for i in 1..20_000u32 {
+                            let seed = i.wrapping_mul(2_654_435_761);
                             let mut copy = battle.battle.clone();
                             copy.rng.state = seed;
-                            if copy.play(&battle.data, 0).is_ok() && copy.show_events().iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::EffectivenessSound { side: 1, result: firered_native_prototype::show::Effect::Missed })) {
+                            match copy.play(&battle.data, 0) {
+                                Ok(()) => played += 1,
+                                Err(e) => {
+                                    first_error.get_or_insert(e);
+                                    continue;
+                                }
+                            }
+                            if copy.show_events().iter().any(|e| matches!(e, firered_native_prototype::show::ShowEvent::EffectivenessSound { side: 1, result: firered_native_prototype::show::Effect::Missed })) {
                                 found = Some(seed);
                                 break;
                             }
                         }
                         match found {
                             Some(seed) => battle.battle.rng.state = seed,
-                            None => sm.failures.push("film: no seed makes TACKLE miss".into()),
+                            None => sm.failures.push(format!("film: no seed makes TACKLE miss ({played} turns played, first error {first_error:?})")),
                         }
                         keys.press(KeyCode::Digit1);
                     }
@@ -636,6 +647,7 @@ pub(super) fn drive(
                         // The last blow: the foe has 1 HP and the attacker's accuracy is at the top stage (it hits).
                         battle.battle.mons[1].hp = 1;
                         battle.battle.mons[0].stages[5] = 12;
+                        battle.battle.mons[1].stages[6] = 6;
                         keys.press(KeyCode::Digit1);
                     }
                 }
