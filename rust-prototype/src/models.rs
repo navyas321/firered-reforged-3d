@@ -104,12 +104,13 @@ pub(super) fn asset_root() -> std::path::PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into())
 }
 
-/// A kind's model key: its FireRed name, lower case (nidoran_f, mr_mime), whatever the player named it.
+/// A kind's model key: its FireRed name by the one key rule (battle::kind_key_of: nidoran_f, mr_mime), whatever the
+/// player named it.
 pub(super) fn species_key(data: &firered_native_prototype::core::Data, species: u16) -> String {
     data.ids
         .iter()
         .find(|(k, v)| **v == species && k.starts_with("SPECIES_"))
-        .map_or_else(|| format!("#{species}"), |(k, _)| k.trim_start_matches("SPECIES_").to_lowercase())
+        .map_or_else(|| format!("#{species}"), |(k, _)| firered_native_prototype::battle::kind_key_of(k.trim_start_matches("SPECIES_")))
 }
 impl Catalog {
     /// Every imported Pokémon, in Pokédex order (the look report's list).
@@ -268,7 +269,7 @@ pub(super) fn cache(
     if cache.species.is_empty() {
         for (name, id) in &session.data.ids {
             if let Some(kind) = name.strip_prefix("SPECIES_") {
-                cache.species.entry(*id).or_insert_with(|| kind.to_lowercase());
+                cache.species.entry(*id).or_insert_with(|| firered_native_prototype::battle::kind_key_of(kind));
             }
         }
     }
@@ -280,7 +281,7 @@ pub(super) fn cache(
         cache.wild.clear();
         if let Some(land) = field.encounter_data.encounters.get(&s.game.map).and_then(|m| m.land.as_ref()) {
             for slot in &land.slots {
-                let key = slot.species.to_lowercase();
+                let key = firered_native_prototype::battle::kind_key_of(&slot.species);
                 if !cache.queue.contains(&key) {
                     cache.queue.push_back(key.clone());
                 }
@@ -1316,6 +1317,62 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{spread_bases, Heights, portrait_moment, turn_envelope};
+
+    /// One key rule for a kind's model (the planner's ruling after #172): for all 151 kinds of the battle data, the
+    /// key from the kind's name (battle::kind_key_of, what the battle, the show, the wild warming and the roaming
+    /// models use) is the models' key from its SPECIES_ constant (species_key); MR. MIME, FARFETCH'D and both
+    /// NIDORANs included. Every wild slot's kind (the wild warming's key) and roaming model key is a kind's key too.
+    #[test]
+    fn every_kind_s_name_gives_the_models_key() {
+        use firered_native_prototype::battle::kind_key_of;
+        let core = firered_native_prototype::core::Data::source();
+        let battle = firered_native_prototype::battle::Data::source();
+        let mut ids = std::collections::BTreeSet::new();
+        for kind in &battle.species {
+            let id = core.ids[&format!("SPECIES_{}", kind.name.to_ascii_uppercase())];
+            assert_eq!(kind_key_of(&kind.name), super::species_key(&core, id), "{}", kind.name);
+            ids.insert(id);
+        }
+        assert_eq!(ids, (1..=151).collect(), "the 151 kinds of Kanto");
+        for (name, key) in [("Mr_Mime", "mr_mime"), ("Farfetchd", "farfetchd"), ("Nidoran_F", "nidoran_f"), ("Nidoran_M", "nidoran_m")] {
+            assert_eq!(kind_key_of(name), key);
+        }
+        // The wild tables hold kinds past Kanto's 151 (the Sevii Islands' SLUGMA): every kind's key.
+        let keys: std::collections::BTreeSet<String> =
+            core.ids.iter().filter(|(k, _)| k.starts_with("SPECIES_")).map(|(_, &id)| super::species_key(&core, id)).collect();
+        let wild = firered_native_prototype::encounter::Data::source();
+        for map in wild.encounters.values() {
+            for slot in map.land.iter().flat_map(|l| &l.slots) {
+                assert!(keys.contains(&kind_key_of(&slot.species)), "wild {}", slot.species);
+                assert!(keys.contains(&super::super::roaming::model_key(&slot.species)), "roaming {}", slot.species);
+            }
+        }
+    }
+
+    /// No place lower-cases a kind's name to make a key: every one calls battle::kind_key_of. A line that does is
+    /// allowed only when marked kind-key-source (the rule itself, a test's own expected key), or not-a-kind-key when
+    /// the lower case makes something else than a model key (a script label's spelling).
+    #[test]
+    fn no_kind_s_name_is_lower_cased_into_a_key_by_hand() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let lower = line.to_ascii_lowercase();
+                let lowers = ["to_lowercase()", "to_ascii_lowercase()"].iter().any(|l| line.contains(l));
+                let kind = ["species", "kind"].iter().any(|k| lower.contains(k));
+                if lowers && kind && !["kind-key-source", "not-a-kind-key"].iter().any(|m| line.contains(m)) && !line.trim_start().starts_with("//") {
+                    found.push(format!("{}:{}: {}", path.file_name().unwrap().to_string_lossy(), n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "a kind's name lower-cased by hand: {found:?}");
+    }
     /// FT-9: the turning envelope comes from the import; an older import, or one that is not a cylinder, has none.
     #[test]
     fn the_turning_envelope_comes_from_the_import() {
