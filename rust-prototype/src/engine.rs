@@ -463,6 +463,13 @@ pub fn abilities_whole(b: &Battle) -> bool {
     b.mons.iter().all(|m| ABILITIES_WHOLE.iter().any(|(a, _)| *a == m.ability))
 }
 
+/// The battle gate (BATTLE-every-move-in-one-go.md 5c; D-222 for abilities, D-275 for held items): a battle is the
+/// engine's only when every fighter's ability is whole and every held item's effect is built (no item and
+/// HOLD_EFFECT_NONE count as built). Otherwise today's rules play it, so the engine never plays one it would get wrong.
+pub fn battle_whole(b: &Battle) -> bool {
+    abilities_whole(b) && DATA.get().is_none_or(|all| b.mons.iter().all(|m| crate::engine_items::built(mon_held(all, m).as_ref())))
+}
+
 /// D-223: whether the engine plays `move_id` in a battle: its whole script built (runs_today) and, under the
 /// split, a row in the category table (battle::category). A move with no row is not the engine's under the
 /// split, so it is never played as special by default; the full table comes with Q-5's data.
@@ -3913,6 +3920,22 @@ mod tests {
         assert!(dealt > 0 && b.mons[0].hp == half + (dealt / 8).max(1), "{dealt} {} {:?}", b.mons[0].hp, b.log);
         assert!(b.log.iter().any(|l| l.contains("SHELL BELL")) && !b.log.iter().any(|l| l.contains('{')), "{:?}", b.log);
         assert_eq!(b.mons[0].held_item.as_deref(), Some("ITEM_SHELL_BELL"), "kept");
+    }
+
+    /// The battle gate with held items (D-275): no item or a built one keeps a battle on the engine; one whose effect is
+    /// not built yet (CHOICE BAND: its lock) gives it to today's rules.
+    #[test]
+    fn a_held_item_not_built_keeps_the_battle_off_the_engine() {
+        let (d, all) = data();
+        let _ = DATA.set(all.clone());
+        let mut b = Battle::new(&d, 2);
+        b.mons[0] = mon(&d, "Pidgey", 20, &["MOVE_TACKLE"], &all);
+        b.mons[1] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+        assert!(battle_whole(&b), "no items");
+        b.mons[1].held_item = Some("ITEM_LEFTOVERS".into());
+        assert!(battle_whole(&b), "a built item");
+        b.mons[0].held_item = Some("ITEM_CHOICE_BAND".into());
+        assert!(!battle_whole(&b), "CHOICE BAND's lock is not built");
     }
 
     /// D-275 hooks on switching in: a WHITE HERB holder that comes in with a lowered stage (as BATON PASS will pass

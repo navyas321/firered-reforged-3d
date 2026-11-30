@@ -2054,7 +2054,7 @@ impl Battle {
             self.log.push("Cannot run from a trainer battle!".into());
             return RunResult::Failed;
         }
-        let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self));
+        let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self));
         if let Some(all) = engine {
             let (chooser, by) = crate::engine::run_impossible(self, 0);
             if chooser != 0 {
@@ -2542,7 +2542,7 @@ impl Battle {
     /// The battle's start on the new engine (the switch on and the battle its, D-222): TryDoEventsBeforeFirstTurn's
     /// abilities (INTIMIDATE). Called once both leads are in. Today's rules have none (D-221).
     pub fn begin(&mut self) {
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self)) {
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
             if let Err(e) = crate::engine::battle_start(self, all) {
                 eprintln!("[engine] {e}; no start-of-battle abilities");
             }
@@ -2583,7 +2583,7 @@ impl Battle {
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
         // Cmd_switchineffects' abilities (INTIMIDATE) on the new engine (D-222); today's rules have none (D-221).
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self)) {
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
             if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
                 eprintln!("[engine] {e}; no switch-in abilities");
             }
@@ -2606,7 +2606,7 @@ impl Battle {
     /// fainted): NATURAL CURE clears its status, silently. Only on the new engine (the switch on and the battle
     /// its, D-222); today's rules are not patched (D-221). Call it before the leaving Pokémon is written back.
     pub fn switch_out_abilities(&mut self, side: usize) {
-        let engine = crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self);
+        let engine = crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self);
         if engine && self.mons[side].ability == 30 {
             self.mons[side].status = 0;
         }
@@ -2632,7 +2632,7 @@ impl Battle {
     pub fn ai_view(&self) -> AiView {
         let all = crate::engine::active();
         AiView {
-            engine: all.is_some() && self.flags & 3 == 3 && crate::engine::abilities_whole(self),
+            engine: all.is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self),
             recorded_ability: self.ability_record,
             side_status: [1, 0].map(|side| {
                 u32::from(self.reflect_turns[side] != 0)
@@ -2939,7 +2939,7 @@ impl Battle {
         // M3 (hidden switch): the engine's end of the turn, in the source's order (engine::end_of_turn); then the
         // faints, the first in that order resolved (M4 note 10 for both at once).
         // D-222: only in a battle whose Pokémon all have abilities built whole, as at the two move seams.
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::abilities_whole(self)) {
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
             match crate::engine::end_of_turn(self, all) {
                 Ok(()) => {
                     if self.mons[0].hp == 0 {
@@ -3029,7 +3029,7 @@ impl Battle {
         let mv = &data.move_data(&id).ok_or_else(|| format!("no data for {id}"))?;
         // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
         // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
-        let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::abilities_whole(self));
+        let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::battle_whole(self));
         if engine.is_none()
             && (self.sleep_stops(1)
                 || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
@@ -3309,7 +3309,7 @@ impl Battle {
             // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
             // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
             // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
-            let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::abilities_whole(self));
+            let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::battle_whole(self));
             if engine.is_none()
                 && (self.sleep_stops(actor)
                     || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")
