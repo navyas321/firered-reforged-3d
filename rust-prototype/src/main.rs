@@ -301,6 +301,11 @@ struct Capture {
     every: f32,
     taken: u32,
     next_at: f32,
+    /// `--capture-measure <seconds>` (test only, BL-3095's cost line): before a sequence, that many seconds of frame
+    /// times with no picture taken, written as <path>-frames.json (mean, 95th percentile and worst, in ms).
+    measure: f32,
+    measured: Vec<f32>,
+    measure_from: Option<f32>,
 }
 #[derive(Component)]
 struct PlayerPart(Vec3);
@@ -944,6 +949,9 @@ fn main() {
             every: args.iter().position(|a| a == "--capture-every").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(1. / 15.).max(0.01),
             taken: 0,
             next_at: 0.,
+            measure: args.iter().position(|a| a == "--capture-measure").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.).clamp(0., 60.),
+            measured: Vec::new(),
+            measure_from: None,
         })
         .insert_resource(gamepad::PadSmoke::new(pad_smoke, base.join("pad-smoke-result.json")))
         .add_systems(Update, gamepad::pad_smoke)
@@ -2068,6 +2076,28 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
         Some(secs) => time.elapsed_secs() >= secs && c.frame >= 160,
         None => c.frame == 160,
     };
+    if c.frames > 1 && due && c.taken == 0 && c.measure > 0. {
+        // The measure first: frame times only, no picture.
+        let now = time.elapsed_secs();
+        let from = *c.measure_from.get_or_insert(now);
+        if now - from < c.measure {
+            if now > from {
+                c.measured.push(time.delta_secs() * 1000.);
+            }
+            return;
+        }
+        if !c.measured.is_empty() {
+            let mut v = c.measured.clone();
+            v.sort_by(f32::total_cmp);
+            let mean = v.iter().sum::<f32>() / v.len() as f32;
+            let p95 = v[((v.len() as f32 * 0.95) as usize).min(v.len() - 1)];
+            let base = c.path.clone().unwrap();
+            let report = format!("{{\"frames\": {}, \"mean_ms\": {mean:.3}, \"p95_ms\": {p95:.3}, \"max_ms\": {:.3}}}", v.len(), v[v.len() - 1]);
+            let _ = std::fs::write(format!("{}-frames.json", base.trim_end_matches(".png")), report);
+            c.measured.clear();
+        }
+        c.measure = 0.;
+    }
     if c.frames > 1 {
         // A sequence: one picture per `every` seconds of real time from the first, then the run ends as below.
         if (due || c.taken > 0) && c.taken < c.frames && time.elapsed_secs() >= c.next_at {
