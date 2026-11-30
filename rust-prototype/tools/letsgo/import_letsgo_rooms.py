@@ -193,11 +193,19 @@ class Model:
         for g in self.m["groups"]:
             self.meshes.setdefault(g["bone"], []).append(g["mesh"])
         self.decoded = {}
+        # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
+        self.objects = {}
+        self.splits = {}
 
     def name(self, i):
+        if i in self.objects:
+            bone, _, k = self.objects[i]
+            return "%s#%d" % (self.m["bones"][bone]["name"], k)
         return self.m["bones"][i]["name"]
 
     def under(self, i):
+        if i in self.objects:
+            return [i]
         out = [i]
         for c in self.children.get(i, []):
             out += self.under(c)
@@ -215,6 +223,9 @@ class Model:
         out = []
         gone = {j for d in drop for j in self.under(d)}
         for b in bones:
+            if b in self.objects:
+                out += self.objects[b][1]
+                continue
             for j in self.under(b):
                 if j in gone:
                     continue
@@ -246,13 +257,78 @@ class Model:
                     best, area = i, (e[0][1] - e[0][0]) * (e[2][1] - e[2][0])
         return best
 
+    def split(self, bone):
+        """A part that is a cluster of separate objects of one kind (the Pewter Gym's fourteen rocks in one part) as its
+        separate objects: the triangles joined by shared vertices, then pieces whose floor outlines touch joined into one
+        object, small bits (under a twentieth of the largest's outline) joined to the nearest object. Returns the
+        objects' ids (in self.objects) when there are two or more of a size (each at least a fifth of the largest's
+        outline), else [] (the part is one object)."""
+        if bone in self.splits:
+            return self.splits[bone]
+        self.splits[bone] = []
+        tris = self.triangles([bone])
+        parent = {}
+
+        def find(v):
+            while parent.setdefault(v, v) != v:
+                parent[v] = parent[parent[v]]
+                v = parent[v]
+            return v
+        for t in tris:
+            a, b, c = ((id(t[2]), v) for v in t[1])
+            for x in (b, c):
+                ra, rx = find(a), find(x)
+                if ra != rx:
+                    parent[rx] = ra
+        groups = {}
+        for t in tris:
+            groups.setdefault(find((id(t[2]), t[1][0])), []).append(t)
+        boxes = []
+        for g in groups.values():
+            pts = [t[2][0][v] for t in g for v in t[1]]
+            boxes.append([min(p[0] for p in pts), max(p[0] for p in pts), min(p[2] for p in pts), max(p[2] for p in pts), g])
+        merged = True
+        while merged:
+            merged = False
+            for i in range(len(boxes)):
+                for j in range(i + 1, len(boxes)):
+                    a, b = boxes[i], boxes[j]
+                    if a[0] <= b[1] + 2 and b[0] <= a[1] + 2 and a[2] <= b[3] + 2 and b[2] <= a[3] + 2:
+                        boxes[i] = [min(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), a[4] + b[4]]
+                        del boxes[j]
+                        merged = True
+                        break
+                if merged:
+                    break
+        area = lambda b: max(b[1] - b[0], 1.0) * max(b[3] - b[2], 1.0)
+        if len(boxes) < 2:
+            return []
+        big = max(area(b) for b in boxes)
+        keep = [b for b in boxes if area(b) >= big / 20]
+        for b in boxes:
+            if area(b) < big / 20:
+                cx, cz = (b[0] + b[1]) / 2, (b[2] + b[3]) / 2
+                near = min(keep, key=lambda k: ((k[0] + k[1]) / 2 - cx) ** 2 + ((k[2] + k[3]) / 2 - cz) ** 2)
+                near[4] = near[4] + b[4]
+        if sum(1 for b in keep if area(b) >= big / 5) < 2:
+            return []
+        keep.sort(key=lambda b: ((b[2] + b[3]) / 2, (b[0] + b[1]) / 2))
+        ids = []
+        for k, b in enumerate(keep):
+            i = len(self.m["bones"]) + len(self.objects)
+            self.objects[i] = (bone, b[4], k)
+            ids.append(i)
+        self.splits[bone] = ids
+        return ids
+
     def candidates(self, words, stairs):
         """Parts whose name has one of the words (the topmost bone of each match), with their extents."""
         out = []
         bones = self.m["bones"]
         for i, b in enumerate(bones):
             name = b["name"]
-            if HASH.match(name) or b["parent"] < 0:
+            # The model's own root is no piece; another part at the top (the Pewter Gym's `rock`) may be.
+            if HASH.match(name) or (b["parent"] < 0 and name.lower().startswith(self.folder[:4])):
                 continue
             # A part inside another Let's Go piece (the utensils of a bm_kitchenware piece) is not a piece of its own.
             p = b["parent"]
@@ -276,9 +352,11 @@ class Model:
                 p = bones[p]["parent"]
             if dup:
                 continue
-            e = self.extent([i])
-            if e:
-                out.append((words.index(hit[0]), i, e))
+            # A cluster of separate objects is never one candidate: each object is (the rule of RC-11i's ruling).
+            for o in (self.split(i) or [i]):
+                e = self.extent([o])
+                if e:
+                    out.append((words.index(hit[0]), o, e))
         return out
 
 

@@ -86,6 +86,25 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.R.neighbours(groups, "PC", "desk"), (2, 1))
         self.assertIsNone(self.R.neighbours(groups, "PC", "TV"))
 
+    def test_a_cluster_is_split_into_its_objects_and_never_a_candidate_whole(self):
+        # Three separate boxes of one kind in one part (each two triangles), one tiny bit beside the first.
+        def quad(x, z, w):
+            cols = {0: [(x, 0.0, z), (x + w, 0.0, z), (x + w, 50.0, z + w), (x, 50.0, z + w)]}
+            nr = [(0.0, 1.0, 0.0)] * 4
+            return [(0, (0, 1, 2), cols, nr), (0, (0, 2, 3), cols, nr)]
+        tris = quad(0, 0, 100) + quad(300, 0, 100) + quad(600, 0, 100) + quad(101, 0, 1)
+        m = object.__new__(self.R.Model)
+        m.m = {"bones": [{"name": "rock", "parent": -1}]}
+        m.objects, m.splits, m.folder = {}, {}, "t003gym"
+        m.triangles = lambda bones, drop=(), _t=tris, _m=m: [t for b in bones for t in (_m.objects[b][1] if b in _m.objects else _t)]
+        m.extent = lambda bones, _m=m: self.R.Model.extent(_m, bones)
+        ids = m.split(0)
+        self.assertEqual(len(ids), 3, "three objects (the tiny bit joins the nearest)")
+        widths = sorted(round(m.extent([i])[0][1] - m.extent([i])[0][0]) for i in ids)
+        self.assertEqual(widths, [100, 100, 102])
+        self.assertTrue(all(round(m.extent([i])[0][1] - m.extent([i])[0][0]) < 700 for i in ids), "none is the whole cluster")
+        self.assertEqual(m.split(0), ids, "split once")
+
     def test_mirrored_keeps_faces_out(self):
         cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
         out = self.R.mirrored([(0, (0, 1, 2), cols, [(1.0, 0.0, 0.0)] * 3)], 0.0)
