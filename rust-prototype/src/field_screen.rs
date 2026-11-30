@@ -441,6 +441,7 @@ pub(super) fn practice_rival(
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
     battle.flags = 0;
+    battle.first_battle = true;
     battle.party_order = [order, rival];
     battle.party_active = [slot, 0];
     Ok(battle)
@@ -475,6 +476,7 @@ fn start_trainer_battle(
     // trainers use the ordinary accuracy and critical paths.
     if matches!(trainer, 326..=328) {
         battle.battle.flags = 0;
+        battle.battle.first_battle = true;
     }
     battle.battle.begin();
     battle.active = true;
@@ -2654,6 +2656,32 @@ mod text_tests {
 mod trainer_battle_tests {
     use super::*;
     use firered_native_prototype::core::{OtId, Pokemon};
+
+    /// E-1d part 1: the Oak-lab rival battle (trainers 326-328) starts as FireRed's first battle and plays on the
+    /// engine: the player's first damaging move is followed by OAK's own line, not today's rules' words.
+    #[test]
+    fn the_oak_lab_rival_battle_is_the_first_battle_on_the_engine() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 5, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let all = firered_native_prototype::battle_data::BattleData::load(std::path::Path::new("data/battle_all.json")).unwrap();
+        firered_native_prototype::engine::load_for_tests(all);
+        firered_native_prototype::engine::set_on(true);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 326).unwrap();
+        let b = &mut screen.battle;
+        assert!(b.first_battle && b.flags == 0);
+        assert!(firered_native_prototype::engine::battle_whole(b), "the starters' abilities are built");
+        let slot = b.mons[0].moves.iter().position(|m| m == "MOVE_SCRATCH").expect("CHARMANDER knows SCRATCH");
+        b.play(&screen.data, slot).unwrap();
+        firered_native_prototype::engine::set_on(false);
+        let b = &screen.battle;
+        assert!(b.log.iter().any(|l| l == firered_native_prototype::engine::OAK_INFLICTING_DAMAGE), "{:?}", b.log);
+        assert!(!b.log.iter().any(|l| l == "OAK: Inflicting damage is key to any battle."), "{:?}", b.log);
+    }
 
     /// A two-Pokémon trainer (Bug Catcher Rick: Weedle, Caterpie; BL-2951) sends in the second when the
     /// first faints, and only the last one fainting wins the battle.

@@ -1959,7 +1959,13 @@ pub struct Battle {
     pub mons: [Mon; 2],
     pub rng: Rng,
     pub turn: u32,
+    /// OAK's lessons in FireRed's first battle (BtlCtrl_OakOldMan state2 flags, battle_controllers.h 287-293): 1 the
+    /// foe's HP bar moved (INFLICT_DMG), 2 a foe's stat fell (STAT_CHG). An ordinary battle starts at 3.
     pub flags: u8,
+    /// BATTLE_TYPE_FIRST_BATTLE: the Oak-lab rival battle (and the practice battle that repeats it). OAK's lessons
+    /// (`flags`) decide accuracy and critical hits, and running is forbidden with OAK's line.
+    #[serde(default)]
+    pub first_battle: bool,
     pub log: Vec<String>,
     /// Each "NAME used MOVE!" line: its place in `log` and the side that moved (0 the player's). The
     /// names alone cannot say which side when both are the same kind (BL-3059: the stage animates by it).
@@ -2399,6 +2405,7 @@ impl Battle {
             },
             turn: 0,
             flags: 0,
+            first_battle: false,
             used: Vec::new(),
             winner: None,
             last_ai: None,
@@ -2520,6 +2527,7 @@ impl Battle {
             turn: 0,
             // Ordinary matchups begin after both Oak tutorial prompts.
             flags: 3,
+            first_battle: false,
             used: Vec::new(),
             winner: None,
             last_ai: None,
@@ -2631,6 +2639,7 @@ impl Battle {
             },
             turn: 0,
             flags: 3,
+            first_battle: false,
             used: Vec::new(),
             winner: None,
             last_ai: None,
@@ -2742,7 +2751,7 @@ impl Battle {
             self.log.push("Cannot run from a trainer battle!".into());
             return RunResult::Failed;
         }
-        let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self));
+        let engine = crate::engine::active().filter(|_| crate::engine::battle_whole(self));
         if let Some(all) = engine {
             let (chooser, by) = crate::engine::run_impossible(self, 0);
             if chooser != 0 {
@@ -3317,7 +3326,7 @@ impl Battle {
     pub fn begin(&mut self) {
         // TryDoEventsBeforeFirstTurn's ITEMEFFECT_ON_SWITCH_IN for both (battle_main.c 2893-2898): AMULET COIN.
         self.prize_doubled |= self.mons.iter().any(|m| m.double_prize);
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+        if let Some(all) = crate::engine::active().filter(|_| crate::engine::battle_whole(self)) {
             if let Err(e) = crate::engine::battle_start(self, all) {
                 eprintln!("[engine] {e}; no start-of-battle abilities");
             }
@@ -3326,7 +3335,7 @@ impl Battle {
     pub fn send_in(&mut self, side: usize, mon: Mon) {
         self.enter(side, mon);
         // Cmd_switchineffects' abilities (INTIMIDATE) on the new engine (D-222); today's rules have none (D-221).
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+        if let Some(all) = crate::engine::active().filter(|_| crate::engine::battle_whole(self)) {
             if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
                 eprintln!("[engine] {e}; no switch-in abilities");
             }
@@ -3461,7 +3470,7 @@ impl Battle {
     /// fainted): NATURAL CURE clears its status, silently. Only on the new engine (the switch on and the battle
     /// its, D-222); today's rules are not patched (D-221). Call it before the leaving Pokémon is written back.
     pub fn switch_out_abilities(&mut self, side: usize) {
-        let engine = crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self);
+        let engine = crate::engine::active().is_some() && crate::engine::battle_whole(self);
         if engine && self.mons[side].ability == 30 {
             self.mons[side].status = 0;
         }
@@ -3487,7 +3496,7 @@ impl Battle {
     pub fn ai_view(&self) -> AiView {
         let all = crate::engine::active();
         AiView {
-            engine: all.is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self),
+            engine: all.is_some() && crate::engine::battle_whole(self),
             recorded_ability: self.ability_record,
             side_status: [1, 0].map(|side| {
                 u32::from(self.reflect_turns[side] != 0)
@@ -3577,7 +3586,7 @@ impl Battle {
     /// bring that about.)
     pub(crate) fn is_old_rules_out(&self, side: usize, i: usize) -> bool {
         static TODAY: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
-        let on_engine = crate::engine::active().is_some() && self.flags & 3 == 3 && crate::engine::battle_whole(self);
+        let on_engine = crate::engine::active().is_some() && crate::engine::battle_whole(self);
         !on_engine
             && crate::engine::active().is_some()
             && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && !TODAY.get_or_init(|| Data::source().moves.into_keys().collect()).contains(m))
@@ -3587,7 +3596,6 @@ impl Battle {
     pub(crate) fn is_choiced_out(&self, side: usize, i: usize) -> bool {
         self.choiced_move[side].as_ref().is_some_and(|c| self.mons[side].moves.get(i) != Some(c))
             && crate::engine::active()
-                .filter(|_| self.flags & 3 == 3)
                 .and_then(|all| crate::engine::mon_held(all, &self.mons[side]))
                 .is_some_and(|h| h.effect == "HOLD_EFFECT_CHOICE_BAND")
     }
@@ -3800,7 +3808,7 @@ impl Battle {
             return Ok(());
         }
         // An engine error stops the battle with its name, as at every other step (#92 read): never swallowed.
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+        if let Some(all) = crate::engine::active().filter(|_| crate::engine::battle_whole(self)) {
             crate::engine::end_of_turn_effects(self, all)?;
             self.end_turn_owed = true;
         }
@@ -3820,7 +3828,7 @@ impl Battle {
             return Ok(());
         }
         // An engine error is the caller's to show (#92 read): never swallowed.
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+        if let Some(all) = crate::engine::active().filter(|_| crate::engine::battle_whole(self)) {
             crate::engine::turn_end_wishes(self, all)?;
             if self.mons[0].hp == 0 {
                 self.resolve_faint(data, 1);
@@ -3874,7 +3882,7 @@ impl Battle {
         // The held items of Cmd_getexp and MonGainEVs on the new engine's battles (D-275; today's rules are not
         // patched, D-221): EXP SHARE (its holders on the team share half), LUCKY EGG, MACHO BRACE, and the EV caps.
         // The benched participants and holders are the field's (exp_share, exp_share_holder).
-        let engine = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self));
+        let engine = crate::engine::active().filter(|_| crate::engine::battle_whole(self));
         let held = engine.and_then(|all| crate::engine::mon_held(all, &self.mons[0])).filter(|h| crate::engine_items::built(Some(h)));
         // Under the EXP. SHARE row ON the item does nothing (ES-4): no holder halves anyone's share.
         let held = held.filter(|h| !(self.team_share && h.effect == "HOLD_EFFECT_EXP_SHARE"));
@@ -3907,7 +3915,7 @@ impl Battle {
         // M3 (hidden switch): the engine's end of the turn, in the source's order (engine::end_of_turn); then the
         // faints, the first in that order resolved (M4 note 10 for both at once).
         // D-222: only in a battle whose Pokémon all have abilities built whole, as at the two move seams.
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+        if let Some(all) = crate::engine::active().filter(|_| crate::engine::battle_whole(self)) {
             match crate::engine::end_of_turn(self, all) {
                 Ok(()) => {
                     if self.mons[0].hp == 0 {
@@ -3998,7 +4006,7 @@ impl Battle {
         let mv = &data.move_data(&id).ok_or_else(|| format!("no data for {id}"))?;
         // M2 (hidden switch): a move whose whole script is built runs on the new engine, which checks what stops
         // a Pokémon before its move itself (attackcanceler, AtkCanceller_UnableToUseMove).
-        let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::battle_whole(self));
+        let engine = crate::engine::active().filter(|all| crate::engine::claims(all, &id, self.split) && crate::engine::battle_whole(self));
         if engine.is_none()
             && (self.sleep_stops(1)
                 || self.freeze_stops(1, mv.effect == "EFFECT_THAW_HIT")
@@ -4260,7 +4268,7 @@ impl Battle {
         let e_mv = &self.mons[1].moves[slots[1]];
         // Today's rules know one priority move, QUICK ATTACK; with the new engine on, every move has FireRed's
         // (gBattleMoves[].priority: PROTECT, DETECT and ENDURE +3, ...), whichever engine runs it.
-        let engine_on = crate::engine::active().filter(|_| self.flags & 3 == 3);
+        let engine_on = crate::engine::active();
         let priority = |id: &str| match engine_on {
             Some(all) => all.moves.get(id).map_or(0, |m| m.priority),
             None => i32::from(id == "MOVE_QUICK_ATTACK"),
@@ -4298,7 +4306,7 @@ impl Battle {
             // M2 (hidden switch): a move whose whole script is built runs on the new engine, past the first
             // battle's tutorial (which keeps its own lines); the engine checks what stops a Pokémon before its
             // move itself (attackcanceler, AtkCanceller_UnableToUseMove), the old stops are for the rest.
-            let engine = crate::engine::active().filter(|all| self.flags & 3 == 3 && crate::engine::claims(all, &id, self.split) && crate::engine::battle_whole(self));
+            let engine = crate::engine::active().filter(|all| crate::engine::claims(all, &id, self.split) && crate::engine::battle_whole(self));
             if engine.is_none()
                 && (self.sleep_stops(actor)
                     || self.freeze_stops(actor, mv.effect == "EFFECT_THAW_HIT")

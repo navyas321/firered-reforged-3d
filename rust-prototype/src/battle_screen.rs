@@ -311,7 +311,13 @@ impl Screen {
             }
             Action::Run => {
                 if !self.battle.is_wild {
-                    self.error = "OAK: You cannot run from a TRAINER battle!".into();
+                    // FireRed's lines (battle_message.c 332, 513): OAK's in the first battle (STRINGID_DONTLEAVEBIRCH).
+                    self.error = if self.battle.first_battle {
+                        "OAK: No! There's no running away from a TRAINER POKéMON battle!"
+                    } else {
+                        "No! There's no running from a TRAINER battle!"
+                    }
+                    .into();
                 } else if self.battle.winner.is_some() {
                     self.active = false;
                 } else {
