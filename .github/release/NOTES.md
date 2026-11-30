@@ -6,7 +6,25 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.8.0: FireRed's moves
+### What's new in 0.9.0: every Kanto Pokémon battles
+
+- **All 151 Kanto Pokémon can battle.** Until now only the Pokémon you meet up to Route 4 could. Wild Pokémon and trainers' Pokémon now fight with their own moves and their own abilities, everywhere but the Pokémon Tower and the Safari Zone, whose own kinds of battle come later. Each move and ability is checked against the original game's code.
+- **Trainers choose their next Pokémon as FireRed's trainers do.** When one of a trainer's Pokémon faints, the trainer sends the one FireRed's own battle AI would pick, not the next in line.
+- **BATON PASS asks who comes in at the right moment:** after the move is used, as in FireRed, and you cannot back out of it. Under MODERN BATTLES, U-TURN asks the same way.
+- **Under MODERN BATTLES a move's PP is today's number.** Switch MODERN BATTLES off and it is FireRed's again; a Pokémon keeps the PP it has already spent either way, so nothing is lost by switching.
+- **People walk about.** People in towns and on routes move as they do in FireRed: some wander, some pace, some turn to look around. You see people from the next area as you come up to its border.
+- **Ledges look like ledges from every side.** A ledge you can jump down is a low bank with its drop on the side you jump down to, on side ledges as well as the ones facing you.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept.
+
+**Not yet:**
+- Rooms you can walk around in as real rooms, and Let's Go's scenery from Viridian City to Route 4: both are being built and come in the next version.
+- The story: a new game still starts you with a team to explore; the story from PROF. OAK's welcome onward comes after that.
+- Moves that only Pokémon from later regions learn.
+- Items from your BAG in battle, other than the POKé BALL.
+- Move animations and sounds; two-against-two battles.
+
+### In 0.8.0: FireRed's moves
 
 - **Battles run on a new engine that plays FireRed's own battle scripts, and every one of FireRed's 354 moves works.** Until now the game knew 52 moves. Your Pokémon learn FireRed's moves at FireRed's levels, wild Pokémon and trainers use them, and each move does what it does in FireRed, compared move by move against the original game's own code. A move your Pokémon should have learned earlier is offered at its next level-up, and from REMEMBER MOVES on its Summary.
 - **MODERN BATTLES.** The rule that was called PHYSICAL / SPECIAL is now MODERN BATTLES and does more. ON (it is on in the Modern rules): battles follow today's games. Each move is physical or special by itself, critical hits do one and a half times the damage, burn, paralysis and the other conditions do what they do today, the type chart is today's and has the FAIRY type, and Pokémon and moves have today's numbers. OFF (FireRed original): battles play as the 2004 game did.
@@ -23,13 +41,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 **If you play with the Modern rules:** your Pokémon's stats and some moves' power and accuracy change with this version, because they are today's numbers now. Nothing is lost: switch MODERN BATTLES off and they are the 2004 numbers again.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the Pokémon models again from your Let's Go files, which takes a few minutes.
-
-**Not yet:**
-- Wild battles past Route 4. The Pokémon you meet up to Route 4 can battle (55 kinds); the others need their abilities first, which come next.
-- Under MODERN BATTLES a move's PP is still FireRed's.
-- Moves that only Pokémon from later regions learn.
-- Items from your BAG in battle, other than the POKé BALL.
-- Move animations and battle sound effects; two-against-two battles.
 
 ### In 0.7.6: every town reads as it plays, and people look like themselves
 

@@ -64,7 +64,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
     ]),
     ("ADVANCED", &[
         row(KeyCode::Digit0, "STORY SCRIPTS", "FireRed's scripts for people, signs and events."),
-        row(KeyCode::KeyM, "MAP SCENES", "People walk and scenes play out on the map."),
+        // PA-5 (0.9.0 C-3): people walk by their own FireRed movement either way; this row keeps only the scenes.
+        row(KeyCode::KeyM, "MAP SCENES", "Scenes start by themselves on the map: events where you step, trainers who see you."),
         row(KeyCode::KeyY, "QUICK START", "Start with a team, items and the POKéDEX, for testing."),
         row(KeyCode::Digit8, "PRACTICE BATTLE", "B starts a battle anywhere, for testing."),
         row(KeyCode::KeyL, "LET'S GO SCENERY", "Trees, grass and houses drawn as 3D models."),

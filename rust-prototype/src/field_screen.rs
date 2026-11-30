@@ -54,7 +54,7 @@ pub(super) struct Field {
     last_page: String,
     comparison: u8,
     pub actors: Actors,
-    actor_data: ActorData,
+    pub(super) actor_data: ActorData,
     fixture: Option<firered_native_prototype::World>,
     entry: std::collections::VecDeque<u8>,
     /// FireRed's after-whiteout script, started once the whiteout's lines are read (BL-2959).
@@ -86,6 +86,9 @@ pub(super) struct Field {
     /// The trainer's party order (ROAR and WHIRLWIND draw over it): each benched Pokemon's party index, in step with
     /// trainer_bench; the party index of the one in battle; the party's size (the fainted ones keep their places).
     trainer_bench_index: std::collections::VecDeque<usize>,
+    /// BL-3150: the one of trainer_bench the trainer chose to send next, chosen before BATTLE STYLE SHIFT's question
+    /// names it (FireRed chooses first, then asks).
+    next_foe_pick: Option<usize>,
     trainer_active_index: usize,
     trainer_party_len: usize,
     /// The trainer's fainted Pokemon with their party indexes (ASSIST draws from their moves too).
@@ -131,6 +134,7 @@ impl Field {
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
             trainer_bench_index: Default::default(),
+            next_foe_pick: None,
             trainer_active_index: 0,
             trainer_party_len: 0,
             trainer_fainted: Vec::new(),
@@ -197,6 +201,14 @@ impl Field {
                 self.actors = Actors::default();
                 self.entry.clear();
             }
+            // MAP SCENES off: no map script, trigger or trainer starts by itself, but the people still
+            // move by their own movement types (PA-5, 0.9.0 C-3).
+            let map = simulation.game.map.clone();
+            if self.actors.map != map || !self.actors.fixture {
+                self.actors.send_home(&mut simulation.world);
+                self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
+                simulation.dirty = true;
+            }
             return Ok(());
         }
         if self.fixture.is_none() {
@@ -210,7 +222,9 @@ impl Field {
             session.actor_initialized = true;
         }
         let map = simulation.game.map.clone();
-        if self.actors.map != map {
+        if self.actors.map != map || self.actors.fixture {
+            // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
+            self.actors.send_home(&mut simulation.world);
             self.actors.load(
                 &self.actor_data,
                 &map,
@@ -494,6 +508,7 @@ fn start_trainer_battle(
     field.trainer_party_len = foes.len() + 1;
     field.trainer_active_index = 0;
     field.trainer_bench_index = (1..field.trainer_party_len).collect();
+    field.next_foe_pick = None;
     field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label();
@@ -658,10 +673,12 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     if battle.battle.winner != Some(0) || field.trainer_bench.is_empty() || !battle.learn.is_empty() {
         return;
     }
-    let b = &mut battle.battle;
     let current = field.wild_party_slot;
     let healthy = session.state.party.iter().enumerate().find(|(i, m)| *i != current && m.hp > 0).map(|(i, _)| i);
-    if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.front()) {
+    let pick = foe_pick(field, battle);
+    field.next_foe_pick = Some(pick);
+    let b = &mut battle.battle;
+    if let (true, Some(first), Some(next)) = (shift, healthy, field.trainer_bench.get(pick)) {
         b.log.push(format!("{} is about to use {}.", field.trainer_label, next.name.to_uppercase()));
         b.log.push("Will RED change POKéMON?".into());
         b.winner = None;
@@ -672,11 +689,26 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
     bring_next_foe(field, battle, session);
 }
 
-/// The trainer's next Pokémon comes in.
+/// BL-3150: which of the trainer's Pokémon still to come it sends in: FireRed's choice (engine::most_suitable_switch_in,
+/// the one in battle leaving); the first in party order when the engine's data is not there.
+fn foe_pick(field: &Field, battle: &super::battle_screen::Screen) -> usize {
+    let Some(all) = firered_native_prototype::engine::active() else { return 0 };
+    let mons: Vec<&firered_native_prototype::battle::Mon> = field.trainer_bench.iter().collect();
+    match firered_native_prototype::engine::most_suitable_switch_in(&battle.battle, all, 1, &mons) {
+        Ok(pick) => pick.unwrap_or(0),
+        Err(e) => {
+            eprintln!("[battle] the trainer's choice: {e}");
+            0
+        }
+    }
+}
+
+/// The trainer's next Pokémon comes in: the one it chose (foe_pick).
 fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
-    let Some(next) = field.trainer_bench.pop_front() else { return };
+    let pick = field.next_foe_pick.take().unwrap_or_else(|| foe_pick(field, battle));
+    let Some(next) = field.trainer_bench.remove(pick) else { return };
     field.trainer_fainted.push((field.trainer_active_index, battle.battle.mons[1].clone()));
-    if let Some(index) = field.trainer_bench_index.pop_front() {
+    if let Some(index) = field.trainer_bench_index.remove(pick) {
         field.trainer_active_index = index;
     }
     let b = &mut battle.battle;
@@ -994,7 +1026,7 @@ fn learn_in_battle(
     screen.battle.mons[0].sync_to_pokemon(m);
     screen.evolve_after.push(slot);
     let runnable = super::battle_screen::runnable_moves(data, &screen.data, screen.modern);
-    let name = screen.battle.mons[0].name.clone();
+    let name = screen.battle.mons[0].name.to_uppercase();
     match firered_native_prototype::learn::level_up(data, m, before, |id| runnable.contains(&id)) {
         Ok(steps) => {
             let lines = super::battle_screen::learn_lines(data, slot, &name, &steps, &mut screen.learn);
@@ -1268,8 +1300,13 @@ pub(super) fn update(
     let tick_result = (|| -> Result<(), String> {
         while field.actor_time >= 1. / firered_native_prototype::TICK_HZ {
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
+            // A script or words on screen hold everyone still (lock / lockall).
+            let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
+            let selected = field.selected;
             let Field { data, actors, .. } = &mut *field;
-            actors.tick(data, &mut simulation.game)?;
+            let sim = &mut *simulation;
+            let around = firered_native_prototype::actors::Around { world: &sim.world, frozen, selected };
+            actors.tick(data, &mut sim.game, &around)?;
         }
         Ok(())
     })();
@@ -1302,6 +1339,10 @@ pub(super) fn update(
                 }
                 if let Some(pmon) = state.party.get_mut(field.wild_party_slot) {
                     battle.battle.mons[0].sync_to_pokemon(pmon);
+                }
+                // Then pickup (BattleScript_PayDayMoneyAndPickUpItems), on the party as it leaves the battle.
+                if !battle.battle.caught {
+                    state.pickup(core_data);
                 }
                 if battle.battle.caught {
                     if let Some(mut captured) = field.wild_mon.take() {
@@ -1597,6 +1638,9 @@ pub(super) fn update(
                             // Then PAY DAY's coins (BattleScript_LocalTrainerBattleWon -> PayDayMoneyAndPickUpItems).
                             let coins = battle.battle.give_payday();
                             session.state.add_money(coins);
+                            // Then pickup, the script's next command.
+                            let Session { data, state, .. } = &mut *session;
+                            state.pickup(data);
                             // ReturnFromBattle stores B_OUTCOME_WON; the early-rival
                             // callback replaces it with FALSE for its script branch.
                             session
@@ -1635,6 +1679,11 @@ pub(super) fn update(
                     }
                 }
                 Host::WildBattle => {}
+                Host::Lock(_) => {
+                    if field.actors.stepping(field.selected) {
+                        return Ok(());
+                    }
+                }
                 _ => return Err("Unimplemented field wait adapter".into()),
             }
             field.waiting = None;
@@ -1676,7 +1725,7 @@ pub(super) fn update(
                 Step::Host(host) => match host {
                     Host::ApplyMovement { id, address, map } => {
                         field.target(map)?;
-                        if field.actors.map.is_empty() {
+                        if !field.actors.scripted() {
                             // With the story scripts off only service scripts run (a nurse, Mom:
                             // BL-2861 T6, D-41) and the original actors are not loaded: their turns
                             // and bows are left out. With the scripts on, movement is the story.
@@ -1689,7 +1738,7 @@ pub(super) fn update(
                     }
                     Host::WaitMovement { id, map } => {
                         field.target(map)?;
-                        if !(field.actors.map.is_empty() && !prefs.field_scripts) {
+                        if !(!field.actors.scripted() && !prefs.field_scripts) {
                             field.waiting = Some(Host::WaitMovement { id, map });
                             return Ok(());
                         }
@@ -1704,7 +1753,7 @@ pub(super) fn update(
                         map,
                     } => {
                         field.target(map)?;
-                        if field.actors.map.is_empty() {
+                        if !field.actors.scripted() {
                             return Err("Original actor subsystem disabled".into());
                         }
                         if id == 0xff && command == "turnobject" {
@@ -1714,9 +1763,7 @@ pub(super) fn update(
                             match command.as_str() {
                                 "addobject" | "addobjectat" => {
                                     a.present = true;
-                                    a.at = a.object.at;
-                                    a.facing =
-                                        firered_native_prototype::actors::facing(a.object.movement);
+                                    a.reset();
                                 }
                                 "removeobject" | "removeobjectat" => a.present = false,
                                 "hideobjectat" => a.visible = false,
@@ -1725,7 +1772,8 @@ pub(super) fn update(
                                     a.at = firered_native_prototype::Cell(
                                         values[0] as i16 as i32,
                                         values[1] as i16 as i32,
-                                    )
+                                    );
+                                    a.walk = Default::default();
                                 }
                                 "setobjectxyperm" => {
                                     a.object.at = firered_native_prototype::Cell(
@@ -1741,10 +1789,7 @@ pub(super) fn update(
                                 }
                                 "setobjectmovementtype" => {
                                     a.object.movement = values[0] as u8;
-                                    a.original =
-                                        firered_native_prototype::actors::facing(a.object.movement);
-                                    a.facing = a.original;
-                                    a.at = a.object.at;
+                                    a.reset();
                                 }
                                 _ => return Err("Unsupported actor operation".into()),
                             }
@@ -1758,7 +1803,14 @@ pub(super) fn update(
                             a.facing = firered_native_prototype::Cell(-facing.0, -facing.1);
                         }
                     }
-                    Host::Lock(_) | Host::Release(_) | Host::Sound(_, _) | Host::WaitSound(_) => {}
+                    Host::Lock(all) => {
+                        // FreezeObjects_WaitForPlayerAndSelected: the person spoken to ends its step first.
+                        if field.actors.stepping(field.selected) {
+                            field.waiting = Some(Host::Lock(all));
+                            return Ok(());
+                        }
+                    }
+                    Host::Release(_) | Host::Sound(_, _) | Host::WaitSound(_) => {}
                     Host::Message(address) => {
                         let pages = field.text(address)?;
                         simulation.game.dialogue = Some((field.name.clone(), pages, 0));
@@ -1834,6 +1886,7 @@ pub(super) fn update(
                             let Field {
                                 actors, actor_data, ..
                             } = &mut *field;
+                            actors.send_home(&mut simulation.world);
                             actors.load(
                                 actor_data,
                                 &target_map,
@@ -2017,7 +2070,16 @@ pub(super) fn update(
             0,
         ));
     }
-    if !field.actors.map.is_empty() {
+    if field.actors.fixture {
+        // Words with no script (story scripts off): the person spoken to turns to the player.
+        if simulation.game.dialogue.is_some() && field.vm.is_none() {
+            let game = simulation.game.clone();
+            let ahead = game.position.offset(game.facing);
+            let counter = simulation.world.map(&game.map).behavior(ahead) == firered_native_prototype::MB_COUNTER;
+            field.actors.face_talker(&game, counter);
+        }
+        field.actors.sync_fixture(&mut simulation.world);
+    } else if !field.actors.map.is_empty() {
         let old: Vec<_> = simulation
             .world
             .map(&simulation.game.map)

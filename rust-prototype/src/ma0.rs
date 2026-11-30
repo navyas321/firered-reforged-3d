@@ -69,6 +69,12 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
     // otherwise draw on every contact move, MB-7's cases).
     if p["ability"].as_str() == Some("No Ability") {
         m.ability = 0;
+    } else if let Some(name) = p["ability"].as_str() {
+        // A named ability (D-376's cases: GRIMER's second, STICKY HOLD) is the engine's too, by FireRed's constant.
+        let want = format!("ABILITY_{}", name.to_uppercase().replace(' ', "_"));
+        if let Some(i) = all.abilities.iter().position(|a| *a == want) {
+            m.ability = i as u8;
+        }
     }
     // The simulator's happiness, 255 unless the case says (Showdown's set default): RETURN and FRUSTRATION read it.
     m.friendship = Some(p["happiness"].as_u64().unwrap_or(255).min(255) as u8);
@@ -140,6 +146,10 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     }
     if m.status3 & (1 << 2) != 0 {
         vol.insert("leechseed".into(), Value::Null);
+    }
+    // FLASH FIRE's flag, the simulator's flashfire volatile (D-376 batch 2).
+    if m.flash_fire && !fainted {
+        vol.insert("flashfire".into(), Value::Null);
     }
     // YAWN's turns before the sleep (STATUS3_YAWN, bits 11-12), as the simulator's yawn by turns left; IMPRISON on its
     // user (STATUS3_IMPRISONED_OTHERS), as the simulator's imprison (no turns).
@@ -252,15 +262,31 @@ fn events(lines: &[String]) -> Vec<String> {
             // E-1b SUBSTITUTE at a quarter or less (B_MSG_SUBSTITUTE_FAILED: "It was too weak to make a SUBSTITUTE!").
             || l.contains("too weak to make")
             // MIRROR MOVE with nothing to copy (STRINGID_MIRRORMOVEFAILED, E-1b).
-            || l.contains("MIRROR MOVE failed") {
+            || l.contains("MIRROR MOVE failed")
+            // OBLIVIOUS against ATTRACT ("prevents romance", STRINGID_PKMNPREVENTSROMANCEWITH): the simulator's gen3 "-fail".
+            || l.contains("prevents romance")
+            // Batch 4: CLEAR BODY ("prevents stat loss!") and HYPER CUTTER ("prevents ATTACK loss!"): the simulator's
+            // "-fail ... unboost [from] ability".
+            || (l.contains("prevents") && l.contains(" loss!")) {
             "-fail"
-        } else if l.contains("doesn't affect") || l.contains("It doesn't affect") {
+        } else if l.contains("doesn't affect") || l.contains("It doesn't affect")
+            // An ability that stops the move (D-376): LEVITATE's "makes GROUND moves miss" (B_MSG_GROUND_MISS) and
+            // SOUNDPROOF's "blocks" (STRINGID_PKMNSXBLOCKSY), the simulator's "-immune ... [from] ability".
+            || l.contains("makes GROUND moves miss") || l.contains(" blocks ")
+            // Batch 2: WATER/VOLT ABSORB at full HP ("made ... useless!") and FLASH FIRE already on ("made ...
+            // ineffective!"): the simulator's "-immune".
+            || l.contains(" useless!") || l.contains(" ineffective!")
+            // Batch 3: LIMBER and OWN TEMPO ("prevents paralysis", "prevents confusion").
+            || l.contains("prevents paralysis") || l.contains("prevents confusion")
+            // Batch 4: INSOMNIA ("stayed awake using") and IMMUNITY ("prevents poisoning").
+            || l.contains("stayed awake using") || l.contains("prevents poisoning") {
             "-immune"
         // A sleeping turn is FireRed's "is fast asleep." (STRINGID_PKMNFASTASLEEP), not "fell asleep!" (falling asleep);
         // a frozen turn "is frozen solid!" (STRINGID_PKMNISFROZEN), not "was frozen solid!" (being frozen, MA-3).
         // A disabled move not used (CANCELLER_DISABLED: "... is disabled!", MB-8) is a turn lost too, and so is a
         // recharging turn (CANCELLER_RECHARGE: "... must recharge!", MA-2).
-        } else if l.contains("can't move") || l.contains("fast asleep") || l.contains("is frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
+        // DAMP ("prevents ... from using", STRINGID_PKMNPREVENTSUSAGE): the simulator's "cant ... [from] ability: Damp".
+        } else if l.contains(" from using ") || l.contains("can't move") || l.contains("fast asleep") || l.contains("is frozen solid") || l.contains("flinched") || l.contains("is disabled!") || l.contains("must recharge!")
             // A move IMPRISON sealed (CANCELLER_IMPRISONED: "... can't use the sealed ...!") is a turn lost too.
             || l.contains("can't use the sealed")
             // FOCUS PUNCH hit first (BattleScript_EffectFocusPunch: "... lost its focus and couldn't move!", E-1b).
@@ -272,6 +298,32 @@ fn events(lines: &[String]) -> Vec<String> {
         out.push(tag.to_string());
     }
     out
+}
+
+/// BL-3150: `side`'s Pokemon fainted and another of its party (a case's bench) is able: it comes in (SwitchInClearSetData,
+/// the slot, the switch-in effects), the battle going on (Battle::after_replacement). p2, a trainer, sends FireRed's
+/// choice (engine::most_suitable_switch_in, the fainted one leaving); p1 the case's next "sends" place, else the first
+/// able one. Nothing when none is able.
+fn replace_fainted(b: &mut Battle, data: &battle::Data, all: &BattleData, side: usize, sends: &mut std::collections::VecDeque<usize>) -> Result<(), String> {
+    if b.mons[side].hp != 0 || b.party_order[side].len() < 2 {
+        return Ok(());
+    }
+    let active = b.party_active[side];
+    b.party_order[side][active] = b.mons[side].clone();
+    let able: Vec<usize> = (0..b.party_order[side].len()).filter(|&i| i != active && b.party_order[side][i].hp != 0).collect();
+    let Some(&first) = able.first() else { return Ok(()) };
+    let slot = if side == 1 {
+        let mons: Vec<&battle::Mon> = able.iter().map(|&i| &b.party_order[1][i]).collect();
+        crate::engine::most_suitable_switch_in(b, all, 1, &mons)?.map_or(first, |k| able[k])
+    } else {
+        sends.pop_front().and_then(|n| n.checked_sub(1)).filter(|i| able.contains(i)).unwrap_or(first)
+    };
+    b.winner = None;
+    let mon = b.party_order[side][slot].clone();
+    b.enter(side, mon);
+    b.set_active(side, slot);
+    crate::engine::switch_in_effects(b, all, side)?;
+    b.after_replacement(data)
 }
 
 /// Whether a run is under Modern's rules: the case's "rules" field, else MA0_RULES, says "modern".
@@ -287,6 +339,26 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     let mut b = Battle::new(data, 1);
     let modern = rules_modern(case);
     b.mons = [mon(data, all, &case["p1"], modern)?, mon(data, all, &case["p2"], modern)?];
+    // A case's bench ("bench": [Pokemon], #109): it stands behind the side's Pokemon. A move after which the user
+    // leaves takes the first of it (the simulator's "switch 2"); a forced switch draws from it by the case's roll.
+    let mut bench_names: [Vec<String>; 2] = Default::default();
+    for (s, key) in ["p1", "p2"].into_iter().enumerate() {
+        if let Some(list) = case[key]["bench"].as_array() {
+            let mut order = vec![b.mons[s].clone()];
+            for p in list {
+                order.push(mon(data, all, p, modern)?);
+                bench_names[s].push(norm(p["species"].as_str().unwrap_or("")));
+            }
+            b.party_order[s] = order;
+            b.party_active[s] = 0;
+            b.baton_target[s] = Some(1);
+        }
+    }
+    // The kind in the field by the simulator's id: the case's own, or the bench's one that came in.
+    let name = |b: &Battle, s: usize| match b.party_active[s] {
+        0 => names[s].clone(),
+        i => bench_names[s].get(i - 1).cloned().unwrap_or_else(|| names[s].clone()),
+    };
     b.flags = 3;
     // A wild battle unless the case says "trainer": true (the simulator's battles are one against one and
     // trainer-style: ROAR, WHIRLWIND and TELEPORT fail there, as FireRed's do against a trainer with no other Pokemon).
@@ -310,6 +382,10 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
     if let Some(e) = t.unnamed {
         return Err(format!("battle start: {e}"));
     }
+    // BL-3150: a side's "sends" (the simulator's "switch N", N the place in the team from 1) answer its switch
+    // requests in order; with none, the first able one (the simulator's "switch 2").
+    let mut sends: [std::collections::VecDeque<usize>; 2] = ["p1", "p2"]
+        .map(|k| case[k]["sends"].as_array().map(|v| v.iter().filter_map(Value::as_u64).map(|n| n as usize).collect()).unwrap_or_default());
     let mut turns = Vec::new();
     for (i, turn) in case["turns"].as_array().ok_or("no turns")?.iter().enumerate() {
         let slot = |k: &str| turn[k].as_str().and_then(|c| c.strip_prefix("move ")).and_then(|n| n.parse::<usize>().ok()).unwrap_or(1) - 1;
@@ -318,7 +394,7 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
         // A battle already ended (a one-hit KO on turn 1) plays no more turns: the simulator reports them empty.
         if b.mons.iter().any(|m| m.hp == 0) {
             turns.push(json!({ "turn": i + 1, "order": [], "events": [], "log": [], "rolls_used": [],
-                "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]), "field": turns.last().map_or(Value::Null, |t: &Value| t["field"].clone()) }));
+                "p1": side(&b, 0, &name(&b, 0)), "p2": side(&b, 1, &name(&b, 1)), "field": turns.last().map_or(Value::Null, |t: &Value| t["field"].clone()) }));
             continue;
         }
         let from = b.log.len();
@@ -331,6 +407,11 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
             return Err(format!("turn {}: {e}", i + 1));
         }
         played?;
+        // BL-3150: a fainted Pokemon with another able to come in is replaced in its turn, as the simulator answers its
+        // switch request: p2 by FireRed's choice (engine::most_suitable_switch_in), p1 by the case's "sends".
+        for s in 0..2 {
+            replace_fainted(&mut b, data, all, s, &mut sends[s])?;
+        }
         // A turn that starts a new log (Battle::play clears it, log_starts counts) is all of it; one that adds to
         // the last turn's is what follows. Reading `from` on a cleared log lost a later turn's lines (D-308 4).
         let from = if b.log_starts != starts { 0 } else { from.min(b.log.len()) };
@@ -346,9 +427,9 @@ pub fn run_case(case: &Value, data: &battle::Data, all: &BattleData) -> Result<V
                 if other_first { order.push(tag) } else { order.insert(0, tag) }
             }
         }
-        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else { Value::Null };
+        let weather = if b.weather & 0b111 != 0 { json!("raindance") } else if b.weather & (0b11 << 5) != 0 { json!("sunnyday") } else if b.weather & (0b11 << 3) != 0 { json!("sandstorm") } else if b.weather & (1 << 7) != 0 { json!("hail") } else { Value::Null };
         turns.push(json!({ "turn": i + 1, "order": order, "events": events(&lines), "log": lines, "rolls_used": t.used,
-            "p1": side(&b, 0, &names[0]), "p2": side(&b, 1, &names[1]),
+            "p1": side(&b, 0, &name(&b, 0)), "p2": side(&b, 1, &name(&b, 1)),
             "field": { "weather": weather, "weather_turns": if weather.is_null() { Value::Null } else { json!(b.weather_turns) },
                        "terrain": Value::Null, "terrain_turns": Value::Null, "pseudo": pseudo(&b) } }));
     }

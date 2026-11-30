@@ -117,6 +117,9 @@ pub struct Data {
     firered_species: HashMap<u16, ([u16; 6], Option<String>)>,
     #[serde(skip)]
     firered_moves: HashMap<u16, Vec<(String, Option<String>)>>,
+    /// MP-1: FireRed's base PP of each move whose PP Modern's numbers changed, to go back to.
+    #[serde(skip)]
+    firered_pp: HashMap<u16, u8>,
     /// MA-W (MM-13): Let's Go's level-up lists for the kinds numbered 1 to 151 (added_moves::add_to), read under MODERN
     /// BATTLES only (`level_up_moves`).
     #[serde(skip)]
@@ -151,6 +154,13 @@ impl Text {
     }
 }
 impl Data {
+    /// CalculatePPWithBonus (pokemon.c): the maximum PP of `move_id` in move slot `slot` with its PP UPs, by the base PP
+    /// of these numbers (the rules'); 0 for no move.
+    pub fn max_pp(&self, move_id: u16, pp_bonuses: u8, slot: usize) -> u8 {
+        let base = self.moves.get(&move_id).map_or(0, |m| u16::from(m.pp));
+        let ups = u16::from((pp_bonuses >> (2 * slot)) & 3);
+        (base + base * 20 * ups / 100) as u8
+    }
     pub fn source() -> Self {
         let mut data: Self = serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables");
         // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
@@ -189,13 +199,17 @@ impl Data {
             }
             let moves: HashMap<u16, &str> = self.ids.iter().filter(|(k, _)| k.starts_with("MOVE_")).map(|(k, v)| (*v, k.as_str())).collect();
             for (id, mv) in &mut self.moves {
-                let Some((power, accuracy, _, move_type, _)) = moves.get(id).filter(|k| **k != "MOVE_NONE").and_then(|k| crate::battle::modern_numbers(k)) else { continue };
-                let keys = ["type", "power", "accuracy"];
+                let Some((power, accuracy, pp, move_type, _)) = moves.get(id).filter(|k| **k != "MOVE_NONE").and_then(|k| crate::battle::modern_numbers(k)) else { continue };
+                let keys = ["type", "power", "accuracy", "pp"];
                 self.firered_moves.insert(*id, keys.iter().map(|k| (k.to_string(), mv.fields.get(*k).cloned())).collect());
                 let firered_power = mv.fields.get("power").and_then(|v| v.trim().parse::<u16>().ok()).unwrap_or(0);
                 let power = if power == 0 && firered_power != 0 { firered_power } else { power };
                 mv.fields.insert("power".into(), power.to_string());
                 mv.fields.insert("accuracy".into(), accuracy.to_string());
+                // MP-1: the move's PP is the rules' (the table's, as Data::with_modern_numbers gives the battle).
+                self.firered_pp.insert(*id, mv.pp);
+                mv.pp = pp;
+                mv.fields.insert("pp".into(), pp.to_string());
                 if let Some(t) = move_type {
                     mv.fields.insert("type".into(), t.to_string());
                 }
@@ -208,6 +222,11 @@ impl Data {
                         Some(t) => species.fields.insert("types".into(), t),
                         None => species.fields.remove("types"),
                     };
+                }
+            }
+            for (id, pp) in self.firered_pp.drain() {
+                if let Some(mv) = self.moves.get_mut(&id) {
+                    mv.pp = pp;
                 }
             }
             for (id, fields) in self.firered_moves.drain() {
@@ -969,6 +988,10 @@ pub struct State {
     /// before 0.6.0: it moves to Modern when loaded (with a one-time line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Rules>,
+    /// MP-1: the PP its Pokemon hold are counted by Modern's base PP (true) or FireRed's (false: every save made before
+    /// MP-1, whatever its rules). Session::follow_rules brings them to the rules' (State::keep_pp_spent).
+    #[serde(default)]
+    pub pp_modern: bool,
 }
 
 /// The rules of a game (BL-2989 G1): each a row in OPTION's RULES group, set together by a preset. 0.6.0
@@ -1079,6 +1102,31 @@ impl State {
             && self.events.flag_get(0x840)
     }
     /// money.c: cap includes the original unsigned-overflow check.
+    /// Cmd_pickup (battle_script_commands.c 9261-9287), at the end of a battle the player won
+    /// (BattleScript_PayDayMoneyAndPickUpItems): each party Pokemon whose ability is PICKUP, holding nothing, finds an
+    /// item one time in ten (Random() % 10, drawn only for those), by Random() % 100 in sPickupItems (772-790). The
+    /// ability is the species' second when the ability number is not 0, else its first (MEOWTH's second is none). No line.
+    pub fn pickup(&mut self, data: &Data) {
+        const ITEMS: [(&str, u32); 16] = [
+            ("ITEM_ORAN_BERRY", 15), ("ITEM_CHERI_BERRY", 25), ("ITEM_CHESTO_BERRY", 35), ("ITEM_PECHA_BERRY", 45),
+            ("ITEM_RAWST_BERRY", 55), ("ITEM_ASPEAR_BERRY", 65), ("ITEM_PERSIM_BERRY", 75), ("ITEM_TM10", 80),
+            ("ITEM_PP_UP", 85), ("ITEM_RARE_CANDY", 90), ("ITEM_NUGGET", 95), ("ITEM_SPELON_BERRY", 96),
+            ("ITEM_PAMTRE_BERRY", 97), ("ITEM_WATMEL_BERRY", 98), ("ITEM_DURIN_BERRY", 99), ("ITEM_BELUE_BERRY", 1),
+        ];
+        for i in 0..self.party.len() {
+            let (species, held, num) = (self.party[i].species, self.party[i].held_item, self.party[i].ability_num);
+            let abilities = data.species.get(&species).map_or([0, 0], |s| s.abilities);
+            let ability = if num != 0 { abilities[1] } else { abilities[0] };
+            if ability != 53 || species == 0 || held != 0 || self.rng.next16() % 10 != 0 {
+                continue;
+            }
+            let random = u32::from(self.rng.next16() % 100);
+            let j = ITEMS.iter().take(15).position(|(_, chance)| *chance > random).unwrap_or(15);
+            if let Some(&item) = data.ids.get(ITEMS[j].0) {
+                self.party[i].held_item = item;
+            }
+        }
+    }
     pub fn add_money(&mut self, amount: u32) {
         let sum = self.money.wrapping_add(amount);
         self.money = if sum > 999999 || sum < self.money {
@@ -1156,6 +1204,36 @@ impl State {
         }
         Ok(())
     }
+    /// MP-1: each move set of the team and the boxes, with its PP UPs and its PP now.
+    fn each_move_set(&mut self, mut f: impl FnMut(&[u16; 4], u8, &mut [u8; 4])) {
+        for p in &mut self.party {
+            f(&p.moves, p.pp_bonuses, &mut p.pp);
+        }
+        for b in self.storage.boxes.iter_mut().flatten().flatten() {
+            f(&b.moves, b.pp_bonuses, &mut b.pp);
+        }
+    }
+    /// MP-1: the PP each Pokemon has spent on each move, by `data`'s maxima (team first, then the boxes in order).
+    pub fn pp_spent(&mut self, data: &Data) -> Vec<[u8; 4]> {
+        let mut spent = Vec::new();
+        self.each_move_set(|moves, bonuses, pp| spent.push(std::array::from_fn(|i| data.max_pp(moves[i], bonuses, i).saturating_sub(pp[i]))));
+        spent
+    }
+    /// MP-1: the rules' base PP changed (MODERN BATTLES on or off, or a save whose PP were counted under the other rule
+    /// set): each Pokemon keeps the PP it had spent, as FireRed's PP UP keeps them when a move's maximum changes
+    /// (pokemon.c 4204-4214, PP now raised by the maximum's rise). Its PP now is `data`'s maximum less `spent`, never
+    /// below 0, and so never above the maximum in force; switching back gives back at least what it had.
+    pub fn keep_pp_spent(&mut self, data: &Data, spent: &[[u8; 4]]) {
+        let mut each = spent.iter();
+        self.each_move_set(|moves, bonuses, pp| {
+            let Some(spent) = each.next() else { return };
+            for i in 0..4 {
+                if moves[i] != 0 {
+                    pp[i] = data.max_pp(moves[i], bonuses, i).saturating_sub(spent[i]);
+                }
+            }
+        });
+    }
     /// Partial NewGameInitData foundation: story initialization deferred to VM.
     pub fn new(data: &Data, seed: u32, generated_trainer_id_low: u16) -> Self {
         let mut rng = Rng {
@@ -1181,6 +1259,7 @@ impl State {
             respawn: default_respawn(),
             met_here: Default::default(),
             rules: Some(Rules::modern()),
+            pp_modern: data.modern_numbers,
         }
     }
     /// The rules this game is played by (Modern when the save has none yet).
@@ -1798,13 +1877,19 @@ mod rules_tests {
         data.use_modern_numbers(true);
         assert_eq!(data.species[&pikachu].base, [35, 55, 40, 90, 50, 50]);
         // E-2b: the kinds' types and the moves' numbers are Modern's too (CLEFAIRY FAIRY; TACKLE 40 / 100; FUTURE SIGHT
-        // 120 / 100; CHARM FAIRY); PP stays FireRed's (MP-1 is 0.8.1's: FUTURE SIGHT keeps 15).
+        // 120 / 100; CHARM FAIRY); MP-1: the PP too (FUTURE SIGHT 15 to 10).
         let (clefairy, tackle, future, charm) = (data.ids["SPECIES_CLEFAIRY"], data.ids["MOVE_TACKLE"], data.ids["MOVE_FUTURE_SIGHT"], data.ids["MOVE_CHARM"]);
         assert_eq!(data.species[&clefairy].fields["types"], "{18, 18}");
         let f = |m: u16, k: &str| data.moves[&m].fields[k].clone();
         assert_eq!((f(tackle, "power"), f(tackle, "accuracy")), ("40".to_string(), "100".to_string()));
-        assert_eq!((f(future, "power"), f(future, "accuracy"), data.moves[&future].pp), ("120".to_string(), "100".to_string(), 15));
-        assert_eq!(f(future, "pp"), firered.moves[&future].fields["pp"]);
+        assert_eq!((f(future, "power"), f(future, "accuracy"), data.moves[&future].pp), ("120".to_string(), "100".to_string(), 10));
+        assert_eq!(f(future, "pp"), "10");
+        // MP-1, every move the table holds: its base PP is the table's; one the table does not hold keeps its own.
+        for (id, mv) in &data.moves {
+            let name = data.ids.iter().find(|(k, v)| **v == *id && k.starts_with("MOVE_")).map(|(k, _)| k.as_str()).unwrap_or("MOVE_NONE");
+            let table = crate::battle::modern_numbers(name).filter(|_| name != "MOVE_NONE");
+            assert_eq!(mv.pp, table.map_or(firered.moves[id].pp, |t| t.2), "{name}");
+        }
         assert_eq!(f(charm, "type"), "18");
         let changed = data.species.iter().filter(|(id, s)| s.base != firered.species[*id].base).count();
         assert!(changed > 20, "kinds whose base stats Modern changes: {changed}");
@@ -1840,5 +1925,46 @@ mod rules_tests {
         let text = serde_json::to_string(&state).unwrap();
         let back: State = serde_json::from_str(&text).unwrap();
         assert_eq!((back.rules, back.rules()), (None, Rules::modern()));
+    }
+}
+
+#[cfg(test)]
+mod pickup_tests {
+    use super::*;
+    /// D-376, abilities batch 5: PICKUP (battle_script_commands.c 9261-9287). A MEOWTH with ability number 0 holding
+    /// nothing finds an item about one time in ten, from sPickupItems; one holding an item, or with ability number 1
+    /// (its second ability is none), never does.
+    #[test]
+    fn pickup_finds_items_one_time_in_ten() {
+        let data = Data::source();
+        let meowth = data.ids["SPECIES_MEOWTH"];
+        let mut state = State::new(&data, 42, 1234);
+        let mut mon = Pokemon::create(&data, &mut state.rng, meowth, 20, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        mon.ability_num = 0;
+        mon.held_item = 0;
+        let table: Vec<u16> = ["ITEM_ORAN_BERRY", "ITEM_CHERI_BERRY", "ITEM_CHESTO_BERRY", "ITEM_PECHA_BERRY", "ITEM_RAWST_BERRY",
+            "ITEM_ASPEAR_BERRY", "ITEM_PERSIM_BERRY", "ITEM_TM10", "ITEM_PP_UP", "ITEM_RARE_CANDY", "ITEM_NUGGET",
+            "ITEM_SPELON_BERRY", "ITEM_PAMTRE_BERRY", "ITEM_WATMEL_BERRY", "ITEM_DURIN_BERRY", "ITEM_BELUE_BERRY"]
+            .iter().map(|n| data.ids[*n]).collect();
+        let mut found = 0;
+        for _ in 0..2000 {
+            state.party = vec![mon.clone()];
+            state.pickup(&data);
+            let held = state.party[0].held_item;
+            if held != 0 {
+                assert!(table.contains(&held), "{held}");
+                found += 1;
+            }
+        }
+        assert!((120..=280).contains(&found), "{found}");
+        for (num, item) in [(1u8, 0u16), (0, data.ids["ITEM_POTION"])] {
+            let mut m = mon.clone();
+            (m.ability_num, m.held_item) = (num, item);
+            for _ in 0..200 {
+                state.party = vec![m.clone()];
+                state.pickup(&data);
+                assert_eq!(state.party[0].held_item, item);
+            }
+        }
     }
 }

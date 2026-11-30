@@ -451,8 +451,17 @@ pub struct Mon {
     /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
     #[serde(default)]
     pub knocked_off: bool,
+    /// FLASH FIRE's flag (gBattleResources->flags RESOURCE_FLAG_FLASH_FIRE, include/battle.h 137): set when it took a
+    /// FIRE move; cleared at the battle's start, every coming in (SwitchInClearSetData, BATON PASS too) and a faint.
+    pub flash_fire: bool,
 }
 impl Mon {
+    /// The battler's kind as the game keys kinds everywhere (the models, the Summary, the POKéDEX:
+    /// models::species_key): the SPECIES_ constant's name in lower case ("bulbasaur", "mr_mime", "nidoran_f").
+    /// Taken from the kind, never from `name`, which shows a nickname when the Pokémon has one.
+    pub fn kind_key(&self) -> String {
+        self.species.to_lowercase().replace(['\'', '.'], "").replace([' ', '-'], "_")
+    }
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
     /// poison), BRN, FRZ or PAR; None when healthy.
     pub fn status_label(&self) -> Option<&'static str> {
@@ -541,6 +550,7 @@ impl Mon {
             pp_bonuses: 0,
             held_item_id: 0,
             knocked_off: false,
+            flash_fire: false,
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -687,6 +697,7 @@ impl Mon {
             pp_bonuses: pokemon.pp_bonuses,
             held_item_id: pokemon.held_item,
             knocked_off: false,
+            flash_fire: false,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
     }
@@ -883,6 +894,11 @@ fn base_damage_core(
     // GUTS (pokemon.c 2488-2489), the new engine's: half again the ATTACK with any status, on the stat before
     // its stage. Today's rules are not patched (D-221).
     let mut attack = attacker.stats[attack_stat];
+    // THICK FAT (pokemon.c 2480-2481): a FIRE or ICE move against it has the SP. ATK halved, on the stat before its
+    // stage (FireRed's FIRE and ICE are special).
+    if engine && !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
+        attack /= 2;
+    }
     if engine && physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -924,6 +940,10 @@ fn base_damage_core(
                 _ => {}
             }
         }
+        // FLASH FIRE (pokemon.c 2643-2645): after the weather, a FIRE move of a battler whose flag is set.
+        if attacker.flash_fire && move_type == 10 {
+            damage = 15 * damage / 10;
+        }
     }
     if physical || min_one_always {
         damage = damage.max(1);
@@ -945,13 +965,18 @@ pub fn modern_modify(value: u32, num: u32, den: u32) -> u32 {
 /// denominator: FireRed's 2/1, the newest games' 3/2 with MB-4, rounded down). Still FireRed's until its step: the
 /// burn's halving inside the formula (MB-6). The screens
 /// come at the end (`modern_final`), not here; the same-type bonus and the type after the random factor.
+/// `defense_x2`: FUR COAT's doubling of the defending stat, after its stage (the simulator's ModifyDef).
 #[allow(clippy::too_many_arguments)]
-pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool) -> u32 {
+pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type: u8, critical: bool, crit: (u32, u32), physical: bool, weather: u16, solar_beam: bool, modern_burn: bool, defense_x2: bool) -> u32 {
     if move_type == 9 {
         return 2;
     }
     let (attack_stat, defense_stat, attack_stage, defense_stage) = if physical { (1, 2, 0, 1) } else { (4, 5, 3, 4) };
     let mut attack = attacker.stats[attack_stat];
+    // THICK FAT, FireRed's rule under both rule sets (D-380): the SP. ATK of a special FIRE or ICE move halved.
+    if !physical && defender.ability == 47 && matches!(move_type, 10 | 15) {
+        attack /= 2;
+    }
     if physical && attacker.ability == 62 && attacker.status != 0 {
         attack = (150 * u32::from(attack) / 100).min(u32::from(u16::MAX)) as u16;
     }
@@ -961,6 +986,7 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
     } else {
         stage(defender.stats[defense_stat], defender.stages[defense_stage])
     };
+    let def = if defense_x2 { def * 2 } else { def };
     let rain = weather & 1 != 0;
     let sun = weather & (0b11 << 5) != 0;
     let power = if solar_beam && weather & (0b111 | 0b11 << 3 | 1 << 7) != 0 && !sun { modern_modify(u32::from(power), 1, 2) } else { u32::from(power) };
@@ -974,6 +1000,11 @@ pub fn base_damage_modern(attacker: &Mon, defender: &Mon, power: u16, move_type:
         (11, true, _) | (10, _, true) => damage = modern_modify(damage, 3, 2),
         (10, true, _) | (11, _, true) => damage = modern_modify(damage, 1, 2),
         _ => {}
+    }
+    // FLASH FIRE, FireRed's rule under both rule sets (D-380): after the weather, x1.5 (the simulator's gen3 and gen4
+    // onModifyDamagePhase1, mods/gen4/abilities.ts 143-152).
+    if attacker.flash_fire && move_type == 10 {
+        damage = modern_modify(damage, 3, 2);
     }
     if critical {
         damage = damage * crit.0 / crit.1;
@@ -1289,6 +1320,11 @@ fn accuracy_roll_with(
         }
         if defender.ability == 8 && weather & (0b11 << 3) != 0 {
             accuracy = accuracy * 80 / 100;
+        }
+        // SNOW CLOAK (an added ability, D-376 step 3; the simulator's onModifyAccuracy, data/abilities.ts snowcloak): a
+        // move at it in hail has its accuracy 3277/4096.
+        if defender.ability == 81 && weather & (1 << 7) != 0 {
+            accuracy = modern_modify(accuracy, 3277, 4096);
         }
         accuracy = crate::engine_items::evasion_up(target_item, accuracy);
         if u32::from(rng.told("hit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 + 1) > accuracy {
@@ -2082,6 +2118,9 @@ pub struct Battle {
     /// item was knocked off (Battle::knock_off_active, set_active).
     #[serde(default)]
     pub knocked_off_slots: [u8; 2],
+    /// gProtectStructs[].notFirstStrike: the battler's ppreduce took PP this turn (Cmd_ppreduce 1150); the absorbing
+    /// abilities' scripts take the PP themselves when it has not (battle_util.c 1898-1958). Cleared at each turn.
+    pub not_first_strike: [bool; 2],
     /// gPaydayMoney: PAY DAY's coins the player's side scattered (a u16, full at 0xFFFF), given at the battle's end by
     /// the field (Cmd_givepaydaymoney, times the AMULET COIN's two).
     #[serde(default)]
@@ -2094,6 +2133,15 @@ pub struct Battle {
     /// openpartyscreen takes it. A trainer's is drawn there (the next able one in party order).
     #[serde(skip)]
     pub baton_target: [Option<usize>; 2],
+    /// gCurrentMove as the last move's run left it (BL-3150): GetMostSuitableMonToSwitchInto's AI_CalcDmg reads it.
+    #[serde(skip)]
+    pub current_move: String,
+    /// BL-3150: the player chooses at Cmd_openpartyscreen, in the middle of the move (BATON PASS, U-TURN): with this set
+    /// and no choice yet, the run stops there (`awaiting_pick`) and the screen asks, then plays the turn again with it.
+    #[serde(skip)]
+    pub ask_mid_move: bool,
+    #[serde(skip)]
+    pub awaiting_pick: bool,
     /// A turn a faint ended still owes HandleWishPerishSongOnTurnEnd and its number, for after the replacement
     /// (BL-3144; Battle::after_replacement).
     #[serde(skip)]
@@ -2386,9 +2434,13 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             came_in: [None, None],
             bounce_move: [false; 2],
@@ -2511,9 +2563,13 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -2623,9 +2679,13 @@ impl Battle {
             stockpile: [0; 2],
             stockpile_gain: [[0; 2]; 2],
             knocked_off_slots: [0; 2],
+            not_first_strike: [false; 2],
             payday_money: 0,
             last_printed: [None, None],
             baton_target: [None, None],
+            current_move: String::new(),
+            ask_mid_move: false,
+            awaiting_pick: false,
             end_turn_owed: false,
             bounce_move: [false; 2],
             steal_move: [false; 2],
@@ -3069,6 +3129,7 @@ impl Battle {
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
         let new = &mut self.mons[side];
+        new.flash_fire = false;
         new.stages = [6; 7];
         new.status2 = 0;
         new.status3 = 0;
@@ -3951,6 +4012,31 @@ mod tests {
         }
     }
     #[test]
+    fn a_battlers_model_key_is_its_kind_never_its_nickname() {
+        // Orch's 0.9.0 finding: a nicknamed Pokémon (SKY) was looked up by the name shown and had no model.
+        // Every kind that can battle keys as models::species_key does (its SPECIES_ constant in lower case),
+        // with or without a nickname.
+        let battle_data = Data::source();
+        let core_data = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 0x12345678, calls: 0 };
+        let mut kinds = 0;
+        for (constant, &id) in core_data.ids.iter().filter(|(k, _)| k.starts_with("SPECIES_")) {
+            let Ok(mut mon) = crate::core::Pokemon::create(&core_data, &mut rng, id, 5, 31, None, crate::core::OtId::Player, 12345)
+            else {
+                continue;
+            };
+            let Ok(plain) = Mon::from_pokemon(&battle_data, &core_data, &mon) else { continue };
+            let want = constant.trim_start_matches("SPECIES_").to_lowercase();
+            assert_eq!(plain.kind_key(), want);
+            mon.nickname = Some("SKY".into());
+            let named = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
+            assert_eq!((named.name.as_str(), named.kind_key()), ("SKY", want));
+            kinds += 1;
+        }
+        assert_eq!(kinds, 151);
+    }
+
+    #[test]
     fn amulet_coin_marks_the_participant_for_double_prize() {
         let battle_data = Data::source();
         let core_data = crate::core::Data::source();
@@ -4324,7 +4410,7 @@ mod tests {
         for (a, d, id, random, stab, steps, want) in cases {
             let mv = &data.moves[id];
             let (power, ty, physical) = (mv.power, mv.move_type, is_physical(true, mv));
-            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false);
+            let base = base_damage_modern(&mon(a), &mon(d), power, ty, false, (2, 1), physical, 0, false, false, false);
             assert_eq!(modern_final(base * random / 100, stab, steps, false, false), want, "{a} -> {d} {id}");
             // FireRed's order on the same base: the bonus and the type rounded down, the random factor last.
             let mut fr = if stab { base * 15 / 10 } else { base };
@@ -4355,7 +4441,7 @@ mod tests {
             ("Squirtle", "Charmander", "MOVE_WATER_GUN", true, 1, 84),
         ] {
             let mv = &data.moves[id];
-            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false), stab, steps, false, false);
+            let hit = |crit| modern_final(base_damage_modern(&mon(a), &mon(d), mv.power, mv.move_type, true, crit, is_physical(true, mv), 0, false, false, false), stab, steps, false, false);
             assert_eq!(hit((3, 2)), want, "{id}");
             assert!(hit((2, 1)) > want, "{id}: FireRed's two times");
         }
@@ -4376,8 +4462,8 @@ mod tests {
         assert_eq!(modern_final(41, false, 0, false, false), 41);
         let foe = Mon::create_at_level(&data, 1, 50, [31; 6], [0; 6], 0);
         m.status = 1 << 4;
-        let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false);
-        let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true);
+        let fire = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, false, false);
+        let modern = base_damage_modern(&m, &foe, 80, 0, false, (2, 1), true, 0, false, true, false);
         assert!(modern > fire, "the newest games leave the burn's cut to the end: {modern} {fire}");
     }
 

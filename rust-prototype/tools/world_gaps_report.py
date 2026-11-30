@@ -24,7 +24,9 @@ for what it now draws, from the same code where it can (tools/letsgo/world_fit.p
 - (b) measures each seam's gap with the ground the game draws for a model's holes, and its step on the cells open in
   both maps (the ones one walks across), with the base heights the game gives maps without a height map (S2a);
 - (c) measures each drawn door's opening against its entry tile's face (WR-10: within a tenth of a tile);
-- (d) ledges: for every ledge cell of a map whose ground is FireRed's own, the drop across its south edge and the lip.
+- (d) ledges: for every ledge cell, whichever way it drops (east, west, south; read from its behaviour code), the drop
+  across its jump edge and the lip: on a map whose ground has the heights, the real step in that ground; on a map
+  dressed with the kit alone, the ledge cell's own ridge (D-360, world_fill.rs kit_ridge).
 
 Since W2 (the kit maps), the same rules hold on every map dressed with kit pieces alone:
 - a tree is a tree by the tileset its metatile number belongs to (a number above 639 is the map's second tileset's
@@ -626,7 +628,8 @@ def main(argv=None):
                                  porch_walls=[[list(c), list(s)] for c, s in walls], porch_free_faces=free_faces(m, rows, walls),
                                  # Lips: on a map whose ground is FireRed's own (Route 1), and (W2) on every map
                                  # dressed with the kit alone, along the top of its ledge blocks.
-                                 ledges=ledges(m, heights_of[i], i not in lg or scenery[i].get('ground') == 'firered'))
+                                 ledges=ledges(m, heights_of[i], i not in lg or scenery[i].get('ground') == 'firered',
+                                               ridge=i not in lg))
     # (b) seams: each connection between two outdoor maps, along the shared edge.
     seams = []
     for i in order:
@@ -644,19 +647,36 @@ def main(argv=None):
 
 
 MB_JUMP_SOUTH = 0x3b  # world_fill.rs, pokefirered include/constants/metatile_behaviors.h
+# world_fill.rs ledge_drop: MB_JUMP_EAST, MB_JUMP_WEST, MB_JUMP_NORTH, MB_JUMP_SOUTH and the way each is jumped.
+LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), MB_JUMP_SOUTH: (0, 1)}
+# The height a kit map's ledge ridge rises to at its jump edge (D-360): one number, read from world_fill.rs.
+def _kit_ledge_top():
+    import re
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'world_fill.rs'), encoding='utf-8').read()
+    return float(re.search(r'pub const KIT_LEDGE_TOP: f32 = ([0-9.]+);', src).group(1))
 
 
-def ledges(m, heights, lips):
-    """(d) Every south ledge cell (behaviour MB_JUMP_SOUTH): the drop across its south edge in the heights the game
-    stands on, and whether the game draws its lip (world_fill.rs ledge_runs, on maps whose ground is FireRed's own).
-    Ledges jumped east or west are left out: no lip faces them yet."""
+KIT_LEDGE_TOP = _kit_ledge_top()
+
+
+def ledges(m, heights, lips, ridge=False):
+    """(d) Every ledge cell, whichever way it is jumped (read from its behaviour code; the cut's section 3): the drop
+    across its jump edge and whether the game draws its lip (world_fill.rs ledge_runs). On a map whose ground has the
+    heights the drop is the real step in that ground; on a map dressed with the kit alone (`ridge`) the ground is
+    flat and the drop is the ledge cell's own ridge, KIT_LEDGE_TOP at the jump edge (D-360)."""
     out = []
     w = len(m['tiles'][0])
     for z, row in enumerate(m['tiles']):
         for x, ch in enumerate(row):
-            if ch == 'L' and m['behaviors'][z * w + x] == MB_JUMP_SOUTH:
-                drop = heights.sample(x, z + 0.3) - heights.sample(x, z + 0.7)
-                out.append(dict(tile=[x, z], drop=round(drop, 2), lip=bool(lips)))
+            d = LEDGE_DROPS.get(m['behaviors'][z * w + x]) if ch == 'L' else None
+            if not d:
+                continue
+            if ridge:
+                drop = KIT_LEDGE_TOP
+            else:
+                drop = heights.sample(x + 0.3 * d[0], z + 0.3 * d[1]) - heights.sample(x + 0.7 * d[0], z + 0.7 * d[1])
+            out.append(dict(tile=[x, z], drop=round(drop, 2), lip=bool(lips), way='ridge' if ridge else 'ground',
+                            jump={(1, 0): 'east', (-1, 0): 'west', (0, -1): 'north', (0, 1): 'south'}[d]))
     return out
 
 
@@ -783,12 +803,15 @@ def write_markdown(r, out):
             L.append(f"- **{i}**: " + "; ".join((f"{d['tile']} -> {d['to']}: arrives only, drawn with its doorway {d['doorway']}" if d.get('kind') == 'arrival' else
                                              f"{d['tile']} -> {d['to']}: {d.get('kind', 'door')} {d['door']} against the tile's face {d['face']}, {d['tiles_off']} tiles off") for d in known)
                      + (("; " if known else "") + f"{len(unknown)} door not known from the file" if unknown else ""))
-    L += ["", "## (d) Ledges (drop across the south edge; lip drawn)", ""]
+    L += ["", "## (d) Ledges (drop across the jump edge, east, west or south; lip drawn; the real step or the ledge's ridge)", ""]
     for i, m in r['maps'].items():
         if m.get('ledges'):
             low = [x for x in m['ledges'] if x['drop'] < 0.45]
             nolip = [x for x in m['ledges'] if not x['lip']]
-            L.append(f"- **{i}**: {len(m['ledges'])} ledge cells, {len(low)} with a drop under 0.45 in the height the game stands on, {len(nolip)} without a lip")
+            side = sum(1 for x in m['ledges'] if x.get('jump') in ('east', 'west'))
+            ridge = sum(1 for x in m['ledges'] if x.get('way') == 'ridge')
+            L.append(f"- **{i}**: {len(m['ledges'])} ledge cells ({side} east or west; {ridge} drawn as the ledge's ridge, "
+                     f"{len(m['ledges']) - ridge} as a step in the map's own ground), {len(low)} with a drop under 0.45, {len(nolip)} without a lip")
     L += ["", "## Filled by the game (world_fill.rs)", ""]
     for i, m in r['maps'].items():
         if m.get('filled'):

@@ -1,6 +1,8 @@
-//! Partial native script movement and map event tables from the pinned source.
-//! Ambient wandering, held-movement frame parity and effect sprites are deferred.
-use crate::{Cell, Game, Npc, World, core::State, field::Data as Scripts};
+//! Partial native script movement and map event tables from the pinned source, and each person's own
+//! movement type (PA-5, 0.9.0 C-3): event_object_movement.c's look around, wander, walk back and forth and
+//! walk sequences, within the template's movement range. Held-movement frame parity and effect sprites
+//! are deferred.
+use crate::{Cell, Collision, Game, Npc, World, core::State, field::Data as Scripts, EAST, NORTH, SOUTH, WEST};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -15,6 +17,9 @@ pub struct Object {
     pub script: String,
     pub trainer_type: u8,
     pub trainer_sight: u8,
+    /// movement_range_x / movement_range_y of the template; 0 is no limit on that axis.
+    #[serde(default)]
+    pub range: [u8; 2],
 }
 #[derive(Deserialize)]
 pub struct Coord {
@@ -30,6 +35,22 @@ pub struct Map {
     pub script: String,
     pub objects: Vec<Object>,
     pub coords: Vec<Coord>,
+    /// What the map's own entering script (MAP_SCRIPT_ON_TRANSITION) changes of its people: the flags it sets
+    /// or clears and the local ids it places, retypes, adds or removes (tools/import_actors.py; RC-10).
+    #[serde(default)]
+    pub entry_flags: Vec<u16>,
+    #[serde(default)]
+    pub entry_objects: Vec<u16>,
+}
+impl Map {
+    /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
+    pub fn object_of(&self, n: &Npc) -> Option<&Object> {
+        self.objects.iter().find(|o| if n.local_id != 0 { o.local_id == n.local_id } else { o.at == n.at && o.script == n.script })
+    }
+    /// A person the map's entering script may change (RC-10): not drawn from a neighbouring map.
+    pub fn changed_on_entry(&self, o: &Object) -> bool {
+        self.entry_objects.contains(&o.local_id) || (o.flag != 0 && self.entry_flags.contains(&o.flag))
+    }
 }
 #[derive(Deserialize)]
 pub struct Data {
@@ -37,6 +58,16 @@ pub struct Data {
     pub maps: HashMap<String, Map>,
 }
 impl Data {
+    /// RC-10 (BL-3140): whether a person of `map` is drawn from a neighbouring map, standing. `flag`: the flags as
+    /// they stand, with MAP SCENES on; None with it off, where the exploration fixture shows everyone on entering
+    /// too. With the scenes on, a person whose hide flag is set is not drawn, nor one the map's entering script
+    /// may change (it appears on entering, as before).
+    pub fn seen_from_outside(&self, map: &str, n: &Npc, flag: Option<&dyn Fn(u16) -> bool>) -> bool {
+        let Some(flag) = flag else { return true };
+        let Some(m) = self.maps.get(map) else { return true };
+        let Some(o) = m.object_of(n) else { return true };
+        !m.changed_on_entry(o) && (o.flag == 0 || !flag(o.flag))
+    }
     pub fn source() -> Self {
         serde_json::from_str(include_str!("../data/actors.json")).expect("Original actor data")
     }
@@ -107,12 +138,225 @@ pub fn direction(n: u8) -> Result<Cell, String> {
         _ => Err("Unsupported actor direction".into()),
     }
 }
+/// gInitialMovementTypeFacingDirections (event_object_movement.c), MOVEMENT_TYPE_NONE to
+/// MOVEMENT_TYPE_WANDER_AROUND_SLOWER: 1 south, 2 north, 3 west, 4 east.
+const INITIAL_FACING: [u8; 0x51] = [
+    1, 1, 1, 2, 1, 3, 4, 2, 1, 3, 4, 1, 1, 1, 3, 2, 2, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 3, 4, // 0x00..=0x1c
+    2, 4, 1, 3, 2, 3, 1, 4, 3, 2, 4, 1, 4, 2, 3, 1, 2, 1, 3, 4, 2, 1, 3, 4, // walk sequences 0x1d..=0x34
+    2, 1, 3, 4, 1, 1, 2, 1, 3, 4, 1, // copy player, disguises, buried 0x35..=0x3f
+    1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4, 1, 1, 1, 1, 1, // in place, invisible, raise hand, slower 0x40..=0x50
+];
 pub fn facing(movement: u8) -> Cell {
+    direction(INITIAL_FACING.get(movement as usize).copied().unwrap_or(1)).unwrap_or(SOUTH)
+}
+
+/// FireRed's delays between a person's looks and steps (event_object_movement.c), in frames.
+const DELAYS_MEDIUM: [u16; 4] = [32, 64, 96, 128];
+const DELAYS_SHORT: [u16; 4] = [32, 48, 64, 80];
+/// gStandardDirections, gUpAndDownDirections, gLeftAndRightDirections and the two-way facing sets.
+const STANDARD: [Cell; 4] = [SOUTH, NORTH, WEST, EAST];
+const UP_DOWN: [Cell; 2] = [SOUTH, NORTH];
+const LEFT_RIGHT: [Cell; 2] = [WEST, EAST];
+const UP_LEFT: [Cell; 2] = [NORTH, WEST];
+const UP_RIGHT: [Cell; 2] = [NORTH, EAST];
+const DOWN_LEFT: [Cell; 2] = [SOUTH, WEST];
+const DOWN_RIGHT: [Cell; 2] = [SOUTH, EAST];
+/// A step at walk normal speed (16 frames) and at walk slower (16 pixels every other frame).
+const WALK_FRAMES: u16 = 16;
+const WALK_SLOWER_FRAMES: u16 = 32;
+
+/// How a person moves by itself: FireRed's movement type, as far as the maps use them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// Faces one way (MOVEMENT_TYPE_FACE_*, NONE, and the types no imported map uses).
+    Stand,
+    /// Turns to one of `dirs` after a delay from `delays` (LOOK_AROUND, FACE_DOWN_AND_UP and the like).
+    Look { dirs: &'static [Cell], delays: &'static [u16; 4] },
+    /// Waits a medium delay, picks one of `dirs` and steps there unless blocked (WANDER_*).
+    Wander { dirs: &'static [Cell], frames: u16 },
+    /// Walks its line out to the range and back (WALK_UP_AND_DOWN and the like); `first` is its first way.
+    BackAndForth { first: Cell },
+    /// Walks a rectangle in the order `route` (WALK_SEQUENCE_*); at index `skip` with the home row
+    /// (`by_row`) or column reached, the third leg is skipped as in the type's own Step1.
+    Sequence { route: [Cell; 4], skip: u8, by_row: bool },
+}
+pub fn kind(movement: u8) -> Kind {
     match movement {
-        7 => Cell(0, -1),
-        9 => Cell(-1, 0),
-        10 => Cell(1, 0),
-        _ => Cell(0, 1),
+        0x01 => Kind::Look { dirs: &STANDARD, delays: &DELAYS_MEDIUM },
+        0x02 => Kind::Wander { dirs: &STANDARD, frames: WALK_FRAMES },
+        0x50 => Kind::Wander { dirs: &STANDARD, frames: WALK_SLOWER_FRAMES },
+        0x03 | 0x04 => Kind::Wander { dirs: &UP_DOWN, frames: WALK_FRAMES },
+        0x05 | 0x06 => Kind::Wander { dirs: &LEFT_RIGHT, frames: WALK_FRAMES },
+        0x0d => Kind::Look { dirs: &UP_DOWN, delays: &DELAYS_MEDIUM },
+        0x0e => Kind::Look { dirs: &LEFT_RIGHT, delays: &DELAYS_MEDIUM },
+        0x0f => Kind::Look { dirs: &UP_LEFT, delays: &DELAYS_SHORT },
+        0x10 => Kind::Look { dirs: &UP_RIGHT, delays: &DELAYS_SHORT },
+        0x11 => Kind::Look { dirs: &DOWN_LEFT, delays: &DELAYS_SHORT },
+        0x12 => Kind::Look { dirs: &DOWN_RIGHT, delays: &DELAYS_SHORT },
+        0x19..=0x1c => Kind::BackAndForth { first: facing(movement) },
+        0x25 => Kind::Sequence { route: [WEST, NORTH, SOUTH, EAST], skip: 2, by_row: true },
+        0x28 => Kind::Sequence { route: [SOUTH, EAST, WEST, NORTH], skip: 2, by_row: false },
+        0x29 => Kind::Sequence { route: [EAST, NORTH, SOUTH, WEST], skip: 2, by_row: true },
+        0x2f => Kind::Sequence { route: [WEST, SOUTH, EAST, NORTH], skip: 2, by_row: false },
+        0x34 => Kind::Sequence { route: [EAST, SOUTH, WEST, NORTH], skip: 2, by_row: false },
+        _ => Kind::Stand,
+    }
+}
+
+/// Whether the game has a rule for a movement type: it moves by `kind`, or it stands by FireRed's own rule
+/// (MOVEMENT_TYPE_NONE and FACE_UP / DOWN / LEFT / RIGHT face one way; INVISIBLE is not drawn).
+pub fn has_rule(movement: u8) -> bool {
+    kind(movement) != Kind::Stand || matches!(movement, 0x00 | 0x07..=0x0a | 0x4c)
+}
+
+/// What a person's next step would meet (GetCollisionInDirection, reduced to what the types read).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Meets {
+    Nothing,
+    OutsideRange,
+    Blocked,
+}
+
+/// Where a person is in its movement type's loop.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Walk {
+    waiting: bool,
+    delay: u16,
+    seq: u8,
+    step: Option<Stride>,
+}
+#[derive(Clone, Debug, PartialEq)]
+struct Stride {
+    from: Cell,
+    to: Cell,
+    remaining: u16,
+    duration: u16,
+}
+impl Walk {
+    pub fn stepping(&self) -> bool {
+        self.step.is_some()
+    }
+}
+
+/// What the people's own movement sees of the map this frame.
+pub struct Around<'a> {
+    pub world: &'a World,
+    /// A script runs or words are on screen: everyone stands still (lock / lockall), except that the
+    /// person spoken to (`selected`) finishes the step it is taking first.
+    pub frozen: bool,
+    pub selected: u16,
+}
+
+/// What a person at `at` would meet stepping `d`: outside the range around `home`, blocked (FireRed's
+/// collision, a ledge, another map, a cell `taken` by the player or another person), or nothing.
+pub fn meets(world: &World, map: &str, object: &Object, home: Cell, at: Cell, d: Cell, taken: &dyn Fn(Cell) -> bool) -> Meets {
+    let q = at.offset(d);
+    let [rx, ry] = object.range;
+    if (rx != 0 && (q.0 - home.0).abs() > i32::from(rx)) || (ry != 0 && (q.1 - home.1).abs() > i32::from(ry)) {
+        return Meets::OutsideRange;
+    }
+    if world.destination(map, q) != Some((map.to_string(), q))
+        || crate::collision(world, map, at, object.elevation, d) != Collision::None
+        || taken(q)
+    {
+        return Meets::Blocked;
+    }
+    Meets::Nothing
+}
+
+fn stride(walk: &mut Walk, at: &mut Cell, d: Cell, frames: u16, moving: bool) {
+    let from = *at;
+    if moving {
+        // ShiftObjectEventCoords: the person is on the new cell (and still on the old one) from the
+        // step's first frame. Blocked, it walks in place for as long (GetWalkInPlaceNormalMovementAction).
+        *at = at.offset(d);
+    }
+    walk.step = Some(Stride { from, to: *at, remaining: frames, duration: frames });
+}
+
+/// One frame of a person's own movement type. `rand` is called where FireRed calls Random().
+pub fn advance(
+    kind: Kind,
+    walk: &mut Walk,
+    at: &mut Cell,
+    facing: &mut Cell,
+    home: Cell,
+    rand: &mut dyn FnMut() -> u16,
+    meets: &dyn Fn(Cell, Cell) -> Meets,
+) {
+    if let Some(s) = &mut walk.step {
+        s.remaining = s.remaining.saturating_sub(1);
+        if s.remaining == 0 {
+            walk.step = None;
+        }
+        return;
+    }
+    let opposite = |d: Cell| Cell(-d.0, -d.1);
+    match kind {
+        Kind::Stand => {}
+        Kind::Look { dirs, delays } => {
+            if !walk.waiting {
+                walk.delay = delays[usize::from(rand() & 3)];
+                walk.waiting = true;
+            } else {
+                walk.delay = walk.delay.saturating_sub(1);
+                if walk.delay == 0 {
+                    *facing = dirs[usize::from(rand()) % dirs.len()];
+                    walk.waiting = false;
+                }
+            }
+        }
+        Kind::Wander { dirs, frames } => {
+            if !walk.waiting {
+                walk.delay = DELAYS_MEDIUM[usize::from(rand() & 3)];
+                walk.waiting = true;
+            } else {
+                walk.delay = walk.delay.saturating_sub(1);
+                if walk.delay == 0 {
+                    let d = dirs[usize::from(rand()) % dirs.len()];
+                    *facing = d;
+                    walk.waiting = false;
+                    if meets(*at, d) == Meets::Nothing {
+                        stride(walk, at, d, frames, true);
+                    }
+                }
+            }
+        }
+        Kind::BackAndForth { first } => {
+            let mut d = if walk.seq != 0 { opposite(first) } else { first };
+            if walk.seq != 0 && *at == home {
+                walk.seq = 0;
+                d = opposite(d);
+            }
+            let mut m = meets(*at, d);
+            if m == Meets::OutsideRange {
+                walk.seq = walk.seq.saturating_add(1);
+                d = opposite(d);
+                m = meets(*at, d);
+            }
+            *facing = d;
+            stride(walk, at, d, WALK_FRAMES, m == Meets::Nothing);
+        }
+        Kind::Sequence { route, skip, by_row } => {
+            let level = if by_row { home.1 == at.1 } else { home.0 == at.0 };
+            if walk.seq == skip && level {
+                walk.seq = skip + 1;
+            }
+            if walk.seq == 3 && *at == home {
+                walk.seq = 0;
+            }
+            let mut d = route[usize::from(walk.seq % 4)];
+            let mut m = meets(*at, d);
+            if m == Meets::OutsideRange {
+                // FireRed reads past the four-way route when the last leg is out of range; the walk
+                // starts over instead (decided, for the planning session to confirm).
+                walk.seq = (walk.seq + 1) % 4;
+                d = route[usize::from(walk.seq)];
+                m = meets(*at, d);
+            }
+            *facing = d;
+            stride(walk, at, d, WALK_FRAMES, m == Meets::Nothing);
+        }
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -131,6 +375,37 @@ pub struct Actor {
     pub original: Cell,
     pub emote: u16,
     task: Option<Task>,
+    /// Where the movement type's range is counted from (the object's initialCoords).
+    pub home: Cell,
+    pub walk: Walk,
+}
+impl Actor {
+    fn new(object: Object, present: bool, visible: bool) -> Self {
+        let face = facing(object.movement);
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, emote: 0, walk: Walk::default() }
+    }
+    /// Back on its own cell, facing its own way, its movement type started over.
+    pub fn reset(&mut self) {
+        self.at = self.object.at;
+        self.home = self.object.at;
+        self.original = facing(self.object.movement);
+        self.facing = self.original;
+        self.walk = Walk::default();
+    }
+    /// While stepping, the other cell this person covers: the one its own movement leaves, or the one a script
+    /// walks it to (`at` changes at the end of a script's step).
+    pub fn also(&self) -> Option<Cell> {
+        if let Some(t) = self.task.as_ref().filter(|t| t.remaining > 0) {
+            return [t.from, t.to].into_iter().find(|c| *c != self.at);
+        }
+        self.walk.step.as_ref().map(|s| s.from).filter(|c| *c != self.at)
+    }
+    /// The cells this person stands on: its own, and while stepping the one it comes from.
+    pub fn covers(&self, c: Cell) -> bool {
+        self.at == c
+            || self.task.as_ref().is_some_and(|t| t.from == c || t.to == c)
+            || self.walk.step.as_ref().is_some_and(|s| s.from == c || s.to == c)
+    }
 }
 #[derive(Clone)]
 struct Task {
@@ -146,6 +421,12 @@ pub struct Actors {
     pub actors: Vec<Actor>,
     player: Option<Task>,
     last_moving: u16,
+    /// Loaded from the exploration fixture (MAP SCENES off): the people move by their types, but no
+    /// script moves, adds or removes them.
+    pub fixture: bool,
+    /// The people's own random numbers (xorshift32), apart from the game's, so that wild encounters and
+    /// battles draw what they drew before (decided, for the planning session to confirm).
+    rng: u32,
 }
 impl Actors {
     pub fn load(
@@ -157,6 +438,8 @@ impl Actors {
     ) -> Result<(), String> {
         self.map = map.into();
         self.player = None;
+        self.fixture = false;
+        self.rng = seed(map);
         self.actors = data
             .maps
             .get(map)
@@ -169,27 +452,88 @@ impl Actors {
                     object.at = t.at;
                     object.movement = t.movement;
                 }
-                let face = facing(object.movement);
-                Actor {
-                    at: object.at,
-                    facing: face,
-                    original: face,
-                    present: object.flag == 0 || !state.events.flag_get(object.flag),
-                    visible: object.movement != 0x4c,
-                    object,
-                    task: None,
-                    emote: 0,
-                }
+                let present = object.flag == 0 || !state.events.flag_get(object.flag);
+                let visible = object.movement != 0x4c;
+                Actor::new(object, present, visible)
             })
             .collect();
         Ok(())
     }
+    /// The people of the exploration fixture (MAP SCENES off), each matched to its FireRed object by
+    /// cell and script so that it moves by its own type. They keep the fixture's words; they get their
+    /// local id and go back to their own cells.
+    pub fn load_fixture(&mut self, data: &Data, map: &str, world: &mut World) {
+        self.map = map.into();
+        self.player = None;
+        self.fixture = true;
+        self.rng = seed(map);
+        self.actors.clear();
+        let (Some(source), Some(m)) = (data.maps.get(map), world.maps.iter_mut().find(|m| m.id == map)) else {
+            return;
+        };
+        for n in &mut m.npcs {
+            let object = source
+                .objects
+                .iter()
+                .find(|o| if n.local_id != 0 { o.local_id == n.local_id } else { o.at == n.at && o.script == n.script });
+            if let Some(object) = object {
+                n.local_id = object.local_id;
+                n.at = object.at;
+                self.actors.push(Actor::new(object.clone(), true, !n.invisible));
+            }
+        }
+    }
+    /// The fixture's people where they stand now (only their cells change).
+    pub fn sync_fixture(&self, world: &mut World) {
+        let Some(map) = world.maps.iter_mut().find(|m| m.id == self.map) else {
+            return;
+        };
+        for n in &mut map.npcs {
+            if let Some(a) = self.actors.iter().find(|a| n.local_id != 0 && a.object.local_id == n.local_id) {
+                n.at = a.at;
+                n.leaving = a.also();
+            }
+        }
+    }
+    /// Leaving the map: its people in the world data go back to their own cells, where a neighbouring map draws
+    /// them standing (RC-10) and where FireRed brings them back on the way in.
+    pub fn send_home(&self, world: &mut World) {
+        let Some(map) = world.maps.iter_mut().find(|m| m.id == self.map) else {
+            return;
+        };
+        for n in &mut map.npcs {
+            if let Some(a) = self.actors.iter().find(|a| n.local_id != 0 && a.object.local_id == n.local_id) {
+                n.at = a.object.at;
+                n.leaving = None;
+            }
+        }
+    }
+    /// Scripts may move, add and remove these people (MAP SCENES on).
+    pub fn scripted(&self) -> bool {
+        !self.map.is_empty() && !self.fixture
+    }
+    /// Whether this person is between two cells of its own movement.
+    pub fn stepping(&self, id: u16) -> bool {
+        self.actors.iter().any(|a| a.object.local_id == id && a.walk.stepping())
+    }
+    /// The person spoken to turns to the player (faceplayer), the one in front or across a counter;
+    /// for words no script speaks (story scripts off).
+    pub fn face_talker(&mut self, game: &Game, counter: bool) {
+        let ahead = game.position.offset(game.facing);
+        let across = ahead.offset(game.facing);
+        let found = self
+            .actors
+            .iter()
+            .position(|a| a.present && a.at == ahead)
+            .or_else(|| self.actors.iter().position(|a| counter && a.present && a.at == across));
+        if let Some(i) = found {
+            self.actors[i].facing = Cell(-game.facing.0, -game.facing.1);
+        }
+    }
     /// A tile a person on this map stands on or is walking from or to (BL-2934: roaming Pokemon keep
     /// off them). Hidden objects (triggers, movement 0x4c) and people not present don't count.
     pub fn occupies(&self, c: Cell) -> bool {
-        self.actors.iter().any(|a| {
-            a.present && a.visible && (a.at == c || a.task.as_ref().is_some_and(|t| t.from == c || t.to == c))
-        })
+        self.actors.iter().any(|a| a.present && a.visible && a.covers(c))
     }
     pub fn templates(&self) -> Vec<Template> {
         self.actors
@@ -279,6 +623,7 @@ impl Actors {
                 movement: format!("{}", a.object.movement),
                 graphics: crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok()),
                 local_id: a.object.local_id,
+                leaving: a.also(),
                 invisible: !a.visible,
             })
             .collect();
@@ -287,14 +632,18 @@ impl Actors {
         self.actors
             .iter()
             .find(|a| a.object.local_id == id && a.present && a.visible)
-            .map(|a| (display(a.at, a.task.as_ref()), a.facing))
+            .map(|a| match &a.walk.step {
+                Some(s) if a.task.is_none() => (between(s.from, s.to, s.remaining, s.duration), a.facing),
+                _ => (display(a.at, a.task.as_ref()), a.facing),
+            })
     }
     pub fn player_display(&self, game: &Game) -> Option<[f32; 2]> {
         self.player
             .as_ref()
             .map(|t| display(game.position, Some(t)))
     }
-    pub fn tick(&mut self, data: &Scripts, game: &mut Game) -> Result<(), String> {
+    pub fn tick(&mut self, data: &Scripts, game: &mut Game, around: &Around) -> Result<(), String> {
+        self.walk(game, around);
         if let Some(task) = &mut self.player {
             let facing = game.facing;
             let position = game.position;
@@ -334,6 +683,41 @@ impl Actors {
         }
         Ok(())
     }
+    /// One frame of everyone's own movement type (PA-5). A person a script is moving waits.
+    fn walk(&mut self, game: &Game, around: &Around) {
+        let player: Vec<Cell> = std::iter::once(game.position).chain(game.motion.iter().flat_map(|m| [m.from, m.to])).collect();
+        for i in 0..self.actors.len() {
+            let a = &self.actors[i];
+            if !a.present || a.task.is_some() {
+                continue;
+            }
+            if around.frozen && !(a.object.local_id == around.selected && a.walk.stepping()) {
+                continue;
+            }
+            let (mut walk, mut at, mut face) = (a.walk.clone(), a.at, a.facing);
+            let (home, object, others) = (a.home, &a.object, &self.actors);
+            let taken = |c: Cell| player.contains(&c) || others.iter().enumerate().any(|(j, b)| j != i && b.present && b.covers(c));
+            let look = |at: Cell, d: Cell| meets(around.world, &self.map, object, home, at, d, &taken);
+            let mut rng = self.rng;
+            let mut rand = || {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                (rng >> 16) as u16
+            };
+            advance(kind(object.movement), &mut walk, &mut at, &mut face, home, &mut rand, &look);
+            self.rng = rng;
+            let a = &mut self.actors[i];
+            (a.walk, a.at, a.facing) = (walk, at, face);
+        }
+    }
+}
+fn seed(map: &str) -> u32 {
+    map.bytes().fold(0x9e37_79b9u32, |h, b| h.rotate_left(5) ^ u32::from(b)).max(1)
+}
+fn between(from: Cell, to: Cell, remaining: u16, duration: u16) -> [f32; 2] {
+    let p = 1. - f32::from(remaining) / f32::from(duration.max(1));
+    [from.0 as f32 + (to.0 - from.0) as f32 * p, from.1 as f32 + (to.1 - from.1) as f32 * p]
 }
 fn display(at: Cell, task: Option<&Task>) -> [f32; 2] {
     if let Some(t) = task.filter(|t| t.duration > 0 && t.remaining > 0) {
@@ -457,8 +841,9 @@ pub fn check(world: &World) -> Result<(), String> {
         &game,
     );
     let mut parallel = false;
+    let around = Around { world, frozen: true, selected: 0 };
     for _ in 0..80 {
-        actors.tick(&scripts, &mut game)?;
+        actors.tick(&scripts, &mut game, &around)?;
         if actors.finished(0) && actors.busy() {
             parallel = true;
         }
@@ -482,6 +867,210 @@ pub fn check(world: &World) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every frame of the people's own movement on `map` (MAP SCENES off, the fixture), the player standing
+    /// still at `player`: calls `look` after each frame with the people as they stand, until it says stop.
+    fn run_map(world: &mut World, data: &Data, map: &str, player: Cell, frames: u32, mut look: impl FnMut(&Actors, &Game) -> bool) {
+        let scripts = Scripts::source();
+        let mut actors = Actors::default();
+        actors.load_fixture(data, map, world);
+        let mut game = Game::new(world, map);
+        game.position = player;
+        for _ in 0..frames {
+            let around = Around { world, frozen: false, selected: 0 };
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            actors.sync_fixture(world);
+            if !look(&actors, &game) {
+                break;
+            }
+        }
+    }
+
+    /// C-3 test 1: for each movement type that moves a person (every one the imported maps use), a seeded
+    /// walk of ten thousand steps over the maps that have it never leaves the type's range, never enters a
+    /// blocked cell (not walkable, a ledge, off the map), never jumps, and never stands on the player's cell
+    /// or another person's.
+    #[test]
+    fn ten_thousand_steps_per_movement_type_stay_in_range_and_on_free_ground() {
+        let data = Data::source();
+        let base = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let object = |map: &str, n: &Npc| data.maps[map].objects.iter().find(|o| o.at == n.at && o.script == n.script).cloned();
+        let mut types: Vec<u8> = Vec::new();
+        for m in &base.maps {
+            for n in &m.npcs {
+                if let Some(o) = object(&m.id, n) {
+                    if matches!(kind(o.movement), Kind::Wander { .. } | Kind::BackAndForth { .. } | Kind::Sequence { .. }) && !types.contains(&o.movement) {
+                        types.push(o.movement);
+                    }
+                }
+            }
+        }
+        types.sort();
+        assert_eq!(types, vec![0x02, 0x03, 0x05, 0x19, 0x1a, 0x1b, 0x25, 0x28, 0x29, 0x2f, 0x34, 0x50]);
+        let mut report = Vec::new();
+        for t in types {
+            let maps: Vec<String> = base
+                .maps
+                .iter()
+                .filter(|m| m.npcs.iter().any(|n| object(&m.id, n).is_some_and(|o| o.movement == t)))
+                .map(|m| m.id.clone())
+                .collect();
+            let goal = 10_000usize;
+            let wanted = goal.div_ceil(maps.len());
+            let mut steps = 0usize;
+            for map in &maps {
+                let mut world = base.clone();
+                let mut last: HashMap<u16, Cell> = HashMap::new();
+                let player = Game::new(&world, map).position;
+                let w = base.map(map).clone();
+                let mut counted = 0usize;
+                run_map(&mut world, &data, map, player, 3_000_000, |actors, game| {
+                    for (i, a) in actors.actors.iter().enumerate() {
+                        let id = a.object.local_id;
+                        let [rx, ry] = a.object.range;
+                        assert!(rx == 0 || (a.at.0 - a.home.0).abs() <= i32::from(rx), "{map} {id}: out of range {:?} from {:?}", a.at, a.home);
+                        assert!(ry == 0 || (a.at.1 - a.home.1).abs() <= i32::from(ry), "{map} {id}: out of range {:?} from {:?}", a.at, a.home);
+                        let cells: Vec<Cell> = std::iter::once(a.at).chain(a.also()).collect();
+                        assert!(!cells.contains(&game.position), "{map} {id}: on the player's cell");
+                        assert!(
+                            !actors.actors.iter().enumerate().any(|(j, b)| j != i && b.present && cells.iter().any(|c| b.covers(*c))),
+                            "{map} {id}: shares a cell with another person {cells:?}"
+                        );
+                        let before = last.insert(id, a.at).unwrap_or(a.home);
+                        if before != a.at {
+                            assert!(
+                                w.in_bounds(a.at) && w.terrain_walkable(a.at) && !(0x38..=0x3b).contains(&w.behavior(a.at)),
+                                "{map} {id}: stepped onto a blocked cell {:?}",
+                                a.at
+                            );
+                            assert_eq!((a.at.0 - before.0).abs() + (a.at.1 - before.1).abs(), 1, "{map} {id}: jumped");
+                            if a.object.movement == t {
+                                counted += 1;
+                            }
+                        }
+                    }
+                    counted < wanted
+                });
+                steps += counted;
+            }
+            report.push(format!("{t:#04x}: {steps} steps on {} map(s)", maps.len()));
+            assert!(steps >= goal, "type {t:#x}: only {steps} steps on {maps:?}");
+        }
+        eprintln!("{}", report.join("\n"));
+    }
+
+    /// C-3 test 2: spoken to, a person finishes the step it is taking, turns to the player and stays turned
+    /// on its cell while the words are open (FireRed's lock and faceplayer); everyone else stands still,
+    /// even half-way through a step. When the words close, it goes on moving.
+    #[test]
+    fn a_person_spoken_to_turns_to_the_player_and_stays_until_the_talk_ends() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        game.position = Cell(0, 0);
+        // Wait until the sign lady (a wanderer) is half-way through a step north, east or west.
+        let lady = actors.actors.iter().position(|a| a.object.script == "PalletTown_EventScript_SignLady").unwrap();
+        let id = actors.actors[lady].object.local_id;
+        let mut frames = 0;
+        while !actors.actors[lady].walk.step.as_ref().is_some_and(|s| s.remaining == 8 && s.from != s.to && s.to.1 <= s.from.1) {
+            let around = Around { world: &world, frozen: false, selected: 0 };
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            actors.sync_fixture(&mut world);
+            frames += 1;
+            assert!(frames < 200_000, "the sign lady never steps");
+        }
+        // The talk begins: the player stands south of the cell she steps onto, facing north.
+        let her = actors.actors[lady].at;
+        game.position = her.offset(SOUTH);
+        game.facing = NORTH;
+        let others: Vec<(Cell, Option<Stride>)> = actors.actors.iter().map(|a| (a.at, a.walk.step.clone())).collect();
+        for f in 0..2000 {
+            let around = Around { world: &world, frozen: true, selected: id };
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            if !actors.stepping(id) {
+                actors.face_talker(&game, false); // faceplayer, once lock has waited for her step
+            }
+            let a = &actors.actors[lady];
+            assert_eq!(a.at, her, "frame {f}: she left her cell");
+            if f >= 8 {
+                assert!(!a.walk.stepping(), "frame {f}: still stepping");
+                assert_eq!(a.facing, SOUTH, "frame {f}: not facing the player");
+            }
+            for (i, b) in actors.actors.iter().enumerate() {
+                if i != lady {
+                    assert_eq!((b.at, b.walk.step.clone()), others[i], "frame {f}: someone else moved");
+                }
+            }
+        }
+        // The words close: she goes back to her own movement and turns or steps again.
+        let mut moved = false;
+        for _ in 0..5000 {
+            let around = Around { world: &world, frozen: false, selected: 0 };
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            let a = &actors.actors[lady];
+            if a.at != her || a.facing != SOUTH {
+                moved = true;
+                break;
+            }
+        }
+        assert!(moved, "she never moved again after the talk");
+    }
+
+    /// Point 6 of the review: the player's collision sees the cell a person is leaving as well as the one it stands
+    /// on, until its step ends.
+    #[test]
+    fn the_cell_a_person_leaves_stays_taken_until_its_step_ends() {
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let game = Game::new(&world, "pallet");
+        let p = game.position;
+        let d = [SOUTH, NORTH, WEST, EAST]
+            .into_iter()
+            .find(|d| crate::collision(&world, "pallet", p, game.elevation, *d) == Collision::None)
+            .expect("an open way from the spawn");
+        let m = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        m.npcs[0].leaving = Some(p.offset(d));
+        assert_eq!(crate::collision(&world, "pallet", p, game.elevation, d), Collision::Npc);
+        let m = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        m.npcs[0].leaving = None;
+        assert_eq!(crate::collision(&world, "pallet", p, game.elevation, d), Collision::None);
+    }
+
+    /// Guard (0.9.0 C-4 brief, point 3): every movement type the importer meets in the ten areas from Pallet Town to
+    /// Route 4 (every map of the world data before Cerulean City, rooms included) has its rule in the game, so a new
+    /// area cannot bring a person who stands still by accident: the count of types with no rule is zero.
+    #[test]
+    fn every_movement_type_from_pallet_town_to_route_4_has_its_rule() {
+        let data = Data::source();
+        let world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let end = world.maps.iter().position(|m| m.id == "cerulean").expect("Cerulean City in the world data");
+        let mut met: Vec<u8> = world.maps[..end].iter().flat_map(|m| data.maps[&m.id].objects.iter().map(|o| o.movement)).collect();
+        met.sort();
+        met.dedup();
+        let without: Vec<u8> = met.iter().copied().filter(|t| !has_rule(*t)).collect();
+        eprintln!("{} maps, movement types met: {:x?}; without a rule: {}", end, met, without.len());
+        assert!(met.len() > 5, "{met:x?}");
+        assert!(without.is_empty(), "movement types with no rule: {without:x?}");
+    }
+
+    /// The initial facings follow gInitialMovementTypeFacingDirections, and the types' kinds are FireRed's.
+    #[test]
+    fn movement_types_face_and_move_as_firered_has_them() {
+        assert_eq!(facing(0x03), NORTH); // WANDER_UP_AND_DOWN
+        assert_eq!(facing(0x05), WEST); // WANDER_LEFT_AND_RIGHT
+        assert_eq!(facing(0x07), NORTH);
+        assert_eq!(facing(0x0a), EAST);
+        assert_eq!(facing(0x1a), SOUTH); // WALK_DOWN_AND_UP
+        assert_eq!(facing(0x34), EAST); // WALK_SEQUENCE_RIGHT_DOWN_LEFT_UP
+        assert_eq!(facing(0x50), SOUTH);
+        assert_eq!(kind(0x08), Kind::Stand);
+        assert_eq!(kind(0x4c), Kind::Stand);
+        assert!(matches!(kind(0x01), Kind::Look { delays, .. } if delays == &DELAYS_MEDIUM));
+        assert!(matches!(kind(0x0f), Kind::Look { delays, .. } if delays == &DELAYS_SHORT));
+        assert!(matches!(kind(0x50), Kind::Wander { frames: 32, .. }));
+    }
 
     /// PM-8 (BL-3109, design test 4): Viridian's transition script sets the old man's picture through
     /// VAR_OBJ_GFX_ID_0, and the field's people list shows the picture it set: lying across the road before the
