@@ -423,6 +423,10 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (69, "ROCK HEAD: battle_scripts_1.s 3901 (the recoil script's jumpifability)"),
     (75, "SHELL ARMOR: battle_script_commands.c 1196 (critcalc)"),
     (61, "SHED SKIN: battle_util.c 1835 (end of the turn)"),
+    (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE)"),
+    (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
+    (38, "POISON POINT: battle_util.c 2020 (ABILITYEFFECT_ON_DAMAGE)"),
+    (49, "FLAME BODY: battle_util.c 2050 (ABILITYEFFECT_ON_DAMAGE)"),
     (41, "WATER VEIL: battle_script_commands.c 2219, 2250 (SetMoveEffect), battle_util.c 2122 (moveend's cure), battle_scripts_1.s 2177 (WILL-O-WISP)"),
 ];
 
@@ -621,6 +625,9 @@ struct Run {
     moveend_again: bool,
     /// gHitMarker, as far as the built scripts set it (HIT_MARKERS).
     hit_marker: u32,
+    /// gProtectStructs[attacker].confusionSelfDmg: the user hit itself in its confusion (the move's end then runs
+    /// with the user as the target, and no contact ability answers).
+    self_hit: bool,
     /// sTWOTURN_STRINGID: which "first turn" line a two-turn move says.
     twoturn: usize,
     /// gDynamicBasePower: the move's power for this use when a command set it (ROLLOUT, FURY CUTTER), else 0.
@@ -657,7 +664,7 @@ fn twoturn_value(arg: &str) -> Option<usize> {
 /// for a plain reason each: nobody can be in the air, underground or underwater, behind a substitute or charging
 /// until those moves are built, and passive damage, damage tracking, a grudge and the wake-up clear belong to
 /// end-of-turn and status scripts still to come.
-const HIT_MARKERS: [&str; 13] = [
+const HIT_MARKERS: [&str; 14] = [
     "HITMARKER_ATTACKSTRING_PRINTED",
     "HITMARKER_NO_PPDEDUCT",
     "HITMARKER_ALLOW_NO_PP",
@@ -671,6 +678,9 @@ const HIT_MARKERS: [&str; 13] = [
     "HITMARKER_CHARGING",
     "HITMARKER_WAKE_UP_CLEAR",
     "HITMARKER_NO_ATTACKSTRING",
+    // A status given by an ability (a contact ability through BattleScript_ApplySecondaryEffect): SHIELD DUST and
+    // SAFEGUARD do not stop it, and its line names the ability (B_MSG_STATUSED_BY_ABILITY).
+    "HITMARKER_STATUS_ABILITY_EFFECT",
 ];
 fn hit_marker_bit(name: &str) -> Option<u32> {
     HIT_MARKERS.iter().position(|n| *n == name).map(|i| 1 << i)
@@ -922,6 +932,7 @@ fn atk_canceller(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<Then>
                 }
                 r.chooser = 1;
                 r.foe = a;
+                r.self_hit = true;
                 r.damage = i64::from(battle::base_damage(&b.mons[a], &b.mons[a], 40, 0, false));
                 b.unable[a] = true;
                 return Some(Then::Goto("BattleScript_MoveUsedIsConfused"));
@@ -1028,18 +1039,65 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
 }
 
 /// SetMoveEffect for the effects M3 has built, in FireRed's order of checks.
+/// The line's choice when a status is given or an ability stops it: 1 (B_MSG_STATUSED_BY_ABILITY,
+/// B_MSG_ABILITY_PREVENTS_ABILITY_STATUS) when an ability gave it, the marker then cleared; else 0.
+fn statused_by(r: &mut Run) -> usize {
+    let bit = hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
+    let by = r.hit_marker & bit != 0;
+    r.hit_marker &= !bit;
+    usize::from(by)
+}
+
+/// ABILITYEFFECT_ON_DAMAGE (battle_util.c 1964-2085) for the target's contact abilities that give a status:
+/// EFFECT SPORE (one in ten: sleep, poison or paralysis), POISON POINT, STATIC, FLAME BODY (one in three each),
+/// on a contact move that had an effect and damaged the target this turn, the user still standing and not hit by
+/// itself in confusion. The draws only once the rest holds, in the source's order. Sets the effect on the user
+/// with the ability's marker; COLOR CHANGE, ROUGH SKIN and CUTE CHARM are not built (not on ABILITIES_WHOLE).
+fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> bool {
+    let (a, t) = (r.actor, r.foe);
+    let contact = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT"));
+    let holds = r.out.result & NO_EFFECT == 0
+        && b.mons[a].hp != 0
+        && !r.self_hit
+        && (b.physical_dmg[t] != 0 || b.special_dmg[t] != 0)
+        && contact;
+    if !holds {
+        return false;
+    }
+    let effect = match b.mons[t].ability {
+        27 if b.rng.next() % 10 == 0 => {
+            let mut e = 0;
+            while e == 0 {
+                e = b.rng.next() & 3;
+            }
+            // MOVE_EFFECT_BURN (3) becomes MOVE_EFFECT_PARALYSIS (5).
+            if e == 3 { 5 } else { e as u8 }
+        }
+        38 if b.rng.next() % 3 == 0 => 2,
+        9 if b.rng.next() % 3 == 0 => 5,
+        49 if b.rng.next() % 3 == 0 => 3,
+        _ => return false,
+    };
+    r.effect = effect | AFFECTS_USER;
+    r.hit_marker |= hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
+    true
+}
+
 fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) -> Result<Then, String> {
     let affects_user = r.effect & AFFECTS_USER != 0;
     r.effect &= !AFFECTS_USER;
     r.eff = if affects_user { r.actor } else { r.foe };
+    // gBattleScripting.battler: the other one (2117-2127), whose ability a status given by an ability names.
+    r.scr = if affects_user { r.foe } else { r.actor };
     let (e, effect) = (r.eff, r.effect);
     let sure = primary || certain;
+    let by_ability = r.hit_marker & hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0) != 0;
     let mon = &b.mons[e];
     let of_type = |t: u8| mon.types.contains(&t);
-    if mon.ability == 19 && !primary && effect <= 9 {
+    if mon.ability == 19 && !by_ability && !primary && effect <= 9 {
         return Ok(Then::Next); // SHIELD DUST
     }
-    if b.safeguard_turns[e] != 0 && !primary && effect <= 7 {
+    if b.safeguard_turns[e] != 0 && !by_ability && !primary && effect <= 7 {
         return Ok(Then::Next);
     }
     if mon.hp == 0 || (mon.status2 & (1 << 24) != 0 && !affects_user) {
@@ -1056,16 +1114,16 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             }
             cancel_multi(b, e);
             b.mons[e].status |= u32::from(b.rng.next() & 3) + 2;
-            r.chooser = 0;
+            r.chooser = statused_by(r);
             return Ok(Then::Call("BattleScript_MoveEffectSleep"));
         }
         2 | 6 if ability == 17 && sure => {
-            r.chooser = 0; // B_MSG_ABILITY_PREVENTS_MOVE_STATUS: IMMUNITY
+            r.chooser = statused_by(r); // B_MSG_ABILITY_PREVENTS_MOVE_STATUS (or _ABILITY_STATUS): IMMUNITY
             return Ok(Then::Call("BattleScript_PSNPrevention"));
         }
         2 => !of_type(3) && !of_type(8) && status == 0 && ability != 17,
         3 if ability == 41 && sure => {
-            r.chooser = 0; // WATER VEIL
+            r.chooser = statused_by(r); // WATER VEIL
             return Ok(Then::Call("BattleScript_BRNPrevention"));
         }
         3 => !of_type(10) && ability != 41 && status == 0,
@@ -1073,7 +1131,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         4 => !sunny && !of_type(15) && status == 0 && ability != 40,
         5 if ability == 7 => {
             if sure {
-                r.chooser = 0; // LIMBER
+                r.chooser = statused_by(r); // LIMBER
                 return Ok(Then::Call("BattleScript_PRLZPrevention"));
             }
             false
@@ -1193,7 +1251,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
         cancel_multi(b, e);
     }
     b.mons[e].status |= 1 << (effect + 1);
-    r.chooser = 0; // B_MSG_STATUSED
+    r.chooser = statused_by(r); // B_MSG_STATUSED, or B_MSG_STATUSED_BY_ABILITY
     Ok(Then::Call(match effect {
         2 => "BattleScript_MoveEffectPoison",
         3 => "BattleScript_MoveEffectBurn",
@@ -1252,6 +1310,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         moveend_state: 0,
         moveend_again: false,
         hit_marker: 0,
+        self_hit: false,
         twoturn: 0,
         bide_damage: 0,
         dynamic_power: 0,
@@ -1344,7 +1403,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if !std::mem::take(&mut r.moveend_again) {
                     r.moveend_state = start;
                 }
-                let (mut shown, mut cured) = (false, false);
+                let (mut shown, mut cured, mut contact) = (false, false, false);
                 while r.moveend_state != MOVEEND_COUNT && !shown {
                     // MOVEEND_DEFROST: a damaging FIRE move thaws a frozen target.
                     let t = r.foe;
@@ -1365,6 +1424,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     if r.moveend_state == 14 && b.mons[r.actor].hp != 0 && r.mv.effect != "EFFECT_BATON_PASS" {
                         b.last_resulting_move[r.actor] = r.obeys.then(|| r.move_id.clone());
                     }
+                    // MOVEEND_ON_DAMAGE_ABILITIES (4126-4130): the target's contact ability, the state going on.
+                    if r.moveend_state == 3 && on_damage_ability(b, data, &mut r) {
+                        (shown, contact) = (true, true);
+                    }
                     // MOVEEND_IMMUNITY_ABILITIES (battle_script_commands.c 4131-4136): a cure shows its line and the
                     // case runs again (the state stays), until no battler has one.
                     if r.moveend_state == 4 {
@@ -1384,7 +1447,16 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if shown {
                     r.moveend_again = true;
                     r.stack.push(r.pc - 1);
-                    jump(&mut r, if cured { "BattleScript_AbilityCuredStatus" } else { "BattleScript_DefrostedViaFireMove" })?;
+                    jump(
+                        &mut r,
+                        if cured {
+                            "BattleScript_AbilityCuredStatus"
+                        } else if contact {
+                            "BattleScript_ApplySecondaryEffect"
+                        } else {
+                            "BattleScript_DefrostedViaFireMove"
+                        },
+                    )?;
                     continue;
                 }
             }
@@ -1486,6 +1558,11 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "seteffectprimary" => {
                 let t = set_move_effect(b, &mut r, true, false)?;
+                then(&mut r, t)?;
+            }
+            // Cmd_seteffectsecondary: SetMoveEffect(FALSE, 0) (BattleScript_ApplySecondaryEffect, a contact ability's).
+            "seteffectsecondary" => {
+                let t = set_move_effect(b, &mut r, false, false)?;
                 then(&mut r, t)?;
             }
             "jumpifhasnohp" => {
@@ -2468,7 +2545,7 @@ const BUILT: &[&str] = &[
     "jumpifmovehadnoeffect", "addbyte", "copyarray", "decrementmultihit", "moveendto", "moveendcase", "moveendfrom", "moveendfromto",
     "bicbyte", "bicword",
     // M3: status moves.
-    "seteffectprimary", "jumpifability", "jumpiftype", "jumpifsideaffecting", "jumpifcantmakeasleep",
+    "seteffectprimary", "seteffectsecondary", "jumpifability", "jumpiftype", "jumpifsideaffecting", "jumpifcantmakeasleep",
     // M3: recoil and healing.
     "tryhealhalfhealth", "jumpifmove", "incrementgamestat",
     // M3: two-turn and recharge moves.
@@ -3606,6 +3683,61 @@ old {:?}", new.log, old.log);
         end_of_turn(&mut b, &all).unwrap();
         assert_eq!((b.mons[1].hp, b.mons[0].hp), (hp1 - eighth, 30 - eighth));
         assert_eq!(b.log, vec!["It sucked up the LIQUID OOZE!".to_string()]);
+    }
+
+    /// M3: MOVEEND_ON_DAMAGE_ABILITIES. A contact hit on STATIC, POISON POINT or FLAME BODY paralyses, poisons or
+    /// burns its user one time in three, with the ability's line; EFFECT SPORE one in ten (sleep, poison or
+    /// paralysis); never for a move without contact; the user's SAFEGUARD and SHIELD DUST do not stop it.
+    #[test]
+    fn contact_abilities_give_their_status() {
+        let (d, all) = data();
+        let go = |m: &str, ability: u8, seed: u32, prep: &dyn Fn(&mut Battle)| {
+            let mut b = Battle::new(&d, seed);
+            b.flags = 3;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+            b.mons[0].ability = 0;
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].ability = ability;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            prep(&mut b);
+            b.log.clear();
+            run_move(&mut b, &all, 0, 0).unwrap();
+            let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            (b, log)
+        };
+        let count =|ability: u8, m: &str, prep: &dyn Fn(&mut Battle)| {
+            let mut seen = std::collections::BTreeMap::<u32, usize>::new();
+            let mut line = String::new();
+            for seed in 1..=600 {
+                let (b, log) = go(m, ability, seed, prep);
+                if b.mons[0].status != 0 {
+                    *seen.entry(if b.mons[0].status & 7 != 0 { 1 } else { b.mons[0].status }).or_default() += 1;
+                    line = log.last().cloned().unwrap_or_default();
+                }
+            }
+            (seen, line)
+        };
+        for (ability, bit, name) in [(9u8, 1u32 << 6, "STATIC"), (38, 1 << 3, "POISON POINT"), (49, 1 << 4, "FLAME BODY")] {
+            let (seen, line) = count(ability, "MOVE_TACKLE", &|_| {});
+            println!("{name}: {seen:?} {line}");
+            assert_eq!(seen.keys().copied().collect::<Vec<_>>(), vec![bit], "{name}");
+            assert!((140..260).contains(&seen[&bit]), "{name}: {seen:?} of 600");
+            assert!(line.contains(name) && line.contains("RATTATA"), "{name}: {line}");
+            let (none, _) = count(ability, "MOVE_EMBER", &|_| {});
+            assert!(none.is_empty(), "{name} without contact: {none:?}");
+            let (guarded, _) = count(ability, "MOVE_TACKLE", &|b| {
+                b.safeguard_turns[0] = 5;
+                b.mons[0].ability = 19;
+            });
+            assert!(!guarded.is_empty(), "{name} through SAFEGUARD and SHIELD DUST");
+        }
+        let (seen, line) = count(27, "MOVE_TACKLE", &|_| {});
+        println!("EFFECT SPORE: {seen:?} {line}");
+        assert_eq!(seen.keys().copied().collect::<Vec<_>>(), vec![1, 1 << 3, 1 << 6], "{seen:?}");
+        let all_hits: usize = seen.values().sum();
+        assert!((30..95).contains(&all_hits), "EFFECT SPORE: {all_hits} of 600");
     }
 
     /// M3: MOVEEND_IMMUNITY_ABILITIES. At a move's end each battler, in order, whose ability cures what it has is
