@@ -3387,7 +3387,13 @@ impl Battle {
     pub fn enter_passing(&mut self, side: usize, mon: Mon) {
         let (stages, status2, status3) = (self.mons[side].stages, self.mons[side].status2, self.mons[side].status3);
         let foe_aims = self.sure_hit_by[side ^ 1] == Some(side) && self.mons[side ^ 1].status3 & (0b11 << 3) != 0;
+        // The disable struct's substituteHP and perishSongTimer pass too, and the foe the passer trapped stays trapped
+        // (SwitchInClearSetData clears a battlerPreventingEscape only without BATON PASS).
+        let (substitute_hp, perish_timer) = (self.substitute_hp[side], self.perish_timer[side]);
+        let foe_trapped = self.mons[side ^ 1].status2 & (1 << 26);
         self.enter(side, mon);
+        (self.substitute_hp[side], self.perish_timer[side]) = (substitute_hp, perish_timer);
+        self.mons[side ^ 1].status2 |= foe_trapped;
         let new = &mut self.mons[side];
         new.stages = stages;
         new.status2 = status2 & (0b111 | 1 << 20 | 1 << 24 | 1 << 26 | 1 << 28);
@@ -3437,7 +3443,7 @@ impl Battle {
         self.encore_timer[side] = 0;
         self.first_turn[side] = 2;
         self.last_resulting_move[side] = None;
-        // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (no BATON PASS yet).
+        // E-1b: a SUBSTITUTE and a PERISH SONG count leave with the Pokemon (BATON PASS keeps them: enter_passing).
         (self.substitute_hp[side], self.perish_timer[side]) = (0, 0);
         self.mons[side].status2 &= !(1 << 24);
         self.mons[side].status3 &= !(1 << 5);
