@@ -503,6 +503,37 @@ mod tests {
         firered(&data);
     }
 
+    /// MA-W point 4: the Summary, the moves screen and the team screen show an added move's name, type, power,
+    /// accuracy, PP, class and line from the shipped table, as they show FireRed's: the same numbers under either rule
+    /// set (an added move has no FireRed numbers), the class with the split only, as for every move.
+    #[test]
+    fn an_added_move_shows_on_the_team_screens_under_both_rules() {
+        let mut data = Data::source();
+        let id = |d: &Data, k: &str| d.ids[k];
+        let (air, moon, plot) = (id(&data, "MOVE_AIR_SLASH"), id(&data, "MOVE_MOONBLAST"), id(&data, "MOVE_NASTY_PLOT"));
+        let mut rng = firered_native_prototype::core::Rng { state: 1, calls: 0 };
+        let mut p = Pokemon::create(&data, &mut rng, id(&data, "SPECIES_PIDGEY"), 30, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap();
+        p.moves = [air, moon, plot, 0];
+        p.pp_bonuses = 0b00_00_00_01;
+        for modern in [false, true] {
+            data.use_modern_numbers(modern);
+            assert_eq!(move_name(&data, air), "AIR SLASH");
+            assert_eq!(move_type(&data, air), 2, "FLYING");
+            assert_eq!(power_accuracy(&data, air), ("75".to_string(), "95".to_string()));
+            assert_eq!(max_pp(&data, &p, 0), 18, "15 and one PP UP");
+            assert_eq!(move_type(&data, moon), 18, "MOONBLAST FAIRY");
+            assert_eq!(power_accuracy(&data, plot), ("---".to_string(), "---".to_string()));
+            assert_eq!(max_pp(&data, &p, 2), 20);
+            assert!(data.text.move_description(air).is_some_and(|l| !l.is_empty()));
+            let class = |m| category_chip(&data, m, modern).map(|c| c.0);
+            if modern {
+                assert_eq!((class(air), class(moon), class(plot)), (Some("SPECIAL"), Some("SPECIAL"), Some("STATUS")));
+            } else {
+                assert_eq!((class(air), class(plot)), (None, None), "no class without the split");
+            }
+        }
+    }
+
     /// SKILLS as label and number pairs (BL-3025 point 1): HP first, eight in all for two even columns.
     #[test]
     fn skills_are_label_and_number_pairs_with_hp_first() {

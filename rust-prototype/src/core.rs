@@ -114,6 +114,10 @@ pub struct Data {
     firered_species: HashMap<u16, ([u16; 6], Option<String>)>,
     #[serde(skip)]
     firered_moves: HashMap<u16, Vec<(String, Option<String>)>>,
+    /// MA-W (MM-13): Let's Go's level-up lists for the kinds numbered 1 to 151 (added_moves::add_to), read under MODERN
+    /// BATTLES only (`level_up_moves`).
+    #[serde(skip)]
+    pub modern_learnsets: HashMap<u16, Vec<[u16; 2]>>,
 }
 /// FireRed's names and descriptions: moves by id (as a string key, as JSON keeps them), abilities and
 /// natures by index.
@@ -145,7 +149,21 @@ impl Text {
 }
 impl Data {
     pub fn source() -> Self {
-        serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables")
+        let mut data: Self = serde_json::from_str(include_str!("../data/core.json")).expect("pinned core tables");
+        // MA-W: the moves Modern adds, numbered above FireRed's 354, and Let's Go's learn lists.
+        crate::added_moves::add_to(&mut data).expect("Modern's added moves");
+        data
+    }
+    /// MA-W (MM-13): a kind's level-up list under the rules this data follows (`modern_numbers`, the save's MODERN
+    /// BATTLES row, Session::follow_rules): under MODERN BATTLES a kind numbered 1 to 151 learns by Let's Go's list;
+    /// otherwise, and for every other kind, FireRed's own list, unchanged. In the list's order, by level.
+    pub fn level_up_moves(&self, species: u16) -> &[[u16; 2]] {
+        if self.modern_numbers {
+            if let Some(list) = self.modern_learnsets.get(&species) {
+                return list;
+            }
+        }
+        self.species.get(&species).map_or(&[], |s| s.learnset.as_slice())
     }
     /// E-2 and E-2b (D-308 point 2, D-360): Modern's numbers from Modern's table, or FireRed's, as a game's rules say:
     /// every kind's base stats and types (battle::modern_base, modern_kind_types), every move's type, power and
@@ -212,8 +230,7 @@ impl Data {
     /// the battles cannot run yet knows the last four OPEN moves of its level-up list.
     pub fn initial_moves_where(&self, species: u16, level: u8, open: impl Fn(u16) -> bool) -> [u16; 4] {
         let mut moves = [0u16; 4];
-        let Some(info) = self.species.get(&species) else { return moves };
-        for &[learn_level, move_id] in &info.learnset {
+        for &[learn_level, move_id] in self.level_up_moves(species) {
             if learn_level > u16::from(level) {
                 break;
             }
@@ -422,8 +439,8 @@ impl Pokemon {
             owed_moves: Vec::new(),
             forgotten: Vec::new(),
         };
-        // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order.
-        for &[learn_level, move_id] in &info.learnset {
+        // GiveBoxMonInitialMoveset/GiveMoveToBoxMon, retaining source order (the rules' list: level_up_moves).
+        for &[learn_level, move_id] in data.level_up_moves(species) {
             if learn_level > u16::from(level) {
                 break;
             }

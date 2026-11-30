@@ -612,8 +612,10 @@ impl Mon {
             .collect();
         // E-1c (D-362 point 1): a move the engine claims under this data's rules (Modern's numbers are the MODERN
         // BATTLES row's) comes into battle with its Pokemon, as one of today's battle data does.
+        // MW-1 (MA-W): an added move the rules do not claim stays in its slot with its PP and cannot be chosen
+        // (Battle::is_rules_out).
         for name in &moves {
-            if !data.moves.contains_key(name) && !crate::engine::active().is_some_and(|all| crate::engine::claims(all, name, data.modern_numbers)) {
+            if !data.moves.contains_key(name) && !crate::added_moves::is_added(name) && !crate::engine::active().is_some_and(|all| crate::engine::claims(all, name, data.modern_numbers)) {
                 return Err(format!("Battle move {name} is not ported"));
             }
         }
@@ -3427,7 +3429,14 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_old_rules_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i) || self.is_old_rules_out(side, i) || self.is_rules_out(side, i)
+    }
+    /// MW-1 (MA-W): an added move the engine does not claim under this battle's rules (with MODERN BATTLES off, every
+    /// added move) stays in its slot with its PP and cannot be chosen.
+    pub(crate) fn is_rules_out(&self, side: usize, i: usize) -> bool {
+        self.mons[side].moves.get(i).is_some_and(|m| {
+            crate::added_moves::is_added(m) && !crate::engine::active().is_some_and(|all| crate::engine::claims(all, m, self.split))
+        })
     }
     /// E-1c (D-368 point 2): the two sets of battle code are never mixed in one battle. In a battle today's rules play
     /// (one whose Pokemon has an ability not built whole, D-222) a move outside today's battle data cannot be chosen:
@@ -4071,6 +4080,11 @@ impl Battle {
             // E-1c (D-368): a move today's rules cannot play, in a battle they play.
             if self.is_old_rules_out(0, player_slot) {
                 refusal = Some(format!("{name} can't use {m} in this battle yet!"));
+            }
+            // MW-1 (MA-W): an added move the rules do not claim; with MODERN BATTLES off, the row is named.
+            if self.is_rules_out(0, player_slot) {
+                let m = crate::added_moves::name(&self.mons[0].moves[player_slot]).unwrap_or(m.as_str());
+                refusal = Some(if self.split { format!("{name} can't use {m} in this battle yet!") } else { format!("{name} can't use {m} without MODERN BATTLES!") });
             }
             // IMPRISON (339-344): sText_PkmnCantUseMoveSealed, "can't use the sealed X!".
             if self.is_imprisoned(0, player_slot) {

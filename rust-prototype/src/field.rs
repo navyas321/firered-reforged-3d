@@ -714,6 +714,11 @@ impl Vm {
                     crate::core::OtId::Player,
                     state.trainer_id,
                 )?;
+                // MA-W (E-1c's gate): under MODERN BATTLES a gift takes Let's Go's list, and a move on it the engine
+                // does not claim yet is owed, as for a wild one. FireRed's rules leave the gift as it was.
+                if state.rules().split {
+                    crate::encounter::owe_unclaimed_moves(core, &mut mon, true);
+                }
                 if item != 0 {
                     mon.held_item = item;
                 }
