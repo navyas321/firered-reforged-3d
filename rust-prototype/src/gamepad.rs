@@ -159,6 +159,9 @@ enum Ctx {
     StartMenu,
     /// The launcher (BL-3014): D-pad moves, A and Menu choose, B goes back, X deletes on LOAD GAME (H-18).
     Launcher,
+    /// Oak's welcome (0.10.0 S-3): D-pad moves, A is A, B is B; on the name entry B deletes, Y changes the page and
+    /// Menu finishes, as on the nickname screen.
+    Welcome,
     Choice,
     /// A script's multiple choice (D-103): A is the first answer, X the second; B cancels where the
     /// choice lets B cancel (FireRed's ignore-B), else B is the second answer as on a yes / no.
@@ -293,7 +296,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
     // it keeps its old job (the settings).
     if button == B::Start {
         return vec![match ctx {
-            Ctx::Field | Ctx::StartMenu | Ctx::Launcher => KeyCode::Enter,
+            Ctx::Field | Ctx::StartMenu | Ctx::Launcher | Ctx::Welcome => KeyCode::Enter,
             Ctx::SaveQuestion => KeyCode::Backspace,
             _ => KeyCode::Tab,
         }];
@@ -338,6 +341,12 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
             B::West => vec![KeyCode::Delete],
+            _ => vec![],
+        },
+        Ctx::Welcome => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::Backspace],
+            B::North => vec![KeyCode::KeyB],
             _ => vec![],
         },
         Ctx::StartMenu => match button {
@@ -569,7 +578,7 @@ pub(super) fn translate(
     mut keyboard: MessageReader<KeyboardInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
-    (window, time, report): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>),
+    (window, time, report, welcome): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
 ) {
     let (p, s, battle, field, session, menu, launcher) = state;
     let pad = &mut *pad;
@@ -578,7 +587,8 @@ pub(super) fn translate(
     let read = |e: Entity| pad_is_read(e, controllers_ignored(), own_pad_only(), own);
     pad.connected = pads.iter().any(|(e, _)| read(e));
     // The report screen (RP-7) reads the controller as the start menu does: D-pad, A, B.
-    let ctx = if report.open { Ctx::StartMenu } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
+    // The report screen (RP-7) and Oak's welcome (S-3) take the keys over everything else.
+    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else { context(&p, &s, &battle, &field, &session, &menu, &launcher) };
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {

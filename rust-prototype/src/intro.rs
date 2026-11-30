@@ -19,6 +19,9 @@ pub struct Intro {
     pub shown: usize,
     /// "NEW NAME" (gOtherText_NewName).
     pub new_name: String,
+    /// The few words of strings.c the welcome shows, by label (gText_Boy, gText_Girl, gText_Yes, gText_No,
+    /// gText_YourName, gText_RivalsName).
+    pub words: BTreeMap<String, String>,
     /// Each text by its label, as the source writes it ("\n", "\p", "{PLAYER}", the closing "$").
     pub texts: BTreeMap<String, String>,
 }
@@ -38,6 +41,11 @@ impl Intro {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+    /// A word of strings.c by its label; the label itself when the import does not hold it (the tests check
+    /// every one the welcome uses is there).
+    pub fn word<'a>(&'a self, label: &'a str) -> &'a str {
+        self.words.get(label).map_or(label, String::as_str)
     }
     fn list(&self, who: Who) -> &[String] {
         match who {
@@ -88,6 +96,8 @@ mod tests {
         assert_eq!(i.menu(Who::Girl), ["NEW NAME", "RED", "FIRE", "OMI", "JODI"]);
         assert_eq!(i.menu(Who::Rival), ["NEW NAME", "GREEN", "GARY", "KAZ", "TORU"]);
         assert_eq!((i.names.boy.len(), i.names.girl.len()), (19, 19));
+        let words: Vec<&str> = ["gText_Boy", "gText_Girl", "gText_Yes", "gText_No", "gText_YourName", "gText_RivalsName"].map(|l| i.word(l)).to_vec();
+        assert_eq!(words, ["BOY", "GIRL", "YES", "NO", "YOUR NAME?", "RIVAL's NAME?"]);
         assert!(i.names.boy.iter().chain(&i.names.girl).chain(&i.names.rival).all(|n| n.chars().count() <= NAME_LENGTH));
     }
 

@@ -59,6 +59,10 @@ pub(super) struct LauncherSmoke {
     save2: Vec<u8>,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
+    /// Frames to hold before the next press on Oak's welcome (a picture waits for the stage to be drawn).
+    hold: u32,
+    /// The welcome's pictures already waited for.
+    waited: Vec<&'static str>,
 }
 
 impl LauncherSmoke {
@@ -82,6 +86,53 @@ impl LauncherSmoke {
     }
 }
 
+/// The check that Oak's welcome named the player and the rival.
+const WELCOME_NAMES: &str = "Oak's welcome names the player (typed) and the rival (GARY, the second preset)";
+
+/// One press on Oak's welcome every 12 frames: A through the pages; on the name entry A types the highlighted
+/// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes four pictures:
+/// the controls page, Oak with NIDORAN F, the name entry and the rival's menu, each once its stage is drawn.
+fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, pictures: bool, path: &std::path::Path) {
+    if sm.hold > 0 {
+        sm.hold -= 1;
+        return;
+    }
+    let rival_menu = matches!(w.asking(), Some(super::welcome::Ask::RivalMenu(_)));
+    let moment = if w.on_controls() {
+        Some("welcome-controls")
+    } else if w.nidoran_shown() {
+        Some("welcome-oak")
+    } else if w.entry.is_some() {
+        Some("welcome-name")
+    } else if rival_menu {
+        Some("welcome-rival")
+    } else {
+        None
+    };
+    if let Some(name) = moment.filter(|n| pictures && !sm.shots.iter().any(|s| s == &format!("{n}.png"))) {
+        if !sm.waited.contains(&name) {
+            // The portraits take a moment to draw: wait, then take it.
+            sm.waited.push(name);
+            sm.hold = 150;
+            return;
+        }
+        c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(format!("{name}.png"))));
+        sm.shots.push(format!("{name}.png"));
+        sm.hold = 10;
+        return;
+    }
+    if sm.t % 12 != 0 {
+        return;
+    }
+    let key = match &w.entry {
+        Some(e) if e.text.is_empty() => KeyCode::Space,
+        Some(_) => KeyCode::Enter,
+        None if rival_menu && w.cursor < 2 => KeyCode::ArrowDown,
+        None => KeyCode::Space,
+    };
+    keys.press(key);
+}
+
 /// Plays the keys and checks each step (PreUpdate, after the controller translation).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drive(
@@ -99,7 +150,7 @@ pub(super) fn drive(
         MessageWriter<bevy::window::CursorMoved>,
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
-    (texts, nodes, children, report): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>),
+    (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -146,9 +197,20 @@ pub(super) fn drive(
                 sm.next();
             }
         }
-        // Game A: a team, then SAVE from the start menu. SAVE proposes the first empty save, SAVE 1.
+        // Game A: Oak's welcome (NEW GAME is a Story game, S-3), then SAVE from the start menu (a Story game has no
+        // team yet; FireRed saves without one). SAVE proposes the first empty save, SAVE 1.
         1 | 6 => {
-            if session.state.party.is_empty() {
+            if let Some(w) = &welcome.welcome {
+                walk_welcome(sm, &mut c, &mut keys, w, sm.step == 1, &path);
+                return;
+            }
+            if sm.step == 1 && sm.t > 0 && !sm.checks.iter().any(|c| c["check"] == WELCOME_NAMES) {
+                let names = (session.state.player_name.clone(), session.state.rival_name.clone());
+                let ok = names.0.as_ref().is_some_and(|n| !n.is_empty() && n.chars().count() <= firered_native_prototype::intro::NAME_LENGTH)
+                    && names.1.as_deref() == Some("GARY");
+                sm.check(WELCOME_NAMES, ok, format!("{names:?}"));
+            }
+            if session.state.play() == firered_native_prototype::core::Play::Free && session.state.party.is_empty() {
                 if sm.t % 30 == 0 {
                     keys.press(KeyCode::Digit1);
                 }

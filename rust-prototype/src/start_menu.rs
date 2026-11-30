@@ -911,18 +911,23 @@ pub(super) fn portraits_for_team(
     sheet: Res<super::style_sheet::StyleSheet>,
     (mut portraits, catalog, mut images, parts_q): (ResMut<portraits::Portraits>, Option<Res<models::Catalog>>, ResMut<Assets<Image>>, Query<Entity, With<portraits::PortraitPart>>),
     server: Res<AssetServer>,
+    welcome: Res<super::welcome_screen::WelcomeScreen>,
 ) {
     if sheet.active() {
         return;
     }
-    // By kind, whatever the player named them (a nickname is not a model).
-    let keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+    // By kind, whatever the player named them (a nickname is not a model); then, while Oak's welcome is up, OAK and
+    // NIDORAN F (S-3), drawn with the set.
+    let mut keys: Vec<String> = session.state.party.iter().map(|m| models::species_key(&session.data, m.species)).collect();
+    let extra = welcome.stage_keys(catalog.as_deref());
+    keys.extend(extra.iter().cloned());
     // Drawn once even with no team yet: RED's picture for the Trainer Card comes with the set.
     if keys == menu.portrait_keys && menu.portraits_drawn && !portraits.redraw {
         return;
     }
     let Some(catalog) = catalog else { return };
-    portraits.draw(&mut c, &mut images, &server, &catalog, &keys, &parts_q);
+    let team = keys.len() - extra.len();
+    portraits.draw_with(&mut c, &mut images, &server, &catalog, &keys[..team], &extra, &parts_q);
     menu.portrait_keys = keys;
     menu.portraits_drawn = true;
 }

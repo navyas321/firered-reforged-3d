@@ -72,7 +72,9 @@ pub struct Welcome {
     stage: Stage,
     /// The line up now, and the pages still to come before the next step.
     pub line: String,
-    queue: VecDeque<String>,
+    queue: VecDeque<(&'static str, String)>,
+    /// The text the line up is a page of (its label).
+    said: &'static str,
     /// The highlighted answer of the question up (0 the first).
     pub cursor: usize,
     /// The open name entry, when a name is being typed.
@@ -93,6 +95,7 @@ impl Welcome {
             stage: Stage::Controls,
             line: String::new(),
             queue: VecDeque::new(),
+            said: "",
             cursor: 0,
             entry: None,
             gender: Who::Boy,
@@ -109,6 +112,45 @@ impl Welcome {
     pub fn done(&self) -> bool {
         self.stage == Stage::Done
     }
+    /// FireRed's texts and words (the screen's controls page and answers).
+    pub fn intro(&self) -> &Intro {
+        &self.intro
+    }
+    /// The naming screen's title while a name is typed (gText_YourName, gText_RivalsName).
+    pub fn entry_title(&self) -> Option<&str> {
+        match self.stage {
+            Stage::TypingPlayer => Some(self.intro.word("gText_YourName")),
+            Stage::TypingRival => Some(self.intro.word("gText_RivalsName")),
+            _ => None,
+        }
+    }
+    /// The answers of the question up, in FireRed's words (BOY / GIRL, YES / NO, the rival's menu).
+    pub fn answers(&self) -> Vec<String> {
+        match self.asking() {
+            Some(Ask::Gender) => vec![self.intro.word("gText_Boy").into(), self.intro.word("gText_Girl").into()],
+            Some(Ask::YesNo) => vec![self.intro.word("gText_Yes").into(), self.intro.word("gText_No").into()],
+            Some(Ask::RivalMenu(items)) => items,
+            None => vec![],
+        }
+    }
+    /// Oak is on the stage, from his first line to the last (the screen shows him).
+    pub fn oak_shown(&self) -> bool {
+        !matches!(self.stage, Stage::Controls | Stage::Adventure(_) | Stage::Done)
+    }
+    /// NIDORAN F is out of its ball: from IsInhabitedFarAndWide to the end of IStudyPokemon (FireRed releases it
+    /// after ThisWorld and returns it after IStudyPokemon, oak_speech.c 1155-1222).
+    pub fn nidoran_shown(&self) -> bool {
+        matches!(self.said, "gOakSpeech_Text_IsInhabitedFarAndWide" | "gOakSpeech_Text_IStudyPokemon")
+    }
+    /// The highlighted answer as a click would choose it (the screen's mouse): `i` of the answers.
+    pub fn choose(&mut self, i: usize) -> Result<(), String> {
+        if self.asking().is_none() || i >= self.answers().len() {
+            return Ok(());
+        }
+        self.cursor = i;
+        self.answer(i)
+    }
+
     /// The question up now with the line.
     pub fn asking(&self) -> Option<Ask> {
         match self.stage {
@@ -118,15 +160,19 @@ impl Welcome {
             _ => None,
         }
     }
-    fn say(&mut self, labels: &[&str]) -> Result<(), String> {
+    fn say(&mut self, labels: &[&'static str]) -> Result<(), String> {
         let (player, rival) = (self.player.clone(), self.rival.clone());
         let mut pages = Vec::new();
         for label in labels {
-            pages.extend(self.intro.pages(label, &player, &rival)?);
+            pages.extend(self.intro.pages(label, &player, &rival)?.into_iter().map(|p| (*label, p)));
         }
         self.queue = pages.into();
-        self.line = self.queue.pop_front().unwrap_or_default();
+        self.turn_page();
         Ok(())
+    }
+    fn turn_page(&mut self) {
+        let (said, line) = self.queue.pop_front().unwrap_or_default();
+        (self.said, self.line) = (said, line);
     }
     fn go(&mut self, stage: Stage) -> Result<(), String> {
         self.stage = stage;
@@ -193,10 +239,8 @@ impl Welcome {
             return Ok(());
         }
         match key {
-            Key::A => match self.queue.pop_front() {
-                Some(page) => self.line = page,
-                None => self.next()?,
-            },
+            Key::A if self.queue.is_empty() => self.next()?,
+            Key::A => self.turn_page(),
             Key::B => {
                 if let Stage::Adventure(n) = self.stage {
                     if n > 0 {
@@ -269,8 +313,13 @@ mod tests {
         w.press(Key::A).unwrap();
         w.press(Key::B).unwrap();
         assert!(w.line.starts_with("In the world"), "B goes back a page");
-        read_on(&mut w);
-        assert!(w.entry.is_some(), "straight to the name entry: {}", w.line);
+        let mut seen = Vec::new();
+        while w.entry.is_none() {
+            seen.push((w.oak_shown(), w.nidoran_shown()));
+            w.press(Key::A).unwrap();
+        }
+        assert!(seen.contains(&(true, true)) && seen.contains(&(true, false)), "Oak, then NIDORAN F out and back");
+        assert!(!seen.iter().any(|&(oak, nido)| nido && !oak));
         assert_eq!(w.gender, Who::Boy);
         type_name(&mut w, "FIRE");
         assert_eq!((w.player.as_str(), w.asking()), ("FIRE", Some(Ask::YesNo)), "a one-page line: YES / NO with it");

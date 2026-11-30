@@ -218,7 +218,7 @@ pub(super) fn can_open(
 /// The name entry's presses this frame. Typed characters come from the keyboard's own events, so the
 /// controller's A (which arrives as Space) types the highlighted key while the keyboard's Space types a
 /// space. Backspace or B deletes, Enter or Menu finishes, Esc leaves, PageDown or Y changes the page.
-fn name_presses(keys: &ButtonInput<KeyCode>, typed: &[KeyboardInput]) -> Vec<name_entry::Press> {
+pub(super) fn name_presses(keys: &ButtonInput<KeyCode>, typed: &[KeyboardInput]) -> Vec<name_entry::Press> {
     use name_entry::Press as N;
     let mut out = Vec::new();
     let real: Vec<KeyCode> = typed.iter().filter(|e| e.state.is_pressed()).map(|e| e.key_code).collect();

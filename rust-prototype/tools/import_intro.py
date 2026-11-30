@@ -1,6 +1,6 @@
 """Import Oak's welcome from the pinned source (0.10.0 S-3, Y-4 to Y-6): its texts (data/text/new_game_intro.inc)
 and FireRed's preset names (src/oak_speech.c sMaleNameChoices, sFemaleNameChoices, sRivalNameChoices, the FIRERED
-branch), into data/intro.json. Texts are kept as the source writes them ("\\n", "\\p", "{PLAYER}", the closing
+branch), and the few words of src/strings.c the welcome shows (BOY, GIRL, the naming screen's titles), into data/intro.json. Texts are kept as the source writes them ("\\n", "\\p", "{PLAYER}", the closing
 "$"); the game reads them as it reads the scripts' texts. Nothing is typed in by hand."""
 import hashlib
 import json
@@ -52,6 +52,18 @@ def name_list(src, array, words):
 
 inc = texts(read('data/text/new_game_intro.inc'))
 src = read('src/oak_speech.c')
+strings = read('src/strings.c')
+
+
+def word(label):
+    """One of strings.c's `const u8 label[] = _("...");` words."""
+    m = re.search(r'const u8 ' + label + r'\[\]\s*=\s*_\("(.*?)"\);', strings)
+    assert m, label
+    return m.group(1)
+
+
+# BOY / GIRL (AskPlayerGender's menu), YES / NO and the naming screen's titles (naming_screen.c).
+words = {label: word(label) for label in ['gText_Boy', 'gText_Girl', 'gText_Yes', 'gText_No', 'gText_YourName', 'gText_RivalsName']}
 names = {
     'boy': name_list(src, 'sMaleNameChoices', inc),
     'girl': name_list(src, 'sFemaleNameChoices', inc),
@@ -64,7 +76,7 @@ assert names['girl'][:4] == ['RED', 'FIRE', 'OMI', 'JODI'], names['girl']
 assert names['rival'] == ['GREEN', 'GARY', 'KAZ', 'TORU'], names['rival']
 wanted = [k for k in inc if k.startswith(('gOakSpeech_Text_', 'gPikachuIntro_Text_', 'gControlsGuide_Text_'))]
 wanted += ['gOtherText_NewName']
-out = dict(revision=REV, names=names, shown=shown, new_name=inc['gOtherText_NewName'].rstrip('$'),
+out = dict(revision=REV, names=names, shown=shown, new_name=inc['gOtherText_NewName'].rstrip('$'), words=words,
            texts={k: inc[k] for k in sorted(wanted)})
 (ROOT / 'data/intro.json').write_text(json.dumps(out, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
 (ROOT / 'data/intro-provenance.json').write_text(
