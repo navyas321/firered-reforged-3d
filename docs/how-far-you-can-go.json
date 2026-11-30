@@ -25,7 +25,7 @@
   },
   {
     "area": "Route 22",
-    "buildings": "None",
+    "buildings": "Yes",
     "lets_go_scenery": "Not yet",
     "story": "Not yet",
     "walk_around": "Yes",

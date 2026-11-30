@@ -18,7 +18,7 @@ const AREAS: [(&str, &[&str]); 11] = [
     ("Pallet Town", &["pallet", "home", "bedroom", "rival_home", "lab"]),
     ("Route 1", &["route1"]),
     ("Viridian City", &["viridian", "viridian_*"]),
-    ("Route 22", &["route22"]),
+    ("Route 22", &["route22", "route22_*"]),
     ("Route 2", &["route2", "route2_*"]),
     ("Viridian Forest", &["viridian_forest"]),
     ("Pewter City", &["pewter", "pewter_*"]),
