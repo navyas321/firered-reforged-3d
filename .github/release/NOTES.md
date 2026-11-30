@@ -6,12 +6,37 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.7.6
+### What's new in 0.8.0: FireRed's moves
+
+- **Battles run on a new engine that plays FireRed's own battle scripts, and every one of FireRed's 354 moves works.** Until now the game knew 52 moves. Your Pokémon learn FireRed's moves at FireRed's levels, wild Pokémon and trainers use them, and each move does what it does in FireRed, compared move by move against the original game's own code. A move your Pokémon should have learned earlier is offered at its next level-up, and from REMEMBER MOVES on its Summary.
+- **MODERN BATTLES.** The rule that was called PHYSICAL / SPECIAL is now MODERN BATTLES and does more. ON (it is on in the Modern rules): battles follow today's games. Each move is physical or special by itself, critical hits do one and a half times the damage, burn, paralysis and the other conditions do what they do today, the type chart is today's and has the FAIRY type, and Pokémon and moves have today's numbers. OFF (FireRed original): battles play as the 2004 game did.
+- **Newer moves under MODERN BATTLES.** The first 151 Pokémon learn by Let's Go's lists: FireRed's moves and 28 newer ones (AIR SLASH, DARK PULSE, DAZZLING GLEAM, FLARE BLITZ, MOONBLAST, PLAY ROUGH, STEALTH ROCK, U-TURN and the rest), at the levels Let's Go gives them. Switch MODERN BATTLES off and a newer move stays with your Pokémon but cannot be chosen.
+- **Your screens show the rules you play.** The Summary and the moves screen show a Pokémon's types and a move's type, power and accuracy as the battle uses them.
+- **A battle begins and ends in FireRed's own words:** "RIVAL BLUE would like to battle!", "Wild PIDGEY appeared!", "Foe WEEDLE fainted!", the EXP. Points and level lines, the trainer's last words and your prize money, and PROF. OAK's lessons in your first battle.
+- **Held items work in battle.** A Pokémon holding a berry eats it when it should, and the other held items do their part, your Pokémon's and trainers' alike.
+- **EXP. SHARE is a setting** under OPTION, RULES. ON (Modern): Pokémon in your team that did not battle get half the experience. OFF (FireRed original): only a Pokémon holding the EXP. SHARE item, as in FireRed.
+- **On a controller, LB now runs from a wild battle and RB throws a Poké Ball.** They were the other way round. The keyboard keys are unchanged.
+- **Fixed: trees no longer change as you cross from one area into the next.**
+- **Fixed: MEOWTH's eyes.** 0.7.6 said they were put right, but the correction did not reach that version's Setup and one eye stayed half shut. It does now: Setup makes the Pokémon models again when you update.
+- **Fixed: on a turn in which a Pokémon faints, poison, burn, weather and the like still act on the one left standing,** as in FireRed.
+
+**If you play with the Modern rules:** your Pokémon's stats and some moves' power and accuracy change with this version, because they are today's numbers now. Nothing is lost: switch MODERN BATTLES off and they are the 2004 numbers again.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup makes the Pokémon models again from your Let's Go files, which takes a few minutes.
+
+**Not yet:**
+- Wild battles past Route 4. The Pokémon you meet up to Route 4 can battle (55 kinds); the others need their abilities first, which come next.
+- Under MODERN BATTLES a move's PP is still FireRed's.
+- Moves that only Pokémon from later regions learn.
+- Items from your BAG in battle, other than the POKé BALL.
+- Move animations and battle sound effects; two-against-two battles.
+
+### In 0.7.6: every town reads as it plays, and people look like themselves
 
 - **Every town and route reads the way it plays.** What 0.7.4 did for Pallet Town and Route 1 now holds from Viridian City on: where something stops you, something stands there (a tree, undergrowth or stone, never open-looking ground); every building has its doorway on the tile you walk in by, one opening for one doorway, and gates and cave mouths sit in a porch; ledges show a lip from above.
 - **People look like themselves.** Mom, the nurses, clerks, trainers and townspeople are drawn with Let's Go's own model of each.
 - **Everyone stands on the ground.** All 151 Pokémon and every person were measured against the floor they stand on, and none is sunk.
-- **GASTLY and MEOWTH have their eyes.** GASTLY showed no face at all, in battle and in its pictures.
+- **GASTLY has its eyes.** GASTLY showed no face at all, in battle and in its pictures. MEOWTH's eyes were meant to be put right too, but that correction did not reach this version's Setup: one of its eyes is still half shut, as in 0.7.5. It comes with 0.8.0.
 - **Nineteen Pokémon move as they should.** CATERPIE, BUTTERFREE, WEEDLE, KAKUNA, BEEDRILL, GLOOM, VENONAT, MACHAMP, MUK, GASTLY, VOLTORB, KOFFING, STARYU, STARMIE, KABUTO and KABUTOPS played every animation one off: they stood in their landing pose, attacked when they were hurt and winced when they fainted. METAPOD, MR. MIME and DITTO stood the same way for everything.
 - **Fixed: MAGNEMITE had no picture in the menus.** Every Pokémon's portrait is drawn, and a portrait shows the Pokémon at the moment its face is most level.
 - **The POKéDEX shows each Pokémon whole and in the middle.** The turning model was small and off to one side for many, and MAGNEMITE, BUTTERFREE and BEEDRILL were cut by the edge. Now none is cut at any moment of its turn, and the model moves as it turns.

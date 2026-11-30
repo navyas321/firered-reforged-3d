@@ -111,6 +111,10 @@ def stage_game(version):
     (game / 'data').mkdir()
     for f in (OUTPUT / 'data').glob('*.json'):
         shutil.copy2(f, game / 'data' / f.name)
+    # The files the game cannot start without (E-1d, D-370: every battle is the engine's, on battle_all.json).
+    lost = [n for n in ('world.json', 'battle_all.json') if not (game / 'data' / n).is_file()]
+    if lost:
+        raise SystemExit(f'make_payload: output/data lacks {lost}: the game cannot start without them')
     for name in sorted(SHIPPED_ASSETS):
         if not (OUTPUT / 'assets' / name).is_dir():
             raise SystemExit(f'output/assets/{name} is missing')
@@ -155,15 +159,35 @@ def gba_audio_checkout():
     return ref
 
 
+def letsgo_files():
+    """Every file of the Let's Go import that travels in Setup: the repository's own files in tools/letsgo (git's list,
+    so a data file a script reads from beside itself, such as the fine-tune table model_tuning.json, cannot be left
+    out by a name or a pattern), but not the Blender preview scripts (render_*), which are not part of the import.
+    0.7.6 copied only *.py and Setup's import ran without the table (BL-3135)."""
+    out = subprocess.run(['git', '-C', str(PROTO), 'ls-files', '--', 'tools/letsgo'], capture_output=True, text=True, check=True).stdout
+    files = [PROTO / line for line in out.splitlines() if line and '/' not in line[len('tools/letsgo/'):]]
+    files = [f for f in files if not f.name.startswith('render_')]
+    if not any(f.name == 'import_all.py' for f in files):
+        raise SystemExit('make_payload: git lists no tools/letsgo/import_all.py: run from the repository')
+    return sorted(files)
+
+
 def stage_import_tools():
     repo = STAGE / 'importer' / 'repo'
     tools = repo / 'rust-prototype' / 'tools'
     (tools / 'letsgo').mkdir(parents=True)
     for name in ('import_battle_art.py', 'import_music.py'):
         shutil.copy2(PROTO / 'tools' / name, tools / name)
-    for f in (PROTO / 'tools' / 'letsgo').glob('*.py'):
-        if not f.name.startswith('render_'):  # Blender preview scripts, not part of the import
-            shutil.copy2(f, tools / 'letsgo' / f.name)
+    wanted = letsgo_files()
+    for f in wanted:
+        shutil.copy2(f, tools / 'letsgo' / f.name)
+    # The staged folder holds every one of them (BL-3135): a Setup whose import lacks a file it reads is not made.
+    staged = {f.name for f in (tools / 'letsgo').iterdir() if f.is_file()}
+    lost = sorted(f.name for f in wanted if f.name not in staged)
+    if lost:
+        raise SystemExit(f'make_payload: the import tools lack {lost}')
+    log(f'import tools: {len(wanted)} files of tools/letsgo, the data files among them: '
+        + ', '.join(f.name for f in wanted if f.suffix != '.py'))
     # The people importer takes who is drawn by which Let's Go pack from the people table (BL-3109, PM-2).
     shutil.copy2(PROTO / 'people-models.json', repo / 'rust-prototype' / 'people-models.json')
     data = repo / 'rust-prototype' / 'data'
@@ -318,6 +342,32 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
 
+SHOWDOWN = PROTO / 'reference' / 'pokemon-showdown'
+
+
+def showdown_revision():
+    """The pinned Pokemon Showdown commit Modern's tables are made from (tools/fetch-modern.ps1's $revision)."""
+    for line in (PROTO / 'tools' / 'fetch-modern.ps1').read_text(encoding='utf-8').splitlines():
+        if line.strip().startswith('$revision ='):
+            return line.split("'")[1]
+    raise SystemExit('make_payload: no $revision in tools/fetch-modern.ps1')
+
+
+def showdown_notice(lic):
+    """Modern's tables (data/modern.json, made at build time from Pokemon Showdown's data, MIT) ship with the game, so
+    Showdown's notice travels with them, copied from its LICENSE at the pinned commit (the planning session's ruling
+    before 0.8.0's tag). A payload that stages data/modern.json without it is not made. Returns the notices' row."""
+    if not (STAGE / 'game' / 'data' / 'modern.json').exists():
+        return ''
+    src = SHOWDOWN / 'LICENSE'
+    if not src.is_file():
+        raise SystemExit(f'make_payload: data/modern.json is staged but {src} is missing (tools/fetch-modern.ps1 fetches it)')
+    shutil.copy2(src, lic / 'pokemon-showdown-LICENSE.txt')
+    return (f"Pokemon Showdown {showdown_revision()[:12]}         MIT                 pokemon-showdown-LICENSE.txt (Modern's\n"
+            "                                                            numbers in data/modern.json are made\n"
+            "                                                            from its data)\n")
+
+
 def write_notices():
     """Licences and notices travel WITH the game (game/licenses), so players keep them after the
     import tools' temporary folder is gone; the GPL audio library's full source is included."""
@@ -346,6 +396,7 @@ def write_notices():
         + ' '.join('core/' + s for s in GBA_AUDIO_SOURCES) + ' -o src/gba_audio/_native-local.pyd\n',
         encoding='utf-8')
     crates = rust_notices(lic)
+    showdown = showdown_notice(lic)
     mingw_notices(lic)
     text = f"""FireRed Reforged 3D - third-party components
 
@@ -356,7 +407,7 @@ numpy, pillow, lz4, texture2ddecoder    see their files     numpy-*, pillow-*, l
 gba-audio-tools {GBA_AUDIO[1][:12]}       GPL-3.0-or-later    gba-audio-tools-source/ (full source of the
                                                             library setup runs to record the music)
 hactool 1.4.0                           ISC                 hactool-LICENSE.txt
-{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
+{showdown}{crates} Rust crates (Bevy, egui, ...)     MIT / Apache-2.0 /  rust-crates.txt (every crate in the game
                                         Zlib / BSD / ...    and in setup, with its licence text)
 MinGW-w64 runtime DLLs                  GPL-3.0 + GCC       mingw-runtime/ (versions and texts)
                                         Runtime Exception,

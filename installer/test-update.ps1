@@ -14,10 +14,15 @@ param(
 #   -> the new game's data check -> uninstall. Exit code 1 on any failed check.
 # Hidden and silent: every program is started without a window. ASCII only (PowerShell 5.1 reads cp1252).
 $ErrorActionPreference = 'Stop'
+# The machine lock (LG-19, rust-prototype/tools/pc-lock.ps1): an update test is one heavy job; it waits while another
+# session's smoke set, import or Setup test holds the slot (CI skips the lock). Taken before the mutex below, so a
+# second test waits instead of stopping.
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'rust-prototype/tools/pc-lock.ps1')
+$pcLock = Enter-PcLock -Slot heavy -Job 'installer/test-update.ps1'
 # Shares the setup test's lock: both use the one Add/Remove Programs entry.
 $lock = New-Object System.Threading.Mutex($false, 'Local\FireRedReforged3D-setup-test')
 try { $held = $lock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $held = $true }
-if (-not $held) { Write-Host 'Another setup test is running; try again when it has finished.'; exit 1 }
+if (-not $held) { Write-Host 'Another setup test is running; try again when it has finished.'; Exit-PcLock $pcLock; exit 1 }
 $Setup = (Resolve-Path $Setup).Path
 $Previous = (Resolve-Path $Previous).Path
 $root = Join-Path ([IO.Path]::GetTempPath()) ('fr3d-update-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -74,6 +79,8 @@ function Get-Sum([string]$Path) {
 }
 
 try {
+    # Free commit, free disk and the two Setup files, before anything starts (LG-19).
+    Assert-PcPreflight -Path ([IO.Path]::GetTempPath()) -Files @($Setup, $Previous)
     $state = Join-Path $dir 'native-state.json'
     $ini = Join-Path $dir 'config.ini'
 
@@ -147,6 +154,7 @@ try {
     foreach ($i in 1..30) { if (-not (Test-Path $dir)) { $gone = $true; break }; Start-Sleep -Milliseconds 500 }  # fg-wait-ok
     Test-Check 'uninstall removed the folder' $gone
 } finally {
+    Exit-PcLock $pcLock
     cmd.exe /c "reg.exe delete `"$regKey`" /f >nul 2>&1"
     if ($hadEntry) {
         cmd.exe /c "reg.exe import `"$regBackup`" >nul 2>&1"

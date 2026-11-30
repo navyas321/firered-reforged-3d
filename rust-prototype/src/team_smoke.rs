@@ -591,7 +591,7 @@ pub(super) fn drive(
         }
         // REMEMBER MOVES (BL-3012): a move the Pokemon forgot is listed; A learns it into a free slot.
         150 => {
-            let runnable = battle_screen::runnable_moves(&session.data, &fight.data);
+            let runnable = battle_screen::runnable_moves(&session.data, &fight.data, session.state.rules().split);
             let slot = team.cursor;
             let ids = &session.data.ids;
             let pick = ["MOVE_VINE_WHIP", "MOVE_EMBER", "MOVE_WATER_GUN", "MOVE_GUST"].iter().map(|n| ids[*n]).find(|m| runnable.contains(m) && !session.state.party[slot].moves.contains(m)).unwrap_or(0);
@@ -826,7 +826,13 @@ pub(super) fn drive(
         75 => {
             keys.press(KeyCode::Space);
             sm.step = 76;
+            sm.step_frames = 0;
             sm.wait = 20;
+        }
+        // BL-3132: RED's picture is drawn when his portrait is ready (portraits.rs, on its own time): wait for it
+        // (capped, as step 89 waits for the POKeDEX's model), never a fixed frame count.
+        76 if !card.shown.picture && !sm.no_models && sm.step_frames < 600 => {
+            sm.step_frames += 1;
         }
         76 => {
             let rows = &card.shown.rows;
@@ -1099,7 +1105,12 @@ pub(super) fn drive(
             fight.evolve_after.push(slot);
             sm.step_frames = slot as u32;
             sm.step = 121;
-            sm.wait = 30;
+            sm.wait = 1;
+        }
+        // BL-3132: the scene runs on real time (HOLD_SECS, then the change), so wait for it to start, never a
+        // frame count: 30 frames outlasted the 1.5 s hold below 20 frames a second (seen: 13 a second under load).
+        121 if evo.run.is_none() && sm.frames < 15_000 => {
+            sm.wait = 1;
         }
         121 => {
             let ok = matches!(evo.run.as_ref().map(|r| r.phase), Some(evolution_screen::Phase::Hold(_))) && evo.shown.line.ends_with("is evolving!");

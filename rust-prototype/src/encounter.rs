@@ -176,7 +176,7 @@ pub fn create_land_mon(
             break p;
         }
     };
-    crate::core::Pokemon::create(
+    let mut mon = crate::core::Pokemon::create(
         data,
         &mut state.rng,
         species,
@@ -185,7 +185,30 @@ pub fn create_land_mon(
         Some(personality),
         crate::core::OtId::Player,
         state.trainer_id,
-    )
+    )?;
+    owe_unclaimed_moves(data, &mut mon, state.rules().split);
+    Ok(mon)
+}
+
+/// E-1c (D-362 point 2, D-364 point 6): a wild Pokemon has FireRed's own moves (GiveMonInitialMoveset); when one of them
+/// is not open yet (the engine does not claim it under the rules, `split`: MODERN BATTLES) it knows the last four OPEN
+/// moves of its level-up list instead, and the unopened one is owed (D-57), offered once it opens, so the Pokemon can
+/// always battle and be caught. Without the engine's data, nothing changes.
+pub fn owe_unclaimed_moves(data: &crate::core::Data, mon: &mut crate::core::Pokemon, split: bool) {
+    let Some(all) = crate::engine::active() else { return };
+    let open = |m: u16| data.ids.iter().find(|(k, v)| **v == m && k.starts_with("MOVE_")).is_some_and(|(k, _)| crate::engine::claims(all, k, split));
+    if mon.moves.iter().all(|&m| m == 0 || open(m)) {
+        return;
+    }
+    for m in mon.moves {
+        if m != 0 && !open(m) && !mon.owed_moves.iter().any(|&[o, _]| o == m) {
+            mon.owed_moves.push([m, u16::from(mon.level)]);
+        }
+    }
+    mon.moves = data.initial_moves_where(mon.species, mon.level, open);
+    for i in 0..4 {
+        mon.pp[i] = data.moves.get(&mon.moves[i]).filter(|_| mon.moves[i] != 0).map_or(0, |mv| mv.pp);
+    }
 }
 
 impl EncounterState {

@@ -19,6 +19,10 @@ KINDS = ('eye_rest_translate', 'eye_pair_step')
 
 def load(path=TABLE):
     if not os.path.exists(path):
+        # The table travels beside this script: an import without it would leave out every correction without a
+        # word (0.7.6's Setup did, BL-3135), so the table's own place must hold it.
+        if path == TABLE:
+            raise FileNotFoundError('model_tuning: the fine-tune table is missing: %s' % path)
         return []
     with open(path, encoding='utf-8') as f:
         rows = json.load(f).get('rows', [])

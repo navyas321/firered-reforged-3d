@@ -354,6 +354,87 @@ pub fn hole_fill(holes: &[bool], cols: usize, rows: usize) -> Vec<bool> {
     out
 }
 
+/// How far the border fill reaches past the nearest map in view (tiles; S2, SW-5).
+pub const FILL: i32 = 8;
+
+/// Which of the kit's tree kinds stands for the tree block anchored at (x, z) of a map, and its seed (yaw and size
+/// jitter): kinds mixed by cell so a row is not one tree repeated (LS-14).
+pub fn kit_tree(x: i32, z: i32, kinds: usize) -> (usize, usize) {
+    let seed = (x * 31 + z * 17).unsigned_abs() as usize;
+    (seed, (seed / 7 + (x / 2 * 3 + z / 2).unsigned_abs() as usize) % kinds.max(1))
+}
+
+/// One cell of the border fill (S2, SW-5): `at` in the frame the maps are placed in; `owner` the index in `around`
+/// of the map whose border pattern it shows, `local` the cell in that map's frame; `tree` (seed, kind) when a kit tree
+/// stands on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillCell {
+    pub at: (i32, i32),
+    pub owner: usize,
+    pub local: (i32, i32),
+    pub tree: Option<(usize, usize)>,
+}
+
+/// The border fill around the maps drawn (`drawn`, ids): every cell outside them, out to `FILL` from the nearest,
+/// and what it shows. `around` (id, offset) holds the drawn maps and the ring of maps just past them, placed in one
+/// frame; `modelled(id)`: the map is drawn by Let's Go's own area model, which has land of its own past its edge (no
+/// trees in its fill); `kinds`: how many kit tree kinds there are.
+///
+/// D-347 (SW-5): what a cell shows never depends on which map is current. A cell is the map's it lies in (one of
+/// `around` not drawn: its border pattern stands in for it), else the nearer map's, by straight-line distance to the
+/// map's edge, and between maps equally near the one whose id sorts first; never the current map's for being
+/// current. The pattern, and the kind and jitter of a tree on it, go by the owner's own cells (its border pattern
+/// repeats from its corner, as in FireRed), never by the frame the maps happen to be placed in.
+pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], around: &[(String, bevy::math::Vec3)], modelled: &dyn Fn(&str) -> bool, kinds: usize) -> Vec<FillCell> {
+    type Rect<'a> = (usize, &'a Map, i32, i32, i32, i32);
+    let rects: Vec<Rect> = around
+        .iter()
+        .enumerate()
+        .map(|(i, (id, o))| {
+            let m = world.map(id);
+            (i, m, o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
+        })
+        .filter(|r| !r.1.indoor && r.1.border.len() == 4)
+        .collect();
+    let shown: Vec<&Rect> = rects.iter().filter(|r| drawn.contains(&r.1.id)).collect();
+    let mut out = Vec::new();
+    if shown.is_empty() {
+        return out;
+    }
+    let lo = (shown.iter().map(|r| r.2).min().unwrap() - FILL, shown.iter().map(|r| r.3).min().unwrap() - FILL);
+    let hi = (shown.iter().map(|r| r.2 + r.4).max().unwrap() + FILL, shown.iter().map(|r| r.3 + r.5).max().unwrap() + FILL);
+    let inside = |x: i32, z: i32| around.iter().any(|(id, o)| {
+        let m = world.map(id);
+        let (lx, lz) = (x - o.x.round() as i32, z - o.z.round() as i32);
+        drawn.contains(id) && lx >= 0 && lz >= 0 && lx < m.width() as i32 && lz < m.height() as i32
+    });
+    for z in lo.1..hi.1 {
+        for x in lo.0..hi.0 {
+            if inside(x, z) {
+                continue;
+            }
+            // How far the cell is past a map's edge, along each axis (0 inside it).
+            let gap = |r: &Rect| ((r.2 - x).max(x - (r.2 + r.4 - 1)).max(0), (r.3 - z).max(z - (r.3 + r.5 - 1)).max(0));
+            // The fill reaches as far as it did: `FILL` past the nearest map drawn.
+            if shown.iter().all(|r| gap(r).0.max(gap(r).1) > FILL) {
+                continue;
+            }
+            let Some(r) = rects.iter().min_by_key(|r| {
+                let (dx, dz) = gap(r);
+                (dx * dx + dz * dz, r.1.id.as_str())
+            }) else {
+                continue;
+            };
+            let (i, m, ox, oz, _, _) = *r;
+            let (lx, lz) = (x - ox, z - oz);
+            let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
+            let tree = (!modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
+            out.push(FillCell { at: (x, z), owner: i, local: (lx, lz), tree });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,6 +736,103 @@ mod tests {
         let f = fillers(&m, &|_, _| 0., false, &[], false);
         assert_eq!(f[0], (Cell(0, 0), Filler::Fence { along_x: true }));
         assert_eq!(f.last().copied(), Some((Cell(2, 2), Filler::Fence { along_x: false })));
+    }
+
+    /// D-347 (SW-5, SW-10): what a cell shows never depends on where the player stands. For every pair of adjoining
+    /// outdoor maps, the pieces drawn on the cells within the fill's reach of either map (both maps, the maps beside
+    /// them, the border fill) are the same computed with either one as the current map: each map's ground and kit
+    /// trees, and each fill cell's owner, tree, kind, place, height and jitter. Prints the count of differing pieces
+    /// per pair; all must be zero. No window: the same rules presentation.rs draws from.
+    #[test]
+    fn every_border_shows_the_same_from_either_side() {
+        use crate::presentation::{in_view, neighbourhood};
+        use std::collections::BTreeSet;
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        const KINDS: usize = 3;
+        // A height per map that tells the maps apart (the real ones come from the import; only whose it is matters).
+        let height = |id: &str| id.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 1000;
+        type Piece = (i32, i32, &'static str, String, u32, usize);
+        // Every piece the view from `current` draws, in `current`'s frame, keyed by the cell it stands on.
+        let view = |current: &str| -> Vec<Piece> {
+            let (maps, around) = in_view(&world, current);
+            let drawn: Vec<String> = maps.iter().map(|(id, _)| id.clone()).collect();
+            let mut out = Vec::new();
+            for (id, o) in &maps {
+                let m = world.map(id);
+                let (ox, oz) = (o.x.round() as i32, o.z.round() as i32);
+                for z in 0..m.height() as i32 {
+                    for x in 0..m.width() as i32 {
+                        out.push((ox + x, oz + z, "ground", id.clone(), height(id), 0));
+                        if let Some((tx, tz)) = tree_spot(m, x, z, true) {
+                            let (seed, kind) = kit_tree(x, z, KINDS);
+                            let spot = format!("kit tree {kind} at {:.2},{:.2}", ox as f32 + tx, oz as f32 + tz);
+                            out.push((ox + x, oz + z, "tree", spot, height(id), seed % 60));
+                        }
+                    }
+                }
+            }
+            for f in border_cells(&world, &drawn, &around, &|_| false, KINDS) {
+                let owner = around[f.owner].0.as_str();
+                out.push((f.at.0, f.at.1, "fill", owner.to_string(), height(owner), 0));
+                if let Some((seed, kind)) = f.tree {
+                    out.push((f.at.0, f.at.1, "tree", format!("kit tree {kind} at {:.2},{:.2}", f.at.0 as f32 + 0.5, f.at.1 as f32 + 0.5), height(owner), seed % 60));
+                }
+            }
+            out
+        };
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            for c in &m.connections {
+                let pair = if m.id < c.map { (m.id.clone(), c.map.clone()) } else { (c.map.clone(), m.id.clone()) };
+                if !world.map(&c.map).indoor && !pairs.contains(&pair) {
+                    pairs.push(pair);
+                }
+            }
+        }
+        assert!(pairs.len() > 20, "the world data has its outdoor connections ({})", pairs.len());
+        let mut report = Vec::new();
+        let mut total = 0;
+        for (a, b) in &pairs {
+            // B's corner in A's frame, and the cells both views must agree on: within the fill's reach of A or B.
+            let (_, bo) = neighbourhood(&world, a, 1).into_iter().find(|(id, _)| id == b).unwrap();
+            let (bx, bz) = (bo.x.round() as i32, bo.z.round() as i32);
+            let (ma, mb) = (world.map(a), world.map(b));
+            let near = |x: i32, z: i32, ox: i32, oz: i32, m: &Map| {
+                let dx = (ox - x).max(x - (ox + m.width() as i32 - 1)).max(0);
+                let dz = (oz - z).max(z - (oz + m.height() as i32 - 1)).max(0);
+                dx.max(dz) <= FILL
+            };
+            let shared = |p: &Piece| near(p.0, p.1, 0, 0, ma) || near(p.0, p.1, bx, bz, mb);
+            let from_a: BTreeSet<Piece> = view(a).into_iter().filter(|p| shared(p)).collect();
+            let from_b: BTreeSet<Piece> = view(b)
+                .into_iter()
+                .map(|p| {
+                    // B's frame to A's: cells move by B's corner, and so does a tree's spot in its name.
+                    let p2 = (p.0 + bx, p.1 + bz, p.2, p.3.clone(), p.4, p.5);
+                    if p.2 == "tree" {
+                        let (head, at) = p.3.rsplit_once(" at ").unwrap();
+                        let (tx, tz) = at.split_once(',').unwrap();
+                        let (tx, tz): (f32, f32) = (tx.parse().unwrap(), tz.parse().unwrap());
+                        (p2.0, p2.1, p2.2, format!("{head} at {:.2},{:.2}", tx + bx as f32, tz + bz as f32), p2.4, p2.5)
+                    } else {
+                        p2
+                    }
+                })
+                .filter(|p| shared(p))
+                .collect();
+            let differ: Vec<&Piece> = from_a.symmetric_difference(&from_b).collect();
+            total += differ.len();
+            report.push(format!("{a} | {b}: {} differing of {} pieces", differ.len(), from_a.len().max(from_b.len())));
+            if !differ.is_empty() {
+                let only_a = from_a.difference(&from_b).take(4).collect::<Vec<_>>();
+                let only_b = from_b.difference(&from_a).take(4).collect::<Vec<_>>();
+                report.push(format!("    with {a} current only: {only_a:?}\n    with {b} current only: {only_b:?}"));
+            }
+        }
+        // What it costs: the most maps drawn at once, standing on any outdoor map (two connections away, as before: in brackets).
+        let most = world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()).map(|m| (in_view(&world, &m.id).0.len(), neighbourhood(&world, &m.id, 2).len(), m.id.clone())).max().unwrap();
+        println!("{}\nD-347: {total} differing pieces over {} pairs of adjoining outdoor maps; at most {} maps drawn at once ({}: {} by connections alone)", report.join("\n"), pairs.len(), most.0, most.2, most.1);
+        assert_eq!(total, 0, "pieces that change with the current map:\n{}", report.join("\n"));
     }
 
     #[test]

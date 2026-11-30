@@ -21,6 +21,64 @@ pub struct Move {
     /// The move's flags (contact, Protect, Mirror Move, King's Rock...); empty for none.
     #[serde(default, deserialize_with = "flags")]
     pub flags: Vec<String>,
+    /// MA-3 part 1 (MM-5): Modern-only fields of an added move's row, read at the FireRed command that already decides
+    /// that point; FireRed's own rows never carry them. A sure critical hit (critcalc).
+    #[serde(default)]
+    pub will_crit: bool,
+    /// It lifts the target's PROTECT and hits (where PROTECT stops the move).
+    #[serde(default)]
+    pub breaks_protect: bool,
+    /// "def": a special move against the target's DEFENSE (the damage's defending stat).
+    #[serde(default)]
+    pub defensive_stat: Option<String>,
+    /// "target": the damage uses the target's ATTACK and its stages (the attacking stat).
+    #[serde(default)]
+    pub offensive_pokemon: Option<String>,
+    /// A frozen target thaws as the hit lands (MOVEEND_DEFROST).
+    #[serde(default)]
+    pub thaws_target: bool,
+    /// An added trapping move's own line (ADDED_LINES), chosen by the move as gTrappingMoves does.
+    #[serde(default)]
+    pub trap_line: Option<String>,
+    /// MA-3 part 2 (MM-4: FireRed's effects given parameters): stat changes run after the move's script, each with
+    /// FireRed's own stat lines (the first change of a status move is its FireRed effect's).
+    #[serde(default)]
+    pub extra_stat_changes: Vec<StatChange>,
+    /// MA-3 part 2b: a second secondary rolled apart after the script (the fangs' flinch).
+    #[serde(default)]
+    pub extra_secondaries: Vec<ExtraSecondary>,
+    /// MA-3 part 2b: the drain's share [numerator, denominator] where it is not a half (DRAINING KISS 3/4).
+    #[serde(default)]
+    pub drain: Option<[i64; 2]>,
+    /// MA-3 part 2b: the recoil's share where it is not FireRed's (HEAD SMASH 1/2).
+    #[serde(default)]
+    pub recoil: Option<[i64; 2]>,
+    /// D-374 CLEAR SMOG: after the hit, the target's stat changes are cleared.
+    #[serde(default)]
+    pub clear_target_stages: bool,
+    /// D-374 ROOST: after the heal, the user's FLYING type is set aside until the turn ends.
+    #[serde(default)]
+    pub roost: bool,
+    /// D-374, family 5: a test before the move ("target_attacking": SUCKER PUNCH).
+    #[serde(default)]
+    pub test: Option<String>,
+    /// D-374: its own line (ADDED_LINES) in place of its FireRed effect's main one (CELEBRATE's for SPLASH's "But
+    /// nothing happened!", STEALTH ROCK's for SPIKES' "SPIKES were scattered").
+    #[serde(default)]
+    pub line: Option<String>,
+    /// D-374, family 2: the side condition it sets in place of SPIKES' layer ("stealthrock").
+    #[serde(default)]
+    pub side_condition: Option<String>,
+    /// D-374 (design 2b): it goes through a SUBSTITUTE (the simulator's bypasssub: the sound moves). Modern only: an
+    /// added row carries it, and Modern's numbers give it to FireRed's own sound moves.
+    #[serde(default)]
+    pub bypass_substitute: bool,
+    /// D-374 (MM-5): after a hit that worked, the user leaves for the one chosen (U-TURN, VOLT SWITCH).
+    #[serde(default)]
+    pub self_switch: bool,
+    /// D-374 (MM-5): after a hit that worked, the target is forced out (DRAGON TAIL, CIRCLE THROW).
+    #[serde(default)]
+    pub force_switch: bool,
 }
 
 fn flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
@@ -70,10 +128,180 @@ pub struct BattleData {
     pub type_effectiveness: Vec<[String; 3]>,
 }
 
+/// One of a row's extra stat changes (MA-3 part 2): FireRed's stat id (STAT_ATK 1 ... STAT_EVASION 7), the stages,
+/// the user's or the target's, and the chance in a hundred (0: every time the move works).
+#[derive(Clone, Debug, Deserialize)]
+pub struct StatChange {
+    pub stat: u8,
+    pub stages: i8,
+    pub user: bool,
+    pub chance: u8,
+}
+
+/// A second secondary effect of a row (MA-3 part 2b): "flinch" and its chance in a hundred.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ExtraSecondary {
+    pub effect: String,
+    pub chance: u8,
+}
+
+/// gTrappingMoves (src/battle_script_commands.c): the order gWrappedStringIds' lines follow.
+pub const FIRERED_TRAPPING: [&str; 6] = ["MOVE_BIND", "MOVE_WRAP", "MOVE_FIRE_SPIN", "MOVE_CLAMP", "MOVE_WHIRLPOOL", "MOVE_SAND_TOMB"];
+
+/// K-8 (design 0.7.0-battle-comforts-and-wording.md): the lines the game adds for things FireRed does not have, in one
+/// list with the reason for each. FireRed's style: its placeholders, capitals for moves, a break where its box breaks.
+pub const ADDED_LINES: &[(&str, &str, &str)] = &[
+    (
+        "STRINGID_MODERN_TRAP_INFESTATION",
+        "{B_DEF_NAME_WITH_PREFIX} was infested\\nby {B_ATK_NAME_WITH_PREFIX}!",
+        "INFESTATION's trap (Modern's added moves, MA-3): FireRed's trap lines each name their own move",
+    ),
+    (
+        "STRINGID_MODERN_FELL_FOR_FEINT",
+        "{B_DEF_NAME_WITH_PREFIX} fell for\\nthe FEINT!",
+        "FEINT lifting PROTECT (Modern's added moves, MA-3): FireRed has no move that does",
+    ),
+    (
+        "STRINGID_MODERN_CLEAR_SMOG",
+        "{B_DEF_NAME_WITH_PREFIX}'s stat changes\\nwere removed!",
+        "CLEAR SMOG's clearing (Modern's added moves, D-374): FireRed's HAZE line is for everyone",
+    ),
+    (
+        "STRINGID_MODERN_CELEBRATE",
+        "Congratulations!",
+        "CELEBRATE (Modern's added moves, D-374): its line in place of SPLASH's",
+    ),
+    (
+        "STRINGID_MODERN_STEALTH_ROCK",
+        "Pointed stones float in the air\\naround {B_DEF_NAME_WITH_PREFIX}'s team!",
+        "STEALTH ROCK set (Modern's added moves, D-374)",
+    ),
+    (
+        "STRINGID_MODERN_STEALTH_ROCK_HURT",
+        "Pointed stones dug into\\n{B_SCR_ACTIVE_NAME_WITH_PREFIX}!",
+        "STEALTH ROCK at a send-in (Modern's added moves, D-374)",
+    ),
+    (
+        "STRINGID_MODERN_STEALTH_ROCK_FREE",
+        "{B_ATK_NAME_WITH_PREFIX} blew away\\nthe pointed stones!",
+        "RAPID SPIN clearing STEALTH ROCK (Modern's added moves, D-374)",
+    ),
+];
+
 impl BattleData {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+    /// MB-2 (D-303, EM-13a): this data with Modern's numbers for every move (power, accuracy, PP, type, priority:
+    /// battle::modern_numbers), what the engine reads when Modern's table is on. MOVE_NONE keeps its zeros; Err
+    /// names any other move the table lacks.
+    pub fn with_modern_numbers(&self) -> Result<Self, String> {
+        let mut out = self.clone();
+        // D-374 (MM-5): the switch after a hit, in FireRed's own commands. The user's leaving is BATON PASS's tail from
+        // its party screen on (battle_scripts_1.s BattleScript_EffectBatonPass), passing nothing; the target forced out is
+        // ROAR's (BattleScript_SuccessForceOut) without its MoveEnd, for the move's own moveend has run.
+        let script = |out: &mut Self, label: &str, lines: &[(&str, &[&str])]| {
+            out.labels.insert(label.to_string(), out.instructions.len());
+            for (op, args) in lines {
+                out.instructions.push((op.to_string(), args.iter().map(|a| a.to_string()).collect()));
+            }
+        };
+        script(&mut out, "BattleScript_ModernSelfSwitch", &[
+            ("jumpifcantswitch", &["SWITCH_IGNORE_ESCAPE_PREVENTION | BS_ATTACKER", "BattleScript_ModernSwitchEnd"]),
+            ("openpartyscreen", &["BS_ATTACKER", "BattleScript_ModernSwitchEnd"]),
+            ("switchoutabilities", &["BS_ATTACKER"]),
+            ("returntoball", &["BS_ATTACKER"]),
+            ("getswitchedmondata", &["BS_ATTACKER"]),
+            ("switchindataupdate", &["BS_ATTACKER"]),
+            ("printstring", &["STRINGID_SWITCHINMON"]),
+            ("switchinanim", &["BS_ATTACKER", "TRUE"]),
+            ("switchineffects", &["BS_ATTACKER"]),
+        ]);
+        script(&mut out, "BattleScript_ModernSwitchEnd", &[("end", &[])]);
+        script(&mut out, "BattleScript_ModernForceOut", &[
+            ("switchoutabilities", &["BS_TARGET"]),
+            ("returntoball", &["BS_TARGET"]),
+            ("getswitchedmondata", &["BS_TARGET"]),
+            ("switchindataupdate", &["BS_TARGET"]),
+            ("switchinanim", &["BS_TARGET", "FALSE"]),
+            ("printstring", &["STRINGID_PKMNWASDRAGGEDOUT"]),
+            ("switchineffects", &["BS_TARGET"]),
+            ("end", &[]),
+        ]);
+        script(&mut out, "BattleScript_ModernForceOutFlee", &[
+            ("switchoutabilities", &["BS_TARGET"]),
+            ("returntoball", &["BS_TARGET"]),
+            ("setbyte", &["gBattleOutcome", "B_OUTCOME_PLAYER_TELEPORTED"]),
+            ("end", &[]),
+        ]);
+        for (id, mv) in &mut out.moves {
+            if id == "MOVE_NONE" {
+                continue;
+            }
+            let (power, accuracy, pp, move_type, priority) =
+                crate::battle::modern_numbers(id).ok_or_else(|| format!("{id}: not in Modern's table"))?;
+            // A move whose power its effect works out (RETURN, FRUSTRATION, ...): Modern's table gives 0, so the
+            // move keeps FireRed's (MB-8).
+            let power = if power == 0 && mv.power != 0 { mv.power } else { u32::from(power) };
+            (mv.power, mv.accuracy, mv.pp, mv.priority) = (power, accuracy.into(), pp.into(), priority);
+            // D-374: FireRed's own sound moves go through a SUBSTITUTE under Modern (the newest games' bypasssub).
+            mv.bypass_substitute |= crate::battle::modern_table()["moves"][id.as_str()]["bypass_substitute"].as_bool().unwrap_or(false);
+            // A type with no number yet (FAIRY's placeholder) keeps the move's own until MB-7 (D-308 1).
+            if let Some(move_type) = move_type {
+                mv.kind = crate::battle::TYPE_NAMES.get(usize::from(move_type)).ok_or_else(|| format!("{id}: type {move_type}"))?.to_string();
+            }
+        }
+        // MB-7 (EM-15): Modern's type chart with FAIRY in gTypeEffectiveness's shape: every row but NORMAL and
+        // FIGHTING against GHOST, the TYPE_FORESIGHT separator, then those two (FORESIGHT lifts them, as in FireRed).
+        let chart = crate::battle::modern_table()["type_chart"].as_array().ok_or("no type chart in Modern's table")?;
+        let name = |t: &serde_json::Value| -> Result<String, String> {
+            t.as_u64().and_then(|t| crate::battle::TYPE_NAMES.get(t as usize)).map(|t| t.to_string()).ok_or_else(|| format!("type {t}"))
+        };
+        let mul = |m: u64| match m {
+            0 => "TYPE_MUL_NO_EFFECT",
+            5 => "TYPE_MUL_NOT_EFFECTIVE",
+            20 => "TYPE_MUL_SUPER_EFFECTIVE",
+            _ => "TYPE_MUL_NORMAL",
+        }
+        .to_string();
+        let (mut rows, mut lifted) = (Vec::new(), Vec::new());
+        for r in chart {
+            let row = [name(&r[0])?, name(&r[1])?, mul(r[2].as_u64().unwrap_or(10))];
+            if row[1] == "TYPE_GHOST" && (row[0] == "TYPE_NORMAL" || row[0] == "TYPE_FIGHTING") && row[2] == "TYPE_MUL_NO_EFFECT" {
+                lifted.push(row);
+            } else {
+                rows.push(row);
+            }
+        }
+        rows.push(["TYPE_FORESIGHT".into(), "TYPE_FORESIGHT".into(), "TYPE_MUL_NO_EFFECT".into()]);
+        rows.extend(lifted);
+        out.type_effectiveness = rows;
+        // K-8's added lines (ADDED_LINES) the added moves say; FireRed's own string table has none of them.
+        for (id, text, _why) in ADDED_LINES {
+            out.strings.insert((*id).to_string(), (*text).to_string());
+        }
+        // MA-2 (MM-1, MM-4): the added moves that are FireRed effects with numbers join the table under Modern only,
+        // each with its name for the battle's lines.
+        let class_a = crate::battle::modern_class_a()["rows"].as_object().ok_or("no rows in Modern's Class A table")?;
+        for (id, row) in class_a {
+            let mv: Move = serde_json::from_value(row.clone()).map_err(|e| format!("{id}: {e}"))?;
+            if out.moves.insert(id.clone(), mv).is_some() {
+                return Err(format!("{id}: a Class A row with a FireRed move's name"));
+            }
+            out.move_names.insert(id.clone(), row["name"].as_str().ok_or_else(|| format!("{id}: no name"))?.to_string());
+            // MA-3 part 1: an added trapping move joins gTrappingMoves with its own line in gWrappedStringIds (the
+            // engine chooses the line by the move's place in that list, as FireRed does).
+            if let Some(line) = row["trap_line"].as_str() {
+                if !out.strings.contains_key(line) {
+                    return Err(format!("{id}: its trap line {line} is not among the added lines"));
+                }
+                let trapping = out.string_tables.entry("gTrappingMoves".into()).or_insert_with(|| FIRERED_TRAPPING.iter().map(|m| m.to_string()).collect());
+                trapping.push(id.clone());
+                out.string_tables.get_mut("gWrappedStringIds").ok_or("no gWrappedStringIds")?.push(line.to_string());
+            }
+        }
+        Ok(out)
     }
     /// The script a move runs: its effect's.
     pub fn script_of(&self, move_name: &str) -> Option<&str> {

@@ -2,7 +2,7 @@
 //! the battle rules, which still resolve a turn at once, and the screen: it turns what happened into a
 //! queue of timed beats (a flash, a fade, a line of text, the buttons, the return) and plays them.
 //!
-//! - Start (A2): two white flashes and a fade to black, the stage fades in, "A wild PIDGEY appeared!",
+//! - Start (A2): two white flashes and a fade to black, the stage fades in, "Wild PIDGEY appeared!",
 //!   "Go! CHARMANDER!", then the buttons. Nothing can be chosen before the buttons.
 //! - Each choice: the rules' new lines one by one, then the buttons again, or the ending (A3): the last
 //!   lines, then the battle returns to the field by itself (fade out, back, fade in). Esc no longer
@@ -105,18 +105,46 @@ const HELD_LINE_SECS: f32 = 0.12;
 /// The longest a line waits for the stage's animation (the longest attack clips are about 2.4 s).
 const HOLD_MAX_SECS: f32 = 3.2;
 
-/// The opening (design A2): two flashes and a fade to black, the stage fades in, the opening lines,
-/// then the buttons.
+/// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
+/// 626-700: gText_ForPetesSake, gText_TheTrainerThat, gText_TryBattling, battle_message.c 507-509). One entry a page,
+/// "\l" read as a line break, "{B_PLAYER_NAME}" filled in where it is used.
+pub(super) const OAK_FIRST_BATTLE_START: [&str; 7] = [
+    "OAK: Oh, for Pete's sake…\nSo pushy, as always.",
+    "{B_PLAYER_NAME}.",
+    "You've never had a POKéMON battle\nbefore, have you?",
+    "A POKéMON battle is when TRAINERS\npit their POKéMON against each\nother.",
+    "The TRAINER that makes the other\nTRAINER's POKéMON faint by lowering\ntheir HP to “0,” wins.",
+    "But rather than talking about it,\nyou'll learn more from experience.",
+    "Try battling and see for yourself.",
+];
+
+/// A battle's opening lines in FireRed's words, before "Go! {mon}!": a trainer's sText_Trainer1WantsToBattle and
+/// sText_Trainer1SentOutPkmn ("{class} {name}\nwould like to battle!", "{class} {name} sent\nout {mon}!",
+/// battle_message.c 388, 391), a wild one's sText_WildPkmnAppeared ("Wild {mon} appeared!", 380). `trainer` is the
+/// trainer's class and name ("BUG CATCHER RICK").
+pub(super) fn opening_lines(trainer: Option<&str>, foe: &str) -> Vec<String> {
+    let foe = foe.to_uppercase();
+    match trainer {
+        Some(t) => vec![format!("{t}\nwould like to battle!"), format!("{t} sent\nout {foe}!")],
+        None => vec![format!("Wild {foe} appeared!")],
+    }
+}
+
+/// The opening (design A2): two flashes and a fade to black, the stage fades in, the opening lines (`opening`, FireRed's:
+/// opening_lines), "Go! {mon}!" (sText_GoPkmn, battle_message.c 399), then `after` (OAK in the first battle), then the
+/// buttons.
+pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) -> Vec<Beat> {
+    let mut beats = vec![Beat::Flash, Beat::Flash, Beat::Fade(true, 0.2), Beat::Fade(false, 0.3)];
+    beats.extend(opening.iter().map(|l| Beat::Line(l.clone())));
+    beats.push(Beat::Line(format!("Go! {}!", own.to_uppercase())));
+    beats.extend(after.iter().map(|l| Beat::Line(l.clone())));
+    beats.push(Beat::Choose);
+    beats
+}
+
+/// A wild battle's opening (start_beats_from with its one line).
 pub(super) fn start_beats(foe: &str, own: &str) -> Vec<Beat> {
-    vec![
-        Beat::Flash,
-        Beat::Flash,
-        Beat::Fade(true, 0.2),
-        Beat::Fade(false, 0.3),
-        Beat::Line(format!("A wild {} appeared!", foe.to_uppercase())),
-        Beat::Line(format!("Go! {}!", own.to_uppercase())),
-        Beat::Choose,
-    ]
+    start_beats_from(&opening_lines(None, foe), own, &[])
 }
 
 /// After a choice: the rules' new lines, then the buttons again, or (the battle over) the return. A
@@ -392,7 +420,14 @@ pub(super) fn run(
         d.starts_seen = screen.battle.log_starts;
         let foe = screen.battle.mons[1].name.clone();
         let own = screen.battle.mons[0].name.clone();
-        d.player.begin(start_beats(&foe, &own));
+        let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
+        let player = firered_native_prototype::battle::PLAYER_NAME;
+        let after: Vec<String> = if screen.battle.first_battle {
+            OAK_FIRST_BATTLE_START.iter().map(|l| l.replace("{B_PLAYER_NAME}", player)).collect()
+        } else {
+            Vec::new()
+        };
+        d.player.begin(start_beats_from(&opening, &own, &after));
     } else if !screen.active && d.directing && !d.player.fading_in {
         // The battle ended some other way (a whiteout test, a reset): stop directing.
         d.directing = false;
@@ -453,6 +488,23 @@ mod tests {
         (p.shown.clone(), cue)
     }
 
+    /// FireRed's openings: a trainer's two lines (sText_Trainer1WantsToBattle, sText_Trainer1SentOutPkmn), then
+    /// "Go! {mon}!", then (the first battle) OAK's pages, then the buttons; a wild one says "Wild {mon} appeared!".
+    #[test]
+    fn the_opening_is_firered_s() {
+        let opening = opening_lines(Some("RIVAL BLUE"), "Squirtle");
+        assert_eq!(opening, vec!["RIVAL BLUE\nwould like to battle!".to_string(), "RIVAL BLUE sent\nout SQUIRTLE!".to_string()]);
+        let after: Vec<String> = OAK_FIRST_BATTLE_START.iter().map(|l| l.replace("{B_PLAYER_NAME}", "RED")).collect();
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening, "Charmander", &after));
+        let (shown, _) = play_until_choose(&mut p);
+        assert_eq!(&shown[..3], &[opening[0].clone(), opening[1].clone(), "Go! CHARMANDER!".to_string()]);
+        assert_eq!(shown[3], "OAK: Oh, for Pete's sake…\nSo pushy, as always.");
+        assert_eq!(shown[4], "RED.");
+        assert_eq!(shown.len(), 3 + OAK_FIRST_BATTLE_START.len());
+        assert_eq!(opening_lines(None, "pidgey"), vec!["Wild PIDGEY appeared!".to_string()]);
+    }
+
     #[test]
     fn the_start_plays_flashes_fade_and_lines_then_waits_for_a_choice() {
         let mut p = Player::default();
@@ -468,7 +520,7 @@ mod tests {
             assert!(secs < 5., "the start never reached the buttons");
         }
         assert!(saw_white && saw_black);
-        assert_eq!(p.shown, vec!["A wild PIDGEY appeared!".to_string(), "Go! CHARMANDER!".to_string()]);
+        assert_eq!(p.shown, vec!["Wild PIDGEY appeared!".to_string(), "Go! CHARMANDER!".to_string()]);
         // Design A5 test 4: about 2.5 s untouched (under 2.6 s).
         assert!(secs < 2.6, "start took {secs:.2} s");
         assert_eq!(p.black, 0.);

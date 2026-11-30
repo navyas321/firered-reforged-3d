@@ -36,8 +36,10 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F13, "RULES", "MODERN or FIRERED ORIGINAL sets every rule below at once; changing one shows CUSTOM."),
         row(KeyCode::F14, "BOXES FROM THE MENU", "BOXES on the POKéMON screen; a box keeps HP, status and PP. Off: the PC, which heals."),
         row(KeyCode::F15, "REMEMBER MOVES", "Learn again, from the Summary, any move the POKéMON has known or could know by its level."),
-        row(KeyCode::F16, "PHYSICAL / SPECIAL", "Each move is physical or special by itself, as in later games. Off: by its type, as in FireRed."),
+        row(KeyCode::F16, "MODERN BATTLES", "ON: battles as in today's games: moves physical or special by themselves; today's stats, numbers and types. OFF: FireRed's."),
         row(KeyCode::F17, "AUTOSAVE", "Keeps a second copy of your progress after each battle, heal and new area. SAVE is not affected."),
+        // D-297 (RULES ES-1).
+        row(KeyCode::F25, "EXP. SHARE", "ON: Pokémon in your team that did not battle get half the EXP. OFF: as in FireRed, only a Pokémon holding the EXP. SHARE."),
     ]),
     ("DISPLAY", &[
         row(KeyCode::KeyF, "FULLSCREEN", "Fill the screen, or play in a window."),
@@ -217,8 +219,9 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         .into()),
         "BOXES FROM THE MENU" => Some(on_off(rules.boxes_from_menu)),
         "REMEMBER MOVES" => Some(on_off(rules.remember_moves)),
-        "PHYSICAL / SPECIAL" => Some(on_off(rules.split)),
+        "MODERN BATTLES" => Some(on_off(rules.split)),
         "AUTOSAVE" => Some(on_off(rules.autosave())),
+        "EXP. SHARE" => Some(on_off(rules.exp_share())),
         _ => None,
     }
 }
@@ -365,9 +368,11 @@ mod tests {
         assert_eq!(s.rows[1].0, "WILD ENCOUNTERS");
         assert_eq!(s.rows[2], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 4 to 8): up from its first row wraps to its last; it shows the preset's name.
-        assert_eq!(step(4, -1), 8);
-        assert_eq!(step(8, 1), 4);
+        // RULES (rows 4 to 9, EXP. SHARE the last: D-297): up from its first row wraps to its last; it shows the
+        // preset's name.
+        assert_eq!(step(4, -1), 9);
+        assert_eq!(step(9, 1), 4);
+        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EXP. SHARE"));
         let r = shown(4, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");
