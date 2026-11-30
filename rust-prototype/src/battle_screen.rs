@@ -21,6 +21,9 @@ pub(super) struct Screen {
     /// Team slots that gained a level in this battle: each is looked at for evolution once the battle has
     /// ended (evolution_screen, BL-3010).
     pub evolve_after: Vec<usize>,
+    /// The world battle's opening lines before "Go! {mon}!" in FireRed's words (battle_director::opening_lines), set where
+    /// the field starts it. Empty for the practice battle, which is not directed.
+    pub opening: Vec<String>,
     /// E-2 (D-308 point 2): `data` holds Modern's numbers (the battle under the Modern rules), and the other set,
     /// made the first time it is needed, waits here for the next battle under the other rules.
     pub modern: bool,
@@ -38,13 +41,27 @@ pub(super) struct LearnAsk {
     pub cursor: usize,
 }
 
-/// The core move ids the battles can run (a move outside this set is owed, D-57).
-pub(super) fn runnable_moves(core: &firered_native_prototype::core::Data, battle: &Data) -> std::collections::HashSet<u16> {
+/// The core move ids the battles can run under the rules (`split`: MODERN BATTLES), a move outside this set owed
+/// (D-57). E-1c (D-362 point 1): one gate, the engine's own claim (engine::claims: its whole script built, and
+/// under the split a category), never a list by name; so a move opens for players the day its script is built.
+/// Without the engine's data (a test that loads none) the battle data's own moves.
+pub(super) fn runnable_moves(core: &firered_native_prototype::core::Data, battle: &Data, split: bool) -> std::collections::HashSet<u16> {
+    let engine = firered_native_prototype::engine::active();
     core.ids
         .iter()
-        .filter(|(k, _)| k.starts_with("MOVE_") && battle.moves.contains_key(k.as_str()))
+        .filter(|(k, _)| k.starts_with("MOVE_") && *k != "MOVE_NONE")
+        .filter(|(k, _)| match engine {
+            Some(all) => firered_native_prototype::engine::claims(all, k, split),
+            None => battle.moves.contains_key(k.as_str()),
+        })
         .map(|(_, &v)| v)
         .collect()
+}
+
+/// A move on the battle's move menu by its constant: an added move by its own name ("U-TURN", MA-W), any other
+/// as the battle text writes it ("THUNDER WAVE").
+pub(super) fn battle_move_label(id: &str) -> String {
+    firered_native_prototype::added_moves::name(id).map_or_else(|| id.trim_start_matches("MOVE_").replace('_', " "), str::to_string)
 }
 
 /// FireRed's lines before the question.
@@ -84,6 +101,9 @@ pub(super) struct TeamPick {
     pub cursor: usize,
     /// FireRed's answer to the last refused pick ("X has no energy left to battle!").
     pub note: Option<String>,
+    /// E-1b: the chooser opened by choosing BATON PASS (its move slot): the pick is who it passes to, then the move is
+    /// played. FireRed opens its party screen during the move (Cmd_openpartyscreen); the choice is the same.
+    pub baton: Option<usize>,
 }
 
 /// A team member's name as the battle shows it: the nickname, or the kind ("PIDGEY").
@@ -137,6 +157,7 @@ impl Screen {
             party_slot: 0,
             learn: Default::default(),
             evolve_after: Vec::new(),
+            opening: Vec::new(),
             modern: false,
             other: None,
         }
@@ -222,12 +243,21 @@ impl Screen {
             Some(format!("{name} is already in battle!"))
         } else if firered_native_prototype::battle::Mon::from_pokemon(&self.data, &session.data, m).is_err() {
             Some(format!("{name} can't battle yet."))
-        } else if !team.forced {
+        } else if !team.forced && team.baton.is_none() {
+            // BATON PASS passes whatever traps the user (SWITCH_IGNORE_ESCAPE_PREVENTION): no trap check for it.
             self.battle.switch_blocked()
         } else {
             None
         };
         if team.note.is_none() {
+            if let Some(move_slot) = team.baton {
+                self.team = None;
+                self.battle.baton_target[0] = Some(slot);
+                if let Err(e) = self.battle.play(&self.data, move_slot) {
+                    self.error = e;
+                }
+                return;
+            }
             self.switch_to = Some((slot, team.forced));
             self.team = None;
         }
@@ -240,13 +270,30 @@ impl Screen {
             Action::Team => {
                 if self.integrated && self.battle.is_wild && self.battle.winner.is_none() && self.team.is_none() {
                     if let Some(&first) = switch_targets(self, session).first() {
-                        self.team = Some(TeamPick { forced: false, cursor: first, note: None });
+                        self.team = Some(TeamPick { forced: false, cursor: first, note: None, baton: None });
                     }
                 }
             }
             Action::Slot(slot) => self.pick(slot, session),
             Action::Forget(choice) => self.answer_learn(choice, session),
             Action::Move(slot) => {
+                // E-1b BATON PASS: who it passes to is chosen first (the chooser in a world battle; the practice battle,
+                // with no chooser, passes to the first one able), and the move then takes that one (Battle::baton_target).
+                // D-374 (MM-5): a move after which the user leaves (U-TURN) asks the same way.
+                let leaves = self.battle.mons[0].moves.get(slot).is_some_and(|m| {
+                    m == "MOVE_BATON_PASS" || firered_native_prototype::engine::active().and_then(|d| d.moves.get(m)).is_some_and(|mv| mv.self_switch)
+                });
+                if leaves && self.battle.winner.is_none() {
+                    let first = switch_targets(self, session).first().copied();
+                    if self.integrated {
+                        if let Some(first) = first.filter(|_| self.team.is_none()) {
+                            self.team = Some(TeamPick { forced: false, cursor: first, note: None, baton: Some(slot) });
+                            return;
+                        }
+                    } else {
+                        self.battle.baton_target[0] = first;
+                    }
+                }
                 if let Err(e) = self.battle.play(&self.data, slot) {
                     self.error = e;
                 }
@@ -272,7 +319,13 @@ impl Screen {
             }
             Action::Run => {
                 if !self.battle.is_wild {
-                    self.error = "OAK: You cannot run from a TRAINER battle!".into();
+                    // FireRed's lines (battle_message.c 332, 513): OAK's in the first battle (STRINGID_DONTLEAVEBIRCH).
+                    self.error = if self.battle.first_battle {
+                        "OAK: No! There's no running away from a TRAINER POKéMON battle!"
+                    } else {
+                        "No! There's no running from a TRAINER battle!"
+                    }
+                    .into();
                 } else if self.battle.winner.is_some() {
                     self.active = false;
                 } else {
@@ -975,7 +1028,7 @@ pub(super) fn draw(
             Action::Move(slot) => {
                 let m = &screen.battle.mons[0];
                 if slot < m.moves.len() {
-                    let move_name = m.moves[slot].trim_start_matches("MOVE_").replace('_', " ");
+                    let move_name = battle_move_label(&m.moves[slot]);
                     let key = if ui { n(super::gamepad::MOVE_BUTTONS[slot]).to_string() } else { (slot + 1).to_string() };
                     (key, format!("{}  PP {}", move_name, m.pp[slot]))
                 } else {
@@ -1122,6 +1175,26 @@ pub(super) fn replay(
 mod tests {
     use super::{button_exists, Action};
 
+    /// MA-W point 4: the battle's move menu names an added move by its own name with its PP, under either rule set
+    /// (with MODERN BATTLES off it stays in its slot, MW-1); FireRed's moves as before.
+    #[test]
+    fn the_move_menu_names_an_added_move() {
+        use firered_native_prototype::battle::{Data, Mon};
+        use firered_native_prototype::core::{OtId, Pokemon, Rng};
+        assert_eq!(super::battle_move_label("MOVE_U_TURN"), "U-TURN");
+        assert_eq!(super::battle_move_label("MOVE_AIR_SLASH"), "AIR SLASH");
+        assert_eq!(super::battle_move_label("MOVE_THUNDER_WAVE"), "THUNDER WAVE");
+        let core = firered_native_prototype::core::Data::source();
+        let fire = Data::source();
+        for rules in [fire.clone(), fire.with_modern_numbers().unwrap()] {
+            let mut p = Pokemon::create(&core, &mut Rng { state: 1, calls: 0 }, core.ids["SPECIES_PIDGEY"], 30, 31, Some(0), OtId::Player, 1).unwrap();
+            p.moves = [core.ids["MOVE_TACKLE"], core.ids["MOVE_U_TURN"], 0, 0];
+            p.pp = [35, 12, 0, 0];
+            let m = Mon::from_pokemon(&rules, &core, &p).unwrap();
+            assert_eq!((super::battle_move_label(&m.moves[1]), m.pp[1]), ("U-TURN".to_string(), 12));
+        }
+    }
+
     /// The practice battle holds both parties in party order, the one in battle at its own place, so ROAR and
     /// WHIRLWIND can switch there inside the battle (the engine's switch: roar_drags_out_the_drawn_party_slot).
     #[test]
@@ -1138,6 +1211,38 @@ mod tests {
         assert_eq!(b.party_active, [0, 0]);
         assert!(!b.party_order[1].is_empty(), "the rival's party");
         assert_eq!(b.forced_switch, [None, None]);
+    }
+
+    /// E-1b BATON PASS on the screen: in a world battle, choosing it opens the team chooser and the move passes to the
+    /// one picked (its stat stages kept); a trapped user may still pick (SWITCH_IGNORE_ESCAPE_PREVENTION). The
+    /// practice battle has no chooser: it passes to the first one able.
+    #[test]
+    fn baton_pass_asks_who_it_passes_to() {
+        use firered_native_prototype::core::{OtId, Pokemon, Rng};
+        for integrated in [true, false] {
+            let mut s = session(Some(0));
+            let pikachu = s.data.ids["SPECIES_PIKACHU"];
+            let mut rng = Rng { state: 1, calls: 0 };
+            s.state.party.push(Pokemon::create(&s.data, &mut rng, pikachu, 10, 31, Some(0), OtId::Player, 1).unwrap());
+            let mut screen = super::Screen::practice(&s).unwrap();
+            screen.integrated = integrated;
+            // The game plays BATON PASS on the engine (main.rs turns it on); here for this test's thread only.
+            screen.battle.flags = 3;
+            screen.battle.mons[0].moves[0] = "MOVE_BATON_PASS".into();
+            screen.battle.mons[0].pp[0] = 40;
+            screen.battle.mons[0].stages[0] = 8;
+            screen.battle.mons[0].status2 |= 1 << 26;
+            screen.act(Action::Move(0), &mut s);
+            if integrated {
+                assert_eq!(screen.team.as_ref().map(|t| (t.baton, t.cursor)), Some((Some(0), 1)), "the chooser, not the move: {}", screen.error);
+                assert_eq!(screen.battle.turn, 0, "nothing played yet");
+                screen.act(Action::Slot(1), &mut s);
+                assert!(screen.team.is_none(), "{:?}", screen.team.as_ref().and_then(|t| t.note.clone()));
+            }
+            assert!(screen.error.is_empty(), "{}", screen.error);
+            let b = &screen.battle;
+            assert_eq!((b.mons[0].species.to_ascii_uppercase().as_str(), b.mons[0].stages[0], b.forced_switch[0]), ("PIKACHU", 8, Some(1)), "integrated {integrated}: {:?}", b.log);
+        }
     }
 
     /// E-2 (D-308 point 2): with MODERN BATTLES on, a battle is Modern's whole: its data's numbers and types, every

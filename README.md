@@ -67,9 +67,9 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 | Viridian Forest | Yes | Not yet | Yes | None | Not yet |
 | Pewter City | Yes | Not yet | No wild Pokémon | Yes, with a Pokémon Center and Mart | Not yet |
 | Route 3 | Yes | Not yet | Yes | None | Not yet |
-| Mt. Moon | Yes | Not yet | In part | None | Not yet |
+| Mt. Moon | Yes | Not yet | Yes | None | Not yet |
 | Route 4 | Yes | Not yet | Yes | Yes, with a Pokémon Center | Not yet |
-| The rest of Kanto | Most of it | Not yet | Not yet | Yes, with a Pokémon Center and Mart | Not yet |
+| The rest of Kanto | Most of it | Not yet | In part | Yes, with a Pokémon Center and Mart | Not yet |
 
 "Most of it": Saffron City isn't in the game yet, and the Power Plant and the north and west of the Safari Zone can't be reached. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Buildings open everywhere, with simple stand-in furniture for now, and their doors, stairs and exits are marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes, and Mart clerks give you Poké Balls.
 

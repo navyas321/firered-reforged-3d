@@ -60,6 +60,9 @@ pub const BUILT: &[&str] = &[
     // TAG (encounter.rs, by its item as wild_encounter.c does).
     "HOLD_EFFECT_DOUBLE_PRIZE", "HOLD_EFFECT_CAN_ALWAYS_RUN", "HOLD_EFFECT_FRIENDSHIP_UP", "HOLD_EFFECT_PREVENT_EVOLVE",
     "HOLD_EFFECT_REPEL",
+    // E-1c: hold effects no battle code reads (DRAGON SCALE and UP-GRADE are for trade evolution only: no line of
+    // pokefirered's battle code names them), so holding one changes nothing in battle and the battle stays the engine's.
+    "HOLD_EFFECT_DRAGON_SCALE", "HOLD_EFFECT_UP_GRADE",
 ];
 
 /// Whether a held item's effect is built (the gate's question); no item or HOLD_EFFECT_NONE is.
@@ -641,10 +644,14 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), BUILT.len());
-        assert_eq!(BUILT.len(), 64);
+        assert_eq!(BUILT.len(), 66);
         assert!(BUILT.contains(&"HOLD_EFFECT_CHOICE_BAND"), "its move lock is built (part 5)");
         assert!(built(None) && built(Some(&h("HOLD_EFFECT_FIGHTING_POWER", 10))));
-        assert!(!built(Some(&h("HOLD_EFFECT_UP_GRADE", 0))), "not built: trading is not");
+        // E-1c: every item's hold effect is built now, so no held item sends a battle to today's rules.
+        assert!(built(Some(&h("HOLD_EFFECT_UP_GRADE", 0))) && built(Some(&h("HOLD_EFFECT_DRAGON_SCALE", 0))));
+        let core = crate::core::Data::source();
+        let unbuilt: Vec<String> = core.items.values().filter_map(|i| i.fields.get("holdEffect").and_then(|v| v.as_str())).filter(|e| *e != "HOLD_EFFECT_NONE" && !BUILT.contains(e)).map(str::to_string).collect();
+        assert!(unbuilt.is_empty(), "items whose hold effect is not built: {unbuilt:?}");
     }
 
     /// pokemon.c 2450-2461: BLACK BELT (10) raises Attack by a tenth for a FIGHTING move only, rounding down; a

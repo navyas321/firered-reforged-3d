@@ -26,8 +26,8 @@ pub enum Step {
 /// The moves the kind learns at levels after `from` up to its level now, as `(level, move)` in learnset
 /// order, without those it already knows.
 pub fn new_moves(data: &Data, mon: &Pokemon, from: u8) -> Vec<(u16, u16)> {
-    let Some(info) = data.species.get(&mon.species) else { return Vec::new() };
-    info.learnset
+    // MA-W (MM-13): the rules' list (Let's Go's for kinds 1 to 151 under MODERN BATTLES, else FireRed's).
+    data.level_up_moves(mon.species)
         .iter()
         .filter(|&&[level, m]| level > u16::from(from) && level <= u16::from(mon.level) && m != 0 && !mon.moves.contains(&m))
         .map(|&[level, m]| (level, m))
@@ -153,7 +153,8 @@ pub fn answer(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usize
 /// it has forgotten, and its owed moves (D-57).
 pub fn rememberable(data: &Data, mon: &Pokemon) -> Vec<u16> {
     let mut out: Vec<u16> = Vec::new();
-    let learnset = data.species.get(&mon.species).map(|s| s.learnset.clone()).unwrap_or_default();
+    // MA-W (section 4): the rules' list, so a Modern move due at a level already passed is offered here.
+    let learnset = data.level_up_moves(mon.species);
     let candidates = learnset
         .iter()
         .filter(|[level, _]| *level <= u16::from(mon.level))
@@ -184,8 +185,13 @@ pub fn remember(data: &Data, mon: &mut Pokemon, move_id: u16, forget: Option<usi
     Ok(old)
 }
 
-/// A move as battle text shows it: MOVE_THUNDER_WAVE -> "THUNDER WAVE".
+/// A move as battle text shows it: MOVE_THUNDER_WAVE -> "THUNDER WAVE"; an added move by its own name ("U-TURN").
 pub fn move_label(data: &Data, move_id: u16) -> String {
+    if move_id > crate::added_moves::FIRERED_LAST {
+        if let Some(name) = data.text.move_name(move_id) {
+            return name.to_string();
+        }
+    }
     data.ids
         .iter()
         .find(|(k, v)| **v == move_id && k.starts_with("MOVE_"))

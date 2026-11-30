@@ -50,7 +50,9 @@ function Invoke-Game([string[]]$Arguments) {
     $err = Join-Path $root 'game-stderr.txt'
     $p = Start-Process -FilePath (Join-Path $dir 'FireRed Reforged 3D.exe') -ArgumentList $Arguments -WorkingDirectory $dir -PassThru -Wait -RedirectStandardError $err
     $panic = (Test-Path $err) -and (Select-String -Path $err -Pattern 'panicked' -Quiet)
-    return [pscustomobject]@{ Code = $p.ExitCode; Panic = [bool]$panic }
+    # The game's own words when it fails (a panic's line, a check's error), for the log (#104: CI printed none).
+    $said = if (Test-Path $err) { ((Get-Content $err -Tail 8) -join ' | ') } else { '' }
+    return [pscustomobject]@{ Code = $p.ExitCode; Panic = [bool]$panic; Said = $said }
 }
 
 try {
@@ -73,7 +75,7 @@ try {
     Test-Check 'install exits 0' ($r.Code -eq 0) "(exit $($r.Code))"
     Test-Check 'leftovers of a killed setup removed' (-not (Test-Path $staleWork) -and -not (Test-Path (Join-Path $temp 'fr3d-setup-1.out')) -and -not (Test-Path $staleNext) -and -not (Test-Path (Join-Path $temp 'fr3d-setup-work.txt')))
     Test-Check 'install result ok' ([bool]$r.Json.ok) (($r.Json.parts | ForEach-Object { "$($_.part)=$($_.state)" }) -join ', ')
-    foreach ($f in 'FireRed Reforged 3D.exe', 'Setup.exe', 'config.ini', 'FireRed Reforged 3D.ico', 'data\world.json', 'assets\shaders\letsgo_field.wgsl') {
+    foreach ($f in 'FireRed Reforged 3D.exe', 'Setup.exe', 'config.ini', 'FireRed Reforged 3D.ico', 'data\world.json', 'data\battle_all.json', 'assets\shaders\letsgo_field.wgsl') {
         Test-Check "installed $f" (Test-Path (Join-Path $dir $f))
     }
     foreach ($private in 'battle', 'music', 'letsgo', 'models') {
@@ -92,7 +94,7 @@ try {
 
     # 2. The installed game validates its maps, warps and textures (headless, no ROM files needed).
     $g = Invoke-Game @('--check', '--no-rom-assets')
-    Test-Check 'installed game data check' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code))"
+    Test-Check 'installed game data check' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code)) $($g.Said)"
 
     # 3. Optional imports with the player's own files.
     if ($Rom) {
@@ -103,7 +105,7 @@ try {
         $themes = 'battle_wild', 'battle_trainer', 'victory_wild', 'victory_trainer' | Where-Object { -not (Test-Path (Join-Path $dir "assets\music\$_.wav")) }
         Test-Check 'battle and victory music imported' ($themes.Count -eq 0) "(missing: $($themes -join ', '))"
         $g = Invoke-Game @('--check')
-        Test-Check 'installed game data check with ROM assets' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code))"
+        Test-Check 'installed game data check with ROM assets' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code)) $($g.Said)"
         Test-Check 'no ROM copy left behind' (@(Get-ChildItem $dir -Recurse -Filter '*.gba').Count -eq 0)
         Test-Check 'temporary work folder removed after the import' (-not (Test-Path (Join-Path ([IO.Path]::GetTempPath()) 'FireRed Reforged 3D setup')))
         # D-58 (BL-2928): an update adds again by itself what an older recipe made, from the remembered file.
