@@ -180,6 +180,9 @@ pub struct Sign {
     pub at: Cell,
     pub lines: Vec<String>,
     pub script: String,
+    /// The side the player must face to use it (FireRed's bg_event player_facing_dir), when FireRed gives one.
+    #[serde(default)]
+    pub facing: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Warp {

@@ -489,12 +489,25 @@ pub fn plan(map: &Map) -> Plan {
             // RC-11n: a piece faces the player's side and is never turned to fit. Against a wall: away from it.
             // Free-standing: toward the cell FireRed has the player use it from (the kinds read only from below face
             // south); where FireRed gives no facing, toward the room's entrance.
-            let front = if SOUTH_ONLY.contains(&n) || edge(Side::North) {
+            // FireRed's own event on the piece: the player faces it to use it, so the piece faces back.
+            let event = map.signs.iter().filter(|s| feet.contains(&s.at)).find_map(|s| match s.facing.as_deref() {
+                Some("north") => Some(Side::South),
+                Some("south") => Some(Side::North),
+                Some("east") => Some(Side::West),
+                Some("west") => Some(Side::East),
+                _ => None,
+            });
+            let front = if edge(Side::North) {
                 Side::South
             } else if edge(Side::West) {
                 Side::East
             } else if edge(Side::East) {
                 Side::West
+            } else if let Some(side) = event {
+                side
+            } else if SOUTH_ONLY.contains(&n) {
+                // The kinds FireRed reads only from below, kept for pieces with no event of their own.
+                Side::South
             } else {
                 toward(&feet, entrance)
             };
@@ -817,6 +830,18 @@ mod tests {
         }
         let have = std::fs::read_to_string("room-plans.json").unwrap_or_default().replace("\r\n", "\n");
         assert!(have == made, "room-plans.json is stale: run cargo test with FR3D_WRITE_ROOM_PLANS=1");
+    }
+
+    /// RC-11n: a piece with FireRed's own event faces the player who uses it.
+    #[test]
+    fn a_piece_with_an_event_faces_the_player_who_uses_it() {
+        let w = world();
+        let mut m = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap().clone();
+        // The bed (free-standing) given an event read facing west: it faces east, back at the player.
+        m.signs.push(crate::Sign { at: Cell(2, 6), lines: vec![], script: String::new(), facing: Some("west".into()) });
+        assert_eq!(plan(&m).pieces.iter().find(|q| q.kind == "bed").unwrap().front, Side::East);
+        m.signs.last_mut().unwrap().facing = Some("north".into());
+        assert_eq!(plan(&m).pieces.iter().find(|q| q.kind == "bed").unwrap().front, Side::South);
     }
 
     /// RC-11n: a free-standing piece with no facing of its own faces the room's entrance; a TV faces south.

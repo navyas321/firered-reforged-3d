@@ -299,7 +299,11 @@ for name,id in NAMES.items():
         if 'script' not in s: continue
         lines=first_text(s['script'])
         if id=='home':lines=texts['PalletTown_PlayersHouse_1F_Text_MovieOnTVFourBoysOnRailroad']
-        signs.append(dict(at=[s['x'],s['y']],script=s['script'],lines=lines))
+        # The side the player must face to use it (BG_EVENT_PLAYER_FACING_*), when FireRed gives one (RC-11n).
+        facing=s.get('player_facing_dir','').replace('BG_EVENT_PLAYER_FACING_','').lower()
+        sign=dict(at=[s['x'],s['y']],script=s['script'],lines=lines)
+        if facing in ('north','south','east','west'): sign['facing']=facing
+        signs.append(sign)
     props=[]
     if id=='pallet':
         props=[dict(kind='house',at=[5,4],size=[5,3],door=[6,7],label='Your home'),dict(kind='house',at=[14,4],size=[5,3],door=[15,7],label='Rival home'),dict(kind='lab',at=[13,10],size=[7,3],door=[16,13],label='Oak laboratory')]
