@@ -220,6 +220,30 @@ def test_the_literal_reader():
     assert ca.literal("\t\ta: 'x',\n\t\tb: undefined, // c\n\t\tc: { d: [1, 2], },\n") == {'a': 'x', 'b': None, 'c': {'d': [1, 2]}}
 
 
+
+def test_a_move_through_a_substitute_is_left_out():
+    m = {'name': 'Roar Out', 'type': 'Normal', 'category': 'Special', 'basePower': 90, 'accuracy': 100, 'pp': 10,
+         'target': 'allAdjacentFoes', 'flags': {'protect': 1, 'sound': 1, 'bypasssub': 1}}
+    effect, why = ca.effect_of(m)
+    assert effect is None and 'SUBSTITUTE' in why
+
+
+def test_a_move_that_thaws_its_user_is_flame_wheel_s_effect():
+    m = {'name': 'Hot Slide', 'type': 'Fire', 'category': 'Physical', 'basePower': 60, 'accuracy': 100, 'pp': 20,
+         'target': 'normal', 'flags': {'contact': 1, 'protect': 1, 'defrost': 1}, 'secondary': {'chance': 100, 'status': 'brn'}}
+    assert ca.effect_of(m) == ('EFFECT_THAW_HIT', None)
+    cold = dict(m, secondary={'chance': 30, 'status': 'par'})
+    assert ca.effect_of(cold)[0] is None
+
+
+def test_the_sound_flag_is_kept_and_a_trap_is_left_out():
+    m = {'name': 'Hum', 'type': 'Normal', 'category': 'Special', 'basePower': 60, 'accuracy': 100, 'pp': 15,
+         'target': 'normal', 'flags': {'protect': 1, 'sound': 1}}
+    assert 'FLAG_SOUND' in ca.row(m, 'EFFECT_HIT', 'hum', 'gen9')['flags']
+    trap = dict(m, volatileStatus='partiallytrapped', flags={'protect': 1})
+    effect, why = ca.effect_of(trap)
+    assert effect is None and 'gTrappingMoves' in why
+
 if __name__ == '__main__':
     tests = [f for n, f in sorted(globals().items()) if n.startswith('test_')]
     for t in tests:
