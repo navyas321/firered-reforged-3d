@@ -81,6 +81,13 @@ pub(super) struct Field {
     /// A trainer battle (BL-2951): the trainer's Pokémon still to come, in party order, and the trainer's
     /// name as the battle text shows it.
     trainer_bench: std::collections::VecDeque<firered_native_prototype::battle::Mon>,
+    /// The trainer's party order (ROAR and WHIRLWIND draw over it): each benched Pokemon's party index, in step with
+    /// trainer_bench; the party index of the one in battle; the party's size (the fainted ones keep their places).
+    trainer_bench_index: std::collections::VecDeque<usize>,
+    trainer_active_index: usize,
+    trainer_party_len: usize,
+    /// The trainer's fainted Pokemon with their party indexes (ASSIST draws from their moves too).
+    trainer_fainted: Vec<(usize, firered_native_prototype::battle::Mon)>,
     trainer_label: String,
     /// BATTLE STYLE SHIFT (N-7): the question is up after a trainer's Pokémon fainted; its next one waits
     /// until the player has switched or kept theirs.
@@ -120,6 +127,10 @@ impl Field {
             learned: false,
             trainer_party_slot: 0,
             trainer_bench: Default::default(),
+            trainer_bench_index: Default::default(),
+            trainer_active_index: 0,
+            trainer_party_len: 0,
+            trainer_fainted: Vec::new(),
             trainer_label: String::new(),
             shift_pending: false,
         }
@@ -371,6 +382,8 @@ pub(super) fn trainer_foes(
         mon.held_item = (*item != 0)
             .then(|| data.ids.iter().find(|(k, v)| **v == *item && k.starts_with("ITEM_")).map(|(k, _)| k.clone()))
             .flatten();
+        mon.held_item_id = *item;
+        mon.held_item_name = data.items.get(item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string();
         foes.push_back(mon);
     }
     Ok((t, foes))
@@ -402,16 +415,31 @@ pub(super) fn practice_rival(
     let trainer = firered_native_prototype::starter::rival_trainer(data, state).unwrap_or(326);
     let (_, mut foes) = trainer_foes(battle_data, data, trainer)?;
     let first = foes.pop_front().ok_or("Trainer has no Pokémon")?;
-    let (_, player_mon) = first_usable(battle_data, data, &state.party)?;
+    let (slot, player_mon) = first_usable(battle_data, data, &state.party)?;
+    // Both parties in party order, so ROAR and WHIRLWIND work here as in the story; nothing is written back (RB-3).
+    let order: Vec<firered_native_prototype::battle::Mon> =
+        state.party.iter().map(|p| firered_native_prototype::battle::Mon::from_pokemon(battle_data, data, p).unwrap_or_else(|_| {
+            let mut m = player_mon.clone();
+            m.hp = 0;
+            m
+        })).collect();
+    let rival: Vec<firered_native_prototype::battle::Mon> = std::iter::once(first.clone()).chain(foes).collect();
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
     battle.flags = 0;
+    battle.party_order = [order, rival];
+    battle.party_active = [slot, 0];
     Ok(battle)
 }
 /// RB-3's line: no team Pokémon can battle, so no practice battle opens.
 pub(super) const PRACTICE_NO_TEAM: &str = "There is no POKéMON on your team that can battle.";
 
+/// The battle's rule ground for a battle starting where the player stands (BattleSetup_GetTerrainId; design
+/// BATTLE-B0 section 1): CAMOUFLAGE, NATURE POWER and SECRET POWER read it.
+fn rule_ground(simulation: &Simulation) -> u8 {
+    simulation.world.map(&simulation.game.map).battle_ground(simulation.game.position)
+}
 fn start_trainer_battle(
     field: &mut Field,
     battle: &mut super::battle_screen::Screen,
@@ -444,6 +472,10 @@ fn start_trainer_battle(
     field.participants = 1 << party_slot;
     field.exp_credited = false;
     field.learned = false;
+    field.trainer_party_len = foes.len() + 1;
+    field.trainer_active_index = 0;
+    field.trainer_bench_index = (1..field.trainer_party_len).collect();
+    field.trainer_fainted.clear();
     field.trainer_bench = foes;
     field.trainer_label = t.label();
     battle.learn.clear();
@@ -501,6 +533,7 @@ pub(super) fn begin_trainer_battle_for_smoke(
     field.last_step_cell = Some((simulation.game.map.clone(), simulation.game.position));
     simulation.game.script_locked = true;
     start_trainer_battle(field, battle, session, trainer)?;
+    battle.battle.ground = rule_ground(simulation);
     if weak {
         battle.battle.mons[1].hp = 1;
         for m in &mut field.trainer_bench {
@@ -547,6 +580,10 @@ fn next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, sessio
 /// The trainer's next Pokémon comes in.
 fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
     let Some(next) = field.trainer_bench.pop_front() else { return };
+    field.trainer_fainted.push((field.trainer_active_index, battle.battle.mons[1].clone()));
+    if let Some(index) = field.trainer_bench_index.pop_front() {
+        field.trainer_active_index = index;
+    }
     let b = &mut battle.battle;
     let kind = session.data.ids.get(&format!("SPECIES_{}", next.species.to_ascii_uppercase())).copied();
     if let Some(kind) = kind {
@@ -565,8 +602,35 @@ fn bring_next_foe(field: &mut Field, battle: &mut super::battle_screen::Screen, 
 /// The team in a world battle, wild or trainer (see `send_in`).
 /// The rest of each side's party for the trainers' decisions (Battle::party_others): the player's party but the
 /// one in battle, the trainer's bench (empty for a wild Pokémon).
-fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Battle, party: &[firered_native_prototype::core::Pokemon], data: &firered_native_prototype::core::Data, rules_exp_share: bool) {
+fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Battle, party: &[firered_native_prototype::core::Pokemon], data: &firered_native_prototype::core::Data, battle_data: &firered_native_prototype::battle::Data, rules_exp_share: bool) {
     let current = field.wild_party_slot;
+    // Each side's party in party order for ROAR and WHIRLWIND (Battle::party_order): the player's team as battle-ready
+    // Mons (one that cannot be made stands in as a fainted copy, so the slots keep their places), and the trainer's
+    // party with its fainted ones at HP 0 in their places. The entry of the one in battle is not read.
+    let fainted_copy = |b: &firered_native_prototype::battle::Battle, side: usize| {
+        let mut m = b.mons[side].clone();
+        m.hp = 0;
+        m
+    };
+    battle.party_order[0] = party
+        .iter()
+        .take_while(|p| p.species != 0)
+        .map(|p| firered_native_prototype::battle::Mon::from_pokemon(battle_data, data, p).unwrap_or_else(|_| fainted_copy(battle, 0)))
+        .collect();
+    battle.set_active(0, current);
+    if battle.is_wild || field.trainer_party_len == 0 {
+        battle.party_order[1].clear();
+        battle.set_active(1, 0);
+    } else {
+        battle.party_order[1] = (0..field.trainer_party_len)
+            .map(|i| match field.trainer_bench_index.iter().position(|&x| x == i) {
+                Some(p) => field.trainer_bench[p].clone(),
+                None if i == field.trainer_active_index => battle.mons[1].clone(),
+                None => field.trainer_fainted.iter().find(|(x, _)| *x == i).map_or_else(|| fainted_copy(battle, 1), |(_, m)| m.clone()),
+            })
+            .collect();
+        battle.set_active(1, field.trainer_active_index);
+    }
     // Who shares the next foe's experience (Cmd_getexp): participants on the bench still standing, and standing team
     // members holding an EXP SHARE (D-275), as the team stands now.
     let bench = || party.iter().enumerate().filter(|(i, p)| *i != current && p.species != 0 && p.hp > 0);
@@ -582,10 +646,47 @@ fn keep_parties(field: &Field, battle: &mut firered_native_prototype::battle::Ba
     battle.party_others[1] = if battle.is_wild { Vec::new() } else { field.trainer_bench.iter().map(|m| (m.hp, m.status)).collect() };
 }
 
+/// A forced switch the engine made this turn (ROAR, WHIRLWIND; Battle::forced_switch). The player's side: the one that
+/// left goes back to its party slot by the write-back a chosen switch uses (Mon::sync_to_pokemon: HP, status, PP, the
+/// held item as it is now, experience and EVs; nothing FireRed resets on a switch), and the one dragged in is the one in
+/// battle and a participant. The trainer's side: the one that left goes back on the bench in its party place, the one
+/// dragged in leaves it (and is seen). Not called for the rival practice battle: it has both parties in order
+/// (practice_rival), so ROAR and WHIRLWIND switch there inside the battle (the engine's switchindataupdate), and nothing
+/// is written back (RB-3); its battle has no team chooser, and the next battle starts with no switch drawn.
+fn forced_switch_back(field: &mut Field, battle: &mut firered_native_prototype::battle::Battle, state: &mut firered_native_prototype::core::State, data: &firered_native_prototype::core::Data) {
+    if let Some(slot) = battle.forced_switch[0].take() {
+        let old = field.wild_party_slot;
+        if let (Some(out), Some(pmon)) = (battle.party_order[0].get(old), state.party.get_mut(old)) {
+            out.sync_to_pokemon(pmon);
+        }
+        field.wild_party_slot = slot;
+        field.participants |= 1 << slot;
+    }
+    if let Some(slot) = battle.forced_switch[1].take() {
+        let old = field.trainer_active_index;
+        if let Some(p) = field.trainer_bench_index.iter().position(|&x| x == slot) {
+            field.trainer_bench.remove(p);
+            field.trainer_bench_index.remove(p);
+        }
+        if let Some(out) = battle.party_order[1].get(old).cloned().filter(|m| m.hp != 0) {
+            let at = field.trainer_bench_index.iter().position(|&x| x > old).unwrap_or(field.trainer_bench_index.len());
+            field.trainer_bench.insert(at, out);
+            field.trainer_bench_index.insert(at, old);
+        }
+        field.trainer_active_index = slot;
+        let kind = data.ids.get(&format!("SPECIES_{}", battle.mons[1].species.to_ascii_uppercase())).copied();
+        if let Some(kind) = kind {
+            let _ = state.pokedex.set_seen(kind, battle.mons[1].personality);
+        }
+    }
+}
+
 fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, session: &mut Session) {
     let screen = &mut *battle;
     let Session { data, state, .. } = &mut *session;
-    keep_parties(field, &mut screen.battle, &state.party, data, state.rules().exp_share());
+    forced_switch_back(field, &mut screen.battle, state, data);
+    screen.party_slot = field.wild_party_slot;
+    keep_parties(field, &mut screen.battle, &state.party, data, &screen.data, state.rules().exp_share());
     let current = field.wild_party_slot;
     if let Some((next, forced)) = screen.switch_to.take() {
         if let Some(incoming) = state
@@ -619,7 +720,7 @@ fn team_in_battle(field: &mut Field, battle: &mut super::battle_screen::Screen, 
             // A switch by choice costs the turn: the foe moves, against the newcomer. Not from BATTLE STYLE
             // SHIFT's question: the foe's next Pokémon is not in yet.
             if !forced && !field.shift_pending {
-                keep_parties(field, &mut screen.battle, &state.party, data, state.rules().exp_share());
+                keep_parties(field, &mut screen.battle, &state.party, data, &screen.data, state.rules().exp_share());
                 if let Err(e) = screen.battle.enemy_turn(&screen.data) {
                     screen.error = e;
                 }
@@ -900,6 +1001,7 @@ pub(super) fn begin_wild_battle(
         state.rng.state,
     );
     battle.battle.set_catch_context(catch_context);
+    battle.battle.ground = rule_ground(simulation);
     battle.battle.set_modern_rules(battle.modern);
     battle.battle.begin();
     battle.active = true;
@@ -1607,6 +1709,7 @@ pub(super) fn update(
                         flags,
                     } => {
                         start_trainer_battle(&mut field, &mut battle, &mut session, trainer)?;
+                        battle.battle.ground = rule_ground(&simulation);
                         field.waiting = Some(Host::TrainerBattle {
                             mode,
                             trainer,
@@ -2540,6 +2643,69 @@ mod trainer_battle_tests {
         start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
         assert_eq!(screen.battle.mons[1].held_item.as_deref(), Some("ITEM_BLACK_BELT"));
         assert_eq!(field.trainer_bench[0].held_item, None, "CATERPIE holds nothing");
+    }
+
+    /// ROAR and WHIRLWIND (the planning ruling of 2026-11-30, point 2): a forced switch writes the one that left back
+    /// to its party slot exactly as a switch made in the battle's own flow does (one write-back, Mon::sync_to_pokemon):
+    /// the same party record either way, and the one dragged in is the one in battle. On the trainer's side the one
+    /// that left goes back on the bench in its party place and the dragged-in one leaves the bench.
+    #[test]
+    fn a_forced_switch_writes_back_as_a_chosen_one() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let run = |dragged: bool| {
+            let mut game = firered_native_prototype::Game::new(&world, "route1");
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            for _ in 0..2 {
+                let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+                session.state.party.push(mon);
+            }
+            let mut field = Field::new(0);
+            let mut screen = super::super::battle_screen::Screen::new(false);
+            start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+            team_in_battle(&mut field, &mut screen, &mut session);
+            assert_eq!((screen.battle.party_order[0].len(), screen.battle.party_order[1].len()), (2, 2), "both parties in order");
+            // The one in battle took a hit and spent PP.
+            screen.battle.mons[0].hp -= 3;
+            screen.battle.mons[0].pp[0] -= 1;
+            if dragged {
+                // As the engine's switchindataupdate leaves it: the one that left in its party place, the other in.
+                let incoming = screen.battle.party_order[0][1].clone();
+                screen.battle.party_order[0][0] = screen.battle.mons[0].clone();
+                screen.battle.enter(0, incoming);
+                screen.battle.party_active[0] = 1;
+                screen.battle.forced_switch[0] = Some(1);
+            } else {
+                screen.switch_to = Some((1, true));
+            }
+            team_in_battle(&mut field, &mut screen, &mut session);
+            // Each run opens its own save with its own trainer id: that number is set aside, the rest compared.
+            let mut out = session.state.party[0].clone();
+            out.ot_id = 0;
+            (format!("{out:?}"), field.wild_party_slot, screen.party_slot, screen.battle.forced_switch)
+        };
+        let (forced, chosen) = (run(true), run(false));
+        assert_eq!(forced.0, chosen.0, "one write-back: the same party record");
+        assert_eq!((forced.1, forced.2, forced.3), (1, 1, [None, None]));
+        assert_eq!((chosen.1, chosen.2), (1, 1));
+        // The trainer's side: RICK's CATERPIE dragged in (party index 1), WEEDLE back on the bench in its place.
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mon = Pokemon::create(&session.data, &mut session.state.rng, 4, 8, 31, Some(0), OtId::Player, session.state.trainer_id).unwrap();
+        session.state.party.push(mon);
+        let mut field = Field::new(0);
+        let mut screen = super::super::battle_screen::Screen::new(false);
+        start_trainer_battle(&mut field, &mut screen, &mut session, 102).unwrap();
+        team_in_battle(&mut field, &mut screen, &mut session);
+        let first = screen.battle.mons[1].species.clone();
+        let incoming = screen.battle.party_order[1][1].clone();
+        screen.battle.party_order[1][0] = screen.battle.mons[1].clone();
+        screen.battle.enter(1, incoming);
+        screen.battle.party_active[1] = 1;
+        screen.battle.forced_switch[1] = Some(1);
+        team_in_battle(&mut field, &mut screen, &mut session);
+        assert_eq!((field.trainer_active_index, field.trainer_bench_index.iter().copied().collect::<Vec<_>>()), (1, vec![0]));
+        assert_eq!(field.trainer_bench[0].species, first);
+        assert_eq!(screen.battle.party_order[1][1].species, screen.battle.mons[1].species, "the order is rebuilt with it in battle");
     }
 
     /// Held items part 5 (D-275), Cmd_getexp case 2 on the field's side: a team member on the bench that holds an EXP.

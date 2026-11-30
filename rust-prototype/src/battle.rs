@@ -406,6 +406,9 @@ pub struct Mon {
     pub smoke_ball: bool,
     /// Cmd_getmoneyreward: a participating holder doubles trainer prize money.
     pub double_prize: bool,
+    /// gDisableStructs[].mimickedMoves: the slots MIMIC filled this battle. Their move and PP are the battle's
+    /// only: the party Pokemon keeps its own (FireRed never writes a mimicked slot back, ppreduce 7972).
+    pub mimicked: u8,
     /// SetMoveEffect: Poison/Steel typing or Immunity blocks poison status.
     pub poison_immune: bool,
     pub last_move: Option<String>,
@@ -423,6 +426,14 @@ pub struct Mon {
     /// The party Pokemon's PP Ups, two bits a slot (MON_DATA_PP_BONUSES), for CalculatePPWithBonus (LEPPA BERRY).
     #[serde(default)]
     pub pp_bonuses: u8,
+    /// The held item's number in the save (an ITEM_ id's value), 0 for none or one not from the save: what the
+    /// write-back gives the party Pokemon when it holds an item it did not hold before (a THIEF or COVET).
+    #[serde(default)]
+    pub held_item_id: u16,
+    /// Its item was knocked off this battle (gWishFutureKnock.knockedOffMons): the party Pokemon keeps its own item
+    /// (the write-back leaves it), and it cannot steal one (Cmd_setmoveeffect's STEAL_ITEM, 2628-2636).
+    #[serde(default)]
+    pub knocked_off: bool,
 }
 impl Mon {
     /// The status condition as FireRed's battle box shows it (BL-2953, D-51): SLP, PSN (also bad
@@ -499,6 +510,7 @@ impl Mon {
             always_run: false,
             smoke_ball: false,
             double_prize: false,
+            mimicked: 0,
             poison_immune: ability == 17
                 || species.types.contains(&3)
                 || species.types.contains(&8),
@@ -507,6 +519,8 @@ impl Mon {
             held_item: None,
             held_item_name: String::new(),
             pp_bonuses: 0,
+            held_item_id: 0,
+            knocked_off: false,
         }
     }
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
@@ -635,6 +649,7 @@ impl Mon {
             always_run: ability == 50 || smoke_ball,
             smoke_ball,
             double_prize,
+            mimicked: 0,
             poison_immune,
             last_move: None,
             friendship: Some(pokemon.friendship),
@@ -643,8 +658,34 @@ impl Mon {
                 .flatten()
                 .map(|(k, _)| k.clone()),
             pp_bonuses: pokemon.pp_bonuses,
+            held_item_id: pokemon.held_item,
+            knocked_off: false,
             held_item_name: core_data.items.get(&pokemon.held_item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
         })
+    }
+    /// What a Pokemon keeps when it leaves the field, by any way (a chosen switch, a forced one, back to a trainer's
+    /// bench): FireRed keeps only its party data, so when it comes in again Cmd_switchindataupdate (battle_script_
+    /// commands.c 4483-4485) reloads its types and ability from its kind and its moves from its party record. Here:
+    /// `came` as it was in the party, with this one's HP, status, held item (KNOCK OFF's mark with it), experience,
+    /// EVs and PP. Not kept: a ROLE PLAY or SKILL SWAP ability, CAMOUFLAGE or CONVERSION 2 types, a MIMIC slot (its move
+    /// and PP) and a TRANSFORM (its moves, PP, stats and types); stages and the other battle states end at the switch.
+    pub fn left_field(&self, came: &Mon) -> Mon {
+        let mut m = came.clone();
+        let transformed = self.status2 & (1 << 21) != 0;
+        (m.hp, m.status) = (self.hp, self.status);
+        (m.held_item, m.held_item_name, m.held_item_id, m.knocked_off) = (self.held_item.clone(), self.held_item_name.clone(), self.held_item_id, self.knocked_off);
+        (m.experience, m.evs) = (self.experience, self.evs);
+        if !transformed {
+            (m.level, m.stats) = (self.level, self.stats);
+            for (i, pp) in m.pp.iter_mut().enumerate() {
+                if self.mimicked & (1 << i) == 0 {
+                    *pp = self.pp.get(i).copied().unwrap_or(*pp);
+                }
+            }
+        }
+        m.mimicked = 0;
+        m.last_move = None;
+        m
     }
     pub fn sync_to_pokemon(&self, pokemon: &mut crate::core::Pokemon) {
         pokemon.experience = self.experience;
@@ -657,15 +698,20 @@ impl Mon {
             pokemon.evs[i] = self.evs[i] as u8;
         }
         for (i, &p) in self.pp.iter().enumerate() {
-            if i < 4 {
+            if i < 4 && self.mimicked & (1 << i) == 0 {
                 pokemon.pp[i] = p;
             }
         }
         // An item used up in battle is gone from the party Pokemon too: removeitem sends REQUEST_HELDITEM_BATTLE
         // with 0 at once (Cmd_removeitem, battle_script_commands.c 6447-6457), so an eaten berry does not come
-        // back after the battle. Nothing in battle gives an item yet, so only the loss is carried back.
-        if self.held_item.is_none() {
+        // back after the battle. One taken with THIEF or COVET is the party Pokemon's from then on (STEAL_ITEM sends
+        // REQUEST_HELDITEM_BATTLE, 2657-2659). One knocked off is gone for the battle only: KNOCK OFF changes
+        // gBattleMons alone, so the party Pokemon keeps it.
+        if self.knocked_off {
+        } else if self.held_item.is_none() {
             pokemon.held_item = 0;
+        } else if self.held_item_id != 0 {
+            pokemon.held_item = self.held_item_id;
         }
     }
 }
@@ -1079,6 +1125,8 @@ fn typed_damage_core(
     (damage, effectiveness)
 }
 /// STATUS3_ON_AIR, UNDERGROUND and UNDERWATER (FLY and BOUNCE, DIG, DIVE between their turns).
+/// STATUS3_IMPRISONED_OTHERS (include/constants/battle.h): IMPRISON's user; the other side cannot use a move it knows.
+pub const STATUS3_IMPRISONED_OTHERS: u32 = 1 << 13;
 pub const SEMI_INVULNERABLE: u32 = (1 << 6) | (1 << 7) | (1 << 18);
 
 /// Cmd_accuracycheck and Cmd_critcalc for the supported battle state. A target in the air, underground or
@@ -1609,7 +1657,9 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                             .unwrap_or_else(|| "MOVE_NONE".into());
                     }
                     "get_move_power_from_result" => {
-                        result = if ai_same(&result, "MOVE_NONE") {
+                        // MOVE_UNAVAILABLE (gLastMoves after a stopped turn or MIMIC): FireRed indexes gBattleMoves with
+                        // 0xFFFF, past the table's end; read here as MOVE_NONE (power and type 0).
+                        result = if ai_same(&result, "MOVE_NONE") || result == crate::engine::MOVE_UNAVAILABLE {
                             "0".into()
                         } else {
                             // Through ai_move (move_data first): the target's last move may be STRUGGLE (power 50, NORMAL,
@@ -1622,7 +1672,7 @@ pub fn choose_in(data: &Data, user: &Mon, foe: &Mon, rng: &mut Rng, split: bool,
                         };
                     }
                     "get_move_type_from_result" => {
-                        result = if ai_same(&result, "MOVE_NONE") {
+                        result = if ai_same(&result, "MOVE_NONE") || result == crate::engine::MOVE_UNAVAILABLE {
                             "0".into()
                         } else {
                             ai_move(data, &result)
@@ -1880,6 +1930,31 @@ pub struct Battle {
     pub bench_exp_shares: u32,
     /// From the last foe that fainted, for the field to credit the team: each standing sent-in Pokemon's share before
     /// any multiplier (Cmd_getexp's *exp), and an EXP SHARE holder's (gExpShareExp; 0 with no holder).
+    /// The rule ground (BATTLE_TERRAIN_*, crate::ground): where the battle started, from the tile and the map's
+    /// type (Map::battle_ground); CAMOUFLAGE, NATURE POWER and SECRET POWER read it. PLAIN until the field says.
+    #[serde(default = "plain_ground")]
+    pub ground: u8,
+    /// Each side's party in party order as battle-ready Mons, and the index of the one in battle (its entry is stale
+    /// while it battles): the field fills them where it fills party_others. ROAR and WHIRLWIND draw over this order
+    /// (Cmd_forcerandomswitch); empty in a battle the field does not run (the rival practice), where they fail.
+    /// gWishFutureKnock's FUTURE SIGHT and DOOM DESIRE, by target: the turns left, the move, its user's side and the
+    /// damage worked out when it was used (Cmd_trysetfutureattack).
+    #[serde(default)]
+    pub future_counter: [u8; 2],
+    #[serde(default)]
+    pub future_move: [Option<String>; 2],
+    #[serde(default)]
+    pub future_attacker: [usize; 2],
+    #[serde(default)]
+    pub future_damage: [i64; 2],
+    #[serde(skip)]
+    pub party_order: [Vec<Mon>; 2],
+    #[serde(skip)]
+    pub party_active: [usize; 2],
+    /// A forced switch made this turn (ROAR, WHIRLWIND): the party index that came in on each side. The field writes
+    /// the one that left back to its party slot with the same function a chosen switch uses, then clears this.
+    #[serde(skip)]
+    pub forced_switch: [Option<usize>; 2],
     #[serde(skip)]
     pub exp_share: u32,
     #[serde(skip)]
@@ -1907,6 +1982,40 @@ pub struct Battle {
     /// FireRed side timers: zero is inactive; Safeguard is initialized to five.
     #[serde(default)]
     pub safeguard_turns: [u8; 2],
+    /// gWishFutureKnock.wishCounter: the turns until a WISH comes true (2 when made, ENDTURN_WISH counts down).
+    /// gDisableStructs' stockpileCounter: STOCKPILE's count (0 to 3), lost on a switch.
+    #[serde(default)]
+    pub stockpile: [u8; 2],
+    /// MB-8: the DEFENSE and SP. DEF stages STOCKPILE gave under Modern's details, by side, for SPIT UP and SWALLOW
+    /// to take back (Showdown's stockpile layers).
+    #[serde(default)]
+    pub stockpile_gain: [[u8; 2]; 2],
+    /// KNOCK OFF's record for the whole battle (gWishFutureKnock.knockedOffMons): by side, a bit per party slot whose
+    /// item was knocked off (Battle::knock_off_active, set_active).
+    #[serde(default)]
+    pub knocked_off_slots: [u8; 2],
+    /// gProtectStructs[i].bounceMove: MAGIC COAT is up for side i this turn (the next move it is the target of with
+    /// FLAG_MAGIC_COAT_AFFECTED comes back at its user).
+    #[serde(default)]
+    pub bounce_move: [bool; 2],
+    /// gProtectStructs[i].stealMove: SNATCH is up for side i this turn (the next FLAG_SNATCH_AFFECTED move another
+    /// uses is taken and used by i instead).
+    #[serde(default)]
+    pub steal_move: [bool; 2],
+    /// gLastLandedMoves: the last move that landed on side i (MOVE_UNAVAILABLE as that name when one reached it
+    /// without effect), gLastHitByType its type, gLastHitBy who used it. Set at MOVEEND_UPDATE_LAST_MOVES, cleared
+    /// when side i's own action ends (HandleAction_ActionFinished) and when it comes in. CONVERSION 2 reads them.
+    #[serde(default)]
+    pub last_landed: [Option<String>; 2],
+    #[serde(default)]
+    pub last_hit_type: [u8; 2],
+    #[serde(default)]
+    pub last_hit_by: [Option<usize>; 2],
+    #[serde(default)]
+    pub wish_counter: [u8; 2],
+    /// The name the line gives the one who wished (PREPARE_MON_NICK_WITH_PREFIX_BUFFER of wishMonId).
+    #[serde(default)]
+    pub wish_name: [String; 2],
     /// gLockedMoves: the move a side is locked into while STATUS2_MULTIPLETURNS or STATUS2_RECHARGE is on (the new
     /// engine's two-turn and recharge moves, M3); and gDisableStructs[].rechargeTimer.
     #[serde(default)]
@@ -2062,6 +2171,9 @@ pub struct Battle {
     #[serde(default)]
     pub modern_sports: [u8; 2],
 }
+fn plain_ground() -> u8 {
+    crate::ground::PLAIN
+}
 impl Battle {
     /// E-2 (D-308 point 2): the battle under the Modern rules or FireRed's, every row at once (MB-1 to MB-8: the
     /// split, the formula, critical hits, fractions, status, the types' immunities, the details), never one by one.
@@ -2215,6 +2327,14 @@ impl Battle {
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
+            ground: crate::ground::PLAIN,
+            future_counter: [0; 2],
+            future_move: [None, None],
+            future_attacker: [0; 2],
+            future_damage: [0; 2],
+            party_order: Default::default(),
+            party_active: [0; 2],
+            forced_switch: [None; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2226,6 +2346,16 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            wish_counter: [0; 2],
+            stockpile: [0; 2],
+            stockpile_gain: [[0; 2]; 2],
+            knocked_off_slots: [0; 2],
+            bounce_move: [false; 2],
+            steal_move: [false; 2],
+            last_landed: [None, None],
+            last_hit_type: [0; 2],
+            last_hit_by: [None; 2],
+            wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
@@ -2306,6 +2436,14 @@ impl Battle {
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
+            ground: crate::ground::PLAIN,
+            future_counter: [0; 2],
+            future_move: [None, None],
+            future_attacker: [0; 2],
+            future_damage: [0; 2],
+            party_order: Default::default(),
+            party_active: [0; 2],
+            forced_switch: [None; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2317,6 +2455,16 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            wish_counter: [0; 2],
+            stockpile: [0; 2],
+            stockpile_gain: [[0; 2]; 2],
+            knocked_off_slots: [0; 2],
+            bounce_move: [false; 2],
+            steal_move: [false; 2],
+            last_landed: [None, None],
+            last_hit_type: [0; 2],
+            last_hit_by: [None; 2],
+            wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
@@ -2385,6 +2533,14 @@ impl Battle {
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
+            ground: crate::ground::PLAIN,
+            future_counter: [0; 2],
+            future_move: [None, None],
+            future_attacker: [0; 2],
+            future_damage: [0; 2],
+            party_order: Default::default(),
+            party_active: [0; 2],
+            forced_switch: [None; 2],
             exp_share: 0,
             bench_exp_shares: 0,
             exp_share_holder: 0,
@@ -2396,6 +2552,16 @@ impl Battle {
             run_tries: 0,
             catch_context: CatchContext::default(),
             safeguard_turns: [0; 2],
+            wish_counter: [0; 2],
+            stockpile: [0; 2],
+            stockpile_gain: [[0; 2]; 2],
+            knocked_off_slots: [0; 2],
+            bounce_move: [false; 2],
+            steal_move: [false; 2],
+            last_landed: [None, None],
+            last_hit_type: [0; 2],
+            last_hit_by: [None; 2],
+            wish_name: [String::new(), String::new()],
             locked_move: [None, None],
             recharge_timer: [0; 2],
             chosen_move: [None, None],
@@ -2497,9 +2663,9 @@ impl Battle {
             RunResult::Escaped
         } else {
             // ClearFuryCutterDestinyBondGrudge (battle_main.c 4311, battle_util.c 3041-3046): the FURY CUTTER
-            // count and DESTINY BOND (only the engine's) end.
-            self.fury_cutter[0] = 0;
-            self.mons[0].status2 &= !(1 << 25);
+            // count, DESTINY BOND and GRUDGE (only the engine's) end; and the action's end (battle_main.c 4467-4468)
+            // clears what last landed on the player.
+            self.end_action_by_player();
             self.log.push("Can't escape!".into());
             RunResult::Failed
         }
@@ -2621,10 +2787,8 @@ impl Battle {
     }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
-        // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155): the FURY CUTTER count and
-        // DESTINY BOND (the engine's) end.
-        self.fury_cutter[0] = 0;
-        self.mons[0].status2 &= !(1 << 25);
+        // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
+        self.end_action_by_player();
         if !self.is_wild {
             self.log.push("The trainer blocked the BALL!".into());
             return Ok(false);
@@ -2981,6 +3145,8 @@ impl Battle {
         self.unable = [false; 2];
         // TurnValuesCleanUp: the protect structs start each turn empty.
         self.protected = [false; 2];
+        self.bounce_move = [false; 2];
+        self.steal_move = [false; 2];
         self.endured = [false; 2];
         self.physical_dmg = [0; 2];
         self.special_dmg = [0; 2];
@@ -3034,6 +3200,44 @@ impl Battle {
         }
     }
     pub fn send_in(&mut self, side: usize, mon: Mon) {
+        self.enter(side, mon);
+        // Cmd_switchineffects' abilities (INTIMIDATE) on the new engine (D-222); today's rules have none (D-221).
+        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
+            if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
+                eprintln!("[engine] {e}; no switch-in abilities");
+            }
+        }
+    }
+    /// The player's action that is not a move (a run that failed, a ball thrown): ClearFuryCutterDestinyBondGrudge
+    /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing
+    /// of what last landed on the user and its type (battle_main.c 4467-4468).
+    pub fn end_action_by_player(&mut self) {
+        self.fury_cutter[0] = 0;
+        self.mons[0].status2 &= !(1 << 25);
+        self.mons[0].status3 &= !(1 << 14); // STATUS3_GRUDGE
+        self.last_landed[0] = None;
+        self.last_hit_type[0] = 0;
+    }
+    /// KNOCK OFF's record (gWishFutureKnock.knockedOffMons): the party slot in battle on `side` lost its item for the
+    /// battle. Kept on the Battle by side and party slot, as FireRed keeps it, so a switch out and back in never undoes it.
+    pub fn knock_off_active(&mut self, side: usize) {
+        self.knocked_off_slots[side] |= 1 << self.party_active[side].min(7);
+        self.mons[side].held_item = None;
+        self.mons[side].knocked_off = true;
+    }
+    /// The party slot in battle on `side` (Battle::party_active), and Cmd_switchindataupdate's KNOCK OFF check
+    /// (battle_script_commands.c 4487-4491): a Pokemon of a slot whose item was knocked off comes in with none. Every
+    /// way a Pokemon comes in sets its slot here (the field's switches, the engine's forced switch).
+    pub fn set_active(&mut self, side: usize, slot: usize) {
+        self.party_active[side] = slot;
+        if self.knocked_off_slots[side] & (1 << slot.min(7)) != 0 {
+            self.mons[side].held_item = None;
+            self.mons[side].knocked_off = true;
+        }
+    }
+    /// The coming in alone (SwitchInClearSetData, Cmd_switchindataupdate), without the switch-in effects: `send_in`
+    /// is this and then Cmd_switchineffects. A forced switch says "was dragged out!" between the two.
+    pub fn enter(&mut self, side: usize, mon: Mon) {
         // Cmd_switchineffects' ITEMEFFECT_ON_SWITCH_IN: an AMULET COIN coming in doubles the prize for the battle.
         self.prize_doubled |= mon.double_prize;
         self.mons[side] = mon;
@@ -3042,6 +3246,10 @@ impl Battle {
         new.status2 = 0;
         new.status3 = 0;
         new.last_move = None;
+        // SwitchInClearSetData (battle_main.c 2398-2402): no move has landed on the newcomer.
+        self.last_landed[side] = None;
+        self.last_hit_type[side] = 0;
+        self.last_hit_by[side] = None;
         let other = &mut self.mons[side ^ 1];
         other.status2 &= !((1 << 26) | (1 << (16 + side)) | (0b111 << 13)); // ESCAPE_PREVENTION, INFATUATED_WITH, WRAPPED
         if self.sure_hit_by[side ^ 1] == Some(side) {
@@ -3060,6 +3268,8 @@ impl Battle {
         self.disable_timer[side] = 0;
         self.choiced_move[side] = None;
         self.taunt_timer[side] = 0;
+        self.stockpile[side] = 0;
+        self.stockpile_gain[side] = [0; 2];
         self.encored_move[side] = None;
         self.encore_pos[side] = 0;
         self.encore_timer[side] = 0;
@@ -3070,12 +3280,6 @@ impl Battle {
         self.endured[side] = false;
         self.physical_dmg[side] = 0;
         self.special_dmg[side] = 0;
-        // Cmd_switchineffects' abilities (INTIMIDATE) on the new engine (D-222); today's rules have none (D-221).
-        if let Some(all) = crate::engine::active().filter(|_| self.flags & 3 == 3 && crate::engine::battle_whole(self)) {
-            if let Err(e) = crate::engine::switch_in_effects(self, all, side) {
-                eprintln!("[engine] {e}; no switch-in abilities");
-            }
-        }
     }
     /// A switch by choice in the middle of a turn: `send_in`, with isFirstTurn one higher. FireRed sets it to 2 at
     /// every send-in and counts it down at the end of the turn (TurnValuesCleanUp in BattleTurnPassed, after the
@@ -3180,8 +3384,8 @@ impl Battle {
         }
     }
     /// CheckMoveLimitations' answer (battle_util.c 361-404): every move out of PP, DISABLEd, (TORMENT) the last
-    /// one used, (TAUNT) without power or (CHOICE BAND) not the move it holds to (IMPRISON, its other limit, is not
-    /// built).
+    /// one used, (TAUNT) without power, (IMPRISON) known to the other side's IMPRISON user or (CHOICE BAND) not the
+    /// move it holds to.
     fn no_usable_move(&self, side: usize) -> bool {
         (0..self.mons[side].moves.len()).all(|i| self.mons[side].pp[i] == 0 || self.is_limited(side, i))
     }
@@ -3189,7 +3393,7 @@ impl Battle {
     /// without PP).
     pub(crate) fn is_limited(&self, side: usize, i: usize) -> bool {
         self.is_disabled(side, i) || self.is_tormented_out(side, i) || self.is_taunted_out(side, i) || self.is_encored_out(side, i)
-            || self.is_choiced_out(side, i)
+            || self.is_imprisoned(side, i) || self.is_choiced_out(side, i)
     }
     /// CHOICE BAND in CheckMoveLimitations (battle_util.c 397-399) and TrySetCantSelectMoveBattleScript (345-351): while
     /// its holder (it still holds one) is held to a move, every other move. MOVE_UNAVAILABLE is never stored here.
@@ -3228,6 +3432,13 @@ impl Battle {
     fn is_taunted_out(&self, side: usize, i: usize) -> bool {
         self.taunt_timer[side] != 0
             && self.mons[side].moves.get(i).is_some_and(|id| crate::engine::active().and_then(|all| all.moves.get(id)).is_some_and(|m| m.power == 0))
+    }
+    /// GetImprisonedMovesCount (battle_util.c 425-445): slot `i` of `side` is a move the other side's IMPRISON user
+    /// knows (STRUGGLE never is).
+    pub(crate) fn is_imprisoned(&self, side: usize, i: usize) -> bool {
+        let other = 1 - side;
+        self.mons[other].status3 & STATUS3_IMPRISONED_OTHERS != 0
+            && self.mons[side].moves.get(i).is_some_and(|m| m != STRUGGLE && self.mons[other].moves.contains(m))
     }
     /// Whether slot `i` of `side` is the move DISABLE shut off.
     fn is_disabled(&self, side: usize, i: usize) -> bool {
@@ -3761,7 +3972,11 @@ impl Battle {
             if self.is_taunted_out(0, player_slot) {
                 refusal = Some(format!("{name} can't use {m} after the TAUNT!"));
             }
-            // CHOICE BAND (345-351), after IMPRISON (not built): sText_ItemAllowsOnlyYMove with gCurrentMove the move
+            // IMPRISON (339-344): sText_PkmnCantUseMoveSealed, "can't use the sealed X!".
+            if self.is_imprisoned(0, player_slot) {
+                refusal = Some(format!("{name} can't use the sealed {m}!"));
+            }
+            // CHOICE BAND (345-351), after IMPRISON: sText_ItemAllowsOnlyYMove with gCurrentMove the move
             // it holds to.
             if self.is_choiced_out(0, player_slot) {
                 let held = self.choiced_move[0].as_deref().unwrap_or("").trim_start_matches("MOVE_").replace('_', " ");
@@ -4393,6 +4608,27 @@ mod tests {
         foe.mons[1] = participant;
         foe.begin();
         assert!(foe.prize_doubled, "the foe's lead holds one");
+    }
+    /// MIMIC's slot is the battle's only: after the battle the party Pokemon keeps its own move and its PP there.
+    #[test]
+    fn a_mimicked_slot_is_not_written_back() {
+        let battle_data = Data::source();
+        let core_data = crate::core::Data::source();
+        let mut rng = crate::core::Rng { state: 0x2468ace0, calls: 0 };
+        let mut mon = crate::core::Pokemon::create(&core_data, &mut rng, core_data.id("SPECIES_PIDGEY").unwrap(), 5, 31, None, crate::core::OtId::Player, 12345).unwrap();
+        let (moves, pp) = (mon.moves, mon.pp);
+        let mut fighter = Mon::from_pokemon(&battle_data, &core_data, &mon).unwrap();
+        fighter.moves[0] = "MOVE_TACKLE".into();
+        fighter.pp[0] = 3;
+        fighter.mimicked = 1;
+        if fighter.pp.len() > 1 {
+            fighter.pp[1] = 0;
+        }
+        fighter.sync_to_pokemon(&mut mon);
+        assert_eq!((mon.moves, mon.pp[0]), (moves, pp[0]), "slot 1 is the party's own");
+        if fighter.pp.len() > 1 {
+            assert_eq!(mon.pp[1], 0, "an unmimicked slot's PP goes back");
+        }
     }
     /// Cmd_removeitem sends REQUEST_HELDITEM_BATTLE 0 at once: an item used up in battle is gone from the party
     /// Pokemon after it; one kept stays.
