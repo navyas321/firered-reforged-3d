@@ -486,6 +486,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A group's `needs` names groups of its own source: a misspelt name, or one of the other source, would be
+    /// passed over without a word and the group would not be made with the one it reads.
+    #[test]
+    fn a_group_needs_only_groups_of_its_own_source() {
+        let table = recipes();
+        for r in &table {
+            for n in &r.needs {
+                assert!(table.iter().any(|o| &o.group == n && o.from == r.from && o.group != r.group), "{} needs {n}, which is no other {} group", r.group, r.from);
+            }
+        }
+        assert_eq!(table.iter().find(|r| r.group == "letsgo_people").map(|r| r.needs.clone()), Some(vec!["letsgo_scenery".to_string()]));
+    }
+
     /// Every import script belongs to exactly one group, and the groups of a source name all of its scripts: a
     /// script in no group would never run again, one in two groups would be run for the wrong reason.
     #[test]
