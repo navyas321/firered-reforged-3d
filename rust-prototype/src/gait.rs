@@ -55,22 +55,24 @@ pub fn choose(stride: [f32; 3], pace: f32) -> Choice {
     }
 }
 
-/// While a movement goes on the clip it plays is kept as long as its rate is inside RATE_LO..=RATE_HI and not much
-/// further from 1 than the other clip's would be (a stick tilted a little more or less does not swap the clip; the
-/// player's walk becoming his run does, because the other clip is then the one that suits).
+/// While a movement goes on the clip it plays is kept as long as its rate is inside RATE_LO / KEEP_BAND ..= RATE_HI *
+/// KEEP_BAND and not much further from 1 than the other clip's would be (a stick tilted a little more or less, or
+/// wobbling at the edge of the range, does not swap the clip; the player's walk becoming his run does, because the other
+/// clip is then the one that suits).
 pub fn keep_or_choose(stride: [f32; 3], pace: f32, playing: Option<usize>) -> Choice {
     let best = choose(stride, pace);
     if let Some(clip) = playing.filter(|c| (1..=2).contains(c) && stride[*c] > 0.) {
         let rate = pace / stride[clip];
-        if rate.is_finite() && (RATE_LO..=RATE_HI).contains(&rate) && (best.listed || rate.ln().abs() <= best.rate.ln().abs() + KEEP_MARGIN) {
+        if rate.is_finite() && (RATE_LO / KEEP_BAND..=RATE_HI * KEEP_BAND).contains(&rate) && (best.listed || rate.ln().abs() <= best.rate.ln().abs() + KEEP_MARGIN) {
             return Choice { clip, rate, listed: false };
         }
     }
     best
 }
-/// How much further from rate 1 (as a natural logarithm: 0.26 is a factor of 1.3) the clip being played may be than the
-/// other before the other is taken.
-const KEEP_MARGIN: f32 = 0.26;
+/// How much further from rate 1 (as a natural logarithm: 0.6 is a factor of 1.8) the clip being played may be than the
+/// other before the other is taken, and how far outside the usual rates it is kept (a factor).
+const KEEP_MARGIN: f32 = 0.6;
+const KEEP_BAND: f32 = 1.3;
 
 /// What one model plays while it moves: Idle (0), Walk (1) or Run (2) at a rate, chosen once for a movement.
 #[derive(Clone, Debug, PartialEq)]
@@ -180,9 +182,9 @@ mod tests {
             clips.push((p.clip, (p.rate * 100.).round() as i32));
         }
         assert_eq!(clips, vec![(2, 78), (2, 157), (2, 78)], "the same clip: only the rate follows his running state");
-        // A model whose Walk clip suits walking pace (Walk 3.0, Run 8.0): his walk is Walk, his run is Run, and when he
+        // A model whose Walk clip suits walking pace (Walk 3.0, Run 9.0): his walk is Walk, his run is Run, and when he
         // slows to a walk again Run's rate is outside the range, so Walk is chosen again.
-        let slow_stepper = [0., 3.0, 8.0];
+        let slow_stepper = [0., 3.0, 9.0];
         let mut p = Mover::default();
         let mut seen = Vec::new();
         for pace in [step_pace(1., 16), step_pace(1., 16), step_pace(1., 8), step_pace(1., 8), step_pace(1., 16)] {
@@ -192,6 +194,26 @@ mod tests {
             seen.push(p.clip);
         }
         assert_eq!(seen, vec![1, 1, 2, 2, 1], "Walk to Run only at the run's own step");
+    }
+
+    /// RED's stride speeds with the free-moving stick at the edge of the range (pace 2.81 tiles/s is Walk 2.5x and Run
+    /// 0.6x): a wobble there keeps the clip that is playing, in either direction.
+    #[test]
+    fn a_stick_wobbling_at_the_edge_of_the_range_does_not_swap_the_clip() {
+        for start_pace in [2.3, 4.0] {
+            let mut m = Mover::default();
+            let dt = 1. / 120.;
+            m.advance(dt, true, Some(start_pace), RED);
+            let first = m.clip;
+            let mut swaps = 0;
+            for i in 0..200 {
+                let pace = 2.81 + 0.15 * ((i as f32) * 0.9).sin();
+                if m.advance(dt, true, Some(pace), RED) {
+                    swaps += 1;
+                }
+            }
+            assert_eq!(swaps, 0, "started with clip {first}");
+        }
     }
 
     #[test]

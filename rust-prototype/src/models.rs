@@ -938,7 +938,7 @@ pub(super) fn setup(
 fn triple(v: &serde_json::Value) -> [f32; 3] {
     let mut out = [0.; 3];
     for (i, x) in v.as_array().into_iter().flatten().take(3).enumerate() {
-        out[i] = x.as_f64().filter(|x| x.is_finite() && *x > 0.).unwrap_or(0.) as f32;
+        out[i] = x.as_f64().map(|x| x as f32).filter(|x| x.is_finite() && *x > 0.).unwrap_or(0.);
     }
     out
 }
@@ -1523,7 +1523,7 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{spread_bases, Heights, portrait_moment, turn_envelope};
+    use super::{spread_bases, Heights, portrait_moment, turn_envelope, stride_speeds};
 
     /// One key rule for a kind's model (the planner's ruling after #172): for all 151 kinds of the battle data, the
     /// key from the kind's name (battle::kind_key_of, what the battle, the show, the wild warming and the roaming
@@ -1591,6 +1591,23 @@ mod tests {
         assert_eq!(turn_envelope(&j(r#"{"turn_radius_m": null, "turn_low_m": 0.0, "turn_high_m": 1.0}"#)), None);
     }
     use std::collections::HashMap;
+    /// BL-3183: a model's stride speeds are the importer's measured ones, the recorded speeds where a clip has none, and
+    /// nothing a clip could divide by: missing, short, zero, negative, null and text entries are all "none".
+    #[test]
+    fn stride_speeds_are_measured_recorded_or_zero_and_never_unusable() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        let rec = [0., 1.0, 4.0];
+        assert_eq!(stride_speeds(&j(r#"{}"#), rec), rec, "an import from before it");
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": [0, 1.2, 4.5]}"#), rec), [0., 1.2, 4.5]);
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": [0, 0, 4.5]}"#), rec), [0., 1.0, 4.5], "no planted foot in Walk: recorded");
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": [0, -1.2, null]}"#), rec), rec);
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": ["x", -3, 2.5]}"#), rec), [0., 1.0, 2.5]);
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": 7}"#), [0.; 3]), [0.; 3]);
+        assert_eq!(stride_speeds(&j(r#"{"stride_speed": [0.0, 1.1]}"#), [0.; 3]), [0., 1.1, 0.]);
+        for v in stride_speeds(&j(r#"{"stride_speed": [-0.0, 1e39, 3]}"#), [0.; 3]) {
+            assert!(v.is_finite() && v >= 0.);
+        }
+    }
     /// FT-8: the portrait's moment is the importer's, kept inside the idle; an older import holds the first frame.
     #[test]
     fn the_portrait_moment_comes_from_the_import_and_stays_in_the_idle() {

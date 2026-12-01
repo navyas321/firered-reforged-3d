@@ -583,7 +583,6 @@ impl Controller {
             run && game.running_shoes && m.allow_running && m.behavior(game.position) != 0x0a;
         let stride = 1. / if running { 8. } else { 16. };
         let steps = (stride / 0.035_f32).ceil() as usize;
-        let mut gone = 0.;
         for _ in 0..steps {
             let before = self.position;
             for axis in 0..2 {
@@ -673,7 +672,6 @@ impl Controller {
                 }
             }
             self.moving |= distance(before, self.position) > 0.00001;
-            gone += distance(before, self.position);
             let m = world.map(&game.map);
             if self.warp_ready {
                 if let Some(w) = m.warps.iter().find(|w| {
@@ -691,6 +689,9 @@ impl Controller {
                 self.warp_ready = true;
             }
         }
-        self.pace = gone * crate::gait::TICKS_HZ;
+        // His intended ground speed (the stick's tilt times his step), not what this tick got past a wall.
+        if self.moving {
+            self.pace = length.min(1.) * stride * crate::gait::TICKS_HZ;
+        }
     }
 }
