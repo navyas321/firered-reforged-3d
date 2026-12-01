@@ -13,12 +13,12 @@ use super::{field_screen, persistence, Simulation};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
 use firered_native_prototype::teleporter_scene::{DoorGlow, Lamp, LOCALID_CAMERA};
-use firered_native_prototype::{Cell, NORTH};
+use firered_native_prototype::{Cell, EAST, NORTH};
 use std::path::PathBuf;
 
 const MAP: &str = "route25_sea_cottage";
 /// Where the player stands for each part: in front of the Pokemon BILL, at the computer, in front of BILL the man.
-const BY_CLEFAIRY: Cell = Cell(10, 7);
+const BY_CLEFAIRY: Cell = Cell(9, 6);
 const AT_COMPUTER: Cell = Cell(4, 6);
 const BY_BILL: Cell = Cell(7, 7);
 /// The two people (the map's own local ids).
@@ -137,7 +137,7 @@ pub(super) fn drive(
         // The cottage, entered as a player enters it: BILL the Pokemon by the machines.
         Stage::Enter => {
             if sm.t == 20 {
-                s.place(MAP, BY_CLEFAIRY, Some(NORTH));
+                s.place(MAP, BY_CLEFAIRY, Some(EAST));
             }
             // The Pokemon's model is loaded by then (a plain block stands in until it is).
             if sm.t > 700 && idle {
