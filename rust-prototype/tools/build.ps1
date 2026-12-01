@@ -1,6 +1,7 @@
 # -CI: GitHub runner mode. Runners have no GPU and no ROM, so the packaged-exe checks (they open a
 # window and need ROM-only sprites/music) are skipped; core check, tests and the build still run.
-param([switch]$Release, [switch]$CI)
+# -TestsOnly: the core check and the tests, no game exe and no packaging (an everyday pull request's quick check).
+param([switch]$Release, [switch]$CI, [switch]$TestsOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'rustup'
@@ -16,6 +17,7 @@ try {
     if ($Release) { cargo test --release --bin firered-native-prototype --locked -- gamepad:: display:: music:: sound_device:: }
     else { cargo test --bin firered-native-prototype --locked -- gamepad:: display:: music:: sound_device:: }
     if ($LASTEXITCODE) { throw 'Controller and display unit tests failed' }
+    if ($TestsOnly) { return }
     if ($Release) { cargo build --release --locked; $profile='release' }
     else { cargo build --locked; $profile='debug' }
     if ($LASTEXITCODE) { throw 'Build failed' }
