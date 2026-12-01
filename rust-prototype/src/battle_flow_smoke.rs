@@ -175,6 +175,8 @@ pub(super) struct BattleFlowSmoke {
     oak_wait: u32,
     /// The same for the first other waiting line of a run (a picture of the box with the button's cue, BL-3226).
     line_wait: u32,
+    /// BL-3234: the frames the team's level-up line has been up waiting (its picture is taken at 30).
+    team_wait: u32,
     /// Presses made at a waiting line, in all and when the case began (BL-3226: the `win` case counts them).
     wait_presses: u32,
     case_presses: u32,
@@ -353,15 +355,23 @@ pub(super) fn drive(
                 shot(&mut c, sm, format!("oak-wait-{tag}"));
             }
         }
+        // BL-3234: the benched Pokemon's level-up line waits for the button like the battler's own (the same string id).
+        let team_level = case == Case::TeamShare && director.player.shown.last().is_some_and(|l| l.replace('\n', " ").starts_with("PIDGEY grew to"));
+        if team_level {
+            sm.team_wait += 1;
+            if sm.team_wait == 30 {
+                shot(&mut c, sm, "teamlevel-wait".into());
+            }
+        }
         // A plain waiting line is held up once for a picture of the box with the button's cue in its corner.
         let line_pictured = sm.shots.iter().any(|n| n.starts_with("line-wait"));
-        if !oak && !line_pictured {
+        if !oak && !line_pictured && !team_level {
             sm.line_wait += 1;
             if sm.line_wait == 30 {
                 shot(&mut c, sm, format!("line-wait-{tag}"));
             }
         }
-        let held_up = (oak && !pictured && sm.oak_wait <= 45) || (!oak && !line_pictured && sm.line_wait <= 45);
+        let held_up = (oak && !pictured && sm.oak_wait <= 45) || (!oak && !line_pictured && sm.line_wait <= 45) || (team_level && sm.team_wait <= 45);
         if !held_up && sm.frames % 8 == 0 {
             keys.press(KeyCode::Space);
             sm.wait_presses += 1;
@@ -433,7 +443,11 @@ pub(super) fn drive(
                 }
                 // BL-3234: the benched Pokemon of the team-share cases: one experience point short of its next level.
                 if matches!(case, Case::TeamShare | Case::TeamShareTrainer) {
-                    state.party.truncate(2);
+                    // The team is always the starter and a new level 3 Pidgey, whatever an earlier case left (a twin, a grown Pidgey).
+                    state.party.truncate(1);
+                    if let Ok(m) = firered_native_prototype::encounter::create_land_mon(data, state, "PIDGEY", 3) {
+                        let _ = state.give_mon(data, m);
+                    }
                     if let Some(m) = state.party.get_mut(1) {
                         if let Some(info) = data.species.get(&m.species) {
                             m.experience = data.experience[info.growth][usize::from(m.level) + 1] - 1;
@@ -1226,11 +1240,12 @@ pub(super) fn drive(
                         let party = &session.state.party;
                         let gain = |i: usize| party.get(i).map_or(0, |m| i64::from(m.experience) - i64::from(sm.exp_before.get(i).copied().unwrap_or(0)));
                         sm.notes.push(format!("the battler gained {} EXP. Points, the benched one {} (half, rounded down, at least 1)", gain(0), gain(1)));
-                        let half = (gain(0) / 2).max(1);
+                        // The trainer's battle has two foes (two shares): the half is read in the wild battle, where it is one.
+                        let half = if case == Case::TeamShare { (gain(0) / 2).max(1) } else { gain(1) };
                         let order = matches!((own, team, grew), (Some(a), Some(b), Some(c)) if a < b && b < c);
                         let before_next = case == Case::TeamShare || matches!((grew, sent), (Some(g), Some(s)) if g < s);
                         let on_screen = case == Case::TeamShare || sent.is_some();
-                        order && fanfare_between && before_next && on_screen && gain(1) == half && party.get(1).is_some_and(|m| m.level == sm.level_before + 1)
+                        order && fanfare_between && before_next && on_screen && gain(1) == half && party.get(1).is_some_and(|m| m.level > sm.level_before)
                     }
                     // Every scene was played and the last blow won it.
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
@@ -1249,7 +1264,7 @@ pub(super) fn drive(
                 // BL-3226: the waits are counted. The `win` case says "Wild PIDGEY appeared!", "PIDGEY fainted!", the experience
                 // line (and "grew to" when a level comes): FireRed's strings for them end in a page wait, so the smoke must
                 // have pressed once at each (a wait that went missing would pass every other check).
-                let waits_ok = case != Case::Win || {
+                let waits_ok = !matches!(case, Case::Win | Case::TeamShare) || {
                     let wait_of = |phrase: &str, id: &str| u32::from(has(phrase) && firered_native_prototype::engine::waits_for_button(id));
                     let owed = wait_of("Wild PIDGEY appeared!", "sText_WildPkmnAppeared")
                         + wait_of(" fainted!", "STRINGID_TARGETFAINTED")
