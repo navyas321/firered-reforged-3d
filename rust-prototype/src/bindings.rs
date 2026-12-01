@@ -16,6 +16,8 @@ pub(super) enum Pad {
     Buttons(&'static [B], &'static str),
     Hold(B),
     Tap(B),
+    /// The right stick (the camera).
+    LookStick,
     Words(&'static str),
 }
 
@@ -48,7 +50,7 @@ pub(super) const GUIDE: [Bind; 20] = [
     bind(Role::Save, ("main.rs", "save"), &[K::F5], Pad::Words("MENU, then SAVE")),
     bind(Role::TextBox, ("main.rs", "hide or show the text box"), &[K::F1], Pad::Tap(B::Select)),
     bind(Role::Team, ("team_screen.rs", "open the team; party order"), &[K::KeyT], Pad::Buttons(&[B::West], "")),
-    Bind { role: Role::Camera, row: None, keys: &[], pad: Pad::Words("Right stick") },
+    Bind { role: Role::Camera, row: None, keys: &[], pad: Pad::LookStick },
     bind(Role::CameraTurn, ("main.rs", "turn the camera"), &[K::KeyQ, K::KeyE], Pad::Buttons(&[B::LeftTrigger, B::RightTrigger], " / ")),
     bind(Role::CameraReset, ("main.rs", "reset the camera"), &[K::KeyR], Pad::Buttons(&[B::RightThumb], "")),
     bind(Role::GameSpeed, ("main.rs", "game speed"), &[K::KeyZ], Pad::Hold(B::LeftThumb)),
@@ -61,13 +63,26 @@ pub(super) const GUIDE: [Bind; 20] = [
     bind(Role::Fullscreen, ("display.rs", "fullscreen"), &FULLSCREEN, Pad::Hold(B::Select)),
 ];
 
+/// The buttons of the controller a binding names (for the drawing and its test).
+pub(super) fn buttons(b: &Bind) -> Vec<B> {
+    match b.pad {
+        Pad::Buttons(named, _) => named.to_vec(),
+        Pad::Hold(x) | Pad::Tap(x) => vec![x],
+        Pad::Dpad | Pad::LookStick | Pad::Words(_) => vec![],
+    }
+}
+
 pub(super) fn of(role: Role) -> Option<&'static Bind> {
     GUIDE.iter().find(|b| b.role == role)
 }
 
 /// A key's name on the keyboard, as the bars name it.
-fn key_name(k: K) -> String {
+pub(super) fn key_name(k: K) -> String {
     match k {
+        K::ArrowUp => "Up".into(),
+        K::ArrowDown => "Down".into(),
+        K::ArrowLeft => "Left".into(),
+        K::ArrowRight => "Right".into(),
         K::Space => "Space".into(),
         K::Enter | K::NumpadEnter => "Enter".into(),
         K::Escape => "Esc".into(),

@@ -420,3 +420,102 @@ mod opening_tests {
         assert!(MAP_SONGS.iter().any(|(n, _)| *n == world.map(&room).music), "the bedroom's song is rendered by Setup");
     }
 }
+
+/// The real update path (the system the game runs each frame) on a minimal world: what it asks the music player for.
+#[cfg(test)]
+mod real_path_tests {
+    use super::*;
+    use super::super::welcome::Key;
+    use super::super::name_entry::Press;
+
+    fn app(map: &str, dir: &std::path::Path) -> App {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, map);
+        let mut files: Vec<String> = MAP_SONGS.iter().map(|(_, f)| f.to_string()).collect();
+        files.extend(["new_game_instruct", "new_game_intro", "new_game_exit"].map(String::from));
+        std::fs::create_dir_all(dir.join("music")).unwrap();
+        for f in files {
+            std::fs::write(dir.join("music").join(format!("{f}.wav")), b"").unwrap();
+        }
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(Preferences::load(Default::default()))
+        .insert_resource(Music::new(dir.to_path_buf(), true))
+        .insert_resource(SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+        .insert_resource(super::super::battle_screen::Screen::new(false))
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .insert_resource(super::super::welcome_screen::WelcomeScreen::new(intro))
+        .init_resource::<Time>()
+        .add_systems(Update, update);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        app
+    }
+    fn wanted(app: &App) -> Option<&'static str> {
+        app.world().resource::<Music>().wanted
+    }
+    fn dir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("fr3d-music-{name}-{}", std::process::id()))
+    }
+
+    /// A NEW GAME's opening asks for FireRed's songs in its order, keeps OAK's as it fades after the opening, and then the
+    /// bedroom's own song is asked for; the guide read again from HELP, on a route, gives that route's song back.
+    #[test]
+    fn the_opening_and_the_help_pages_ask_the_songs_they_should() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let (room, _) = intro.start_in(&world).unwrap();
+        // The opening, to its end and into the bedroom.
+        let d = dir("opening");
+        let mut a = app(&room, &d);
+        a.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>().open(false, 0);
+        a.update();
+        assert_eq!(wanted(&a), Some("new_game_instruct"));
+        for _ in 0..600 {
+            let mut screen = a.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>();
+            let w = screen.welcome.as_mut().unwrap();
+            w.tick(200).unwrap();
+            if w.done() {
+                break;
+            }
+            let press = if w.entry.is_some() { Key::Name(Press::Finish) } else { Key::A };
+            w.press(press).unwrap();
+            a.update();
+        }
+        a.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>().welcome = None;
+        a.update();
+        assert_eq!(wanted(&a), Some("song-292"), "OAK's song goes on, fading, as the bedroom begins");
+        a.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(5));
+        a.update();
+        assert_eq!(wanted(&a), Some(map_song(world.map(&room).music)), "then the bedroom's own song");
+        assert_eq!(a.world().resource::<Music>().asked, ["new_game_instruct", "new_game_intro", "new_game_exit", "song-292"]);
+        // The guide from HELP on Route 1 and closed.
+        let d2 = dir("help");
+        let mut b = app("route1", &d2);
+        b.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>().open_guide();
+        b.update();
+        assert_eq!(wanted(&b), Some("new_game_instruct"));
+        b.world_mut().resource_mut::<super::super::welcome_screen::WelcomeScreen>().welcome = None;
+        b.update();
+        assert_eq!(wanted(&b), Some(map_song(world.map("route1").music)), "the route's song is back");
+        assert_eq!(b.world().resource::<Music>().asked, ["new_game_instruct"]);
+        let _ = std::fs::remove_dir_all(d);
+        let _ = std::fs::remove_dir_all(d2);
+    }
+}

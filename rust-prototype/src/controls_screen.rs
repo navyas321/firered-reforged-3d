@@ -61,6 +61,7 @@ pub(super) fn button(role: Role, d: Device) -> String {
         Way::Buttons(buttons, separator) => buttons.iter().map(|x| n(*x)).collect::<Vec<_>>().join(separator),
         Way::Hold(x) => format!("Hold {}", n(x)),
         Way::Tap(x) => format!("Tap {}", n(x)),
+        Way::LookStick => "Right stick".into(),
         Way::Words(words) => words.into(),
     }
 }
@@ -85,70 +86,92 @@ fn shape(root: &mut ChildSpawnerCommands, kit: &Kit, (x, y, w, h): (f32, f32, f3
     }
 }
 
+/// The keyboard's drawing: each keycap's key(s) and where it stands. Its label is the key's name and it is lit when a binding of
+/// the page has that key; the test checks the caps against the bindings both ways.
+const CAPS: [(&[KeyCode], (f32, f32, f32, f32)); 28] = [
+    (&[KeyCode::KeyQ], (10., 8., 44., 38.)),
+    (&[KeyCode::KeyW], (60., 8., 44., 38.)),
+    (&[KeyCode::KeyE], (110., 8., 44., 38.)),
+    (&[KeyCode::KeyA], (10., 52., 44., 38.)),
+    (&[KeyCode::KeyS], (60., 52., 44., 38.)),
+    (&[KeyCode::KeyD], (110., 52., 44., 38.)),
+    (&[KeyCode::ArrowUp], (230., 8., 44., 38.)),
+    (&[KeyCode::ArrowLeft], (184., 52., 44., 38.)),
+    (&[KeyCode::ArrowDown], (230., 52., 44., 38.)),
+    (&[KeyCode::ArrowRight], (276., 52., 44., 38.)),
+    (&[], (340., 8., 62., 84.)),
+    (&[KeyCode::ShiftLeft], (10., 100., 150., 38.)),
+    (&[KeyCode::Space], (170., 100., 150., 38.)),
+    (&[KeyCode::Enter], (330., 100., 72., 38.)),
+    (&[KeyCode::Escape], (10., 146., 50., 38.)),
+    (&[KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4], (70., 146., 90., 38.)),
+    (&[KeyCode::Digit5], (170., 146., 44., 38.)),
+    (&[KeyCode::Digit6], (220., 146., 44., 38.)),
+    (&[KeyCode::Digit7], (270., 146., 44., 38.)),
+    (&[KeyCode::KeyC], (320., 146., 44., 38.)),
+    (&[KeyCode::Tab], (10., 192., 44., 38.)),
+    (&[KeyCode::KeyT], (60., 192., 44., 38.)),
+    (&[KeyCode::KeyR], (110., 192., 44., 38.)),
+    (&[KeyCode::KeyZ], (160., 192., 44., 38.)),
+    (&[KeyCode::F1], (210., 192., 44., 38.)),
+    (&[KeyCode::F5], (260., 192., 44., 38.)),
+    (&[KeyCode::F11], (310., 192., 44., 38.)),
+    (&[KeyCode::F12], (360., 192., 44., 38.)),
+];
+
+/// The controller's buttons as drawn: where each stands and its roundness. The label is the button's name on the device.
+const PAD_SHAPES: [(Gb, (f32, f32, f32, f32), f32); 12] = [
+    (Gb::LeftTrigger, (24., 12., 92., 24.), 10.),
+    (Gb::RightTrigger, (224., 12., 92., 24.), 10.),
+    (Gb::LeftTrigger2, (124., 8., 44., 24.), 10.),
+    (Gb::RightTrigger2, (172., 8., 44., 24.), 10.),
+    (Gb::LeftThumb, (40., 54., 52., 52.), 26.),
+    (Gb::RightThumb, (178., 120., 52., 52.), 26.),
+    (Gb::North, (248., 50., 32., 32.), 16.),
+    (Gb::West, (216., 82., 32., 32.), 16.),
+    (Gb::East, (280., 82., 32., 32.), 16.),
+    (Gb::South, (248., 114., 32., 32.), 16.),
+    (Gb::Start, (196., 72., 30., 14.), 7.),
+    (Gb::Select, (112., 72., 30., 14.), 7.),
+];
+
+/// The roles of `lit` whose binding has this key; with no key (the mouse) the roles that have none.
+fn key_lit(lit: &[Role], keys: &[KeyCode]) -> bool {
+    lit.iter().filter_map(|r| bindings::of(*r)).any(|b| if keys.is_empty() { b.keys.is_empty() } else { b.keys.iter().any(|k| keys.contains(k)) })
+}
+
+/// Whether a lit role's binding has this controller button.
+fn button_lit(lit: &[Role], button: Gb) -> bool {
+    lit.iter().filter_map(|r| bindings::of(*r)).any(|b| bindings::buttons(b).contains(&button))
+}
+
 /// The picture of the device with the buttons of `lit` lit.
 pub(super) fn controller(root: &mut ChildSpawnerCommands, kit: &Kit, d: Device, lit: &[Role]) {
-    let on = |roles: &[Role]| roles.iter().any(|r| lit.contains(r));
     let colour = |l: bool| if l { LIT } else { KEY };
     let ink = |l: bool| if l { LIT_INK } else { t::INK_SOFT };
     root.spawn(Node { width: px(420.), height: px(240.), ..default() }).with_children(|b| match d {
         Device::Keyboard => {
-            let cap = |b: &mut ChildSpawnerCommands, at: (f32, f32, f32, f32), label: &str, l: bool| shape(b, kit, at, 6., colour(l), Some((label, ink(l))));
-            let wasd = on(&[Role::Move]);
-            let turn = on(&[Role::Tabs, Role::CameraTurn]);
-            cap(b, (10., 8., 44., 38.), "Q", turn);
-            cap(b, (60., 8., 44., 38.), "W", wasd);
-            cap(b, (110., 8., 44., 38.), "E", turn);
-            for (x, s) in [(10., "A"), (60., "S"), (110., "D")] {
-                cap(b, (x, 52., 44., 38.), s, wasd);
-            }
-            cap(b, (230., 8., 44., 38.), "Up", wasd);
-            cap(b, (184., 52., 44., 38.), "Left", wasd);
-            cap(b, (230., 52., 44., 38.), "Down", wasd);
-            cap(b, (276., 52., 44., 38.), "Right", wasd);
-            shape(b, kit, (340., 8., 62., 84.), 30., colour(on(&[Role::Camera])), Some(("Mouse", ink(on(&[Role::Camera])))));
-            cap(b, (10., 100., 150., 38.), "Shift", on(&[Role::B, Role::Run]));
-            cap(b, (170., 100., 150., 38.), "Space", on(&[Role::A]));
-            cap(b, (330., 100., 72., 38.), "Enter", on(&[Role::Menu]));
-            cap(b, (10., 146., 50., 38.), "Esc", on(&[Role::B]));
-            cap(b, (70., 146., 90., 38.), "1 2 3 4", on(&[Role::BattleMoves]));
-            cap(b, (170., 146., 44., 38.), "5", on(&[Role::BattleRun]));
-            cap(b, (220., 146., 44., 38.), "6", on(&[Role::BattleTeam]));
-            cap(b, (270., 146., 44., 38.), "7", on(&[Role::BattleBag]));
-            cap(b, (320., 146., 44., 38.), "C", on(&[Role::BattleBall]));
-            let row = [("Tab", Role::Option), ("T", Role::Team), ("R", Role::CameraReset), ("Z", Role::GameSpeed), ("F1", Role::TextBox), ("F5", Role::Save), ("F11", Role::Fullscreen), ("F12", Role::Fullscreen)];
-            for (i, (label, role)) in row.into_iter().enumerate() {
-                cap(b, (10. + 50. * i as f32, 192., 44., 38.), label, on(&[role]));
+            for (keys, at) in CAPS.iter() {
+                let l = key_lit(lit, keys);
+                let radius = if keys.is_empty() { 30. } else { 6. };
+                shape(b, kit, *at, radius, colour(l), Some((bindings::keys_label(keys).as_str(), ink(l))));
             }
         }
         Device::Xbox | Device::PlayStation => {
-            let ps = d == Device::PlayStation;
             let o = 40.;
             shape(b, kit, (o, 36., 340., 170.), 76., BODY, None);
-            let (lb, rb) = (pad_name(d, Gb::LeftTrigger), pad_name(d, Gb::RightTrigger));
-            let turn = on(&[Role::Tabs, Role::CameraTurn]);
-            let (lt, rt) = (pad_name(d, Gb::LeftTrigger2), pad_name(d, Gb::RightTrigger2));
-            shape(b, kit, (o + 24., 12., 92., 24.), 10., colour(turn || on(&[Role::BattleRun])), Some((lb, ink(turn || on(&[Role::BattleRun])))));
-            shape(b, kit, (o + 224., 12., 92., 24.), 10., colour(turn || on(&[Role::BattleBall])), Some((rb, ink(turn || on(&[Role::BattleBall])))));
-            shape(b, kit, (o + 124., 8., 44., 24.), 10., colour(on(&[Role::BattleBag])), Some((lt, ink(on(&[Role::BattleBag])))));
-            shape(b, kit, (o + 172., 8., 44., 24.), 10., colour(on(&[Role::BattleTeam])), Some((rt, ink(on(&[Role::BattleTeam])))));
-            let mv = on(&[Role::Move]);
-            let ls = mv || on(&[Role::GameSpeed]);
-            shape(b, kit, (o + 40., 54., 52., 52.), 26., colour(ls), Some(("L", ink(ls))));
-            shape(b, kit, (o + 56., 120., 52., 16.), 4., colour(mv), None);
-            shape(b, kit, (o + 74., 102., 16., 52.), 4., colour(mv), None);
-            let cam = on(&[Role::Camera, Role::CameraReset]);
-            shape(b, kit, (o + 178., 120., 52., 52.), 26., colour(cam), Some(("R", ink(cam))));
-            let moves = on(&[Role::BattleMoves]);
-            let face = |b: &mut ChildSpawnerCommands, at: (f32, f32), button: Gb, l: bool| {
-                let label = if ps { ["Tri", "Sq", "O", "X"][[Gb::North, Gb::West, Gb::East, Gb::South].iter().position(|x| *x == button).unwrap_or(0)] } else { pad_name(d, button) };
-                shape(b, kit, (o + at.0, at.1, 32., 32.), 16., colour(l), Some((label, ink(l))));
-            };
-            face(b, (248., 50.), Gb::North, moves);
-            face(b, (216., 82.), Gb::West, moves || on(&[Role::Team]));
-            face(b, (280., 82.), Gb::East, moves || on(&[Role::B, Role::Run]));
-            face(b, (248., 114.), Gb::South, moves || on(&[Role::A]));
-            shape(b, kit, (o + 196., 72., 30., 14.), 7., colour(on(&[Role::Menu])), None);
-            shape(b, kit, (o + 112., 72., 30., 14.), 7., colour(on(&[Role::Fullscreen, Role::TextBox])), None);
+            // The D-pad and the left stick are the walking's; the right stick is the camera's.
+            let walk = lit.iter().filter_map(|r| bindings::of(*r)).any(|x| x.pad == Way::Dpad);
+            let look = lit.iter().filter_map(|r| bindings::of(*r)).any(|x| x.pad == Way::LookStick);
+            shape(b, kit, (o + 56., 120., 52., 16.), 4., colour(walk), None);
+            shape(b, kit, (o + 74., 102., 16., 52.), 4., colour(walk), None);
+            for (button, (x, y, w, h), radius) in PAD_SHAPES {
+                let l = button_lit(lit, button) || (button == Gb::LeftThumb && walk) || (button == Gb::RightThumb && look);
+                let name = pad_name(d, button);
+                // A face button's name on a PlayStation controller is long: its first letters, as far as the circle holds.
+                let label = if matches!(button, Gb::Start | Gb::Select) { None } else if d == Device::PlayStation && radius == 16. { Some(name.chars().take(3).collect::<String>()) } else { Some(name.to_string()) };
+                shape(b, kit, (o + x, y, w, h), radius, colour(l), label.as_deref().map(|s| (s, ink(l))));
+            }
         }
     });
 }
@@ -222,5 +245,84 @@ mod tests {
         assert_eq!(button(Role::Fullscreen, Device::Keyboard), "F11, F12 or Alt + Enter");
         assert_eq!(button(Role::GameSpeed, Device::PlayStation), "Hold L3");
         assert_eq!(button(Role::CameraReset, Device::Xbox), "RS");
+    }
+
+    /// Every label on the drawing is a key or a button some binding has, and every key and button a binding has is drawn
+    /// (the Alt of Alt + Enter is named in the words, not drawn).
+    #[test]
+    fn the_drawing_shows_the_bindings_and_only_them() {
+        let bound: Vec<KeyCode> = bindings::GUIDE.iter().flat_map(|b| b.keys.iter().copied()).collect();
+        for (keys, _) in CAPS {
+            for k in keys {
+                assert!(bound.contains(k), "{k:?} is drawn but no binding has it");
+            }
+        }
+        for k in &bound {
+            assert!(*k == KeyCode::AltLeft || CAPS.iter().any(|(keys, _)| keys.contains(k)), "{k:?} is bound but not drawn");
+        }
+        assert_eq!(CAPS.iter().any(|(keys, _)| keys.is_empty()), bindings::GUIDE.iter().any(|b| b.keys.is_empty()), "the mouse is drawn when a binding has no key");
+        let named: Vec<Gb> = bindings::GUIDE.iter().flat_map(bindings::buttons).collect();
+        for (button, _, _) in PAD_SHAPES {
+            assert!(named.contains(&button), "{button:?} is drawn but no binding has it");
+        }
+        for button in &named {
+            assert!(PAD_SHAPES.iter().any(|(b, _, _)| b == button), "{button:?} is bound but not drawn");
+        }
+    }
+
+    /// Every line of every page fits its box on the Xbox, PlayStation and keyboard variants, measured with the embedded fonts'
+    /// own advances: the button's name in its column, the words wrapped in theirs, the rows of a page inside the screen's
+    /// height, and the bar's three texts across its width.
+    #[test]
+    fn every_line_of_every_page_fits_its_box() {
+        let intro = Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let measure = |ty: t::Type, text: &str| -> f32 {
+            let font = if ty.bold { t::POPPINS_BOLD } else { t::POPPINS_MEDIUM };
+            let face = ttf_parser::Face::parse(font, 0).unwrap();
+            let units = f32::from(face.units_per_em());
+            text.chars().map(|c| f32::from(face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).unwrap_or(0))).sum::<f32>() * ty.size / units
+        };
+        // Lines a text takes in a column: words laid greedily (a word alone wider than the column is a failure).
+        let lines = |ty: t::Type, text: &str, width: f32| -> usize {
+            let (mut n, mut at) = (1, 0.);
+            for word in text.split_whitespace() {
+                let w = measure(ty, word);
+                assert!(w <= width, "\"{word}\" ({w:.0}px) does not fit {width}px");
+                let with = if at == 0. { w } else { at + measure(ty, " ") + w };
+                if with > width {
+                    n += 1;
+                    at = w;
+                } else {
+                    at = with;
+                }
+            }
+            n
+        };
+        let line_h = |ty: t::Type| ty.size * 1.3;
+        let label_w = 190.;
+        let panel = t::CONTROLS_PAGE_W.min(560.) - 2. * t::PANEL_PAD;
+        let words_w = panel - label_w - t::PANEL_PAD;
+        let (screen_w, screen_h) = (1280., 720.);
+        let room = screen_h - 52. - 2. * 28. - 2. * t::PANEL_PAD;
+        for d in [Device::Xbox, Device::PlayStation, Device::Keyboard] {
+            for (n, page) in guide::PAGES.iter().enumerate() {
+                let mut height = 0.;
+                if let Some(w) = page.intro {
+                    height += lines(t::DIALOGUE, &words(&intro, w), panel) as f32 * line_h(t::DIALOGUE) + t::PANEL_ROW_GAP + line_h(t::BODY_SMALL) + t::PANEL_ROW_GAP;
+                }
+                for c in page.controls {
+                    let label = lines(t::TAB, &button(c.role, d), label_w) as f32 * line_h(t::TAB);
+                    let text = lines(t::BODY, &words(&intro, c.words), words_w) as f32 * line_h(t::BODY) + if c.soon { 24. } else { 0. };
+                    height += label.max(text) + t::PANEL_ROW_GAP;
+                }
+                assert!(height <= room, "{d:?} page {n}: its lines are {height:.0}px high, the box has {room:.0}px");
+                // The bar: the title, the page count and the buttons, side by side.
+                let (a, b) = if d == Device::Keyboard { (super::super::prompt_keys::OK, super::super::prompt_keys::BACK) } else { (pad_name(d, Gb::South), pad_name(d, Gb::East)) };
+                let bar = measure(t::TITLE, page.title) + measure(t::BODY, &format!("{} / {}", n + 1, guide::PAGES.len())) + measure(t::BODY, &format!("{a} NEXT   {b} BACK"));
+                assert!(bar <= screen_w - 2. * 28. - 40., "{d:?} page {n}: the bar's texts are {bar:.0}px wide");
+            }
+        }
+        // The picture's panel and the lines' panel stand side by side on a 1280 px screen.
+        assert!(420. + 2. * t::PANEL_PAD + 28. + t::CONTROLS_PAGE_W.min(560.) <= screen_w);
     }
 }
