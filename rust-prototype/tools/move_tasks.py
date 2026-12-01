@@ -538,15 +538,7 @@ def walk_move(script, env, label):
     """All turns of one script and its variants on the runtime queries, as tools/move_sounds.py walks them.
     Returns (turns, unread task Counter of every turn (once per script), command Counter)."""
     probe = TaskWalk(script, env, TaskWalk.SONGS, label).run()
-    if probe.two_turn:
-        turns = [0, 1]
-    elif probe.turn_values:
-        default = 0
-        while default in probe.turn_values:
-            default += 1
-        turns = sorted(set(probe.turn_values) | {default})
-    else:
-        turns = [None]
+    turns, turn_by = ms.turn_plan(probe, lambda t: TaskWalk(script, env, TaskWalk.SONGS, label, turn=t))
     out, unread, cmds = [], collections.Counter(), collections.Counter()
     for t in turns:
         w = TaskWalk(script, env, TaskWalk.SONGS, label, turn=t or 0).run()
@@ -572,7 +564,7 @@ def walk_move(script, env, label):
         if variants:
             entry['variants'] = variants
         out.append(entry)
-    return out, unread, cmds
+    return out, unread, cmds, turn_by
 
 
 def status_labels(text):
@@ -605,7 +597,7 @@ def build(decomp, sounds_path, data_dir=None):
             continue
         mid = 'MOVE_' + label[5:]
         try:
-            turns, unread, cmds = walk_move(script, env, label)
+            turns, unread, cmds, turn_by = walk_move(script, env, label)
         except ms.ScriptError as e:
             failures[mid] = str(e)
             continue
@@ -615,6 +607,8 @@ def build(decomp, sounds_path, data_dir=None):
             for variant in turn.get('variants', {}).values():
                 variant['hit'] = ms.hit_for(battle_all['moves'][mid]['power'], variant['hit'])
         moves[mid] = {'source': 'script', 'script': label, 'turns': turns}
+        if turn_by:
+            moves[mid]['turn_by'] = turn_by
         for n in unread:
             unread_moves[n].add(mid)
         for n in cmds:
@@ -634,7 +628,7 @@ def build(decomp, sounds_path, data_dir=None):
             raise ms.ScriptError(f'{mid} is not in the sounds data (move-sounds.json is not the one this tool pairs by)')
     status = {}
     for label, anim in status_labels(text):
-        turns, unread, cmds = walk_move(script, env, label)
+        turns, unread, cmds, _by = walk_move(script, env, label)
         for turn in turns:      # a status condition is not a move that damages: no hit
             turn['hit'] = ms.hit_for(0, turn['hit'])
             for variant in turn.get('variants', {}).values():

@@ -67,7 +67,7 @@ class Reader(unittest.TestCase):
                 'Down:\n\tcreatevisualtask AnimTask_InvertScreenColor, 2, 0x100, 0x100, 0\n\tend\n')
         script = mt.TaskScript(text)
         mt.TaskWalk.SONGS = SONGS
-        turns, _unread, _cmds = mt.walk_move(script, mt.TaskEnv(dict(DEFINES)), 'Move_X')
+        turns, _unread, _cmds, _by = mt.walk_move(script, mt.TaskEnv(dict(DEFINES)), 'Move_X')
         self.assertEqual([[t['kind'] for t in turn['tasks']] for turn in turns], [['mon_shake'], ['invert']])
         self.assertEqual(turns[1]['tasks'][0]['background'], True)
         self.assertEqual((turns[1]['tasks'][0]['attacker'], turns[1]['tasks'][0]['target']), (True, False))
