@@ -987,6 +987,8 @@ struct Run {
     foe_moves_later: bool,
     /// gBattleScripting.statChanger: the stat id and its change.
     stat: (u8, i8),
+    /// gBattleScripting.animArg1 (Cmd_setgraphicalstatchangevalues): the argument of the next animation that asks for it.
+    anim_arg1: u8,
     /// gBattleTextBuff1 and 2 (the stat's name; "fell!", "harshly fell!", "rose!" or "sharply rose!").
     buff1: String,
     buff2: String,
@@ -2540,6 +2542,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         drain_share: None,
         recoil_share: None,
         stat: (0, 0),
+        anim_arg1: 0,
         buff1: String::new(),
         buff2: String::new(),
         scr: actor,
@@ -3312,7 +3315,20 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     then(&mut r, t)?;
                 }
             }
-            "setgraphicalstatchangevalues" => {}
+            // Cmd_setgraphicalstatchangevalues (battle_script_commands.c 3934-3955): STAT_ANIM_PLUS1 15, PLUS2 39, MINUS1 22,
+            // MINUS2 46 (battle_anim.h 41-44) for a change of one or two stages; animArg1 = the stat + that value - 1. A change
+            // of more than two stages (today's TAIL GLOW) shows as two do.
+            "setgraphicalstatchangevalues" => {
+                let (stat, change) = r.stat;
+                let value: u8 = match (change.unsigned_abs(), change < 0) {
+                    (0, _) => 0,
+                    (1, false) => 15,
+                    (_, false) => 39,
+                    (1, true) => 22,
+                    (_, true) => 46,
+                };
+                r.anim_arg1 = (stat + value).saturating_sub(1);
+            }
             // Cmd_trygetintimidatetarget (battle_script_commands.c 9174-9195): the scripting battler is the
             // intimidating one (the run's actor), its ability in the buffer; the target moves on past its own side;
             // past the last battler, to the label.
@@ -3723,7 +3739,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "pause" => b.show(ShowEvent::Pause { frames: show::wait_frames(arg(0)) }),
             "playanimation" => {
                 let side = who(&r, arg(0));
-                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned() });
+                let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned(), arg: anim_arg });
             }
             "makevisible" => {
                 let side = who(&r, arg(0));
@@ -3990,7 +4007,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "playanimation_var" => {
                 let side = who(&r, arg(0));
-                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned() });
+                let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned(), arg: anim_arg });
             }
             // Two byte counters against gBattlersCount (2 in a single battle).
             "jumpifbytenotequal" => {

@@ -163,6 +163,7 @@ fn event_sounds(e: &ShowEvent) -> Vec<Beat> {
     let side = match e {
         ShowEvent::EffectivenessSound { side, .. }
         | ShowEvent::PlayStatChangeAnimation { side, .. }
+        | ShowEvent::PlayAnimation { side, .. }
         | ShowEvent::StatusAnimation { side, .. }
         | ShowEvent::Status2Animation { side, .. } => Some(usize::from(*side)),
         _ => None,
@@ -178,6 +179,17 @@ fn event_sounds(e: &ShowEvent) -> Vec<Beat> {
         .collect()
 }
 
+/// AnimTask_StatsChange's switch on the animation's argument (battle_anim_utility_funcs.c; battle_anim.h 41-48): the arrows go
+/// up for STAT_ANIM_PLUS1 and PLUS2 (15 and 39, plus the stat) and the two MULTIPLE_PLUS (55, 56), down for MINUS1 and MINUS2
+/// (22 and 46, plus the stat) and the two MULTIPLE_MINUS (57, 58); any other argument ends the task with no arrows and no sound.
+fn stats_change_goes_down(arg: u8) -> Option<bool> {
+    match arg {
+        15..=21 | 39..=45 | 55 | 56 => Some(false),
+        22..=28 | 46..=52 | 57 | 58 => Some(true),
+        _ => None,
+    }
+}
+
 /// event_sounds before the side's pan.
 fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
     let hook = |h: &'static str| Beat::Sound(Ask::Hook(h), 0.);
@@ -189,6 +201,12 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
             show::Effect::Missed | show::Effect::NoEffect => vec![],
         },
         ShowEvent::PlayStatChangeAnimation { down, plays: true, .. } => vec![hook(if *down { "stat.down" } else { "stat.up" })],
+        // The same animation launched for ONE stat (BattleScript_StatUp and StatDown: playanimation B_ANIM_STATS_CHANGE with
+        // sB_ANIM_ARG1): AnimTask_StatsChange plays the sound for both ways it is launched (battle_anim_utility_funcs.c 521-523).
+        ShowEvent::PlayAnimation { anim, arg, .. } if anim == "B_ANIM_STATS_CHANGE" => match stats_change_goes_down(*arg) {
+            Some(down) => vec![hook(if down { "stat.down" } else { "stat.up" })],
+            None => vec![],
+        },
         // InitAndLaunchChosenStatusAnimation (battle_gfx_sfx_util.c 174-188), its order and tests: freeze, poison (or
         // toxic), burn, sleep, paralysis (Status_Paralysis has no sound).
         ShowEvent::StatusAnimation { status, .. } => {
@@ -1455,6 +1473,11 @@ mod tests {
     fn stats_statuses_and_the_level_up_ask_for_their_sounds() {
         let stat = |down, plays| ShowEvent::PlayStatChangeAnimation { side: 0, stats: vec![1], down, by_two: false, multiple: false, plays };
         assert_eq!(hooks(&sounds_of(vec![stat(false, true), stat(true, true), stat(true, false)], [None, None])), ["stat.up", "stat.down"]);
+        // One stat's change is the same animation launched by playanimation: GROWL's (ATTACK down one: 1 + 22 - 1), SWORDS
+        // DANCE's (ATTACK up two: 1 + 39 - 1); an animation that is not the arrows, or with no argument, has no such sound.
+        let one = |anim: &str, arg| ShowEvent::PlayAnimation { side: 0, anim: anim.into(), arg };
+        let got = sounds_of(vec![one("B_ANIM_STATS_CHANGE", 22), one("B_ANIM_STATS_CHANGE", 39), one("B_ANIM_STATS_CHANGE", 0), one("B_ANIM_SUBSTITUTE_FADE", 22)], [None, None]);
+        assert_eq!(hooks(&got), ["stat.down", "stat.up"]);
         let status = |status| hooks(&sounds_of(vec![ShowEvent::StatusAnimation { side: 1, status }], [None, None]));
         assert_eq!(status(1 << 3), ["status.poison"; 6]);
         assert_eq!(status(1 << 7), ["status.poison"; 6], "toxic is poison's animation");
