@@ -95,6 +95,8 @@ pub(super) enum Beat {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Ask {
     Hook(&'static str),
+    /// A hook at a side's pan (FireRed's PlaySE12WithPanning for a battler's sound).
+    HookAt(&'static str, i32),
     Cry { species: String, mode: CryMode, pan: i32 },
     /// An effect by FireRed's name, from a battle string's {PLAY_SE}.
     Effect(String),
@@ -118,7 +120,13 @@ pub(super) fn string_sounds(id: &str) -> Vec<String> {
     text.split("{PLAY_SE ").skip(1).filter_map(|rest| rest.split('}').next()).map(str::to_owned).collect()
 }
 
-/// FireRed's pan for a side's sounds (battle_controller_player.c -25, battle_controller_opponent.c 25).
+/// The pan of a battler's sound effects (PlayerHandlePlaySE / OpponentHandlePlaySE: SOUND_PAN_ATTACKER -64 for the
+/// player's side, SOUND_PAN_TARGET 63 for the other; SE_FAINT the same in each controller's faint).
+pub(super) fn effect_pan(side: usize) -> i32 {
+    if side == 0 { -64 } else { 63 }
+}
+
+/// FireRed's pan for a side's cries (battle_controller_player.c -25, battle_controller_opponent.c 25).
 fn side_pan(side: usize) -> i32 {
     if side == 0 { -25 } else { 25 }
 }
@@ -143,6 +151,28 @@ pub(super) fn send_out_cry(hp: u16, max: u16, status: u32) -> CryMode {
 /// Cmd_effectivenesssound (battle_script_commands.c 1883-1925), the stat arrows (battle_anim_utility_funcs.c 521-523),
 /// the status animations (battle_anim_scripts.s Status_*), the fanfare command.
 fn event_sounds(e: &ShowEvent) -> Vec<Beat> {
+    // A battler's sound plays on its side (Cmd_effectivenesssound at the target's, the stat and status animations at
+    // their battler's: BattleAnimAdjustPanning); a pan FireRed gives as 0 stays 0 (Status_Freeze's SE_M_ICY_WIND).
+    let side = match e {
+        ShowEvent::EffectivenessSound { side, .. }
+        | ShowEvent::PlayStatChangeAnimation { side, .. }
+        | ShowEvent::StatusAnimation { side, .. }
+        | ShowEvent::Status2Animation { side, .. } => Some(usize::from(*side)),
+        _ => None,
+    };
+    let beats = plain_event_sounds(e);
+    let Some(side) = side else { return beats };
+    beats
+        .into_iter()
+        .map(|b| match b {
+            Beat::Sound(Ask::Hook(h), after) if h != "status.freeze" => Beat::Sound(Ask::HookAt(h, effect_pan(side)), after),
+            other => other,
+        })
+        .collect()
+}
+
+/// event_sounds before the side's pan.
+fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
     let hook = |h: &'static str| Beat::Sound(Ask::Hook(h), 0.);
     match e {
         ShowEvent::EffectivenessSound { result, .. } => match result {
@@ -394,7 +424,7 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
             ShowEvent::UpdateStatusIcon { icons } => beats.push(Beat::Icons(icons.clone())),
             ShowEvent::FaintAnimation { side } => {
                 // The faint slides down with SE_FAINT (battle_controller_player.c 2263, _opponent.c 1206).
-                beats.push(Beat::Sound(Ask::Hook("faint"), 0.));
+                beats.push(Beat::Sound(Ask::HookAt("faint", effect_pan(usize::from(*side))), 0.));
                 beats.push(Beat::Act(Act::Faint { side: usize::from(*side) }));
                 beats.push(Beat::WaitAct);
                 beats.push(Beat::Gone(usize::from(*side)));
@@ -624,9 +654,10 @@ impl Player {
             _ => {}
         }
     }
-    /// A sound at a moment inside a beat: asked once, when the beat's clock crosses `at` seconds.
+    /// A sound at a moment inside a beat: asked once, when the beat's clock reaches `at` seconds (a moment equal to
+    /// the beat's own length is asked as the beat ends there).
     fn at(&mut self, before: f32, at: f32, ask: Ask) {
-        if before <= at && self.t > at || (at == 0. && before == 0.) {
+        if (before < at && self.t >= at) || (at == 0. && before == 0.) {
             self.sounds.push(ask);
         }
     }
@@ -1006,7 +1037,9 @@ pub(super) fn run(
     let asked = std::mem::take(&mut d.player.sounds);
     if let Some(mut sound) = sound {
         for ask in asked {
-            play(&mut sound.sounds, &session.data, ask);
+            if let Err(e) = play(&mut sound.sounds, &session.data, ask) {
+                screen.error = e;
+            }
         }
     }
     for mut bg in &mut black {
@@ -1017,22 +1050,26 @@ pub(super) fn run(
     }
 }
 
-/// One ask to the sound player: a hook by sound_hooks.rs's table, a cry by the kind's SPECIES_ number.
-pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &firered_native_prototype::core::Data, ask: Ask) {
+/// The kind's internal number for a cry: SPECIES_ and its key in upper case; an Err names a key that finds none.
+pub(super) fn cry_species(data: &firered_native_prototype::core::Data, species: &str) -> Result<u16, String> {
+    data.ids.get(&format!("SPECIES_{}", species.to_ascii_uppercase())).copied().ok_or_else(|| format!("No cry: the kind {species} has no SPECIES_ number"))
+}
+
+/// One ask to the sound player: a hook by sound_hooks.rs's table, a cry by the kind's SPECIES_ number (a kind with
+/// none is an Err, never silence).
+pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &firered_native_prototype::core::Data, ask: Ask) -> Result<(), String> {
     match ask {
         Ask::Hook(hook) => sounds.hook(hook),
+        Ask::HookAt(hook, pan) => sounds.hook_at(hook, pan),
         Ask::Effect(name) => sounds.effect(&name),
         Ask::Stop(hook) => {
             if let Some(firered_native_prototype::sound_hooks::Sound::Effect(name)) = firered_native_prototype::sound_hooks::lookup(hook) {
                 sounds.stop_effect(name);
             }
         }
-        Ask::Cry { species, mode, pan } => {
-            if let Some(&id) = data.ids.get(&format!("SPECIES_{}", species.to_ascii_uppercase())) {
-                sounds.cry(id, mode, pan);
-            }
-        }
+        Ask::Cry { species, mode, pan } => sounds.cry(cry_species(data, &species)?, mode, pan),
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1150,18 +1187,63 @@ mod tests {
         use firered_native_prototype::sound::{Request, song_number};
         let data = firered_native_prototype::core::Data::source();
         let mut sounds = firered_native_prototype::sound::Sounds::new(None);
-        play(&mut sounds, &data, Ask::Effect("SE_FLEE".into()));
-        play(&mut sounds, &data, Ask::Hook("hp.low"));
-        play(&mut sounds, &data, Ask::Stop("hp.low"));
+        play(&mut sounds, &data, Ask::Effect("SE_FLEE".into())).unwrap();
+        play(&mut sounds, &data, Ask::Hook("hp.low")).unwrap();
+        play(&mut sounds, &data, Ask::Stop("hp.low")).unwrap();
         let low = song_number("SE_LOW_HEALTH").unwrap();
         assert_eq!(sounds.requests(), [Request::Effect(song_number("SE_FLEE").unwrap()), Request::Effect(low), Request::Stop(low)]);
     }
 
     fn hooks(asked: &[Ask]) -> Vec<&'static str> {
-        asked.iter().filter_map(|a| if let Ask::Hook(h) = a { Some(*h) } else { None }).collect()
+        asked.iter().filter_map(|a| match a { Ask::Hook(h) | Ask::HookAt(h, _) => Some(*h), _ => None }).collect()
     }
     fn mon(side: usize, species: &str, hp: u16, max: u16, status: u32) -> Option<BoxMon> {
         Some(BoxMon { side, name: species.to_uppercase(), species: species.into(), level: 10, hp, max, status })
+    }
+
+    /// #180's read (LG-50): every one of the 151 kinds of the battle data finds its cry number by its key, and a key
+    /// that finds none is an Err (the battle screen shows it), never silence.
+    #[test]
+    fn every_kind_s_key_finds_its_cry() {
+        let data = firered_native_prototype::core::Data::source();
+        let battle = firered_native_prototype::battle::Data::source();
+        assert_eq!(battle.species.len(), 151);
+        for kind in &battle.species {
+            let id = cry_species(&data, &kind.name).unwrap_or_else(|e| panic!("{e}"));
+            assert!(firered_native_prototype::sound::cry_id(id).is_some(), "{}: no cry number for {id}", kind.name);
+        }
+        let mut sounds = firered_native_prototype::sound::Sounds::new(None);
+        let err = play(&mut sounds, &data, Ask::Cry { species: "Missingno".into(), mode: CryMode::Normal, pan: 0 }).unwrap_err();
+        assert!(err.contains("Missingno"), "{err}");
+        assert!(sounds.requests().is_empty(), "nothing asked for a kind with no number");
+    }
+
+    /// #180's read: a battler's sounds play on its side: the hit at the target's (-64 the player's, 63 the other's),
+    /// the stat and status sounds at their battler's, SE_FAINT at the fainting one's; the freeze's icy wind at 0 as
+    /// FireRed gives it; a ball's and the recall's sounds unpanned.
+    #[test]
+    fn a_battler_s_sounds_play_on_its_side() {
+        let hit = sounds_of(vec![ShowEvent::EffectivenessSound { side: 1, result: show::Effect::Normal }], [None, None]);
+        assert_eq!(hit, [Ask::HookAt("hit.normal", 63)]);
+        let mine = sounds_of(vec![ShowEvent::EffectivenessSound { side: 0, result: show::Effect::SuperEffective }], [None, None]);
+        assert_eq!(mine, [Ask::HookAt("hit.super", -64)]);
+        let stat = sounds_of(vec![ShowEvent::PlayStatChangeAnimation { side: 0, stats: vec![1], down: false, by_two: false, multiple: false, plays: true }], [None, None]);
+        assert_eq!(stat, [Ask::HookAt("stat.up", -64)]);
+        let freeze = sounds_of(vec![ShowEvent::StatusAnimation { side: 1, status: 1 << 5 }], [None, None]);
+        assert_eq!(freeze, [Ask::Hook("status.freeze"), Ask::HookAt("status.freeze.hail", 63)]);
+        assert_eq!(sounds_of(vec![ShowEvent::ReturnToBall { side: 0, ball: 4 }], [None, None]), [Ask::Hook("recall")]);
+    }
+
+    /// #180's read: a moment at the beat's own end is asked when the beat ends exactly on it.
+    #[test]
+    fn a_moment_at_the_beat_s_end_is_asked() {
+        let mut p = Player::default();
+        p.t = THROW_SECS;
+        p.at(THROW_SECS - 0.01, THROW_SECS, Ask::Hook("ball.bounce.1"));
+        assert_eq!(p.sounds, [Ask::Hook("ball.bounce.1")]);
+        p.sounds.clear();
+        p.at(THROW_SECS, THROW_SECS, Ask::Hook("ball.bounce.1"));
+        assert!(p.sounds.is_empty(), "asked once");
     }
 
     /// Cmd_effectivenesssound: super effective, normal and not very effective each their sound; a miss and no effect
@@ -1177,7 +1259,7 @@ mod tests {
     #[test]
     fn a_faint_cries_low_then_falls() {
         let asked = sounds_of(vec![ShowEvent::PlayFaintCry { side: 1 }, ShowEvent::FaintAnimation { side: 1 }], [None, mon(1, "Pidgey", 0, 20, 0)]);
-        assert_eq!(asked, [Ask::Cry { species: "Pidgey".into(), mode: CryMode::Faint, pan: 25 }, Ask::Hook("faint")]);
+        assert_eq!(asked, [Ask::Cry { species: "Pidgey".into(), mode: CryMode::Faint, pan: 25 }, Ask::HookAt("faint", 63)]);
     }
 
     /// switchinanim: the ball is thrown, it opens, and the Pokemon cries as it comes out: NORMAL, or WEAK with a status
@@ -1231,8 +1313,8 @@ mod tests {
         }
         let data = firered_native_prototype::core::Data::source();
         let mut sounds = firered_native_prototype::sound::Sounds::new(None);
-        play(&mut sounds, &data, Ask::Cry { species: "Mr_Mime".into(), mode: CryMode::Faint, pan: 25 });
-        play(&mut sounds, &data, Ask::Hook("hit.super"));
+        play(&mut sounds, &data, Ask::Cry { species: "Mr_Mime".into(), mode: CryMode::Faint, pan: 25 }).unwrap();
+        play(&mut sounds, &data, Ask::Hook("hit.super")).unwrap();
         use firered_native_prototype::sound::{Request, song_number};
         assert_eq!(
             sounds.requests(),

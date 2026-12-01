@@ -3869,8 +3869,8 @@ mod tests {
     use super::*;
 
     /// WS-10: every battle line FireRed has is said by its STRINGID. A line put in the log by hand (log.push or
-    /// log.extend, not followed by note_line with an id) or said with None is listed here, in game code (test modules
-    /// skipped); the list only shrinks, and at the end holds only lines FireRed does not have (MODERN BATTLES' own).
+    /// log.extend, not followed by note_line with an id) or said with None is listed here, in game code (test items
+    /// skipped by core's outside_tests); the list only shrinks, and at the end holds only lines FireRed does not have (MODERN BATTLES' own).
     #[test]
     fn every_battle_line_firered_has_is_said_by_its_id() {
         const WITHOUT_ID: usize = 5;
@@ -3881,18 +3881,8 @@ mod tests {
         for path in files {
             let text = std::fs::read_to_string(&path).unwrap();
             let lines: Vec<&str> = text.lines().collect();
-            let mut in_tests = false;
-            for (n, line) in lines.iter().enumerate() {
-                // A test module: from `#[cfg(test)]` + `mod` to its closing brace at the line's start.
-                if line.trim() == "#[cfg(test)]" && lines.get(n + 1).is_some_and(|l| l.starts_with("mod ")) {
-                    in_tests = true;
-                }
-                if in_tests {
-                    if *line == "}" {
-                        in_tests = false;
-                    }
-                    continue;
-                }
+            // Game code only: #179's outside_tests passes over every test item, wherever it stands in the file.
+            for (n, line) in crate::core::friendship_tests::outside_tests(&text) {
                 // The battle's log: Battle's own (self.log in battle.rs), a battle held by name elsewhere (b, battle).
                 let own = path.file_name().is_some_and(|f| f == "battle.rs") && (line.contains("self.log.push(") || line.contains("self.log.extend("));
                 let held = ["b.log.push(", "b.log.extend(", "battle.log.push(", "battle.log.extend("].iter().any(|c| line.contains(c));
