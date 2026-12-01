@@ -2323,7 +2323,7 @@ mod rules_tests {
         assert_eq!(one.step_preset(-1), f);
         assert_eq!(one.step_preset(0), m);
         assert_eq!(Rules { poison_field: Some(true), ..m }.preset(), Preset::Custom, "one rule off Modern's value shows CUSTOM");
-        assert_eq!(Rules { split: false, ..f }.preset(), Preset::Custom);
+        assert_eq!(Rules { split: true, ..f }.preset(), Preset::Custom);
         // A new game is Modern; a save without rules reads as Modern.
         let data = Data::source();
         let mut state = State::new(&data, 1, 1);
