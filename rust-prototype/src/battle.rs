@@ -327,7 +327,13 @@ impl Rng {
         TELLING.with(|t| t.set(true));
         TELLER.with(|t| {
             let mut t = t.borrow_mut();
-            match t.rolls.get(name).cloned() {
+            // A roll that is a list gives one value to each draw, in order; when the list is spent a draw has nothing fixed
+            // for it (a case that names how many draws the simulator makes finds the engine's extra one).
+            let fixed = match t.rolls.get_mut(name) {
+                Some(serde_json::Value::Array(list)) => (!list.is_empty()).then(|| list.remove(0)),
+                other => other.map(|v| v.clone()),
+            };
+            match fixed {
                 Some(v) => {
                     t.used.push(name.to_owned());
                     answer(&v)
@@ -1362,11 +1368,18 @@ fn accuracy_roll_with(
             accuracy = modern_modify(accuracy, 3277, 4096);
         }
         accuracy = crate::engine_items::evasion_up(target_item, accuracy);
-        if u32::from(rng.told("hit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 + 1) > accuracy {
+        if u32::from(rng.told("hit", told_hit) % 100 + 1) > accuracy {
             return false;
         }
     }
     true
+}
+
+/// What a told "hit" roll says as the number the accuracy check reads (0 to 99, a miss when it plus 1 is above the
+/// accuracy): a bool (true: the move hits, false: it misses), or the roll itself from 1 to 100 (the simulator hits when
+/// the roll is not above the accuracy), so a comparison case can stand where accuracy differs by a rule (AB-8).
+pub fn told_hit(v: &serde_json::Value) -> u16 {
+    v.as_u64().map_or(if v.as_bool().unwrap_or(false) { 0 } else { 99 }, |n| (n as u16).saturating_sub(1))
 }
 
 /// sText_PkmnGainedEXP (battle_message.c 53), Cmd_getexp's line for each Pokémon given experience: "{B_BUFF1}
@@ -2370,6 +2383,12 @@ pub struct Battle {
     /// DISABLE's 4 turns, HIDDEN POWER's fixed power. Only the comparison runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_details: bool,
+    /// AB-1 (BL-3151): the ABILITIES row's MODERN: each ability works as in today's games (Showdown's
+    /// data/abilities.ts, in the places where the engine keeps FireRed's lines beside it); off, FireRed's own code.
+    /// `set_modern_rules` sets it with the other modern flags; a battle played under a save's rules takes the row's
+    /// own value after it (`set_modern_abilities`).
+    #[serde(default)]
+    pub modern_abilities: bool,
     /// CT-6a (BL-3119): the CATCH FORMULA row's MODERN: a ball is worked out the newest generation's way
     /// (modern_shakes); off, FireRed's (CT-1).
     #[serde(default)]
@@ -2393,6 +2412,11 @@ impl Battle {
         self.modern_status = modern;
         self.modern_types = modern;
         self.modern_details = modern;
+        self.modern_abilities = modern;
+    }
+    /// AB-1: the ABILITIES row on its own, after `set_modern_rules` (a game's rows can be set one by one).
+    pub fn set_modern_abilities(&mut self, modern: bool) {
+        self.modern_abilities = modern;
     }
 
 
@@ -2455,6 +2479,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_abilities: false,
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
@@ -2588,6 +2613,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_abilities: false,
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
@@ -2708,6 +2734,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_abilities: false,
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
@@ -4428,6 +4455,24 @@ mod tests {
         let mut trainer_b = Battle::new(&d, 0x3333);
         assert!(!trainer_b.flee());
         assert!(!trainer_b.catch(4).unwrap());
+    }
+
+    /// AB-1 (BL-3151): the battle's one flag for the ABILITIES row. It is set with the other modern flags by
+    /// `set_modern_rules` (a Modern battle is Modern's whole), and the row's own value follows it
+    /// (`set_modern_abilities`: a game's rows can be set one by one); a new battle is FireRed's.
+    #[test]
+    fn the_abilities_flag_follows_the_rules_and_then_its_own_row() {
+        let d = Data::source();
+        let mut b = Battle::new(&d, 1);
+        assert!(!b.modern_abilities);
+        b.set_modern_rules(true);
+        assert!(b.modern_abilities && b.split && b.modern_details);
+        b.set_modern_abilities(false);
+        assert!(!b.modern_abilities && b.split, "the row on its own: the others stay");
+        b.set_modern_rules(false);
+        assert!(!b.modern_abilities && !b.split);
+        b.set_modern_abilities(true);
+        assert!(b.modern_abilities && !b.split);
     }
 
     /// BL-3119 (CT-6a to CT-6j, research\catch-formula-modern.md): the Modern catch's value against hand-worked

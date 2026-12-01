@@ -141,7 +141,7 @@ mod tests {
             assert_eq!(hook_for(k), Some("menu.back"), "{k:?}");
         }
         // No key makes the cursor sound by itself.
-        for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyW, KeyCode::KeyZ, KeyCode::F25, KeyCode::F27] {
+        for k in [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::KeyW, KeyCode::KeyZ, KeyCode::F25, KeyCode::F26, KeyCode::F27] {
             assert_eq!(hook_for(k), None, "{k:?}");
         }
         assert!(moved("a", "b", true, false));

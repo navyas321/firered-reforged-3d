@@ -40,6 +40,8 @@ pub(super) const GROUPS: [(&str, &[Row]); 7] = [
         row(KeyCode::F27, "CATCH FORMULA", "MODERN: a catch is worked out as in the newest games, with critical captures. FIRERED: FireRed's own formula."),
         // D-297 (RULES ES-1).
         row(KeyCode::F25, "EXP. SHARE", "ON: Pokémon in your team that did not battle get half the EXP. OFF: as in FireRed, only a Pokémon holding the EXP. SHARE."),
+        // BL-3151 (AB-1): each ability in the form it has in today's games, or FireRed's own.
+        row(KeyCode::F26, "ABILITIES", "MODERN: abilities work as in today's games. FIRERED: as in FireRed."),
     ]),
     ("DISPLAY", &[
         row(KeyCode::KeyF, "FULLSCREEN", "Fill the screen, or play in a window."),
@@ -268,6 +270,7 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
         "AUTOSAVE" => Some(on_off(rules.autosave())),
         "CATCH FORMULA" => Some(if rules.catch_formula() { "MODERN" } else { "FIRERED" }.into()),
         "EXP. SHARE" => Some(on_off(rules.exp_share())),
+        "ABILITIES" => Some(if rules.abilities() { "MODERN" } else { "FIRERED" }.into()),
         _ => None,
     }
 }
@@ -437,14 +440,20 @@ mod tests {
         assert_eq!(s.rows[1], ("ENCOUNTER STYLE".to_string(), "OVERWORLD".to_string(), false));
         assert!(!s.rows.iter().any(|r| r.0 == "WILD ENCOUNTERS"));
         assert_eq!(special_value("ENCOUNTER STYLE", false, 1, false, firered_native_prototype::core::Rules::modern()).as_deref(), Some("RANDOM"));
-        // RULES (rows 3 to 9, EXP. SHARE the last: D-297): up from its first row wraps to its last; it shows the
+        // RULES (rows 3 to 10, ABILITIES the last: BL-3151): up from its first row wraps to its last; it shows the
         // preset's name.
-        assert_eq!(step(3, -1), 9);
-        assert_eq!(step(9, 1), 3);
-        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("EXP. SHARE"));
+        assert_eq!(step(3, -1), 10);
+        assert_eq!(step(10, 1), 3);
+        assert_eq!(GROUPS[1].1.last().map(|r| r.label), Some("ABILITIES"));
+        assert_eq!(GROUPS[1].1[GROUPS[1].1.len() - 2].label, "EXP. SHARE");
+        // ABILITIES shows MODERN or FIRERED, not ON or OFF (AB-1).
+        let m = shown(10, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::modern()), false, &Pad::default());
+        assert_eq!(m.rows[6], ("ABILITIES".to_string(), "MODERN".to_string(), true));
         let r = shown(3, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
         assert_eq!(r.rows[0], ("RULES".to_string(), "FIRERED ORIGINAL".to_string(), true));
         assert_eq!(r.rows[1].1, "OFF");
+        let f = shown(10, |_| false, |l| special_value(l, false, 1, true, firered_native_prototype::core::Rules::firered()), false, &Pad::default());
+        assert_eq!(f.rows[6], ("ABILITIES".to_string(), "FIRERED".to_string(), true));
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
         assert_eq!(change_group(1, 1), 3);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
