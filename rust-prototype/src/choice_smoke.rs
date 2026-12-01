@@ -134,6 +134,13 @@ pub(super) fn drive(
             Stage::Console => ("words-console", Stage::Tips),
             _ => ("words-tips", Stage::Done),
         };
+        // The tips sign's first page is its title: read on to the sentence with the button.
+        if sm.stage == Stage::Tips && sm.step == 0 && s.game.dialogue.is_some() && !sm.lines.iter().any(|l| l.contains("to open")) {
+            if sm.t % 20 == 0 {
+                keys.press(KeyCode::Space);
+            }
+            return;
+        }
         if s.game.dialogue.is_some() && sm.step == 0 {
             sm.open_t.get_or_insert(sm.t);
             if sm.t >= sm.open_t.unwrap_or(0) + 40 {
