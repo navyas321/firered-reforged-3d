@@ -92,18 +92,20 @@ jobs:
             say true 'nothing to compare with'; exit 0
           fi
           # What an everyday pull request's check must run beyond the game's tests ("windows" reads these; unset means
-          # run it). Setup: its own code, the import tools it ships, the versions, this workflow, or a file added to or
-          # removed from the game's folder outside its source and tests (a file Setup may have to ship). The tool
-          # tests: the smoke runner's and the machine lock's own files.
+          # run it). Setup: its own code, the versions, this workflow, or ANY file of the game's folder outside its
+          # source and tests, changed, added, removed or renamed (the import tools, the data, the shaders, the Cargo
+          # files: what Setup ships or builds from). The tool tests: the smoke runner's and the machine lock's own
+          # files. (--no-renames lists a renamed file under both names; a here-string, not a pipe, feeds grep: under
+          # pipefail a pipe into "grep -q" can read a match as none on a long list.)
           if [[ "$EVENT" == pull_request ]]; then
-            names=$(git diff --name-only "$from" "$HEAD")
-            shipped=$(git diff --name-status --diff-filter=ADR "$from" "$HEAD" -- rust-prototype | grep -Ev $'\t''rust-prototype/(src|tests)/' || true)
-            if echo "$names" | grep -Eq '^(installer/|rust-prototype/tools/|rust-prototype/Cargo\.(toml|lock)$|VERSION$|\.github/)' || [[ -n "$shipped" ]]; then
-              echo "setup=true" >> "$GITHUB_OUTPUT"; echo 'setup=true: Setup, a tool it ships or a shipped file changed'
+            names=$(git diff --name-only --no-renames "$from" "$HEAD")
+            beside=$(grep -E '^rust-prototype/' <<< "$names" | grep -Ev '^rust-prototype/(src|tests)/' || true)
+            if grep -Eq '^(installer/|VERSION$|\.github/)' <<< "$names" || [[ -n "$beside" ]]; then
+              echo "setup=true" >> "$GITHUB_OUTPUT"; echo 'setup=true: Setup, or a file it ships or builds from, changed'
             else
               echo "setup=false" >> "$GITHUB_OUTPUT"; echo 'setup=false: nothing Setup builds from changed'
             fi
-            if echo "$names" | grep -Eq '^(rust-prototype/tools/(run-smoke|smokes|pc-lock|test-run-smoke|test-pc-lock)\.ps1$|rust-prototype/tools/smoke-map\.json$|\.github/)'; then
+            if grep -Eq '^(rust-prototype/tools/(run-smoke|smokes|pc-lock|test-run-smoke|test-pc-lock)\.ps1$|rust-prototype/tools/smoke-map\.json$|\.github/)' <<< "$names"; then
               echo "tools=true" >> "$GITHUB_OUTPUT"; echo 'tools=true: the smoke runner or the machine lock changed'
             else
               echo "tools=false" >> "$GITHUB_OUTPUT"; echo 'tools=false: the smoke runner and the machine lock did not change'
@@ -193,10 +195,18 @@ jobs:
           $setup = (-not $everyday) -or ('${{ needs.decide.outputs.setup }}' -ne 'false')
           $tools = (-not $everyday) -or ('${{ needs.decide.outputs.tools }}' -ne 'false')
           $quick = $everyday -and (-not $setup)
+          # A pull request reads the caches of its own branch and of its base. So the working line's own build (a
+          # push to next/**, which nobody waits for) also builds the quick profile and saves its cache entry: an
+          # everyday pull request then finds the third-party crates already compiled for the quick profile.
+          $warm = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
           "setup=$("$setup".ToLower())" >> $env:GITHUB_OUTPUT
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
-          $line = "This check: $(if ($quick) { 'the game''s tests in the quick profile, no game exe' } else { 'the game built and tested in the full release build' }); Setup $(if ($setup) { 'built, packaged and smoke-tested' } else { 'not touched by this change: skipped' }); the smoke runner''s and the machine lock''s tests $(if ($tools) { 'run' } else { 'skipped' })."
+          "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
+          $game = if ($quick) { 'the tests of the game in the quick profile, no game exe' } else { 'the game built and tested in the full release build' }
+          $setupSays = if ($setup) { 'built, packaged and smoke-tested' } else { 'not touched by this change: skipped' }
+          $toolsSay = if ($tools) { 'run' } else { 'skipped' }
+          $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
           $line
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
@@ -233,21 +243,6 @@ jobs:
       # cache but never saves one (only the everyday step below saves), then cleans the project's own
       # packages in both build folders, so no object of the project's own code comes from a cache.
       # When no cache entry is found, or the restore fails, it builds from scratch as before.
-      # The quick profile has its own cache entry (its own build folder inside target), saved by everyday pull
-      # requests; the release-profile entry below is saved by every other build and feeds the release build.
-      - name: Cache compiled Rust builds (quick profile)
-        if: ${{ steps.version.outputs.quick == 'true' }}
-        uses: actions/cache@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target
-          key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
-          restore-keys: |
-            rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
       - name: Cache compiled Rust builds
         if: ${{ steps.version.outputs.release != 'true' && steps.version.outputs.quick != 'true' }}
         uses: actions/cache@v6
@@ -261,6 +256,22 @@ jobs:
           key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
           restore-keys: |
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      # The quick profile has its own cache entry: the quick profile's build folder (target/debug) and the crate
+      # downloads. It is restored after the entry above (whose copy of that folder is older) and saved by the working
+      # line's own build (the warm step below) and by an everyday pull request for its own later pushes.
+      - name: Cache compiled Rust builds (quick profile)
+        if: ${{ steps.version.outputs.quick == 'true' || steps.version.outputs.warm == 'true' }}
+        uses: actions/cache@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target/debug
+          key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
+          restore-keys: |
+            rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Restore the third-party crates for a release build (restore only, never saved)
         id: release-cache
@@ -363,6 +374,14 @@ jobs:
       - name: Test the game (quick profile, no game exe; an everyday pull request)
         if: ${{ steps.version.outputs.quick == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly
+
+      - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
+        if: ${{ steps.version.outputs.warm == 'true' }}
+        run: |
+          ./tools/build.ps1 -CI -TestsOnly
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --no-default-features --locked --test readme_facts --no-run
+          if ($LASTEXITCODE) { throw 'the quick profile did not build' }
 
       - name: The README's "How far you can go today" table is what the game does
         run: |
