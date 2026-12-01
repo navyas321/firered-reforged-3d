@@ -1027,6 +1027,8 @@ impl Player {
             Beat::MoveLook { side, target, move_id, class, at_self, charging, .. } => {
                 if !was_looking {
                     self.apply(Beat::Act(Act::Attack { side: *side, class: *class, at_self: *at_self, move_id: move_id.clone() }));
+                    // Both Pokemon are in the picture while a look plays (the user's shot would hide where it is going).
+                    self.view = Some(View::Main);
                     self.look_serial = self.look_serial.wrapping_add(1);
                 }
                 let length = firered_native_prototype::move_looks::length_secs(move_id, *charging);

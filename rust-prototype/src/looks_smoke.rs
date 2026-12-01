@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 /// The moments of a look (parts of its length) the six stills are taken at: the start, the way out, the hit, just after it,
 /// the way back and the end.
-const STILLS: [f32; 6] = [0.08, 0.26, 0.0, 0.64, 0.82, 0.97];
+const STILLS: [f32; 6] = [0.05, 0.2, 0.4, 0.0, -1.0, 0.97];
 /// A look not over after this many frames of the game stands stuck.
 const STUCK_FRAMES: u32 = 4000;
 
@@ -78,7 +78,12 @@ pub(super) struct LooksSmoke {
     stills: usize,
     pictures: bool,
     foe: String,
+    /// The player's lead kind for a picture run (`--battle-looks-lead`): the pair of kinds is the lead and the foe.
+    lead: Option<String>,
     user: Option<usize>,
+    /// The worst frame (milliseconds of the real clock) while each move's look played, and the worst of the run.
+    worst_ms: BTreeMap<String, f32>,
+    move_worst: f32,
     real_look: Option<String>,
     failures: Vec<String>,
     /// How many moves each recipe got, and how many of them had a look drawn (all of them, or a failure is written).
@@ -123,6 +128,7 @@ impl LooksSmoke {
             moves,
             pictures: named.is_some(),
             foe: after("--battle-looks-foe").unwrap_or_else(|| "CATERPIE".into()).to_uppercase(),
+            lead: after("--battle-looks-lead").map(|s| s.to_uppercase()),
             user: after("--battle-looks-user").and_then(|s| s.parse().ok()),
             ..default()
         }
@@ -148,6 +154,7 @@ pub(super) fn drive(
     mut battle: ResMut<battle_screen::Screen>,
     mut director: ResMut<battle_director::Director>,
     mut time: ResMut<Time<Virtual>>,
+    real: Res<Time<Real>>,
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform)>,
     mut exit: MessageWriter<AppExit>,
@@ -180,6 +187,8 @@ pub(super) fn drive(
             "recipes": sm.recipes,
             "looks_drawn": sm.drawn,
             "cases_played": sm.kinds_played,
+            "worst_frame_ms_of_a_look": sm.worst_ms.values().cloned().fold(0., f32::max),
+            "worst_frame_ms_by_move": if sm.pictures { serde_json::json!(sm.worst_ms) } else { serde_json::Value::Null },
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
@@ -231,6 +240,18 @@ pub(super) fn drive(
                 return;
             }
             let foe = sm.foe.clone();
+            // A picture run's pair of kinds: the lead is the kind asked for (a new one of level 5 in the first place).
+            if let Some(lead) = sm.lead.clone() {
+                let persistence::Session { data, state, .. } = &mut *session;
+                match firered_native_prototype::encounter::create_land_mon(data, state, &lead, 5) {
+                    Ok(m) => state.party[0] = m,
+                    Err(e) => {
+                        sm.failures.push(format!("no lead {lead}: {e}"));
+                        finish(sm, &session, &mut exit);
+                        return;
+                    }
+                }
+            }
             if let Err(e) = field_screen::begin_wild_battle(&foe, 3, 0, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("the battle did not start: {e}"));
                 finish(sm, &session, &mut exit);
@@ -324,12 +345,15 @@ pub(super) fn drive(
                 beats.push(battle_director::Beat::Choose);
                 director.player.chosen(beats);
                 sm.injected = true;
-                (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills) = (0, 0, 0., 0, 0);
+                (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills, sm.move_worst) = (0, 0, 0., 0, 0, 0.);
                 sm.serials.clear();
                 sm.charge_flags.clear();
                 return;
             }
             sm.move_frames += 1;
+            if director.player.look.is_some() {
+                sm.move_worst = sm.move_worst.max(real.delta_secs() * 1000.);
+            }
             if let Some(l) = &director.player.look {
                 if !sm.serials.contains(&l.serial) {
                     sm.serials.push(l.serial);
@@ -347,7 +371,8 @@ pub(super) fn drive(
                 if sm.pictures {
                     let u = (l.t / l.length).clamp(0., 1.);
                     let hit = row.hit as f32 / row.length as f32;
-                    while sm.stills < STILLS.len() && u >= if STILLS[sm.stills] == 0. { hit } else { STILLS[sm.stills] } {
+                    let at = |m: f32| if m == 0. { hit } else if m < 0. { hit + 0.12 } else { m };
+                    while sm.stills < STILLS.len() && u >= at(STILLS[sm.stills]) {
                         let name = format!("looks-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
                         sm.shots.push(name);
@@ -416,6 +441,9 @@ pub(super) fn drive(
                             sm.failures.push(format!("{name}: side {i} stands {off:.3} m off its spot after the look"));
                         }
                     }
+                }
+                if kind == Kind::Plain {
+                    sm.worst_ms.insert(id.clone(), sm.move_worst);
                 }
                 sm.sub += 1;
                 sm.injected = false;

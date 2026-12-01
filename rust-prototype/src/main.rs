@@ -23,6 +23,7 @@ mod item_flow;
 mod gpu_watch;
 mod battle_stage;
 mod move_look;
+mod move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
