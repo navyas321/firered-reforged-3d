@@ -43,9 +43,9 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
 - Mega Evolution and Alolan forms; Pokémon from beyond Kanto (Brilliant Diamond or Shining Pearl, which Setup lets you add, is not used yet).
 - Evolution's full scene: a Pokémon evolves in a plain picture for now.
-- In BOXES a Pokémon shows its 3D model only when one of its kind is in your team, otherwise FireRed's picture; the POKéDEX shows the 3D model only for a Pokémon you have caught.
-- GASTLY, KOFFING and WEEZING without their gas.
-- NIDORAN F and NIDORAN M are written without FireRed's female and male signs.
+- A 3D model for every Pokémon in BOXES and the POKéDEX: today BOXES shows it only when one of its kind is in your team, and the POKéDEX only for a Pokémon you have caught.
+- The gas of GASTLY, KOFFING and WEEZING.
+- FireRed's female and male signs in the two NIDORAN's names.
 
 ### In 0.9.1: the first real rooms
 
