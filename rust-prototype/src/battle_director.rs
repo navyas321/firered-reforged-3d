@@ -911,7 +911,7 @@ impl Player {
             // Task_LaunchLvlUpAnim's Special_LevelUp (SE_EXP_MAX, the healthbox's flash: 16 frames) and is redrawn for the new
             // level where Task_UpdateLvlInHealthbox redraws the box (UpdateHealthboxAttribute HEALTHBOX_ALL), before
             // BattleScript_LevelUp's fanfare and line (battle_scripts_1.s 3113-3115).
-            Beat::ExpFill { from, to, max, level_up, .. } => {
+            Beat::ExpFill { side, from, to, max, level_up } => {
                 self.at(before, 0., Ask::Hook("exp"));
                 let now = (self.t * 60.) as u32;
                 let value = show::exp_bar_value(*max, *from, *to, now.saturating_sub(13));
@@ -926,6 +926,11 @@ impl Player {
                 let ended = now >= fill_end + if *level_up { LEVEL_UP_FRAMES } else { 0 };
                 if ended && *level_up {
                     self.exp_bar = Some((0, *max));
+                    // The box shows the new level as the full bar empties (BL-3232: it kept the old one until the
+                    // buttons came back).
+                    if let Some(b) = self.boxes[*side].as_mut() {
+                        b.level = b.level.saturating_add(1);
+                    }
                 }
                 ended
             }
@@ -1986,6 +1991,21 @@ mod tests {
         let fanfare = fanfare.unwrap();
         assert_eq!(beep_stopped, Some(fanfare), "the beep stops as the fanfare begins");
         assert!(t - fanfare >= 219. / 60., "the fanfare's own {:.2} s, at any speed", t - fanfare);
+
+    /// BL-3232: the box shows the new level as the full bar empties, not only when the buttons come back.
+    #[test]
+    fn a_level_gained_shows_in_the_box_as_the_full_bar_empties() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::ExpFill { side: 0, from: 0, to: 10, max: 10, level_up: true }, Beat::Line("PIDGEY grew to\nLV. 6!".into()), Beat::Choose]);
+        p.boxes[0] = Some(BoxMon { side: 0, name: "Pidgey".into(), species: "pidgey".into(), level: 5, hp: 10, max: 10, status: Default::default() });
+        let level = |p: &Player| p.boxes[0].as_ref().map(|b| b.level);
+        let mut steps = 0;
+        while !p.showing_line() && steps < 2000 {
+            assert_eq!(level(&p), Some(5), "the old level while the bar fills");
+            p.step(1. / 60., false, false);
+            steps += 1;
+        }
+        assert_eq!((level(&p), p.exp_bar), (Some(6), Some((0, 10))), "the new level with the emptied bar, before its line");
     }
 
     #[test]
