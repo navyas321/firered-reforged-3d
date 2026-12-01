@@ -173,6 +173,13 @@ pub(super) fn drive(
                 let entries = launcher::entries(title.newest, false);
                 // Y-8 (S-3): FREE PLAY under NEW GAME.
                 sm.check("a first start shows NEW GAME, FREE PLAY, OPTION and QUIT", title.open && entries == [launcher::Entry::New, launcher::Entry::FreePlay, launcher::Entry::Option, launcher::Entry::Quit], format!("open {}, {entries:?}", title.open));
+                // The first screen's place (the planner's first-screen fault): what stands behind the launcher with no save.
+                let m = s.world.map(&s.game.map);
+                sm.check(
+                    "the first screen's place, with no save",
+                    true,
+                    format!("map {} (indoor {}), cell {:?}, facing {:?}, displayed {:?}", s.game.map, m.indoor, s.game.position, s.game.facing, s.displayed),
+                );
                 shot(sm, &mut c, "launcher-fresh");
             } else if sm.t == 80 {
                 // The mouse (H-14): over NEW GAME, the first entry here, then a left click.
