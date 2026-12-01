@@ -126,6 +126,11 @@ pub(super) struct StorySmoke {
     /// The moments' pictures (MOMENTS): frames each has stood on screen, and whether it is taken.
     moment_wait: [u32; 6],
     moment_taken: [bool; 6],
+    /// Frames the starter's name entry has stood since its picture was asked for (a picture is written some frames after
+    /// it is asked for: leaving the entry at once pictured the lab behind it).
+    after_naming: u32,
+    /// The run was a picture run (FR3D_STORY_UNTIL) and has taken every picture it was asked for.
+    pictured: bool,
 }
 
 impl StorySmoke {
@@ -283,6 +288,7 @@ pub(super) fn drive(
         // The name entry the script opens for the starter (the answer YES to the nickname question).
         team.naming(),
     ];
+    let oak_at_his_table = ready[4];
     for (i, now) in ready.into_iter().enumerate() {
         if sm.moment_taken[i] {
             continue;
@@ -301,16 +307,43 @@ pub(super) fn drive(
     if field.mon_pic.is_some() && !sm.moment_taken[2] {
         return;
     }
-    // The starter's name entry: pictured, then left with Esc (the name stays the kind's).
+    // OAK at his table after the lab's scene is pictured where he stands: no key until then (the run's next press
+    // walked on before the picture's ninety frames had passed, and the picture was never taken).
+    if oak_at_his_table && !sm.moment_taken[4] {
+        return;
+    }
+    // The starter's name entry: pictured, left standing until the picture is written, then left with Esc (the name
+    // stays the kind's).
     if team.naming() {
-        if sm.moment_taken[5] && sm.frames % 20 == 0 {
-            keys.press(KeyCode::Escape);
+        if sm.moment_taken[5] {
+            sm.after_naming += 1;
+            if sm.after_naming >= 30 && sm.frames % 20 == 0 {
+                keys.press(KeyCode::Escape);
+            }
         }
         return;
     }
     if sm.finish_at.is_none() && sm.moment_taken.iter().all(|t| *t) && std::env::var_os("FR3D_STORY_MOMENTS").is_some() {
         sm.note("all six moments taken: the capture run ends here".to_string());
         sm.finish_at = Some(sm.frames + 30);
+    }
+    // FR3D_STORY_UNTIL names moments (comma-separated, by the names of MOMENTS): the run ends once those are pictured,
+    // so a picture check of the opening takes a minute and not the whole story (the heavy slot is one game at a time).
+    // A name that is not a moment is said in the run's notes and never ends the run early.
+    if sm.finish_at.is_none() {
+        if let Some(until) = std::env::var_os("FR3D_STORY_UNTIL").and_then(|v| v.into_string().ok()) {
+            let wanted: Vec<&str> = until.split(',').map(str::trim).filter(|n| !n.is_empty()).collect();
+            let known = wanted.iter().all(|n| MOMENTS.contains(n));
+            let taken = wanted.iter().all(|n| MOMENTS.iter().position(|m| m == n).is_some_and(|i| sm.moment_taken[i]));
+            if !wanted.is_empty() && known && taken {
+                sm.note(format!("the moments asked for are pictured ({until}): the run ends here"));
+                sm.pictured = true;
+                // Thirty frames more: a picture is written some frames after it is asked for.
+                sm.finish_at = Some(sm.frames + 30);
+            } else if !known && sm.frames == 1 {
+                sm.note(format!("FR3D_STORY_UNTIL names no moment of this run ({until}): the run plays on"));
+            }
+        }
     }
     if let Some(at) = sm.finish_at {
         if sm.frames >= at {
@@ -557,9 +590,12 @@ pub(super) fn drive(
 
 fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
     sm.done = true;
-    let passed = sm.reached.len() == BEATS.len();
+    // A picture run passes when it took the pictures it was asked for; it proves nothing about the story's beats, and
+    // its result says which it was ("picture_run"), so it is never read as a story run.
+    let passed = sm.reached.len() == BEATS.len() || sm.pictured;
     let json = serde_json::json!({
         "passed": passed,
+        "picture_run": sm.pictured,
         "beats": BEATS.iter().map(|b| b.name).collect::<Vec<_>>(),
         "reached": sm.reached,
         "stopped_at": sm.stopped_at,

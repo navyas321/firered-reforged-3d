@@ -6,7 +6,51 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.10.1: choose your ball, and fixes from playing 0.10.0
+### What's new in 0.10.2: fixes from playing 0.10.1
+
+**Fixed, from playing 0.10.1:**
+- **You could not change Pokémon in a trainer's battle.** The POKéMON button works there now. As in FireRed, the trainer's Pokémon makes the move it had already chosen, against whoever comes in.
+- **A Pokémon could miss its evolution.** B stops an evolution, and B is also the button to run: a B pressed as the battle ended stopped it before you had read "What? WEEDLE is evolving!". Now B counts only as a new tap made once that line has stood for half a second. A Pokémon that missed its evolution is offered it again at its next level.
+- **A trainer you had beaten battled you again when you talked to them.** They say their line for after the battle now, as in FireRed.
+- **You could walk away after a trainer had seen you.** You are held from the "!" on.
+- **Experience was given twice** when you changed Pokémon at "Will you change POKéMON?" after a trainer's Pokémon fainted.
+- **The talking text was far too big** in 0.10.1. It is the size of the battle's text again, in a box cut to fit it.
+- **"Forget which move?" names the move** your Pokémon is trying to learn.
+- **A level gained shows in the battle box at once,** as the full bar empties, not a turn later.
+- **Pressing A never moves you.** Before, pressing it while standing between two squares could.
+- **OPTION** marks rows hidden above the list as well as below it.
+
+**New:**
+- **A catch has FireRed's own music:** the short fanfare over silence as the ball clicks shut, then the song of a catch. Setup makes it from your FireRed file when you update. The click now lasts about five seconds, as in FireRed, because it waits for the fanfare.
+
+**Updating is quick now.** Open the new setup and click **Update**. Your saves and settings are kept. Setup makes again only what this version makes differently: this time the FireRed music and sounds alone. Updating to 0.10.0 and to 0.10.1 made everything again and took a quarter of an hour; that was a fault. Setup's last line also no longer ends in a stray technical note ("fine-tune rows ...").
+
+**Known problems, fixed next:**
+- A battle's lines pass by themselves, some too quickly (a new move learned). Next they wait for your button where FireRed's do.
+- In a trainer's battle the trainer is not on the stage, a Pokémon comes out of its ball quickly and plainly, and a battle starts with a plain flash.
+- Few wild Pokémon show in large grass.
+- The "!" above a trainer is plain white; a poisoned Pokémon loses HP as you walk without the screen showing it; a status shows as plain text.
+- CHARMANDER's eyes lack their dark iris.
+- In the four real rooms some furniture stands wrong: the bedroom PC has no monitor, floor cushions float, a mat is too short for its stairs, and the Pokémon Center has a mat for an upstairs that isn't there yet.
+- A few things are drawn as a person: the TOWN MAP on a wall, the fossils, the starter balls on Oak's table.
+- People walking look as if they glide.
+- In Pallet Town you can step onto the pond's edge and onto one building.
+- The healing at a Pokémon Center is plain for now.
+
+**Not yet:**
+- The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
+- The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
+- The other abilities in their modern form.
+- Each move's own animation and sound.
+- Giving a Pokémon an item to hold, and berries in battle.
+- The TOWN MAP.
+- Mega Evolution and Alolan forms; Pokémon from beyond Kanto (Brilliant Diamond or Shining Pearl, which Setup lets you add, is not used yet).
+- Evolution's full scene: a Pokémon evolves in a plain picture for now.
+- A 3D model for every Pokémon in BOXES and the POKéDEX: today BOXES shows it only when one of its kind is in your team, and the POKéDEX only for a Pokémon you have caught.
+- The gas of GASTLY, KOFFING and WEEZING.
+- FireRed's female and male signs in the two NIDORAN's names.
+
+### In 0.10.1: choose your ball, and fixes from playing 0.10.0
 
 - **Choose which ball to throw.** The battle's ball button shows the ball you chose last, with how many you have, and throws it at one press. Left and right change it (the arrow keys or the D-pad), and so does throwing a ball from the BAG's POKé BALLS pocket. GREAT BALLS, ULTRA BALLS, MASTER BALLS and PREMIER BALLS are thrown as their own models.
 - **CATCH FORMULA.** OPTION's Rules has a new row: catch Pokémon by FireRed's own numbers or by today's.
@@ -29,27 +73,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - The practice battle against your rival (B, or Y on a controller) is gone: the story has the real one.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept.
-
-**Known problems, fixed next:**
-- In the four real rooms some furniture stands wrong: the bedroom PC has no monitor, floor cushions float, a mat is too short for its stairs, and the Pokémon Center has a mat for an upstairs that isn't there yet.
-- A few things are drawn as a person: the TOWN MAP on a wall, the fossils, the starter balls on Oak's table.
-- People walking look as if they glide, and pressing A while standing between two squares can move you.
-- In Pallet Town you can step onto the pond's edge and onto one building.
-- A Pokémon coming out of its ball, and the healing at a Pokémon Center, are plain for now.
-- A catch plays the wild victory music; FireRed has music of its own for it.
-
-**Not yet:**
-- The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
-- The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
-- The other abilities in their modern form.
-- Each move's own animation and sound.
-- Giving a Pokémon an item to hold, and berries in battle.
-- The TOWN MAP.
-- Mega Evolution and Alolan forms; Pokémon from beyond Kanto (Brilliant Diamond or Shining Pearl, which Setup lets you add, is not used yet).
-- Evolution's full scene: a Pokémon evolves in a plain picture for now.
-- A 3D model for every Pokémon in BOXES and the POKéDEX: today BOXES shows it only when one of its kind is in your team, and the POKéDEX only for a Pokémon you have caught.
-- The gas of GASTLY, KOFFING and WEEZING.
-- FireRed's female and male signs in the two NIDORAN's names.
 
 ### In 0.10.0: the story begins
 

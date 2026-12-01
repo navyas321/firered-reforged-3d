@@ -141,6 +141,11 @@ pub(super) fn learn_intro(name: &str, move_name: &str) -> [(String, Option<&'sta
     ]
 }
 
+/// The question itself, with the move being learned in it.
+pub(super) fn forget_question(move_name: &str) -> String {
+    format!("Forget which move for {move_name}?")
+}
+
 /// The lines for one Pokémon's level-up moves; questions go to `asks`, in order (BL-2967).
 pub(super) fn learn_lines(
     core: &firered_native_prototype::core::Data,
@@ -195,6 +200,11 @@ pub(super) fn party_name_of(data: &firered_native_prototype::core::Data, m: &fir
     })
 }
 
+/// Whether the POKéMON button switches: in a battle that uses the player's team (wild or a trainer's alike), not yet
+/// over, with someone able to come in. One rule for the button's look and for what it does.
+pub(super) fn can_switch(integrated: bool, undecided: bool, someone: bool) -> bool {
+    integrated && undecided && someone
+}
 /// The team slots the player can switch to now: healthy and not the one in battle.
 pub(super) fn switch_targets(screen: &Screen, session: &super::persistence::Session) -> Vec<usize> {
     session
@@ -505,10 +515,12 @@ impl Screen {
     fn act(&mut self, action: Action, session: &mut super::persistence::Session) {
         self.error.clear();
         match action {
-            // The "Pokémon" button: the chooser, when there is someone to switch to (D-42).
-            // Wild battles only for now: trainer battles (story scripts on) don't use the team yet.
+            // The "Pokémon" button: the chooser, when there is someone to switch to (D-42), in every battle
+            // that uses the player's team, a trainer's as much as a wild one. (It was wild battles only, from the
+            // time trainer battles did not use the team; the button was drawn and did nothing: the owner, playing
+            // 0.10.1 against BUG CATCHER RICK: "Pkmn switching doesn't work in battle".)
             Action::Team => {
-                if self.integrated && self.battle.is_wild && self.battle.winner.is_none() && self.team.is_none() {
+                if can_switch(self.integrated, self.battle.winner.is_none(), !switch_targets(self, session).is_empty()) && self.team.is_none() {
                     if let Some(&first) = switch_targets(self, session).first() {
                         self.team = Some(TeamPick { forced: false, cursor: first, note: None, baton: None, item: None });
                     }
@@ -772,7 +784,7 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         });
         panel.spawn((Status,Text::new(""),TextFont{font_size:17.,..default()},TextColor(super::ui_tokens::BATTLE_INK_SOFT)));
         panel.spawn((LogBox,Node{flex_grow:1.,..default()},BackgroundColor(Color::NONE),BorderRadius::all(px(super::ui_tokens::BATTLE_BOX_RADIUS)))).with_children(|b| {
-            b.spawn((Log,Text::new(""),TextFont{font_size:21.,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
+            b.spawn((Log,Text::new(""),TextFont{font_size:super::ui_tokens::BATTLE_LINE.size,..default()},TextColor(super::ui_tokens::BATTLE_INK_LOG)));
         });
         // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
         // message box above it gives way, so every line of buttons is on the screen.
@@ -1116,7 +1128,7 @@ pub(super) fn draw(
     let picking = if screen.integrated && director.choosing() { screen.team.clone() } else { None };
     // "Forget which move?" (BL-2967), shown while the buttons are up.
     let learning = if screen.integrated && director.choosing() { screen.learn.front().cloned() } else { None };
-    let can_switch = screen.integrated && screen.battle.is_wild && !switch_targets(&screen, &session).is_empty();
+    let can_switch = can_switch(screen.integrated, screen.battle.winner.is_none(), !switch_targets(&screen, &session).is_empty());
     // The BAG's list, and a PP item's move (0.10.0 S-7), shown while the buttons are up.
     let bagging = if screen.integrated && director.choosing() { screen.bag.clone() } else { None };
     let moving = if screen.integrated && director.choosing() { screen.item_move.clone() } else { None };
@@ -1315,9 +1327,11 @@ pub(super) fn draw(
     }
     // The chooser's question, or FireRed's answer to a refused pick, and its keys: the last line of the
     // battle text, which both the panel and the 3D battle view show.
-    let forget = learning.as_ref().map(|_| {
+    // The question names the move being learned (BL-3230: "X is trying to learn MOVE." has gone by when the choice,
+    // which cannot be undone, is made; FireRed's own question names it too, "Delete a move to make room for MOVE?").
+    let forget = learning.as_ref().map(|ask| {
         let help = if ui { format!("D-pad + {}: Choose   or a move's own button twice", n(Gb::South)) } else { "1-5, or arrows + Space: Choose".into() };
-        format!("Forget which move?   {help}")
+        format!("{}   {help}", forget_question(&firered_native_prototype::learn::move_label(&session.data, ask.move_id)))
     });
     let words = |w: &str| firered_native_prototype::item_use::expand(firered_native_prototype::item_use::word(&session.data, w), "", "");
     let restoring = moving.as_ref().map(|m| {
@@ -1845,6 +1859,38 @@ mod tests {
             super::super::slice_start::give(&mut s, c).unwrap();
         }
         s
+    }
+
+    /// BL-3221: the POKéMON button opens the chooser in a trainer's battle as in a wild one (it was wild battles only,
+    /// and in a trainer's battle the button was drawn and did nothing); not when nobody else can battle, not once the
+    /// battle is over, and not in the practice battle, which does not use the team.
+    #[test]
+    fn the_pokemon_button_switches_in_a_trainers_battle_too() {
+        use super::can_switch;
+        assert!(can_switch(true, true, true));
+        assert!(!can_switch(false, true, true) && !can_switch(true, false, true) && !can_switch(true, true, false));
+        for wild in [true, false] {
+            let mut s = session(Some(0));
+            let twin = s.state.party[0].clone();
+            s.state.party.push(twin);
+            let mut screen = super::Screen::new(true);
+            screen.integrated = true;
+            screen.battle = firered_native_prototype::battle::Battle::new(&screen.data, 5);
+            screen.battle.begin().unwrap();
+            screen.battle.is_wild = wild;
+            screen.act(Action::Team, &mut s);
+            assert_eq!(screen.team.as_ref().map(|t| (t.forced, t.cursor)), Some((false, 1)), "wild {wild}: the chooser is open on the other Pokemon");
+            // Nobody else able to battle: the button does nothing.
+            screen.team = None;
+            s.state.party[1].hp = 0;
+            screen.act(Action::Team, &mut s);
+            assert!(screen.team.is_none(), "wild {wild}: nobody to send in");
+            // The battle over: nothing.
+            s.state.party[1].hp = 1;
+            screen.battle.winner = Some(0);
+            screen.act(Action::Team, &mut s);
+            assert!(screen.team.is_none(), "wild {wild}: the battle is over");
+        }
     }
 
     /// BL-3113 (D-296 RB-1, RB-2): the "Rival battle" opens with the player's own starter against the lab rival FireRed

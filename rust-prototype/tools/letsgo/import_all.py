@@ -1,6 +1,6 @@
 """Import every Let's Go asset the 3D remake uses, from your own Let's Go RomFS, in the right order.
 
-usage: python tools/letsgo/import_all.py <Let's Go RomFS root>
+usage: python tools/letsgo/import_all.py <Let's Go RomFS root> [--only stage.py,stage.py]
 
 The RomFS root is the folder that contains bin/archive/ (field, pokemon, chara, background),
 extracted from your own copy of Pokemon: Let's Go, Pikachu! or Eevee! (with its update applied).
@@ -12,7 +12,7 @@ Then copy those two folders into the assets/ folder next to the game exe (see RE
 Order matters: the field importer unpacks the textures the kit importer reuses, the people importer
 lists the kit's pieces, and the manifest assets/models/slice-models.json is seeded first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
 """
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -64,29 +64,63 @@ def seed_manifest():
 
 
 def run(script, *args):
+    """One stage. Setup reads the "== <script>" lines: the first says the stage began (its progress), the second how
+    long it took (its log)."""
     print('==', script, *args, flush=True)
+    began = time.time()
     subprocess.run([sys.executable, os.path.join(HERE, script), *args], cwd=ROOT, check=True)
+    print('==', script, 'took', round(time.time() - began), 's', flush=True)
 
 
-def main(romfs):
+# The stages in the order they run, and whether each takes the scenery's folder as its second argument.
+STAGES = [
+    ('import_letsgo_field.py', True),
+    ('import_letsgo_kit.py', True),
+    ('import_letsgo_rooms.py', True),
+    ('import_letsgo_battle.py', True),
+    ('import_letsgo_trainers.py', False),
+    ('import_letsgo_pokemon.py', False),
+]
+
+
+def chosen(only):
+    """The stages to run: all of them, or the ones `only` names ("a.py,b.py"), in the stages' own order. A name that
+    is no stage stops the import: a misspelt stage must not pass as a stage that had nothing to do."""
+    if only is None:
+        return list(STAGES)
+    names = [n for n in only.split(',') if n]
+    unknown = [n for n in names if n not in [s for s, _ in STAGES]]
+    if unknown or not names:
+        raise SystemExit(f'--only: no stage named {unknown} (stages: {[s for s, _ in STAGES]})')
+    return [(s, out) for s, out in STAGES if s in names]
+
+
+def main(romfs, only=None):
+    """only: run these stages alone, over the assets folders as they are (Setup does this when only some of the
+    groups are out of date: it puts the game's own folders here first, so a stage finds what the others made)."""
     archive = os.path.join(romfs, 'bin', 'archive')
     missing = [d for d in ('field', 'pokemon', 'chara', 'background') if not os.path.isdir(os.path.join(archive, d))]
     if missing:
         raise SystemExit(f'{romfs} does not look like a Let\'s Go RomFS root (missing bin/archive/{missing})')
+    stages = chosen(only)
     os.makedirs(MODELS, exist_ok=True)
     seed_manifest()
     out = os.path.join(ASSETS, 'letsgo')
-    run('import_letsgo_field.py', romfs, out)
-    run('import_letsgo_kit.py', romfs, out)
-    run('import_letsgo_rooms.py', romfs, out)
-    run('import_letsgo_battle.py', romfs, out)
-    run('import_letsgo_trainers.py', romfs)
-    run('import_letsgo_pokemon.py', romfs)
+    for script, takes_out in stages:
+        run(script, romfs, *([out] if takes_out else []))
     print('done: copy', out, 'and', MODELS, 'into the assets folder next to the game exe')
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    only = None
+    if '--only' in args:
+        i = args.index('--only')
+        if i + 1 >= len(args):
+            raise SystemExit(__doc__)
+        only = args[i + 1]
+        del args[i:i + 2]
+    if len(args) != 1:
         raise SystemExit(__doc__)
     with heavy_lock():
-        main(sys.argv[1])
+        main(args[0], only)

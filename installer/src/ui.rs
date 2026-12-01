@@ -219,6 +219,9 @@ impl App {
             start_menu: self.start_menu,
             desktop: self.desktop,
             rom: self.rom.ok(),
+            // A file chosen in the window is the player asking for its whole import ("Choose a file only to add it
+            // again"); what an update adds by itself from the remembered files makes only what is out of date.
+            again: crate::install::Again { firered: self.rom.ok().is_some(), letsgo: letsgo.is_some() },
             letsgo,
             fullscreen: None,
             source: self.source.clone(),
@@ -936,7 +939,7 @@ impl App {
             let has = |p: &str| dir.join("assets").join(p).is_dir();
             card(ui, |ui| {
                 ui.label(RichText::new("What's added").strong());
-                status_line(ui, has("battle").then_some("Battle sprites and music from Pokémon FireRed"), None, "Battle sprites and music: not added yet");
+                status_line(ui, has("battle").then_some("Battle sprites, music and sounds from Pokémon FireRed"), None, "Battle sprites, music and sounds: not added yet");
                 status_line(ui, has("letsgo").then_some("Let's Go models, scenery and battle arenas"), None, "Let's Go models and scenery: not added yet");
                 // S-1: Setup remembers where the files were, so an update can add from them again.
                 if crate::choices::any(&dir) && ui.link("Forget where my game files are").clicked() {
@@ -969,7 +972,7 @@ impl App {
         card(ui, |ui| {
             ui.label(RichText::new("It takes about a minute, or a quarter of an hour or more with Let's Go").strong());
             ui.label("1.  Choose where to install it.");
-            ui.label("2.  Optionally, point setup to your own copies of the games. They unlock the battle sprites, the music and the Pokémon: Let's Go look.");
+            ui.label("2.  Optionally, point setup to your own copies of the games. They unlock the battle sprites, music and sounds, and the Pokémon: Let's Go look.");
             ui.label("3.  Play.");
         });
         ui.add_space(12.0);
@@ -1023,7 +1026,7 @@ impl App {
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Pokémon FireRed").size(18.0).strong());
-                ui.label(RichText::new("adds battle sprites and music").color(DIM));
+                ui.label(RichText::new("adds battle sprites, music and sounds").color(DIM));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| chip(ui, rom_chip));
             });
             let (picked, cleared) = file_row(ui, "Game file (.gba)", self.rom.path.as_deref(), ("Game Boy Advance game", &["gba"]), "Choose your Pokémon FireRed (USA) file");
@@ -1039,7 +1042,7 @@ impl App {
             } else if rom_added && self.rom.path.is_none() {
                 row_status(ui, Some("Already added. Choose a file only to add it again."), None, "");
             } else {
-                let empty = "Optional. Without it the game has no battle sprites or music.";
+                let empty = "Optional. Without it the game has no battle sprites, music or sounds.";
                 row_status(ui, self.rom.ok().map(|r| r.name).as_deref(), self.rom.error(), empty);
             }
         });

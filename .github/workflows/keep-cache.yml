@@ -1,0 +1,47 @@
+# Keeps main's build cache alive between releases.
+#
+# A release pull request reads the build cache that the last push to main saved (build.yml), so that only the
+# project's own code is compiled for a release, not Bevy and every other crate (about 20 minutes less). GitHub
+# drops a cache entry that nobody has read for seven days, and main's entry is read only at a release. This reads it
+# every third day; reading is all it takes. It builds nothing and changes nothing.
+name: Keep the release build cache
+
+on:
+  schedule:
+    - cron: '17 5 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  read:
+    # The same machine as build.yml's windows job: an entry is found only with the same way of packing it.
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      # The same folders, in the same order, as build.yml's cache steps: an entry is found only by its own list.
+      - name: Read main's build cache
+        id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+            installer/target
+          key: rust-build-${{ runner.os }}-kept
+          restore-keys: |
+            rust-build-${{ runner.os }}-
+      - name: Say what was read
+        shell: pwsh
+        run: |
+          $matched = '${{ steps.cache.outputs.cache-matched-key }}'
+          if ($matched) { $line = "Main's build cache was read: $matched." }
+          else {
+            $line = "Main holds NO build cache entry: the next release pull request compiles everything from scratch. A push to main saves one."
+            "::warning::$line"
+          }
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY

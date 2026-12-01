@@ -108,7 +108,7 @@ try {
         Test-Check 'battle sprites imported' ((Get-ChildItem (Join-Path $dir 'assets\battle') -File -ErrorAction SilentlyContinue).Count -gt 0)
         Test-Check 'music imported and switched on' ((Test-Path (Join-Path $dir 'assets\music\pallet.wav')) -and ((Get-Content (Join-Path $dir 'config.ini')) -contains 'music=1'))
         Test-Check 'FireRed sounds and cries imported' ((Test-Path (Join-Path $dir 'assets\music\sound\se-5.wav')) -and (Test-Path (Join-Path $dir 'assets\music\sound\cry-0.wav')) -and (Test-Path (Join-Path $dir 'assets\music\sound\cry-387.wav')))
-        $themes = 'battle_wild', 'battle_trainer', 'victory_wild', 'victory_trainer' | Where-Object { -not (Test-Path (Join-Path $dir "assets\music\$_.wav")) }
+        $themes = 'battle_wild', 'battle_trainer', 'victory_wild', 'victory_trainer', 'caught' | Where-Object { -not (Test-Path (Join-Path $dir "assets\music\$_.wav")) }
         Test-Check 'battle and victory music imported' ($themes.Count -eq 0) "(missing: $($themes -join ', '))"
         $g = Invoke-Game @('--check')
         Test-Check 'installed game data check with ROM assets' ($g.Code -eq 0 -and -not $g.Panic) "(exit $($g.Code)) $($g.Said)"
@@ -123,12 +123,15 @@ try {
         $before = (Get-Item $note).LastWriteTimeUtc
         $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
         Test-Check 'update with the recipe current: nothing added again' ($r.Code -eq 0 -and (Get-Item $note).LastWriteTimeUtc -eq $before -and @($r.Json.parts).Count -eq 2) "(exit $($r.Code), $(@($r.Json.parts).Count) parts)"
-        # An older music import (recipe 1, the battle themes missing), the file unchanged: added again.
-        $older = (Get-Content $note -Raw -Encoding UTF8) -replace '"recipe":\s*2', '"recipe": 1'
+        # An older music import (recipe 1, the battle themes missing), the file unchanged: added again. The note's
+        # recipe is whatever the current one is (it was matched as 2 here long after the music's recipe had passed 2,
+        # so this check lowered nothing).
+        $current = [regex]::Match((Get-Content $note -Raw -Encoding UTF8), '"recipe":\s*(\d+)').Groups[1].Value
+        $older = (Get-Content $note -Raw -Encoding UTF8) -replace '"recipe":\s*\d+', '"recipe": 1'
         [IO.File]::WriteAllText($note, $older)
         Remove-Item (Join-Path $dir 'assets\music\battle_wild.wav') -ErrorAction SilentlyContinue
         $r = Invoke-Setup $Setup @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
-        $again = ((Get-Content $note -Raw -Encoding UTF8) -match '"recipe":\s*2') -and (Test-Path (Join-Path $dir 'assets\music\battle_wild.wav'))
+        $again = ($current -ne '1') -and ((Get-Content $note -Raw -Encoding UTF8) -match ('"recipe":\s*' + $current + '\b')) -and (Test-Path (Join-Path $dir 'assets\music\battle_wild.wav'))
         Test-Check 'update with an older recipe and the same file: added again, no question' ($r.Code -eq 0 -and $again) "(exit $($r.Code))"
         # The remembered file has gone: the update still finishes, the old import stays, the trail names it.
         [IO.File]::WriteAllText($note, $older)
