@@ -150,6 +150,9 @@ pub(super) struct BattleFlowSmoke {
     stage: Stage,
     case: usize,
     frames: u32,
+    /// The case being timed and the frame it began on: the time limit is each case's own.
+    timed_case: Option<usize>,
+    case_began: u32,
     stage_frames: u32,
     /// The failed catch or run has shown its line; now leave by running.
     then_run: bool,
@@ -306,7 +309,14 @@ pub(super) fn drive(
         return;
     };
     let tag = case_name(case);
-    if sm.frames > 60_000 {
+    // Each case has its own time. (The limit was 60,000 frames for the whole run: a run of eight cases or more
+    // spent it before its last case was through, and that case was reported as stuck where it stood, twice on
+    // 2026-12-01, in the trainer's battle and in "Forget which move?".)
+    if sm.timed_case != Some(sm.case) {
+        sm.timed_case = Some(sm.case);
+        sm.case_began = sm.frames;
+    }
+    if sm.frames - sm.case_began > 60_000 {
         let state = format!(
             "{tag}: ran out of time in {:?}; battle active {} winner {:?} hp {}/{} choosing {} at {} chooser {} error {:?} lines {:?} said last {:?}",
             sm.stage, battle.active, battle.battle.winner, battle.battle.mons[0].hp, battle.battle.mons[1].hp,

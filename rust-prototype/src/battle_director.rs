@@ -1991,6 +1991,7 @@ mod tests {
         let fanfare = fanfare.unwrap();
         assert_eq!(beep_stopped, Some(fanfare), "the beep stops as the fanfare begins");
         assert!(t - fanfare >= 219. / 60., "the fanfare's own {:.2} s, at any speed", t - fanfare);
+    }
 
     /// BL-3232: the box shows the new level as the full bar empties, not only when the buttons come back.
     #[test]
