@@ -25,14 +25,13 @@ SLOTS = ('heavy', 'build')
 
 
 def slot_count(slot, text=None):
-    """How many holders a slot admits: heavy 1; build 2, or FR3D_BUILD_SLOTS when a whole number from 1 to 8."""
-    if slot != 'build':
-        return 1
-    t = (os.environ.get('FR3D_BUILD_SLOTS') if text is None else text) or ''
+    """How many holders a slot admits: build 2, or FR3D_BUILD_SLOTS (1 to 8); heavy 1, or FR3D_HEAVY_SLOTS (1 or 2)."""
+    build = slot == 'build'
+    t = (os.environ.get('FR3D_BUILD_SLOTS' if build else 'FR3D_HEAVY_SLOTS') if text is None else text) or ''
     t = t.strip()
-    if re.fullmatch('[0-9]{1,3}', t) and 1 <= int(t) <= 8:
+    if re.fullmatch('[0-9]{1,3}', t) and 1 <= int(t) <= (8 if build else 2):
         return int(t)
-    return 2
+    return 2 if build else 1
 
 
 def build_folder():
