@@ -3,6 +3,9 @@
   "flags": [
     {"name": "FLAG_GAME_LUCKY_EGG_FROM_OAKS_AIDE", "number": "0x4A7", "firered": "FLAG_UNUSED_0x4A7", "meaning": "Oak's aide on Route 15 handed the LUCKY EGG in place of the EXP. SHARE (EXP. SHARE row ON)", "design": "RULES-modern-mechanics.md ES-5 (D-297, BL-3114)"},
     {"name": "FLAG_GAME_STORY_END_SAID_BOULDER", "number": "0x4A8", "firered": "FLAG_UNUSED_0x4A8", "meaning": "The story's end-for-now line after the BOULDERBADGE was said on Route 3 (said once)", "design": "0.10.0 cut S-9; BL-2872-story-opening.md Y-12"},
-    {"name": "FLAG_GAME_STORY_END_SAID_CASCADE", "number": "0x4A9", "firered": "FLAG_UNUSED_0x4A9", "meaning": "The story's end-for-now line after the CASCADEBADGE was said at Bill's door (said once)", "design": "0.12.0 cut G-4"}
+    {"name": "FLAG_GAME_STORY_END_SAID_CASCADE", "number": "0x4A9", "firered": "FLAG_UNUSED_0x4A9", "meaning": "The story's end-for-now line after the CASCADEBADGE was said at Bill's door (said once)", "design": "0.12.0 cut G-4"},
+    {"name": "FLAG_GAME_GIFT_BULBASAUR_CERULEAN", "number": "0x4AA", "firered": "FLAG_UNUSED_0x4AA", "meaning": "The girl in Cerulean City gave the player her BULBASAUR (once)", "design": "0.12.0 own scenes OS-3, D-457 ST-6"},
+    {"name": "FLAG_GAME_GIFT_CHARMANDER_ROUTE24", "number": "0x4AB", "firered": "FLAG_UNUSED_0x4AB", "meaning": "The boy on Route 24 gave the player his CHARMANDER (once)", "design": "0.12.0 own scenes OS-3, D-457 ST-6"},
+    {"name": "FLAG_GAME_GIFT_SQUIRTLE_VERMILION", "number": "0x4AC", "firered": "FLAG_UNUSED_0x4AC", "meaning": "The woman in Vermilion City gave the player her SQUIRTLE (once)", "design": "0.12.0 own scenes OS-3, D-457 ST-6 (not built yet: Vermilion's story is a later release)"}
   ]
 }
