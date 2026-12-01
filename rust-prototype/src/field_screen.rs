@@ -172,6 +172,10 @@ impl Field {
     pub fn sighting(&self) -> bool {
         self.sighting.is_some()
     }
+    /// What the field is waiting for, in words (the story smoke's stop line).
+    pub fn waiting_on(&self) -> String {
+        format!("{:?}", self.waiting)
+    }
     /// The trainer of a sighting under way, and whether it is walking up yet (TS-4's camera follows it).
     pub fn sighting_focus(&self) -> Option<(u16, bool)> {
         self.sighting.as_ref().map(|s| (s.id, s.walking))

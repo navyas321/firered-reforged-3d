@@ -653,6 +653,10 @@ fn main() {
     if args.iter().any(|a| a == "--story-smoke") {
         // Y-10: the story smoke walks by the grid's rules (route.rs), tile by tile as FireRed does.
         prefs.free_move = false;
+        // It plays as a player does: wild Pokémon in the grass and walking about, as a player has them by default
+        // (every other test run turns them off so a random battle cannot derail it).
+        prefs.wild_encounters = true;
+        prefs.roaming = true;
     }
     if bot.enabled {
         // The bot plays the real story on the grid, like the original.
@@ -714,11 +718,13 @@ fn main() {
     // standing still.
     let capture_roaming = capture.is_some() && args.iter().any(|a| a == "--roaming");
     // A random wild battle would derail any other scripted test run.
-    if qa && !grass_smoke && !roam_smoke && !capture_roaming {
+    // The story smoke plays as a player does and keeps both on (above).
+    let story_smoke = args.iter().any(|a| a == "--story-smoke");
+    if qa && !grass_smoke && !roam_smoke && !capture_roaming && !story_smoke {
         prefs.wild_encounters = false;
     }
     // Roaming Pokémon only in the roaming smoke; the grass smoke tests the classic path.
-    if qa && !roam_smoke && !capture_roaming {
+    if qa && !roam_smoke && !capture_roaming && !story_smoke {
         prefs.roaming = false;
     }
     if capture_roaming {

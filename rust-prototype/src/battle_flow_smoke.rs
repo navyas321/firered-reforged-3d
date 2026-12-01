@@ -716,8 +716,10 @@ pub(super) fn drive(
             if evo.blocks_field() || !evo.queue.is_empty() || !battle.evolve_after.is_empty() {
                 return;
             }
-            // A whiteout's lines are read first (the lose case).
-            if s.game.dialogue.is_some() {
+            // A whiteout's lines are read first (the lose cases), then FireRed's after-whiteout script
+            // (EventScript_AfterWhiteOutMomHeal at home, EventScript_AfterWhiteOutHeal at a Center) runs to its end:
+            // the player has control only after it, so the step is timed from there.
+            if s.game.dialogue.is_some() || field.after_whiteout.is_some() || field.active() {
                 if sm.stage_frames % 8 == 0 {
                     keys.press(KeyCode::Space);
                 }
