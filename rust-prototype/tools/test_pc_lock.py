@@ -22,6 +22,10 @@ LOCK = os.path.join(TMP, 'pc-heavy.lock')
 os.environ['FR3D_PC_LOCK'] = LOCK
 os.environ.pop('GITHUB_ACTIONS', None)
 os.environ.pop('FR3D_PC_LOCK_HELD', None)
+# These checks were written for one build slot; the two-slot rules are tested in test-pc-lock.ps1.
+os.environ['FR3D_BUILD_SLOTS'] = '1'
+os.environ.pop('CARGO_TARGET_DIR', None)
+os.environ.pop('TGT', None)
 failed = []
 kids = []
 
