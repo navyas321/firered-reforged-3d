@@ -1242,7 +1242,7 @@ mod tests {
         let readme = include_str!("../../README.md");
         assert_eq!(readme.matches(super::OTHER_GAMES).count(), 1);
         let at = readme.find(super::OTHER_GAMES).unwrap();
-        assert!(readme[..at].trim_end().ends_with("without battle sprites or music."));
+        assert!(readme[..at].trim_end().ends_with("without battle sprites, music or sounds."));
     }
 
     #[test]
