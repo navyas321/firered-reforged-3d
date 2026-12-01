@@ -14,7 +14,7 @@ world. Each stands its usual lowest point in its standing clip on its origin, wh
 """
 import os, sys, json, shutil, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import char2glb, gfpak, anim_names
+import char2glb, gfpak, anim_names, stride_speed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TABLE = os.path.join(ROOT, 'people-models.json')
@@ -147,6 +147,11 @@ def main(romfs):
         entry.update(letsgo_pack='bin/archive/chara/data/%s/%s.gfpak' % (folder, row['pack']),
                      clip_speed=[info['native_speed'].get(c, 0) for c in ('Idle', 'Walk', 'Run')],
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+        # BL-3183: the speed the ground must pass for a planted foot to stand still, and where a walk starts, measured
+        # from the made clips (stride_speed.py); the game plays a walk at its pace over this.
+        entry.pop('stride_speed', None)
+        entry.pop('plant_start_s', None)
+        entry.update(stride_speed.import_fields(dst, key))
         entry.pop('height', None)
         # Where the throw lets the ball go (seconds into the Throw clip): the model file's own data, one rule for every pack.
         entry.pop('throw_release', None)

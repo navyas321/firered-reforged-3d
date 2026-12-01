@@ -58,6 +58,7 @@ mod motion_probe;
 mod grass_smoke;
 mod roaming;
 mod roam_smoke;
+mod walk_stills;
 mod model_sheet;
 mod model_probe;
 mod look_sheet;
@@ -1186,6 +1187,11 @@ fn main() {
         .add_systems(Update, (grass_smoke::lose, grass_smoke::check))
         .insert_resource(roaming::Roamers::new(if roam_smoke { 1234 } else { roam_seed }))
         .insert_resource(roam_smoke::RoamSmoke::new(roam_smoke, roam_mode, base.join("roam-smoke-result.json")))
+        .insert_resource(walk_stills::WalkStills::new((roam_mode == roam_smoke::Mode::Stills).then(|| {
+            args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + 2)).map_or_else(|| base.join("walk-stills"), PathBuf::from)
+        }), base.join("roam-smoke-result.json")))
+        .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
+        .add_systems(Update, walk_stills::capture.after(models::update))
         .insert_resource(model_sheet::Sheet::new(model_sheet.clone()))
         .insert_resource(model_probe::Probe::new(model_probe.clone()))
         .insert_resource(look_sheet::LookSheet::new(look_sheet.clone()))
