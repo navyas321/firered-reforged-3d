@@ -23,6 +23,8 @@ pub(super) const HINT_SECS: f32 = 6.;
 pub(super) struct Shown {
     /// Chip, bar and hint are on screen at all (no screen over the field, not hidden with F1 / View).
     pub visible: bool,
+    /// A script's list stands over the field (open or suspended): the place name is not drawn under a menu (LP-4a).
+    pub list: bool,
     pub place: String,
     /// The prompt bar's items; empty while the text box has something to read.
     pub prompts: Vec<(String, String)>,
@@ -125,6 +127,7 @@ pub(super) fn draw(
         .or_else(|| list_items(field.choice(), pad_ui, &pad).filter(|_| !screen_over));
     let shown = Shown {
         visible,
+        list: field.choice().is_some(),
         place: super::start_menu::place(&s),
         prompts: match speaking {
             Some(items) => items,
@@ -155,7 +158,7 @@ pub(super) fn draw(
             GlobalZIndex(t::FIELD_HUD_Z),
         ))
         .with_children(|root| {
-            if shown.visible {
+            if shown.visible && !shown.list {
                 root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::FIELD_CHIP_TOP), ..default() })
                     .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &shown.place, None));
             }
