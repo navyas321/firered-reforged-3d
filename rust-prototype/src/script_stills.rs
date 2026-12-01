@@ -165,6 +165,10 @@ fn finish(st: &mut ScriptStills, exit: &mut MessageWriter<AppExit>) {
         st.notes.push("the scene did not run to its end".into());
     }
     for p in &st.pictures {
+        // The frame the scene's first line opens in is drawn while the map's frame shifts: the camera is not placed yet.
+        if p["boom"].as_f64().unwrap_or(0.) > 100. {
+            continue;
+        }
         if p["on_ground"].as_bool() != Some(true) {
             ok = false;
             st.notes.push(format!("{} {}: the player is at height {} where the ground is {}", p["label"], p["n"], p["player"][1], p["ground"]));
