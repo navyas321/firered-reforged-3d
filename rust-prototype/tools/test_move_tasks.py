@@ -60,7 +60,7 @@ class Reader(unittest.TestCase):
         a, b = w.tasks
         self.assertEqual((a['palettes'], a['delay'], a['start'], a['end'], a['rgb15'], a['frames']),
                          (['target'], 2, 0, 11, 25 | 25 << 5 | 25 << 10, 2 + 11 * 3))
-        self.assertEqual((b['palettes'], b['rgb'], b['frames']), (['background'], [255, 0, 0], 4 + 16 * 5))
+        self.assertEqual((b['palettes'], b['rgb'], b['frames']), (['background'], [255, 0, 0], 55))   # BeginNormalPaletteFade: 8 steps of 2, 4 waits each, the finish
 
     def test_two_turn_script_has_each_halfs_own_tasks(self):
         text = ('Move_X:\n\tchoosetwoturnanim Up, Down\nUp:\n\tcreatevisualtask AnimTask_ShakeMon, 5, ANIM_ATTACKER, 1, 0, 2, 1\n\tend\n'
@@ -84,6 +84,34 @@ class Reader(unittest.TestCase):
         self.assertEqual([(t['kind'], t['how']) for t in w.tasks],
                          [('battler_move', 'dig_down_bounce'), ('battler_hide', 'dig_down_disappear'),
                           ('battler_show', 'dig_up_rises_from_hole')])
+
+
+class Body(unittest.TestCase):
+    """ML-15: the tasks that move, scale, sway or turn the Pokemon itself are kinds of ours."""
+
+    def test_ellipse_scale_sway_and_rotate_carry_their_arguments_and_lengths(self):
+        w = run('Move_X:\n\tcreatevisualtask AnimTask_TranslateMonEllipticalRespectSide, 2, ANIM_ATTACKER, 24, 6, 4, 4\n'
+                '\tcreatevisualtask AnimTask_ScaleMonAndRestore, 5, -6, -6, 15, ANIM_TARGET, 1\n'
+                '\tcreatevisualtask AnimTask_SwayMon, 5, 0, 8, 2048, 6, ANIM_TARGET\n'
+                '\tcreatevisualtask AnimTask_RotateMonSpriteToSide, 2, 4, 6, ANIM_ATTACKER, 0\n\tend\n')
+        e, s, y, r = w.tasks
+        # 4 loops of 256 / 2^4 = 16 steps, the last step at 63
+        self.assertEqual((e['kind'], e['how'], e['who'], e['args'], e['frames']),
+                         ('body_move', 'ellipse', 'attacker', {'width': 24, 'height': 6, 'loops': 4, 'speed': 4}, 63))
+        self.assertEqual((s['how'], s['who'], s['args'], s['frames']),
+                         ('scale_and_restore', 'target',
+                          {'x_scale_delta': -6, 'y_scale_delta': -6, 'duration': 15, 'sprite_mode': 1}, 29))
+        self.assertEqual((y['how'], y['who'], y['args']),
+                         ('sway', 'target', {'axis': 0, 'amplitude': 8, 'period': 2048, 'count': 6}))
+        self.assertEqual((r['how'], r['who'], r['args']),
+                         ('rotate_to_side', 'attacker', {'angle_per_step': 4, 'steps': 6, 'mode': 0}))
+        self.assertEqual(dict(w.unread), {})
+
+    def test_a_squish_of_the_attacker_and_a_lunge_sprite_are_the_body_too(self):
+        w = run('Move_X:\n\tcreatevisualtask AnimTask_GrowAndShrink, 2\n'
+                '\tcreatesprite gHorizontalLungeSpriteTemplate, ANIM_ATTACKER, 2, 6, 4\n\tend\n')
+        self.assertEqual([(t['how'], t['who']) for t in w.tasks], [('grow_and_shrink', 'attacker'), ('lunge', 'attacker')])
+        self.assertEqual((w.tasks[1]['args'], w.tasks[1]['frames']), ({'frames_each_way': 6, 'pixels_per_frame': 4}, 12))
 
 
 class TheFile(unittest.TestCase):
@@ -173,6 +201,21 @@ class TheFile(unittest.TestCase):
         psn = self.doc['status']['B_ANIM_STATUS_PSN']['turns'][0]['tasks']
         self.assertEqual([(t['kind'], t['task']) for t in psn], [('mon_shake', 'AnimTask_ShakeMon2'), ('colour_wash', 'AnimTask_BlendColorCycle')])
         self.assertEqual(psn[1]['rgb15'], 30 | 0 << 5 | 31 << 10)       # RGB(30, 0, 31) in Status_Poison
+
+    def test_agility_and_psychic_move_the_body_as_their_scripts_say(self):
+        # Move_AGILITY: TranslateMonEllipticalRespectSide, attacker, 24, 6, 4 loops, speed 4; Move_PSYCHIC: ScaleMonAndRestore
+        # -6, -6, 15, target, mode 1
+        e = self.tasks('MOVE_AGILITY', kind='body_move')[0]
+        self.assertEqual((e['how'], e['who'], e['args']['width'], e['args']['loops'], e['frames']),
+                         ('ellipse', 'attacker', 24, 4, 63))
+        s = self.tasks('MOVE_PSYCHIC', kind='body_move')[0]
+        self.assertEqual((s['how'], s['who'], s['args']['x_scale_delta'], s['frames']), ('scale_and_restore', 'target', -6, 29))
+
+    def test_every_unread_task_has_its_reason_and_none_is_a_body_kind(self):
+        for name, e in self.doc['unread_tasks'].items():
+            self.assertIn(e['why'], ('sprite', 'palette', 'other'), name)
+            self.assertNotIn(name, mt.BODY_TASKS)
+            self.assertGreaterEqual(e['scripts'], 1)
 
     def test_it_is_what_the_tool_makes_now(self):
         base = pathlib.Path(os.environ.get('FR3D_MS_BASE', ROOT))      # a folder holding reference/ and data/ (CI: the tree)

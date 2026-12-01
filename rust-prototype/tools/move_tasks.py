@@ -93,6 +93,90 @@ BALL_TEMPLATES = {'gFlyBallUpSpriteTemplate': ('battler_hide', 'fly_up'),
                   'gDiveBallSpriteTemplate': ('battler_hide', 'dive_ball')}
 
 
+# The Pokemon's own movements are ours to keep (ML-15): the tasks whose C code scales, sways, turns, squashes or moves a BATTLER's
+# sprite (not an effect sprite). name -> (how, who, argument names). `who` is the argument that holds the battler (0 attacker,
+# 1 target as FireRed's anim bank) or the fixed battler the C code reads (GetAnimBattlerSpriteId(ANIM_ATTACKER)); the names come
+# from the comment above the task in src/battle_anim_*.c, a name 'who' marks the battler's own argument.
+BODY_TASKS = {
+    'AnimTask_TranslateMonElliptical': ('ellipse', 0, ['who', 'width', 'height', 'loops', 'speed']),
+    'AnimTask_TranslateMonEllipticalRespectSide': ('ellipse', 0, ['who', 'width', 'height', 'loops', 'speed']),
+    'AnimTask_ScaleMonAndRestore': ('scale_and_restore', 3, ['x_scale_delta', 'y_scale_delta', 'duration', 'who', 'sprite_mode']),
+    'AnimTask_SwayMon': ('sway', 4, ['axis', 'amplitude', 'period', 'count', 'who']),
+    'AnimTask_RotateMonSpriteToSide': ('rotate_to_side', 2, ['angle_per_step', 'steps', 'who', 'mode']),
+    'AnimTask_RotateMonToSideAndRestore': ('rotate_to_side_and_restore', 2, ['angle_per_step', 'steps', 'who', 'mode']),
+    'AnimTask_RockMonBackAndForth': ('rock', 0, ['who', 'rocks', 'speed_increase']),
+    'AnimTask_WindUpLunge': ('wind_up_lunge', 0, ['who', 'x_speed', 'wave_amplitude', 'first_duration', 'delay_before_lunge',
+                                                  'lunge_x', 'lunge_duration']),
+    'AnimTask_Splash': ('splash_hops', 0, ['who', 'hops']),
+    'AnimTask_DeepInhale': ('deep_inhale', 0, ['who']),
+    'AnimTask_SquishAndSweatDroplets': ('squish_vertical', 0, ['who', 'squishes']),
+    'AnimTask_SmellingSaltsSquish': ('squish_horizontal', 0, ['who', 'squishes']),
+    'AnimTask_SlackOffSquish': ('slack_off_squish', 0, ['who']),
+    'AnimTask_AcidArmor': ('acid_armor_wave', 0, ['who']),
+    'AnimTask_FlailMovement': ('flail', 0, ['who']),
+    'AnimTask_PainSplitMovement': ('pain_split_deform', 0, ['who', 'transformation']),
+    'AnimTask_UproarDistortion': ('uproar_wobble', 0, ['who']),
+    'AnimTask_GrowAndShrink': ('grow_and_shrink', 'attacker', []),
+    'AnimTask_AttackerStretchAndDisappear': ('stretch_and_disappear', 'attacker', []),
+    'AnimTask_DefenseCurlDeformMon': ('defense_curl_deform', 'attacker', []),
+    'AnimTask_EruptionLaunchRocks': ('eruption_squish', 'attacker', []),
+    'AnimTask_ExtremeSpeedMonReappear': ('reappear_after_extreme_speed', 'attacker', []),
+    'AnimTask_HelpingHandAttackerMovement': ('helping_hand_lunges', 'attacker', []),
+    'AnimTask_MeditateStretchAttacker': ('meditate_stretch', 'attacker', []),
+    'AnimTask_SpitUpDeformMon': ('spit_up_deform', 'attacker', []),
+    'AnimTask_StockpileDeformMon': ('stockpile_deform', 'attacker', []),
+    'AnimTask_SwallowDeformMon': ('swallow_deform', 'attacker', []),
+    'AnimTask_StretchAttackerUp': ('stretch_up', 'attacker', []),
+    'AnimTask_StrongFrustrationGrowAndShrink': ('strong_frustration_grow_and_shrink', 'attacker', []),
+    'AnimTask_TeeterDanceMovement': ('teeter_sway', 'attacker', []),
+    'AnimTask_ThrashMoveMonHorizontal': ('thrash_horizontal', 'attacker', []),
+    'AnimTask_ThrashMoveMonVertical': ('thrash_vertical', 'attacker', []),
+    'AnimTask_TormentAttacker': ('torment_squash', 'attacker', []),
+    'AnimTask_VoltTackleAttackerReappear': ('volt_tackle_reappear', 'attacker', []),
+    'AnimTask_WaterSpoutLaunch': ('water_spout_launch', 'attacker', []),
+    'AnimTask_DragonDanceWaver': ('scanline_waver', 'attacker', []),
+    'AnimTask_TransformMon': ('transform_into_target', 'attacker', ['mode']),
+    'AnimTask_StretchTargetUp': ('stretch_up', 'target', []),
+    'AnimTask_GrowAndGrayscale': ('grow_and_grayscale', 'target', []),
+    'AnimTask_ExtremeSpeedImpact': ('extreme_speed_impact', 'target', []),
+    'AnimTask_MoveHeatWaveTargets': ('heat_wave_pushes_targets', 'target', []),
+    'AnimTask_ExtrasensoryDistortion': ('scanline_slices', 'target', ['stage']),
+}
+# The same for sprite templates that are only dummies carrying a callback that moves a battler (battle_anim_mon_movement.c).
+BODY_TEMPLATES = {
+    'gHorizontalLungeSpriteTemplate': ('lunge', 'attacker', ['frames_each_way', 'pixels_per_frame']),
+    'gVerticalDipSpriteTemplate': ('dip', 2, ['frames_each_way', 'pixels_per_frame', 'who']),
+    'gSlideMonToOriginalPosSpriteTemplate': ('slide_back_to_place', 0, ['who', 'axes', 'duration']),
+    'gSlideMonToOffsetSpriteTemplate': ('slide_to_offset', 0, ['who', 'x', 'y', 'mirror_y_for_foe', 'duration']),
+    'gSlideMonToOffsetAndBackSpriteTemplate': ('slide_to_offset_and_back', 0, ['who', 'x', 'y', 'mirror_y_for_foe', 'duration',
+                                                                                'pause']),
+}
+# Why a task name is still unread, in one word: sprite (an effect sprite, a copy of the battler or pure drawing), palette (only
+# colours of particles or of a copied palette buffer, no battler), sound, other. Filled by `UNREAD_WHY` below.
+def _why(word, names):
+    return {'AnimTask_' + n if n != 'GetIsDoomDesireHitTurn' else n: word for n in names.split()}
+
+
+UNREAD_WHY = {
+    # sprite: an effect sprite (bolts, orbs, drops, clouds, flames), a COPY of a battler drawn as an effect (clones, shadows,
+    # silhouettes, traces) or pure drawing: no change to the battler's own sprite
+    **_why('sprite', """StartSinAnimTimer TraceMonBlended CreateSurfWave ElectricBolt AttackerPunchWithTrace ElectricChargingParticles
+        FrozenIceCube AirCutterProjectile BarrageBall CreateRaindrops CreateSmallSolarBeamOrbs DestinyBondWhiteShadow DoubleTeam
+        DrawFallingWhiteLinesOnAttacker DrillPeckHitSplats GlareEyeDots GrudgeFlames Hail ImprisonOrbs InitMementoShadow LeafBlade
+        MorningSunLightBeam MoveAttackerMementoShadow MoveTargetMementoShadow NightShadeClone NightmareClone OdorSleuthMovement
+        RolePlaySilhouette Rollout ShockWaveLightning ShockWaveProgressingBolt ShrinkTargetCopy SketchDrawMon SkillSwap
+        SmokescreenImpact SpeedDust SpiteTargetShadow TransparentCloneGrowAndShrink VoltTackleBolt WaterSport WaterSpoutRain"""),
+    # palette: only the colours of a particle's palette or a palette buffer the script copies; no battler is tinted
+    **_why('palette', """AnimateGustTornadoPalette BlendParticle FlashAnimTagWithColor MusicNotesClearRainbowBlend MusicNotesRainbowBlend
+        CycleMagicalLeafPal AllocBackupPalBuffer AlphaFadeIn BlendColorCycleByTag BlendPalInAndOutByTag Conversion2AlphaBlend
+        ConversionAlphaBlend CopyPalFadedToUnfaded CopyPalUnfadedFromBackup CopyPalUnfadedToBackup FreeBackupPalBuffer
+        FreeMusicNotesPals LoadMusicNotesPals RotateAuroraRingColors"""),
+    # other: a window, an overlay layer, a layer priority or a query: nothing of the battler, no sprite, no palette
+    **_why('other', """ScaryFace FakeOut HazeScrollingFog MistBallFog StatusClearedEffect CreateSpotlight RemoveSpotlight
+        RapinSpinMonElevation SporeDoubleBattle MoonlightEndFade InitAttackerFadeFromInvisible GetIsDoomDesireHitTurn"""),
+}
+
+
 def split_args(text):
     """The arguments of a script line, split on the commas outside parentheses (RGB(31, 23, 0) is one argument)."""
     out, depth, cur = [], 0, ''
@@ -181,18 +265,22 @@ class TaskWalk(ms.Walk):
         self.unread = collections.Counter()      # task name -> times created in this run
         self.not_read_cmds = collections.Counter()
         self.pending_hit = None
+        self.cur = None            # the shared walker's length of the task or sprite being read
 
     # -- recording
     def num(self, tok):
         v = self.env.value(tok) if tok is not None else None
         return v
 
-    def add(self, kind, task, frames=None, frames_exact=True, **fields):
+    def add(self, kind, task, frames=None, frames_exact=False, **fields):
+        """One task. Its length is the shared walker's (tools/move_sounds.py task_frames / sprite_frames: the C code's own
+        reading of the script's arguments) when that gives one, else the estimate the caller passes, marked inexact."""
         t = {'frame': self.frame, 'exact': self.exact, 'kind': kind, 'task': task}
         t.update(fields)
-        if frames is not None:
-            t['frames'] = int(frames)
-            t['frames_exact'] = bool(frames_exact)
+        if self.cur is not None:
+            t['frames'], t['frames_exact'] = int(self.cur), True
+        elif frames is not None:
+            t['frames'], t['frames_exact'] = int(frames), bool(frames_exact)
         self.tasks.append(t)
         return t
 
@@ -260,25 +348,40 @@ class TaskWalk(ms.Walk):
     def c_createsprite(self, a):
         tpl = a[0]
         args = a[3:]
+        self.cur = ms.sprite_frames(tpl, self.numbers(args))
+        if tpl in BODY_TEMPLATES:
+            how, who, names = BODY_TEMPLATES[tpl]
+            self.add_body(tpl, how, who, names, args)
         if tpl == 'gSimplePaletteBlendSpriteTemplate' and len(args) >= 5:
             mask, d, s, e, col = (self.num(x) for x in args[:5])
-            self.add('colour_wash', tpl, frames=d + abs(e - s) * (d + 1), palettes=palettes(mask), delay=d, start=s, end=e,
-                     **rgb15(col))
+            self.add('colour_wash', tpl, palettes=palettes(mask), delay=d, start=s, end=e, **rgb15(col))
         elif tpl == 'gComplexPaletteBlendSpriteTemplate' and len(args) >= 7:
             mask, d, n, c1, w1, c2, w2 = (self.num(x) for x in args[:7])
             # AnimComplexPaletteBlend: blend the colour of arg 3 at weight arg 4, then the other pair, every d + 1 frames, n times.
-            self.add('colour_wash', tpl, frames=(d + 1) * n, frames_exact=False, palettes=palettes(mask), delay=d, flashes=n,
+            self.add('colour_wash', tpl, palettes=palettes(mask), delay=d, flashes=n,
                      first=dict(weight=w1, **rgb15(c1)), second=dict(weight=w2, **rgb15(c2)), steps='weight 16ths')
         elif tpl == 'gShakeMonOrTerrainSpriteTemplate' and len(args) >= 3:
             amount, gap, length, mode = (self.num(x) for x in args[:4])
             kind = 'ground_shake' if mode in (0, 1) else 'screen_shake'
-            self.add(kind, tpl, frames=length, amount=amount, delay=gap, axis='x' if mode in (0, 2) else 'y',
+            self.add(kind, tpl, amount=amount, delay=gap, axis='x' if mode in (0, 2) else 'y',
                      what=MOVE_SHAKE_MODES.get(mode, f'mode {mode}'))
         elif tpl in BALL_TEMPLATES:
             kind, how = BALL_TEMPLATES[tpl]
             self.add(kind, tpl, how=how, who='attacker',
                      **({'when': 'when the ball sprite ends'} if kind == 'battler_show' else {}))
+        self.cur = None
         super().c_createsprite(a)
+
+    def add_body(self, task, how, who, names, real):
+        """A `body_move`: the Pokemon itself moves, scales, sways or turns. who: an argument index or a fixed battler."""
+        vals = [self.num(x) for x in real]
+        fields = {}
+        for i, nm in enumerate(names):
+            if i < len(vals) and nm != 'who':
+                fields[nm] = vals[i]
+        battler = who if isinstance(who, str) else self.who(real[who] if who < len(real) else '0')
+        extra = {'mirrored_for_foe_attacker': True} if task.endswith('RespectSide') else {}
+        self.add('body_move', task, how=how, who=battler, args=fields, **extra)
 
     # -- visual tasks that are kinds
     def c_createvisualtask(self, a):
@@ -287,21 +390,27 @@ class TaskWalk(ms.Walk):
         if (name in ms.QUERIES or name == 'AnimTask_GetRolloutCounter' or name.startswith('SoundTask_')):
             return super().c_createvisualtask(a)
         n = self.num
-        handled = True
-        if name in ('AnimTask_ShakeMon', 'AnimTask_ShakeMon2', 'AnimTask_ShakeMonInPlace'):
+        self.cur = task_len = ms.task_frames(name, self.numbers(real))
+        if name in BODY_TASKS:
+            how, who, names = BODY_TASKS[name]
+            self.add_body(name, how, who, names, real)
+        elif name == 'AnimTask_MetallicShine':
+            # AnimTask_MetallicShine (battle_anim_dark.c): the attacker's own palette turns metallic and shines (HARDEN, IRON DEFENSE).
+            self.add('colour_wash', name, palettes=['attacker'], mode='metallic_shine', keep_palette=bool(n(args[0])),
+                     custom_colour=bool(n(args[1])), **rgb15(n(args[2])))
+        elif name in ('AnimTask_ShakeMon', 'AnimTask_ShakeMon2', 'AnimTask_ShakeMonInPlace'):
             who = self.who(args[0])
             x, y, count, d = n(args[1]), n(args[2]), max(n(args[3]), 1), n(args[4])
             mode = {'AnimTask_ShakeMon': 'to_offset_and_back', 'AnimTask_ShakeMon2': 'mirrored',
                     'AnimTask_ShakeMonInPlace': 'in_place'}[name]
-            frames = d + (count - 1) * (d + 1) if name != 'AnimTask_ShakeMonInPlace' else count * (d + 1)
-            self.add('mon_shake', name, frames=frames, who=who, mode=mode, x=x, y=y, count=count, delay=d)
+            self.add('mon_shake', name, who=who, mode=mode, x=x, y=y, count=count, delay=d)
             self.mark_target_hit(name, who)
         elif name == 'AnimTask_ShakeAndSinkMon':
             who = self.who(args[0])
-            self.add('mon_shake', name, frames=n(args[4]), who=who, mode='sink', x=n(args[1]), delay=n(args[2]),
+            self.add('mon_shake', name, who=who, mode='sink', x=n(args[1]), delay=n(args[2]),
                      sink_per_frame_256ths=n(args[3]))
         elif name == 'AnimTask_ShakeTargetBasedOnMovePowerOrDmg':
-            self.add('mon_shake', name, frames=n(args[2]) * (n(args[1]) + 1), frames_exact=False, who='target',
+            self.add('mon_shake', name, frames=n(args[2]) * (n(args[1]) + 1), who='target',
                      mode='by_move_power' if n(args[0]) == 0 else 'by_damage', delay=n(args[1]), count=n(args[2]),
                      horizontal=bool(n(args[3])), vertical=bool(n(args[4])))
             self.mark_hit('shake', name)
@@ -313,18 +422,17 @@ class TaskWalk(ms.Walk):
             what, intensity, length = n(args[0]), n(args[1]), n(args[2])
             max_battlers = self.env.value('MAX_BATTLERS_COUNT')
             offset = intensity + 3 if intensity else None      # 0: the move's power / 10 + 3, not known to a script
-            frames = None if offset is None else 2 * length + 8 * (offset - 1)
             fields = dict(x=offset, x_from='the argument + 3' if offset else 'the move power / 10 + 3', delay=1, count=length)
             if what == max_battlers + 1:
-                self.add('ground_shake', name, frames=frames, frames_exact=frames is not None, what='terrain', axis='x', **fields)
+                self.add('ground_shake', name, what='terrain', axis='x', **fields)
             else:
                 who = 'all_battlers' if what == max_battlers else self.who(args[0])
-                self.add('mon_shake', name, frames=frames, frames_exact=frames is not None, who=who, mode='horizontal',
+                self.add('mon_shake', name, who=who, mode='horizontal',
                          **fields)
                 self.mark_target_hit(name, who)
         elif name == 'AnimTask_ShakeBattleTerrain':
             x, y, count, d = n(args[0]), n(args[1]), n(args[2]), n(args[3])
-            self.add('ground_shake', name, frames=count * (d + 1), what='terrain', axis='x and y', x=x, y=y, count=count, delay=d)
+            self.add('ground_shake', name, what='terrain', axis='x and y', x=x, y=y, count=count, delay=d)
         elif name in ('AnimTask_BlendBattleAnimPal', 'AnimTask_BlendBattleAnimPalExclude'):
             d, s, e, col = n(args[1]), n(args[2]), n(args[3]), n(args[4])
             f = dict(delay=d, start=s, end=e, **rgb15(col))
@@ -332,31 +440,30 @@ class TaskWalk(ms.Walk):
                 f['palettes'] = palettes(n(args[0]), True)
             else:
                 f['palettes'] = EXCLUDE_MODES.get(n(args[0]), f'mode {n(args[0])}')
-            self.add('colour_wash', name, frames=d + abs(e - s) * (d + 1), **f)
+            self.add('colour_wash', name, **f)
         elif name == 'AnimTask_BlendNonAttackerPalettes':
             d, s, e, col = n(args[0]), n(args[1]), n(args[2]), n(args[3])
-            self.add('colour_wash', name, frames=d + abs(e - s) * (d + 1), palettes='every battler but the attacker', delay=d,
+            self.add('colour_wash', name, palettes='every battler but the attacker', delay=d,
                      start=s, end=e, **rgb15(col))
         elif name == 'AnimTask_BlendColorCycle':
             d, count, s, e, col = n(args[1]), n(args[2]), n(args[3]), n(args[4]), n(args[5])
             # Each blend is a palette fade from one weight to the other (BeginNormalPaletteFade): delay + 1 frames a step.
-            self.add('colour_wash', name, frames=count * abs(e - s) * (d + 1), frames_exact=False,
-                     palettes=palettes(n(args[0])), delay=d, blends=count, start=s, end=e, **rgb15(col))
+            self.add('colour_wash', name, palettes=palettes(n(args[0])), delay=d, blends=count, start=s, end=e, **rgb15(col))
         elif name == 'AnimTask_BlendColorCycleExclude':
             d, count, s, e, col = n(args[1]), n(args[2]), n(args[3]), n(args[4]), n(args[5])
-            self.add('colour_wash', name, frames=count * abs(e - s) * (d + 1), frames_exact=False,
-                     palettes='every battler but the attacker and the target', delay=d, blends=count, start=s, end=e, **rgb15(col))
+            self.add('colour_wash', name, palettes='every battler but the attacker and the target', delay=d, blends=count,
+                     start=s, end=e, **rgb15(col))
         elif name == 'AnimTask_BlendBackground':
             self.add('colour_wash', name, palettes=['anim_bg_1'], weight=n(args[0]), **rgb15(n(args[1])))
         elif name == 'AnimTask_FacadeColorBlend':
-            self.add('colour_wash', name, frames=n(args[1]), frames_exact=False, palettes=[self.who(args[0])],
-                     mode='rotating colours', duration=n(args[1]))
+            self.add('colour_wash', name, frames=n(args[1]), palettes=[self.who(args[0])], mode='rotating colours',
+                     duration=n(args[1]))
         elif name == 'AnimTask_SetCamouflageBlend':
             self.add('colour_wash', name, palettes=palettes(n(args[0])), delay=n(args[1]), start=n(args[2]), end=n(args[3]),
                      colour_from='the battle terrain (AnimTask_SetCamouflageBlend)')
         elif name == 'AnimTask_BlendMonInAndOut':
             who, col, top, d, times = self.who(args[0]), n(args[1]), n(args[2]), n(args[3]), n(args[4])
-            self.add('colour_wash', name, frames=times * 2 * top * d, frames_exact=False, palettes=[who], delay=d, start=0,
+            self.add('colour_wash', name, frames=times * 2 * top * d, palettes=[who], delay=d, start=0,
                      end=top, blends=times, **rgb15(col))
         elif name == 'AnimTask_SetGrayscaleOrOriginalPal':
             self.add('colour_wash', name, palettes=[self.who(args[0])], mode='original' if n(args[1]) else 'grayscale')
@@ -365,7 +472,7 @@ class TaskWalk(ms.Walk):
                      target=bool(n(args[2]) & 0x100))
         elif name == 'AnimTask_Flash':
             # AnimTask_Flash_Step: 7 ticks of black battlers on a white background, then 16 steps of 2 ticks back.
-            self.add('screen_flash', name, frames=7 + 16 * 2 + 1, frames_exact=False, mode='battlers_black_background_white_then_fade_back')
+            self.add('screen_flash', name, frames=7 + 16 * 2 + 1, mode='battlers_black_background_white_then_fade_back')
         elif name == 'AnimTask_FadeScreenToWhite':
             self.add('screen_flash', name, mode='background_cycles_to_white')
         elif name == 'AnimTask_HardwarePaletteFade':
@@ -389,16 +496,9 @@ class TaskWalk(ms.Walk):
             kind, how = HIDE_TASKS[name]
             self.add(kind, name, how=how, who='attacker', args=[n(x) for x in real])
         else:
-            handled = False
             self.unread[name] += 1
-        if not handled:
-            return super().c_createvisualtask(a)
-        # The clock is the sounds tool's: it counts the own length of ShakeMon, ShakeMon2 and BlendBattleAnimPal and any other
-        # task TASK_FRAMES (a later wait lands on the same frame in both files); `frames` above is the length FireRed's code gives.
-        if name in ('AnimTask_ShakeMon', 'AnimTask_ShakeMon2', 'AnimTask_BlendBattleAnimPal'):
-            self.add_item(self.tasks[-1]['frames'], True)
-        else:
-            self.add_item(ms.TASK_FRAMES, False)
+        self.cur = None
+        return super().c_createvisualtask(a)
 
     def mark_hit(self, kind, what):
         if self.hit is None:
@@ -511,7 +611,11 @@ def build(decomp, sounds_path):
             unread_moves[n].add(anim)
         for n in cmds:
             cmd_moves[n].add(anim)
-    unread = {n: len(s) for n, s in sorted(unread_moves.items(), key=lambda kv: (-len(kv[1]), kv[0]))}
+    missing = sorted(n for n in unread_moves if n not in UNREAD_WHY)
+    if missing:
+        raise ms.ScriptError(f'unread tasks with no reason given in UNREAD_WHY (sort them: a kind, or sprite/palette/other): {missing}')
+    unread = {n: {'scripts': len(s), 'why': UNREAD_WHY[n]}
+              for n, s in sorted(unread_moves.items(), key=lambda kv: (-len(kv[1]), kv[0]))}
     cmds = {n: len(s) for n, s in sorted(cmd_moves.items(), key=lambda kv: (-len(kv[1]), kv[0]))}
     return moves, status, unread, cmds
 
@@ -534,7 +638,7 @@ def write(moves, status, unread, cmds, path):
              "estimate; frames: the task's own length where FireRed's code states it (frames_exact false: an estimate); "
              "kind: our own name, task: FireRed's; a horizontal shake's x is the offset FireRed's task holds (a battler moves half of it, rounded up, and back); colours are FireRed's 15-bit value (rgb15) and 8-bit RGB (rgb); a move "
              "with two turns lists each turn; in a status row the script's attacker and target are the one afflicted battler (battle_gfx_sfx_util.c); an added move takes the tasks of the FireRed move data/move-sounds.json pairs it "
-             "with. unread_tasks: every task name met that is turned into no kind, with how many scripts use it. Never edit: "
+             "with. unread_tasks: every task name met that is turned into no kind, with how many scripts use it and why it stays (sprite, palette, other). Never edit: "
              "regenerate.")
     lines.append(f'"about": {json.dumps(about)},')
     lines.append('"source": "data/battle_anim_scripts.s, src/battle_anim*.c, include/constants/battle_anim.h and rgb.h of the pokefirered decompilation; pairing from data/move-sounds.json",')
@@ -565,7 +669,8 @@ def main():
     print(f'{len(moves)} moves ({sum(1 for e in moves.values() if e["source"] == "script")} FireRed scripts, '
           f'{sum(1 for e in moves.values() if e["source"] == "pairing")} paired), {len(status)} status rows')
     print('moves with a task of each kind:', kind_counts(moves))
-    print('unread task names (scripts using each):', unread)
+    why = collections.Counter(v['why'] for v in unread.values())
+    print(f'unread task names: {len(unread)}', dict(why), '(scripts using each in the file)')
     write(moves, status, unread, cmds, args.out)
     print('wrote', args.out)
 
