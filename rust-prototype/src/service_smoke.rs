@@ -198,6 +198,7 @@ pub(super) fn drive(
             }
             // The scene: the strip of pictures at these frames of the effect, and the team healed while it played.
             // The pictures of the strip look at the machine close; the camera is the room's again when the scene is over.
+            p.hud_hidden = sound.sounds.heal_frame().is_some();
             view.frame = sound.sounds.heal_frame().map(|_| (Vec3::new(heal.seen.centre[0] - 0.3, heal.seen.top, heal.seen.centre[1] - 0.2), 3.4));
             if let Some(f) = sound.sounds.heal_frame() {
                 sm.scene_frames = sm.scene_frames.max(f);
