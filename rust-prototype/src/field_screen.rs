@@ -47,6 +47,11 @@ pub(super) fn white_out(
 }
 
 
+/// Whether a script stopped at `waiting` is waiting for the player's button.
+fn button_wait(waiting: Option<&Host>) -> bool {
+    matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
+}
+
 #[derive(Resource)]
 pub(super) struct Field {
     data: Data,
@@ -142,6 +147,13 @@ pub(super) struct Field {
     shift_pending: bool,
 }
 impl Field {
+    /// Whether the line in the box waits for a button press: a script's own wait for one (waitmessage, waitbutton, a list)
+    /// or no wait at all (a line of the game's own). A line held up by anything else a script waits for (an effect, a
+    /// movement, a sound) waits for no button: the wait mark and the Continue prompt are not shown (FireRed's waitmessage
+    /// is not a button wait).
+    pub(super) fn waits_for_button(&self) -> bool {
+        button_wait(self.waiting.as_ref())
+    }
     /// A field effect plays and the script waits for it (the Pokemon Center's healing scene): the field is to be seen, with
     /// no empty text box over it.
     pub(super) fn effect_playing(&self) -> bool {
@@ -4248,5 +4260,19 @@ mod trainer_battle_tests {
         let custom = Rules { catch_formula: Some(false), ..Rules::modern() };
         assert_eq!(custom.preset(), firered_native_prototype::core::Preset::Custom);
         assert_eq!(criticals(&mut session, custom), 0);
+    }
+}
+
+#[cfg(test)]
+mod button_wait_tests {
+    use super::*;
+
+    /// FireRed's waitmessage is not a button wait: only a script's wait for the button (or no wait) puts the wait mark and
+    /// Continue on a line; a line held up by an effect, a sound or a cry shows neither.
+    #[test]
+    fn a_line_waits_for_a_button_only_where_the_script_does() {
+        assert!(button_wait(None) && button_wait(Some(&Host::WaitMessage)) && button_wait(Some(&Host::WaitButton)));
+        assert!(!button_wait(Some(&Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL))));
+        assert!(!button_wait(Some(&Host::WaitCry)));
     }
 }
