@@ -335,7 +335,37 @@ mod tests {
         }
         assert_eq!(pic_key("TRAINER_PIC_BUG_CATCHER"), Some("tr0026_00_bugcatcher"));
         assert_eq!(pic_key("TRAINER_PIC_RIVAL_EARLY"), Some("tr0023_00_green"));
-        assert_eq!(pic_key("TRAINER_PIC_TWINS"), None);
+        assert_eq!(pic_key("TRAINER_PIC_TWINS"), Some("tr0058_00_childf"));
+        // (a) Every picture a trainer uses has a row: nobody is left without a model.
+        let unmapped: Vec<&&str> = used.iter().filter(|p| !table().pics.contains_key(**p)).collect();
+        assert!(unmapped.is_empty(), "trainer pictures with no row: {unmapped:?}");
+    }
+    /// (b) A trainer's picture and the object kind of the same person (found by name) give the same pack: BROCK
+    /// is LEADER_BROCK, the rival is BLUE, a fisherman is FISHER, and each class that has both.
+    #[test]
+    fn a_picture_and_an_object_kind_of_the_same_person_give_the_same_pack() {
+        let t = table();
+        let kind_of = |pic: &str| -> Option<String> {
+            let name = pic.strip_prefix("TRAINER_PIC_")?;
+            let name = match name {
+                "RIVAL_EARLY" | "RIVAL_LATE" | "CHAMPION_RIVAL" => "BLUE",
+                "FISHERMAN" => "FISHER",
+                "POKEMANIAC" => "POKE_MANIAC",
+                "SWIMMER_M" => "SWIMMER_M_WATER",
+                "ENGINEER" => "WORKER_M",
+                "ROCKET_GRUNT_M" => "ROCKET_M",
+                n => n.strip_prefix("LEADER_").or_else(|| n.strip_prefix("ELITE_FOUR_")).unwrap_or(n),
+            };
+            t.kinds.contains_key(name).then(|| name.to_owned())
+        };
+        let mut pairs = 0;
+        for (pic, row) in &t.pics {
+            if let Some(kind) = kind_of(pic) {
+                pairs += 1;
+                assert_eq!(row.pack, t.kinds[&kind].pack, "{pic} and {kind}");
+            }
+        }
+        assert!(pairs > 30, "{pairs}");
     }
     #[test]
     fn a_row_names_one_source() {
