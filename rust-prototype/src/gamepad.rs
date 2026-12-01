@@ -336,7 +336,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             _ => vec![],
         },
         Ctx::BattlePage => match button {
-            B::South => vec![KeyCode::Space],
+            B::South | B::East => vec![KeyCode::Space],
             _ => vec![],
         },
         Ctx::SaveQuestion => match button {
@@ -1783,9 +1783,9 @@ mod tests {
         assert!(!CHOICE_BUTTONS.contains(&B::South) && !CHOICE_BUTTONS.contains(&B::East));
         assert_eq!(CHOICE_BUTTONS.map(|b| button_name(Style::Xbox, b)), ["X", "Y", "LB", "RB", "LT", "RT"]);
         assert_eq!(map(Ctx::Battle { over: true }, B::South), [K::Escape]);
-        // A page that waits (OAK's lessons): A passes it (the owner: A, not B), and no other button does anything behind it.
-        assert_eq!(map(Ctx::BattlePage, B::South), vec![K::Space]);
-        assert!([B::East, B::West, B::North, B::Select, B::RightTrigger2, B::LeftTrigger2].iter().all(|b| map(Ctx::BattlePage, *b).is_empty()));
+        // A page that waits (OAK's lessons): A and B pass it, and no other button chooses a move behind it.
+        assert_eq!((map(Ctx::BattlePage, B::South), map(Ctx::BattlePage, B::East)), (vec![K::Space], vec![K::Space]));
+        assert!([B::West, B::North, B::Select, B::RightTrigger2, B::LeftTrigger2].iter().all(|b| map(Ctx::BattlePage, *b).is_empty()));
         assert_eq!(map(Ctx::Menu, B::East), [K::Tab]);
         // Outside battle View is the tap/hold gesture (view_gesture), so it maps to nothing on
         // press; in battle it still leaves the battle (asserted above).

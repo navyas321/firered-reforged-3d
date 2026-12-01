@@ -3,7 +3,7 @@
 //! the big disc with its picture, FireRed's lines in the text box. "What? CATERPIE is evolving!" holds for
 //! 1.5 s, in which a tap of B (Shift, Backspace or Esc) stops it ("Huh? CATERPIE stopped evolving!"; it is
 //! offered again at its next level-up). The tap must be a NEW press made while the scene is on screen (stop_tap,
-//! BL-3229: the owner's WEEDLE was stopped from evolving with no press of B). Otherwise the picture changes over 0.6 s to the new kind and "Congratulations!
+//! BL-3229: the owner's WEEDLE was stopped from evolving by a B not meant for it). Otherwise the picture changes over 0.6 s to the new kind and "Congratulations!
 //! Your CATERPIE evolved into METAPOD!"; A (Space or Enter) goes on. Only the level method acts in 0.6.0, and
 //! only into a kind the battles can run (N-11: otherwise it waits for a later level-up).
 use super::persistence::Session;
@@ -18,12 +18,14 @@ use std::collections::VecDeque;
 pub(super) const HOLD_SECS: f32 = 1.5;
 pub(super) const CHANGE_SECS: f32 = 0.6;
 /// The line stands this long before the stop button counts.
-pub(super) const STOP_ARM_SECS: f32 = 0.3;
+pub(super) const STOP_ARM_SECS: f32 = 0.5;
 
 /// STOP is a tap of B, as in FireRed, and only a tap MEANT for this scene: the button counts once the line has
 /// stood for STOP_ARM_SECS and every stop key has been seen up since (`armed`); from then a new press stops it.
-/// A key that is down as the scene opens, or that the controller's layer presses again as the battle's buttons
-/// become the field's (A leaves an ended battle as Esc, B runs as Shift), is no tap and stops nothing.
+/// B is also the button to RUN and the button for BACK: a B pressed to run on as the battle ends, in the moment
+/// the scene opens, is no tap meant for it and stops nothing (the owner's WEEDLE was stopped that way at level 7
+/// and evolved at level 8: the only input that stops an evolution on a controller is a new press of B in the
+/// field's button map; a held button gives no new press, and A, the keyboard and the mouse were ruled out).
 pub(super) fn stop_tap(armed: &mut bool, scene_secs: f32, new_press: bool, down: bool) -> bool {
     if !*armed {
         *armed = scene_secs >= STOP_ARM_SECS && !down;
