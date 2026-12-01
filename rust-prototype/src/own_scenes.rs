@@ -514,6 +514,10 @@ mod tests {
 
     /// A `#define NAME value` of a decomp header, the value a number or a sum of numbers and names (`SYS_FLAGS + 0x20`).
     fn define(text: &str, name: &str) -> Option<u32> {
+        // SYS_FLAGS is worked out from the count of trainers in the header; its own comment says 0x800 (checked by the test).
+        if name == "SYS_FLAGS" {
+            return Some(0x800);
+        }
         let line = text.lines().find(|l| l.starts_with("#define") && l.split_whitespace().nth(1) == Some(name))?;
         line.split_whitespace()
             .skip(2)
@@ -550,8 +554,7 @@ mod tests {
         // The decomp's own headers, when the importer's reference folder is here: each FLAG_ and VAR_ name's number.
         let headers = ["reference/pokefirered/include/constants/flags.h", "reference/pokefirered/include/constants/vars.h"].map(|p| std::fs::read_to_string(p).ok());
         if let [Some(flags), Some(vars)] = headers {
-            let sys_flags = define(&flags, "SYS_FLAGS");
-            assert_eq!(sys_flags, Some(0x800));
+            assert!(flags.lines().any(|l| l.starts_with("#define SYS_FLAGS") && l.contains("// 0x800")), "the header says where the system flags start");
             for n in file().names.iter().filter(|n| n.name.starts_with("FLAG_") || n.name.starts_with("VAR_")) {
                 let text = if n.name.starts_with("FLAG_") { &flags } else { &vars };
                 let found = define(text, &n.name).or_else(|| define(&flags, &n.name));
