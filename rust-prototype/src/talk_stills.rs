@@ -177,7 +177,7 @@ pub(super) fn drive(
                 // The step onto the tile in front of RED is under way: talk now, RED faces him.
                 s.game.facing = d;
                 let npc_at: Vec<Cell> = s.world.map(MAP).npcs.iter().filter(|n| n.local_id == who).map(|n| n.at).collect();
-                eprintln!("[talk-stills] press at {now:.2}: RED {:?} facing {:?} busy {} locked {}, he is at {:?}, world has him at {:?}", s.game.position, s.game.facing, s.game.busy(), s.game.script_locked, at, npc_at);
+                eprintln!("[talk-stills] press at {now:.2}: player {:?} facing {:?} busy {} locked {}, he is at {:?}, world has him at {:?}", s.game.position, s.game.facing, s.game.busy(), s.game.script_locked, at, npc_at);
                 keys.press(KeyCode::Space);
                 ts.want = Some(LABELS[0]);
                 ts.t_press = now;
@@ -257,7 +257,7 @@ fn finish(ts: &mut TalkStills, exit: &mut MessageWriter<AppExit>) {
         }
         if off(label).is_none_or(|a| a > 20.) {
             ok = false;
-            notes.push(format!("{label}: his front is {:?} degrees from RED", off(label)));
+            notes.push(format!("{label}: his front is {:?} degrees from the player", off(label)));
         }
         if clip(label) != "Idle" {
             ok = false;
