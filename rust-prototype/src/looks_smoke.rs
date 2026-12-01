@@ -34,6 +34,28 @@ enum Phase {
     Moves,
 }
 
+/// How a move is played: its look; a move with no effect; a multi-hit move; a two-turn move's two turns; a look cut off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Plain,
+    NoEffect,
+    Multi,
+    TwoTurn,
+    Cut,
+}
+
+impl Kind {
+    fn word(self) -> &'static str {
+        match self {
+            Kind::Plain => "plain",
+            Kind::NoEffect => "no effect",
+            Kind::Multi => "multi-hit",
+            Kind::TwoTurn => "two turns",
+            Kind::Cut => "cut by the battle's end",
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct LooksSmoke {
     result: Option<PathBuf>,
@@ -45,7 +67,11 @@ pub(super) struct LooksSmoke {
     at: usize,
     injected: bool,
     move_frames: u32,
-    seen_look: bool,
+    sub: u8,
+    cut_done: bool,
+    serials: Vec<u32>,
+    charge_flags: Vec<bool>,
+    kinds_played: BTreeMap<String, u32>,
     parts_max: usize,
     max_t: f32,
     settle: u32,
@@ -59,8 +85,11 @@ pub(super) struct LooksSmoke {
     recipes: BTreeMap<String, u32>,
     drawn: u32,
     /// The sounds the move being played asked for, and the total over the moves (ML-6: a look that asks for none fails).
-    cues: usize,
     cues_total: u32,
+    /// How many cues asked for a sound whose file is not in the installed set (Setup did not render it): said as a number.
+    missing: u32,
+    /// Whether Setup's rendered sounds are installed here at all (a hidden run in a bare folder has none: then `missing` is 0).
+    installed: bool,
     models_checked: u32,
     shots: Vec<String>,
     done: bool,
@@ -125,6 +154,7 @@ pub(super) fn drive(
     mut battle: ResMut<battle_screen::Screen>,
     mut director: ResMut<battle_director::Director>,
     mut time: ResMut<Time<Virtual>>,
+    sound: Res<super::sound_device::SoundPlayer>,
     parts: Query<(), With<move_look::LookPart>>,
     characters: Query<(&models::Character, &Transform)>,
     mut exit: MessageWriter<AppExit>,
@@ -136,6 +166,8 @@ pub(super) fn drive(
     }
     sm.frames += 1;
     sm.phase_frames += 1;
+    sm.missing = sound.sounds.missing_sounds().len() as u32;
+    sm.installed = sound.sounds.has_files();
     keys.release(KeyCode::Digit1);
     keys.release(KeyCode::Space);
     let finish = |sm: &mut LooksSmoke, session: &persistence::Session, exit: &mut MessageWriter<AppExit>| {
@@ -157,6 +189,9 @@ pub(super) fn drive(
             "recipes": sm.recipes,
             "looks_drawn": sm.drawn,
             "sound_cues_asked": sm.cues_total,
+            "sound_set_installed": sm.installed,
+            "sound_files_missing": sm.missing,
+            "cases_played": sm.kinds_played,
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
@@ -252,43 +287,84 @@ pub(super) fn drive(
             }
             let (id, class, at_self) = sm.moves[sm.at].clone();
             let side = sm.user.unwrap_or(sm.at % 2);
+            let Some(row) = move_looks::looks().row(&id) else {
+                sm.failures.push(format!("{id}: no row"));
+                sm.at += 1;
+                return;
+            };
+            // What this move is played as, in turn: its plain look; a move with no effect (only the line); a multi-hit move
+            // (one look for each hit the engine reports); a two-turn move's two turns; and, for one move in sixty-seven, a look
+            // cut off by the battle ending. A picture run plays the plain look only.
+            let mut kinds = vec![Kind::Plain];
+            if !sm.pictures {
+                kinds.push(Kind::NoEffect);
+                if row.multi {
+                    kinds.push(Kind::Multi);
+                }
+                if row.two_turn {
+                    kinds.push(Kind::TwoTurn);
+                }
+                if sm.at % 67 == 0 {
+                    kinds.push(Kind::Cut);
+                }
+            }
+            let Some(kind) = kinds.get(usize::from(sm.sub)).copied() else {
+                sm.at += 1;
+                sm.sub = 0;
+                return;
+            };
             if !sm.injected {
                 if !director.player.choosing() {
                     return;
                 }
-                let Some(row) = move_looks::looks().row(&id) else {
-                    sm.failures.push(format!("{id}: no row"));
-                    sm.at += 1;
-                    return;
-                };
                 if row.length_secs() > move_looks::MAX_LOOK_SECS {
                     sm.failures.push(format!("{id}: its look runs {:.2} s", row.length_secs()));
                 }
-                *sm.recipes.entry(row.recipe.clone()).or_default() += 1;
-                let events = [
-                    ShowEvent::AttackAnimation { side: side as u8, target: (1 - side) as u8, move_id: id.clone(), class, at_self, plays: true },
-                ];
+                let event = |charging: bool, plays: bool, turn: u8| ShowEvent::AttackAnimation { side: side as u8, target: (1 - side) as u8, move_id: id.clone(), class, at_self, plays, charging, turn };
+                let events = match kind {
+                    Kind::Plain | Kind::Cut => vec![event(false, true, 0)],
+                    Kind::NoEffect => vec![event(false, false, 0)],
+                    // The engine counts a multi-hit move's animations up from 0; a two-turn move's charge is 0 and its release 1.
+                    Kind::Multi => (0..3).map(|n| event(false, true, n)).collect(),
+                    Kind::TwoTurn => vec![event(true, true, 0), event(false, true, 1)],
+                };
+                if kind == Kind::Plain {
+                    *sm.recipes.entry(row.recipe.clone()).or_default() += 1;
+                }
+                *sm.kinds_played.entry(kind.word().to_string()).or_default() += 1;
                 let mut beats = battle_director::turn_beats(&events, false, "", true);
                 beats.retain(|b| !matches!(b, battle_director::Beat::Choose));
                 beats.push(battle_director::Beat::Choose);
                 director.player.chosen(beats);
                 sm.injected = true;
-                (sm.move_frames, sm.seen_look, sm.parts_max, sm.max_t, sm.settle, sm.stills) = (0, false, 0, 0., 0, 0);
-                sm.cues = 0;
+                (sm.move_frames, sm.parts_max, sm.max_t, sm.settle, sm.stills) = (0, 0, 0., 0, 0);
+                sm.serials.clear();
+                sm.charge_flags.clear();
                 return;
             }
             sm.move_frames += 1;
             if let Some(l) = &director.player.look {
-                sm.seen_look = true;
-                sm.cues = sm.cues.max(director.player.look_cues);
+                if !sm.serials.contains(&l.serial) {
+                    sm.serials.push(l.serial);
+                    sm.charge_flags.push(l.charging);
+                    // ML-6: every look asks for at least one of its move's own sounds.
+                    sm.cues_total += director.player.look_cues as u32;
+                    if director.player.look_cues == 0 {
+                        sm.failures.push(format!("{id}: a look asked for no sound cue"));
+                    }
+                }
                 if l.move_id != id {
                     sm.failures.push(format!("{id}: the director played {}", l.move_id));
+                }
+                // A charge turn leaves the user on its spot.
+                if l.charging && director.player.body != [Vec3::ZERO; 2] {
+                    sm.failures.push(format!("{id}: the charge turn moved a Pokemon ({:?})", director.player.body));
                 }
                 sm.max_t = sm.max_t.max(l.t);
                 sm.parts_max = sm.parts_max.max(parts.iter().count());
                 if sm.pictures {
                     let u = (l.t / l.length).clamp(0., 1.);
-                    let hit = move_looks::looks().row(&id).map_or(0.5, |r| r.hit as f32 / r.length as f32);
+                    let hit = row.hit as f32 / row.length as f32;
                     while sm.stills < STILLS.len() && u >= if STILLS[sm.stills] == 0. { hit } else { STILLS[sm.stills] } {
                         let name = format!("looks-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").to_lowercase(), sm.foe.to_lowercase(), side, sm.stills + 1);
                         c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&name)));
@@ -296,46 +372,77 @@ pub(super) fn drive(
                         sm.stills += 1;
                     }
                 }
+                // The battle ends in the middle of a look (the director is given a new queue, as a return or a restart does).
+                if kind == Kind::Cut && !sm.cut_done && l.t >= 0.3 * l.length {
+                    sm.cut_done = true;
+                    director.player.begin(vec![battle_director::Beat::Choose]);
+                    return;
+                }
             }
-            if sm.seen_look && director.player.look.is_none() && director.player.choosing() {
+            let expected = match kind {
+                Kind::Plain | Kind::Cut => 1,
+                Kind::NoEffect => 0,
+                Kind::Multi => 3,
+                Kind::TwoTurn => 2,
+            };
+            let over = if kind == Kind::NoEffect { sm.move_frames > 12 } else { sm.serials.len() >= expected || (kind == Kind::Cut && sm.cut_done) };
+            if over && director.player.look.is_none() && director.player.choosing() {
                 sm.settle += 1;
                 if sm.settle < 4 {
                     return;
                 }
+                let name = format!("{id} ({kind:?})");
                 if sm.max_t > move_looks::MAX_LOOK_SECS {
-                    sm.failures.push(format!("{id}: its look ran {:.2} s", sm.max_t));
+                    sm.failures.push(format!("{name}: its look ran {:.2} s", sm.max_t));
                 }
-                if sm.cues == 0 {
-                    sm.failures.push(format!("{id}: its look asked for no sound cue"));
+                match kind {
+                    Kind::NoEffect => {
+                        if !sm.serials.is_empty() || sm.parts_max > 0 {
+                            sm.failures.push(format!("{name}: a move with no effect showed a look"));
+                        }
+                    }
+                    Kind::TwoTurn => {
+                        if sm.charge_flags != [true, false] {
+                            sm.failures.push(format!("{name}: the two turns were not a charge then the move ({:?})", sm.charge_flags));
+                        }
+                    }
+                    _ => {
+                        if sm.serials.len() != expected.min(if kind == Kind::Cut { 1 } else { expected }) {
+                            sm.failures.push(format!("{name}: {} looks played, {expected} wanted", sm.serials.len()));
+                        }
+                    }
                 }
-                sm.cues_total += sm.cues as u32;
-                if sm.parts_max == 0 {
-                    sm.failures.push(format!("{id}: its look drew nothing"));
-                } else {
-                    sm.drawn += 1;
+                if kind != Kind::NoEffect {
+                    if sm.parts_max == 0 {
+                        sm.failures.push(format!("{name}: its look drew nothing"));
+                    } else if kind == Kind::Plain {
+                        sm.drawn += 1;
+                    }
                 }
                 let left = parts.iter().count();
                 if left > 0 {
-                    sm.failures.push(format!("{id}: {left} parts left on the stage after its look"));
+                    sm.failures.push(format!("{name}: {left} parts left on the stage"));
                 }
                 if director.player.body != [Vec3::ZERO; 2] {
-                    sm.failures.push(format!("{id}: a body offset is left ({:?})", director.player.body));
+                    sm.failures.push(format!("{name}: a body offset is left ({:?})", director.player.body));
                 }
                 for (ch, tr) in &characters {
                     if let Some(i) = ch.battle_side().filter(|_| ch.ready) {
                         sm.models_checked += 1;
                         let off = (tr.translation - battle_stage::spot(i)).length();
                         if off > 1e-3 {
-                            sm.failures.push(format!("{id}: side {i} stands {off:.3} m off its spot after the look"));
+                            sm.failures.push(format!("{name}: side {i} stands {off:.3} m off its spot after the look"));
                         }
                     }
                 }
-                sm.at += 1;
+                sm.sub += 1;
                 sm.injected = false;
+                sm.cut_done = false;
             } else if sm.move_frames > STUCK_FRAMES {
-                sm.failures.push(format!("{id}: its look did not end (seen {}, parts {})", sm.seen_look, sm.parts_max));
-                sm.at += 1;
+                sm.failures.push(format!("{id} ({kind:?}): its look did not end (looks seen {}, parts {})", sm.serials.len(), sm.parts_max));
+                sm.sub += 1;
                 sm.injected = false;
+                sm.cut_done = false;
                 director.player.begin(vec![battle_director::Beat::Choose]);
             }
         }

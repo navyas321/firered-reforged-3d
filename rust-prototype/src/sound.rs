@@ -555,6 +555,8 @@ pub struct Sounds {
     log: Vec<Request>,
     /// The pan of every effect started with `effect_number_at`, in order (the request log keeps none), for the hidden runs' proofs.
     pans: Vec<(u16, i32)>,
+    /// The effects asked for whose file is not in the installed set (only counted when the set is there at all), each said once.
+    missing: std::collections::BTreeSet<u16>,
     /// Sounds to start later (the Pokemon Center's heal): when, in `frames60`, and what.
     scheduled: Vec<(u64, Request)>,
     heal_active: bool,
@@ -581,6 +583,7 @@ impl Sounds {
             sound_volume: 10,
             log: Vec::new(),
             pans: Vec::new(),
+            missing: std::collections::BTreeSet::new(),
             scheduled: Vec::new(),
             heal_active: false,
             heal_started: 0,
@@ -634,7 +637,14 @@ impl Sounds {
         if let Some(clip) = self.bank.effect(number) {
             let gain = volume_gain(self.sound_volume);
             self.mixer.play(Play { key: u32::from(number), kind: Kind::Effect, clip, gain, pan, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
+        } else if self.bank.has_files() && self.missing.insert(number) {
+            // The installed sounds are Setup's rendering: one without a file is a gap in it, said once, never a silence nobody hears.
+            eprintln!("sound: {} ({number}) is asked for but not in the installed set", song_name(number).unwrap_or("?"));
         }
+    }
+    /// The effects asked for whose file is not in the installed set, each once (empty when no set is installed at all).
+    pub fn missing_sounds(&self) -> &std::collections::BTreeSet<u16> {
+        &self.missing
     }
     /// SE12PanpotControl: a sound already sounding moves to a pan (a move's sound sliding from the user to the target). Asked for
     /// in the pan log only (nothing else changes for the proofs); a sound that is not sounding is left alone.
@@ -1042,6 +1052,24 @@ mod tests {
         // The second voice of ENCOUNTER sits above the first.
         assert!(cry_semitones(15600, Some(20)) > cry_semitones(15600, None));
         assert!(cry_semitones(15800, None) > 0.0);
+    }
+
+    /// A sound asked for whose file is not in the installed set is counted once (and said once); with no set installed at all
+    /// nothing is a gap; a sound with its file is not counted; a pan slide of a sound that is not sounding changes nothing.
+    #[test]
+    fn a_sound_with_no_file_in_an_installed_set_is_counted_once() {
+        let (mut s, dir) = sounds_with(&[("se-5.wav", vec![1000; 64], 8000)]);
+        s.effect_number_at(5, 0);
+        s.effect_number_at(6, -64);
+        s.effect_number_at(6, 63);
+        s.effect_number_at(7, 0);
+        assert_eq!(s.missing_sounds().iter().copied().collect::<Vec<_>>(), [6, 7]);
+        s.set_effect_pan(6, 10);
+        assert_eq!(s.requests().len(), 4, "every ask is logged");
+        let _ = std::fs::remove_dir_all(dir);
+        let mut none = Sounds::new(None);
+        none.effect_number_at(6, 0);
+        assert!(none.missing_sounds().is_empty(), "no set installed: no gap to count");
     }
 
     fn sounds_with(files: &[(&str, Vec<i16>, u32)]) -> (Sounds, PathBuf) {

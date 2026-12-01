@@ -28,6 +28,8 @@ struct File {
 #[derive(Deserialize)]
 struct Move {
     turns: Vec<Turn>,
+    /// How the engine's turn number picks an entry: "bit" (choosetwoturnanim) or "value" (jumpifmoveturn).
+    turn_by: Option<String>,
 }
 #[derive(Deserialize)]
 struct Turn {
@@ -72,21 +74,23 @@ pub struct Timed {
     pub sound: Sound,
 }
 
-/// How a move's turns are told apart: its data holds `count` turns (1 for most moves). A move with two or three turns whose turns
-/// are 0, 1 (, 2) alternates: FireRed's `choosetwoturnanim` (a two-turn move's charge then release, a multi-hit move's hands) and
-/// TRIPLE KICK's hits; the n-th use in a row by one side is turn n mod count. A move with other turn numbers (SPIT UP, SWALLOW
-/// by their stockpile) plays its first turn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TurnRule {
-    pub count: usize,
-    pub alternates: bool,
-}
-
-pub fn turn_rule(move_id: &str) -> TurnRule {
-    let Some(m) = table().get(move_id) else { return TurnRule { count: 1, alternates: false } };
+/// Which of a move's turn entries plays for `turn`, the engine's own sB_ANIM_TURN at the move's `attackanimation` (FireRed's
+/// gAnimMoveTurn, battle_script_commands.c 1662-1690: it counts up with each animation that plays; a two-turn move's second turn,
+/// PURSUIT and BRICK BREAK set it to 1; STOCKPILE's moves set it to the stockpile level). A turn number that has an entry plays that
+/// entry (a two-turn move's 0 and 1, TRIPLE KICK's 0, 1 and 2). Any other turn plays as its script does: a move whose script tells
+/// turns apart by `choosetwoturnanim` takes the turn's lowest bit (a multi-hit move's third hand is the first again), and one
+/// that uses `jumpifmoveturn` plays its last entry for a turn past its numbers and its first for a number between them.
+pub fn turn_index(move_id: &str, turn: u8) -> usize {
+    let Some(m) = table().get(move_id) else { return 0 };
     let numbers: Vec<Option<u32>> = m.turns.iter().map(|t| t.turn).collect();
-    let alternates = m.turns.len() > 1 && numbers.iter().enumerate().all(|(i, t)| *t == Some(i as u32));
-    TurnRule { count: m.turns.len().max(1), alternates }
+    if let Some(i) = numbers.iter().position(|t| *t == Some(u32::from(turn))) {
+        return i;
+    }
+    if m.turn_by.as_deref() == Some("bit") {
+        return usize::from(turn & 1);
+    }
+    let last = numbers.iter().flatten().max().copied().unwrap_or(0);
+    if u32::from(turn) > last { m.turns.len().saturating_sub(1) } else { 0 }
 }
 
 /// FireRed's BattleAnimAdjustPanning (battle_anim.c 1160-1195) for a single battle: `pan` as a script writes it (-64 the
@@ -235,16 +239,20 @@ mod tests {
         assert_eq!(t[..3], [(18, 111, 63), (27, 111, 63), (36, 111, 63)]);
     }
 
-    /// GROWL: the user's cry, twice, panned by the attacker's side; a two-turn move has a cue list for each turn.
+    /// GROWL: the user's cry, panned by the attacker's side. A two-turn move has a cue list for each turn, picked by the engine's
+    /// turn number: FLY's charge is 0 and its release 1; TRIPLE KICK's hits are 0, 1, 2; a two-handed move alternates; SPIT UP
+    /// (stockpile levels) plays its first entry.
     #[test]
     fn a_cry_and_the_turns_of_a_move() {
         let t = timeline("MOVE_GROWL", 0, 0, 1);
         assert!(t.iter().all(|x| matches!(x.sound, Sound::Cry { side: 0, .. })));
         assert_eq!(t.iter().filter(|x| matches!(x.sound, Sound::Cry { mode: CryMode::Growl1, .. })).count(), 1);
-        assert_eq!(turn_rule("MOVE_FLY"), TurnRule { count: 2, alternates: true });
-        assert_ne!(timeline("MOVE_FLY", 0, 0, 1), timeline("MOVE_FLY", 1, 0, 1));
-        assert_eq!(turn_rule("MOVE_EMBER"), TurnRule { count: 1, alternates: false });
-        assert!(!turn_rule("MOVE_SPIT_UP").alternates);
+        assert_eq!([turn_index("MOVE_FLY", 0), turn_index("MOVE_FLY", 1)], [0, 1]);
+        assert_ne!(timeline("MOVE_FLY", turn_index("MOVE_FLY", 0), 0, 1), timeline("MOVE_FLY", turn_index("MOVE_FLY", 1), 0, 1));
+        assert_eq!([0u8, 1, 2, 5].map(|n| turn_index("MOVE_TRIPLE_KICK", n)), [0, 1, 2, 2]);
+        assert_eq!([0u8, 1, 2, 3].map(|n| turn_index("MOVE_ARM_THRUST", n)), [0, 1, 0, 1], "choosetwoturnanim: the lowest bit");
+        assert_eq!([turn_index("MOVE_EMBER", 0), turn_index("MOVE_EMBER", 5)], [0, 0]);
+        assert_eq!([turn_index("MOVE_SPIT_UP", 1), turn_index("MOVE_SPIT_UP", 2), turn_index("MOVE_SPIT_UP", 3)], [0, 1, 2]);
     }
 
     /// ML-6: every move the game ships has at least one cue for each of its turns, and the generic hit sounds are in none.

@@ -34,7 +34,10 @@ pub enum ShowEvent {
     /// A line of the log, in its place. `id` is FireRed's string id where a script said it.
     Line { text: String, id: Option<String> },
     /// attackanimation: the attacker's clip. `plays` is false for a move with NO_EFFECT (Cmd_attackanimation skips it).
-    AttackAnimation { side: u8, target: u8, move_id: String, class: AttackClass, at_self: bool, plays: bool },
+    /// `charging`: the FIRST turn of a move whose effect takes two (FireRed runs the animation on both turns): the user
+    /// charges and the move's own look is for the second turn. `turn`: FireRed's gAnimMoveTurn for this animation (the engine's
+    /// sB_ANIM_TURN before it counts up: 0 on a first turn, 1 on a two-turn move's second, the hit's number in a multi-hit move).
+    AttackAnimation { side: u8, target: u8, move_id: String, class: AttackClass, at_self: bool, plays: bool, charging: bool, turn: u8 },
     /// waitanimation: wait for it to end.
     WaitAnimation,
     /// effectivenesssound: what the hit sounded like (the sounds are W-3's).

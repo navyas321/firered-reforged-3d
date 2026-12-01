@@ -6,7 +6,7 @@
   },
   {
     "label": "PalletTown_PlayersHouse_2F_Text_PlayedWithNES",
-    "line": "{PLAYER} played with the Nintendo Switch.\\p…Okay!\\nIt's time to go!",
+    "line": "{PLAYER} played with the\\nNintendo Switch.\\p…Okay!\\nIt's time to go!",
     "why": "The bedroom's console: FireRed's says NES; the room shows a Nintendo Switch. The sentence stays FireRed's, the thing's name is what is shown."
   },
   {

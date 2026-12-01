@@ -3,6 +3,7 @@ in Pokemon Showdown's own row layout, and (when the pinned checkout and data/mod
 move. Run from rust-prototype: python -I tools/test_gen_move_looks.py"""
 import itertools
 import json
+import os
 import pathlib
 import sys
 import unittest
@@ -76,15 +77,25 @@ class Sorting(unittest.TestCase):
     def test_the_users_body_moves_by_the_move_s_data(self):
         body = {n: g.row_of(facts(n, t))['body'] for n, t, _ in KNOWN}
         self.assertEqual((body['TACKLE'], body['ROCK THROW'], body['EMBER'], body['HARDEN']), ('lunge', 'step', 'spot', 'spot'))
+        # A move that hits from the user's own place stays on its spot, whatever its category.
+        self.assertEqual((body['EARTHQUAKE'], body['EXPLOSION']), ('spot', 'spot'))
+        fly = row('Physical', 90, 'Flying', 'any', 'contact: 1, charge: 1')
+        self.assertTrue(g.row_of(facts('FLY', fly))['two_turn'])
 
     def test_size_follows_power_and_a_status_move_is_small(self):
         self.assertEqual([g.size_of('Special', p) for p in (40, 59, 60, 99, 100, 150)], ['small', 'small', 'medium', 'medium', 'large', 'large'])
         self.assertEqual(g.size_of('Status', 0), 'small')
 
 
-@unittest.skipUnless((HERE.parent / 'data/modern.json').exists() and (HERE.parent / 'reference/pokemon-showdown/data/moves.ts').exists(),
-                     'needs the imported data and the pinned simulator checkout')
 class Shipped(unittest.TestCase):
+    def setUp(self):
+        have = (HERE.parent / 'data/modern.json').exists() and (HERE.parent / 'reference/pokemon-showdown/data/moves.ts').exists()
+        if not have:
+            # CI has both (the workflow imports them first): there a missing file is a failure, not a skipped test.
+            if os.environ.get('CI'):
+                self.fail('CI is set but data/modern.json or the pinned simulator checkout is missing')
+            self.skipTest('needs the imported data and the pinned simulator checkout')
+
     def test_every_shipped_move_has_exactly_one_row_and_the_checked_in_file_is_the_generator_s_output(self):
         modern = json.loads((HERE.parent / 'data/modern.json').read_text(encoding='utf-8'))
         rows = g.im.rows((HERE.parent / 'reference/pokemon-showdown/data/moves.ts').read_text(encoding='utf-8'))

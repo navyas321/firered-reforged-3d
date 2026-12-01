@@ -1213,13 +1213,14 @@ pub(super) fn update(
                 }
                 previews[i] = true;
                 match &ask {
-                    Some(battle_director::Act::Attack { side, class, at_self }) if *side == i => {
+                    Some(battle_director::Act::Attack { side, class, at_self, move_id }) if *side == i => {
                         // The clip by the move's class (WS-3): physical, special, a status move on itself or at the other
                         // side special; a pack without one falls back (attach_clips).
-                        let clip = match class {
+                        let class_clip = match class {
                             AttackClass::Physical => 3,
                             AttackClass::Special | AttackClass::Status => 6,
                         };
+                        let clip = attack_clip(move_id, class_clip);
                         let _ = at_self;
                         // Its whole clip: it ends by itself (`finished` below), or at this limit.
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
@@ -1505,6 +1506,17 @@ pub(super) struct BattleCue {
     /// Whose line is printing (talk.rs).
     talk: firered_native_prototype::talk::Talk,
 }
+/// The attack motions the made models hold, by name: only the two class clips so far (clips 3 and 6). The re-made models
+/// will hold the others by name (ML-16) and they are found here without a change anywhere else.
+const NAMED_CLIPS: [(&str, usize); 2] = [("Attack", 3), ("Special", 6)];
+
+/// ML-16: the clip a move's attacker plays: the move's own motion BY NAME (its row's `motion`, with the one chain of fall-backs
+/// of move-looks.json), and when the model has none of that chain's named motions, the clip of the move's class as today.
+fn attack_clip(move_id: &str, class_clip: usize) -> usize {
+    let looks = firered_native_prototype::move_looks::looks();
+    let named = looks.row(move_id).and_then(|row| firered_native_prototype::move_looks::motion_clip(row, &|n| NAMED_CLIPS.iter().any(|(name, _)| *name == n)));
+    named.and_then(|n| NAMED_CLIPS.iter().find(|(name, _)| *name == n).map(|(_, clip)| *clip)).unwrap_or(class_clip)
+}
 /// The longest an attack clip is given (they run 1.7 to 2.4 s), and a hurt clip (the Pokemon is held that long at most).
 const ATTACK_LIMIT_SECS: f32 = 4.0;
 const HURT_SECS: f32 = 1.0;
@@ -1698,5 +1710,19 @@ mod tests {
         assert_eq!(lru.trim(1), vec!["b".to_string()], "the team and models on screen stay, over budget if need be");
         assert_eq!(lru.trim(0), Vec::<String>::new());
         assert_eq!(lru.first().map(String::as_str), Some("e"));
+    }
+}
+
+#[cfg(test)]
+mod attack_clip_tests {
+    /// ML-16 with today's models: every move's attacker plays exactly the clip its class gave before the motions (3 physical, 6
+    /// special and status), whatever the row's motion key.
+    #[test]
+    fn every_move_plays_its_class_clip_with_today_s_models() {
+        for id in firered_native_prototype::move_looks::looks().moves.keys() {
+            assert_eq!(super::attack_clip(id, 3), 3, "{id}");
+            assert_eq!(super::attack_clip(id, 6), 6, "{id}");
+        }
+        assert_eq!(super::attack_clip("MOVE_NOT_A_MOVE", 6), 6);
     }
 }

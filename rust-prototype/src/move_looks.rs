@@ -127,6 +127,18 @@ pub struct Row {
     pub why: String,
 }
 
+/// The part of a row the charge turn replaces: a charge on the user, the user staying on its spot.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ChargeTurn {
+    pub recipe: String,
+    pub body: String,
+    pub start: String,
+    pub end: String,
+    pub hit: u32,
+    pub length: u32,
+    pub fast: bool,
+}
+
 impl Row {
     pub fn length_secs(&self) -> f32 {
         self.length as f32 / FRAMES_PER_SEC
@@ -160,6 +172,8 @@ pub struct Looks {
     pub joints: HashMap<String, Vec<String>>,
     /// A motion key -> the clip names to ask a model for in order; the last is today's clip of the move's class.
     pub motions: HashMap<String, Vec<String>>,
+    /// What the first turn of a two-turn move shows (step L1, until L4 builds leaving the field): laid over the move's row.
+    pub charge_turn: ChargeTurn,
     pub recipes: HashMap<String, Recipe>,
     pub moves: HashMap<String, Row>,
 }
@@ -179,6 +193,9 @@ impl Looks {
             if !self.sizes.contains_key(&r.size) {
                 return Err(format!("{id}: no size {}", r.size));
             }
+            if !self.recipes.contains_key(&self.charge_turn.recipe) || anchor(&self.charge_turn.start).is_none() || self.charge_turn.hit == 0 || self.charge_turn.hit > self.charge_turn.length {
+                return Err("move-looks.json: the charge turn is not a recipe, a joint and a length".into());
+            }
             if !self.motions.contains_key(&r.motion) {
                 return Err(format!("{id}: no motion {}", r.motion));
             }
@@ -197,6 +214,16 @@ impl Looks {
     pub fn row(&self, move_id: &str) -> Option<&Row> {
         self.moves.get(move_id)
     }
+    /// The row a look plays: the move's own, or on the FIRST turn of a two-turn move (`charging`, which the engine's event
+    /// says: its effect takes two turns and the user is not yet charged) a charge on the user.
+    pub fn row_for(&self, move_id: &str, charging: bool) -> Option<Row> {
+        let mut row = self.moves.get(move_id)?.clone();
+        if charging {
+            let c = &self.charge_turn;
+            (row.recipe, row.body, row.start, row.end, row.hit, row.length, row.fast) = (c.recipe.clone(), c.body.clone(), c.start.clone(), c.end.clone(), c.hit, c.length, c.fast);
+        }
+        Some(row)
+    }
 }
 
 /// The checked-in rows, read once.
@@ -205,15 +232,18 @@ pub fn looks() -> &'static Looks {
     LOOKS.get_or_init(|| Looks::parse(FILE).expect("move-looks.json (made by tools/gen_move_looks.py)"))
 }
 
-/// ML-16: the clip a model plays for a move's motion: the first name of the key's chain the model `has`; None when it has
-/// none (the game then plays its class's clip as before).
+/// The names every model has had since the first made models: the move's class clips. A motion's chain ends in one of them.
+pub const GENERIC_CLIPS: [&str; 2] = ["Attack", "Special"];
+
+/// ML-16: the clip a model plays for a move's OWN motion: the first named motion of the key's chain (not the generic class
+/// clips) that the model `has`; None when it has none, and the game then plays its class's clip, exactly as before the motions.
 pub fn motion_clip<'a>(row: &'a Row, has: &dyn Fn(&str) -> bool) -> Option<&'a str> {
-    looks().motions.get(&row.motion)?.iter().map(String::as_str).find(|n| has(n))
+    looks().motions.get(&row.motion)?.iter().map(String::as_str).filter(|n| !GENERIC_CLIPS.contains(n)).find(|n| has(n))
 }
 
 /// A move's look length in seconds at 1x: its row's; a move with no row takes a short plain beat.
-pub fn length_secs(move_id: &str) -> f32 {
-    looks().row(move_id).map_or(FALLBACK_SECS, Row::length_secs)
+pub fn length_secs(move_id: &str, charging: bool) -> f32 {
+    looks().row_for(move_id, charging).map_or(FALLBACK_SECS, |r| r.length_secs())
 }
 
 /// ML-10: the ONE table of the eighteen types' colours (sRGB 0 to 1), each the type's own well-known hue. A type with no
@@ -277,9 +307,26 @@ mod tests {
     fn a_named_motion_is_found_and_today_s_clip_is_the_last_resort() {
         let bite = looks().row("MOVE_BITE").unwrap();
         assert_eq!(bite.motion, "bite");
-        assert_eq!(motion_clip(bite, &|n| n == "Attack"), Some("Attack"));
+        assert_eq!(motion_clip(bite, &|n| n == "Attack"), None);
         assert_eq!(motion_clip(bite, &|n| n == "Attack" || n == "Attack_bite"), Some("Attack_bite"));
         assert_eq!(motion_clip(bite, &|_| false), None);
+        // With today's models (they have the two class clips and no other) EVERY move resolves to no named motion: it plays the
+        // class clip it plays today.
+        for (id, row) in &looks().moves {
+            assert_eq!(motion_clip(row, &|n| GENERIC_CLIPS.contains(&n)), None, "{id}");
+        }
+    }
+
+    /// The first turn of a two-turn move is a charge on the user; the second turn, and every other move, plays its own row.
+    #[test]
+    fn the_charge_turn_replaces_the_row_only_when_charging() {
+        let fly = looks().row("MOVE_FLY").unwrap();
+        assert!(fly.two_turn);
+        let (first, second) = (looks().row_for("MOVE_FLY", true).unwrap(), looks().row_for("MOVE_FLY", false).unwrap());
+        assert_eq!((first.recipe.as_str(), first.body.as_str(), first.start.as_str()), ("aura", "spot", "user.center"));
+        assert_eq!((second.recipe.as_str(), second.body.as_str()), (fly.recipe.as_str(), fly.body.as_str()));
+        assert_eq!(second.length, fly.length);
+        assert!(looks().row_for("MOVE_NOT_A_MOVE", true).is_none());
     }
 
     /// A row that points at nothing the file holds is refused with its move named, never played.
