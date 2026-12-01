@@ -51,8 +51,10 @@ pub enum ShowEvent {
     WaitMessage { frames: u16 },
     /// pause: a wait of its own, in sixtieths.
     Pause { frames: u16 },
-    /// playanimation / playanimation_var: a battle animation by FireRed's name (B_ANIM_...).
-    PlayAnimation { side: u8, anim: String },
+    /// playanimation / playanimation_var: a battle animation by FireRed's name (B_ANIM_...). `arg` is the animation's own
+    /// argument where the script passes sB_ANIM_ARG1 (gBattleScripting.animArg1, set by setgraphicalstatchangevalues: which
+    /// stat's arrows and which way); 0 where it passes none.
+    PlayAnimation { side: u8, anim: String, arg: u8 },
     /// playstatchangeanimation: the arrows. `stats` are the stats that change (STAT_ATK 1 to STAT_EVASION 7);
     /// `plays` false where FireRed's command shows nothing.
     PlayStatChangeAnimation { side: u8, stats: Vec<u8>, down: bool, by_two: bool, multiple: bool, plays: bool },
