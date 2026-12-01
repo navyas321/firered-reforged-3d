@@ -53,6 +53,13 @@ MAPS = {
     'viridian': dict(),
     'route22': dict(),
     'route2': dict(),
+    'viridian_forest': dict(),
+    'pewter': dict(),
+    'route3': dict(),
+    'mt_moon_1f': dict(),
+    'mt_moon_b1f': dict(),
+    'mt_moon_b2f': dict(),
+    'route4': dict(),
 }
 
 
@@ -268,7 +275,7 @@ def candidates(models, row_models, entry, own=None):
     in any model of the table; nearest first within each. [(model record, door)]."""
     kind = entry['kind']
     near = lambda c: sorted(c, key=lambda rd: math.hypot(rd[1]['centre'][0] - entry['at'][0], rd[1]['centre'][1] - entry['at'][1]))
-    out = [own] if own else []
+    out = [(own[0], own[1], 'own')] if own else []
     out += near([(md['rec'], d) for md in row_models for d in md['fit']['unmatched_door_list'] if d['kind'] == kind])
     out += near([(md['rec'], d) for md in row_models for d in md['rec']['doors'] if d['kind'] == kind])
     areas = {md['area'] for md in row_models}
@@ -280,20 +287,43 @@ def candidates(models, row_models, entry, own=None):
                 rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
                 out += [(rec, d) for d in rec['doors'] if d['kind'] == kind]
     seen, res = set(), []
-    for rec, d in out:
+    for c in out:
+        rec, d = c[0], c[1]
         key = (rec['name'], d['node'], round(d['centre'][0], 2), round(d['centre'][1], 2))
         if key not in seen:
             seen.add(key)
-            res.append((rec, d))
+            res.append(c)
     return res
 
 
+def landmark(entry):
+    """A building that must be itself (a gym, a Pokemon Center, a Mart, the museum, the lab): it keeps its own model."""
+    return entry['kind'] in ('gym', 'pc', 'shop', 'museum') or 'lab' in entry['map']
+
+
+def fence_off(parts, keep, src, dst, k, ground, fm, free):
+    """SF-5a for fences: a part of a placed building with fence in it that stands on a cell one walks on is dropped
+    (the part, not the cell)."""
+    low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    out = set(keep)
+    for p in parts:
+        if any(scenery_kinds.kind(n) == 'fence' for n, _ in p['tris']):
+            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low)
+            if cells:
+                out.discard(p['key'])
+    return out
+
+
 def place_building(models, cands, entry, fm, ground, log=print):
-    """SF-4a: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls off
-    every cell one walks on; if none can, the first scaled down as far as it must be (counted). Returns
-    dict(rec, door, keep, scale, dy, src, dst, cells, shrunk) or None."""
+    """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
+    off every cell one walks on; if none can, the first scaled down as far as it must be (counted). A landmark
+    (`landmark`) that has its own building keeps it, at the scale that fits. Fence parts on a cell one walks on are
+    dropped (SF-5a). Returns dict(rec, door, keep, scale, dy, src, dst, cells, shrunk) or None."""
+    if landmark(entry) and cands and cands[0][2:3] == ('own',):
+        cands = cands[:1]
     tried = []
-    for rec, d in cands:
+    for cand in cands:
+        rec, d = cand[0], cand[1]
         keep = building_of(models, rec, d)
         parts = [p for p in models.aparts(rec) if p['key'] in keep]
         if not parts:
@@ -302,18 +332,21 @@ def place_building(models, cands, entry, fm, ground, log=print):
         dst = world_fit.tile_face(entry['at'], d['opening'])
         tried.append((rec, d, keep, parts, src, dst))
         for k in area_rules.BUILDING_SCALES:
-            cells, dy = area_rules.placed_cells(parts, src, dst, k, ground, fm, entry['cells'])
+            keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
+            kept = [p for p in parts if p['key'] in keep_k]
+            cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
             if not cells:
-                return dict(rec=rec, door=d, keep=keep, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
+                return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
     if not tried:
         return None
     rec, d, keep, parts, src, dst = tried[0]
     for k in area_rules.SHRINK_SCALES:
-        cells, dy = area_rules.placed_cells(parts, src, dst, k, ground, fm, entry['cells'])
+        keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
+        kept = [p for p in parts if p['key'] in keep_k]
+        cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
         if not cells:
             break
-    return dict(rec=rec, door=d, keep=keep, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=True)
-
+    return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=True)
 def import_map(mid, rows, maps, models, out, made, kept_by_model, log=print):
     """Import one map; kept_by_model holds what every model read so far keeps standing ({model: (area, things,
     rocks)}), from which SF-6 fills a blocking cell in RC-3's order."""

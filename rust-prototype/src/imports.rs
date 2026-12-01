@@ -97,18 +97,18 @@ mod tests {
             Some("This version can add MEOWTH's eyes as they should be from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Let's Go scenery from recipe 2 (0.7.3): recipe 3 stands Pallet Town's buildings on their doors and joins it to
-        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.9.0) adds Viridian City, Route 22 and Route 2; from recipe 4, nothing.
+        // Route 1 (BL-3101 to BL-3104); recipe 4 (0.10.x) adds Viridian City to Route 4; from recipe 4, nothing.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":2}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one and Let's Go's scenery in Viridian City and on Routes 22 and 2 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add doors where you walk in, and Pallet Town and Route 1 joined as one and Let's Go's scenery from Viridian City to Route 4 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":3}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's scenery in Viridian City and on Routes 22 and 2 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's scenery from Viridian City to Route 4 from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("letsgo/import.json"), r#"[{"group":"letsgo_scenery","recipe":4}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
