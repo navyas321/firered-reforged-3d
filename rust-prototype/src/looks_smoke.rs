@@ -58,6 +58,9 @@ pub(super) struct LooksSmoke {
     /// How many moves each recipe got, and how many of them had a look drawn (all of them, or a failure is written).
     recipes: BTreeMap<String, u32>,
     drawn: u32,
+    /// The sounds the move being played asked for, and the total over the moves (ML-6: a look that asks for none fails).
+    cues: usize,
+    cues_total: u32,
     models_checked: u32,
     shots: Vec<String>,
     done: bool,
@@ -153,6 +156,7 @@ pub(super) fn drive(
             "moves": sm.moves.len(),
             "recipes": sm.recipes,
             "looks_drawn": sm.drawn,
+            "sound_cues_asked": sm.cues_total,
             "real_turn_look": sm.real_look,
             "models_checked_on_their_spots": sm.models_checked,
             "pictures": sm.shots,
@@ -270,11 +274,13 @@ pub(super) fn drive(
                 director.player.chosen(beats);
                 sm.injected = true;
                 (sm.move_frames, sm.seen_look, sm.parts_max, sm.max_t, sm.settle, sm.stills) = (0, false, 0, 0., 0, 0);
+                sm.cues = 0;
                 return;
             }
             sm.move_frames += 1;
             if let Some(l) = &director.player.look {
                 sm.seen_look = true;
+                sm.cues = sm.cues.max(director.player.look_cues);
                 if l.move_id != id {
                     sm.failures.push(format!("{id}: the director played {}", l.move_id));
                 }
@@ -299,6 +305,10 @@ pub(super) fn drive(
                 if sm.max_t > move_looks::MAX_LOOK_SECS {
                     sm.failures.push(format!("{id}: its look ran {:.2} s", sm.max_t));
                 }
+                if sm.cues == 0 {
+                    sm.failures.push(format!("{id}: its look asked for no sound cue"));
+                }
+                sm.cues_total += sm.cues as u32;
                 if sm.parts_max == 0 {
                     sm.failures.push(format!("{id}: its look drew nothing"));
                 } else {

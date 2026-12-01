@@ -152,6 +152,10 @@ pub(super) enum Ask {
     Effect(String),
     /// m4aSongNumStop of a hook's effect (the low-HP beep).
     Stop(&'static str),
+    /// One of a move's own sounds (ML-6, move_sounds.rs): an effect by its number at a pan.
+    EffectAt(u16, i32),
+    /// A move's sound already sounding slides to a pan (SE12PanpotControl).
+    PanOf(u16, i32),
 }
 
 /// GetHPBarLevel's HP_BAR_RED (battle_interface.c): not full, and 1 to 9 of the bar's 48 pixels.
@@ -690,6 +694,11 @@ pub(super) struct Player {
     pub look: Option<Look>,
     /// Counts up with each look begun.
     look_serial: u32,
+    /// The move each side used last and how many looks of it in a row (a two-turn move's turn, a multi-hit move's hit: the n-th is
+    /// turn n of move_sounds::turn_rule).
+    uses: [Option<(String, u32)>; 2],
+    /// How many sounds the last look asked for (the hidden run "every move plays" fails a look that asked none).
+    pub look_cues: usize,
     /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
     /// every frame and exactly zero outside a look; the models add it to the spot.
     pub body: [Vec3; 2],
@@ -922,6 +931,36 @@ impl Player {
             _ => {}
         }
     }
+    /// ML-6: the move's own sounds, FireRed's, from the frame its look begins (60 a second): the first at once, the others
+    /// waiting in `later`, which counts game seconds only, so a held button never hurries them. They are asked as their time comes
+    /// even after the look has ended (a cue later than the look's length is not cut). The turn is told by the side's last use.
+    fn start_cues(&mut self, move_id: &str, side: usize, target: usize) {
+        use firered_native_prototype::move_sounds::{self, Sound};
+        let rule = move_sounds::turn_rule(move_id);
+        let n = match &self.uses[side] {
+            Some((id, n)) if id == move_id => n + 1,
+            _ => 0,
+        };
+        self.uses[side] = Some((move_id.to_string(), n));
+        let turn = if rule.alternates { n as usize % rule.count } else { 0 };
+        let line = move_sounds::timeline(move_id, turn, side, target);
+        self.look_cues = line.len();
+        for t in line {
+            let ask = match t.sound {
+                Sound::Effect { number, pan } => Ask::EffectAt(number, pan),
+                Sound::Pan { number, pan } => Ask::PanOf(number, pan),
+                Sound::Cry { side, mode, pan } => match self.boxes[side].as_ref() {
+                    Some(b) => Ask::Cry { species: b.species.clone(), mode, pan },
+                    None => continue,
+                },
+            };
+            if t.frame == 0 {
+                self.sounds.push(ask);
+            } else {
+                self.later.push((t.frame as f32 / firered_native_prototype::move_sounds::FRAMES_PER_SEC, ask));
+            }
+        }
+    }
     /// A sound at a moment inside a beat: asked once, when the beat's clock reaches `at` seconds (a moment equal to
     /// the beat's own length is asked as the beat ends there).
     fn at(&mut self, before: f32, at: f32, ask: Ask) {
@@ -947,7 +986,9 @@ impl Player {
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
         let mut cue = None;
         for (left, ask) in std::mem::take(&mut self.later) {
-            if left - dt <= 0. {
+            // A sound due within a thousandth of a second of this step is due in it: sixtieths added up one step at a time
+            // must not land a frame late (a move's cues are counted in frames, ML-6).
+            if left - dt <= 1e-3 {
                 self.sounds.push(ask);
             } else {
                 self.later.push((left - dt, ask));
@@ -1014,6 +1055,7 @@ impl Player {
                 if !was_looking {
                     self.apply(Beat::Act(Act::Attack { side: *side, class: *class, at_self: *at_self }));
                     self.look_serial = self.look_serial.wrapping_add(1);
+                    self.start_cues(move_id, *side, if *at_self { *side } else { *target });
                 }
                 let length = firered_native_prototype::move_looks::length_secs(move_id);
                 let done = self.t >= length;
@@ -1445,6 +1487,8 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
             }
         }
         Ask::Cry { species, mode, pan } => sounds.cry(cry_species(data, &species)?, mode, pan),
+        Ask::EffectAt(number, pan) => sounds.effect_number_at(number, pan),
+        Ask::PanOf(number, pan) => sounds.set_effect_pan(number, pan),
     }
     Ok(())
 }
@@ -1669,6 +1713,125 @@ mod tests {
         play(&mut sounds, &data, Ask::Stop("hp.low")).unwrap();
         let low = song_number("SE_LOW_HEALTH").unwrap();
         assert_eq!(sounds.requests(), [Request::Effect(song_number("SE_FLEE").unwrap()), Request::Effect(low), Request::Stop(low)]);
+    }
+
+    /// A player that has the two boxes shown, so a cry has a species to ask for.
+    fn player_with_boxes() -> Player {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Choose]);
+        p.step(0.01, false, false);
+        p.boxes = [mon(0, "charmander", 20, 20, 0), mon(1, "pidgey", 20, 20, 0)];
+        p
+    }
+
+    /// One move's look played frame by frame: (frame, ask) for every sound the director asked for, `held` a held button.
+    /// The same player goes on, so a second call is that side's second use in a row.
+    fn play_look(p: &mut Player, side: usize, move_id: &str, held: bool, frames: u32) -> Vec<(u32, Ask)> {
+        let beats = turn_beats(&[ShowEvent::AttackAnimation { side: side as u8, target: (1 - side) as u8, move_id: move_id.into(), class: AttackClass::Special, at_self: false, plays: true }], false, "", true);
+        for _ in 0..3000 {
+            if p.choosing() {
+                break;
+            }
+            p.step(1. / 60., false, false);
+        }
+        p.sounds.clear();
+        p.later.clear();
+        p.chosen(beats);
+        let mut asked = Vec::new();
+        for f in 0..frames {
+            p.step(1. / 60., false, held);
+            asked.extend(std::mem::take(&mut p.sounds).into_iter().map(|a| (f, a)));
+        }
+        asked
+    }
+
+    /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: its loop at 0 and 5, the flame at 30), panned by who
+    /// uses it (the player's side the left, the foe's the right), and a held button, which hurries the look, does not hurry them.
+    #[test]
+    fn a_looks_sounds_are_asked_at_their_frames_panned_by_side_and_a_held_button_does_not_hurry_them() {
+        let ember = |asked: &[(u32, Ask)]| -> Vec<(u32, u16, i32)> {
+            asked.iter().filter_map(|(f, a)| if let Ask::EffectAt(n, pan) = a { Some((*f, *n, *pan)) } else { None }).collect()
+        };
+        let mut p = player_with_boxes();
+        let asked = play_look(&mut p, 0, "MOVE_EMBER", false, 60);
+        assert_eq!(ember(&asked), [(0, 144, -64), (5, 144, -64), (30, 137, 63)]);
+        assert_eq!(p.look_cues, 3);
+        let mut p = player_with_boxes();
+        let held = play_look(&mut p, 0, "MOVE_EMBER", true, 60);
+        assert_eq!(ember(&held), ember(&asked), "a held button hurries the look, never the sounds");
+        let mut p = player_with_boxes();
+        assert_eq!(ember(&play_look(&mut p, 1, "MOVE_EMBER", false, 60)), [(0, 144, 63), (5, 144, 63), (30, 137, -63)]);
+    }
+
+    /// A cue later than its look is still asked, at its frame; a move whose look is over long before its last sound loses none.
+    #[test]
+    fn a_sound_later_than_the_look_is_not_cut() {
+        let mut p = player_with_boxes();
+        let asked = play_look(&mut p, 0, "MOVE_FIRE_BLAST", false, 200);
+        let last = asked.iter().filter(|(_, a)| matches!(a, Ask::EffectAt(..))).map(|(f, _)| *f).max().unwrap();
+        assert!(last >= 116, "FIRE BLAST's last sound is on frame 117 of its animation: {last}");
+        assert_eq!(asked.iter().filter(|(_, a)| matches!(a, Ask::EffectAt(..))).count(), 12);
+    }
+
+    /// A cry cue asks the cry of the Pokemon on its side; a two-turn move's second use in a row plays its second turn's cues.
+    #[test]
+    fn a_cry_cue_and_the_turn_of_a_move() {
+        let mut p = player_with_boxes();
+        let asked = play_look(&mut p, 0, "MOVE_GROWL", false, 120);
+        assert!(asked.iter().any(|(_, a)| matches!(a, Ask::Cry { species, mode: CryMode::Growl1, .. } if species == "charmander")));
+        let first = play_look(&mut p, 0, "MOVE_FLY", false, 150);
+        let second = play_look(&mut p, 0, "MOVE_FLY", false, 150);
+        assert_ne!(first, second, "FLY's charge and its release are not the same sounds");
+        let third = play_look(&mut p, 0, "MOVE_FLY", false, 150);
+        assert_eq!(first, third, "the third use is a charge again");
+        // Another move in between starts it over.
+        play_look(&mut p, 0, "MOVE_EMBER", false, 60);
+        assert_eq!(play_look(&mut p, 0, "MOVE_FLY", false, 150), first);
+    }
+
+    /// ML-6 end to end to the sound player: the asks reach it with their pans, a slide's steps change the pan of its sound, and a
+    /// sound with no file is silence (no device, no files here: nothing sounds and nothing panics).
+    #[test]
+    fn the_sound_player_gets_each_ask_with_its_pan_and_a_missing_file_is_silence() {
+        let data = firered_native_prototype::core::Data::source();
+        let mut sounds = firered_native_prototype::sound::Sounds::new(None);
+        let mut p = player_with_boxes();
+        for (_, ask) in play_look(&mut p, 0, "MOVE_SURF", false, 100) {
+            play(&mut sounds, &data, ask).unwrap();
+        }
+        let pans = sounds.effect_pans();
+        assert_eq!(pans.len(), 65);
+        assert_eq!((pans[0], pans[1], pans[64]), ((156, -64), (156, -62), (156, 63)));
+        assert_eq!(sounds.requests().len(), 1, "the steps are pan changes of the one sound, not new sounds");
+    }
+
+    /// The log of a move's sound requests at the director's own frames, for the proof (printed with --nocapture): twenty
+    /// well-known moves used by the player on the foe, then by the foe, each sound as number@frame/pan.
+    #[test]
+    fn print_the_request_log_of_twenty_moves() {
+        let moves = [
+            "EMBER", "SURF", "THUNDERBOLT", "FLAMETHROWER", "SCRATCH", "TACKLE", "WATER_GUN", "HYDRO_PUMP", "FIRE_BLAST", "QUICK_ATTACK",
+            "GROWL", "TAIL_WHIP", "SWORDS_DANCE", "VINE_WHIP", "THUNDER_WAVE", "PSYCHIC", "HYPER_BEAM", "BITE", "EARTHQUAKE", "FLY",
+        ];
+        let names = firered_native_prototype::sound::song_name;
+        for m in moves {
+            for side in [0usize, 1] {
+                let mut p = player_with_boxes();
+                let asked = play_look(&mut p, side, &format!("MOVE_{m}"), false, 400);
+                let mut cells = Vec::new();
+                let mut slid = 0;
+                for (f, a) in asked {
+                    match a {
+                        Ask::EffectAt(n, pan) => cells.push(format!("{}@{f}/{pan}", names(n).unwrap_or("?").trim_start_matches("SE_M_"))),
+                        Ask::PanOf(..) => slid += 1,
+                        Ask::Cry { mode, pan, .. } => cells.push(format!("cry {mode:?}@{f}/{pan}")),
+                        _ => {}
+                    }
+                }
+                let shown: Vec<_> = cells.iter().take(6).cloned().collect();
+                println!("LOG {m} {}: {}{}{}", if side == 0 { "player" } else { "foe" }, shown.join(", "), if cells.len() > 6 { format!(" (+{})", cells.len() - 6) } else { String::new() }, if slid > 0 { format!(" [slide: {slid} pan steps]") } else { String::new() });
+            }
+        }
     }
 
     fn hooks(asked: &[Ask]) -> Vec<&'static str> {
