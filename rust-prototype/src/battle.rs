@@ -2979,12 +2979,43 @@ impl Battle {
         self.end_action_by_player();
         crate::engine::player_uses_item(self, engine_data()?)
     }
+    /// CH-3: the throw as FireRed's script says it (BattleScript_ThrowBall, battle_scripts_2.s 54-128): "{PLAYER} used
+    /// {ITEM}!" (STRINGID_PLAYERUSEDITEM) first, then Cmd_handleballthrow (`catch`). A ball the rules cannot throw (the
+    /// SAFARI BALL, until the Safari Zone) is refused before anything is said.
+    pub fn throw_ball(&mut self, ball: u16, player: &str, item_name: &str) -> Result<bool, String> {
+        if self.is_wild {
+            if self.modern_catch {
+                if ball != 1 {
+                    self.modern_ball(ball)?;
+                }
+            } else {
+                self.ball_multiplier(ball)?;
+            }
+        }
+        self.end_action_by_player();
+        let used = crate::engine::text_of(engine_data()?, "STRINGID_PLAYERUSEDITEM", &[("{B_PLAYER_NAME}", player), ("{B_LAST_ITEM}", item_name)])
+            .ok_or("The line STRINGID_PLAYERUSEDITEM is missing from the battle data.")?;
+        self.say(used, Some("STRINGID_PLAYERUSEDITEM"));
+        self.handle_ball_throw(ball)
+    }
+    /// FireRed's line for a ball that shook `shakes` times (0 to 3) and broke out: gBallEscapeStringIds.
+    pub fn break_out_line(data: &crate::battle_data::BattleData, shakes: u8) -> Option<(String, String)> {
+        let id = data.string_tables.get("gBallEscapeStringIds")?.get(usize::from(shakes.min(3)))?.clone();
+        Some((crate::engine::text_of(data, &id, &[])?, id))
+    }
     /// Cmd_handleballthrow regular single-battle branch. Returns whether caught.
     pub fn catch(&mut self, ball: u16) -> Result<bool, String> {
         // HandleAction_UseItem's ClearFuryCutterDestinyBondGrudge (battle_main.c 4155) and the action's end.
         self.end_action_by_player();
+        self.handle_ball_throw(ball)
+    }
+    fn handle_ball_throw(&mut self, ball: u16) -> Result<bool, String> {
         if !self.is_wild {
-            self.say("The trainer blocked the BALL!", Some("STRINGID_TRAINERBLOCKEDBALL"));
+            // BattleScript_TrainerBallBlock (battle_scripts_2.s 116-122): the ball is spent and the turn used.
+            for id in ["STRINGID_TRAINERBLOCKEDBALL", "STRINGID_DONTBEATHIEF"] {
+                let line = crate::engine::text_of(engine_data()?, id, &[]).ok_or_else(|| format!("The line {id} is missing from the battle data."))?;
+                self.say(line, Some(id));
+            }
             return Ok(false);
         }
         // CT-6a: the CATCH FORMULA row's MODERN (on in the Modern preset); FireRed's own below otherwise.
@@ -3013,13 +3044,8 @@ impl Battle {
             Ok(true)
         } else {
             self.show(ShowEvent::BallBreakOut);
-            let (line, id) = match shakes {
-                0 => ("Oh no! The Pokémon broke free!", "STRINGID_PKMNBROKEFREE"),
-                1 => ("Aww! It appeared to be caught!", "STRINGID_ITAPPEAREDCAUGHT"),
-                2 => ("Aargh! Almost had it!", "STRINGID_AARGHALMOSTHADIT"),
-                _ => ("Shoot! It was so close too!", "STRINGID_SHOOTSOCLOSE"),
-            };
-            self.say(line, Some(id));
+            let (line, id) = Self::break_out_line(engine_data()?, shakes).ok_or("gBallEscapeStringIds is missing from the battle data.")?;
+            self.say(line, Some(&id));
             Ok(false)
         }
     }
@@ -5234,4 +5260,95 @@ mod tests {
         }
     }
 
+    /// CH-3, CH-11 (d): the throw's lines are FireRed's text for their STRINGIDs, said by those ids: "{PLAYER} used
+    /// {ITEM}!" first, then the caught line or one of the four break-out lines (gBallEscapeStringIds), or against a trainer
+    /// "The TRAINER blocked the BALL!" and "Don't be a thief!" (BattleScript_TrainerBallBlock).
+    #[test]
+    fn the_throw_says_firered_s_lines_by_their_ids() {
+        const ESCAPES: [(&str, &str); 4] = [
+            ("Oh, no! The POKéMON broke free!", "STRINGID_PKMNBROKEFREE"),
+            ("Aww! It appeared to be caught!", "STRINGID_ITAPPEAREDCAUGHT"),
+            ("Aargh! Almost had it!", "STRINGID_AARGHALMOSTHADIT"),
+            ("Shoot! It was so close, too!", "STRINGID_SHOOTSOCLOSE"),
+        ];
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        let lines = |b: &Battle| -> Vec<(String, Option<String>)> {
+            b.show_events().into_iter().filter_map(|e| if let ShowEvent::Line { text, id } = e { Some((text, id)) } else { None }).collect()
+        };
+        let (mut escapes, mut caught) = ([false; 4], false);
+        for seed in 0..600 {
+            let mut b = Battle::wild(&d, me.clone(), foe.clone(), 60, seed);
+            let start = lines(&b).len();
+            let won = b.throw_ball(4, "RED", "POKé BALL").unwrap();
+            let said = lines(&b).split_off(start);
+            assert_eq!(said[0], ("RED used POKé BALL!".to_string(), Some("STRINGID_PLAYERUSEDITEM".to_string())));
+            let last = said.last().unwrap();
+            if won {
+                caught = true;
+                assert_eq!(*last, (format!("Gotcha! {} was caught!", b.mons[1].name), Some("STRINGID_GOTCHAPKMNCAUGHT".to_string())));
+            } else {
+                let at = ESCAPES.iter().position(|(_, id)| Some(*id) == last.1.as_deref()).unwrap_or_else(|| panic!("{last:?}"));
+                assert_eq!(last.0, ESCAPES[at].0);
+                escapes[at] = true;
+            }
+        }
+        assert!(caught && escapes.iter().all(|e| *e), "every ending was met: {caught} {escapes:?}");
+        // The lines come from FireRed's table (gBallEscapeStringIds), one by the number of shakes.
+        let data = crate::engine::active().unwrap();
+        for (shakes, (text, id)) in ESCAPES.iter().enumerate() {
+            assert_eq!(Battle::break_out_line(data, shakes as u8), Some((text.to_string(), id.to_string())));
+        }
+        // A trainer's Pokemon: the used line, then the two lines of BattleScript_TrainerBallBlock, the ball spent, no catch.
+        let mut t = Battle::new(&d, 3);
+        let start = lines(&t).len();
+        assert!(!t.throw_ball(2, "RED", "ULTRA BALL").unwrap());
+        assert_eq!(
+            lines(&t).split_off(start),
+            [
+                ("RED used ULTRA BALL!", "STRINGID_PLAYERUSEDITEM"),
+                ("The TRAINER blocked the BALL!", "STRINGID_TRAINERBLOCKEDBALL"),
+                ("Don't be a thief!", "STRINGID_DONTBEATHIEF"),
+            ]
+            .map(|(t, i)| (t.to_string(), Some(i.to_string())))
+        );
+        assert!(!t.caught && t.winner.is_none());
+    }
+
+    /// CH-7, CT-1: each of the twelve balls' own factor (tenths), FireRed's (battle_script_commands.c 9505-9556, 808-814),
+    /// with the conditions that move them; the SAFARI BALL waits for the Safari Zone.
+    #[test]
+    fn each_of_the_twelve_balls_has_its_own_factor() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let foe = |level| Mon::create_at_level(&d, 3, level, [31; 6], [0; 6], 0).unwrap();
+        let mut b = Battle::wild(&d, me.clone(), foe(20), 45, 1);
+        b.turn = 3;
+        let plain: Vec<Option<u32>> = (1..=12).map(|ball| b.ball_multiplier(ball).ok()).collect();
+        assert_eq!(plain, [10, 20, 15, 10].map(Some).into_iter().chain([None]).chain([10, 10, 20, 10, 13, 10, 10].map(Some)).collect::<Vec<_>>());
+        b.catch_context = CatchContext { target_is_water_or_bug: true, underwater: true, target_previously_caught: true, ..CatchContext::default() };
+        assert_eq!([6, 7, 9].map(|ball| b.ball_multiplier(ball).unwrap()), [30, 35, 30]);
+        let mut old = Battle::wild(&d, me.clone(), foe(45), 45, 1);
+        old.turn = 40;
+        assert_eq!([8, 10].map(|ball| old.ball_multiplier(ball).unwrap()), [10, 40], "NEST BALL from level 40 on; TIMER BALL at most x4");
+        assert!(b.ball_multiplier(13).is_err());
+    }
+
+    /// CH-11 (g): battler's catching_test.rs case "cannot_throw_ball_at_semi_invulnerable_mon" is different in FireRed:
+    /// Cmd_handleballthrow (battle_script_commands.c 9463-9615) asks nothing of the target's status3, so a ball thrown at
+    /// a Pokemon in the air, underground or underwater is thrown, and caught by the same rule.
+    #[test]
+    fn a_ball_thrown_at_a_pokemon_in_the_air_is_thrown_as_firered_does() {
+        let d = Data::source();
+        let me = Mon::create_at_level(&d, 0, 20, [31; 6], [0; 6], 0).unwrap();
+        let mut foe = Mon::create_at_level(&d, 3, 20, [31; 6], [0; 6], 0).unwrap();
+        (foe.hp, foe.status) = (1, 2);
+        for flag in [1u32 << 6, 1 << 7, 1 << 18] {
+            let mut foe = foe.clone();
+            foe.status3 |= flag;
+            let mut b = Battle::wild(&d, me.clone(), foe, 255, 9);
+            assert!(b.throw_ball(4, "RED", "POKé BALL").unwrap(), "status3 {flag:#x}");
+        }
+    }
 }

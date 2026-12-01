@@ -52,23 +52,23 @@ mod tests {
         std::fs::write(dir.join("music/import.json"), r#"[{"group":"firered_music","recipe":5}]"#).unwrap();
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(still_missing(&dir), None);
-        // People from recipe 3 (0.10.0): recipe 4 gains the real Poké Ball (0.11.0 W-2).
+        // People from recipe 3 (0.10.0): recipe 4 gains the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) (0.11.0 W-2).
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the real Poké Ball from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older people. Recipe 2 (the hotfix, 0.7.5: the eyes, MR-8) gains Let's Go's model of everyone FireRed
         // places (recipe 3, BL-3109) and the ball; recipe 1 (0.7.4) gains all three.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's models of every person and the real Poké Ball from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's models of every person and the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the right eyes for the player and everyone else, Let's Go's models of every person and the real Poké Ball from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the right eyes for the player and everyone else, Let's Go's models of every person and the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":6}]"#).unwrap();
         // Older music: recipe 4 gains the repeat without a gap (BL-3051), recipe 5 FireRed's sounds and cries (W-3).

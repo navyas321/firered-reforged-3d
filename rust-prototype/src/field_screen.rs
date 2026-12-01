@@ -407,10 +407,11 @@ pub(super) fn decode_pages(raw: &str, strings: &[String], names: &[String; 2]) -
     // Existing native dialogue presents instant pages; print/fanfare timing is deferred.
     Ok(text
         .split("\\p")
-        .map(|page| {
-            page.replace("\\n", "\n")
-                .replace("\\l", "\n")
-                .replace("\\\"", "\"")
+        .flat_map(|page| {
+            let page = page.replace("\\n", "\n").replace("\\l", "\n").replace("\\\"", "\"");
+            // FireRed's box shows two lines: a longer page scrolls on, two lines at a time (Y-16).
+            let pages = firered_native_prototype::intro::scroll_pages(&page);
+            if pages.is_empty() { vec![page] } else { pages }
         })
         .collect())
 }
