@@ -126,7 +126,7 @@ pub(super) fn update(
     mut live: Local<Option<u32>>,
 ) {
     let look = director.player.look.clone().filter(|_| screen.active);
-    let row = look.as_ref().and_then(|l| move_looks::looks().row(&l.move_id));
+    let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let (Some(look), Some(row)) = (look, row) else {
         // No look: nothing of one is left, and every Pokemon stands on its spot.
         if live.take().is_some() || !parts.is_empty() {
@@ -201,7 +201,7 @@ pub(super) fn update(
     // The bodies (ML-15 a): the user's own way to the target and back, the target's push.
     let u = (look.t / look.length).clamp(0., 1.);
     let spots = [battle_stage::spot(look.side), battle_stage::spot(target_side)];
-    let (mine, theirs) = body_offsets(row, look.at_self, spots[0], spots[1], [user.height, target.height], u);
+    let (mine, theirs) = body_offsets(&row, look.at_self, spots[0], spots[1], [user.height, target.height], u);
     let mut body = [Vec3::ZERO; 2];
     body[look.side] += mine;
     if target_side != look.side {

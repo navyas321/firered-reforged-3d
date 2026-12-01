@@ -3754,7 +3754,12 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 let class = attack_class(b, &r);
                 let at_self = r.foe == actor;
-                b.show(ShowEvent::AttackAnimation { side: actor as u8, target: r.foe as u8, move_id: r.move_id.clone(), class, at_self, plays });
+                // The first turn of a two-turn move: its effect takes two turns and STATUS2_MULTIPLETURNS (bit 12) is set only
+                // after this animation (seteffectprimary of the charging effect); the second turn finds it set.
+                let charging = plays
+                    && matches!(r.mv.effect.as_str(), "EFFECT_SKULL_BASH" | "EFFECT_RAZOR_WIND" | "EFFECT_SKY_ATTACK" | "EFFECT_SOLAR_BEAM" | "EFFECT_SEMI_INVULNERABLE")
+                    && b.mons[actor].status2 & (1 << 12) == 0;
+                b.show(ShowEvent::AttackAnimation { side: actor as u8, target: r.foe as u8, move_id: r.move_id.clone(), class, at_self, plays, charging });
             }
             "waitanimation" => b.show(ShowEvent::WaitAnimation),
             "waitstate" => b.show(ShowEvent::WaitState),

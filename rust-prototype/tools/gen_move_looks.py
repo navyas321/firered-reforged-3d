@@ -139,10 +139,16 @@ def body_of(m):
     done from the spot. (The kinds that leave the field, recoil and self-destruct are step L4's: they take other words.)"""
     if m['category'] == 'Physical' and m['contact']:
         return 'lunge'
-    if m['category'] == 'Physical':
+    # A move that hits from the user's own place (every Pokemon beside it, or itself: the ground, a blast) stays on its spot.
+    if m['category'] == 'Physical' and m['target'] not in SPREAD_TARGETS and not m['selfdestruct']:
         return 'step'
     return 'spot'
 
+
+# Step L1 (the two-turn moves, until L4 builds leaving the field): on the FIRST turn of a move whose effect takes two (the
+# engine says which turn: the event's `charging`) the look is a charge on the user, the user staying on its spot; the move's
+# own row plays on the second turn. The game overlays this on the move's row.
+CHARGE_TURN = {'recipe': 'aura', 'body': 'spot', 'start': 'user.center', 'end': 'user.center', 'hit': 30, 'length': 66, 'fast': False}
 
 # ML-16: the user's own attack motion by a rule key; the game asks the model for the key's names in this order and takes the
 # first it has, the last being today's clip of the move's class ("Attack" for physical, "Special" otherwise). With today's
@@ -310,7 +316,7 @@ def build(modern, showdown_rows):
                  'start and end joints (ML-8), hit frame and length in frames at 60 a second, the stat arrows\' direction, the '
                  'multi-hit and two-turn marks, `sound` (empty: step L2 fills it). `recipes` holds each recipe\'s parts: an '
                  'effect is data.',
-        'sizes': SIZES, 'joints': JOINTS, 'motions': MOTIONS, 'recipes': {k: {'parts': PARTS[k]} for k in RECIPES}, 'moves': rows,
+        'sizes': SIZES, 'joints': JOINTS, 'motions': MOTIONS, 'charge_turn': CHARGE_TURN, 'recipes': {k: {'parts': PARTS[k]} for k in RECIPES}, 'moves': rows,
     }
 
 
