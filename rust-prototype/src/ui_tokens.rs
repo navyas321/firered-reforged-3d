@@ -116,10 +116,10 @@ pub const BADGE_ASPECT: f32 = 96. / 36.;
 pub const BADGE_RADIUS: f32 = 0.3;
 pub const BADGE_EDGE: f32 = 0.08;
 /// The letters' size in the badge, as a share of its height.
-pub const BADGE_TEXT: f32 = 0.56;
+pub const BADGE_TEXT: f32 = 0.58;
 /// The badge's height on a party card and in a battle box (its width is `BADGE_ASPECT` times that, whatever the word).
-pub const CARD_BADGE_H: f32 = 20.;
-pub const BATTLE_BADGE_H: f32 = 26.;
+pub const CARD_BADGE_H: f32 = 22.;
+pub const BATTLE_BADGE_H: f32 = 28.;
 /// Gender chips.
 pub const MALE: Color = Color::srgb_u8(0x2F, 0x7F, 0xD6);
 pub const FEMALE: Color = Color::srgb_u8(0xE0, 0x4F, 0x8A);
