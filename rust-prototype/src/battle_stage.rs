@@ -739,7 +739,17 @@ pub(super) fn hud_style(
     mut c: Commands,
     mut hud_hidden: Local<bool>,
     mut last: Local<Option<bool>>,
+    director: Res<super::battle_director::Director>,
+    mut cards_hidden: Local<bool>,
 ) {
+    // The battle's name cards are not drawn over a trainer's opening shots (the pose, the versus, the close and the mid shot).
+    let cut = screen.active && director.player.view.is_some_and(|v| v.is_cut());
+    if cut != *cards_hidden {
+        *cards_hidden = cut;
+        for (_, parent) in images.iter() {
+            c.entity(parent.parent()).insert(if cut { Visibility::Hidden } else { Visibility::Inherited });
+        }
+    }
     let on = enabled(&p, &stages);
     // The field HUD box (parent of the Hud text) would sit over the stage; the player can also
     // hide it while exploring (F1 / View, decided in hud()).

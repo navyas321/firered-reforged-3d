@@ -91,8 +91,8 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     heat = mix(heat, orange.rgb, smoothstep(0.35, 0.8, lum));
     heat = heat * (0.55 + 0.75 * lum);
     let streak = hash(row + floor(f.z * 24.0));
-    let hot = mix(heat, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 3.0) * (0.35 + 0.65 * streak));
-    let fired = mix(avg, hot, clamp(p.y * 1.1, 0.0, 1.0));
+    let hot = mix(heat, warm.rgb * (0.7 + 0.5 * streak), pow(p.y, 2.5) * (0.35 + 0.65 * streak));
+    let fired = mix(avg, hot, clamp(p.y * 2.5, 0.0, 1.0));
     return vec4<f32>(mix(fired, vec3<f32>(1.0), p.z), 1.0);
 }
 "#;

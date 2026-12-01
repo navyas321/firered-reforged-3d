@@ -645,7 +645,9 @@ pub(super) fn drive(
             // BL-3233: the opening's stills (a picture changes nothing a case checks): in the trainer's battle the rings, the
             // smear, the white, the wipe, the versus shot, the close shot, the mid shot at the throw and the main view; in
             // the first wild battle the rings and the arrival.
-            if matches!(case, Case::Trainer | Case::Win) {
+            // (A wild case's rings are taken in two cases: the first UI shader to draw in a run is still being built for its
+            // first frames, so the first battle of a run may show no rings in its picture.)
+            if matches!(case, Case::Trainer | Case::Win | Case::Catch) {
                 use battle_director::{Fx, View};
                 let at = |f: Fx, k: f32| director.player.fx.is_some_and(|(g, p)| g == f && p >= k);
                 let (view, line) = (director.player.view, director.player.showing_line());
@@ -659,7 +661,7 @@ pub(super) fn drive(
                     ("close", view == Some(View::Close) && director.player.throw_t[1].is_some_and(|t| t >= 0.3)),
                     ("mid", view == Some(View::Mid) && director.player.throw_t[1].is_some_and(|t| t >= director.player.release[1] + 0.1)),
                     ("main", case == Case::Trainer && view == Some(View::Main) && sent && director.player.inside[1] == 0. && line),
-                    ("arrival", case == Case::Win && director.player.shown.len() == 1 && line && director.player.fx.is_none()),
+                    ("arrival", case != Case::Trainer && director.player.shown.len() == 1 && line && director.player.fx.is_none()),
                 ];
                 for (name, now) in stills {
                     if now && (case == Case::Trainer || matches!(name, "rings" | "arrival")) {
