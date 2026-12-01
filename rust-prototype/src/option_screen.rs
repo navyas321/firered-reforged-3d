@@ -454,7 +454,8 @@ mod tests {
         assert!(s.rows.last().unwrap().2);
         // "More below" while rows are hidden below, not at the group's end or in a group that fits.
         assert!(!s.more_below);
-        assert!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below);
+        let advanced = GROUPS[GROUPS.len() - 1].1.len();
+        assert_eq!(shown(change_group(last, 0), |_| true, |_| None, false, &Pad::default()).more_below, advanced > ROWS_SHOWN);
         assert!(!shown(0, |_| true, |_| None, false, &Pad::default()).more_below);
     }
 }
