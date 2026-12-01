@@ -100,37 +100,12 @@ pub(super) const ACTIONS: [KeyCode; 2] = [KeyCode::KeyU, KeyCode::F18];
 /// Rows on screen at once (the ADVANCED group scrolls).
 pub(super) const ROWS_SHOWN: usize = 7;
 
-/// The RULES page's layout (BL-3218): the same rows, values and keys in each; only how they are drawn differs.
-/// A: PRESET in a wide row on top, then one plain list. B: the rules under short headings. C: the list on the left, a
-/// panel for the highlighted rule on the right. This is the one switch (the picture run sets it to take all three).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum RulesLayout {
-    #[default]
-    A,
-    B,
-    C,
-}
-static LAYOUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-pub(super) fn rules_layout() -> RulesLayout {
-    match LAYOUT.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => RulesLayout::B,
-        2 => RulesLayout::C,
-        _ => RulesLayout::A,
-    }
-}
-pub(super) fn set_rules_layout(l: RulesLayout) {
-    LAYOUT.store(l as u8, std::sync::atomic::Ordering::Relaxed);
-}
 /// The group of rows with the PRESET row on top.
 const RULES_GROUP: &str = "RULES";
-/// Rules shown under the PRESET row at once (the rest scrolls): what the page's height holds in each layout.
-fn rules_shown(l: RulesLayout) -> usize {
-    match l {
-        RulesLayout::A | RulesLayout::C => 6,
-        RulesLayout::B => 5,
-    }
-}
-/// The headings of layout B and the rules under each, in the order the rows are in.
+/// Rules shown under the PRESET row at once (the rest scrolls). Six do not fit under the headings: a window of six rules
+/// can carry five headings, and the page's height holds the PRESET row, six rows, four headings and the scroll line.
+pub(super) const RULES_SHOWN: usize = 5;
+/// The headings of the RULES page and the rules under each, in the order the rows are in.
 pub(super) const SECTIONS: [(&str, &[&str]); 5] = [
     ("BATTLES", &["MODERN BATTLES", "EXP. SHARE", "ABILITIES"]),
     ("CATCHING", &["CATCH FORMULA"]),
@@ -255,8 +230,6 @@ pub(super) struct Shown {
     pub more_above: bool,
     /// Which shown rows differ from the shown preset (RULES, BL-3218); set when the screen is drawn.
     pub differs: Vec<bool>,
-    /// The RULES layout the screen was drawn in.
-    pub layout: RulesLayout,
 }
 
 impl Shown {
@@ -289,7 +262,7 @@ fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Op
     let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story)).collect();
     let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
     // RULES keeps its first row (PRESET) on top and scrolls the rules under it; the other groups scroll all their rows.
-    let (pinned, n) = if GROUPS[g].0 == RULES_GROUP { (1, rules_shown(rules_layout())) } else { (0, ROWS_SHOWN) };
+    let (pinned, n) = if GROUPS[g].0 == RULES_GROUP { (1, RULES_SHOWN) } else { (0, ROWS_SHOWN) };
     let top = if cursor < pinned { 0 } else { (cursor - pinned).saturating_sub(n - 1).min((rows.len() - pinned).saturating_sub(n)) };
     let shown_rows = rows
         .iter()
@@ -375,75 +348,27 @@ pub(super) fn special_value(label: &str, battle_set: bool, game_speed: u8, overw
     }
 }
 
-/// The screen's width between its margins: the PRESET row's in layout A and C's two panes together.
-const PAGE_W: f32 = 1280. - 2. * t::MARGIN;
-/// Layout C: the list's width and the panel's (what is left of the page, less the gap between).
-const PANE_LIST_W: f32 = 620.;
-const PANE_GAP: f32 = t::SCREEN_COLUMN_GAP;
-const PANE_PANEL_W: f32 = PAGE_W - PANE_LIST_W - PANE_GAP;
-/// Layout B's heading line.
+/// A heading's line.
 const HEADING_H: f32 = 22.;
 
-/// The rows of one rule, as the layout draws them.
-fn rule_rows(col: &mut ChildSpawnerCommands, kit: &Kit, shown: &Shown, accent: Accent, layout: RulesLayout, from: usize, width: f32) {
+/// The RULES page (BL-3218): PRESET pinned on top, the rules under their headings, the "More above / below" line.
+fn rules_body(col: &mut ChildSpawnerCommands, kit: &Kit, shown: &Shown, accent: Accent) {
+    let preset = shown.rows.first().cloned().unwrap_or_default();
+    parts::list_row_marked(col, kit, Icon::Options, &preset.0, &preset.1, preset.2, accent, t::OPTION_ROW_W, false);
+    col.spawn(Node { height: px(6.), flex_shrink: 0., ..default() });
     let mut section = None;
-    for (k, (name, value, selected)) in shown.rows.iter().enumerate().skip(from) {
-        if layout == RulesLayout::B && section_of(name) != section {
+    for (k, (name, value, selected)) in shown.rows.iter().enumerate().skip(1) {
+        if section_of(name) != section {
             section = section_of(name);
             if let Some(heading) = section {
                 col.spawn(Node { height: px(HEADING_H), flex_shrink: 0., align_items: AlignItems::End, padding: UiRect::left(px(t::PAD_DISC)), ..default() })
                     .with_child(kit.text(t::TAB, heading, t::INK_SOFT));
             }
         }
-        parts::list_row_marked(col, kit, Icon::Options, name, value, *selected, accent, width, shown.differs.get(k).copied().unwrap_or(false));
+        parts::list_row_marked(col, kit, Icon::Options, name, value, *selected, accent, t::OPTION_ROW_W, shown.differs.get(k).copied().unwrap_or(false));
     }
-}
-
-/// The RULES page in the layout chosen: PRESET on top, the rules under it, the "More above / below" line (BL-3218).
-fn rules_body(col: &mut ChildSpawnerCommands, kit: &Kit, shown: &Shown, accent: Accent, layout: RulesLayout) {
-    use firered_native_prototype::core::Rules;
-    let mark = |c: &mut ChildSpawnerCommands| {
-        if let Some(mark) = shown.hidden_mark() {
-            c.spawn(kit.text(t::BODY_SMALL, mark, t::INK_SOFT));
-        }
-    };
-    let preset = shown.rows.first().cloned().unwrap_or_default();
-    let preset_w = match layout {
-        RulesLayout::A | RulesLayout::C => PAGE_W,
-        RulesLayout::B => t::OPTION_ROW_W,
-    };
-    parts::list_row_marked(col, kit, Icon::Options, &preset.0, &preset.1, preset.2, accent, preset_w, false);
-    col.spawn(Node { height: px(6.), flex_shrink: 0., ..default() });
-    match layout {
-        RulesLayout::A | RulesLayout::B => {
-            rule_rows(col, kit, shown, accent, layout, 1, t::OPTION_ROW_W);
-            mark(col);
-        }
-        RulesLayout::C => {
-            col.spawn(Node { column_gap: px(PANE_GAP), align_items: AlignItems::Stretch, ..default() }).with_children(|panes| {
-                panes
-                    .spawn(Node { width: px(PANE_LIST_W), flex_direction: FlexDirection::Column, row_gap: px(t::GAP_DEX_ROWS), ..default() })
-                    .with_children(|list| {
-                        rule_rows(list, kit, shown, accent, layout, 1, PANE_LIST_W);
-                        mark(list);
-                    });
-                let on = shown.rows.iter().find(|r| r.2).map(|r| r.0.clone()).unwrap_or_default();
-                let help = all().find(|r| r.label == on).map(|r| r.help).unwrap_or("");
-                parts::panel(panes, Node { width: px(PANE_PANEL_W), flex_direction: FlexDirection::Column, row_gap: px(10.), padding: UiRect::all(px(t::PANEL_PAD)), ..default() }, |p| {
-                    p.spawn(kit.text(t::CARD_NAME, on.clone(), t::INK));
-                    p.spawn(kit.text(t::BODY, help, t::INK));
-                    for (name, rules) in [("MODERN", Rules::modern()), ("FIRERED ORIGINAL", Rules::firered())] {
-                        // PRESET is not a rule: its panel is its sentence.
-                        if let Some(v) = special_value(&on, false, 1, false, rules).filter(|_| on != "PRESET") {
-                            p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|line| {
-                                line.spawn(kit.text(t::BODY, format!("{name} sets it to"), t::INK_SOFT));
-                                line.spawn(kit.text(t::ROW_COUNT, v, t::INK));
-                            });
-                        }
-                    }
-                });
-            });
-        }
+    if let Some(mark) = shown.hidden_mark() {
+        col.spawn(kit.text(t::BODY_SMALL, mark, t::INK_SOFT));
     }
 }
 
@@ -476,8 +401,6 @@ pub(super) fn draw(
     if at(pad.row).label == "GPU PREPROCESSING" {
         shown.help = help_for(at(pad.row), p.gpu_preprocessing != p.gpu_preprocessing_at_start);
     }
-    let layout = rules_layout();
-    shown.layout = layout;
     shown.differs = shown.rows.iter().map(|(name, _, _)| differs(name, rules)).collect();
     let state = format!("{shown:?}");
     if screen.drawn.as_ref() == Some(&state) {
@@ -510,7 +433,7 @@ pub(super) fn draw(
             })
             .with_children(|col| {
                 if GROUPS[shown.group].0 == RULES_GROUP {
-                    rules_body(col, &kit, &shown, accent, layout);
+                    rules_body(col, &kit, &shown, accent);
                     return;
                 }
                 for (name, value, selected) in &shown.rows {
@@ -662,7 +585,7 @@ mod tests {
         assert_eq!(find(&plast, "AUTOSAVE"), ("AUTOSAVE".to_string(), "OFF".to_string(), true));
         // PRESET stays on top while the rules scroll under it.
         assert_eq!(plast.rows[0].0, "PRESET");
-        assert_eq!(plast.rows.len(), 1 + rules_shown(RulesLayout::A));
+        assert_eq!(plast.rows.len(), 1 + RULES_SHOWN);
         // RB from GAME is RULES' first row; LB from GAME wraps to ADVANCED.
         assert_eq!(change_group(1, 1), 3);
         assert_eq!(group_of(change_group(0, -1)).0, GROUPS.len() - 1);
