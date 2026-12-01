@@ -1188,6 +1188,12 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     g.j['animations'] = []
     written = {}
     for name, (a, _) in clips.items():
+        # One motion under two names (Attack is also ba20_buturi01) is stored once: the second name's channels use the
+        # first one's accessors (BL-3241).
+        twin = written.get(id(a))
+        if twin is not None:
+            g.j['animations'].append(dict(name=name, channels=[dict(c, target=dict(c['target'])) for c in twin[0]], samplers=[dict(s) for s in twin[1]]))
+            continue
         chans, samps = [], []
         fps = float(a['fps'])
         frames = int(a['frames'])
@@ -1229,13 +1235,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                     oa = g.acc(vals, 'VEC3', target=None)
                 samps.append(dict(input=ia, output=oa, interpolation='LINEAR'))
                 chans.append(dict(sampler=len(samps) - 1, target=dict(node=target, path=path)))
-        # One motion under two names (Attack is also ba20_buturi01) is stored once: the second name's channels use the
-        # first one's accessors (BL-3241).
-        twin = written.get(id(a))
-        if twin is not None:
-            chans, samps = [dict(c, target=dict(c['target'])) for c in twin[0]], [dict(s) for s in twin[1]]
-        else:
-            written[id(a)] = (chans, samps)
+        written[id(a)] = (chans, samps)
         g.j['animations'].append(dict(name=name, channels=chans, samplers=samps))
     for k in ('textures', 'images'):
         if not g.j[k]: del g.j[k]
