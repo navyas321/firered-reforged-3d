@@ -120,6 +120,10 @@ pub const BADGE_TEXT: f32 = 0.58;
 /// The badge's height on a party card and in a battle box (its width is `BADGE_ASPECT` times that, whatever the word).
 pub const CARD_BADGE_H: f32 = 22.;
 pub const BATTLE_BADGE_H: f32 = 28.;
+/// One line of the battle box's 22 px text: the badge is centred on it.
+pub const BATTLE_BADGE_LINE: f32 = 26.;
+/// The team chooser's badge (a battle button's row).
+pub const CHOOSER_BADGE_H: f32 = 22.;
 /// Gender chips.
 pub const MALE: Color = Color::srgb_u8(0x2F, 0x7F, 0xD6);
 pub const FEMALE: Color = Color::srgb_u8(0xE0, 0x4F, 0x8A);
@@ -642,6 +646,15 @@ mod tests {
             .map(|(what, fg, bg, style)| format!("{what}: {:.2} at {}", contrast(fg, bg), style.size))
             .collect();
         assert!(bad.is_empty(), "too little contrast: {bad:#?}");
+    }
+
+    /// FireRed's badge letters are white on each fill; a floor of 2.0 so a later colour change cannot quietly make a badge
+    /// unreadable (the letters carry a soft shadow besides).
+    #[test]
+    fn white_letters_stay_readable_on_every_status_badge() {
+        for (name, fill) in [("PSN", STATUS_PSN), ("PAR", STATUS_PAR), ("SLP", STATUS_SLP), ("FRZ", STATUS_FRZ), ("BRN", STATUS_BRN), ("FNT", STATUS_FNT)] {
+            assert!(contrast(STATUS_LETTERS, fill) >= 2.0, "{name}: {:.2}", contrast(STATUS_LETTERS, fill));
+        }
     }
 
     #[test]

@@ -679,7 +679,8 @@ pub(super) struct Log;
 #[derive(Component)]
 pub(super) struct LogBox;
 #[derive(Component)]
-pub(super) struct MonLabel(usize);
+/// A battle box's text: (side, false) the name and level line, (side, true) your own Pokemon's HP line.
+pub(super) struct MonLabel(usize, bool);
 /// Where a battle box's status badge stands, beside its level line: always its full size, so the box and the HP line
 /// stay where they are when a status comes or goes (BL-3224).
 #[derive(Component)]
@@ -755,7 +756,11 @@ fn battle_button(row: &mut ChildSpawnerCommands, action: Action, label: &str) {
                 BorderRadius::all(px(t::GLYPH / 2.)),
             ))
             .with_child((KeyText(action), Text::new(""), TextFont { font_size: 14., ..default() }, TextColor(t::INK)));
-        button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: 18., ..default() }, TextColor(t::BATTLE_INK)));
+        button.spawn((ButtonLabel(action), ButtonSpoken::default(), Text::new(label), TextFont { font_size: 18., ..default() }, TextColor(super::ui_tokens::BATTLE_INK)));
+        // The team chooser's status badge (BL-3224), after the words; slots 2 and up of the badge slots.
+        if let Action::Slot(s) = action {
+            button.spawn((BadgeSlot(2 + s), Node { width: px(super::ui_tokens::CHOOSER_BADGE_H * super::ui_tokens::BADGE_ASPECT), height: px(super::ui_tokens::CHOOSER_BADGE_H), flex_shrink: 0., align_items: AlignItems::Center, ..default() }));
+        }
     });
 }
 pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
@@ -772,9 +777,16 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                 row.spawn((Node{width:percent(50),padding:UiRect::all(px(16)),column_gap:px(16),align_items:AlignItems::Center,..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_FILL),BorderRadius::all(px(super::ui_tokens::BATTLE_CARD_RADIUS)))).with_children(|card| {
                     card.spawn((MonImage(index),ImageNode::new(server.load(format!("battle/{name}.png"))),Node{width:px(192),height:px(192),..default()}));
                     card.spawn(Node{flex_direction:FlexDirection::Column,flex_grow:1.,row_gap:px(12),..default()}).with_children(|info| {
-                        info.spawn(Node{column_gap:px(10),align_items:AlignItems::FlexStart,..default()}).with_children(|line| {
-                            line.spawn((MonLabel(index),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
-                            line.spawn((BadgeSlot(index),Node{width:px(super::ui_tokens::BATTLE_BADGE_H*super::ui_tokens::BADGE_ASPECT),height:px(super::ui_tokens::BATTLE_BADGE_H),margin:UiRect::top(px(2)),flex_shrink:0.,..default()}));
+                        // The text lines stand as one block, as the one text did before (no gap); the badge sits right after
+                        // "Lv. N" in a slot with no height of its own, so the box is exactly as tall as with the text alone.
+                        info.spawn(Node{flex_direction:FlexDirection::Column,..default()}).with_children(|lines| {
+                            lines.spawn(Node{column_gap:px(10),align_items:AlignItems::FlexStart,..default()}).with_children(|line| {
+                                line.spawn((MonLabel(index,false),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                                line.spawn((BadgeSlot(index),Node{width:px(super::ui_tokens::BATTLE_BADGE_H*super::ui_tokens::BADGE_ASPECT),height:px(0),margin:UiRect::top(px(super::ui_tokens::BATTLE_BADGE_LINE/2.)),flex_shrink:0.,align_items:AlignItems::Center,..default()}));
+                            });
+                            if index == 0 {
+                                lines.spawn((MonLabel(index,true),Text::new(""),TextFont{font_size:22.,..default()},TextColor(super::ui_tokens::BATTLE_CARD_INK)));
+                            }
                         });
                         info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
                             track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(super::ui_tokens::HP_OK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
@@ -1097,7 +1109,7 @@ pub(super) fn draw(
         Query<(&KeyText, &mut Text), (Without<ButtonLabel>, Without<MonLabel>, Without<Log>, Without<Status>, Without<Header>, Without<Subtitle>)>,
         Query<(&KeyCap, &mut Node), (Without<Button>, Without<Panel>, Without<HpBar>, Without<SlotRow>, Without<ActionRow>, Without<LearnRow>, Without<BagRow>)>,
         // The status badges (BL-3224): the slots, and what each shows now.
-        (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; 2]>, Query<(Entity, &BadgeSlot)>),
+        (Commands, Res<super::ui_tokens::Fonts>, Local<[Option<Option<&'static str>>; 8]>, Query<(Entity, &BadgeSlot)>),
     ),
     mut buttons: Query<
         (&ButtonLabel, &mut Text, &mut TextColor, &mut ButtonSpoken),
@@ -1309,20 +1321,22 @@ pub(super) fn draw(
     };
     for (label, mut text) in &mut labels {
         let (name, level, hp, max, _) = shown(label.0);
-        text.0 = if label.0 == 0 {
-            format!("{name}  Lv. {level}\nHP  {hp} / {max}")
-        } else {
-            format!("{name}  Lv. {level}")
-        };
+        text.0 = if label.1 { format!("HP  {hp} / {max}") } else { format!("{name}  Lv. {level}") };
     }
     // The status shows as a badge in its slot (the one part the menus' cards use), drawn again only when it changes.
     for (slot_entity, slot) in &badge_slots {
-        let want = shown(slot.0).4;
+        // Slots 0 and 1 are the battle boxes; 2 and up the team chooser's rows (a fainted one is FNT, not a word).
+        let want = if slot.0 < 2 {
+            shown(slot.0).4
+        } else {
+            session.state.party.get(slot.0 - 2).and_then(|m| if m.hp == 0 { Some("FNT") } else { firered_native_prototype::battle::status_label_of(m.status) })
+        };
+        let height = if slot.0 < 2 { super::ui_tokens::BATTLE_BADGE_H } else { super::ui_tokens::CHOOSER_BADGE_H };
         if badge_shown[slot.0] != Some(want) {
             badge_shown[slot.0] = Some(want);
             commands.entity(slot_entity).despawn_related::<Children>();
             if let Some(word) = want {
-                commands.entity(slot_entity).with_children(|c| super::ui_parts::status_badge(c, &fonts, word, super::ui_tokens::BATTLE_BADGE_H));
+                commands.entity(slot_entity).with_children(|c| super::ui_parts::status_badge(c, &fonts, word, height));
             }
         }
     }
@@ -1479,7 +1493,8 @@ pub(super) fn draw(
                     keys.push((label.0, String::new()));
                     continue;
                 };
-                let health = if m.hp == 0 { "fainted".to_string() } else { format!("HP {}/{}", m.hp, m.stats[0]) };
+                // A status or a faint is the badge beside the row's words (below), not a word.
+                let health = format!("HP {}/{}", m.hp, m.stats[0]);
                 // The one in battle and fainted ones cannot be picked (an item can go to any of them).
                 if picking.as_ref().is_some_and(|t| t.item.is_some()) {
                     if picking.as_ref().is_some_and(|t| t.cursor == slot) {
