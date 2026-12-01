@@ -201,8 +201,9 @@ pub(super) fn ball_key(ball: u16) -> &'static str {
 }
 /// The clips the importer gives every ball model, by name (tools/letsgo/import_letsgo_balls.py BALL_CLIPS).
 pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1", "Rock2", "Rock3", "Close", "Click", "Wait"];
-/// The ball model is 8.5 cm across at its own size; the stage draws it as large as the drawn ball was (radius 0.12).
-const BALL_SCALE: f32 = 3.0;
+/// The ball model is 8.5 cm across at its own size (its bounding box is 2 x 0.0423 m): the stage draws it at that size,
+/// in the metres the people and the Pokemon stand in, never larger "to be seen". The one place a ball's size is set.
+const BALL_SCALE: f32 = 1.0;
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
 const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
 
@@ -307,6 +308,9 @@ pub(super) fn ball_model(
             };
             (i, t)
         });
+        // With no clip asked (in the hand, in flight) the ball is CLOSED: the Open clip at its first frame. Bevy leaves
+        // a stopped clip's last pose on the bones, so a ball used before came back open (BL-3236 point 6).
+        let want = want.or(Some((1, 0.)));
         match want {
             Some((i, t)) => {
                 if clips.current != Some(i) {
@@ -360,7 +364,9 @@ pub(super) fn ball(
         // A trainer's ball: in its hand until the throw lets it go, from the hand's place at that moment to the Pokemon's
         // spot, and back to the hand when the Pokemon is recalled.
         Ball::Held => {
-            t.translation = hand_or_reach(&hands, side);
+            // The hand that holds it: the thrower's (a catch's ball leaves the player's hand while the Pokemon it is thrown
+            // at is on the other side).
+            t.translation = hand_or_reach(&hands, director.player.ball_hand.unwrap_or(side));
             t.rotation = Quat::IDENTITY;
             t.scale = Vec3::ONE;
         }
@@ -439,7 +445,7 @@ pub(super) fn update(
         let white = materials.add(StandardMaterial { base_color: Color::srgb_u8(240, 240, 236), perceptual_roughness: 0.5, ..default() });
         let dark = materials.add(StandardMaterial { base_color: Color::srgb_u8(30, 30, 30), ..default() });
         c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
-            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(0.12))), MeshMaterial3d(red)));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))), MeshMaterial3d(red)));
             // The white lower half: a slightly larger flattened sphere below the middle.
             b.spawn((Mesh3d(meshes.add(Sphere::new(0.121))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
             b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123, 0.018))), MeshMaterial3d(dark.clone())));
