@@ -42,6 +42,13 @@ pub const NO_SPAWN_SECS: f32 = 3.0;
 pub const LIFETIME: (f32, f32) = (40.0, 70.0);
 /// Seconds of idling between steps.
 pub const PAUSE: (f32, f32) = (0.5, 2.5);
+/// A step onto plain ground beside the grass is taken one time in this many (BL-3216; this design's own number:
+/// Let's Go's wandering table has no field names in the project's files).
+pub const OUT_ODDS: u32 = 8;
+/// Never more than this many steps from the patch a Pokemon came from.
+pub const OUT_REACH: u8 = 2;
+/// At most this many pauses outside the grass, the walk back included, unless it has noticed the player.
+pub const OUT_PAUSES: u8 = 3;
 
 /// A small private generator (xorshift32) for spawning and wandering.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -241,6 +248,10 @@ pub struct Roamer {
     /// How it gets around.
     pub movement: Movement,
     noticed: bool,
+    /// The patch it came from (set at its first step when it was placed): its count and its reach are that patch's.
+    home: Option<usize>,
+    /// Pauses spent in a row outside the grass.
+    away: u8,
 }
 
 impl Roamer {
@@ -464,21 +475,12 @@ impl RoamState {
                         r.timer -= dt;
                         if r.timer <= 0. {
                             r.timer = self.rng.range(PAUSE.0, PAUSE.1);
-                            let dirs = [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)];
-                            let d = dirs[self.rng.next() as usize % 4];
-                            if r.movement.speed().is_some() {
-                                let next = r.cell.offset(d);
-                                let free = eligible(ctx.map, next)
-                                    && !(ctx.blocked)(next)
-                                    && !self.occupied(next, id)
-                                    && !ctx.map.warps.iter().any(|w| w.at == next)
-                                    && ctx.map.elevation(next) == ctx.map.elevation(r.cell);
-                                if free {
-                                    r.from = r.cell;
-                                    r.cell = next;
-                                    r.progress = 0.;
-                                    r.phase = Phase::Wander;
-                                }
+                            let (d, step) = self.pick_step(&mut r, ctx);
+                            if let Some(next) = step {
+                                r.from = r.cell;
+                                r.cell = next;
+                                r.progress = 0.;
+                                r.phase = Phase::Wander;
                             }
                             r.facing = d;
                         }
@@ -491,6 +493,103 @@ impl RoamState {
             self.roamers.retain(|r| r.id != id);
             events.push(RoamEvent::Left(id));
         }
+    }
+
+    /// Whether `from` -> `to` is a step this Pokemon may take, whoever stands there aside: onto the grass of its own
+    /// patch (as it always could), or, rarely chosen, onto plain ground beside it that does not plug a way (BL-3216).
+    fn step_kind(&self, ctx: &RoamCtx, from: Cell, to: Cell, home: Option<usize>) -> StepKind {
+        let map = ctx.map;
+        if map.elevation(to) != map.elevation(from) || map.warps.iter().any(|w| w.at == to) {
+            return StepKind::No;
+        }
+        if eligible(map, to) {
+            return if home.is_none_or(|h| self.grounds.patch_of.get(&to) == Some(&h)) { StepKind::Grass } else { StepKind::No };
+        }
+        if home.is_some() && plain_ground(map, to) && keeps_way_open(map, from, to) { StepKind::Out } else { StepKind::No }
+    }
+
+    /// Steps from `c` back to the grass of `home`, within [`OUT_REACH`] (0 on the grass); None when too far.
+    fn steps_home(&self, ctx: &RoamCtx, home: usize, c: Cell) -> Option<u8> {
+        if self.grounds.patch_of.get(&c) == Some(&home) {
+            return Some(0);
+        }
+        let mut frontier = vec![c];
+        for depth in 1..=OUT_REACH {
+            let mut next = Vec::new();
+            for &x in &frontier {
+                for d in DIRS {
+                    let y = x.offset(d);
+                    match self.step_kind(ctx, x, y, Some(home)) {
+                        StepKind::Grass => return Some(depth),
+                        StepKind::Out => next.push(y),
+                        StepKind::No => {}
+                    }
+                }
+            }
+            frontier = next;
+        }
+        None
+    }
+
+    /// The direction a Pokemon turns to at the end of a pause and the cell it steps to, if any. On the grass:
+    /// as before, and a step onto plain ground beside it is taken one time in [`OUT_ODDS`], within [`OUT_REACH`] of
+    /// its patch. Outside: after [`OUT_PAUSES`] pauses (the walk back included) it goes back the shortest way,
+    /// unless it has noticed the player.
+    fn pick_step(&mut self, r: &mut Roamer, ctx: &RoamCtx) -> (Cell, Option<Cell>) {
+        let first = DIRS[self.rng.next() as usize % 4];
+        if r.movement.speed().is_none() {
+            return (first, None);
+        }
+        let home = r.home.or_else(|| self.grounds.patch_of.get(&r.cell).copied());
+        r.home = home;
+        let id = r.id;
+        let free = |s: &Self, next: Cell| !(ctx.blocked)(next) && !s.occupied(next, id);
+        let on_grass = home.is_none() || self.grounds.patch_of.get(&r.cell) == home.as_ref();
+        let mut here = 0;
+        if on_grass {
+            r.away = 0;
+        } else {
+            r.away = r.away.saturating_add(1);
+            let h = home.unwrap_or_default();
+            here = self.steps_home(ctx, h, r.cell).unwrap_or(OUT_REACH + 1);
+            if !r.noticed && r.away + here > OUT_PAUSES {
+                // Back by the shortest way: the neighbour nearest the grass.
+                let mut best: Option<(u8, Cell, Cell)> = None;
+                for d in DIRS {
+                    let n = r.cell.offset(d);
+                    let left = match self.step_kind(ctx, r.cell, n, Some(h)) {
+                        StepKind::Grass => 0,
+                        StepKind::Out => self.steps_home(ctx, h, n).unwrap_or(u8::MAX),
+                        StepKind::No => continue,
+                    };
+                    if left != u8::MAX && free(self, n) && best.is_none_or(|(b, ..)| left < b) {
+                        best = Some((left, d, n));
+                    }
+                }
+                return best.map_or((first, None), |(_, d, n)| (d, Some(n)));
+            }
+        }
+        for attempt in 0..4 {
+            let d = if attempt == 0 { first } else { DIRS[self.rng.next() as usize % 4] };
+            let next = r.cell.offset(d);
+            if !free(self, next) {
+                return (d, None);
+            }
+            match self.step_kind(ctx, r.cell, next, home) {
+                StepKind::No => return (d, None),
+                StepKind::Grass => return (d, Some(next)),
+                StepKind::Out => {
+                    let h = home.unwrap_or_default();
+                    let Some(there) = self.steps_home(ctx, h, next).filter(|&k| k >= 1) else { return (d, None) };
+                    // Further out only while the pauses left still cover the walk back.
+                    let room = r.noticed || there <= here || r.away + here + 1 <= OUT_PAUSES;
+                    if room && self.rng.next() % OUT_ODDS == 0 {
+                        return (d, Some(next));
+                    }
+                }
+            }
+        }
+        (first, None)
     }
 
     /// The land encounter rate of this map (21 when it has none).
@@ -514,7 +613,7 @@ impl RoamState {
     }
 
     fn in_patch(&self, patch: usize) -> usize {
-        self.roamers.iter().filter(|r| self.grounds.patch_of.get(&r.cell) == Some(&patch)).count()
+        self.roamers.iter().filter(|r| r.home.or_else(|| self.grounds.patch_of.get(&r.cell).copied()) == Some(patch)).count()
     }
 
     /// On entering a map or when a patch first comes into the active area: half of the new budget at once
@@ -608,6 +707,8 @@ impl RoamState {
             lifetime,
             movement,
             noticed: false,
+            home: self.grounds.patch_of.get(&c).copied(),
+            away: 0,
         });
         events.push(RoamEvent::Spawned(id));
     }
@@ -630,9 +731,37 @@ impl RoamState {
             lifetime: 999.,
             movement,
             noticed: false,
+            home: None,
+            away: 0,
         });
         id
     }
+}
+
+const DIRS: [Cell; 4] = [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StepKind {
+    No,
+    /// Onto the grass of its own patch.
+    Grass,
+    /// Onto plain ground beside it.
+    Out,
+}
+
+/// Plain ground a Pokemon may wander onto beside its grass: walkable, not a warp or the cell in front of one
+/// (a door's doorstep), not a ledge, an arrow tile, a door or stairs, not water (BL-3216).
+pub fn plain_ground(map: &Map, c: Cell) -> bool {
+    let b = map.behavior(c);
+    map.walkable(c)
+        && !map.warps.iter().any(|w| (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1)
+        && !matches!(b, 0x10..=0x1b | 0x30..=0x3b | 0x50..=0x53 | 0x60..=0x6f)
+}
+
+/// Stepping from `from` onto `to` does not plug a one-cell-wide way: walkable ground on at least two of the
+/// other three sides of `to`.
+fn keeps_way_open(map: &Map, from: Cell, to: Cell) -> bool {
+    DIRS.iter().filter(|&&d| to.offset(d) != from && map.terrain_walkable(to.offset(d))).count() >= 2
 }
 
 fn toward(from: Cell, to: Cell) -> Cell {
@@ -758,9 +887,10 @@ mod tests {
                     let n = st.roamers.iter().filter(|r| g.patch_of.get(&r.cell) == Some(&p)).count();
                     let own = patch_budget(size, 21);
                     assert!(n <= own, "{map_id} patch {p}: {n} > {own}");
-                    // A roaming Pokémon never leaves its patch (patches are separate areas of ground).
+                    // A roaming Pokémon never goes into another patch (patches are separate areas of ground); it may
+                    // be coming back from the plain ground beside its own (BL-3216).
                     for r in st.roamers.iter().filter(|r| g.patch_of.get(&r.cell) == Some(&p)) {
-                        assert_eq!(g.patch_of.get(&r.from), Some(&p), "{map_id}: left its patch");
+                        assert!(g.patch_of.get(&r.from) == Some(&p) || !eligible(map, r.from), "{map_id}: came from another patch");
                     }
                 }
             }
@@ -788,10 +918,92 @@ mod tests {
                 }
                 for r in &st.roamers {
                     for c in [r.from, r.cell] {
-                        assert!(eligible(map, c), "{map_id}: {:?} not eligible", c);
+                        // On the grass, or (rarely, BL-3216) on plain ground beside it.
+                        assert!(eligible(map, c) || plain_ground(map, c), "{map_id}: {:?} neither grass nor plain ground", c);
                         assert!(!map.warps.iter().any(|w| w.at == c), "{map_id}: on a warp");
                     }
                     assert!(st.roamers.iter().filter(|o| o.cell == r.cell).count() == 1, "{map_id}: two on {:?}", r.cell);
+                }
+            }
+        }
+    }
+
+    // BL-3216: through the real move step, on a 6 x 6 patch with plain ground round it and a one-cell way out of the
+    // plain ground on the east side: a Pokemon is sometimes, rarely, outside the grass; never more than 2 steps
+    // out, never on the way, never out for more than 3 pauses in a row, and never appears outside.
+    #[test]
+    fn a_wild_pokemon_now_and_then_steps_a_little_way_out_of_its_grass() {
+        let on_patch = |c: Cell| (3..=8).contains(&c.0) && (3..=8).contains(&c.1);
+        let mut map = Map::test_grid(12, 12, on_patch);
+        for y in 0..12usize {
+            for x in 9..12usize {
+                if y != 5 {
+                    map.cells[y * 12 + x] |= 0x0c00; // walls east of the patch, but the way along row 5
+                }
+            }
+        }
+        let table = Data::source().encounters["route1"].land.clone();
+        let ctx = |player: Cell, can_battle: bool| RoamCtx {
+            map_id: "test",
+            map: &map,
+            table: table.as_ref(),
+            roamable: true,
+            enabled: true,
+            frozen: false,
+            player_pos: [player.0 as f32, player.1 as f32],
+            player_cell: player,
+            can_battle,
+            repel_lead_level: None,
+            rate_factor: 1.,
+            movement_of: &walk,
+            blocked: &nobody,
+            ready: &|_| true,
+        };
+        // Placed ones, the player far off (nothing is noticed): every pause is looked at.
+        let far = ctx(Cell(17, 5), false);
+        let (mut pauses, mut out_pauses, mut worst_run) = (0u32, 0u32, 0u8);
+        for seed in 1..=8 {
+            let mut st = RoamState::new(seed);
+            st.tick(DT, &far);
+            let id = st.place("Pidgey", 3, Cell(5, 5), Movement::Walk(1.5));
+            let (mut was_pause, mut run) = (false, 0u8);
+            for _ in 0..60 * 900 {
+                st.tick(DT, &far);
+                let r = st.get(id).unwrap();
+                let pausing = r.phase == Phase::Pause;
+                if pausing && !was_pause {
+                    pauses += 1;
+                    let c = r.cell;
+                    if on_patch(c) {
+                        run = 0;
+                    } else {
+                        out_pauses += 1;
+                        run += 1;
+                        worst_run = worst_run.max(run);
+                        let reach = (3 - c.0).max(0).max(c.0 - 8) + (3 - c.1).max(0).max(c.1 - 8);
+                        assert!(reach <= OUT_REACH as i32, "seed {seed}: {c:?} is {reach} steps out");
+                        assert!(c.0 < 9, "seed {seed}: on the way east {c:?}");
+                        assert!(plain_ground(&map, c));
+                    }
+                }
+                was_pause = pausing;
+            }
+        }
+        eprintln!("BL-3216 outside {out_pauses} of {pauses} pauses, longest run {worst_run}");
+        assert!(out_pauses > 0, "never went out");
+        assert!(out_pauses * 5 < pauses, "outside too often: {out_pauses} of {pauses}");
+        assert!(worst_run <= OUT_PAUSES, "out for {worst_run} pauses in a row");
+        // Spawning: always on the grass, outside or not.
+        let near = ctx(Cell(11, 11), true);
+        for seed in 1..=4 {
+            let mut st = RoamState::new(seed);
+            for _ in 0..60 * 300 {
+                for e in st.tick(DT, &near) {
+                    match e {
+                        RoamEvent::Spawned(id) => assert!(eligible(&map, st.get(id).unwrap().cell), "appeared outside the grass"),
+                        RoamEvent::Contact(id) => st.battle_finished(id),
+                        _ => {}
+                    }
                 }
             }
         }

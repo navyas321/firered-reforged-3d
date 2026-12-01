@@ -327,7 +327,8 @@ pub(super) fn check(
             {
                 sm.wandered_unready += 1;
             }
-            if !roam::eligible(map, r.cell) || !roam::eligible(map, r.from) {
+            let ok = |c| roam::eligible(map, c) || roam::plain_ground(map, c); // plain ground beside the grass too (BL-3216)
+            if !ok(r.cell) || !ok(r.from) {
                 sm.bad_ground.push(format!("{} at {:?}", r.species, r.cell));
             }
             if r.moving() {
