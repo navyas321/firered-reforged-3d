@@ -628,6 +628,29 @@ class Model:
                     if j not in joined and ob[0] >= b[0] - 5 and ob[1] <= b[1] + 5 and ob[2] >= b[2] - 5 and ob[3] <= b[3] + 5:
                         members.append(j)
                         joined.add(j)
+                if contain:
+                    # RC-26: a piece goes with what it stands on, and a support with what stands on it: lumps that touch the
+                    # group's lumps from above or below (a monitor on its desk, a desk's legs under its top, books on a shelf)
+                    # are one piece with them, for placing and for the footprint. A group that then no longer fits its cells
+                    # is not taken.
+                    ys = self.lump_ys(bone)
+                    grew = True
+                    while grew:
+                        grew = False
+                        for j, ob in enumerate(boxes):
+                            if j in joined:
+                                continue
+                            for m in members:
+                                mb, my, jy = boxes[m], ys[m], ys[j]
+                                if (mb[0] < ob[1] and ob[0] < mb[1] and mb[2] < ob[3] and ob[2] < mb[3] and my[0] != jy[0]
+                                        and (abs(my[0] - jy[1]) <= 15 or abs(jy[0] - my[1]) <= 15)):
+                                    members.append(j)
+                                    joined.add(j)
+                                    grew = True
+                                    break
+                    b = [min(boxes[m][0] for m in members), max(boxes[m][1] for m in members), min(boxes[m][2] for m in members), max(boxes[m][3] for m in members)]
+                    if b[1] - b[0] > wmax or b[3] - b[2] > dmax:
+                        continue
                 found.append((frozenset(members), b))
         # The fullest first: outline times height (a rock, not the flat rubble at its foot).
         tops = self.lump_tops(bone)
@@ -644,6 +667,13 @@ class Model:
                 break
         self.splits[key] = ids
         return ids
+
+    def lump_ys(self, bone):
+        """The lowest and highest point of each of the part's lumps."""
+        key = ("ys", bone)
+        if key not in self.near_cache:
+            self.near_cache[key] = [(min(t[2][0][v][1] for t in tris for v in t[1]), max(t[2][0][v][1] for t in tris for v in t[1])) for _, tris in self.lumps(bone)]
+        return self.near_cache[key]
 
     def lump_tops(self, bone):
         """The highest point of each of the part's lumps."""
