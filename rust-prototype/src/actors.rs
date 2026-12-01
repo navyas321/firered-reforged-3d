@@ -767,6 +767,21 @@ impl Actors {
                 _ => (display(a.at, a.task.as_ref()), a.facing),
             })
     }
+    /// The pace (tiles a second) of the step this person is taking, from its own step's length and ticks (FireRed's
+    /// movement: 16 ticks a tile walking, 32 slowly, 8 and 4 quickly, a far jump two tiles in 32), None when it takes no
+    /// step between two cells (it stands, or walks in place).
+    pub fn pace(&self, id: u16) -> Option<f32> {
+        let a = self.actors.iter().find(|a| a.object.local_id == id && a.present && a.visible)?;
+        match (&a.walk.step, &a.task) {
+            (Some(s), None) => step_pace(s.from, s.to, s.duration),
+            (_, Some(t)) if t.remaining > 0 => step_pace(t.from, t.to, t.duration),
+            _ => None,
+        }
+    }
+    /// The same for the player while a script walks him.
+    pub fn player_pace(&self) -> Option<f32> {
+        self.player.as_ref().filter(|t| t.remaining > 0).and_then(|t| step_pace(t.from, t.to, t.duration))
+    }
     pub fn player_display(&self, game: &Game) -> Option<[f32; 2]> {
         self.player
             .as_ref()
@@ -860,6 +875,10 @@ fn emote_starts(t: &mut Task, data: &Scripts) -> Result<bool, String> {
 
 fn seed(map: &str) -> u32 {
     map.bytes().fold(0x9e37_79b9u32, |h, b| h.rotate_left(5) ^ u32::from(b)).max(1)
+}
+fn step_pace(from: Cell, to: Cell, duration: u16) -> Option<f32> {
+    let tiles = ((to.0 - from.0) as f32).hypot((to.1 - from.1) as f32);
+    (tiles > 0. && duration > 0).then(|| crate::gait::step_pace(tiles, duration))
 }
 fn between(from: Cell, to: Cell, remaining: u16, duration: u16) -> [f32; 2] {
     let p = 1. - f32::from(remaining) / f32::from(duration.max(1));

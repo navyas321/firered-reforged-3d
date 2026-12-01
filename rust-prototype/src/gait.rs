@@ -1,0 +1,233 @@
+//! How a model's Walk and Run clips are chosen and played while it moves in the field (BL-3183).
+//!
+//! One clip for one kind of movement: it is chosen when the movement starts, from the model's own stride speeds (the
+//! speed at which the ground must pass under the model for a planted foot to stay where it is, measured by the
+//! importer from the made clips, tools/letsgo/stride_speed.py) and the movement's own pace (FireRed's step: 16 ticks
+//! a tile for a walk, 8 for a run, 32 for a slow one; a roaming Pokemon's own roam speed), and kept until the
+//! movement ends. The playback rate is the pace over the stride speed, so a planted foot stands. Nothing here reads a
+//! speed measured from the drawn position, so nothing swaps in the middle of a step.
+
+/// FireRed's ticks a second (the GBA's 59.7275 Hz): a step of N ticks over one tile has the pace TICKS_HZ / N.
+pub const TICKS_HZ: f32 = crate::TICK_HZ as f32;
+/// The playback rates a clip is played at without a word; the rate the other clip would need decides first.
+pub const RATE_LO: f32 = 0.6;
+pub const RATE_HI: f32 = 2.5;
+/// When neither clip is inside RATE_LO..=RATE_HI the nearer is used at its true rate, up to this and down to RATE_FLOOR
+/// (the tool's report lists those models: tools/letsgo/stride_report.py).
+pub const RATE_EDGE: f32 = 3.0;
+pub const RATE_FLOOR: f32 = 0.25;
+/// A movement that has stopped being seen for this long (seconds) has ended: a frame between two simulation ticks, or
+/// the one tick between two tile steps, is not a stop.
+pub const GRACE_S: f32 = 0.06;
+
+/// The pace (tiles a second) of a step of `ticks` ticks over `tiles` tiles.
+pub fn step_pace(tiles: f32, ticks: u16) -> f32 {
+    if ticks == 0 {
+        0.
+    } else {
+        tiles * TICKS_HZ / f32::from(ticks)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Choice {
+    /// 1 Walk or 2 Run (the clips' places in the model's motions).
+    pub clip: usize,
+    pub rate: f32,
+    /// Neither clip was inside the usual rates (RATE_LO..=RATE_HI): the nearer plays at its true rate.
+    pub listed: bool,
+}
+
+/// The clip a movement at `pace` plays, from `stride` ([Idle, Walk, Run] stride speeds, 0 = none): of the clips whose
+/// rate is inside RATE_LO..=RATE_HI the one nearest rate 1; none inside: the nearest at its true rate, kept between
+/// RATE_FLOOR and RATE_EDGE. A model that has no stride speed at all plays Walk at rate 1 (as it always did).
+pub fn choose(stride: [f32; 3], pace: f32) -> Choice {
+    let pace = if pace.is_finite() && pace > 0. { pace } else { TICKS_HZ / 16. };
+    let cands: Vec<(usize, f32)> = [1usize, 2].into_iter().filter(|c| stride[*c] > 0.).map(|c| (c, pace / stride[c])).collect();
+    let nearest = |it: &[(usize, f32)]| it.iter().copied().min_by(|a, b| a.1.ln().abs().total_cmp(&b.1.ln().abs()));
+    let inside: Vec<(usize, f32)> = cands.iter().copied().filter(|(_, r)| (RATE_LO..=RATE_HI).contains(r)).collect();
+    if let Some((clip, rate)) = nearest(&inside) {
+        return Choice { clip, rate, listed: false };
+    }
+    match nearest(&cands) {
+        Some((clip, rate)) => Choice { clip, rate: rate.clamp(RATE_FLOOR, RATE_EDGE), listed: true },
+        None => Choice { clip: 1, rate: 1., listed: false },
+    }
+}
+
+/// While a movement goes on the clip it plays is kept as long as its rate is inside RATE_LO..=RATE_HI and not much
+/// further from 1 than the other clip's would be (a stick tilted a little more or less does not swap the clip; the
+/// player's walk becoming his run does, because the other clip is then the one that suits).
+pub fn keep_or_choose(stride: [f32; 3], pace: f32, playing: Option<usize>) -> Choice {
+    let best = choose(stride, pace);
+    if let Some(clip) = playing.filter(|c| (1..=2).contains(c) && stride[*c] > 0.) {
+        let rate = pace / stride[clip];
+        if rate.is_finite() && (RATE_LO..=RATE_HI).contains(&rate) && (best.listed || rate.ln().abs() <= best.rate.ln().abs() + KEEP_MARGIN) {
+            return Choice { clip, rate, listed: false };
+        }
+    }
+    best
+}
+/// How much further from rate 1 (as a natural logarithm: 0.26 is a factor of 1.3) the clip being played may be than the
+/// other before the other is taken.
+const KEEP_MARGIN: f32 = 0.26;
+
+/// What one model plays while it moves: Idle (0), Walk (1) or Run (2) at a rate, chosen once for a movement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mover {
+    pub clip: usize,
+    pub rate: f32,
+    pace: f32,
+    quiet: f32,
+}
+
+impl Default for Mover {
+    fn default() -> Self {
+        Self { clip: 0, rate: 1., pace: 0., quiet: f32::MAX }
+    }
+}
+
+impl Mover {
+    /// One frame of `dt` seconds. `going`: the model's drawn position is moving by the game's own movement (not a
+    /// warp). `pace`: that movement's pace (None: not known, the last one stands, else a walking step's). Returns
+    /// whether the clip changed (Idle to Walk or Run, Walk and Run, or back to Idle).
+    pub fn advance(&mut self, dt: f32, going: bool, pace: Option<f32>, stride: [f32; 3]) -> bool {
+        self.quiet = if going { 0. } else { self.quiet + dt.max(0.) };
+        let before = self.clip;
+        if self.quiet >= GRACE_S {
+            *self = Self { quiet: self.quiet, ..Self::default() };
+            return before != 0;
+        }
+        match pace.filter(|p| p.is_finite() && *p > 0.05) {
+            Some(p) => self.pace = p,
+            None if self.pace <= 0. => self.pace = TICKS_HZ / 16.,
+            None => {}
+        }
+        let c = keep_or_choose(stride, self.pace, (self.clip != 0).then_some(self.clip));
+        self.clip = c.clip;
+        self.rate = c.rate;
+        before != self.clip
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RED: [f32; 3] = [0., 1.125, 4.76];
+
+    #[test]
+    fn a_walking_step_of_firered_plays_the_clip_whose_rate_is_inside_the_range() {
+        // 16 ticks a tile: Walk would need 3.3, Run 0.78.
+        let c = choose(RED, step_pace(1., 16));
+        assert_eq!(c.clip, 2);
+        assert!((c.rate - 0.78).abs() < 0.01 && !c.listed);
+        // 32 ticks a tile (a slow walk): Walk 1.66, Run 0.39 -> Walk.
+        assert_eq!(choose(RED, step_pace(1., 32)).clip, 1);
+        // 8 ticks: Run at 1.57.
+        let c = choose(RED, step_pace(1., 8));
+        assert_eq!((c.clip, c.listed), (2, false));
+    }
+
+    #[test]
+    fn neither_clip_inside_plays_the_nearer_at_its_true_rate_and_is_listed() {
+        let c = choose([0., 1.0, 8.0], 3.73); // Walk 3.73, Run 0.47
+        assert_eq!(c.clip, 2);
+        assert!(c.listed && (c.rate - 0.466).abs() < 0.01, "{c:?}");
+        let c = choose([0., 0.2, 0.4], 1.5); // 7.5 and 3.75: capped at the edge
+        assert!(c.listed && c.rate == RATE_EDGE && c.clip == 2, "{c:?}");
+    }
+
+    #[test]
+    fn a_model_without_stride_speeds_plays_walk_at_rate_one_and_nothing_divides_by_zero() {
+        assert_eq!(choose([0.; 3], 3.7), Choice { clip: 1, rate: 1., listed: false });
+        assert_eq!(choose(RED, 0.).clip, 2);
+        assert!(choose([0., 0., 1.0], f32::NAN).rate.is_finite());
+    }
+
+    /// A person's three tile steps in a row (16 ticks each, the frames between the simulation's ticks drawn too): one
+    /// Run clip the whole way, never restarted or swapped, then Idle after the grace.
+    #[test]
+    fn three_steps_in_a_row_are_one_clip_and_the_player_changes_only_with_his_running_state() {
+        let mut m = Mover::default();
+        let dt = 1. / 144.;
+        let mut changes = Vec::new();
+        let mut t = 0.;
+        // 3 steps = 48 ticks = 0.8 s of moving; frames between ticks have no new position.
+        while t < 0.8 {
+            let tick_frame = ((t * TICKS_HZ) as u32) != (((t - dt).max(0.) * TICKS_HZ) as u32);
+            if m.advance(dt, tick_frame || t < dt, Some(step_pace(1., 16)), RED) {
+                changes.push((t, m.clip));
+            }
+            t += dt;
+        }
+        assert_eq!(changes.len(), 1, "one start and no swap: {changes:?}");
+        assert_eq!(m.clip, 2);
+        let mut stopped = None;
+        for i in 0..40 {
+            if m.advance(dt, false, None, RED) {
+                stopped = Some(i);
+            }
+        }
+        assert!(stopped.is_some() && m.clip == 0, "it ends once the grace is over");
+        // The player: walks (16 ticks), then runs (8 ticks), then walks again, without a gap between the steps.
+        let mut p = Mover::default();
+        let mut clips = Vec::new();
+        for pace in [step_pace(1., 16), step_pace(1., 8), step_pace(1., 16)] {
+            for _ in 0..30 {
+                p.advance(dt, true, Some(pace), RED);
+            }
+            clips.push((p.clip, (p.rate * 100.).round() as i32));
+        }
+        assert_eq!(clips, vec![(2, 78), (2, 157), (2, 78)], "the same clip: only the rate follows his running state");
+        // A model whose Walk clip suits walking pace (Walk 3.0, Run 8.0): his walk is Walk, his run is Run, and when he
+        // slows to a walk again Run's rate is outside the range, so Walk is chosen again.
+        let slow_stepper = [0., 3.0, 8.0];
+        let mut p = Mover::default();
+        let mut seen = Vec::new();
+        for pace in [step_pace(1., 16), step_pace(1., 16), step_pace(1., 8), step_pace(1., 8), step_pace(1., 16)] {
+            for _ in 0..10 {
+                p.advance(dt, true, Some(pace), slow_stepper);
+            }
+            seen.push(p.clip);
+        }
+        assert_eq!(seen, vec![1, 1, 2, 2, 1], "Walk to Run only at the run's own step");
+    }
+
+    #[test]
+    fn real_tile_steps_of_an_actor_make_one_continuous_movement() {
+        use crate::actors::{Actors, Around, Data};
+        use crate::field::Data as Scripts;
+        use crate::World;
+        let (data, scripts) = (Data::source(), Scripts::source());
+        let mut world = World::load(std::path::Path::new("data/world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = crate::Game::new(&world, "pallet");
+        let id = 2u16;
+        actors.approach(id, 3);
+        let around = Around { world: &world, frozen: true, selected: 0 };
+        let mut m = Mover::default();
+        let mut starts = 0;
+        let mut ticks = 0;
+        let mut last = actors.displayed(id).map(|d| d.0);
+        for _ in 0..200 {
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            ticks += 1;
+            let now = actors.displayed(id).map(|d| d.0);
+            let going = now != last;
+            last = now;
+            // two frames are drawn for every simulation tick at 120 Hz
+            for _ in 0..2 {
+                if m.advance(1. / 120., going, actors.pace(id), RED) && m.clip != 0 {
+                    starts += 1;
+                }
+            }
+            if actors.finished(id) && m.clip == 0 {
+                break;
+            }
+        }
+        assert!(ticks > 40, "three steps take 48 ticks at least: {ticks}");
+        assert_eq!(starts, 1, "three steps in a row start the movement once");
+    }
+}

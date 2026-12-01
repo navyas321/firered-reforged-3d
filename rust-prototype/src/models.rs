@@ -48,8 +48,10 @@ pub(super) struct Character {
     pub ready: bool,
     role: Role,
     previous: Option<Vec3>,
-    speed: f32,
+    /// The clip a movement plays and its rate, chosen once for the movement (gait.rs); `motion` is the clip asked for.
+    mover: firered_native_prototype::gait::Mover,
     motion: usize,
+    rate: f32,
     /// The one-shot clip playing (an attack, a hurt, a faint) and when it is given up on.
     action: Option<(usize, f32)>,
     /// The director asked for a clip and it has not ended yet (the director's beat waits for it).
@@ -77,9 +79,13 @@ struct Model {
     dex: u16,
     /// Tiles per second when roaming, from the kind's base Speed (D-17); 1.5 for older imports.
     roam_speed: f32,
-    /// Tiles per second the Idle/Walk/Run clip covers at 1x (0 = unknown); used to
-    /// pick the clip and playback rate so feet match ground speed.
-    speeds: [f32; 3],
+    /// Tiles per second the ground must pass under the model for its feet to stand still in the Idle/Walk/Run clip at 1x
+    /// (0 = unknown), used to pick the clip and the playback rate (gait.rs). The importer measures it from the made
+    /// clips (`stride_speed`, BL-3183); a clip it could not measure (a flier or a crawler has no planted foot) and an
+    /// import from before it keep the recorded Origin travel (`clip_speed`).
+    stride: [f32; 3],
+    /// The moment (seconds) of the Walk and Run clips at which a foot has just been planted: where a walk starts.
+    plant: [f32; 3],
     /// Length of the Idle clip in seconds, from the importer (1.4 for older imports).
     idle_s: f32,
     /// How high it usually floats above the ground in metres (0 on the ground), from the importer.
@@ -830,7 +836,7 @@ pub(super) fn foe_trainer_key(catalog: &Catalog, spec: Option<&str>) -> Option<&
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
     c.spawn((
-        Character { key: key.into(), ready: false, role, previous: None, speed: 0., motion: 0, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
+        Character { key: key.into(), ready: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false },
         SceneRoot(catalog.scene(key)),
         Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
         Visibility::Hidden,
@@ -871,7 +877,8 @@ pub(super) fn setup(
             moves: entry["moves"].as_str().unwrap_or("walk").to_owned(),
             roam_speed: entry["roam_speed"].as_f64().unwrap_or(1.5) as f32,
             dex: entry["dex"].as_u64().unwrap_or(0) as u16,
-            speeds,
+            stride: stride_speeds(&entry, speeds),
+            plant: triple(&entry["plant_start_s"]),
             idle_s: entry["idle_s"].as_f64().filter(|s| *s > 0.1).unwrap_or(1.4) as f32,
             float_m: entry["float_m"].as_f64().unwrap_or(0.) as f32,
             field_idle: entry["field_idle"].as_bool().unwrap_or(false),
@@ -924,6 +931,20 @@ pub(super) fn setup(
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let kit = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
     c.insert_resource(Kit { ready: kit.exists() });
+}
+/// Three numbers of a manifest entry's list (0 where missing or not a number).
+fn triple(v: &serde_json::Value) -> [f32; 3] {
+    let mut out = [0.; 3];
+    for (i, x) in v.as_array().into_iter().flatten().take(3).enumerate() {
+        out[i] = x.as_f64().filter(|x| x.is_finite() && *x > 0.).unwrap_or(0.) as f32;
+    }
+    out
+}
+/// The stride speeds of a manifest entry: the importer's measured ones (`stride_speed`), the recorded clip speeds where a
+/// clip has none (a flier or a crawler has no planted foot; an older import has no measure).
+fn stride_speeds(entry: &serde_json::Value, recorded: [f32; 3]) -> [f32; 3] {
+    let measured = triple(&entry["stride_speed"]);
+    std::array::from_fn(|i| if measured[i] > 0. { measured[i] } else { recorded[i] })
 }
 /// FT-9: the manifest's `turn_radius_m`, `turn_low_m`, `turn_high_m`, when all three are there and make a cylinder.
 pub(super) fn turn_envelope(entry: &serde_json::Value) -> Option<(f32, f32, f32)> {
@@ -1080,7 +1101,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>),
+    (roamers, mut director, team, close, replay): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -1261,27 +1282,41 @@ pub(super) fn update(
             Vec2::new(delta.x, delta.z).length()
         });
         root.previous = Some(transform.translation);
-        let sample = if distance > 0.5 { 0. } else { distance / time.delta_secs().max(0.001) };
-        root.speed += (sample - root.speed) * (1. - (-time.delta_secs() * 15.).exp());
-        let moving = match root.role {
+        // One clip for one movement (BL-3183, gait.rs): whether the model is going by the game's own movement, and the
+        // pace of that movement (FireRed's step, the player's own state, a roaming Pokemon's speed), never a speed
+        // measured from the drawn position.
+        let walking = distance > 0.00001 && distance <= 0.5;
+        let (going, pace) = match root.role {
             Role::Player => {
-                let moving = if s.free_active && !s.game.script_locked { s.free.moving }
-                    else { s.game.motion.as_ref().is_some_and(|m| m.from != m.to) || (s.game.script_locked && distance > 0.00001 && distance <= 0.5) };
-                moving && !still && !battle.active
+                let grid = s.game.motion.as_ref().filter(|m| m.from != m.to).map(|m| firered_native_prototype::gait::step_pace(
+                    ((m.to.0 - m.from.0) as f32).hypot((m.to.1 - m.from.1) as f32), u16::from(m.duration)));
+                if s.free_active && !s.game.script_locked {
+                    (s.free.moving, grid.or(Some(s.free.pace)))
+                } else if grid.is_some() {
+                    (true, grid)
+                } else {
+                    (s.game.script_locked && walking, field.actors.player_pace())
+                }
             }
-            Role::Npc(_) => distance > 0.00001 && !still && !battle.active,
-            Role::Wild(id) => roamers.state.get(id).is_some_and(|r| r.moving() && matches!(r.movement, firered_native_prototype::roam::Movement::Walk(_)))
-                && !still
-                && !battle.active,
-            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => false,
+            Role::Npc(id) => (walking, field.actors.pace(id)),
+            Role::Wild(id) => match roamers.state.get(id) {
+                Some(r) if r.moving() => match r.movement {
+                    firered_native_prototype::roam::Movement::Walk(v) => (true, Some(v)),
+                    _ => (false, None),
+                },
+                _ => (false, None),
+            },
+            Role::Battle(_) | Role::Trainer(_) | Role::Sheet | Role::SheetField | Role::Warm | Role::Shown | Role::Portrait(_) => (false, None),
         };
-        let grid_run = matches!(root.role, Role::Player) && !s.free_active
-            && s.game.motion.as_ref().is_some_and(|m| m.duration <= 11 && !m.jump);
-        let native = catalog.0.get(&root.key).map_or([0.; 3], |m| m.speeds);
-        // Source clips: switch to Run once Walk would need more than its midpoint speed.
-        let run_from = if native[1] > 0. && native[2] > 0. { (native[1] * native[2]).sqrt() } else { 5.3 };
-        root.motion = if !enabled || !p.character_animation || !moving { 0 }
-            else if root.speed > run_from || grid_run { 2 } else { 1 };
+        let moving = going && enabled && p.character_animation && !still && !battle.active;
+        let stride = catalog.0.get(&root.key).map_or([0.; 3], |m| m.stride);
+        // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
+        let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
+        let mut mover = std::mem::take(&mut root.mover);
+        mover.advance(time.delta_secs() * game_speed, moving, pace.map(|v| v * game_speed), stride);
+        root.motion = mover.clip;
+        root.rate = mover.rate;
+        root.mover = mover;
         if let Some((clip, until)) = root.action {
             if time.elapsed_secs() < until && p.character_animation { root.motion = clip; } else { root.action = None; root.acting = false; }
         }
@@ -1321,14 +1356,23 @@ pub(super) fn update(
             finished.push(playback.owner);
         }
         if root.motion != playback.current {
-            let duration = if p.character_animation { Duration::from_millis(140) } else { Duration::ZERO };
+            // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
+            // a moment a foot has just been planted.
+            let field_clips = playback.current < 3 && root.motion < 3;
+            let duration = if !p.character_animation { Duration::ZERO }
+                else if field_clips && root.motion == 0 { Duration::from_millis(150) }
+                else if field_clips { Duration::from_millis(120) }
+                else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[root.motion], duration);
             if root.motion < 3 || root.motion == LOSE { active.repeat(); }
+            if (1..=2).contains(&root.motion) && root.action.is_none() {
+                active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[root.motion]));
+            }
             playback.current = root.motion;
             eprintln!("[slice-model] {} {}", root.key, MOTIONS[root.motion]);
         }
-        let native = if playback.current < 3 { catalog.0.get(&root.key).map_or(0., |m| m.speeds[playback.current]) } else { 0. };
-        let rate = if native > 0. && root.speed > 0.05 { (root.speed / native).clamp(0.6, 2.5) } else { 1. };
+        // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
+        let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate } else { 1. };
         if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
         if let (THROW, Role::Trainer(side)) = (playback.current, root.role) {
             if let (Some(t), Some(active)) = (director.player.throw_t[side], player.animation_mut(playback.clips[THROW])) {
@@ -1404,7 +1448,24 @@ const HURT_SECS: f32 = 1.0;
 pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
 }
+/// Which kind of model of the field a Character is, for the walking pictures (walk_stills.rs).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum FieldKind {
+    Player,
+    Npc,
+    Wild,
+}
 impl Character {
+    /// A model of the field that is drawn, with the clip it plays now (0 Idle, 1 Walk, 2 Run): for the walking pictures.
+    pub(super) fn field_clip(&self) -> Option<(FieldKind, usize)> {
+        let kind = match self.role {
+            Role::Player => FieldKind::Player,
+            Role::Npc(_) => FieldKind::Npc,
+            Role::Wild(_) => FieldKind::Wild,
+            _ => return None,
+        };
+        self.ready.then_some((kind, self.motion))
+    }
     /// Holds the model's idle at `t` seconds, posed and paused every frame (the portraits draw one pose through
     /// both framing passes and the copy, BL-3106).
     pub(super) fn hold_at(&mut self, t: f32) {
