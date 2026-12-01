@@ -64,6 +64,13 @@ pub(super) struct Mosaic {
     pub level: u8,
 }
 
+impl Mosaic {
+    /// A pulse is under way (FldEffPoison_IsActive): no battle starts until it has ended (battle_setup.c 192).
+    pub fn active(&self) -> bool {
+        self.running.is_some()
+    }
+}
+
 pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "mosaic.wgsl"));
 }

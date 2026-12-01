@@ -106,6 +106,9 @@ pub(super) struct Field {
     pub last_step_cell: Option<(String, firered_native_prototype::Cell)>,
     /// FldEffPoison_Start was called this frame: the mosaic pulse begins (mosaic.rs takes it).
     pub(super) poison_fx: bool,
+    /// A wild battle the step chose while the poison's pulse was running: it starts when the pulse has ended
+    /// (battle_setup.c 192 Task_BattleStart waits for FldEffPoison_IsActive).
+    pending_wild: Option<(String, u8, usize)>,
     encounters: firered_native_prototype::encounter::EncounterState,
     wild_mon: Option<firered_native_prototype::core::Pokemon>,
     wild_party_slot: usize,
@@ -177,6 +180,7 @@ impl Field {
             encounter_data: firered_native_prototype::encounter::Data::source(),
             last_step_cell: None,
             poison_fx: false,
+            pending_wild: None,
             encounters: firered_native_prototype::encounter::EncounterState::seeded(seed),
             wild_mon: None,
             wild_party_slot: 0,
@@ -1530,6 +1534,7 @@ pub(super) fn update(
     mut team: ResMut<super::team_screen::Team>,
     mut shop: ResMut<super::shop_screen::ShopScreen>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
+    mosaic: Option<Res<super::mosaic::Mosaic>>,
 ) {
     simulation.game.field_scripts = prefs.field_scripts;
     // Y-6: the scripts' texts say the save's names.
@@ -1733,6 +1738,18 @@ pub(super) fn update(
         field.wild_mon = None;
         simulation.game.script_locked = false;
     }
+    let pulse_running = field.poison_fx || mosaic.as_ref().is_some_and(|m| m.active());
+    if field.pending_wild.is_some() && !pulse_running && simulation.game.dialogue.is_none() && !simulation.game.script_locked && !battle.active {
+        if let Some((species_name, level, party_slot)) = field.pending_wild.take() {
+            if let Err(e) = begin_wild_battle(&species_name, level, party_slot, &mut field, &mut simulation, &mut session, &mut battle) {
+                session.error = format!("Original wild encounter unavailable: {e}");
+                eprintln!("{}", session.error);
+            }
+            if battle.active || simulation.game.pending_script.is_some() {
+                return;
+            }
+        }
+    }
     let cur_cell = (simulation.game.map.clone(), simulation.game.position);
     if simulation.game.motion.is_none() && field.last_step_cell.as_ref() != Some(&cur_cell) {
         let previous = field.last_step_cell.replace(cur_cell.clone());
@@ -1747,13 +1764,24 @@ pub(super) fn update(
                 simulation.game.dialogue = Some((String::new(), vec![row.line.into()], 0));
             }
         }
+        // One step: a cell on, or a finished ledge jump (FireRed counts the jump as one step: two cells straight over a
+        // ledge tile). Every step counter below goes through this one detection.
         let walked = previous.is_some_and(|(map, cell)| {
-            map == cur_cell.0
-                && (cell.0 - cur_cell.1 .0).abs() <= 1
-                && (cell.1 - cur_cell.1 .1).abs() <= 1
+            if map != cur_cell.0 {
+                return false;
+            }
+            let (dx, dy) = (cur_cell.1 .0 - cell.0, cur_cell.1 .1 - cell.1);
+            if dx.abs() <= 1 && dy.abs() <= 1 {
+                return true;
+            }
+            let jump = (dx == 0) != (dy == 0) && dx.abs().max(dy.abs()) == 2;
+            let d = firered_native_prototype::Cell(dx.signum(), dy.signum());
+            let over = firered_native_prototype::Cell(cell.0 + d.0, cell.1 + d.1);
+            jump && firered_native_prototype::ledge_jump(simulation.world.map(&cur_cell.0).behavior(over), d)
         });
+        // The step poison is FireRed's step rule, not a script: it runs in Story and in Free Play alike.
         if walked
-            && prefs.field_scripts
+            && field.pending_wild.is_none()
             && !field.active()
             && !started
             && simulation.game.dialogue.is_none()
@@ -1764,9 +1792,11 @@ pub(super) fn update(
             let map = simulation.world.map(&simulation.game.map);
             let behavior = map.behavior(simulation.game.position);
             let secret_base = map.source.contains("SecretBase_");
-            if let Err(e) = session.state.massage_step() {
-                session.error = format!("Original step counter unavailable: {e}");
-                return;
+            if prefs.field_scripts {
+                if let Err(e) = session.state.massage_step() {
+                    session.error = format!("Original step counter unavailable: {e}");
+                    return;
+                }
             }
             // POISON IN THE FIELD (BL-3217): off, walking never hurts and nothing is shown or played.
             if session.state.rules().poison_in_field() && !firered_native_prototype::encounter::forced_movement(behavior) {
@@ -1812,6 +1842,7 @@ pub(super) fn update(
         // field scripts or the rival-battle shortcut (BL-2864).
         if walked
             && prefs.wild_encounters
+            && field.pending_wild.is_none()
             && !field.active()
             && !started
             && simulation.game.dialogue.is_none()
@@ -1823,6 +1854,7 @@ pub(super) fn update(
             let behavior = map.behavior(simulation.game.position);
             let terrain = map.encounter_type(simulation.game.position);
             let tower = map.source.contains("PokemonTower_");
+            let pulse_running = field.poison_fx || mosaic.as_ref().is_some_and(|m| m.active());
             let step_result = (|| -> Result<(), String> {
                 // field_control_avatar.c: Repel expires before the encounter test.
                 // Union Room/playback and forced-avatar movement are not native modes yet.
@@ -1868,6 +1900,10 @@ pub(super) fn update(
                 // Tower ghosts and Safari battles need their own battle initialization.
                 if tower || session.state.events.flag_get(0x800) {
                     return Err("Tower ghost/Safari battle initialization is not ported".into());
+                }
+                if pulse_running {
+                    field.pending_wild = Some((species_name, level, party_slot));
+                    return Ok(());
                 }
                 begin_wild_battle(&species_name, level, party_slot, &mut field, &mut simulation, &mut session, &mut battle)?;
                 Ok(())
@@ -3123,10 +3159,14 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
     // each, then FldEffPoison_Start: SE_FIELD_POISON and the mosaic). POISON IN THE FIELD OFF (Modern): the same five steps
     // change nothing and play nothing; ON (FireRed original): the fifth takes the 1 HP, asks for the sound by its name and
     // starts the effect. Every step is a real walk through the field's update.
-    for (rules, hurts) in [
-        (firered_native_prototype::core::Rules::modern(), false),
-        (firered_native_prototype::core::Rules::firered(), true),
+    for (scripts, rules, hurts) in [
+        (true, firered_native_prototype::core::Rules::modern(), false),
+        (true, firered_native_prototype::core::Rules::firered(), true),
+        (false, firered_native_prototype::core::Rules::modern(), false),
+        (false, firered_native_prototype::core::Rules::firered(), true),
     ] {
+        // Story (scripts on) and Free Play (scripts off) alike: the row decides.
+        app.world_mut().resource_mut::<Preferences>().field_scripts = scripts;
         {
             let mut session = app.world_mut().resource_mut::<Session>();
             session.state.rules = Some(rules);
@@ -3156,6 +3196,7 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         assert_eq!(asked, if hurts { vec![firered_native_prototype::sound::Request::Effect(poison_sound)] } else { vec![] });
         assert_eq!(app.world().resource::<Session>().state.party[0].status, 1 << 3, "a poison that did not faint stays");
     }
+    app.world_mut().resource_mut::<Preferences>().field_scripts = true;
     {
         let mut session = app.world_mut().resource_mut::<Session>();
         session.state.party[0].hp = 1;
