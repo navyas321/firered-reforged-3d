@@ -80,9 +80,12 @@ enum Case {
     /// 0.11.0 W-1's film strip (only by name: `--battle-flow-cases film`): a physical move, a special move, a status
     /// move at the other side and one on its user, a miss and a faint, one turn each, pictures through the turns.
     Film,
+    /// BL-3193: the rival's first battle in OAK's lab (trainer 326: the first battle's tutorial), through the director:
+    /// OAK's pages wait for the button (a picture of the first, with its prompt) and the lessons follow (only by name).
+    Oak,
 }
 /// Cases that only a run naming them plays (they are not part of the full set).
-const NAMED_ONLY: [Case; 1] = [Case::Film];
+const NAMED_ONLY: [Case; 2] = [Case::Film, Case::Oak];
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
 const CASES: [Case; 22] = [
@@ -156,6 +159,8 @@ pub(super) struct BattleFlowSmoke {
     /// WS-11: the case's lines and sound requests in order (sound_proof), and the director's lines already taken.
     timeline: Vec<Moment>,
     lines_seen: usize,
+    /// Frames OAK's first waiting page has been up (the picture of it with its prompt is taken at 30).
+    oak_wait: u32,
     /// The rules' log of the last turn, when the battle ended.
     last_log: Vec<String>,
     music_in_battle: Option<&'static str>,
@@ -305,6 +310,21 @@ pub(super) fn drive(
         sm.failures.push(state);
         sm.case = sm.cases.len();
         return;
+    }
+    // A page FireRed's text waits on is passed by a press (one every eight frames), as a player does. OAK's first
+    // waiting page is held up first for a picture of it with its prompt (the box shows it).
+    if director.waiting_for_button() {
+        let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
+        let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));
+        if oak && !pictured {
+            sm.oak_wait += 1;
+            if sm.oak_wait == 30 {
+                shot(&mut c, sm, format!("oak-wait-{tag}"));
+            }
+        }
+        if !(oak && !pictured && sm.oak_wait <= 45) && sm.frames % 8 == 0 {
+            keys.press(KeyCode::Space);
+        }
     }
     match sm.stage {
         Stage::Starter => {
@@ -492,14 +512,14 @@ pub(super) fn drive(
             sm.then_run = false;
             sm.music_in_battle = None;
             let slot = 0;
-            if case == Case::Trainer {
+            if case == Case::Trainer || case == Case::Oak {
                 {
                     let persistence::Session { data, state, .. } = &mut *session;
                     let _ = state.heal_party(data);
                     state.party.truncate(1);
                 }
                 sm.money_before = session.state.money;
-                if let Err(e) = field_screen::begin_trainer_battle_for_smoke(102, true, &mut field, &mut s, &mut session, &mut battle) {
+                if let Err(e) = field_screen::begin_trainer_battle_for_smoke(if case == Case::Oak { 326 } else { 102 }, true, &mut field, &mut s, &mut session, &mut battle) {
                     sm.failures.push(format!("{tag}: the trainer battle did not start: {e}"));
                     sm.case += 1;
                     return;
@@ -519,7 +539,7 @@ pub(super) fn drive(
             match case {
                 Case::Win => b.mons[1].hp = 1,
                 // Set up above (it returns before this).
-                Case::Trainer => {}
+                Case::Trainer | Case::Oak => {}
                 // WS-11c: the lead moves first and the foe hardly hurts (a red bar must not faint); RedEnd's foe falls to
                 // the first move; Status's lead always hits (POISON POWDER is 75 accurate) and its foe lasts the turns.
                 Case::Red | Case::RedEnd | Case::Status => {
@@ -890,7 +910,7 @@ pub(super) fn drive(
                 (Case::Catch | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak, _) => KeyCode::Digit1,
                 (Case::Red | Case::RedEnd | Case::Status, _) => KeyCode::Digit1,
             });
         }
@@ -1062,6 +1082,8 @@ pub(super) fn drive(
                     Case::Lose => has("is out of usable POKéMON!"),
                     // Every scene was played and the last blow won it.
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),
+                    // OAK's first talk was said and the rival's first Pokemon fainted.
+                    Case::Oak => has("OAK: Oh, for Pete's sake") && has(" fainted!"),
                     Case::Trainer => {
                         has("WEEDLE fainted!") && has("BUG CATCHER RICK sent out CATERPIE!") && has("Player defeated BUG CATCHER RICK!") && session.state.money == sm.money_before + 72
                     }
@@ -1071,7 +1093,7 @@ pub(super) fn drive(
                     Case::RedEnd => has(" fainted!") && super::sound_proof::beep_asked(&sm.timeline),
                     Case::Status => has("was poisoned!") && has("hurt by poison") && has("ATTACK fell!") && has(" fainted!"),
                 };
-                let opening = case == Case::Trainer || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
+                let opening = case == Case::Trainer || case == Case::Oak || sm.lines.first().is_some_and(|l| l == "Wild PIDGEY appeared!");
                 // WS-11b: the case's sounds against its own lines, by rule.
                 let ids = &session.data.ids;
                 let proof = super::sound_proof::check(&sm.timeline, |name| ids.get(&format!("SPECIES_{}", name.replace([' ', '-'], "_"))).copied());

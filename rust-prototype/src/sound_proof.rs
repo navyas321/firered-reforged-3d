@@ -155,8 +155,9 @@ pub(super) fn check(timeline: &[Moment], kind: impl Fn(&str) -> Option<u16>) -> 
             }
         }
         if text.contains("is hurt by poison") {
-            p.rule("SE_M_TOXIC (the poison's own animation) before \"is hurt by poison!\"");
-            if !has(&before, "SE_M_TOXIC") {
+            // BattleScript_PoisonTurnDmg (battle_scripts_1.s 3676-3680): the line is printed first, then statusanimation.
+            p.rule("SE_M_TOXIC (the poison's own animation) after \"is hurt by poison!\"");
+            if !has(&after, "SE_M_TOXIC") {
                 p.fault(*frame, text, "no SE_M_TOXIC".into());
             }
         }

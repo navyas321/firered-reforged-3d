@@ -987,6 +987,8 @@ struct Run {
     foe_moves_later: bool,
     /// gBattleScripting.statChanger: the stat id and its change.
     stat: (u8, i8),
+    /// gBattleScripting.animArg1 (Cmd_setgraphicalstatchangevalues): the argument of the next animation that asks for it.
+    anim_arg1: u8,
     /// gBattleTextBuff1 and 2 (the stat's name; "fell!", "harshly fell!", "rose!" or "sharply rose!").
     buff1: String,
     buff2: String,
@@ -1330,15 +1332,46 @@ fn say(b: &mut Battle, data: &BattleData, id: &str, r: &Run) -> Result<(), Strin
         // The first battle: a stat fallen teaches OAK's second lesson (battle_controller_oak_old_man.c 1767-1773).
         if id == "STRINGID_DEFENDERSSTATFELL" && b.first_battle && b.flags & 2 == 0 {
             b.flags |= 2;
-            b.say(OAK_LOWERING_STATS, Some("gText_LoweringStats"));
+            say_oak(b, "gText_LoweringStats", "");
         }
     }
     Ok(())
 }
 
-/// OAK's lessons in the first battle (battle_message.c 510-511), on one line each.
-pub const OAK_INFLICTING_DAMAGE: &str = "OAK: Inflicting damage on the foe is the key to any battle.";
-pub const OAK_LOWERING_STATS: &str = "OAK: Lowering the foe's stats will put you at an advantage.";
+/// A FireRed battle string's pages, as the text says them (battle_message.c; the table of the engine's data): "\\p" ends a page,
+/// "\\n" and "\\l" are line breaks, "{B_PLAYER_NAME}" is `player`. OAK's lessons in the first battle (battle_message.c
+/// 507-515: gText_ForPetesSake, gText_InflictingDamageIsKey, gText_WinEarnsPrizeMoney and the rest) are such strings.
+pub fn string_pages(id: &str, player: &str) -> Vec<String> {
+    let Some(raw) = active().and_then(|all| all.strings.get(id)) else { return Vec::new() };
+    raw.replace("{B_PLAYER_NAME}", player)
+        .split("\\p")
+        .map(|page| page.replace("\\n", "\n").replace("\\l", "\n"))
+        .filter(|page| !page.trim().is_empty())
+        .collect()
+}
+
+/// Whether FireRed's text of a battle string waits for a button: it holds a page break ("\\p": the text printer waits for A
+/// at each). A string without one passes by itself (printstring, then waitmessage's frames). From the text itself, for
+/// every string of the table.
+pub fn waits_for_button(id: &str) -> bool {
+    is_speech(id) && active().and_then(|all| all.strings.get(id)).is_some_and(|raw| raw.contains("\\p"))
+}
+
+/// What a PERSON says in a battle, as against what the battle itself narrates. FireRed's narration is its battle message
+/// table (every STRINGID_ string, battle_message.c gBattleStringsTable); a person's words are texts from outside that table
+/// (OAK's lessons, battle_message.c 507-515, printed by the player controller's own OAK text functions). Speech waits for the
+/// button page by page; narration passes at the game's pace also where FireRed's string carries a page break ("fainted!",
+/// the experience line, "Got away safely!"): the owner's word (2026-11-30) is that a wild battle's pace is right and stays.
+pub fn is_speech(id: &str) -> bool {
+    !id.starts_with("STRINGID_")
+}
+
+/// Says a string of FireRed's by its pages, one line each, each carrying the string's id (so each waits as the string does).
+pub fn say_oak(b: &mut Battle, id: &str, player: &str) {
+    for page in string_pages(id, player) {
+        b.say(page, Some(id));
+    }
+}
 
 /// TrySetDestinyBondToHappen (battle_script_commands.c 7910-7919): a target under DESTINY BOND on the other side
 /// arms HITMARKER_DESTINYBOND. From JumpIfMoveFailed (913-929) only when the move had effect.
@@ -1584,6 +1617,24 @@ fn modern_immune(b: &Battle, r: &Run) -> bool {
     let powder = matches!(r.move_id.as_str(), "MOVE_SLEEP_POWDER" | "MOVE_STUN_SPORE" | "MOVE_POISON_POWDER" | "MOVE_SPORE" | "MOVE_COTTON_SPORE");
     // GHOST cannot be held by MEAN LOOK, BLOCK or SPIDER WEB (EFFECT_MEAN_LOOK; the simulator answers -immune).
     (powder && types.contains(&12)) || (r.mv.effect == "EFFECT_PARALYZE" && types.contains(&13)) || (r.mv.effect == "EFFECT_MEAN_LOOK" && types.contains(&7))
+}
+
+/// The argument FireRed gives the arrows (B_ANIM_STATS_CHANGE) for ONE stat changing by `change` stages: STAT_ANIM_PLUS1 15,
+/// PLUS2 39, MINUS1 22, MINUS2 46 (battle_anim.h 41-44), plus the stat (STAT_ATK 1 to STAT_EVASION 7), less one. FireRed
+/// works it out in Cmd_setgraphicalstatchangevalues (battle_script_commands.c 3934-3955) and writes the same value by hand
+/// wherever a stat changes without that command: a move's effect (2531, 2552, 2573, 2594: the effect's own byte), SPEED
+/// BOOST (battle_util.c 1861: 14 + STAT_SPEED), the stat berries (battle_util.c 2478, 2663: 14 + the stat; 2718: 0x21 + 6 +
+/// the stat's index for the two-stage one) and a trainer's X item (battle_main.c 4212, not in the game yet). Every such
+/// path here asks this one function. A change of more than two stages (today's TAIL GLOW) shows as two do.
+fn stat_arrows_arg(stat: u8, change: i8) -> u8 {
+    let value: u8 = match (change.unsigned_abs(), change < 0) {
+        (0, _) => 0,
+        (1, false) => 15,
+        (_, false) => 39,
+        (1, true) => 22,
+        (_, true) => 46,
+    };
+    (stat + value).saturating_sub(1)
 }
 
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
@@ -1956,6 +2007,9 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             let (stat, change) = stat_effect(e).unwrap_or_default();
             let user = if affects_user { AFFECTS_USER } else { 0 };
             let (worked, _) = change_stat_buffs(b, r, change, stat, user, "");
+            // SetMoveEffect gives the arrows their argument itself here: the effect's own byte without its two flags
+            // (battle_script_commands.c 2531, 2552, 2573, 2594), which is the stat and the way: `stat_arrows_arg`'s value.
+            r.anim_arg1 = stat_arrows_arg(stat, change);
             return Ok(if !worked {
                 Then::Next
             } else if change > 0 {
@@ -2509,6 +2563,7 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         drain_share: None,
         recoil_share: None,
         stat: (0, 0),
+        anim_arg1: 0,
         buff1: String::new(),
         buff2: String::new(),
         scr: actor,
@@ -2637,6 +2692,8 @@ pub(crate) fn apply_item(b: &mut Battle, data: &BattleData, holder: usize, used:
     r.last_item = b.mons[holder].held_item_name.clone();
     if let Some((stage, n)) = used.raise {
         r.stat = ((stage + 1) as _, n as i8);
+        // ItemBattleEffects sets the arrows' argument with the stat changer (battle_util.c 2478, 2663, 2718).
+        r.anim_arg1 = stat_arrows_arg(r.stat.0, r.stat.1);
     }
     interpret(b, data, r, 0).map(|_| ())
 }
@@ -3281,7 +3338,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     then(&mut r, t)?;
                 }
             }
-            "setgraphicalstatchangevalues" => {}
+            // Cmd_setgraphicalstatchangevalues (battle_script_commands.c 3934-3955).
+            "setgraphicalstatchangevalues" => r.anim_arg1 = stat_arrows_arg(r.stat.0, r.stat.1),
             // Cmd_trygetintimidatetarget (battle_script_commands.c 9174-9195): the scripting battler is the
             // intimidating one (the run's actor), its ability in the buffer; the target moves on past its own side;
             // past the last battler, to the label.
@@ -3692,7 +3750,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             "pause" => b.show(ShowEvent::Pause { frames: show::wait_frames(arg(0)) }),
             "playanimation" => {
                 let side = who(&r, arg(0));
-                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned() });
+                let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned(), arg: anim_arg });
             }
             "makevisible" => {
                 let side = who(&r, arg(0));
@@ -3712,7 +3771,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 b.show(ShowEvent::HealthBarUpdate { side: side as u8, from, to: if plays { to } else { from }, max, plays });
                 if who(&r, arg(0)) == 1 && b.first_battle && b.flags & 1 == 0 {
                     b.flags |= 1;
-                    b.say(OAK_INFLICTING_DAMAGE, Some("gText_InflictingDamageIsKey"));
+                    say_oak(b, "gText_InflictingDamageIsKey", "");
                 }
             }
             // Cmd_datahpupdate on the side its argument names: damage, or HP back when gBattleMoveDamage is
@@ -3959,7 +4018,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             "playanimation_var" => {
                 let side = who(&r, arg(0));
-                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned() });
+                let anim_arg = if arg(2) == "sB_ANIM_ARG1" { r.anim_arg1 } else { 0 };
+                b.show(ShowEvent::PlayAnimation { side: side as u8, anim: arg(1).to_owned(), arg: anim_arg });
             }
             // Two byte counters against gBattlersCount (2 in a single battle).
             "jumpifbytenotequal" => {
@@ -5978,7 +6038,11 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
                 3 if b.mons[side].stages[2] < 12 && b.first_turn[side] != 2 => {
                     b.mons[side].stages[2] += 1;
                     record_ability(b, side, 3);
-                    run_script(b, data, "BattleScript_SpeedBoostActivates", side, 0)?;
+                    // AbilityBattleEffects (battle_util.c 1858-1863): the stage, then the arrows' argument (14 + STAT_SPEED),
+                    // then the script.
+                    let mut r = script_run(data, "BattleScript_SpeedBoostActivates", side, 0)?;
+                    r.anim_arg1 = stat_arrows_arg(3, 1);
+                    interpret(b, data, r, 0)?;
                 }
                 _ => {}
             }
@@ -11889,23 +11953,24 @@ mod tests {
             b
         };
         let oak = |b: &Battle, line: &str| b.log.iter().filter(|l| *l == line).count();
+        let (damage, stats) = (string_pages("gText_InflictingDamageIsKey", "")[0].clone(), string_pages("gText_LoweringStats", "")[0].clone());
         let mut b = fresh(true);
         assert_eq!(run_impossible(&b, 0), (1, None), "no running in the first battle");
         // TACKLE (95) told to miss and to crit: it hits, no critical, and the first lesson follows the foe's HP bar.
         told(false, true);
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(out.hit && !out.critical, "{out:?} {:?}", b.log);
-        assert_eq!((b.flags, oak(&b, OAK_INFLICTING_DAMAGE)), (1, 1), "{:?}", b.log);
+        assert_eq!((b.flags, oak(&b, &damage)), (1, 1), "{:?}", b.log);
         // Still no roll (STAT_CHG untaught), now a critical hit can land; the lesson is not said again.
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         assert!(out.hit && out.critical, "{out:?} {:?}", b.log);
-        assert_eq!(oak(&b, OAK_INFLICTING_DAMAGE), 1);
+        assert_eq!(oak(&b, &damage), 1);
         // The foe's TACKLE told to miss misses: the lessons are the player's.
         run_move(&mut b, &all, 1, 0).unwrap();
         assert!(b.log.iter().any(|l| l.contains("attack missed")), "{:?}", b.log);
         // GROWL: the foe's ATTACK fell, the second lesson; then TACKLE told to miss misses.
         run_move(&mut b, &all, 0, 1).unwrap();
-        assert_eq!((b.flags, oak(&b, OAK_LOWERING_STATS)), (3, 1), "{:?}", b.log);
+        assert_eq!((b.flags, oak(&b, &stats)), (3, 1), "{:?}", b.log);
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
         assert!(!out.hit, "{:?}", b.log);
@@ -11915,7 +11980,7 @@ mod tests {
         told(false, false);
         let out = run_move(&mut b, &all, 0, 0).unwrap();
         let _ = battle::untell();
-        assert!(!out.hit && oak(&b, OAK_INFLICTING_DAMAGE) == 0, "{:?}", b.log);
+        assert!(!out.hit && oak(&b, &damage) == 0, "{:?}", b.log);
         assert_eq!(run_impossible(&b, 0), (0, None));
     }
 
