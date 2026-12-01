@@ -86,7 +86,7 @@ impl Plan {
     pub fn part_titles(&self) -> Vec<String> {
         let mut parts = vec!["Install the game".to_string()];
         if self.rom.is_some() {
-            parts.push("Battle sprites and music from Pokémon FireRed".into());
+            parts.push("Battle sprites, music and sounds from Pokémon FireRed".into());
         }
         if let Some(lg) = &self.letsgo {
             parts.push(format!("Models and scenery from {}", lg.game.game.name()));
@@ -314,7 +314,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             }
         }
         cx.mark("FireRed: ended");
-        finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "Battle sprites and music are ready." });
+        finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "Battle sprites, music and sounds are ready." });
         index += 1;
     }
     if let Some(lg) = &plan.letsgo {
