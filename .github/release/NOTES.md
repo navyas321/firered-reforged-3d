@@ -6,7 +6,51 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.10.0: the story begins
+### What's new in 0.10.1: choose your ball, and fixes from playing 0.10.0
+
+- **Choose which ball to throw.** The battle's ball button shows the ball you chose last, with how many you have, and throws it at one press. Left and right change it (the arrow keys or the D-pad), and so does throwing a ball from the BAG's POKé BALLS pocket. GREAT BALLS, ULTRA BALLS, MASTER BALLS and PREMIER BALLS are thrown as their own models.
+- **CATCH FORMULA.** OPTION's Rules has a new row: catch Pokémon by FireRed's own numbers or by today's.
+- **Abilities, the modern way.** OPTION's Rules has an ABILITIES row. Under MODERN BATTLES the first ten abilities that have changed since FireRed work as they do today; under FireRed's rules they work as in FireRed.
+- **FireRed's lists of choices.** A question with more than two answers shows all of them, as in FireRed: the school's blackboard lists its topics, and B backs out wherever FireRed lets it.
+- **The experience bar.** After a win the bar fills at FireRed's pace with its sound, and again from empty at a new level.
+- **Professor Oak's welcome.** Oak and his NIDORAN stand at their true sizes, and the text is the size of FireRed's.
+- **Your bedroom.** The sign welcomes you to FireRed Reforged 3D, and the console is called what it is: a Nintendo Switch.
+
+**Fixed, from playing 0.10.0:**
+- **Professor Oak did not give you the POKéDEX** when you brought him OAK's PARCEL, which stopped the story. A save that is stuck there is put right by itself the next time you go through a door.
+- **You could get stuck on a walking person,** and walk through people at a slant. People are solid from every side now, and you can never be boxed in.
+- **In Oak's lab,** Oak walked out of the room when he came back with you, and the question to nickname your first Pokémon had no Yes and No. DAISY stood inside the furniture after the PARCEL, the woman at Pallet Town's sign stood behind it, and the old man's walk in Viridian City's Mart went too far.
+- **Rooms have black around them,** not sky.
+- **In battle,** Professor Oak's advice waits for your button instead of rushing by, the victory music starts when the last hit has landed and not before, and two lines never share the text box.
+- **Sounds:** a Pokémon coming out no longer makes the sound of a thrown ball, and a Pokémon sent in after a faint cries after its "Go!" line.
+
+**Changed:**
+- OPTION no longer has a WILD ENCOUNTERS row: ENCOUNTER STYLE is the one setting for wild Pokémon. If you had turned wild encounters off, they are on again.
+- The practice battle against your rival (B, or Y on a controller) is gone: the story has the real one.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept.
+
+**Known problems, fixed next:**
+- In the four real rooms some furniture stands wrong: the bedroom PC has no monitor, floor cushions float, a mat is too short for its stairs, and the Pokémon Center has a mat for an upstairs that isn't there yet.
+- A few things are drawn as a person: the TOWN MAP on a wall, the fossils, the starter balls on Oak's table.
+- People walking look as if they glide, and pressing A while standing between two squares can move you.
+- In Pallet Town you can step onto the pond's edge and onto one building.
+- A Pokémon coming out of its ball, and the healing at a Pokémon Center, are plain for now.
+
+**Not yet:**
+- The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
+- The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
+- The other abilities in their modern form.
+- Each move's own animation and sound.
+- Giving a Pokémon an item to hold, and berries in battle.
+- The TOWN MAP.
+- Mega Evolution and Alolan forms; Pokémon from beyond Kanto (Brilliant Diamond or Shining Pearl, which Setup lets you add, is not used yet).
+- Evolution's full scene: a Pokémon evolves in a plain picture for now.
+- A 3D model for every Pokémon in BOXES and the POKéDEX: today BOXES shows it only when one of its kind is in your team, and the POKéDEX only for a Pokémon you have caught.
+- The gas of GASTLY, KOFFING and WEEZING.
+- FireRed's female and male signs in the two NIDORAN's names.
+
+### In 0.10.0: the story begins
 
 **NEW GAME is the story now.** It plays FireRed's opening from Professor Oak's welcome to Brock's BOULDERBADGE.
 
@@ -34,18 +78,6 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - The four real rooms of 0.9.1, and its fix for the trainer battles that closed the game.
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists two things your install can gain, FireRed's sound effects, fanfares and every Pokémon's cry, and the real Poké Ball, and makes them from your own files, which can take a quarter of an hour or more.
-
-**Not yet:**
-- The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
-- Each move's own sound, and the sound of the experience bar.
-- Choosing which ball to throw, and berries in battle.
-- The starter balls on Oak's table as models.
-- The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
-- Mega Evolution and Alolan forms; Pokémon from beyond Kanto (Brilliant Diamond or Shining Pearl, which Setup lets you add, is not used yet).
-- Evolution's full scene: a Pokémon evolves in a plain picture for now.
-- A 3D model for every Pokémon in BOXES and the POKéDEX: today BOXES shows it only when one of its kind is in your team, and the POKéDEX only for a Pokémon you have caught.
-- The gas of GASTLY, KOFFING and WEEZING.
-- FireRed's female and male signs in the two NIDORAN's names.
 
 ### In 0.9.1: the first real rooms
 
