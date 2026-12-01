@@ -36,6 +36,8 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("faint", Sound::Effect("SE_FAINT")),
     ("flee", Sound::Effect("SE_FLEE")),
     ("exp", Sound::Effect("SE_EXP")),
+    // The full bar at a level gained (Special_LevelUp: playsewithpan SE_EXP_MAX, 0).
+    ("level.full", Sound::Effect("SE_EXP_MAX")),
     ("stat.up", Sound::Effect("SE_M_STAT_INCREASE")),
     ("stat.down", Sound::Effect("SE_M_STAT_DECREASE")),
     ("shiny", Sound::Effect("SE_SHINY")),

@@ -144,16 +144,26 @@ fn protected_from(b: &Battle, data: &BattleData, r: &Run) -> bool {
 /// substitute. A target's built FOCUS BAND draws Random() % 100 first, only for a holder and even behind a substitute
 /// (battle_script_commands.c 1596-1613), and holds it at 1 HP below its param (MOVE_RESULT_FOE_HUNG_ON, ENDURE first).
 fn hang_on(b: &mut Battle, data: &BattleData, r: &mut Run, false_swipe: bool) {
+    // AB-1, STURDY's today's form (data/abilities.ts 4674-4690, onDamage at priority -30): a hit that would faint a holder
+    // at its full HP leaves it 1 HP. It runs after ENDURE (-10) and before FOCUS BAND (-40, items.ts 2271): the band's
+    // draw is still made (it is drawn before its damage test) and the STURDY line is the one said. It changes only the hit taken at full HP: the line is said (`sturdy_line`) and a multi-hit
+    // move goes on, its next hit taken at 1 HP (FireRed's FOE_ENDURED stops the whole loop, battle_scripts_1.s 639).
+    // FireRed's STURDY only stops a one-hit KO move (Cmd_tryKO).
+    let false_swiped = false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE";
+    let sturdy = b.modern_abilities && b.mons[r.foe].ability == 5 && b.mons[r.foe].hp == b.mons[r.foe].stats[0] && !b.endured[r.foe] && !false_swiped;
     let band = built_held(b, data, r.foe).filter(|h| crate::engine_items::holds_focus_band(Some(h)));
     let banded = band.is_some_and(|h| crate::engine_items::focus_band(&h, b.rng.next() % 100));
     let t = &b.mons[r.foe];
     if (t.status2 & (1 << 24) == 0 || r.bypass_sub)
-        && ((false_swipe && r.mv.effect == "EFFECT_FALSE_SWIPE") || b.endured[r.foe] || banded)
+        && (false_swiped || b.endured[r.foe] || banded || sturdy)
         && i64::from(t.hp) <= r.damage
     {
         r.damage = i64::from(t.hp) - 1;
         if b.endured[r.foe] {
             r.out.result |= FOE_ENDURED;
+        } else if sturdy {
+            r.sturdy_line = true;
+            record_ability(b, r.foe, 5);
         } else if banded {
             r.out.result |= FOE_HUNG_ON;
         }
@@ -474,15 +484,15 @@ pub fn hidden_power(iv: [u16; 6]) -> (u16, u8) {
 pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (0, "ABILITY_NONE"),
     (3, "SPEED BOOST: battle_util.c 1857 (end of the turn)"),
-    (5, "STURDY: battle_script_commands.c 7127 (tryKO)"),
+    (5, "STURDY: battle_script_commands.c 7127 (tryKO); today's form (AB-1): also a hit that would faint it from its full HP leaves 1 HP (hang_on; data/abilities.ts 4674-4690)"),
     (8, "SAND VEIL: battle_script_commands.c 1071 (accuracy), 7235 (weatherdamage)"),
     (19, "SHIELD DUST: battle_script_commands.c 2132 (SetMoveEffect), 6753 (ChangeStatBuffs)"),
     (33, "SWIFT SWIM: battle_main.c 3411, 3416 (GetWhoStrikesFirst)"),
     (34, "CHLOROPHYLL: battle_main.c 3412, 3417 (GetWhoStrikesFirst)"),
-    (35, "ILLUMINATE: no battle read (wild_encounter.c only)"),
+    (35, "ILLUMINATE: no battle read (wild_encounter.c only); today's form (AB-1): its holder's accuracy is not lowered by a foe (change_stat_buffs) and its moves ignore the target's evasion (accuracycheck), data/abilities.ts 2038-2052"),
     (39, "INNER FOCUS: battle_script_commands.c 2420 (SetMoveEffect's flinch)"),
     (44, "RAIN DISH: battle_util.c 1822 (end of the turn)"),
-    (51, "KEEN EYE: battle_script_commands.c 3990 (the stat animation's count), 6727 (ChangeStatBuffs)"),
+    (51, "KEEN EYE: battle_script_commands.c 3990 (the stat animation's count), 6727 (ChangeStatBuffs); today's form (AB-1): its holder's moves also ignore the target's evasion (accuracycheck), data/abilities.ts 2261-2278"),
     (65, "OVERGROW: pokemon.c 2496 (CalculateBaseDamage)"),
     (66, "BLAZE: pokemon.c 2498 (CalculateBaseDamage)"),
     (67, "TORRENT: pokemon.c 2500 (CalculateBaseDamage)"),
@@ -494,18 +504,18 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
     (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (both built with YAWN, engine tail), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: none in this game)"),
     (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (not built)"),
-    (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463)"),
-    (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386"),
+    (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 798-808"),
+    (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386; today's form (AB-1): a bad poison is passed on as a bad poison, data/abilities.ts 4859-4866"),
     (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
     (50, "RUN AWAY: battle_main.c 3015 (IsRunningFromBattleImpossible), 4246 (TryRunFromBattle)"),
-    (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE)"),
-    (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE)"),
-    (38, "POISON POINT: battle_util.c 2020 (ABILITYEFFECT_ON_DAMAGE)"),
-    (49, "FLAME BODY: battle_util.c 2050 (ABILITYEFFECT_ON_DAMAGE)"),
+    (9, "STATIC: battle_util.c 2035 (ABILITYEFFECT_ON_DAMAGE); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 4537-4545"),
+    (27, "EFFECT SPORE: battle_util.c 1997 (ABILITYEFFECT_ON_DAMAGE); today's form (AB-1): random(100), 11 sleep, 10 paralysis, 9 poison, none to a GRASS user, on_damage_ability_today, data/abilities.ts 1161-1175"),
+    (38, "POISON POINT: battle_util.c 2020 (ABILITYEFFECT_ON_DAMAGE); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 3345-3353"),
+    (49, "FLAME BODY: battle_util.c 2050 (ABILITYEFFECT_ON_DAMAGE); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 1317-1325"),
     // D-376, batch 1 (the kinds of Route 3 to Route 4's story: KOFFING, VOLTORB, GRIMER, MAGNEMITE).
     (26, "LEVITATE: battle_script_commands.c 1294, 4352 (typecalc, typecalc2), 1102 and 1356 (an accuracy miss's ground line), 4974 (switchineffects: no SPIKES); battle_main.c 3029, 3205 (ARENA TRAP does not hold it)"),
     (43, "SOUNDPROOF: battle_util.c 1874-1890 (ABILITYEFFECT_MOVES_BLOCK after the canceller, battle_script_commands.c 836), 910 and battle_script_commands.c 2154, 6525 (no UPROAR wakes it or keeps it up), 8012-8060 (HEAL BELL), 8141 (PERISH SONG); the POKe FLUTE's checks (6162-6198) come with items in battle"),
-    (1, "STENCH: no battle read in Generation 3 (wild_encounter.c 340: the encounter rate, encounter.rs)"),
+    (1, "STENCH: no battle read in Generation 3 (wild_encounter.c 340: the encounter rate, encounter.rs); today's form (AB-1, AB-6 a): a flinch at 10% on its holder's damaging moves, ability_added_effects at MOVEEND_KINGSROCK_SHELLBELL, data/abilities.ts 4603-4619"),
     (60, "STICKY HOLD: battle_script_commands.c 2638 (THIEF, COVET), 2732-2742 (KNOCK OFF), 8836 (TRICK)"),
     (42, "MAGNET PULL: battle_main.c 3039 (IsRunningFromBattleImpossible), 3206 (switching, Battle::switch_blocked); no field read in FireRed"),
     // D-376, batch 2: the most kinds of Kanto's still missing (FLASH FIRE 7; DAMP, WATER ABSORB, PRESSURE 5; OBLIVIOUS
@@ -560,6 +570,112 @@ pub fn ability_whole(ability: u8) -> bool {
 pub fn abilities_whole(b: &Battle) -> bool {
     b.mons.iter().all(|m| ability_whole(m.ability))
 }
+
+/// How each of FireRed's 77 abilities stands in the two forms (AB-1, AB-3; tracker BL-3151, "Build each ability
+/// twice"): FireRed's own code (the decompilation, line for line) under FireRed's rules, today's form (Showdown's pinned
+/// data/abilities.ts with what conditions.ts and sim/ add) under MODERN BATTLES (the ABILITIES row, `Battle::modern_abilities`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Forms {
+    /// The two forms do the same (Showdown's Generation 3 entry and today's agree, or the ability has none): one place
+    /// stands for both.
+    Same,
+    /// Different, and built in both: FireRed's lines stay as they are and today's lines stand beside them at the
+    /// ability's own place (AB-2), each with Showdown's line numbers in its comment.
+    Both,
+    /// Different and built in FireRed's form only until the pull request of this piece that brings today's form: 2 (the
+    /// abilities that stop INTIMIDATE and the ones that take a move in), 3 (the rest of the built rows with a
+    /// substantive or minor difference), 4 (AB-5: order, rounding and display only, which a comparison case decides:
+    /// where the run agrees with the simulator at the values that would show it, nothing is built and the row becomes
+    /// `Same`). The count of these only shrinks.
+    Later(u8),
+    /// Different and not built at all (the ability's kinds are not in the battle data yet): allowed for no built
+    /// ability. It comes in both forms with its kind (AB-4).
+    Waiting,
+}
+
+/// AB-3: the table, one row for each of FireRed's 77: its number, its name and how it stands. The facts are
+/// `research\0.10.1-abilities-two-forms-facts.md` section 3, read against Showdown's mods (gen3 to gen8, none with a
+/// behaviour change for a `Same` row: `data/mods/<gen>/abilities.ts`) and against the pinned data/abilities.ts.
+pub const ABILITY_FORMS: [(u8, &str, Forms); 77] = [
+    (1, "STENCH", Forms::Both),
+    (2, "DRIZZLE", Forms::Waiting),
+    (3, "SPEED BOOST", Forms::Later(4)),
+    (4, "BATTLE ARMOR", Forms::Same),
+    (5, "STURDY", Forms::Both),
+    (6, "DAMP", Forms::Same),
+    (7, "LIMBER", Forms::Same),
+    (8, "SAND VEIL", Forms::Later(4)),
+    (9, "STATIC", Forms::Both),
+    (10, "VOLT ABSORB", Forms::Later(2)),
+    (11, "WATER ABSORB", Forms::Same),
+    (12, "OBLIVIOUS", Forms::Later(2)),
+    (13, "CLOUD NINE", Forms::Later(4)),
+    (14, "COMPOUND EYES", Forms::Later(4)),
+    (15, "INSOMNIA", Forms::Same),
+    (16, "COLOR CHANGE", Forms::Waiting),
+    (17, "IMMUNITY", Forms::Same),
+    (18, "FLASH FIRE", Forms::Later(2)),
+    (19, "SHIELD DUST", Forms::Same),
+    (20, "OWN TEMPO", Forms::Later(2)),
+    (21, "SUCTION CUPS", Forms::Same),
+    (22, "INTIMIDATE", Forms::Later(2)),
+    (23, "SHADOW TAG", Forms::Waiting),
+    (24, "ROUGH SKIN", Forms::Waiting),
+    (25, "WONDER GUARD", Forms::Waiting),
+    (26, "LEVITATE", Forms::Same),
+    (27, "EFFECT SPORE", Forms::Both),
+    (28, "SYNCHRONIZE", Forms::Both),
+    (29, "CLEAR BODY", Forms::Same),
+    (30, "NATURAL CURE", Forms::Later(4)),
+    (31, "LIGHTNING ROD", Forms::Later(2)),
+    (32, "SERENE GRACE", Forms::Later(3)),
+    (33, "SWIFT SWIM", Forms::Same),
+    (34, "CHLOROPHYLL", Forms::Same),
+    (35, "ILLUMINATE", Forms::Both),
+    (36, "TRACE", Forms::Later(3)),
+    (37, "HUGE POWER", Forms::Same),
+    (38, "POISON POINT", Forms::Both),
+    (39, "INNER FOCUS", Forms::Later(2)),
+    (40, "MAGMA ARMOR", Forms::Same),
+    (41, "WATER VEIL", Forms::Same),
+    (42, "MAGNET PULL", Forms::Later(3)),
+    (43, "SOUNDPROOF", Forms::Later(2)),
+    (44, "RAIN DISH", Forms::Later(4)),
+    (45, "SAND STREAM", Forms::Waiting),
+    (46, "PRESSURE", Forms::Later(3)),
+    (47, "THICK FAT", Forms::Later(2)),
+    (48, "EARLY BIRD", Forms::Same),
+    (49, "FLAME BODY", Forms::Both),
+    (50, "RUN AWAY", Forms::Same),
+    (51, "KEEN EYE", Forms::Both),
+    (52, "HYPER CUTTER", Forms::Same),
+    (53, "PICKUP", Forms::Later(3)),
+    (54, "TRUANT", Forms::Waiting),
+    (55, "HUSTLE", Forms::Waiting),
+    (56, "CUTE CHARM", Forms::Both),
+    (57, "PLUS", Forms::Waiting),
+    (58, "MINUS", Forms::Waiting),
+    (59, "FORECAST", Forms::Waiting),
+    (60, "STICKY HOLD", Forms::Later(3)),
+    (61, "SHED SKIN", Forms::Later(4)),
+    (62, "GUTS", Forms::Same),
+    (63, "MARVEL SCALE", Forms::Same),
+    (64, "LIQUID OOZE", Forms::Later(3)),
+    (65, "OVERGROW", Forms::Later(4)),
+    (66, "BLAZE", Forms::Later(4)),
+    (67, "TORRENT", Forms::Later(4)),
+    (68, "SWARM", Forms::Later(4)),
+    (69, "ROCK HEAD", Forms::Same),
+    (70, "DROUGHT", Forms::Waiting),
+    (71, "ARENA TRAP", Forms::Same),
+    (72, "VITAL SPIRIT", Forms::Same),
+    (73, "WHITE SMOKE", Forms::Same),
+    (74, "PURE POWER", Forms::Same),
+    (75, "SHELL ARMOR", Forms::Same),
+    (76, "CACOPHONY", Forms::Same),
+    (77, "AIR LOCK", Forms::Waiting),
+];
+
 
 /// D-223: whether the engine plays `move_id` in a battle: its whole script built (runs_today) and, under the
 /// split, a category in Modern's table (battle::category, data/modern.json since MB-1). Every FireRed move but
@@ -624,6 +740,12 @@ fn effect_of(result: u8) -> Effect {
     }
 }
 
+/// An ability that keeps the holder's accuracy from being lowered by a foe: KEEN EYE (battle_script_commands.c 6727), and
+/// today's ILLUMINATE (AB-1; data/abilities.ts 2038-2052: the same `onTryBoost`; FireRed's reads nothing in battle).
+fn keeps_accuracy(b: &Battle, ability: u8) -> bool {
+    ability == 51 || (b.modern_abilities && ability == 35)
+}
+
 /// Cmd_playstatchangeanimation (3957-4049): the stats of the mask that can still change (down: not stopped by MIST,
 /// CLEAR BODY, WHITE SMOKE, KEEN EYE or HYPER CUTTER, and above the bottom; up: below the top), the arrows they make,
 /// and whether the animation plays at all.
@@ -641,7 +763,7 @@ fn stat_change_animation(b: &Battle, r: &mut Run, side: usize, mask: &str, flags
         let stage = m.stages[usize::from(stat) - 1];
         let can = if down {
             let stopped = !cant_prevent
-                && (mist || matches!(m.ability, 29 | 73) || (m.ability == 51 && stat == 6) || (m.ability == 52 && stat == 1));
+                && (mist || matches!(m.ability, 29 | 73) || (keeps_accuracy(b, m.ability) && stat == 6) || (m.ability == 52 && stat == 1));
             !stopped && stage > 0
         } else {
             stage < 12
@@ -947,6 +1069,15 @@ struct Run {
     modern_screen: bool,
     /// MB-6: a burned user's physical hit, its ATTACK cut applied after the type (modern_final).
     modern_burn: bool,
+    /// AB-6 (a): the move's own script set MOVE_EFFECT_FLINCH (BITE, SNORE, FAKE OUT, TWISTER, SKY ATTACK's second turn):
+    /// an ability that adds a flinch (STENCH, today's) adds none to it.
+    flinches: bool,
+    /// AB-1: today's STURDY held the hit that would have fainted its holder: "endured the hit!" is said at the next
+    /// resultmessage, and the move goes on (a multi-hit move's next hit).
+    sturdy_line: bool,
+    /// AB-6 (a): an ability added a flinch to THIS hit (rolled, whether or not it came); cleared for each hit. A held
+    /// KING'S ROCK sees it and adds none. The move's own flinch (`flinches`) is the move's for every hit.
+    added_flinch: bool,
 }
 
 /// B_MSG_TURN1_* (include/constants/battle_string_ids.h).
@@ -1047,7 +1178,10 @@ fn synchronize(b: &mut Battle, r: &mut Run, attacker: bool) -> bool {
     }
     r.hit_marker &= !bit;
     let mut effect = r.sync_effect & !(AFFECTS_USER | CERTAIN);
-    if effect == 6 {
+    // AB-1: FireRed's SYNCHRONIZE gives a toxic back as a plain poison (battle_util.c 2185-2216); today's form passes the
+    // status on as it was (data/abilities.ts 4859-4866: `source.trySetStatus(status, target, ...)`, the bad poison kept;
+    // generation 4's mod turns it into `psn`, mods/gen4/abilities.ts 510-520).
+    if effect == 6 && !b.modern_abilities {
         effect = 2;
     }
     r.effect = if attacker { effect } else { effect | AFFECTS_USER };
@@ -1512,8 +1646,8 @@ fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u
         if matches!(ability, 29 | 73) && !certain && !curse {
             return shown(b, stopped_by(r, "BattleScript_AbilityNoStatLoss", true)); // CLEAR BODY, WHITE SMOKE
         }
-        if ability == 51 && !certain && stat == 6 {
-            return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // KEEN EYE
+        if keeps_accuracy(b, ability) && !certain && stat == 6 {
+            return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // KEEN EYE, today's ILLUMINATE
         }
         if ability == 52 && !certain && stat == 1 {
             return shown(b, stopped_by(r, "BattleScript_AbilityNoSpecificStatLoss", false)); // HYPER CUTTER
@@ -1549,11 +1683,76 @@ fn statused_by(r: &mut Run) -> usize {
     usize::from(by)
 }
 
+/// A chance "num in den" the simulator names (`name`, e.g. "onDamagingHit:3/10"): FireRed's `Random() % den < num` (its
+/// 1 in 3 is `% 3 == 0`, its 1 in 10 `% 10 == 0`), unless a comparison case is told: then the case's value for the
+/// name, a bool (true: it happens) or the roll itself (0 to den - 1, a chance happens when below num), so a case can
+/// stand on the boundary where two forms of one ability part (1 in 3 against 3 in 10). The generator moves on as
+/// FireRed's would.
+fn chance_roll(b: &mut Battle, name: &str, num: u16, den: u16) -> bool {
+    b.rng.told(name, |v| v.as_u64().map_or(if v.as_bool().unwrap_or(false) { 0 } else { den - 1 }, |n| n as u16)) % den < num
+}
+
+/// What a told "secondary" or "hit" roll says as the number the engine reads (0 to 99): a bool, as before (true: the
+/// effect happens or the move hits), or the roll itself, so a case can stand on the boundary of a chance (AB-8).
+fn told_percent(v: &serde_json::Value) -> u16 {
+    v.as_u64().map_or(if v.as_bool().unwrap_or(false) { 0 } else { 99 }, |n| n as u16)
+}
+
+/// AB-1 and AB-6 (a): the effects an ability adds to its holder's move, as (the effect's byte, its chance in a hundred),
+/// today's form only (`modern_abilities`); the holder's ability gives the rows, `add_effects` applies them. STENCH
+/// (data/abilities.ts 4603-4619, onModifyMove): a flinch at 10% for every move that is not a status move. FireRed's STENCH
+/// adds nothing (no battle read: wild_encounter.c 340). Serene Grace and the abilities to come add their rows here.
+fn ability_added_effects(b: &Battle, r: &Run) -> Vec<(u8, u16)> {
+    let mut out = Vec::new();
+    if !b.modern_abilities {
+        return out;
+    }
+    let status_move = match battle::category(&r.move_id) {
+        Some(c) => c == battle::Category::Status,
+        None => r.mv.power == 0,
+    };
+    if b.mons[r.actor].ability == 1 && !status_move {
+        out.push((8, 10)); // MOVE_EFFECT_FLINCH
+    }
+    out
+}
+
+/// Whether the move already carries `effect` as a secondary: its script set it (`setmoveeffect`), its row has it
+/// (`extra_secondaries`). Today only the flinch is told apart. What an ability adds is the ability's, rolled on each hit
+/// of the move (`Run::added_flinch`, Showdown's secondary left on the move and rolled per hit).
+fn carries(r: &Run, effect: u8) -> bool {
+    effect == 8 && r.flinches
+}
+
+/// AB-6 (a): what an ability adds to its holder's move is added only to a move that does not carry that effect already
+/// (Showdown: `secondary.volatileStatus === 'flinch'` ends STENCH's onModifyMove, abilities.ts 4613, and KING'S ROCK's,
+/// items.ts 3232), and is marked (`added_flinch`) whether its chance comes or not, so everything that adds the same effect
+/// later in this hit (the held KING'S ROCK) sees it; it is rolled again on the next hit of a multi-hit move. Each is the simulator's secondary roll (random(100) below the
+/// chance); the effect is set as a secondary (SHIELD DUST stops it, a SUBSTITUTE, a fainted target and a target that
+/// already moved leave it). Called where the move's damage was done, at MOVEEND_KINGSROCK_SHELLBELL.
+fn add_effects(b: &mut Battle, r: &mut Run) -> Result<(), String> {
+    for (effect, chance) in ability_added_effects(b, r) {
+        if carries(r, effect) {
+            continue;
+        }
+        r.added_flinch |= effect == 8;
+        if b.rng.told("secondary", told_percent) % 100 < chance {
+            let (eff, scr, chooser, own) = (r.eff, r.scr, r.chooser, r.effect);
+            r.effect = effect;
+            set_move_effect(b, r, false, false)?;
+            (r.eff, r.scr, r.chooser, r.effect) = (eff, scr, chooser, own);
+        }
+    }
+    Ok(())
+}
+
 /// ABILITYEFFECT_ON_DAMAGE (battle_util.c 1964-2085) for the target's contact abilities that give a status:
 /// EFFECT SPORE (one in ten: sleep, poison or paralysis), POISON POINT, STATIC, FLAME BODY (one in three each),
 /// on a contact move that had an effect and damaged the target in this action, the user still standing and not hit by
 /// itself in confusion. The draws only once the rest holds, in the source's order. Sets the effect on the user
-/// with the ability's marker; COLOR CHANGE, ROUGH SKIN and CUTE CHARM are not built (not on ABILITIES_WHOLE).
+/// with the ability's marker; COLOR CHANGE and ROUGH SKIN are not built (not on ABILITIES_WHOLE). CUTE CHARM's love
+/// is below. AB-2: FireRed's lines first, today's form (`modern_abilities`) beside them in
+/// `on_damage_ability_today`.
 fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&'static str> {
     let (a, t) = (r.actor, r.foe);
     let contact = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_MAKES_CONTACT"));
@@ -1565,10 +1764,13 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
     if !holds {
         return None;
     }
+    if b.modern_abilities {
+        return on_damage_ability_today(b, data, r);
+    }
     // CUTE CHARM (2065-2083): the target still standing, one in three, then the user not OBLIVIOUS, the two of
     // different genders, neither genderless, the user not in love already: the user falls in love with it.
     if b.mons[t].ability == 56 {
-        if b.mons[t].hp != 0 && b.rng.next() % 3 == 0 && b.mons[a].ability != 12 {
+        if b.mons[t].hp != 0 && chance_roll(b, "onDamagingHit:1/3", 1, 3) && b.mons[a].ability != 12 {
             let (ga, gt) = (gender(data, &b.mons[a]), gender(data, &b.mons[t]));
             if ga != gt && b.mons[a].status2 & 0xf_0000 == 0 && ga != 255 && gt != 255 {
                 b.mons[a].status2 |= 1 << (16 + t);
@@ -1578,25 +1780,75 @@ fn on_damage_ability(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&
         }
         return None;
     }
-    let effect = match b.mons[t].ability {
-        27 if b.rng.next() % 10 == 0 => {
+    let holder = b.mons[t].ability;
+    let effect = match holder {
+        27 if chance_roll(b, "onDamagingHit:1/10", 1, 10) => {
             let mut e = 0;
             while e == 0 {
-                e = b.rng.next() & 3;
+                // A told case names the one of three (the simulator's sample of sleep, paralysis, poison: 0, 1, 2).
+                e = b.rng.told("onDamagingHit:sample", |v| [1, 3, 2][v.as_u64().unwrap_or(0).min(2) as usize]) & 3;
             }
             // MOVE_EFFECT_BURN (3) becomes MOVE_EFFECT_PARALYSIS (5).
             if e == 3 { 5 } else { e as u8 }
         }
-        38 if b.rng.next() % 3 == 0 => 2,
-        9 if b.rng.next() % 3 == 0 => 5,
-        49 if b.rng.next() % 3 == 0 => 3,
+        38 if chance_roll(b, "onDamagingHit:1/3", 1, 3) => 2,
+        9 if chance_roll(b, "onDamagingHit:1/3", 1, 3) => 5,
+        49 if chance_roll(b, "onDamagingHit:1/3", 1, 3) => 3,
         _ => return None,
     };
+    give_by_ability(b, r, effect)
+}
+
+/// The status a contact ability gives its user, by the effect's byte: AFFECTS_USER and the ability's marker, the
+/// ability said, through BattleScript_ApplySecondaryEffect.
+fn give_by_ability(b: &mut Battle, r: &mut Run, effect: u8) -> Option<&'static str> {
     r.effect = effect | AFFECTS_USER;
     r.hit_marker |= hit_marker_bit("HITMARKER_STATUS_ABILITY_EFFECT").unwrap_or(0);
-    let ability = b.mons[t].ability;
-    record_ability(b, t, ability);
+    let ability = b.mons[r.foe].ability;
+    record_ability(b, r.foe, ability);
     Some("BattleScript_ApplySecondaryEffect")
+}
+
+/// AB-1: ON_DAMAGE's contact abilities in today's form (`modern_abilities`; the simulator's data/abilities.ts,
+/// onDamagingHit). STATIC (4537-4545), POISON POINT (3345-3353) and FLAME BODY (1317-1325) give their status 3 in 10
+/// (`randomChance(3, 10)`; FireRed's is 1 in 3); CUTE CHARM (798-808) falls in love 3 in 10 as well, the roll drawn
+/// before anything else is asked (FireRed asks for its holder to stand first; here a holder that fainted gives no
+/// love, the simulator drops it at once, its source gone); EFFECT SPORE (1161-1175) draws `random(100)` and gives sleep
+/// below 11, paralysis below 21, poison below 30 (FireRed: 1 in 10, then one of the three), not to a GRASS user while
+/// the newest types' powder immunity is on (`runStatusImmunity('powder')`, MB-7; no draw then).
+fn on_damage_ability_today(b: &mut Battle, data: &BattleData, r: &mut Run) -> Option<&'static str> {
+    let (a, t) = (r.actor, r.foe);
+    let holder = b.mons[t].ability;
+    let effect = match holder {
+        56 => {
+            if chance_roll(b, "onDamagingHit:3/10", 3, 10) && b.mons[t].hp != 0 && b.mons[a].ability != 12 {
+                let (ga, gt) = (gender(data, &b.mons[a]), gender(data, &b.mons[t]));
+                if ga != gt && b.mons[a].status2 & 0xf_0000 == 0 && ga != 255 && gt != 255 {
+                    b.mons[a].status2 |= 1 << (16 + t);
+                    record_ability(b, t, 56);
+                    return Some("BattleScript_CuteCharmActivates");
+                }
+            }
+            return None;
+        }
+        27 => {
+            if b.modern_types && b.mons[a].types.contains(&12) {
+                return None;
+            }
+            let roll = b.rng.told("onDamagingHit:100-undefined", |v| told_percent(v)) % 100;
+            match roll {
+                0..=10 => 1,
+                11..=20 => 5,
+                21..=29 => 2,
+                _ => return None,
+            }
+        }
+        38 if chance_roll(b, "onDamagingHit:3/10", 3, 10) => 2,
+        9 if chance_roll(b, "onDamagingHit:3/10", 3, 10) => 5,
+        49 if chance_roll(b, "onDamagingHit:3/10", 3, 10) => 3,
+        _ => return None,
+    };
+    give_by_ability(b, r, effect)
 }
 
 /// GetGenderFromSpeciesAndPersonality (pokemon.c 2733-2747): 0 male, 254 female, 255 genderless. A kind that is
@@ -1951,6 +2203,8 @@ pub fn run_move_in_turn(b: &mut Battle, data: &BattleData, actor: usize, slot: u
     let mv = move_of(data, &move_id)?;
     let mut r = new_run(pc, actor, move_id, mv, foe_moves_later);
     r.bypass_sub = data.moves.get(&r.move_id).is_some_and(|m| m.bypass_substitute);
+    // An added move's row can carry a flinch of its own (FIRE FANG, ICE FANG, THUNDER FANG), rolled after the script.
+    r.flinches = data.moves.get(&r.move_id).is_some_and(|m| m.extra_secondaries.iter().any(|x| x.effect == "flinch"));
     r.trap_chooser = data.string_tables.get("gTrappingMoves").and_then(|t| t.iter().position(|m| *m == r.move_id));
     if let Some(row) = data.moves.get(&r.move_id) {
         (r.drain_share, r.recoil_share) = (row.drain, row.recoil);
@@ -2175,7 +2429,7 @@ fn row_secondaries(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), Str
             "flinch" => 8, // MOVE_EFFECT_FLINCH
             other => return Err(format!("{}: extra secondary {other} is not built", r.move_id)),
         };
-        if b.rng.told("secondary", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 >= u16::from(x.chance) {
+        if b.rng.told("secondary", told_percent) % 100 >= u16::from(x.chance) {
             continue;
         }
         let mut s = script_run(data, "BattleScript_EffectHit", r.actor, 0)?;
@@ -2201,7 +2455,7 @@ fn row_stat_changes(b: &mut Battle, data: &BattleData, r: &Run) -> Result<(), St
     let mut rolled: Option<bool> = None;
     for c in &row.extra_stat_changes {
         if c.chance != 0 {
-            let on = *rolled.get_or_insert_with(|| b.rng.told("secondary", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 < u16::from(c.chance));
+            let on = *rolled.get_or_insert_with(|| b.rng.told("secondary", told_percent) % 100 < u16::from(c.chance));
             if !on {
                 continue;
             }
@@ -2313,6 +2567,9 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         modern_steps: 0,
         modern_screen: false,
         modern_burn: false,
+        flinches: false,
+        sturdy_line: false,
+        added_flinch: false,
     }
 }
 
@@ -2733,7 +2990,18 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                         let held = built_held(b, data, actor);
                         let move_damage = r.damage.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
                         let had_effect = r.out.result & NO_EFFECT == 0;
-                        if crate::engine_items::kings_rock_draws(held.as_ref(), move_damage, had_effect, r.out.damage != 0) {
+                        // AB-6 (a): what the attacker's ability adds to its move (today's STENCH: a flinch, 10 in 100),
+                        // as the held KING'S ROCK's below: a hit that did damage to another battler; the chance is the
+                        // simulator's secondary roll (random(100) below the chance), the effect set as a secondary
+                        // (SHIELD DUST stops it, a SUBSTITUTE, a fainted target and a target that already moved leave it).
+                        r.added_flinch = false;
+                        if had_effect && move_damage != 0 && r.out.damage != 0 && r.damaged[r.foe] && r.foe != actor {
+                            add_effects(b, &mut r)?;
+                        }
+                        // Today's rules: a move that carries a flinch already (its own, or one an ability added above) is given none by the
+                        // KING'S ROCK (items.ts 3232).
+                        let kings_rock_sees_it = b.modern_abilities && (carries(&r, 8) || r.added_flinch);
+                        if !kings_rock_sees_it && crate::engine_items::kings_rock_draws(held.as_ref(), move_damage, had_effect, r.out.damage != 0) {
                             let roll = b.rng.next() % 100;
                             let affected = data.moves.get(&r.move_id).is_some_and(|m| m.flags.iter().any(|f| f == "FLAG_KINGS_ROCK_AFFECTED"));
                             if held.as_ref().is_some_and(|h| crate::engine_items::kings_rock(h, roll, affected, b.mons[r.foe].hp)) {
@@ -3274,7 +3542,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let weather = if weather_has_effect(b) { b.weather } else { 0 };
                 // A target under FORESIGHT has its evasion left out (only the user's accuracy stage, 1045-1048).
                 let mut target = b.mons[r.foe].clone();
-                if target.status2 & STATUS2_FORESIGHT != 0 {
+                // AB-1: today's KEEN EYE (data/abilities.ts 2261-2278) and ILLUMINATE (2038-2052) give every move of the holder
+                // `ignoreEvasion`; FireRed's KEEN EYE only keeps its accuracy from falling, its ILLUMINATE reads nothing here.
+                if target.status2 & STATUS2_FORESIGHT != 0 || (b.modern_abilities && matches!(b.mons[actor].ability, 51 | 35)) {
                     target.stages[6] = 6;
                 }
                 let powder = built_held(b, data, r.foe);
@@ -4817,6 +5087,9 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // miss its own line); otherwise the one result flag, or with several: "doesn't affect", ENDURE's line
             // (for a super effective hit too), "But it failed!". SE and NVE together say nothing.
             "resultmessage" => {
+                if std::mem::take(&mut r.sturdy_line) {
+                    say(b, data, "STRINGID_PKMNENDUREDHIT", &r)?;
+                }
                 let res = r.out.result;
                 let mut again = false;
                 let id = if res & MISSED != 0 && (res & DOESNT_AFFECT_FOE == 0 || r.miss_type > 2) {
@@ -4865,7 +5138,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
             }
             // M3: the added effects.
-            "setmoveeffect" => r.effect = effect_byte(arg(0)).ok_or_else(|| format!("{}: the move effect {} is not built yet", r.move_id, arg(0)))?,
+            "setmoveeffect" => {
+                r.effect = effect_byte(arg(0)).ok_or_else(|| format!("{}: the move effect {} is not built yet", r.move_id, arg(0)))?;
+                r.flinches |= r.effect & !(AFFECTS_USER | CERTAIN) == 8;
+            }
             "seteffectwithchance" => {
                 // Cmd_seteffectwithchance: the chance is drawn for every hit that gets here, even one with no
                 // effect to give (a plain hit), as FireRed draws it; SERENE GRACE doubles it.
@@ -4876,7 +5152,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 let t = if r.effect & CERTAIN != 0 && r.out.result & NO_EFFECT == 0 {
                     r.effect &= !CERTAIN;
                     set_move_effect(b, &mut r, false, true)?
-                } else if b.rng.told("secondary", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 <= chance && r.effect != 0 && r.out.result & NO_EFFECT == 0 {
+                } else if b.rng.told("secondary", told_percent) % 100 <= chance && r.effect != 0 && r.out.result & NO_EFFECT == 0 {
                     r.effect &= !CERTAIN;
                     set_move_effect(b, &mut r, false, chance >= 100)?
                 } else {
@@ -12991,12 +13267,362 @@ mod tests {
         let mut left: Vec<_> = kinds.iter().filter(|(a, _)| *a != "ABILITY_NONE" && !built(a)).collect();
         left.sort_by_key(|(a, n)| (!released.contains(*a), std::cmp::Reverse(**n)));
         let released_left = left.iter().filter(|(a, _)| released.contains(*a)).count();
-        println!("{} of 77 abilities built whole; of the battle kinds' {}, {} left", ABILITIES_WHOLE.len() - 1, released.len(), released_left);
+        // The count FireRed's own and the added ones apart (AB-3): the table's 77 are FireRed's; the rows above 77 are
+        // the added abilities (D-376 step 3).
+        let firered_built = ABILITIES_WHOLE.iter().filter(|(a, _)| (1..=77).contains(a)).count();
+        let added_built = ABILITIES_WHOLE.iter().filter(|(a, _)| *a > 77).count();
+        assert_eq!(firered_built + added_built, ABILITIES_WHOLE.len() - 1, "every row but ABILITY_NONE is one or the other");
+        println!(
+            "{firered_built} of FireRed's 77 abilities built whole, and {added_built} added ones; of the battle kinds' {}, {} left",
+            released.len(),
+            released_left
+        );
         // D-370, D-376: every ability of a kind in the battle data is built whole (the count grows as kinds are added
         // area by area; it was the released 55 kinds' 27).
         assert_eq!(released_left, 0, "{left:?}");
         for (a, n) in left.iter().take(30) {
             println!("{n:3} kinds  {a}{}", if released.contains(*a) { "  (released)" } else { "" });
+        }
+    }
+
+    /// AB-3 (BL-3151): the table of FireRed's 77 abilities and how each stands in its two forms. It has every ability once,
+    /// by FireRed's own names; no ability that is built is "waiting" (an ability is not built in one form, AB-4); a row
+    /// that is built in both says so only where today's form is in the engine (`Both` abilities read `modern_abilities`);
+    /// the lists of what is still to come only shrink: this pull request is the first of four.
+    #[test]
+    fn every_ability_stands_in_both_forms_or_waits_unbuilt() {
+        let (_, all) = data();
+        assert_eq!(ABILITY_FORMS.len(), 77);
+        for (i, (n, name, form)) in ABILITY_FORMS.iter().enumerate() {
+            assert_eq!(usize::from(*n), i + 1, "the table runs in FireRed's order");
+            assert_eq!(all.abilities[i + 1], format!("ABILITY_{}", name.replace(' ', "_")), "row {n} is {name}");
+            let built = ability_whole(*n);
+            match form {
+                Forms::Waiting => assert!(!built, "{name} is built, so it cannot wait: both forms, or the same"),
+                Forms::Both | Forms::Later(_) => assert!(built, "{name} is not built, so it waits"),
+                Forms::Same => {}
+            }
+            if let Forms::Later(pull) = form {
+                assert!((2..=4).contains(pull), "{name}: the pull requests after this one are 2 to 4 (Later(n) is a state of this piece only: its counts only shrink and it is gone, with every row `Same`, `Both` or `Waiting`, when pull request 4 is merged)");
+            }
+        }
+        let count = |f: Forms| ABILITY_FORMS.iter().filter(|(_, _, x)| *x == f).count();
+        // The first pull request: STATIC, POISON POINT, FLAME BODY, CUTE CHARM, EFFECT SPORE, SYNCHRONIZE, KEEN EYE,
+        // ILLUMINATE, STURDY, STENCH (the design's order, group 1).
+        let both: Vec<&str> = ABILITY_FORMS.iter().filter(|(_, _, f)| *f == Forms::Both).map(|(_, n, _)| *n).collect();
+        let mut want = vec!["STENCH", "STURDY", "STATIC", "EFFECT SPORE", "SYNCHRONIZE", "POISON POINT", "ILLUMINATE", "FLAME BODY", "CUTE CHARM", "KEEN EYE"];
+        let mut got = both.clone();
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want);
+        assert_eq!(both.len(), 10);
+        // What waits only shrinks: the built rows that have today's form still to come, and the abilities not built.
+        assert!(count(Forms::Later(2)) + count(Forms::Later(3)) + count(Forms::Later(4)) <= 27, "the built rows still to bring: 9, 7 and 11 (only shrinking; gone when pull request 4 is merged)");
+        assert!(count(Forms::Later(2)) <= 9 && count(Forms::Later(3)) <= 7 && count(Forms::Later(4)) <= 11);
+        assert!(count(Forms::Waiting) <= 13, "the unbuilt abilities with a difference: DRIZZLE, COLOR CHANGE, SHADOW TAG, ROUGH SKIN, WONDER GUARD, SAND STREAM, TRUANT, HUSTLE, PLUS, MINUS, FORECAST, DROUGHT, AIR LOCK");
+        assert_eq!(count(Forms::Same) + count(Forms::Both) + count(Forms::Waiting) + ABILITY_FORMS.iter().filter(|(_, _, f)| matches!(f, Forms::Later(_))).count(), 77);
+    }
+
+    /// AB-9 (BL-3151): a move run with its rolls told by name (as a comparison case tells them), the names it asked for
+    /// back; an engine roll no name covers is an error. Every case of the abilities' two forms stands on one roll.
+    fn told_move(b: &mut Battle, all: &BattleData, actor: usize, later: bool, extra: serde_json::Value) -> Result<Vec<String>, String> {
+        let mut rolls = serde_json::json!({ "hit": true, "crit": false, "damage": "high", "secondary": false, "onStart:2-5": 3 });
+        for (k, v) in extra.as_object().expect("rolls are an object") {
+            rolls[k] = v.clone();
+        }
+        battle::tell(rolls.as_object().cloned().expect("an object"));
+        let played = run_move_in_turn(b, all, actor, 0, later);
+        let t = battle::untell();
+        played?;
+        t.unnamed.map_or(Ok(t.used), Err)
+    }
+
+    /// AB-1, AB-9: STATIC, POISON POINT and FLAME BODY in both forms, at the roll where they part. FireRed's is one time in
+    /// three (a roll of 0 in 3 gives it, 1 does not: battle_util.c 2020-2060); today's three in ten
+    /// (data/abilities.ts 4537, 3345, 1317: `randomChance(3, 10)`, a roll below 3 of 10 gives it), so a roll of 1 or 2 of
+    /// 10 gives it today and not in FireRed's form (`mods/gen3/abilities.ts` 173, 222, 53: 1 in 3).
+    #[test]
+    fn contact_statuses_in_both_forms_at_the_boundary_roll() {
+        let (d, all) = data();
+        let go = |ability: u8, modern: bool, rolls: serde_json::Value| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE", "MOVE_EMBER"], &all);
+            b.mons[0].ability = 0;
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].types = [0, 0];
+            b.mons[1].ability = ability;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            let used = told_move(&mut b, &all, 0, false, rolls).unwrap();
+            (b.mons[0].status, used)
+        };
+        for (ability, bit, name) in [(9u8, 1u32 << 6, "STATIC"), (38, 1 << 3, "POISON POINT"), (49, 1 << 4, "FLAME BODY")] {
+            // FireRed's form (the flag off): the roll 0 of 3 gives it, 1 and 2 do not; today's name is never asked.
+            let (status, used) = go(ability, false, serde_json::json!({ "onDamagingHit:1/3": 0 }));
+            assert_eq!(status, bit, "{name}");
+            assert!(used.contains(&"onDamagingHit:1/3".to_string()) && !used.iter().any(|u| u == "onDamagingHit:3/10"), "{name}: {used:?}");
+            for roll in [1, 2] {
+                assert_eq!(go(ability, false, serde_json::json!({ "onDamagingHit:1/3": roll })).0, 0, "{name} FireRed's form, roll {roll} of 3");
+            }
+            // Today's form: the roll 0, 1 or 2 of 10 gives it, 3 and above do not; FireRed's name is never asked.
+            for roll in [0, 1, 2] {
+                let (status, used) = go(ability, true, serde_json::json!({ "onDamagingHit:3/10": roll }));
+                assert_eq!(status, bit, "{name} today, roll {roll} of 10");
+                assert!(used.contains(&"onDamagingHit:3/10".to_string()) && !used.iter().any(|u| u == "onDamagingHit:1/3"), "{name}: {used:?}");
+            }
+            for roll in [3, 9] {
+                assert_eq!(go(ability, true, serde_json::json!({ "onDamagingHit:3/10": roll })).0, 0, "{name} today, roll {roll} of 10");
+            }
+            // Where the forms part: the same roll of 1, one form gives it and the other does not.
+            assert_eq!(
+                (go(ability, false, serde_json::json!({ "onDamagingHit:1/3": 1 })).0, go(ability, true, serde_json::json!({ "onDamagingHit:3/10": 1 })).0),
+                (0, bit),
+                "{name}"
+            );
+            // No contact, no roll in either form (EMBER).
+            for modern in [false, true] {
+                let mut b = Battle::new(&d, 1);
+                b.flags = 3;
+                b.modern_abilities = modern;
+                b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_EMBER"], &all);
+                b.mons[0].ability = 0;
+                b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+                b.mons[1].ability = ability;
+                b.mons[1].stats[0] = 999;
+                b.mons[1].hp = 999;
+                let used = told_move(&mut b, &all, 0, false, serde_json::json!({})).unwrap();
+                assert!(!used.iter().any(|u| u.starts_with("onDamagingHit")) && b.mons[0].status == 0, "{name} {modern}: {used:?}");
+            }
+        }
+    }
+
+    /// AB-1, AB-9: CUTE CHARM in both forms: FireRed's one time in three, today's three in ten (data/abilities.ts 798-808;
+    /// mods/gen3/abilities.ts 18-27); a user of the same gender, a genderless one and an OBLIVIOUS one never fall in love in
+    /// either; a holder that fainted gives none today (the simulator drops the love, its source gone), and the roll is
+    /// drawn all the same today, where FireRed asks that the holder stands first.
+    #[test]
+    fn cute_charm_in_both_forms_at_the_boundary_roll() {
+        let (d, all) = data();
+        let go = |modern: bool, user_low: u32, user_ability: u8, holder_hp: u16, rolls: serde_json::Value| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = user_ability;
+            b.mons[0].personality = (b.mons[0].personality & !0xff) | user_low;
+            b.mons[1] = mon(&d, "Jigglypuff", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 56;
+            b.mons[1].personality &= !0xff; // female
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = holder_hp;
+            let used = told_move(&mut b, &all, 0, false, rolls).unwrap();
+            (b.mons[0].status2 & 0xf_0000 != 0, used)
+        };
+        let (fr, today) = (|roll: u16| serde_json::json!({ "onDamagingHit:1/3": roll }), |roll: u16| serde_json::json!({ "onDamagingHit:3/10": roll }));
+        // RATTATA with a low byte of 200 is male, JIGGLYPUFF with 0 female.
+        assert!(go(false, 200, 0, 999, fr(0)).0 && !go(false, 200, 0, 999, fr(1)).0, "FireRed's form: 1 in 3");
+        assert!(go(true, 200, 0, 999, today(2)).0 && !go(true, 200, 0, 999, today(3)).0, "today: 3 in 10");
+        assert!(!go(false, 200, 0, 999, fr(1)).0 && go(true, 200, 0, 999, today(1)).0, "the forms part at the roll 1");
+        for modern in [false, true] {
+            let roll = if modern { today(0) } else { fr(0) };
+            assert!(!go(modern, 0, 0, 999, roll.clone()).0, "same gender, modern {modern}");
+            assert!(!go(modern, 200, 12, 999, roll.clone()).0, "OBLIVIOUS, modern {modern}");
+        }
+        // A holder that faints (1 HP): no love in either form; today's roll is drawn, FireRed's is not.
+        let (love, used) = go(true, 200, 0, 1, today(0));
+        assert!(!love && used.contains(&"onDamagingHit:3/10".to_string()), "today: {used:?}");
+        let (love, used) = go(false, 200, 0, 1, fr(0));
+        assert!(!love && !used.contains(&"onDamagingHit:1/3".to_string()), "FireRed's form: {used:?}");
+    }
+
+    /// AB-1, AB-9: EFFECT SPORE in both forms. FireRed's: one time in ten (the roll 0 of 10), then one of three (sleep,
+    /// paralysis, poison, a third each: battle_util.c 1997-2019). Today's: `random(100)` below 11 sleeps, below 21
+    /// paralyses, below 30 poisons (data/abilities.ts 1161-1175), and a GRASS user is let alone by a powder (no draw) while
+    /// the newest types are on (`runStatusImmunity('powder')`).
+    #[test]
+    fn effect_spore_in_both_forms_at_the_boundary_roll() {
+        let (d, all) = data();
+        let go = |modern: bool, types: Option<[u8; 2]>, rolls: serde_json::Value| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.modern_types = true;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = 0;
+            if let Some(t) = types {
+                b.mons[0].types = t;
+            }
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 27;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            let used = told_move(&mut b, &all, 0, false, rolls).unwrap();
+            (b.mons[0].status, used)
+        };
+        let status = |s: u32| if s & 7 != 0 { "sleep" } else if s & (1 << 6) != 0 { "paralysis" } else if s & (1 << 3) != 0 { "poison" } else { "none" };
+        // FireRed's: the 1 in 10, then the sample's place.
+        for (pick, want) in [(0, "sleep"), (1, "paralysis"), (2, "poison")] {
+            assert_eq!(status(go(false, None, serde_json::json!({ "onDamagingHit:1/10": 0, "onDamagingHit:sample": pick })).0), want);
+        }
+        assert_eq!(status(go(false, None, serde_json::json!({ "onDamagingHit:1/10": 1, "onDamagingHit:sample": 0 })).0), "none", "1 of 10 is a miss");
+        // Today's: random(100) at each edge.
+        for (roll, want) in [(0, "sleep"), (10, "sleep"), (11, "paralysis"), (20, "paralysis"), (21, "poison"), (29, "poison"), (30, "none"), (99, "none")] {
+            let (s, used) = go(true, None, serde_json::json!({ "onDamagingHit:100-undefined": roll }));
+            assert_eq!(status(s), want, "random(100) = {roll}");
+            assert!(!used.iter().any(|u| u.starts_with("onDamagingHit:1/10")), "{used:?}");
+        }
+        // A GRASS user: today it draws nothing and is let alone (the newest types on); FireRed's form poisons it.
+        let (s, used) = go(true, Some([12, 12]), serde_json::json!({ "onDamagingHit:100-undefined": 25 }));
+        assert_eq!((status(s), used.iter().any(|u| u.starts_with("onDamagingHit"))), ("none", false));
+        assert_eq!(status(go(false, Some([12, 12]), serde_json::json!({ "onDamagingHit:1/10": 0, "onDamagingHit:sample": 2 })).0), "poison");
+    }
+
+    /// AB-1, AB-9: SYNCHRONIZE gives a bad poison back as a bad poison today (data/abilities.ts 4859-4866), as a plain
+    /// poison in FireRed's form (battle_util.c 2185-2216; mods/gen4/abilities.ts 510-520); paralysis and burn are the same.
+    #[test]
+    fn synchronize_passes_a_bad_poison_on_by_form() {
+        let (d, all) = data();
+        let go = |modern: bool, m: &str, user: &str| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.mons[0] = mon(&d, user, 20, &[m], &all);
+            b.mons[0].ability = 0;
+            b.mons[1] = mon(&d, "Abra", 20, &["MOVE_TELEPORT"], &all);
+            b.mons[1].ability = 28;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            told_move(&mut b, &all, 0, false, serde_json::json!({})).unwrap();
+            (b.mons[0].status, b.mons[1].status)
+        };
+        assert_eq!(go(false, "MOVE_TOXIC", "Rattata"), (1 << 3, 1 << 7), "FireRed's form: a plain poison back");
+        assert_eq!(go(true, "MOVE_TOXIC", "Rattata"), (1 << 7, 1 << 7), "today: a bad poison back");
+        for modern in [false, true] {
+            assert_eq!(go(modern, "MOVE_THUNDER_WAVE", "Pikachu"), (1 << 6, 1 << 6), "paralysis, modern {modern}");
+        }
+        // A user that cannot be badly poisoned has no effect, as before, in both forms.
+        for modern in [false, true] {
+            assert_eq!(go(modern, "MOVE_TOXIC", "Oddish").0, 0, "a POISON user, modern {modern}");
+        }
+    }
+
+    /// AB-1, AB-9: KEEN EYE and ILLUMINATE. Today (data/abilities.ts 2261-2278, 2038-2052) both keep the holder's accuracy from
+    /// falling and let every move of the holder ignore the target's evasion; FireRed's KEEN EYE only keeps its accuracy
+    /// (battle_script_commands.c 6727), its ILLUMINATE does nothing in battle. At the roll 90 against +1 evasion (95 times
+    /// three quarters is 71; ignored, 95) the forms part.
+    #[test]
+    fn keen_eye_and_illuminate_by_form() {
+        let (d, all) = data();
+        let hit = |modern: bool, ability: u8, roll: u64, evasion: u8| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.mons[0] = mon(&d, "Rattata", 20, &["MOVE_TACKLE"], &all);
+            b.mons[0].ability = ability;
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].stages[6] = evasion;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            told_move(&mut b, &all, 0, false, serde_json::json!({ "hit": roll })).unwrap();
+            b.mons[1].hp != 999
+        };
+        for (ability, name) in [(51u8, "KEEN EYE"), (35, "ILLUMINATE")] {
+            assert!(hit(true, ability, 90, 7), "{name} today ignores +1 evasion");
+            assert!(hit(true, ability, 95, 7) && !hit(true, ability, 96, 7), "{name} today: accuracy 95, the roll 95 hits and 96 does not");
+            assert!(!hit(false, ability, 90, 7), "{name} in FireRed's form takes the evasion into account");
+            assert!(hit(false, ability, 71, 7) && !hit(false, ability, 72, 7), "{name} in FireRed's form: 71 at +1 evasion");
+            // Evasion lowered: ignoring it also leaves the accuracy as it was (neutral), today.
+            assert!(!hit(true, ability, 96, 5) && hit(false, ability, 96, 5), "{name}: a -1 evasion helps only where it is not ignored");
+        }
+        assert!(!hit(true, 0, 90, 7), "no ability: the evasion counts today too");
+        // The accuracy drop (SAND-ATTACK) of the foe: KEEN EYE stops it in both forms, ILLUMINATE only today.
+        let dropped = |modern: bool, ability: u8| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.mons[0] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[0].ability = ability;
+            b.mons[1] = mon(&d, "Rattata", 20, &["MOVE_SAND_ATTACK"], &all);
+            b.mons[1].ability = 0;
+            told_move(&mut b, &all, 1, false, serde_json::json!({})).unwrap();
+            b.mons[0].stages[5] < 6
+        };
+        assert_eq!([dropped(false, 51), dropped(true, 51)], [false, false], "KEEN EYE");
+        assert_eq!([dropped(false, 35), dropped(true, 35)], [true, false], "ILLUMINATE");
+        assert_eq!([dropped(false, 0), dropped(true, 0)], [true, true], "no ability");
+    }
+
+    /// AB-1, AB-9: STURDY today (data/abilities.ts 4674-4690) leaves 1 HP to a hit that would faint a holder at its full HP
+    /// (not one that is hurt; ENDURE comes first); FireRed's STURDY only stops a one-hit KO move (battle_script_commands.c 7127,
+    /// Cmd_tryKO), both forms.
+    #[test]
+    fn sturdy_by_form() {
+        let (d, all) = data();
+        let go = |modern: bool, m: &str, hp: u16, endure: bool| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.mons[0] = mon(&d, "Rattata", 50, &[m], &all);
+            b.mons[0].ability = 0;
+            b.mons[1] = mon(&d, "Pidgey", 5, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = 5;
+            b.mons[1].hp = if hp == u16::MAX { b.mons[1].stats[0] } else { hp };
+            b.endured[1] = endure;
+            b.log.clear();
+            told_move(&mut b, &all, 0, false, serde_json::json!({})).unwrap();
+            let log: Vec<String> = b.log.iter().map(|l| l.replace('\n', " ")).collect();
+            (b.mons[1].hp, b.mons[1].stats[0], log)
+        };
+        let (hp, max, log) = go(false, "MOVE_TACKLE", u16::MAX, false);
+        assert_eq!(hp, 0, "FireRed's form: fainted from full HP ({max} HP): {log:?}");
+        let (hp, max, log) = go(true, "MOVE_TACKLE", u16::MAX, false);
+        assert_eq!(hp, 1, "today: 1 HP left from full HP ({max} HP): {log:?}");
+        assert!(log.iter().any(|l| l.contains("ENDURED the hit")), "{log:?}");
+        assert_eq!(go(true, "MOVE_TACKLE", 10, false).0, 0, "hurt: fainted today too");
+        assert_eq!(go(false, "MOVE_TACKLE", 10, false).0, 0, "hurt: fainted in FireRed's form");
+        assert_eq!(go(true, "MOVE_TACKLE", u16::MAX, true).0, 1, "ENDURE first, still 1 HP");
+        // A one-hit KO move: no effect in both forms (the line of STURDY), the holder untouched.
+        for modern in [false, true] {
+            let (hp, max, log) = go(modern, "MOVE_FISSURE", u16::MAX, false);
+            assert_eq!(hp, max, "FISSURE, modern {modern}: {log:?}");
+        }
+    }
+
+    /// AB-1, AB-6 (a), AB-9: STENCH adds a flinch at 10% to every move of its holder that is not a status move and has no
+    /// flinch of its own, today (data/abilities.ts 4603-4619, the simulator's secondary roll: below 10 of 100); FireRed's STENCH
+    /// adds nothing (mods/gen4/abilities.ts 473). The target flinches only if it moves later, SHIELD DUST stops it, and a
+    /// move that flinches already draws no second roll.
+    #[test]
+    fn stench_adds_a_flinch_today_only() {
+        let (d, all) = data();
+        let go = |modern: bool, m: &str, roll: u64, later: bool, foe_ability: u8| {
+            let mut b = Battle::new(&d, 1);
+            b.flags = 3;
+            b.modern_abilities = modern;
+            b.mons[0] = mon(&d, "Rattata", 20, &[m], &all);
+            b.mons[0].ability = 1;
+            b.mons[1] = mon(&d, "Pidgey", 20, &["MOVE_GROWL"], &all);
+            b.mons[1].ability = foe_ability;
+            b.mons[1].stats[0] = 999;
+            b.mons[1].hp = 999;
+            let used = told_move(&mut b, &all, 0, later, serde_json::json!({ "secondary": roll })).unwrap();
+            (b.mons[1].status2 & (1 << 3) != 0, used.iter().filter(|u| *u == "secondary").count())
+        };
+        // The edge of 10 in 100: the roll 9 flinches, 10 does not, today; never in FireRed's form (one draw, the move's own).
+        assert_eq!(go(true, "MOVE_TACKLE", 9, true, 0), (true, 2));
+        assert_eq!(go(true, "MOVE_TACKLE", 10, true, 0), (false, 2));
+        assert_eq!(go(true, "MOVE_TACKLE", 0, true, 0), (true, 2));
+        assert_eq!(go(false, "MOVE_TACKLE", 0, true, 0), (false, 1));
+        assert_eq!(go(false, "MOVE_TACKLE", 9, true, 0), (false, 1));
+        // The target already moved: no flinch. SHIELD DUST keeps a secondary effect off.
+        assert!(!go(true, "MOVE_TACKLE", 0, false, 0).0, "it moved already");
+        assert!(!go(true, "MOVE_TACKLE", 0, true, 19).0, "SHIELD DUST");
+        // A status move gets none (SAND-ATTACK); a move with a flinch of its own draws one roll and flinches in both forms.
+        assert_eq!(go(true, "MOVE_SAND_ATTACK", 0, true, 0), (false, 0));
+        for modern in [false, true] {
+            assert_eq!(go(modern, "MOVE_BITE", 0, true, 0), (true, 1), "BITE's own flinch, modern {modern}");
         }
     }
 

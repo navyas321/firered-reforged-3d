@@ -87,6 +87,8 @@ pub(super) enum Beat {
     /// What the battle box shows for the Pokemon that is about to come out (switchinanim), then it comes out of its
     /// ball (the ball's item number).
     SendOut(BoxMon, u16),
+    /// The experience bar fills (WS-7): FireRed's 13 frames' wait, then its pace; `level_up` ends it full.
+    ExpFill { side: usize, from: u32, to: u32, max: u32, level_up: bool },
     /// A sound, `after` seconds from now (W-3): FireRed's own at the event's moment.
     Sound(Ask, f32),
     /// The cry of the Pokemon on a side, in an occasion (W-3): the faint's low cry.
@@ -233,6 +235,9 @@ impl Beat {
         matches!(self, Beat::Act(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
+
+/// Frames of Special_LevelUp's healthbox flash (AnimTask_FlashHealthboxOnLevelUp: 8 up and 8 down in steps of 2), the bar full.
+const LEVEL_UP_FRAMES: u32 = 16;
 
 /// What a side's battle box shows (the director's own copy, so a switch or a bar can be shown in its time).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -441,6 +446,9 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status }, *ball));
             }
             ShowEvent::BallThrow { ball } => beats.push(Beat::Throw(*ball)),
+            ShowEvent::ExpBar { side, from, to, max, level_up } => {
+                beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up });
+            }
             ShowEvent::BallRock => beats.push(Beat::Rock),
             ShowEvent::BallClick => {
                 clicked = true;
@@ -535,6 +543,8 @@ pub(super) struct Player {
     pub win_music: bool,
     /// This is a wild battle (a trainer battle's experience lines do not start the victory music).
     pub wild: bool,
+    /// The experience bar while the director fills it: (the experience within the level, the level's span).
+    pub exp_bar: Option<(u32, u32)>,
 }
 
 impl Player {
@@ -843,6 +853,29 @@ impl Player {
                     false
                 }
             }
+            // Task_PrepareToGiveExpWithExpBar: SE_EXP as the fill starts; Task_GiveExpWithExpBar: 13 frames, then the
+            // bar at MoveBattleBar's pace; m4aSongNumStop(SE_EXP) as it ends. A level gained: the bar stays full through
+            // Task_LaunchLvlUpAnim's Special_LevelUp (SE_EXP_MAX, the healthbox's flash: 16 frames) and is redrawn for the new
+            // level where Task_UpdateLvlInHealthbox redraws the box (UpdateHealthboxAttribute HEALTHBOX_ALL), before
+            // BattleScript_LevelUp's fanfare and line (battle_scripts_1.s 3113-3115).
+            Beat::ExpFill { from, to, max, level_up, .. } => {
+                self.at(before, 0., Ask::Hook("exp"));
+                let now = (self.t * 60.) as u32;
+                let value = show::exp_bar_value(*max, *from, *to, now.saturating_sub(13));
+                self.exp_bar = Some((value, *max));
+                let fill_end = 13 + (0..100_000).find(|f| show::exp_bar_value(*max, *from, *to, *f) == *to).unwrap_or(0);
+                if now >= fill_end && ((before * 60.) as u32) < fill_end {
+                    self.sounds.push(Ask::Stop("exp"));
+                    if *level_up {
+                        self.sounds.push(Ask::Hook("level.full"));
+                    }
+                }
+                let ended = now >= fill_end + if *level_up { LEVEL_UP_FRAMES } else { 0 };
+                if ended && *level_up {
+                    self.exp_bar = Some((0, *max));
+                }
+                ended
+            }
             Beat::Bar { side, from, to, max } => {
                 let frames = (self.t * 60.) as u32;
                 let hp = show::bar_value(*max, *from, *to, frames);
@@ -1101,6 +1134,32 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WS-7: a fill asks SE_EXP as it starts and stops it as it ends; a level gained ends at the full bar with
+    /// SE_EXP_MAX; the bar the box shows ends where the fill goes.
+    #[test]
+    fn the_experience_bar_fills_with_firered_s_sounds() {
+        let fill = |level_up| ShowEvent::ExpBar { side: 0, from: 10, to: if level_up { 100 } else { 40 }, max: 100, level_up };
+        let mut p = Player::default();
+        p.queue.extend(turn_beats(&[fill(false)], false, "PIDGEY", true));
+        let mut asked = Vec::new();
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds));
+        }
+        assert_eq!(asked, [Ask::Hook("exp"), Ask::Stop("exp")]);
+        assert_eq!(p.exp_bar, Some((40, 100)));
+        let mut p = Player::default();
+        p.queue.extend(turn_beats(&[fill(true)], false, "PIDGEY", true));
+        let mut asked = Vec::new();
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+            asked.extend(std::mem::take(&mut p.sounds));
+        }
+        assert_eq!(asked, [Ask::Hook("exp"), Ask::Stop("exp"), Ask::Hook("level.full")]);
+        assert_eq!(p.exp_bar, Some((0, 100)), "the next level's bar starts empty");
+        assert!(firered_native_prototype::sound_hooks::lookup("level.full").is_some());
+    }
 
     /// W-3: the sounds a turn's events ask for, in order: the beats played to the end at 60 frames a second (a stage
     /// that never answers, so each act ends short), with what each side's box shows.

@@ -78,6 +78,11 @@ pub struct Npc {
     pub flag: String,
 }
 impl Npc {
+    /// The cells this object claims: the one it stands on and, while it steps, the one it leaves or walks to (FireRed's
+    /// DoesObjectCollideWithObjectAt: currentCoords and previousCoords). The one table every mover is asked.
+    pub fn claims(&self, q: Cell) -> bool {
+        self.at == q || self.leaving == Some(q)
+    }
     /// An object FireRed shows whatever the story's flags (no hiding flag).
     pub fn always_there(&self) -> bool {
         self.flag.is_empty() || self.flag == "0"
@@ -667,7 +672,7 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     }
     if m.npcs
         .iter()
-        .any(|n| (n.at == q || n.leaving == Some(q)) && (elevation == 0 || n.elevation == 0 || n.elevation == elevation))
+        .any(|n| n.claims(q) && (elevation == 0 || n.elevation == 0 || n.elevation == elevation))
     {
         return Collision::Npc;
     }
@@ -719,6 +724,8 @@ pub struct Game {
     pub inventory: HashMap<String, u16>,
     pub ticks: u64,
     pub last_collision: Collision,
+    /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
+    pub body: Option<[f32; 2]>,
     turn_ticks: u8,
     continuous: bool,
     pending_potion: bool,
@@ -763,13 +770,20 @@ impl Game {
             turn_ticks: 0,
             continuous: false,
             pending_potion: false,
+            body: None,
             player_name: crate::core::DEFAULT_PLAYER_NAME.into(),
         }
     }
     pub fn busy(&self) -> bool {
         self.motion.is_some() || self.turn_ticks > 0 || self.script_locked
     }
+    /// Where the player's body is, for the people who must not step into it: the free controller's position while it
+    /// stands in `position`'s cell, else the cell's centre.
+    pub fn body_pos(&self) -> [f32; 2] {
+        self.body.filter(|b| free::cell(*b) == self.position).unwrap_or([self.position.0 as f32, self.position.1 as f32])
+    }
     pub fn tick(&mut self, world: &World, input: Input) {
+        self.body = None;
         self.ticks += 1;
         if let Some(m) = &mut self.motion {
             m.ticks += 1;

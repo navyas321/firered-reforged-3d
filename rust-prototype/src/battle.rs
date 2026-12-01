@@ -327,7 +327,13 @@ impl Rng {
         TELLING.with(|t| t.set(true));
         TELLER.with(|t| {
             let mut t = t.borrow_mut();
-            match t.rolls.get(name).cloned() {
+            // A roll that is a list gives one value to each draw, in order; when the list is spent a draw has nothing fixed
+            // for it (a case that names how many draws the simulator makes finds the engine's extra one).
+            let fixed = match t.rolls.get_mut(name) {
+                Some(serde_json::Value::Array(list)) => (!list.is_empty()).then(|| list.remove(0)),
+                other => other.map(|v| v.clone()),
+            };
+            match fixed {
                 Some(v) => {
                     t.used.push(name.to_owned());
                     answer(&v)
@@ -581,6 +587,15 @@ impl Mon {
     /// Levels from experience by the kind's growth curve (GetLevelFromMonExp), one at a time: each
     /// recalculates the stats and raises HP by the gain. Returns the levels reached. No new moves or
     /// evolution yet (BL-2861 T2, plain levelling for 0.4.0, decision D-44).
+    /// The experience bar as it stands (WS-7): the experience within the level and the level's span; (0, 1) at 100.
+    pub fn exp_bar(&self, data: &Data, index: usize) -> (u32, u32) {
+        let table = data.growth_tables.get(data.species[index].growth).unwrap_or(&data.experience);
+        let (lo, hi) = (table.get(usize::from(self.level)).copied().unwrap_or(0), table.get(usize::from(self.level) + 1).copied());
+        match hi {
+            Some(hi) if self.level < 100 => (self.experience.saturating_sub(lo).min(hi - lo), (hi - lo).max(1)),
+            _ => (0, 1),
+        }
+    }
     pub fn gain_levels(&mut self, data: &Data, index: usize) -> Vec<u16> {
         let table = data
             .growth_tables
@@ -1353,11 +1368,18 @@ fn accuracy_roll_with(
             accuracy = modern_modify(accuracy, 3277, 4096);
         }
         accuracy = crate::engine_items::evasion_up(target_item, accuracy);
-        if u32::from(rng.told("hit", |v| if v.as_bool().unwrap_or(false) { 0 } else { 99 }) % 100 + 1) > accuracy {
+        if u32::from(rng.told("hit", told_hit) % 100 + 1) > accuracy {
             return false;
         }
     }
     true
+}
+
+/// What a told "hit" roll says as the number the accuracy check reads (0 to 99, a miss when it plus 1 is above the
+/// accuracy): a bool (true: the move hits, false: it misses), or the roll itself from 1 to 100 (the simulator hits when
+/// the roll is not above the accuracy), so a comparison case can stand where accuracy differs by a rule (AB-8).
+pub fn told_hit(v: &serde_json::Value) -> u16 {
+    v.as_u64().map_or(if v.as_bool().unwrap_or(false) { 0 } else { 99 }, |n| (n as u16).saturating_sub(1))
 }
 
 /// sText_PkmnGainedEXP (battle_message.c 53), Cmd_getexp's line for each Pokémon given experience: "{B_BUFF1}
@@ -2361,6 +2383,12 @@ pub struct Battle {
     /// DISABLE's 4 turns, HIDDEN POWER's fixed power. Only the comparison runner turns it on until 0.8.0 (D-308 2).
     #[serde(default)]
     pub modern_details: bool,
+    /// AB-1 (BL-3151): the ABILITIES row's MODERN: each ability works as in today's games (Showdown's
+    /// data/abilities.ts, in the places where the engine keeps FireRed's lines beside it); off, FireRed's own code.
+    /// `set_modern_rules` sets it with the other modern flags; a battle played under a save's rules takes the row's
+    /// own value after it (`set_modern_abilities`).
+    #[serde(default)]
+    pub modern_abilities: bool,
     /// CT-6a (BL-3119): the CATCH FORMULA row's MODERN: a ball is worked out the newest generation's way
     /// (modern_shakes); off, FireRed's (CT-1).
     #[serde(default)]
@@ -2384,6 +2412,11 @@ impl Battle {
         self.modern_status = modern;
         self.modern_types = modern;
         self.modern_details = modern;
+        self.modern_abilities = modern;
+    }
+    /// AB-1: the ABILITIES row on its own, after `set_modern_rules` (a game's rows can be set one by one).
+    pub fn set_modern_abilities(&mut self, modern: bool) {
+        self.modern_abilities = modern;
     }
 
 
@@ -2446,6 +2479,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_abilities: false,
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
@@ -2579,6 +2613,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_abilities: false,
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
@@ -2699,6 +2734,7 @@ impl Battle {
             modern_status: false,
             modern_types: false,
             modern_details: false,
+            modern_abilities: false,
             modern_catch: false,
             modern_sports: [0; 2],
             benched_standing: 0,
@@ -3676,6 +3712,8 @@ impl Battle {
         if self.mons[0].hp == 0 {
             return;
         }
+        let exp_before = self.mons[0].experience;
+        let level_before = self.mons[0].level;
         self.mons[0].experience += gain;
         let yields = data.species[rival_idx].ev_yield;
         if engine.is_some() {
@@ -3687,7 +3725,15 @@ impl Battle {
         }
         let p_name = self.mons[0].name.to_uppercase();
         self.say(gained_exp_line(&p_name, gain), Some("STRINGID_PKMNGAINEDEXP"));
-        for level in self.mons[0].gain_levels(data, player_idx) {
+        // WS-7: the bar fills, a level at a time (Task_GiveExpWithExpBar), each level gained ending a fill.
+        let table = data.growth_tables.get(data.species[player_idx].growth).unwrap_or(&data.experience).clone();
+        let mut levels = self.mons[0].gain_levels(data, player_idx).into_iter();
+        for (from, to, max, level_up) in crate::show::exp_fills(&table, level_before, exp_before, self.mons[0].experience) {
+            self.show(ShowEvent::ExpBar { side: 0, from, to, max, level_up });
+            if !level_up {
+                continue;
+            }
+            let Some(level) = levels.next() else { break };
             // BattleScript_LevelUp: the level-up fanfare, then the line.
             self.show(ShowEvent::Fanfare { song: "MUS_LEVEL_UP".into() });
             self.say(grew_line(&p_name, level), Some("STRINGID_PKMNGREWTOLV"));
@@ -3902,6 +3948,28 @@ impl Battle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WS-7: a foe beaten gives the gained line, then the bar's fill; a level gained ends that fill full, then its
+    /// fanfare and "grew to LV.", then the next fill from empty.
+    #[test]
+    fn experience_fills_then_a_level_s_fanfare_and_line() {
+        let d = Data::source();
+        let mut b = Battle::new(&d, 7);
+        let index = d.species.iter().position(|s| s.name == b.mons[0].species).unwrap();
+        let table = d.growth_tables.get(d.species[index].growth).unwrap_or(&d.experience).clone();
+        b.mons[0].experience = table[usize::from(b.mons[0].level) + 1] - 1;
+        b.mons[1].hp = 0;
+        b.clear_show();
+        b.resolve_faint(&d, 0);
+        let events = b.show_events();
+        let at = |f: &dyn Fn(&ShowEvent) -> bool| events.iter().position(|e| f(e)).unwrap_or_else(|| panic!("{events:#?}"));
+        let gained = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_PKMNGAINEDEXP"));
+        let full = at(&|e| matches!(e, ShowEvent::ExpBar { level_up: true, .. }));
+        let fanfare = at(&|e| matches!(e, ShowEvent::Fanfare { .. }));
+        let grew = at(&|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_PKMNGREWTOLV"));
+        assert!(gained < full && full < fanfare && fanfare < grew, "{events:#?}");
+        assert!(matches!(events[full], ShowEvent::ExpBar { side: 0, from, to, max, .. } if to == max && from + 1 == to), "{:?}", events[full]);
+    }
 
     /// WS-10: every battle line FireRed has is said by its STRINGID. A line put in the log by hand (log.push or
     /// log.extend, not followed by note_line with an id) or said with None is listed here, in game code (test items
@@ -4387,6 +4455,24 @@ mod tests {
         let mut trainer_b = Battle::new(&d, 0x3333);
         assert!(!trainer_b.flee());
         assert!(!trainer_b.catch(4).unwrap());
+    }
+
+    /// AB-1 (BL-3151): the battle's one flag for the ABILITIES row. It is set with the other modern flags by
+    /// `set_modern_rules` (a Modern battle is Modern's whole), and the row's own value follows it
+    /// (`set_modern_abilities`: a game's rows can be set one by one); a new battle is FireRed's.
+    #[test]
+    fn the_abilities_flag_follows_the_rules_and_then_its_own_row() {
+        let d = Data::source();
+        let mut b = Battle::new(&d, 1);
+        assert!(!b.modern_abilities);
+        b.set_modern_rules(true);
+        assert!(b.modern_abilities && b.split && b.modern_details);
+        b.set_modern_abilities(false);
+        assert!(!b.modern_abilities && b.split, "the row on its own: the others stay");
+        b.set_modern_rules(false);
+        assert!(!b.modern_abilities && !b.split);
+        b.set_modern_abilities(true);
+        assert!(b.modern_abilities && !b.split);
     }
 
     /// BL-3119 (CT-6a to CT-6j, research\catch-formula-modern.md): the Modern catch's value against hand-worked

@@ -760,6 +760,12 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
                         info.spawn((Node{width:percent(100),height:px(12),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
                             track.spawn((HpBar(index),Node{width:percent(100),height:percent(100),..default()},BackgroundColor(super::ui_tokens::HP_OK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
                         });
+                        // WS-7: your own Pokemon's experience bar (the fill is HpBar(2), drawn with the HP bars).
+                        if index == 0 {
+                            info.spawn((Node{width:percent(100),height:px(super::ui_tokens::EXP_BAR_H),..default()},BackgroundColor(super::ui_tokens::BATTLE_CARD_TRACK),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS)))).with_children(|track| {
+                                track.spawn((HpBar(2),Node{width:percent(0),height:percent(100),..default()},BackgroundColor(super::ui_tokens::SKY),BorderRadius::all(px(super::ui_tokens::BATTLE_BAR_RADIUS))));
+                            });
+                        }
                     });
                 });
             }
@@ -1289,7 +1295,16 @@ pub(super) fn draw(
             format!("{name}  Lv. {level}{status}")
         };
     }
+    // The experience bar: the director's fill while it plays one, else your Pokemon's own.
+    let exp = director.player.exp_bar.filter(|_| director.directing()).unwrap_or_else(|| {
+        let m = &screen.battle.mons[0];
+        screen.data.species.iter().position(|s| s.name.eq_ignore_ascii_case(&m.species)).map_or((0, 1), |i| m.exp_bar(&screen.data, i))
+    });
     for (bar, mut node, mut colour) in &mut bars {
+        if bar.0 == 2 {
+            node.width = percent(100. * exp.0 as f32 / exp.1.max(1) as f32);
+            continue;
+        }
         let (_, _, hp, max, _) = shown(bar.0);
         node.width = percent(100. * hp as f32 / max.max(1) as f32);
         // Green, yellow, red as on the menu cards (ui_parts::hp_colours).
@@ -1808,7 +1823,7 @@ mod tests {
         assert_eq!(screen.error, "", "Modern's numbers are made from the shipped data: no fallback, nothing to say");
         assert_eq!(screen.data.moves["MOVE_THUNDER_WAVE"].accuracy, 90);
         let b = &screen.battle;
-        assert!(b.split && b.modern_formula && b.modern_crit && b.modern_fractions && b.modern_status && b.modern_types && b.modern_details);
+        assert!(b.split && b.modern_formula && b.modern_crit && b.modern_fractions && b.modern_status && b.modern_types && b.modern_details && b.modern_abilities);
         s.state.rules = Some(Rules::firered());
         s.follow_rules();
         assert_eq!(s.state.party[1].stats, firered_stats);
