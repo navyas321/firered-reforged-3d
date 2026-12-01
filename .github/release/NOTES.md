@@ -26,18 +26,18 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 - **The TM CASE.** TMs and HMs are listed in the TM CASE and can be taught, with FireRed's own questions when a move must be forgotten.
 - **Badges** raise stats as in FireRed (under FireRed's battle rules).
 
-**Sounds.** Setup makes FireRed's sound effects, fanfares and cries from your own game. The menus have their sounds, and so do the story's scenes: the fanfares, the cries, the nurse's healing jingle.
+**Sounds.** Setup makes FireRed's sound effects, fanfares and cries from your own game. The menus have their sounds, and so do the story's scenes: the fanfares, the cries, the nurse's healing jingle. Battles have FireRed's sounds too: a hit sounds as hard as it lands, a Pokémon cries as it comes out and as it faints, the Poké Ball has its throw, its shakes and its click, and a level gained plays its fanfare.
 
 **Also:**
 - Professor Oak's aides and the POKéDEX rating in Oak's lab.
 - The MAGIKARP seller in Route 4's Pokémon Center; boxes are named BOX1 to BOX14 as in FireRed.
 - The four real rooms of 0.9.1, and its fix for the trainer battles that closed the game.
 
-**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists two things your install can gain, FireRed's sound effects, fanfares and every Pokémon's cry, and the real Poké Ball, and makes them from your own files, which takes a few minutes.
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists two things your install can gain, FireRed's sound effects, fanfares and every Pokémon's cry, and the real Poké Ball, and makes them from your own files, which can take a quarter of an hour or more.
 
 **Not yet:**
 - The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
-- Battle sounds and cries.
+- Each move's own sound, and the sound of the experience bar.
 - Choosing which ball to throw, and berries in battle.
 - The starter balls on Oak's table as models.
 - The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.

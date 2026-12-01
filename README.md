@@ -77,7 +77,7 @@ Every place below can be walked to from your bedroom, through FireRed's own door
 
 - **A real world:** the other rooms built like the first four, and Let's Go's scenery from Viridian City to Route 4.
 - **The story goes on** after the BOULDERBADGE.
-- **Battles worth watching:** move animations, the battle's sounds and cries, Mega Evolution and Alolan forms.
+- **Battles worth watching:** move animations with each move's own sound, Mega Evolution and Alolan forms.
 
 ## Install
 
@@ -171,7 +171,7 @@ Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): y
 Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
-The story stops after Brock's BOULDERBADGE; a line on Route 3 tells you so. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Apart from four rooms, buildings use simple stand-in furniture. Battles have no sounds of their own yet. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
+The story stops after Brock's BOULDERBADGE; a line on Route 3 tells you so. FireRed's Cut trees and the two sleeping Snorlax aren't in the game yet, so nothing blocks the way east to Lavender Town or south to Fuchsia City, and Rock Tunnel isn't dark. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Apart from four rooms, buildings use simple stand-in furniture. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
 ## Credits and legal
 
