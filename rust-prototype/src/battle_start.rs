@@ -142,6 +142,10 @@ impl StartMaterial {
             scene,
         }
     }
+    /// The same material with values that draw nothing (no wipe playing, no white): for the warm-up only.
+    fn dormant(scene: Handle<Image>) -> Self {
+        Self { params: Vec4::new(0., 0., 0., -1.), ..Self::new(scene) }
+    }
     fn show(&mut self, p: FxParams, aspect: f32, secs: f32) {
         self.params = Vec4::new(p.grow, p.smear, p.white, p.wipe);
         self.flags = Vec4::new(if p.field { 1. } else { 0. }, aspect, secs, 0.);
@@ -164,18 +168,19 @@ pub(super) fn warm(
     mut start: ResMut<Assets<StartMaterial>>,
     mut mosaic: ResMut<Assets<MosaicMaterial>>,
 ) {
-    let Some(scene) = scene else { return };
     let now = time.elapsed_secs();
     let began = *began.get_or_insert(now);
+    // The nodes go after their time whatever else is missing.
     if now - began > WARM_SECS {
         for e in nodes.drain(..) {
             c.entity(e).despawn();
         }
         return;
     }
+    let Some(scene) = scene else { return };
     if nodes.is_empty() && now - began < WARM_SECS {
         let one = Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: px(1), height: px(1), ..default() };
-        nodes.push(c.spawn((MaterialNode(start.add(StartMaterial::new(scene.0.clone()))), one.clone(), GlobalZIndex(-99))).id());
+        nodes.push(c.spawn((MaterialNode(start.add(StartMaterial::dormant(scene.0.clone()))), one.clone(), GlobalZIndex(-99))).id());
         nodes.push(c.spawn((MaterialNode(mosaic.add(MosaicMaterial::dormant(scene.0.clone()))), one, GlobalZIndex(-99))).id());
     }
 }

@@ -676,6 +676,10 @@ pub(super) fn camera(
         let falloff = if on { FogFalloff::Linear { start: 60., end: 260. } } else { FogFalloff::Linear { start: 28., end: 120. } };
         if format!("{:?}", fog.falloff) != format!("{falloff:?}") { fog.falloff = falloff; }
     }
+    // A new battle starts with no height kept from the last one's views.
+    if !on {
+        *latched = Default::default();
+    }
     if !on || p.menu {
         return;
     }

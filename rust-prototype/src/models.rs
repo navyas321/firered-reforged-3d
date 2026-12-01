@@ -1373,14 +1373,14 @@ pub(super) fn update(
         }
     }
 }
-/// Reads where each trainer on the stage holds its ball: the world place of the model's own ball locator (its hand bone
-/// where a pack has none), every frame (the stage's ball leaves from it).
 /// A model's head joint by its name, whatever its case or prefix: ends with "head", not an effect locator (loc_eff_head). The
 /// look report and the battle's shots both find the head by this one function.
 pub(super) fn is_head_joint(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.ends_with("head") && !n.contains("eff")
 }
+/// Reads where each trainer on the stage holds its ball: the world place of the model's own ball locator (its hand bone
+/// where a pack has none), every frame (the stage's ball leaves from it).
 pub(super) fn hands(
     mut hands: ResMut<battle_stage::Hands>,
     mut heads: ResMut<battle_stage::Heads>,
