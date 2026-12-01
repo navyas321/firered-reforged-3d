@@ -29,6 +29,8 @@ on:
 permissions:
   contents: write
   actions: read
+  # "decide" asks whether its pull request is still open.
+  pull-requests: read
 
 concurrency:
   # A pull request's runs are grouped by its NUMBER, never by github.ref: once a pull request is merged, a run
@@ -79,7 +81,8 @@ jobs:
           # push and its merge came seconds apart): the working branch's own run builds the merged tree.
           if [[ "$EVENT" == pull_request ]]; then
             state=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state 2>/dev/null || echo OPEN)
-            if [[ "$state" != OPEN ]]; then say false "pull request #$PR is $state: nothing left to check"; exit 0; fi
+            echo "pull request #$PR is $state"
+            if [[ "$state" == MERGED || "$state" == CLOSED ]]; then say false "pull request #$PR is $state: nothing left to check"; exit 0; fi
           fi
           if [[ "$REF" == refs/tags/* ]]; then
             # A tag whose message carries "sha256: <hex>" publishes the Setup file that was tested on the
