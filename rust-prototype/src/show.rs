@@ -155,7 +155,10 @@ pub fn exp_fills(table: &[u32], level: u16, before: u32, after: u32) -> Vec<(u32
             level += 1;
             at = hi;
         } else {
-            fills.push((at.saturating_sub(lo), after.saturating_sub(lo), span, false));
+            // A fill with nothing to fill (the experience lands exactly on a level's bound) is no fill.
+            if after > at {
+                fills.push((at.saturating_sub(lo), after.saturating_sub(lo), span, false));
+            }
             break;
         }
     }
@@ -201,6 +204,9 @@ mod tests {
         assert_eq!(exp_fills(&table, 5, 520, 560), [(20, 60, 100, false)]);
         assert_eq!(exp_fills(&table, 5, 520, 730), [(20, 100, 100, true), (0, 100, 100, true), (0, 30, 100, false)]);
         assert!(exp_fills(&table, 100, 10_000, 10_500).is_empty());
+        // Landing exactly on the next level: the full fill and nothing after it; no gain: no fill.
+        assert_eq!(exp_fills(&table, 5, 520, 600), [(20, 100, 100, true)]);
+        assert!(exp_fills(&table, 5, 520, 520).is_empty());
     }
 
     /// WS-7: the bar's pace (CalcNewBarValue for 64 pixels): a span under 64 fills its whole bar in 64 frames; a larger
