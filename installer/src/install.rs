@@ -13,7 +13,7 @@ use std::time::Duration;
 
 pub const CANCELLED: &str = "Cancelled.";
 /// What a part says when its files were already added by this version of Setup: nothing was made.
-pub const ALREADY_ADDED: &str = "Already added from these files. Nothing to make.";
+pub const ALREADY_ADDED: &str = "Already added from these files. Nothing new to add.";
 /// The FireRed import's scripts in the order they run (recipes.json names each group's).
 pub const FIRERED_STAGES: [&str; 3] = ["import_battle_art.py", "import_music.py", "import_sound.py"];
 /// Room the unpacked Let's Go game needs besides the two program files copied out of the NSPs.
@@ -781,16 +781,20 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         cx.mark("Let's Go: unpacked");
         let assets = repo(work).join("rust-prototype/assets");
         if !whole {
-            // Some of the groups: the scripts run over a copy of what the game has now. The scenery's folder always
-            // (the people's script lists the trees and props in it); the models' folder when it is written to.
+            // Some of the groups: the scripts run over a copy of what the game has now. The scenery's folder when
+            // something in it is made or read (the people's script lists the trees and props in it); the models'
+            // folder when one of its two groups is made and the other kept.
             cx.mark("Let's Go: copying what the game has now, for the scripts to run over");
             cx.activity("Reading what the game already has", None);
-            for (folder, needed) in [("letsgo", true), ("models", writes_models)] {
+            for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon"))] {
                 let have = dir.join("assets").join(folder);
                 if needed && have.is_dir() {
                     system::copy_dir(&have, &assets.join(folder)).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
                 }
             }
+            // What a group makes starts empty, as in a whole import: a piece its new recipe no longer makes must
+            // not stay behind from the old one.
+            clear_made(&assets.join("letsgo"), made("letsgo_scenery"), made("letsgo_rooms")).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
         }
         let total = scripts.len();
         let first = STAGES.iter().find(|(script, _)| Some(script) == scripts.first()).map_or("", |(_, name)| name);
@@ -831,10 +835,27 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     result.map(|()| added)
 }
 
-/// The importer's count from its finished output: its last "pokemon: ..." line, in plain words; empty
-/// when it printed none.
+/// Empties, in the work copy of the game's `assets/letsgo`, what the groups about to be made own: the rooms own the
+/// `rooms` folder, the scenery everything else in it. (The people and the Pokémon share `assets/models` and its list
+/// by key; their scripts replace each model they make.)
+fn clear_made(letsgo: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(letsgo) else { return Ok(()) };
+    for entry in entries.flatten() {
+        let is_rooms = entry.file_name() == "rooms";
+        if (is_rooms && rooms) || (!is_rooms && scenery) {
+            let path = entry.path();
+            if path.is_dir() { std::fs::remove_dir_all(&path)? } else { std::fs::remove_file(&path)? }
+        }
+    }
+    Ok(())
+}
+
+/// The importer's count from its finished output: its last "pokemon: <n> of <m> Pokemon added ..." line, in plain
+/// words; empty when it printed none. The importer prints other "pokemon: ..." lines after the count (its fine-tune
+/// rows): 0.10.1's Setup took the last of those for the count and ended its Let's Go part with "... are ready.
+/// fine-tune rows {'eye_pair_step': 1} (table 860144a21521)."
 fn pokemon_count(output: &[String]) -> String {
-    output.iter().rev().find(|l| l.starts_with("pokemon: ")).map_or_else(String::new, |l| pokemon_added(l))
+    output.iter().rev().find(|l| l.starts_with("pokemon: ") && l.contains(" Pokemon added")).map_or_else(String::new, |l| pokemon_added(l))
 }
 
 /// The importer's last line, "pokemon: 148 of 151 Pokemon added (not added: mr_mime, ditto); ...",
@@ -1068,6 +1089,11 @@ mod tests {
         // The ticks only ever see stage lines: the count can't come from them.
         assert!(!ticks_saw_count);
         assert_eq!(super::pokemon_count(&["== x".to_string()]), "");
+        // The importer prints its fine-tune rows after the count: the count is still the count (0.10.1 showed the
+        // player "... are ready. fine-tune rows {'eye_pair_step': 1} (table 860144a21521).").
+        let with_rows = ["pokemon: 151 of 151 Pokemon added; 215.6 MB of models; 150 s".to_string(), "pokemon: fine-tune rows {'eye_pair_step': 1} (table 860144a21521)".to_string()];
+        assert_eq!(super::pokemon_count(&with_rows), "151 of 151 Pokémon added.");
+        assert_eq!(super::pokemon_count(&with_rows[1..]), "", "a line that is no count is no count");
     }
 
     use super::*;
@@ -1095,11 +1121,53 @@ mod tests {
         assert_eq!(letsgo_stage(later, all), Some((4, "battle arenas")));
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((6, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
+        // The last stage's own "took" line is still that stage.
+        assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n== import_letsgo_pokemon.py took 150 s\n", all), Some((6, "Pokémon")));
         // D-424: when only some groups are made, a stage is counted among the scripts that run.
         let some = ["import_letsgo_rooms.py", "import_letsgo_pokemon.py"];
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", &some), Some((1, "rooms")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n== import_letsgo_rooms.py took 9 s\n== import_letsgo_pokemon.py r\n", &some), Some((2, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_field.py r o\n", &some), None, "a script that is not run is not a stage");
+    }
+
+    /// D-424: before some of the groups are made over a copy of the game's folder, what those groups own is emptied.
+    #[test]
+    fn what_a_group_makes_starts_empty() {
+        let root = std::env::temp_dir().join("fr3d-setup-test").join(format!("clear-{}", std::process::id()));
+        let fill = || {
+            let _ = std::fs::remove_dir_all(&root);
+            for f in ["rooms/old_piece.glb", "rooms/import.json", "kit/tree.glb", "battle/stage.glb", "scenery.json", "import.json"] {
+                std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+                std::fs::write(root.join(f), b"x").unwrap();
+            }
+        };
+        let left = || {
+            let mut names: Vec<String> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        fill();
+        super::clear_made(&root, false, true).unwrap();
+        assert_eq!(left(), ["battle", "import.json", "kit", "scenery.json"], "the rooms alone: the scenery stays");
+        fill();
+        super::clear_made(&root, true, false).unwrap();
+        assert_eq!(left(), ["rooms"], "the scenery alone: the rooms stay, with their note");
+        assert!(root.join("rooms/import.json").is_file());
+        fill();
+        super::clear_made(&root, false, false).unwrap();
+        assert_eq!(left().len(), 5, "neither: nothing is touched");
+        super::clear_made(&root.join("not-there"), true, true).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The scripts' order here is import_all.py's own: Setup counts stages by it and asks for them by name.
+    #[test]
+    fn the_stage_table_is_the_importers_own() {
+        let py = include_str!("../../rust-prototype/tools/letsgo/import_all.py");
+        let table = &py[py.find("STAGES = [").expect("import_all.py's STAGES table")..];
+        let table = &table[..table.find("\n]").expect("the table's end")];
+        let theirs: Vec<&str> = table.lines().filter_map(|l| l.trim().strip_prefix("('")?.split('\'').next()).collect();
+        assert_eq!(theirs, super::LETSGO_SCRIPTS);
     }
 
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see

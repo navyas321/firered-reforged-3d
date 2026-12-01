@@ -17,6 +17,8 @@ pub struct Recipe {
     pub recipe: u32,
     /// The import scripts that make this group and nothing else, in the order they run.
     pub stages: Vec<String>,
+    /// The groups whose files this group's scripts read: when one of them is made, this one is made too.
+    pub needs: Vec<String>,
     /// One plain line per recipe number above 1: what that recipe added.
     pub changes: Vec<(u32, String)>,
     /// Per recipe number above 1: what adding the files again gets ("all 151 Pokémon").
@@ -35,6 +37,7 @@ pub fn recipes() -> Vec<Recipe> {
             from: r["from"].as_str().unwrap_or_default().into(),
             recipe: r["recipe"].as_u64().unwrap_or(1) as u32,
             stages: r["stages"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
+            needs: r["needs"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
             changes: r["changes"]
                 .as_object()
                 .into_iter()
@@ -288,11 +291,24 @@ pub fn to_make(dir: &Path, from: &str, sources: &[Source], again: bool) -> Vec<R
         k
     };
     let given = key(sources);
-    recipes()
-        .into_iter()
-        .filter(|r| r.from == from)
-        .filter(|r| again || !notes.iter().any(|n| n.group == r.group && n.recipe >= r.recipe && !n.sources.is_empty() && key(&n.sources) == given))
-        .collect()
+    let all: Vec<Recipe> = recipes().into_iter().filter(|r| r.from == from).collect();
+    let mut make: Vec<bool> = all
+        .iter()
+        .map(|r| again || !notes.iter().any(|n| n.group == r.group && n.recipe >= r.recipe && !n.sources.is_empty() && key(&n.sources) == given))
+        .collect();
+    // A group that reads what another makes is made with it (`needs`), however long the chain.
+    loop {
+        let more: Vec<usize> = (0..all.len())
+            .filter(|&i| !make[i] && all[i].needs.iter().any(|n| all.iter().zip(&make).any(|(r, made)| *made && &r.group == n)))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        for i in more {
+            make[i] = true;
+        }
+    }
+    all.into_iter().zip(make).filter_map(|(r, made)| made.then_some(r)).collect()
 }
 
 /// The import scripts for these groups, in the order `all` runs them (the order one whole import uses).
@@ -339,6 +355,7 @@ mod tests {
             from: from.into(),
             recipe,
             stages: Vec::new(),
+            needs: Vec::new(),
             changes: vec![(recipe, gain.into())],
             gains: vec![(recipe, gain.into())],
         };
@@ -447,6 +464,25 @@ mod tests {
         newer.recipe += 5;
         write(&dir, &[newer, note("letsgo_people", vec![], "")]).unwrap();
         assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), ["letsgo_people"]);
+        // The people's script reads what the scenery makes (`needs`): the scenery made again makes the people
+        // again; the people alone do not make the scenery, and neither touches the rooms or the Pokémon.
+        write(&dir, &all.map(|g| note(g, both.clone(), ""))).unwrap();
+        let mut scenery = note("letsgo_scenery", both.clone(), "");
+        scenery.recipe -= 1;
+        write(&dir, &[scenery]).unwrap();
+        assert_eq!(names(to_make(&dir, "Let's Go", &both, false)), ["letsgo_scenery", "letsgo_people"]);
+        // A real file, from its fingerprint to its note and back: the import that made it finds nothing to make.
+        let file = dir.join("firered.gba");
+        std::fs::write(&file, vec![7u8; 4096]).unwrap();
+        let rom = vec![fingerprint(&file).unwrap()];
+        assert_eq!(to_make(&dir, "FireRed", &rom, false).len(), 2);
+        write(&dir, &[note("firered_battle", rom.clone(), ""), note("firered_music", rom.clone(), "")]).unwrap();
+        assert!(to_make(&dir, "FireRed", &[fingerprint(&file).unwrap()], false).is_empty());
+        // The music made by an older recipe: its two scripts, and not the battle pictures'.
+        let mut music = note("firered_music", rom.clone(), "");
+        music.recipe -= 1;
+        write(&dir, &[music]).unwrap();
+        assert_eq!(stages_of(&to_make(&dir, "FireRed", &rom, false), &crate::install::FIRERED_STAGES), ["import_music.py", "import_sound.py"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
