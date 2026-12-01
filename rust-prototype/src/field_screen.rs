@@ -75,6 +75,9 @@ pub(super) struct Field {
     /// A map was just entered: the player is held, as FireRed holds him, until the map's entry scripts and its OnFrame
     /// table have been looked at; a scene they start then starts where the player came in.
     entering: bool,
+    /// The game's count of warps taken when the field last loaded a map: a warp since is a map load, whatever map it
+    /// lands on (BL-3205).
+    warps_seen: u32,
     /// Where the player stood (the map and his cell) when the running script took him, and whether that script has
     /// moved him since (a movement of his own on the grid). In free movement he stands between cells: a script that
     /// does not move him leaves him exactly where he stood (BL-3200).
@@ -154,6 +157,7 @@ impl Field {
             entry: Default::default(),
             transition: false,
             entering: false,
+            warps_seen: 0,
             stood: None,
             player_walked: false,
             slide: [0.; 2],
@@ -273,9 +277,11 @@ impl Field {
         if self.active() {
             return Ok(());
         }
+        // A warp taken since the last load is a map load too, also onto the same map (FireRed's LoadMapFromWarp).
+        let warped = std::mem::replace(&mut self.warps_seen, simulation.game.warps) != simulation.game.warps;
         if !enabled {
             let map = simulation.game.map.clone();
-            if self.actors.map != map || !self.actors.fixture {
+            if self.actors.map != map || !self.actors.fixture || warped {
                 begin_map_load(session, &map);
             }
             if let Some(fixture) = self.fixture.take() {
@@ -305,7 +311,7 @@ impl Field {
             session.actor_initialized = true;
         }
         let map = simulation.game.map.clone();
-        if self.actors.map != map || self.actors.fixture {
+        if self.actors.map != map || self.actors.fixture || warped {
             begin_map_load(session, &map);
             // RC-10: the map left behind shows its people back at their places, as its neighbour draws them.
             self.actors.send_home(&mut simulation.world);
@@ -3454,6 +3460,11 @@ mod map_load_tests {
             field.scene(&mut simulation, &mut session, scripts).unwrap();
             assert!(!field.entering() && !simulation.game.script_locked, "scripts {scripts}: the hold ends after the line");
             assert!(!session.state.events.flag_get(2) && session.state.events.var_get(0x4002).unwrap() == 0, "scripts {scripts}: cleared by the load");
+            // A warp that lands on the SAME map is a map load too (FireRed's LoadMapFromWarp runs at every warp).
+            session.state.events.flag_set(2);
+            simulation.game.warps += 1;
+            field.scene(&mut simulation, &mut session, scripts).unwrap();
+            assert!(!session.state.events.flag_get(2), "scripts {scripts}: a warp onto the same map clears the temporaries");
             // Standing on the map is not a map load: a value a script sets now lives on.
             session.state.events.flag_set(2);
             field.scene(&mut simulation, &mut session, scripts).unwrap();
