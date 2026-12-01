@@ -3,9 +3,10 @@ Let's Go's move effects (design 0.11.0 "a look for every move", ML-11).
 
 A file is 'SESD', u32 version (3), u32 first frame, u32 last frame, then records, then u32 0xFFFFFFFF.
 A record is u32 start frame, u32 end frame, u32 track, u16 0, u16 opcode, then the opcode's parameters, a number of 4-byte
-words that is fixed per opcode. The file does not write that number: OP_SIZES lists, per opcode, the sizes seen in the
-353 files, and the walk takes them in order, backtracking, until the records reach the end marker exactly (351 of the 353
-files do; ee610 and ee620, no move timelines, do not).
+words that is fixed per opcode. The file does not write that number: OP_SIZES holds ONE length per opcode, proved by the
+derivation described there, and a file is read only when exactly one walk of its records reaches the end marker; otherwise it is
+not read and the importer lists it with the reason. No length is ever picked among several. ee610 and ee620 (no move timelines)
+are simply not opened.
 
 ONLY the records proved by their own text are read; every other record is counted by opcode and skipped, never guessed:
   0x36  a particle file starts      parameters: a 256-byte zero-padded path ('data:/bin/battle/waza/particle/ew052/ew052_hit.ptcl'),
@@ -30,8 +31,34 @@ READ_OPS = (PARTICLE, MODEL, MODEL_ANIM, SOUND, LABEL, PLACE)
 PARTICLE_DIR = 'data:/bin/battle/waza/particle/'
 MODEL_DIR = 'data:/bin/battle/waza/model/'
 
-# opcode -> the sizes (4-byte words) its parameters have, in the order the walk tries them (learned from the 353 files)
+# opcode -> its length in 4-byte words. The file does not write the length; it is PROVED per opcode like this (derive_sizes, run
+# over all 353 timelines; the tests re-run it when the files are present): start from OP_CANDIDATES (the gaps seen between record
+# heads: far too loose to read a file with, 310 of the 353 files can then be walked to the end marker in more than one way);
+# a timeline is "unique" when exactly one walk of its records reaches the end marker; the lengths such a timeline uses are
+# proved; with the lengths proved so far the other timelines are tried again, and so on until nothing is added. Result: 350 of
+# 353 timelines are unique, 114 opcodes are proved, and EVERY proved opcode has exactly one length (no unique walk ever used a
+# second length for an opcode). Under these lengths ee301, ee610 and ee620 have no walk (an opcode whose length is not proved, or a
+# damaged file) and are not read; the importer does not even open them (no move timelines). All 253 move timelines are read.
 OP_SIZES = {
+    0x00: 0, 0x02: 11, 0x03: 15, 0x04: 16, 0x05: 2, 0x06: 1, 0x07: 6, 0x08: 7,
+    0x09: 5, 0x0a: 9, 0x0b: 3, 0x0c: 2, 0x0d: 1, 0x0e: 1, 0x0f: 2, 0x10: 2,
+    0x11: 18, 0x12: 18, 0x14: 2, 0x15: 2, 0x18: 9, 0x1b: 1, 0x1c: 7, 0x1e: 3,
+    0x20: 5, 0x23: 15, 0x24: 21, 0x25: 11, 0x26: 1, 0x29: 2, 0x2a: 6, 0x2b: 5,
+    0x2c: 137, 0x2e: 146, 0x31: 1, 0x32: 1, 0x33: 3, 0x34: 1, 0x36: 69, 0x37: 0,
+    0x38: 0, 0x39: 8, 0x3a: 15, 0x3b: 7, 0x3c: 10, 0x3e: 5, 0x3f: 5, 0x40: 5,
+    0x42: 5, 0x44: 18, 0x45: 8, 0x47: 1, 0x48: 4, 0x4b: 5, 0x4d: 68, 0x4e: 4,
+    0x4f: 0, 0x50: 8, 0x51: 15, 0x54: 5, 0x55: 5, 0x56: 5, 0x58: 5, 0x5a: 1,
+    0x5c: 8, 0x5e: 11, 0x60: 4, 0x62: 6, 0x67: 64, 0x69: 2, 0x6a: 16, 0x6e: 5,
+    0x70: 17, 0x71: 33, 0x73: 16, 0x74: 3, 0x77: 6, 0x78: 6, 0x79: 5, 0x7c: 3,
+    0x7d: 1, 0x7e: 1, 0x7f: 1, 0x80: 2, 0x82: 5, 0x83: 4, 0x84: 2, 0x85: 1,
+    0x86: 6, 0x88: 6, 0x8b: 5, 0x8c: 4, 0xa1: 6, 0xa2: 16, 0xa3: 2, 0xa4: 1,
+    0xa6: 2, 0xa7: 1, 0xaa: 17, 0xb1: 0, 0xb2: 4, 0xb4: 0, 0xb5: 1, 0xb8: 2,
+    0xb9: 2, 0xba: 2, 0xbc: 12, 0xbd: 1, 0xc6: 2, 0xc7: 2, 0xc8: 2, 0xcb: 7,
+    0xcc: 2, 0xd0: 7,
+}
+
+# The candidates the derivation starts from (sizes seen in the gaps between record heads). Never used to read a file.
+OP_CANDIDATES = {
     0x00: [0], 0x02: [11, 15, 19, 10], 0x03: [15, 14, 19], 0x04: [15, 16],
     0x05: [2, 1], 0x06: [1, 0], 0x07: [6, 10, 5, 14], 0x08: [7, 6],
     0x09: [5, 4, 9, 37], 0x0a: [9], 0x0b: [3], 0x0c: [2, 6, 1, 10],
@@ -70,6 +97,10 @@ class TimelineError(ValueError):
     pass
 
 
+class AmbiguousTimeline(TimelineError):
+    """More than one walk of the records reaches the end marker: the file is not read (a guess would be needed)."""
+
+
 class Record:
     __slots__ = ('offset', 'start', 'end', 'track', 'op', 'params')
 
@@ -94,40 +125,73 @@ def head_at(d, o):
     return s, e, t, w >> 16
 
 
-def parse(d):
-    """(first, last, [Record]) of a timeline; TimelineError when the records cannot be walked to the end marker."""
-    if d[:4] != b'SESD' or len(d) < 20:
-        raise TimelineError('not a timeline (SESD)')
-    if _u32(d, 4) != 3:
-        raise TimelineError(f'timeline version {_u32(d, 4)}, not 3')
+def walks(d, sizes):
+    """(number of walks of the records that reach the end marker exactly, capped at 2; one of them as [(offset, head, words)]).
+    `sizes`: opcode -> the lengths to try (a list). A record whose opcode is not in `sizes` ends the walk."""
     memo = {}
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
 
     def go(o):
         if o in memo:
             return memo[o]
-        memo[o] = None
+        memo[o] = (0, None)
         if o + 4 == len(d) and _u32(d, o) == END:
-            memo[o] = []
+            memo[o] = (1, [])
             return memo[o]
         h = head_at(d, o)
-        if h is None or h[3] not in OP_SIZES:
-            return None
-        for n in OP_SIZES[h[3]]:
+        if h is None or h[3] not in sizes:
+            return memo[o]
+        count, best = 0, None
+        for n in sizes[h[3]]:
             nxt = o + 16 + 4 * n
             if nxt + 4 > len(d):
                 continue
-            rest = go(nxt)
-            if rest is not None:
-                memo[o] = [(o, h, n)] + rest
-                return memo[o]
-        return None
+            k, rest = go(nxt)
+            if k:
+                count += k
+                if best is None:
+                    best = [(o, h, n)] + rest
+                if count >= 2:
+                    break
+        memo[o] = (min(count, 2), best)
+        return memo[o]
 
-    walked = go(16)
-    if walked is None:
-        raise TimelineError('the records do not reach the end marker')
-    records = [Record(o, s, e, t, op, d[o + 16:o + 16 + 4 * n]) for o, (s, e, t, op), n in walked]
+    return go(16)
+
+
+def parse(d, sizes=None):
+    """(first, last, [Record]) of a timeline. TimelineError when the records cannot be walked to the end marker (or hold an
+    opcode whose length is not proved), AmbiguousTimeline when more than one walk reaches it."""
+    if d[:4] != b'SESD' or len(d) < 20:
+        raise TimelineError('not a timeline (SESD)')
+    if _u32(d, 4) != 3:
+        raise TimelineError(f'timeline version {_u32(d, 4)}, not 3')
+    table = {op: [n] for op, n in OP_SIZES.items()} if sizes is None else sizes
+    table = {op: (n if isinstance(n, list) else [n]) for op, n in table.items()}
+    count, walk = walks(d, table)
+    if count == 0:
+        raise TimelineError('no walk of the records reaches the end marker (an opcode whose length is not proved, or a damaged file)')
+    if count > 1:
+        raise AmbiguousTimeline('more than one walk of the records reaches the end marker')
+    records = [Record(o, s, e, t, op, d[o + 16:o + 16 + 4 * n]) for o, (s, e, t, op), n in walk]
     return _u32(d, 8), _u32(d, 12), records
+
+
+def derive_sizes(files):
+    """The proof of OP_SIZES (see above): {opcode: sorted lengths} from the timelines' bytes (a list), by the fixpoint."""
+    proved = {}
+    while True:
+        allowed = {op: (sorted(proved[op]) if op in proved else list(c)) for op, c in OP_CANDIDATES.items()}
+        changed = False
+        for d in files:
+            count, walk = walks(d, allowed)
+            if count == 1:
+                for _o, h, n in walk:
+                    if n not in proved.setdefault(h[3], set()):
+                        proved[h[3]].add(n)
+                        changed = True
+        if not changed:
+            return {op: sorted(v) for op, v in sorted(proved.items())}
 
 
 def text_at(params, offset=0, size=256):

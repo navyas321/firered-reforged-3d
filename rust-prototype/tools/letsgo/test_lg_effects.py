@@ -28,7 +28,7 @@ def padded(text, size):
 
 def rec(start, end, track, op, params=b''):
     """One record: head (start, end, track, opcode) and the parameters padded to the opcode's first size."""
-    n = T.OP_SIZES[op][0]
+    n = T.OP_SIZES[op]
     return struct.pack('<IIII', start, end, track, op << 16) + params + b'\0' * (4 * n - len(params))
 
 
@@ -95,6 +95,26 @@ class Records(unittest.TestCase):
         with self.assertRaises(T.TimelineError):
             T.summarize(b'NOPE' + b'\0' * 40)
 
+    def test_a_file_two_walks_reach_the_end_of_is_not_read_never_guessed(self):
+        # op 0x05 may be 2 or 6 words long: with 2, the next 16 bytes are an op 0x00 head; with 6 they are its parameters
+        head5 = struct.pack('<IIII', 0, 0, 0, 5 << 16)
+        d = b'SESD' + struct.pack('<III', 3, 0, 0) + head5 + b'\0' * 8 + b'\0' * 16 + struct.pack('<I', 0xFFFFFFFF)
+        with self.assertRaises(T.AmbiguousTimeline):
+            T.parse(d, sizes={5: [2, 6], 0: [0]})
+        first, last, records = T.parse(d, sizes={5: [2], 0: [0]})      # one length proved: one walk, read
+        self.assertEqual([r.op for r in records], [5, 0])
+        _f, _l, records = T.parse(d, sizes={5: [6], 0: [0]})
+        self.assertEqual([r.op for r in records], [5])
+
+    def test_an_opcode_whose_length_is_not_proved_is_an_error_for_that_timeline_only(self):
+        with self.assertRaises(T.TimelineError):
+            T.summarize(b'SESD' + struct.pack('<III', 3, 0, 0) + struct.pack('<IIII', 0, 0, 0, 0x1ff << 16) + struct.pack('<I', 0xFFFFFFFF))
+
+    def test_every_opcode_has_one_length_and_it_is_one_of_the_candidates(self):
+        for op, n in T.OP_SIZES.items():
+            self.assertIsInstance(n, int)
+            self.assertIn(n, T.OP_CANDIDATES[op])
+
     def test_the_move_of_a_timeline_by_its_file_name(self):
         self.assertEqual(T.move_of('ew052'), (52, None))
         self.assertEqual(T.move_of('ew013_attack'), (13, 'attack'))
@@ -153,6 +173,47 @@ class Particles(unittest.TestCase):
             P.read(b'NOPE' * 30)
 
 
+def tiny_romfs(root):
+    """A made-up RomFS: ew001 (a particle file and a sound), ew002 (an opcode whose length is not proved), ee610 (not opened)."""
+    waza = os.path.join(root, 'bin', 'battle', 'waza')
+    os.makedirs(os.path.join(waza, 'sequence'))
+    os.makedirs(os.path.join(waza, 'particle', 'ew001'))
+    with open(os.path.join(waza, 'sequence', 'ew001.bseq'), 'wb') as f:
+        f.write(timeline([particle(5, 40, 3, 'ew001/ew001_hit.ptcl'), place(5, 3, 1, 5), rec(7, 7, 0, T.SOUND, padded('Play_SE_w0001', 64))]))
+    with open(os.path.join(waza, 'sequence', 'ew002.bseq'), 'wb') as f:
+        f.write(b'SESD' + struct.pack('<III', 3, 0, 0) + struct.pack('<IIII', 0, 0, 0, 0x1ff << 16) + struct.pack('<I', 0xFFFFFFFF))
+    with open(os.path.join(waza, 'sequence', 'ee610.bseq'), 'wb') as f:
+        f.write(b'damaged')
+    d = bytearray(0x40) + section('ESET', 0x40, child=0x20, data=0x100) + section('EMTR', 0x20 + 0xa80, data=0x20) + bytearray(0xa80)
+    d[0:4] = b'VFXB'
+    d[0x40 + 0x100 + 0x10:0x40 + 0x100 + 0x14] = b'fire'
+    d[0x80 + 0x10:0x80 + 0x14] = b'ring'
+    with open(os.path.join(waza, 'particle', 'ew001', 'ew001_hit.ptcl'), 'wb') as f:
+        f.write(bytes(d))
+
+
+class Importer(unittest.TestCase):
+    def test_a_second_run_writes_byte_identical_output_and_lists_what_it_could_not_read(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, 'romfs')
+            tiny_romfs(root)
+            outs = []
+            for n in (1, 2):
+                out = os.path.join(tmp, f'out{n}')
+                os.makedirs(out)
+                manifest, _seconds, _tl = E.build(root, out)
+                outs.append(out)
+            files = [sorted((dp[len(o):], f) for dp, _d, fs in os.walk(o) for f in fs) for o in outs]
+            self.assertEqual(files[0], files[1])
+            for _dp, f in files[0]:
+                with open(os.path.join(outs[0] + _dp, f), 'rb') as a, open(os.path.join(outs[1] + _dp, f), 'rb') as b:
+                    self.assertEqual(a.read(), b.read(), f)
+            self.assertEqual([x['file'] for x in manifest['timelines_not_read']], ['ew002.bseq'])   # ee610 is not opened
+            self.assertEqual(list(manifest['moves']), ['1'])
+            self.assertEqual(manifest['moves']['1']['parts']['main']['hit'], dict(frame=5, file='ew001/ew001_hit.ptcl'))
+
+
 class Rules(unittest.TestCase):
     def test_type_materials_are_the_pictures_a_types_moves_use_more_than_moves_in_general(self):
         pics = {1: {'fire', 'glow'}, 2: {'fire', 'glow'}, 3: {'fire', 'glow'}, 4: {'glow', 'water'}, 5: {'glow', 'water'}, 6: {'glow'}}
@@ -191,7 +252,7 @@ class Rules(unittest.TestCase):
 class TheRealFiles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tl = E.read_timelines(ROMFS)
+        cls.tl, cls.not_read = E.read_timelines(ROMFS)
 
     def test_ember(self):
         # decoded example ew052: 115 frames; muzzle 20-52 handle 8 at the attacker's attach 2; bullet 21-74 handle 9, attach 2
@@ -230,16 +291,22 @@ class TheRealFiles(unittest.TestCase):
         self.assertEqual([(x['frame'], x['cue']) for x in s['sounds']], [(20, 'Play_SE_w0046'), (56, 'Play_SE_w0047'), (62, 'Play_SE_w0048')])
         self.assertEqual(s['hit'], dict(frame=61, file='ew022/ew022_hit.ptcl'))
 
-    def test_every_timeline_but_the_two_odd_ones_is_read_to_its_last_byte(self):
+    def test_every_move_timeline_is_read_and_the_lengths_are_the_proved_ones(self):
+        self.assertEqual(self.not_read, [])
+        self.assertEqual(sum(len(parts) for parts in self.tl.values()), 253)
         seq = os.path.join(ROMFS, 'bin', 'battle', 'waza', 'sequence')
-        bad = []
+        files = []
         for name in sorted(os.listdir(seq)):
+            with open(os.path.join(seq, name), 'rb') as f:
+                files.append(f.read())
+        self.assertEqual(T.derive_sizes(files), {op: [n] for op, n in T.OP_SIZES.items()})
+        bad = []
+        for name, data in zip(sorted(os.listdir(seq)), files):
             try:
-                with open(os.path.join(seq, name), 'rb') as f:
-                    T.summarize(f.read())
+                T.parse(data)
             except T.TimelineError:
                 bad.append(name)
-        self.assertEqual(bad, ['ee610.bseq', 'ee620.bseq'])
+        self.assertEqual(bad, ['ee301.bseq', 'ee610.bseq', 'ee620.bseq'])
 
     def test_ember_particle_pictures_and_their_sheets(self):
         # fxpt_2_fire005_m is a 1024 x 128 strip of eight flames (the extracted picture shows eight): its emitter's slot says 8 frames

@@ -24,6 +24,7 @@ import mmap
 import os
 import re
 import shutil
+import struct
 import sys
 import tempfile
 import time
@@ -46,9 +47,13 @@ def shipped_moves():
 
 
 def read_timelines(romfs):
-    """{move number: {part: summary}} for every move timeline of the game ('main' is ewNNN.bseq, any other part its suffix)."""
+    """({move number: {part: summary}}, [{file, reason}]): every move timeline of the game ('main' is ewNNN.bseq, any other part
+    its suffix) that can be read, and the ones that cannot with the reason (no unique walk to the end marker, an opcode whose
+    length is not proved, a damaged file): such a timeline is skipped and listed, it never stops the import. Timelines that are
+    no move's (ee*, es*, em*: ee610 and ee620 among them) are not opened."""
     seq = os.path.join(romfs, WAZA, 'sequence')
     out = collections.defaultdict(dict)
+    not_read = []
     for name in sorted(os.listdir(seq)):
         if not name.endswith('.bseq'):
             continue
@@ -57,8 +62,12 @@ def read_timelines(romfs):
             continue
         number, suffix = mv
         with open(os.path.join(seq, name), 'rb') as f:
-            out[number][suffix or 'main'] = lg_timeline.summarize(f.read())
-    return dict(out)
+            data = f.read()
+        try:
+            out[number][suffix or 'main'] = lg_timeline.summarize(data)
+        except (lg_timeline.TimelineError, struct.error, IndexError) as e:
+            not_read.append(dict(file=name, move=number, reason=f'{type(e).__name__}: {e}'))
+    return dict(out), not_read
 
 
 def read_particle(romfs, rel):
@@ -104,8 +113,11 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
 
 def convert_model(romfs, model_rel, anim_rel, out_path):
     """One effect model (+ its animation) to .glb through the Pokemon/people path (char2glb.convert): a pack of the model and the
-    pictures of its folder stands in for the .gfpak the path reads. Returns the convert's info dict."""
+    pictures of its folder stands in for the .gfpak the path reads. Returns (the convert's info dict, the model's pictures that
+    were not made: [{name, format}], the ones the model names whose format the decoder lacks, which the .glb then lacks)."""
+    import bntx
     import gfbanm
+    import gfbmdl
     import gfpak
     import char2glb
     folder = os.path.join(romfs, WAZA, 'model', os.path.dirname(model_rel))
@@ -121,11 +133,18 @@ def convert_model(romfs, model_rel, anim_rel, out_path):
             with open(p, 'rb') as fh:
                 clips['Play'] = gfbanm.load(fh.read())
     stem = os.path.splitext(os.path.basename(model_rel))[0]
+    named = set(gfbmdl.load(parts[0][1])['textures'])
+    gaps = []
+    for _n, blob in parts[1:]:
+        for t in bntx.textures(blob):
+            if t['name'] in named and (t['fmt'] >> 8) not in bntx.FMTS:
+                gaps.append(dict(name=t['name'], format=hex(t['fmt'])))
+    gaps.sort(key=lambda g: g['name'])
     original = gfpak.read
     gfpak.read = lambda path: [(i, d) for i, (_n, d) in enumerate(parts)]
     try:
         with tempfile.TemporaryDirectory() as tex:
-            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips)
+            return char2glb.convert(f'effects/{stem}.gfpak', out_path, texdir=os.path.join(tex, stem), clips=clips), gaps
     finally:
         gfpak.read = original
 
@@ -154,7 +173,7 @@ def type_materials(move_pictures, types):
 def build(romfs, out_dir):
     started = time.time()
     shipped = shipped_moves()
-    timelines = read_timelines(romfs)
+    timelines, not_read = read_timelines(romfs)
     os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
     os.makedirs(os.path.join(out_dir, 'models'), exist_ok=True)
     moves, particles, pictures, models = {}, {}, {}, {}
@@ -182,8 +201,11 @@ def build(romfs, out_dir):
                 stem = os.path.splitext(os.path.basename(md['file']))[0]
                 if stem not in models and stem not in failed_models:
                     try:
-                        convert_model(romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
-                        models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'])
+                        _info, gaps = convert_model(romfs, md['file'], md['animation'], os.path.join(out_dir, 'models', stem + '.glb'))
+                        # `textures_not_made` lists the pictures the model names that the .glb lacks: a model with any is
+                        # incomplete (`complete` false) and the game must not draw it as if it were whole.
+                        models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
+                                            complete=not gaps, textures_not_made=gaps)
                     except Exception as e:
                         failed_models.append(stem)
                         print('  model not made:', stem, type(e).__name__, e)
@@ -199,6 +221,7 @@ def build(romfs, out_dir):
     manifest = dict(version=MANIFEST_VERSION, source='Let\'s Go bin/battle/waza (sequence, particle, model)', moves=moves,
                     particles=particles, pictures=pictures, pictures_not_made=sorted(s for s, i in saved.items() if i is None),
                     models=models, models_not_made=sorted(failed_models),
+                    timelines_not_read=not_read,
                     type_materials=material, skipped_records=dict(sorted(skipped_total.items())))
     with open(os.path.join(out_dir, 'effects.json'), 'w', encoding='utf-8', newline='\n') as f:
         json.dump(manifest, f, separators=(',', ':'))
@@ -251,6 +274,8 @@ def frame_rate_finding(romfs, timelines):
 def report(romfs, out_dir):
     manifest, seconds, timelines = build(romfs, out_dir)
     shipped = shipped_moves()
+    print('timelines not read:', manifest['timelines_not_read'])
+    print('models incomplete (a picture not made):', sorted(k for k, v in manifest['models'].items() if not v['complete']))
     with_tl = [n for n in shipped if n in timelines]
     with_pic = [n for n in with_tl if any(sl['picture'] for part in manifest['moves'][str(n)]['parts'].values() for p in part['particles'] for e in manifest['particles'][p['file']]['emitters'] for sl in e['slots'])]
     with_model = [n for n in with_tl if any(part['models'] for part in manifest['moves'][str(n)]['parts'].values())]
