@@ -394,11 +394,10 @@ pub fn plan(map: &Map) -> Plan {
             .flat_map(|o| [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)].map(|d| o.offset(d)))
             .filter(|c| map.in_bounds(*c) && !band(*c))
             .collect();
-        // RC-16a: the mat lies on the cells FireRed draws it on: its ways out beside the opening.
-        let warps: Vec<Cell> = beside.iter().copied().filter(|c| map.warps.iter().any(|w| w.at == *c)).collect();
-        let inside = if warps.is_empty() { beside } else { warps };
+        // RC-15: the mat covers every cell of its doorway: the cells beside the opening, as many as the opening is wide
+        // (Red's 1F has three opening cells and two warp events, and FireRed draws its mat on all three).
         let mut cells: Vec<Cell> = Vec::new();
-        for c in inside {
+        for c in beside {
             if !cells.contains(&c) {
                 cells.push(c);
             }
@@ -664,6 +663,22 @@ pub fn open_cover(map: &Map, outline: Rect) -> Vec<(Cell, f32)> {
     out
 }
 
+/// RC-15: the warp cells that are a stairwell's own first step (a way through next to a stairs or escalator piece):
+/// drawn as the stairs' step, never as a mat beside the stairwell.
+pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<Cell> {
+    let mut out: Vec<Cell> = Vec::new();
+    for w in &map.warps {
+        let beside = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| {
+            let n = w.at.offset(*d);
+            plan.pieces.iter().any(|p| p.stairs.is_some() && p.cells.contains(&n))
+        });
+        if beside && !out.contains(&w.at) {
+            out.push(w.at);
+        }
+    }
+    out
+}
+
 /// The released stretch (FA-15): the indoor maps of these places.
 pub const RELEASED: [&str; 6] = ["PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_"];
 
@@ -921,7 +936,8 @@ mod tests {
         let h = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_1F").unwrap();
         let p = plan(h);
         assert_eq!(p.openings, vec![Cell(3, 9), Cell(4, 9), Cell(5, 9)], "the front door's opening in the near wall");
-        assert_eq!(p.door_mats, vec![vec![Cell(4, 8), Cell(5, 8)]], "one mat on FireRed's mat cells (RC-16a)");
+        assert_eq!(p.door_mats, vec![vec![Cell(3, 8), Cell(4, 8), Cell(5, 8)]], "one mat as wide as the doorway: its three cells (RC-15)");
+        assert_eq!(stair_steps(h, &p), vec![Cell(10, 2)], "the cell that warps up is the stairs' own first step: no mat beside the stairwell (RC-15)");
         // RC-14: the side wall runs to the back wall past the stairs' drawn top, with no gap.
         assert!(p.walls.iter().any(|b| b.height == WALL_HIGH && b.rect.covers(Cell(13, 1)) > 0.99), "the east wall beside the stairs' top");
         // The wall outside the map below the near wall is low too, so the camera behind the player sees in.

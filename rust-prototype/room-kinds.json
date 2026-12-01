@@ -221,13 +221,16 @@
    "class": "piece",
    "letsgo": [
     "pc"
-   ]
+   ],
+   "device": true
   },
   "TV": {
    "class": "piece",
    "letsgo": [
     "tv"
-   ]
+   ],
+   "device": true,
+   "head": 1.75
   },
   "cupboard": {
    "class": "piece",
@@ -281,7 +284,8 @@
    "letsgo": [
     "pc",
     "machine"
-   ]
+   ],
+   "device": true
   },
   "desk": {
    "class": "piece",
@@ -343,7 +347,8 @@
    "class": "piece",
    "letsgo": [
     "switch"
-   ]
+   ],
+   "device": true
   },
   "lab machine": {
    "class": "piece",

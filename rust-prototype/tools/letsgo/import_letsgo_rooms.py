@@ -45,6 +45,8 @@ MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
 SURFACE = {"floor", "wall", "carpet", "light", "comlight", "base", "mat", "rug", "shadow", "ceiling", "combg", "room", "grp", "com", "obj", "trans"}
 STAIR_WORDS = ["stairs", "stair", "kaidan", "steps", "escalator"]
+FLOAT_TOLERANCE = 3.0   # a floor piece's lowest point this far above the floor (Let's Go units) is floating (RC-16)
+ON_WALL = 150.0       # a part whose lowest point is this high hangs on a wall
 NEAR_WALL = 80.0      # a part this close to the room's edge stands against that wall
 PRIMARY_COUNT = 0x280
 
@@ -191,6 +193,16 @@ def neighbours(groups, a, b):
     return None
 
 
+def partnered(groups, a, b):
+    """RC-13a: a piece that is drawn as one with another (a plant on its counter) joins only where every piece of both
+    kinds has its partner: the game draws the joined piece where the two touch, and a kind that is joined away is drawn
+    nowhere else. True when every piece of kind a touches a piece of kind b and every piece of kind b touches one of a."""
+    def touch(ga, gb):
+        return any(abs(p[0] - q[0]) + abs(p[1] - q[1]) == 1 for p in ga for q in gb)
+    return (all(any(touch(ga, gb) for gb in groups.get(b, [])) for ga in groups.get(a, []))
+            and all(any(touch(gb, ga) for ga in groups.get(a, [])) for gb in groups.get(b, [])))
+
+
 def squeeze(e, quarter, want):
     """RC-11j made whole, RC-11n: a part turned `quarter` quarter turns (so its front looks south, as the game lays
     it, never turned to fit) on `want` cells (width, depth in the side's frame): (sx, sz, fits). Height is never
@@ -284,12 +296,16 @@ class Model:
         self.lump_cache = {}
         self.near_cache = {}
         self.cand_cache = {}
+        self.narrow_pairs = set()
+        self.narrow_cache = {}
         self.box = None
         self.made_cache = {}
 
     def name(self, i):
         if i in self.objects:
             bone, _, k = self.objects[i]
+            if "," in str(k):
+                return str(k)  # parts taken together (RC-12): their own names
             return "%s#%s" % (self.m["bones"][bone]["name"], k)
         return self.m["bones"][i]["name"]
 
@@ -351,8 +367,36 @@ class Model:
         self.rests[bone] = (m3, t3)
         return self.rests[bone]
 
+    def narrowed(self, bone, under):
+        """RC-13: the support of a device (a TV's stand, a PC's desk) narrowed in width and depth to the device's own,
+        about its own middle: the thing a piece is for keeps its proportions, only what it stands on gives way."""
+        key = (bone, under)
+        if key not in self.narrow_cache:
+            part = self.extent([bone])
+            tris = self.triangles([under])
+            pts = [t[2][0][v] for t in tris for v in t[1]]
+            if not part or not pts:
+                self.narrow_cache[key] = tris
+            else:
+                x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+                z0, z1 = min(p[2] for p in pts), max(p[2] for p in pts)
+                sx = min(1.0, (part[0][1] - part[0][0]) / max(x1 - x0, 1.0))
+                sz = min(1.0, (part[2][1] - part[2][0]) / max(z1 - z0, 1.0))
+                cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+                memo, out = {}, []
+                for mi, f, cols, nr in tris:
+                    if id(cols) not in memo:
+                        c2 = dict(cols)
+                        c2[0] = [((p[0] - cx) * sx + cx, p[1], (p[2] - cz) * sz + cz) + tuple(p[3:]) for p in cols[0]]
+                        memo[id(cols)] = c2
+                    out.append((mi, f, memo[id(cols)], nr))
+                self.narrow_cache[key] = out
+        return self.narrow_cache[key]
+
     def triangles(self, bones, drop=()):
         """[(material, (a, b, c), cols, normals)] of every mesh under these bones, but those under `drop`."""
+        if len(bones) == 2 and tuple(bones) in self.narrow_pairs and not drop:
+            return self.triangles([bones[0]]) + self.narrowed(bones[0], bones[1])
         out = []
         gone = {j for d in drop for j in self.under(d)}
         for b in bones:
@@ -464,6 +508,30 @@ class Model:
             ids.append(i)
         self.splits[bone] = ids
         return ids
+
+    def together(self, ids):
+        """RC-12: things that share one support are one piece. Objects of one part that stand on the same support (a
+        PC's tower, monitor, keyboard and mouse on their desk) and are unlike (not copies of one object) are taken
+        together as one object, never as rivals of which one wins; copies of one object (four TVs, whichever stands
+        on a shared table) and objects with no support stay rivals. Returns the ids, the group as one new id."""
+        if len(ids) < 2:
+            return ids
+        under_of, groups = {}, {}
+        for o in ids:
+            e = self.extent([o])
+            under_of[o] = support(self, o, e) if e else None
+            groups.setdefault(under_of[o], []).append(o)
+        out, merged = [], {}
+        for o in ids:
+            g = groups[under_of[o]]
+            if under_of[o] is None or len(g) < 2 or len({len(self.triangles([x])) for x in g}) == 1:
+                out.append(o)
+            elif under_of[o] not in merged:
+                merged[under_of[o]] = len(self.m["bones"]) + len(self.objects)
+                first = self.objects[g[0]][0] if g[0] in self.objects else g[0]
+                self.objects[merged[under_of[o]]] = (first, [t for x in g for t in self.triangles([x])], ",".join(self.name(x).replace("+", "-").replace(":", "-") for x in g))
+                out.append(merged[under_of[o]])
+        return out
 
     def lumps(self, bone):
         """The part's lumps: its triangles joined by shared vertices, each with its floor outline (x0, x1, z0, z1)."""
@@ -579,15 +647,15 @@ class Model:
             self.near_cache[(bone, i)] = (order, [d2[j] for j in order])
         return self.near_cache[(bone, i)]
 
-    def candidates(self, words, stairs, names=()):
+    def candidates(self, words, stairs, names=(), device=False):
         """Parts whose name has one of the words (the topmost bone of each match), or that the kind table names for
         this kind of room, with their extents. Worked out once for a set of words; each caller gets its own list."""
-        key = (tuple(words), bool(stairs), tuple(names))
+        key = (tuple(words), bool(stairs), tuple(names), bool(device))
         if key not in self.cand_cache:
-            self.cand_cache[key] = self.find_candidates(words, stairs, names)
+            self.cand_cache[key] = self.find_candidates(words, stairs, names, device)
         return list(self.cand_cache[key])
 
-    def find_candidates(self, words, stairs, names=()):
+    def find_candidates(self, words, stairs, names=(), device=False):
         out = []
         bones = self.m["bones"]
         for i, b in enumerate(bones):
@@ -623,10 +691,15 @@ class Model:
             if dup:
                 continue
             # A cluster of separate objects is never one candidate: each object is (the rule of RC-11i's ruling).
-            for o in (self.split(i) or [i]):
+            for o in self.together(self.split(i) or [i]):
                 e = self.extent([o])
                 if e:
                     out.append((words.index(hit[0]), o, e))
+        if device and len(out) > 1:
+            # RC-12, RC-13: a device's parts that stand on one support and are unlike are one piece (a console with its
+            # Joy-Con on their table).
+            rank_of = {o: r for r, o, _ in out}
+            out = [(rank_of.get(o, min(rank_of.values())), o, self.extent([o])) for o in self.together([o for _, o, _ in out])]
         return out
 
 
@@ -1006,10 +1079,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 kinds[kind] = (big["size"][0], big["size"][1], kinds[kind][2])
         boxes = {p["kind"]: (p["group"], p["side"]) for p in laid if p.get("group")}
         # The side each kind's largest piece faces, as the plan lays it (written to the manifest for the test).
+        # The same piece as the size above (the first of equal areas): its side, size and the squeeze counted on it are
+        # one frame (Route 22's plants lie two ways at one area; the last of them had its own side with the first's size).
         sides, want_of = {}, {}
-        for p in sorted(laid, key=lambda p: p["size"][0] * p["size"][1]):
-            sides[p["kind"]] = p["side"]
-            want_of[p["kind"]] = (p["size"][0], p["size"][1])
+        for p in laid:
+            if p["kind"] not in sides or p["size"][0] * p["size"][1] > want_of[p["kind"]][0] * want_of[p["kind"]][1]:
+                sides[p["kind"]] = p["side"]
+                want_of[p["kind"]] = (p["size"][0], p["size"][1])
         if missing:
             log(f"rooms: {name}: not built, fixtures with no named kind: {missing}")
             continue
@@ -1126,7 +1202,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
-                        cands = mdl.candidates(words, stairs, names)
+                        cands = mdl.candidates(words, stairs, names, info.get("device", False))
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
                         if place == "own room" and info["class"] == "piece":
@@ -1139,6 +1215,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                             if stairs and (e[1][1] <= 5.0) != kind.endswith("down"):
                                 continue  # stairs down sink below the floor, stairs up rise above it
                             under = support(mdl, bone, e) if info["class"] == "piece" else None
+                            if under is not None and info.get("device"):
+                                mdl.narrow_pairs.add((bone, under))  # RC-13: the support gives way, the device does not
                             # RC-13: a part on a base that is a neighbouring FireRed piece's kind: one candidate
                             # over both pieces' cells.
                             joins, cells = None, want
@@ -1146,12 +1224,14 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                                 for other in kinds:
                                     if other != kind and set(table["kinds"][other].get("letsgo", [])) & tokens(mdl.name(under)):
                                         both = neighbours(room_kinds.groups, kind, other)
-                                        if both:
+                                        if both and partnered(room_kinds.groups, kind, other):
                                             joins, cells = other, both
                                             break
                             ext = mdl.extent([bone] + ([under] if under is not None else []))
                             if info["class"] == "piece" and ext[1][0] >= 20:
                                 continue  # RC-13b: a top whose base is the room's own shell is no piece alone
+                            if info.get("head") and ext[1][1] > info["head"] * UNIT:
+                                continue  # RC-14: a screen is never above the player's head
                             # The orientation the piece is made in: stairs face their entry, the rest by front_of.
                             _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                             if ext_m is None:
@@ -1193,8 +1273,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
             _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
             counted = squeeze(e_c, q_c, want)[:2] if e_c else (1.0, 1.0)
+            # RC-16: what stands on the floor touches it: a floor piece (not a wall piece, not stairs) whose lowest point
+            # Let's Go raised (a floor cushion on its alcove step, the Pewter rock's lump from the upper heap) is lowered
+            # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
+            lowest = e[1][0]
+            lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
             chosen[kind] = dict(mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
-                                part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=0.0)
+                                part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered)
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
         # RC-13a: a base is never drawn twice: two parts on one base whose pieces are not one go with the larger part;
@@ -1248,6 +1333,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
                 item["stand"] = round(max(mid or ys) / UNIT, 3)
             item["side"] = sides.get(kind, "south")
+            if info["class"] == "piece" and not stairs:
+                # RC-17: the piece stands against its wall by what touches the floor, not by the box round all of it: how
+                # far the lowest third's back lies in front of the box's back (a plant's pot, behind its leaves).
+                low = [p for p in pts if p[1] <= min(ys) + (max(ys) - min(ys)) / 3]
+                gap = (min(p[2] for p in low) - min(zs)) / UNIT if low else 0.0
+                if gap > 0.03:
+                    item["base_back"] = round(gap, 3)
             # The plan's size for the piece in its side's frame, and the squeeze the selection counted on it.
             if info["class"] in ("piece", "structure"):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]

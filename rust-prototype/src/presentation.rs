@@ -1921,9 +1921,11 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
             at += front * art.size.z * s / 2.;
+            // RC-18: it hangs clear above what stands in front of it.
+            at.y += wall_piece_lift(plan, look, p, art.bottom, side);
         } else if p.against_wall && p.stairs.is_none() {
-            // Its back against the wall it stands at.
-            at -= front * (want_d - art.size.z * scale.z) / 2.;
+            // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17).
+            at -= front * ((want_d - art.size.z * scale.z) / 2. + art.base_back * scale.z);
         }
         let rotation = Quat::from_rotation_y(side.yaw());
         let mirror = partner.is_some() && {
@@ -1960,6 +1962,23 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
     }
+}
+/// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in
+/// front of it by a hand's breadth (the Center's wall map, half hidden by the shelf under it). Never past the wall's top.
+fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook, p: &firered_native_prototype::rooms::Piece, bottom: f32, side: firered_native_prototype::rooms::Side) -> f32 {
+    use firered_native_prototype::rooms::{Class, Side, WALL_HIGH};
+    let (along, across) = if matches!(side, Side::South | Side::North) { (0, 1) } else { (1, 0) };
+    let tallest = plan
+        .pieces
+        .iter()
+        .filter(|q| q.class == Class::Piece && !q.stand && q.stairs.is_none() && !std::ptr::eq(*q, p))
+        .filter(|q| q.rect.hi[along] > p.rect.lo[along] + 0.05 && q.rect.lo[along] < p.rect.hi[along] - 0.05)
+        .filter(|q| (q.rect.centre()[across] - p.rect.centre()[across]).abs() <= 1.6)
+        .filter_map(|q| look.pieces.get(&q.kind).map(|a| a.size.y))
+        .fold(0., f32::max);
+    let lift = (tallest + 0.08 - bottom).max(0.);
+    let top = look.pieces.get(&p.kind).map_or(0., |a| a.size.y + a.bottom);
+    lift.min((WALL_HIGH - top).max(0.))
 }
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
     // Small deterministic yaw / scale jitter so repeated pieces read as natural.
@@ -2237,9 +2256,18 @@ pub(super) fn rebuild(
     match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
         Some((_, plan)) => {
-            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).copied().collect();
-            let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c))).collect();
+            // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat.
+            let steps = firered_native_prototype::rooms::stair_steps(m, &plan);
+            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(steps.iter()).copied().collect();
+            // RC-15a: a way that leads to a place the game does not have gets no mat.
+            let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
+            let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x)).collect();
             spawn_mats(&mut c, &a, &mut meshes, &rest);
+            for cell in steps.iter().filter(|c| m.warps.iter().any(|w| w.at == **c && s.world.maps.iter().any(|n| n.id == w.map))) {
+                // The first step: a low block of the stairs' own wood across the whole cell, with its nosing.
+                block(&mut c, &a, Vec3::new(cell.0 as f32, 0.04, cell.1 as f32), Vec3::new(0.96, 0.08, 0.96), WOOD);
+                block(&mut c, &a, Vec3::new(cell.0 as f32, 0.09, cell.1 as f32), Vec3::new(0.84, 0.02, 0.84), DARK);
+            }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
     }
