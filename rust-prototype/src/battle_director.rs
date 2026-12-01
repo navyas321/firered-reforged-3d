@@ -231,6 +231,9 @@ impl Beat {
     }
 }
 
+/// Frames of Special_LevelUp's healthbox flash (AnimTask_FlashHealthboxOnLevelUp: 8 up and 8 down in steps of 2), the bar full.
+const LEVEL_UP_FRAMES: u32 = 16;
+
 /// What a side's battle box shows (the director's own copy, so a switch or a bar can be shown in its time).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct BoxMon {
@@ -832,19 +835,25 @@ impl Player {
                 }
             }
             // Task_PrepareToGiveExpWithExpBar: SE_EXP as the fill starts; Task_GiveExpWithExpBar: 13 frames, then the
-            // bar at MoveBattleBar's pace; m4aSongNumStop(SE_EXP) as it ends; a level gained: Special_LevelUp's SE_EXP_MAX.
+            // bar at MoveBattleBar's pace; m4aSongNumStop(SE_EXP) as it ends. A level gained: the bar stays full through
+            // Task_LaunchLvlUpAnim's Special_LevelUp (SE_EXP_MAX, the healthbox's flash: 16 frames) and is redrawn for the new
+            // level where Task_UpdateLvlInHealthbox redraws the box (UpdateHealthboxAttribute HEALTHBOX_ALL), before
+            // BattleScript_LevelUp's fanfare and line (battle_scripts_1.s 3113-3115).
             Beat::ExpFill { from, to, max, level_up, .. } => {
                 self.at(before, 0., Ask::Hook("exp"));
-                let frames = ((self.t * 60.) as u32).saturating_sub(13);
-                let value = show::exp_bar_value(*max, *from, *to, frames);
+                let now = (self.t * 60.) as u32;
+                let value = show::exp_bar_value(*max, *from, *to, now.saturating_sub(13));
                 self.exp_bar = Some((value, *max));
-                let ended = value == *to;
-                if ended {
+                let fill_end = 13 + (0..100_000).find(|f| show::exp_bar_value(*max, *from, *to, *f) == *to).unwrap_or(0);
+                if now >= fill_end && ((before * 60.) as u32) < fill_end {
                     self.sounds.push(Ask::Stop("exp"));
                     if *level_up {
                         self.sounds.push(Ask::Hook("level.full"));
-                        self.exp_bar = Some((0, *max));
                     }
+                }
+                let ended = now >= fill_end + if *level_up { LEVEL_UP_FRAMES } else { 0 };
+                if ended && *level_up {
+                    self.exp_bar = Some((0, *max));
                 }
                 ended
             }
