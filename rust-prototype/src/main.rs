@@ -257,7 +257,9 @@ impl Preferences {
             battle_3d: !ini.contains("battle_3d=0"),
             letsgo_shading: !ini.contains("letsgo_shading=0"),
             native_state: ini.contains("native_state=1"),
-            battle_slice: !ini.contains("battle_slice=0"),
+            // The practice battle against the rival is for hidden runs and tests, which set this themselves: no key, button or
+            // row starts it in a player's game, and a stored battle_slice= is not read (0.10.1, BL-3198).
+            battle_slice: false,
             source_art: !ini.contains("source_textures=0"),
             music: ini.contains("music=1"),
             music_volume: volume_line(&ini, "music_volume="),
@@ -1474,13 +1476,6 @@ fn input(
         if pick == Some(KeyCode::KeyZ) {
             p.game_speed = next_game_speed(p.game_speed);
         }
-        if pick == Some(KeyCode::Digit8) {
-            p.battle_slice = !p.battle_slice;
-            if !p.battle_slice {
-                battle.active = false;
-            }
-            p.save();
-        }
         // The RULES group (BL-2989 G1): the preset row sets every rule; a rule row on its own.
         if pick == Some(KeyCode::F13) {
             let r = session.state.rules();
@@ -1751,7 +1746,6 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::Digit5 => p.free_move,
         KeyCode::Digit6 => p.source_art,
         KeyCode::Digit7 => p.music,
-        KeyCode::Digit8 => p.battle_slice,
         KeyCode::Digit9 => p.native_state,
         KeyCode::Digit0 => p.field_scripts,
         KeyCode::KeyN => p.wild_encounters,
