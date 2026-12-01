@@ -1236,7 +1236,7 @@ pub(super) fn update(
                 acting |= root.acting && i < 2;
                 if stage {
                     // On the stage: real clips only, facing the other side.
-                    transform.translation = battle_stage::spot(i);
+                    transform.translation = battle_stage::spot(i) + if directed { director.player.body[i] } else { Vec3::ZERO };
                     transform.rotation = battle_stage::facing(i);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
@@ -1425,6 +1425,15 @@ pub(super) fn update(
             if root.action.is_some_and(|(clip, _)| clip == LOSE_START) {
                 root.action = Some((LOSE, f32::MAX));
             }
+        }
+    }
+}
+impl Character {
+    /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
+    pub(super) fn battle_side(&self) -> Option<usize> {
+        match self.role {
+            Role::Battle(i) => Some(i),
+            _ => None,
         }
     }
 }

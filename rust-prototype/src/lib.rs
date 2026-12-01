@@ -22,6 +22,7 @@ pub mod learn;
 pub mod own_words;
 pub mod people_models;
 pub mod ma0;
+pub mod move_looks;
 pub mod roam;
 pub mod shops;
 pub mod tm_case;

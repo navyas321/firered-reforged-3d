@@ -75,6 +75,10 @@ pub(super) enum Beat {
     Click,
     /// Starts something on the stage (no time of its own).
     Act(Act),
+    /// A move's look (ML-5): the attacker's clip plays and the move's parts are drawn for the length of the move's row
+    /// (move_looks.rs); `plays` false (a move with no effect) shows nothing but its line. The target's hurt, the camera's
+    /// shake and the bar stay the engine's own HitAnimation and HealthBarUpdate that follow it.
+    MoveLook { side: usize, target: usize, move_id: String, class: AttackClass, at_self: bool, plays: bool },
     /// Waits for what the stage started (waitanimation, waitstate).
     WaitAct,
     /// The health bar of a side runs from `from` to `to` (FireRed's pace); the number follows.
@@ -289,12 +293,24 @@ fn plain_event_sounds(e: &ShowEvent) -> Vec<Beat> {
 impl Beat {
     /// Takes no time: the player applies it and goes on to the next at once.
     fn instant(&self) -> bool {
-        matches!(self, Beat::Act(_) | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
+        matches!(self, Beat::Act(_) | Beat::MoveLook { plays: false, .. } | Beat::View(_) | Beat::Hp { .. } | Beat::Icons(_) | Beat::Gone(_) | Beat::Sound(..) | Beat::Cry(..) | Beat::WinMusic { .. })
     }
 }
 
 /// Frames of Special_LevelUp's healthbox flash (AnimTask_FlashHealthboxOnLevelUp: 8 up and 8 down in steps of 2), the bar full.
 const LEVEL_UP_FRAMES: u32 = 16;
+
+/// The look playing: which move, who and at whom, and how far in (seconds at 1x, whatever the game's speed) of how long.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Look {
+    pub serial: u32,
+    pub side: usize,
+    pub target: usize,
+    pub move_id: String,
+    pub at_self: bool,
+    pub t: f32,
+    pub length: f32,
+}
 
 /// What a side's battle box shows (the director's own copy, so a switch or a bar can be shown in its time).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -525,10 +541,16 @@ pub(super) fn turn_beats(events: &[ShowEvent], over: bool, foe: &str, to_team: b
                 }
             }
             // attackanimation: a move with NO_EFFECT shows nothing (Cmd_attackanimation skips it).
-            ShowEvent::AttackAnimation { side, class, at_self, plays: true, .. } => {
-                beats.push(Beat::Act(Act::Attack { side: usize::from(*side), class: *class, at_self: *at_self }));
+            ShowEvent::AttackAnimation { side, target, move_id, class, at_self, plays } => {
+                beats.push(Beat::MoveLook {
+                    side: usize::from(*side),
+                    target: usize::from(*target),
+                    move_id: move_id.clone(),
+                    class: *class,
+                    at_self: *at_self,
+                    plays: *plays,
+                });
             }
-            ShowEvent::AttackAnimation { .. } => {}
             ShowEvent::WaitAnimation | ShowEvent::WaitState => beats.push(Beat::WaitAct),
             ShowEvent::HitAnimation { side, plays: true } => beats.push(Beat::Act(Act::Hit { side: usize::from(*side) })),
             ShowEvent::HitAnimation { .. } => {}
@@ -664,6 +686,13 @@ pub(super) struct Player {
     pub act: Option<Act>,
     pub act_serial: u32,
     pub acting: bool,
+    /// The move's look being played now (None between looks): the stage draws it from these, every frame (move_look.rs).
+    pub look: Option<Look>,
+    /// Counts up with each look begun.
+    look_serial: u32,
+    /// Where each side's Pokemon is away from its spot (ML-15: the user's lunge or step, the target's push), set by move_look.rs
+    /// every frame and exactly zero outside a look; the models add it to the spot.
+    pub body: [Vec3; 2],
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -966,8 +995,9 @@ impl Player {
             return None;
         };
         self.fx = None;
+        let was_looking = self.look.take().is_some();
         // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
+        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) | Beat::MoveLook { .. } => 4., _ => 1. } } else { 1. };
         let before = self.t;
         self.t += dt * speedup;
         let done = match &beat {
@@ -978,6 +1008,20 @@ impl Player {
                 self.t >= fx.secs()
             }
             Beat::View(_) => true,
+            // ML-5: the attacker's clip starts as the look does (what Act::Attack asks of the stage), and the look is
+            // drawn for the row's length; the look is gone the frame the beat ends.
+            Beat::MoveLook { side, target, move_id, class, at_self, .. } => {
+                if !was_looking {
+                    self.apply(Beat::Act(Act::Attack { side: *side, class: *class, at_self: *at_self }));
+                    self.look_serial = self.look_serial.wrapping_add(1);
+                }
+                let length = firered_native_prototype::move_looks::length_secs(move_id);
+                let done = self.t >= length;
+                if !done {
+                    self.look = Some(Look { serial: self.look_serial, side: *side, target: *target, move_id: move_id.clone(), at_self: *at_self, t: self.t, length });
+                }
+                done
+            }
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
                 let line = Self::text(&beat).unwrap_or_default();
                 let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
@@ -2273,12 +2317,13 @@ mod tests {
         assert_eq!(
             beats,
             vec![
-                Beat::Act(Act::Attack { side: 0, class: AttackClass::Physical, at_self: false }),
+                Beat::MoveLook { side: 0, target: 1, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true },
                 Beat::WaitAct,
                 Beat::Act(Act::Hit { side: 1 }),
                 Beat::WaitAct,
                 Beat::Bar { side: 1, from: 20, to: 12, max: 20 },
                 Beat::Hp { side: 1, to: 12, max: 20 },
+                Beat::MoveLook { side: 1, target: 0, move_id: "MOVE_SCRATCH".into(), class: AttackClass::Physical, at_self: false, plays: false },
                 Beat::Choose,
             ]
         );

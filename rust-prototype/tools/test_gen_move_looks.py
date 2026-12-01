@@ -1,0 +1,100 @@
+"""Tests for gen_move_looks.py (0.11.0 ML-3): the one rule that gives every move a recipe, on twenty well-known moves written
+in Pokemon Showdown's own row layout, and (when the pinned checkout and data/modern.json are on this PC) on every shipped
+move. Run from rust-prototype: python -I tools/test_gen_move_looks.py"""
+import itertools
+import json
+import pathlib
+import sys
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import gen_move_looks as g
+
+
+def row(category, power, mtype, target, flags='', extra=''):
+    return (f'\t\tnum: 1,\n\t\tbasePower: {power},\n\t\tcategory: "{category}",\n\t\tflags: {{ {flags} }},\n{extra}'
+            f'\t\ttarget: "{target}",\n\t\ttype: "{mtype}",\n')
+
+
+BOOST = lambda s: f'\t\tboosts: {{\n\t\t\t{s},\n\t\t}},\n'
+
+# (move, its row, the recipe it must get): the moves a player knows, one or two for every rule.
+KNOWN = [
+    ('TACKLE', row('Physical', 40, 'Normal', 'normal', 'contact: 1, protect: 1'), 'strike'),
+    ('SCRATCH', row('Physical', 40, 'Normal', 'normal', 'contact: 1'), 'strike'),
+    ('BITE', row('Physical', 60, 'Dark', 'normal', 'bite: 1, contact: 1'), 'strike'),
+    ('EMBER', row('Special', 40, 'Fire', 'normal', 'protect: 1'), 'projectile'),
+    ('WATER GUN', row('Special', 40, 'Water', 'normal', 'protect: 1'), 'projectile'),
+    ('ROCK THROW', row('Physical', 50, 'Rock', 'normal', 'protect: 1'), 'projectile'),
+    ('SHADOW BALL', row('Special', 80, 'Ghost', 'normal', 'bullet: 1'), 'projectile'),
+    ('HYPER BEAM', row('Special', 150, 'Normal', 'normal', 'recharge: 1'), 'beam'),
+    ('FLAMETHROWER', row('Special', 90, 'Fire', 'normal'), 'beam'),
+    ('CONFUSION', row('Special', 50, 'Psychic', 'normal'), 'burst'),
+    ('EARTHQUAKE', row('Physical', 100, 'Ground', 'allAdjacent'), 'wave'),
+    ('EXPLOSION', row('Physical', 250, 'Normal', 'allAdjacent', '', '\t\tselfdestruct: "always",\n'), 'wave'),
+    ('HYPER VOICE', row('Special', 90, 'Normal', 'allAdjacentFoes', 'sound: 1'), 'wave'),
+    ('GROWL', row('Status', 0, 'Normal', 'allAdjacentFoes', 'sound: 1', BOOST('atk: -1')), 'wave'),
+    ('HARDEN', row('Status', 0, 'Normal', 'self', 'snatch: 1', BOOST('def: 1')), 'aura'),
+    ('RECOVER', row('Status', 0, 'Normal', 'self', 'heal: 1'), 'aura'),
+    ('SWORDS DANCE', row('Status', 0, 'Normal', 'self', 'dance: 1', BOOST('atk: 2')), 'stat'),
+    ('LEER', row('Status', 0, 'Normal', 'allAdjacentFoes', 'protect: 1', BOOST('def: -1')), 'stat'),
+    ('SLEEP POWDER', row('Status', 0, 'Grass', 'normal', 'powder: 1', "\t\tstatus: 'slp',\n"), 'cloud'),
+    ('SMOKESCREEN', row('Status', 0, 'Normal', 'normal', 'protect: 1', BOOST('accuracy: -1')), 'cloud'),
+]
+
+
+def facts(name, text):
+    return g.facts_of(name, int(g.im.field(text, 'basePower')), g.word(text, 'category'), g.word(text, 'type').upper(), text)
+
+
+class Sorting(unittest.TestCase):
+    def test_twenty_known_moves_get_the_recipe_a_player_expects(self):
+        wrong = [(n, g.recipe_of(facts(n, t))[0], want) for n, t, want in KNOWN if g.recipe_of(facts(n, t))[0] != want]
+        self.assertEqual(wrong, [])
+
+    def test_the_known_moves_cover_all_eight_recipes(self):
+        self.assertEqual(sorted({w for *_, w in KNOWN}), sorted(g.RECIPES))
+
+    def test_every_combination_of_a_moves_facts_gets_exactly_one_recipe_of_the_eight(self):
+        for category, target, flag, boosts, status, selfdestruct, contact, power, mtype in itertools.product(
+            ['Physical', 'Special', 'Status'],
+            ['normal', 'self', 'allAdjacent', 'allAdjacentFoes', 'foeSide', 'allySide', 'all', 'any', 'adjacentAllyOrSelf', 'randomNormal'],
+            [set(), {'sound'}, {'bullet'}, {'recharge'}, {'pulse'}, {'charge'}],
+            [{}, {'atk': 1}, {'def': 2}, {'atk': -1}, {'accuracy': -1}],
+            [None, 'slp'], [False, True], [False, True], [0, 60, 100], ['FIRE', 'PSYCHIC'],
+        ):
+            m = {'category': category, 'power': power, 'type': mtype, 'target': target, 'flags': flag, 'boosts': boosts,
+                 'status': status, 'volatile': None, 'weather': None, 'side_condition': None, 'pseudo_weather': None,
+                 'terrain': None, 'priority': 0, 'selfdestruct': selfdestruct, 'contact': contact, 'multihit': False}
+            recipe, why = g.recipe_of(m)
+            self.assertIn(recipe, g.RECIPES, m)
+            self.assertTrue(why)
+            r = g.row_of(m)
+            self.assertTrue(0 < r['hit'] <= r['length'] <= g.MAX_FRAMES, m)
+
+    def test_the_users_body_moves_by_the_move_s_data(self):
+        body = {n: g.row_of(facts(n, t))['body'] for n, t, _ in KNOWN}
+        self.assertEqual((body['TACKLE'], body['ROCK THROW'], body['EMBER'], body['HARDEN']), ('lunge', 'step', 'spot', 'spot'))
+
+    def test_size_follows_power_and_a_status_move_is_small(self):
+        self.assertEqual([g.size_of('Special', p) for p in (40, 59, 60, 99, 100, 150)], ['small', 'small', 'medium', 'medium', 'large', 'large'])
+        self.assertEqual(g.size_of('Status', 0), 'small')
+
+
+@unittest.skipUnless((HERE.parent / 'data/modern.json').exists() and (HERE.parent / 'reference/pokemon-showdown/data/moves.ts').exists(),
+                     'needs the imported data and the pinned simulator checkout')
+class Shipped(unittest.TestCase):
+    def test_every_shipped_move_has_exactly_one_row_and_the_checked_in_file_is_the_generator_s_output(self):
+        modern = json.loads((HERE.parent / 'data/modern.json').read_text(encoding='utf-8'))
+        rows = g.im.rows((HERE.parent / 'reference/pokemon-showdown/data/moves.ts').read_text(encoding='utf-8'))
+        doc = g.build(modern, rows)
+        want = set(modern['moves']) | set(modern['added_moves'])
+        self.assertEqual(set(doc['moves']), want)
+        self.assertEqual(len(want), 536)
+        checked = json.loads((HERE.parent / 'move-looks.json').read_text(encoding='utf-8'))
+        self.assertEqual(checked, doc, 'move-looks.json is not what tools/gen_move_looks.py writes: run it again')
+
+
+if __name__ == '__main__':
+    unittest.main()
