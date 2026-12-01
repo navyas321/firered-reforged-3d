@@ -201,7 +201,9 @@ pub(super) fn ball_key(ball: u16) -> &'static str {
 }
 /// The clips the importer gives every ball model, by name (tools/letsgo/import_letsgo_balls.py BALL_CLIPS).
 pub(super) const BALL_CLIP_NAMES: [&str; 9] = ["Absorb", "Open", "Fall", "Rock1", "Rock2", "Rock3", "Close", "Click", "Wait"];
-/// The ball model is 8.5 cm across at its own size; the stage draws it as large as the drawn ball was (radius 0.12).
+/// The ball model is 8.5 cm across at its own size (its bounding box is 2 x 0.0423 m). The stage draws it this many times
+/// larger so the catch can be read from the battle's main view (3, as released; Let's Go's own size, 1, comes with a close shot of
+/// the catch, in the next release). The one place a ball's size is set: its height at rest and the drawn ball's parts follow it.
 const BALL_SCALE: f32 = 3.0;
 /// Its radius at that scale: the model stands on its origin, so it hangs this far below the ball's centre.
 const BALL_RADIUS: f32 = 0.0423 * BALL_SCALE;
@@ -307,6 +309,9 @@ pub(super) fn ball_model(
             };
             (i, t)
         });
+        // With no clip asked (in the hand, in flight) the ball is CLOSED: the Open clip at its first frame. Bevy leaves
+        // a stopped clip's last pose on the bones, so a ball used before came back open (BL-3236 point 6).
+        let want = want.or(Some((1, 0.)));
         match want {
             Some((i, t)) => {
                 if clips.current != Some(i) {
@@ -355,12 +360,15 @@ pub(super) fn ball(
         _ => spot(1) + Vec3::new(0.3, 1.4, -1.6),
     };
     let side = director.player.ball_side.min(1);
-    let rest = spot(side) + Vec3::new(0., 0.13, if side == 1 { 0.35 } else { -0.35 });
+    // The ball lies on the ground: its centre is one radius above it.
+    let rest = spot(side) + Vec3::new(0., BALL_RADIUS, if side == 1 { 0.35 } else { -0.35 });
     match b {
         // A trainer's ball: in its hand until the throw lets it go, from the hand's place at that moment to the Pokemon's
         // spot, and back to the hand when the Pokemon is recalled.
         Ball::Held => {
-            t.translation = hand_or_reach(&hands, side);
+            // The hand that holds it: the thrower's (a catch's ball leaves the player's hand while the Pokemon it is thrown
+            // at is on the other side).
+            t.translation = hand_or_reach(&hands, director.player.ball_hand.unwrap_or(side));
             t.rotation = Quat::IDENTITY;
             t.scale = Vec3::ONE;
         }
@@ -438,12 +446,14 @@ pub(super) fn update(
         let red = materials.add(StandardMaterial { base_color: Color::srgb_u8(214, 40, 40), perceptual_roughness: 0.5, ..default() });
         let white = materials.add(StandardMaterial { base_color: Color::srgb_u8(240, 240, 236), perceptual_roughness: 0.5, ..default() });
         let dark = materials.add(StandardMaterial { base_color: Color::srgb_u8(30, 30, 30), ..default() });
+        // The drawn fallback ball, every part in the ball's own size: one scale (BALL_RADIUS) for all of them.
+        let k = BALL_RADIUS / 0.12;
         c.spawn((BallPart, Transform::default(), Visibility::Hidden)).with_children(|b| {
-            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(0.12))), MeshMaterial3d(red)));
+            b.spawn((DrawnBall, Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))), MeshMaterial3d(red)));
             // The white lower half: a slightly larger flattened sphere below the middle.
-            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123, 0.018))), MeshMaterial3d(dark.clone())));
-            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035, 0.02))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
+            b.spawn((Mesh3d(meshes.add(Sphere::new(0.121 * k))), MeshMaterial3d(white), Transform::from_xyz(0., -0.03 * k, 0.).with_scale(Vec3::new(1., 0.75, 1.))));
+            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.123 * k, 0.018 * k))), MeshMaterial3d(dark.clone())));
+            b.spawn((Mesh3d(meshes.add(Cylinder::new(0.035 * k, 0.02 * k))), MeshMaterial3d(dark), Transform::from_xyz(0., 0., 0.118 * k).with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))));
         });
     }
     let want = screen.active && enabled(&p, &stages);
@@ -668,7 +678,17 @@ pub(super) fn camera(
     mut latched: Local<(Option<super::battle_director::View>, [Option<f32>; 2])>,
     time: Res<Time>,
     mut camera: Single<(&mut Transform, &mut Projection, Option<&mut DistanceFog>), With<SceneCamera>>,
+    ball: Query<&Transform, (With<BallPart>, Without<SceneCamera>)>,
 ) {
+    // `--battle-flow-ball-close` (hidden runs only): the camera stands near the ball while one is shown, to take its pictures.
+    if std::env::args().any(|a| a == "--battle-flow-ball-close") && screen.active && director.player.ball.is_some() {
+        if let Ok(b) = ball.single() {
+            let eye = b.translation + Vec3::new(0.35, 0.2, 0.7) * (BALL_RADIUS / 0.127);
+            *camera.0 = Transform::from_translation(eye).looking_at(b.translation, Vec3::Y);
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: 30_f32.to_radians(), near: 0.02, far: 600., ..default() });
+            return;
+        }
+    }
     // The stage's camera waits while the field's picture is still under the opening's rings, smear and white.
     let on = screen.active && enabled(&p, &stages) && state.spawned && !director.player.over_field;
     // The backdrop reaches ~90 units and the sky ~100: push the field fog out while on stage.

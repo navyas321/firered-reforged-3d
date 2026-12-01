@@ -12,19 +12,29 @@ const SLOT_ENDS: [u32; 12] = [20, 40, 50, 60, 70, 80, 85, 90, 94, 98, 99, 100];
 
 /// Tiles around the player in which roaming Pokémon live (Chebyshev distance).
 pub const ACTIVE_RADIUS: i32 = 12;
-/// Never more than this many out around the player, whatever the grass (BL-3220).
-pub const MAX_OUT: usize = 10;
-/// One Pokemon per 12 tiles of grass at FireRed's land encounter rate 21 (Routes 1, 2, 3, 4, 22); a rarer
-/// map (Viridian Forest, 14) needs more grass for one. Kept as a ratio: cells for one = BASE_CELLS * BASE_RATE / rate.
-pub const BASE_CELLS: usize = 12;
+/// Never more than this many out around the player, whatever the grass (BL-3220; 10 until D-460).
+pub const MAX_OUT: usize = 16;
+/// One Pokemon per 8 tiles of grass at FireRed's land encounter rate 21 (Routes 1, 2, 3, 4, 22); a rarer
+/// map (Viridian Forest, 14) needs more grass for one. Kept as a ratio: cells for one = BASE_CELLS * BASE_RATE / rate
+/// (D-460 WG-1; it was 12 under D-436).
+pub const BASE_CELLS: usize = 8;
 pub const BASE_RATE: usize = 21;
-/// A patch of fewer cells than this holds none.
+/// Grass of this many cells or more holds at least two; any grass holds at least one; never more than one for every
+/// [`CELLS_PER_MAX`] cells (a small patch is not a crowd).
 pub const MIN_PATCH: usize = 6;
+pub const CELLS_PER_MAX: usize = 3;
 /// Spawn distance from the player, in tiles.
 pub const SPAWN_MIN: i32 = 4;
 pub const SPAWN_MAX: i32 = 10;
-/// Minimum distance between two roaming Pokémon at spawn.
-pub const SPACING: i32 = 4;
+/// Where grass has no cell 4 or more tiles from the player (the player stands in the middle of a small patch), one may
+/// grow nearer, down to this many tiles (never on the player's own cell or the cells beside it, so none appears
+/// where the player looks straight at it): the far side of a small patch. D-460: the count must be reachable wherever
+/// the player stands.
+pub const SPAWN_NEAR: i32 = 2;
+/// How far round a step the way is looked at when a Pokemon steps onto plain ground (see `closes_way`).
+const WAY_WINDOW: i32 = 4;
+/// Minimum distance between two roaming Pokémon at spawn (4 until D-460: one for every 8 cells does not fit it).
+pub const SPACING: i32 = 2;
 /// Beyond this distance a roaming Pokémon leaves.
 pub const FAR: i32 = 16;
 /// Seconds: growing out of the grass, shrinking back, turning to notice the player.
@@ -44,11 +54,11 @@ pub const LIFETIME: (f32, f32) = (40.0, 70.0);
 pub const PAUSE: (f32, f32) = (0.5, 2.5);
 /// A step onto plain ground beside the grass is taken one time in this many (BL-3216; this design's own number:
 /// Let's Go's wandering table has no field names in the project's files).
-pub const OUT_ODDS: u32 = 8;
+pub const OUT_ODDS: u32 = 3;
 /// Never more than this many steps from the patch a Pokemon came from.
-pub const OUT_REACH: u8 = 2;
+pub const OUT_REACH: u8 = 3;
 /// At most this many pauses outside the grass, the walk back included, unless it has noticed the player.
-pub const OUT_PAUSES: u8 = 3;
+pub const OUT_PAUSES: u8 = 5;
 
 /// A small private generator (xorshift32) for spawning and wandering.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,41 +142,54 @@ pub fn refill_interval(rate: u8, factor: f32) -> f32 {
     (3.0 * 21.0 / f32::from(rate.max(1))).clamp(2.0, 12.0) * factor
 }
 
-/// Whole Pokemon that `cells` tiles of grass hold at the map's land encounter rate: cells / (12 * 21 / rate),
+/// Whole Pokemon that `cells` tiles of grass hold at the map's land encounter rate: cells / (8 * 21 / rate),
 /// worked as cells * rate / 252 so nothing rounds before the division.
 fn per_grass(cells: usize, rate: u8) -> usize {
     cells * usize::from(rate.max(1)) / (BASE_CELLS * BASE_RATE)
 }
 
-/// How many one patch of eligible ground holds: 1 per (12 * 21 / rate) tiles; a patch of 6 or more holds at
-/// least 1; under 6 hold none.
+/// How many `cells` tiles of grass hold: 1 per (8 * 21 / rate) tiles, at least 2 from [`MIN_PATCH`] cells and at
+/// least 1 in any grass, never more than 1 for every [`CELLS_PER_MAX`] cells (but 1 in a patch smaller than that).
+fn held(cells: usize, rate: u8) -> usize {
+    if cells == 0 {
+        return 0;
+    }
+    let least = if cells >= MIN_PATCH { 2 } else { 1 };
+    per_grass(cells, rate).max(least).min((cells / CELLS_PER_MAX).max(1))
+}
+
+/// How many one patch of eligible ground holds (D-460).
 pub fn patch_budget(size: usize, rate: u8) -> usize {
-    if size < MIN_PATCH { 0 } else { per_grass(size, rate).max(1) }
+    held(size, rate)
 }
 
 /// How many wild Pokemon are out around the player: `patches` gives each patch's whole size and how many of its
-/// cells lie within the active area. The cells of patches of 6 or more are summed and divided by the cells one
-/// Pokemon needs, rounded down; at least 1 when such a patch has a cell in the area; never above [`MAX_OUT`].
+/// cells lie within the active area. The cells within the area are summed and held as one patch's are ([`held`]),
+/// never above [`MAX_OUT`].
 pub fn area_budget(patches: impl IntoIterator<Item = (usize, usize)>, rate: u8) -> usize {
-    let (mut cells, mut any) = (0, false);
-    for (size, within) in patches {
-        if size >= MIN_PATCH && within > 0 {
-            cells += within;
-            any = true;
-        }
-    }
-    per_grass(cells, rate).max(usize::from(any)).min(MAX_OUT)
+    let cells: usize = patches.into_iter().map(|(_, within)| within).sum();
+    held(cells, rate).min(MAX_OUT)
 }
 
 fn chebyshev(a: Cell, b: Cell) -> i32 {
     (a.0 - b.0).abs().max((a.1 - b.1).abs())
 }
 
+/// A cell a wild Pokemon may grow on: not within 2 cells of the map's edge or of a warp (a Pokemon never appears
+/// there). Grass that can never hold one does not count toward the budget (D-460: not counted, so the number out
+/// follows the grass that can really hold them).
+pub fn can_hold(map: &Map, c: Cell) -> bool {
+    let (w, h) = (map.width() as i32, map.height() as i32);
+    !(c.0 < 2 || c.1 < 2 || c.0 >= w - 2 || c.1 >= h - 2) && !map.warps.iter().any(|wp| chebyshev(wp.at, c) <= 2)
+}
+
 /// Eligible ground split into patches (4-connected), cached per map.
 #[derive(Clone, Debug, Default)]
 pub struct Grounds {
     pub patch_of: HashMap<Cell, usize>,
+    /// Each patch's cells that can hold a Pokemon ([`can_hold`]).
     pub sizes: Vec<usize>,
+    pub holds: HashSet<Cell>,
 }
 
 pub fn grounds(map: &Map) -> Grounds {
@@ -182,7 +205,10 @@ pub fn grounds(map: &Map) -> Grounds {
             let mut size = 0;
             g.patch_of.insert(start, id);
             while let Some(c) = stack.pop() {
-                size += 1;
+                if can_hold(map, c) {
+                    size += 1;
+                    g.holds.insert(c);
+                }
                 for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
                     let n = c.offset(d);
                     if !g.patch_of.contains_key(&n) && eligible(map, n) {
@@ -524,6 +550,32 @@ impl RoamState {
         if home.is_some() && plain_ground(map, to) && keeps_way_open(map, from, to) { StepKind::Out } else { StepKind::No }
     }
 
+    /// Whether this Pokemon stepping from `from` onto plain ground `to` would close a way: with every other wild
+    /// Pokemon where it stands (and every person), the open sides of `to` no longer reach each other round it within
+    /// [`WAY_WINDOW`] cells. One alone is kept off a one-cell way by `keeps_way_open`; two together could fill a way two
+    /// cells wide, and this is what sees that.
+    fn closes_way(&self, ctx: &RoamCtx, me: u32, from: Cell, to: Cell) -> bool {
+        let map = ctx.map;
+        let level = map.elevation(to);
+        let open = |c: Cell| {
+            c != to && (eligible(map, c) || plain_ground(map, c)) && map.elevation(c) == level && !(ctx.blocked)(c) && !self.occupied(c, me)
+        };
+        let sides: Vec<Cell> = DIRS.iter().map(|&d| to.offset(d)).filter(|&c| c == from || open(c)).collect();
+        let Some(&first) = sides.first() else { return false };
+        let mut seen = HashSet::from([first]);
+        let mut stack = vec![first];
+        while let Some(c) = stack.pop() {
+            for d in DIRS {
+                let n = c.offset(d);
+                if chebyshev(n, to) <= WAY_WINDOW && !seen.contains(&n) && open(n) {
+                    seen.insert(n);
+                    stack.push(n);
+                }
+            }
+        }
+        sides.iter().any(|s| !seen.contains(s))
+    }
+
     /// Steps from `c` back to the grass of `home`, within [`OUT_REACH`] (0 on the grass); None when too far.
     fn steps_home(&self, ctx: &RoamCtx, home: usize, c: Cell) -> Option<u8> {
         if self.grounds.patch_of.get(&c) == Some(&home) {
@@ -596,11 +648,14 @@ impl RoamState {
                 StepKind::No => return (d, None),
                 StepKind::Grass => return (d, Some(next)),
                 StepKind::Out => {
+                    if self.closes_way(ctx, id, r.cell, next) {
+                        return (d, None);
+                    }
                     let h = home.unwrap_or_default();
                     let Some(there) = self.steps_home(ctx, h, next).filter(|&k| k >= 1) else { return (d, None) };
                     // Further out only while the pauses left still cover the walk back.
                     let room = r.noticed || there <= here || r.away + here + 1 <= OUT_PAUSES;
-                    // A step toward its patch is always allowed; only a step along or further out is a 1 in 8.
+                    // A step toward its patch is always allowed; only a step along or further out is a 1 in [`OUT_ODDS`].
                     if there < here || (room && self.rng.next() % OUT_ODDS == 0) {
                         return (d, Some(next));
                     }
@@ -619,7 +674,7 @@ impl RoamState {
     fn budget(&self, ctx: &RoamCtx) -> usize {
         let mut within = vec![0usize; self.grounds.sizes.len()];
         for (&c, &p) in &self.grounds.patch_of {
-            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS {
+            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS && self.grounds.holds.contains(&c) {
                 within[p] += 1;
             }
         }
@@ -639,7 +694,7 @@ impl RoamState {
     fn first_fill(&mut self, ctx: &RoamCtx, events: &mut Vec<RoamEvent>) {
         let mut within: HashMap<usize, usize> = HashMap::new();
         for (&c, &p) in &self.grounds.patch_of {
-            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS {
+            if chebyshev(c, ctx.player_cell) <= ACTIVE_RADIUS && self.grounds.holds.contains(&c) {
                 *within.entry(p).or_default() += 1;
             }
         }
@@ -675,28 +730,35 @@ impl RoamState {
             return;
         }
         let Some(table) = ctx.table else { return };
-        let (w, h) = (ctx.map.width() as i32, ctx.map.height() as i32);
-        let mut candidates = Vec::new();
-        for (&c, &p) in &self.grounds.patch_of {
-            if only_patch.is_some_and(|o| o != p) {
-                continue;
+        let collect = |lo: i32, hi: i32| {
+            let mut candidates = Vec::new();
+            for (&c, &p) in &self.grounds.patch_of {
+                if only_patch.is_some_and(|o| o != p) {
+                    continue;
+                }
+                let d = chebyshev(c, ctx.player_cell);
+                let spaced = self.roamers.iter().all(|r| chebyshev(r.cell, c) >= SPACING);
+                let held_off = self.no_spawn.is_some_and(|(at, _)| chebyshev(at, c) <= NO_SPAWN_TILES);
+                if (lo..=hi).contains(&d)
+                    && self.grounds.holds.contains(&c)
+                    && spaced
+                    && !held_off
+                    && !(ctx.blocked)(c)
+                    && c != ctx.player_cell
+                    && self.in_patch(p) < patch_budget(self.grounds.sizes[p], Self::rate(ctx))
+                {
+                    candidates.push(c);
+                }
             }
-            let d = chebyshev(c, ctx.player_cell);
-            let near_edge = c.0 < 2 || c.1 < 2 || c.0 >= w - 2 || c.1 >= h - 2;
-            let near_warp = ctx.map.warps.iter().any(|wp| chebyshev(wp.at, c) <= 2);
-            let spaced = self.roamers.iter().all(|r| chebyshev(r.cell, c) >= SPACING);
-            let held_off = self.no_spawn.is_some_and(|(at, _)| chebyshev(at, c) <= NO_SPAWN_TILES);
-            if (SPAWN_MIN..=SPAWN_MAX).contains(&d)
-                && !near_edge
-                && !near_warp
-                && spaced
-                && !held_off
-                && !(ctx.blocked)(c)
-                && c != ctx.player_cell
-                && self.in_patch(p) < patch_budget(self.grounds.sizes[p], Self::rate(ctx))
-            {
-                candidates.push(c);
-            }
+            candidates
+        };
+        // Far first; where the grass has nothing that far (a small patch, the player in its middle) the far side of it,
+        // as near as 2 tiles (never the player's cell or the ones beside it).
+        let mut candidates = collect(SPAWN_MIN, SPAWN_MAX);
+        let mut near = SPAWN_MIN - 1;
+        while candidates.is_empty() && near >= SPAWN_NEAR {
+            candidates = collect(near, near);
+            near -= 1;
         }
         if candidates.is_empty() {
             return;
@@ -889,7 +951,7 @@ mod tests {
                         let r = st.get(id).unwrap();
                         let d = chebyshev(r.cell, player);
                         assert!(eligible(map, r.cell), "{map_id} {:?}", r.cell);
-                        assert!((SPAWN_MIN..=SPAWN_MAX).contains(&d), "{map_id} distance {d}");
+                        assert!((SPAWN_NEAR..=SPAWN_MAX).contains(&d), "{map_id} distance {d}");
                         assert!(map.warps.iter().all(|w| chebyshev(w.at, r.cell) > 2), "{map_id} near a warp");
                         let (w, h) = (map.width() as i32, map.height() as i32);
                         assert!(r.cell.0 >= 2 && r.cell.1 >= 2 && r.cell.0 < w - 2 && r.cell.1 < h - 2, "{map_id} near an edge");
@@ -948,9 +1010,9 @@ mod tests {
         }
     }
 
-    // BL-3216: through the real move step, on a 6 x 6 patch with plain ground round it and a one-cell way out of the
-    // plain ground on the east side: a Pokemon is sometimes, rarely, outside the grass; never more than 2 steps
-    // out, never on the way, never out for more than 3 pauses in a row, and never appears outside.
+    // BL-3216, BL-3252: through the real move step, on a 6 x 6 patch with plain ground round it and a one-cell way out of
+    // the plain ground on the east side: a Pokemon is sometimes outside the grass; never more than 3 steps
+    // out, never on the way, never out for more than OUT_PAUSES pauses in a row, and never appears outside.
     #[test]
     fn a_wild_pokemon_now_and_then_steps_a_little_way_out_of_its_grass() {
         let on_patch = |c: Cell| (3..=8).contains(&c.0) && (3..=8).contains(&c.1);
@@ -980,7 +1042,7 @@ mod tests {
             ready: &|_| true,
         };
         // Placed ones, the player far off (nothing is noticed): every pause is looked at.
-        let far = ctx(Cell(17, 5), false);
+        let far = ctx(Cell(16, 5), false);
         let (mut pauses, mut out_pauses, mut worst_run) = (0u32, 0u32, 0u8);
         for seed in 1..=8 {
             let mut st = RoamState::new(seed);
@@ -1011,7 +1073,8 @@ mod tests {
         }
         eprintln!("BL-3216 outside {out_pauses} of {pauses} pauses, longest run {worst_run}");
         assert!(out_pauses > 0, "never went out");
-        assert!(out_pauses * 5 < pauses, "outside too often: {out_pauses} of {pauses}");
+        // Measured with the D-460 numbers: 326 of 3175 (10.3%).
+        assert!(out_pauses * 100 < pauses * 11, "outside too often: {out_pauses} of {pauses}");
         assert!(worst_run <= OUT_PAUSES, "out for {worst_run} pauses in a row");
         // Spawning: always on the grass, outside or not.
         let near = ctx(Cell(11, 11), true);
@@ -1026,6 +1089,97 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    // D-460 point 1: a small patch with the player in its middle still shows Pokemon: on its far side, never on the
+    // player's cell or the cells beside it.
+    #[test]
+    fn a_small_patch_shows_one_on_its_far_side() {
+        let on_patch = |c: Cell| (3..=7).contains(&c.0) && (3..=7).contains(&c.1);
+        let map = Map::test_grid(11, 11, on_patch);
+        let table = Data::source().encounters["route1"].land.clone();
+        let player = Cell(5, 5);
+        let ctx = RoamCtx {
+            map_id: "test",
+            map: &map,
+            table: table.as_ref(),
+            roamable: true,
+            enabled: true,
+            frozen: false,
+            player_pos: [5., 5.],
+            player_cell: player,
+            can_battle: true,
+            repel_lead_level: None,
+            rate_factor: 1.,
+            movement_of: &|_: &str| Movement::Static,
+            blocked: &nobody,
+            ready: &|_| true,
+        };
+        let mut st = RoamState::new(3);
+        let mut spawned = 0;
+        for _ in 0..60 * 120 {
+            for e in st.tick(DT, &ctx) {
+                if let RoamEvent::Spawned(id) = e {
+                    spawned += 1;
+                    let d = chebyshev(st.get(id).unwrap().cell, player);
+                    assert_eq!(d, 2, "a 5 x 5 patch's cells are at most 2 from the middle: the far side");
+                }
+                if let RoamEvent::Contact(id) = e {
+                    st.battle_finished(id);
+                }
+            }
+            assert!(st.roamers.iter().all(|r| chebyshev(r.cell, player) >= 2), "on or beside the player");
+        }
+        assert!(spawned >= 2, "a 5 x 5 patch holds at least 2 and showed {spawned}");
+    }
+
+    // D-460 point 2: two Pokemon outside the grass together could fill a way two cells wide: the step that would close it
+    // is refused, with every other wild Pokemon where it stands.
+    #[test]
+    fn two_outside_do_not_fill_a_way_two_cells_wide() {
+        let on_patch = |c: Cell| (3..=8).contains(&c.0) && (3..=8).contains(&c.1);
+        let mut map = Map::test_grid(12, 12, on_patch);
+        for y in 0..12usize {
+            for x in 9..12usize {
+                if y != 5 && y != 6 {
+                    map.cells[y * 12 + x] |= 0x0c00; // walls east of the patch but the way along rows 5 and 6
+                }
+            }
+        }
+        let table = Data::source().encounters["route1"].land.clone();
+        let ctx = RoamCtx {
+            map_id: "test",
+            map: &map,
+            table: table.as_ref(),
+            roamable: true,
+            enabled: true,
+            frozen: false,
+            player_pos: [0., 0.],
+            player_cell: Cell(0, 0),
+            can_battle: false,
+            repel_lead_level: None,
+            rate_factor: 1.,
+            movement_of: &walk,
+            blocked: &nobody,
+            ready: &|_| true,
+        };
+        let mut st = RoamState::new(1);
+        let me = st.place("Pidgey", 3, Cell(8, 6), Movement::Static);
+        // Alone, stepping onto the way's first cell closes nothing.
+        assert!(!st.closes_way(&ctx, me, Cell(8, 6), Cell(9, 6)));
+        // Another one stands in the way's other row one cell on: the step would fill it.
+        st.place("Rattata", 3, Cell(10, 5), Movement::Static);
+        assert!(st.closes_way(&ctx, me, Cell(8, 6), Cell(9, 6)));
+        // And through the real move step: it never takes that step however long it tries.
+        let mut st = RoamState::new(2);
+        st.tick(DT, &ctx); // the map is entered
+        let me = st.place("Pidgey", 3, Cell(8, 6), Movement::Walk(1.5));
+        st.place("Rattata", 3, Cell(10, 5), Movement::Static);
+        for _ in 0..60 * 900 {
+            st.tick(DT, &ctx);
+            let r = st.get(me).unwrap();
+            assert!(r.cell != Cell(9, 6) && r.from != Cell(9, 6), "stood where it closes the way");
         }
     }
 
@@ -1521,25 +1675,30 @@ mod tests {
     #[test]
     fn the_number_out_follows_the_grass_and_the_rate() {
         // The forest's large patch filling the whole 25 x 25 box at rate 14: the plain sum is 34, the limit 10.
-        assert_eq!(area_budget([(383, 625)], 14), MAX_OUT);
-        assert_eq!(area_budget([(60, 60)], 21), 5); // Route 1's large patch, wholly in the area
-        assert_eq!(area_budget([(10, 10)], 21), 1); // a small patch holds one
-        assert_eq!(area_budget([(5, 5)], 21), 0); // under 6 cells holds none
+        assert_eq!(area_budget([(383, 625)], 14), MAX_OUT); // 52 by the cells, 16 at most
+        assert_eq!(area_budget([(60, 60)], 21), 7); // Route 1's large patch, wholly in the area: one for 8 cells
+        assert_eq!(area_budget([(10, 10)], 21), 2); // 6 cells or more hold at least two (and 3 at most)
+        assert_eq!(area_budget([(5, 5)], 21), 1); // any grass holds one
+        assert_eq!(area_budget([(4, 2)], 21), 1); // even two cells (one for every 3 cells does not shut it out)
         assert_eq!(area_budget([], 21), 0);
-        // Only the cells within the area count; a patch of 6 or more with a single cell in it gives at least 1.
-        assert_eq!(area_budget([(383, 36)], 14), 2);
+        // Only the cells within the area count; a single cell of a big patch gives one.
+        assert_eq!(area_budget([(383, 36)], 14), 3);
         assert_eq!(area_budget([(60, 1)], 21), 1);
-        assert_eq!(area_budget([(5, 5), (60, 0)], 21), 0);
+        assert_eq!(area_budget([(5, 5), (60, 0)], 21), 1);
+        // Never more than one for every 3 cells.
+        assert_eq!(area_budget([(100, 9)], 100), 3);
     }
 
     #[test]
     fn patches_and_budgets() {
-        assert_eq!([0, 5, 6, 11, 12, 30, 60].map(|n| patch_budget(n, 21)), [0, 0, 1, 1, 1, 2, 5]);
-        assert_eq!([383, 84, 30].map(|n| patch_budget(n, 14)), [21, 4, 1]);
+        assert_eq!([0, 5, 6, 11, 12, 30, 60].map(|n| patch_budget(n, 21)), [0, 1, 2, 2, 2, 3, 7]);
+        assert_eq!([383, 84, 30].map(|n| patch_budget(n, 14)), [31, 7, 2]);
         let g = grounds(&world().map("route1").clone());
         let mut sizes = g.sizes.clone();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
-        assert_eq!(sizes.iter().sum::<usize>(), g.patch_of.len());
+        assert_eq!(sizes.iter().sum::<usize>(), g.holds.len(), "the sizes count the cells that can hold one");
+        assert!(g.holds.len() < g.patch_of.len(), "some Route 1 grass lies within 2 cells of the edge or a warp");
+        assert!(g.holds.iter().all(|c| can_hold(world().map("route1"), *c)));
         assert!(!sizes.is_empty());
     }
 }
