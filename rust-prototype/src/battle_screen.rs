@@ -766,11 +766,24 @@ pub(super) struct ActionRow;
 
 /// A battle button: its key as a glyph, then its words.
 fn battle_button(row: &mut ChildSpawnerCommands, action: Action, label: &str) {
+    battle_button_in(row, action, label, false);
+}
+/// A button of the command bar (`fit`): one size with the others of its row, shrinking together when the row is narrow
+/// (D-467), never wrapping.
+fn battle_button_in(row: &mut ChildSpawnerCommands, action: Action, label: &str, fit: bool) {
     use super::ui_tokens as t;
+    let mut node = Node { height: px(t::BATTLE_BUTTON_HEIGHT), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() };
+    if fit {
+        node.flex_basis = px(0);
+        node.flex_grow = 1.;
+        node.flex_shrink = 1.;
+        node.min_width = px(0);
+        node.max_width = px(t::BATTLE_BUTTON_MAX_W);
+    }
     row.spawn((
         Button,
         action,
-        Node { height: px(t::BATTLE_BUTTON_HEIGHT), padding: UiRect::axes(px(14), px(12)), column_gap: px(10), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        node,
         BackgroundColor(t::BATTLE_BUTTON),
         BorderRadius::all(px(t::BATTLE_BUTTON_RADIUS)),
     ))
@@ -834,31 +847,37 @@ pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
         });
         // The row takes the height its wrapped lines need (never a fixed one: a second line was cut off below the screen); the
         // message box above it gives way, so every line of buttons is on the screen.
-        panel.spawn((ActionRow,Node{column_gap:px(10),min_height:px(super::ui_tokens::BATTLE_BUTTON_HEIGHT),flex_wrap:FlexWrap::Wrap,row_gap:px(8),..default()})).with_children(|row| {
-            for (action,label) in [
-                (Action::Move(0),"1 Move 1"),
-                (Action::Move(1),"2 Move 2"),
-                (Action::Move(2),"3 Move 3"),
-                (Action::Move(3),"4 Move 4"),
-                (Action::Catch,"C BALL"),
-                (Action::Run,"5 RUN"),
-                (Action::Team,"6 POKéMON"),
-                (Action::Bag,"7 BAG"),
-                (Action::Reset,"R RESTART"),
-                (Action::Close,"Esc RETURN"),
-            ] {
-                if action == Action::Catch {
-                    // The ball button and its two arrows are one group: they never break across lines, they move to the next
-                    // line together.
-                    row.spawn(Node { column_gap: px(10), ..default() }).with_children(|group| {
-                        battle_button(group, Action::BallPrev, "<");
-                        battle_button(group, Action::Catch, label);
-                        battle_button(group, Action::BallNext, ">");
-                    });
-                } else {
-                    battle_button(row, action, label);
+        // The command bar is two rows by meaning, never by width (D-467): the moves above, every other command below (the ball
+        // and its arrows first, then BAG, POKéMON, RUN, as FireRed's menu reads). A row never wraps: its buttons share the width
+        // equally and shrink together. `command_rows` says which button stands in which row.
+        panel.spawn((ActionRow,Node{flex_direction:FlexDirection::Column,row_gap:px(8),..default()})).with_children(|bar| {
+            let row_node = || Node { column_gap: px(10), min_height: px(super::ui_tokens::BATTLE_BUTTON_HEIGHT), flex_wrap: FlexWrap::NoWrap, ..default() };
+            bar.spawn(row_node()).with_children(|row| {
+                for (action, label) in [(Action::Move(0), "1 Move 1"), (Action::Move(1), "2 Move 2"), (Action::Move(2), "3 Move 3"), (Action::Move(3), "4 Move 4")] {
+                    battle_button_in(row, action, label, true);
                 }
-            }
+            });
+            bar.spawn(row_node()).with_children(|row| {
+                for (action, label) in [
+                    (Action::Catch, "C BALL"),
+                    (Action::Bag, "7 BAG"),
+                    (Action::Team, "6 POKéMON"),
+                    (Action::Run, "5 RUN"),
+                    (Action::Reset, "R RESTART"),
+                    (Action::Close, "Esc RETURN"),
+                ] {
+                    if action == Action::Catch {
+                        // The ball button and its two arrows are one group at the head of the row.
+                        row.spawn(Node { column_gap: px(10), flex_grow: 1., flex_basis: px(0), min_width: px(0), max_width: px(super::ui_tokens::BATTLE_BUTTON_MAX_W * 1.5), ..default() }).with_children(|group| {
+                            battle_button(group, Action::BallPrev, "<");
+                            battle_button_in(group, Action::Catch, label, true);
+                            battle_button(group, Action::BallNext, ">");
+                        });
+                    } else {
+                        battle_button_in(row, action, label, true);
+                    }
+                }
+            });
         });
         // The team chooser (D-42): one button per slot, in two rows of three.
         panel.spawn((SlotRow,Node{column_gap:px(10),flex_wrap:FlexWrap::Wrap,row_gap:px(8),display:Display::None,..default()})).with_children(|row| {
@@ -1098,6 +1117,15 @@ pub(super) fn button_exists(action: Action, own_moves: usize, is_wild: bool, int
         Action::Forget(_) => true,
         Action::Bag | Action::BagItem(_) | Action::BagBack => integrated,
     }
+}
+/// The battle's command bar in its two rows (D-467), by meaning and never by width: the moves (one to four) above; every
+/// other command below, in the order FireRed's menu reads: the ball's quick button (with its two arrows) first when the
+/// battle has one, then BAG, POKéMON, RUN, and RESTART / RETURN in the practice battle. Only the buttons this battle has.
+pub(super) fn command_rows(own_moves: usize, is_wild: bool, integrated: bool, party: usize) -> [Vec<Action>; 2] {
+    let has = |a: &Action| button_exists(*a, own_moves, is_wild, integrated, party);
+    let moves = (0..4).map(Action::Move).filter(has).collect();
+    let rest = [Action::BallPrev, Action::Catch, Action::BallNext, Action::Bag, Action::Team, Action::Run, Action::Reset, Action::Close].into_iter().filter(has).collect();
+    [moves, rest]
 }
 pub(super) fn draw(
     screen: Res<Screen>,
@@ -1732,7 +1760,26 @@ pub(super) fn replay(
 
 #[cfg(test)]
 mod tests {
-    use super::{button_exists, Action};
+    use super::{button_exists, command_rows, Action};
+
+    /// D-467: the command bar is two rows by meaning, never by width. For one to four moves, with and without the ball (a wild
+    /// battle has it, a trainer's does not), in a world battle and in the practice battle: the moves alone in the first row, in
+    /// order; every other command the battle has in the second, the ball and its arrows first, then BAG, POKéMON, RUN. The rows
+    /// do not depend on the window (the layout wraps nothing: each row's buttons share its width and shrink together), so the
+    /// same two rows stand at 1280x720 and at the narrowest width.
+    #[test]
+    fn the_command_bar_is_two_rows_by_meaning() {
+        use Action::*;
+        for moves in 1..=4usize {
+            let first: Vec<Action> = (0..moves).map(Move).collect();
+            // A wild battle in the world: the ball group first, then BAG, POKéMON, RUN.
+            assert!(command_rows(moves, true, true, 3) == [first.clone(), vec![BallPrev, Catch, BallNext, Bag, Team, Run]], "{moves} moves, wild");
+            // A trainer's: no ball, no run.
+            assert!(command_rows(moves, false, true, 3) == [first.clone(), vec![Bag, Team]], "{moves} moves, trainer");
+            // The practice battle (not in the world): the ball and RUN of a wild one, then its own RESTART and RETURN.
+            assert!(command_rows(moves, true, false, 3) == [first.clone(), vec![BallPrev, Catch, BallNext, Run, Reset, Close]], "{moves} moves, practice");
+        }
+    }
 
     /// MA-W point 4: the battle's move menu names an added move by its own name with its PP, under either rule set
     /// (with MODERN BATTLES off it stays in its slot, MW-1); FireRed's moves as before.
