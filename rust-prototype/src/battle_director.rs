@@ -591,6 +591,10 @@ impl Player {
     pub fn choosing(&self) -> bool {
         matches!(self.current, Some(Beat::Choose))
     }
+    /// The step being played and how many wait behind it: a hidden run that ran out of time names where it stood.
+    pub fn standing_at(&self) -> String {
+        format!("{:?} with {} queued", self.current, self.queue.len())
+    }
     /// A page is up that waits for a button (the prompt shows).
     pub fn waiting_for_button(&self) -> bool {
         matches!(self.current, Some(Beat::Page(_)))

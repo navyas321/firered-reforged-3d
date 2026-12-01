@@ -308,9 +308,10 @@ pub(super) fn drive(
     let tag = case_name(case);
     if sm.frames > 60_000 {
         let state = format!(
-            "{tag}: ran out of time in {:?}; battle active {} winner {:?} hp {}/{} choosing {} lines {:?}",
+            "{tag}: ran out of time in {:?}; battle active {} winner {:?} hp {}/{} choosing {} at {} chooser {} error {:?} lines {:?} said last {:?}",
             sm.stage, battle.active, battle.battle.winner, battle.battle.mons[0].hp, battle.battle.mons[1].hp,
-            director.choosing(), director.player.shown
+            director.choosing(), director.player.standing_at(), battle.team.is_some(), battle.error, director.player.shown,
+            battle.battle.log.iter().rev().take(4).collect::<Vec<_>>()
         );
         sm.failures.push(state);
         sm.case = sm.cases.len();
