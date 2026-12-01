@@ -6,21 +6,50 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.9.1: the first real rooms
+### What's new in 0.10.0: the story begins
+
+**NEW GAME is the story now.** It plays FireRed's opening from Professor Oak's welcome to Brock's BOULDERBADGE.
+
+- **Oak's welcome.** The controls page, the adventure pages, then Oak with his NIDORAN. You name yourself and your rival, and wake up in your bedroom.
+- **The opening.** Oak stops you at the grass and walks you to his lab. You choose your first Pokémon from a 3D model with its name, types and category. Your rival battles you. Then OAK's PARCEL, the POKéDEX, Route 22's rival, Viridian Forest, and Brock.
+- **Trainers see you.** A "!" appears, the trainer walks up, talks and battles. If the trainer is out of view the camera turns to them first.
+- **FREE PLAY** is the game as it was before: every area open, the quick-start team, free balls. Saves made before 0.10.0 stay Free play.
+
+**Battles are shown the way FireRed shows them.**
+- Each turn plays in FireRed's order and pace: the move, the hit, the HP bar going down at FireRed's speed, then the line.
+- **A real Poké Ball.** Let's Go's own ball opens when a Pokémon comes out, and rocks and clicks when you catch one.
+
+**Items.**
+- **Shops.** In a Story game the clerk sells and buys with FireRed's lists and prices.
+- **Pick-ups.** Item balls and hidden items are picked up as in FireRed and stay gone.
+- **Medicine.** POTIONS, status healers, REVIVES, PP items, vitamins, RARE CANDY and X items work from the BAG, in the field and in battle.
+- **The TM CASE.** TMs and HMs are listed in the TM CASE and can be taught, with FireRed's own questions when a move must be forgotten.
+- **Badges** raise stats as in FireRed (under FireRed's battle rules).
+
+**Sounds.** Setup makes FireRed's sound effects, fanfares and cries from your own game. The menus have their sounds, and so do the story's scenes: the fanfares, the cries, the nurse's healing jingle.
+
+**Also:**
+- Professor Oak's aides and the POKéDEX rating in Oak's lab.
+- The MAGIKARP seller in Route 4's Pokémon Center; boxes are named BOX1 to BOX14 as in FireRed.
+- The four real rooms of 0.9.1, and its fix for the trainer battles that closed the game.
+
+**Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists two things your install can gain, FireRed's sound effects, fanfares and every Pokémon's cry, and the real Poké Ball, and makes them from your own files, which takes a few minutes.
+
+**Not yet:**
+- The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
+- Battle sounds and cries, and battle music.
+- Choosing which ball to throw; the BAG's picture in battle; the BERRY POUCH's berries in battle.
+- The starter balls on Oak's table as models.
+- The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
+- Mega Evolution and Alolan forms; Pokémon from beyond Kanto.
+
+### In 0.9.1: the first real rooms
 
 - **Four rooms are real rooms now:** your bedroom, the ground floor of your house, a house in Viridian City and Viridian City's Pokémon Center. They are built from Let's Go's own furniture on FireRed's floor plan: the bed, the TV, the stairs, the kitchen, the Center's counter with the nurse behind it. Inside a room there is no sky any more.
 - **A new game starts in your bedroom,** as in FireRed.
 - **Fixed: a battle with some trainers closed the game as it began.** In 0.9.0 and earlier this happened with STORY SCRIPTS on, when a trainer's Pokémon knew a move from outside an old list (BROCK's ONIX was one).
 
 **Updating:** open the new setup and click **Update**. Your saves and settings are kept. Setup lists the rooms as something your install can gain and makes them from your Let's Go files, building Let's Go's models again; while it does, it shows "Building Let's Go models: rooms".
-
-**Not yet:**
-- The other rooms from Pallet Town to Route 4 are still drawn the old way; they are turned into real rooms one by one.
-- Let's Go's scenery from Viridian City to Route 4.
-- The story from PROF. OAK's welcome onward.
-- Moves that only Pokémon from later regions learn.
-- Items from your BAG in battle, other than the POKé BALL.
-- Move animations and sounds; two-against-two battles.
 
 ### In 0.9.0: every Kanto Pokémon battles
 
