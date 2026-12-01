@@ -7,6 +7,7 @@
 //! - a pack: the pack's name (`tr0005_00_mother`), with `-<clip>` when the row names its standing clip; the
 //!   player's own pack keeps the player's key (`red`);
 //! - a kit piece: `kit_<name>`, with `@<size>` when the row gives a size;
+//! - a thing of Let's Go's field objects: `thing_<name>` (import_letsgo_things.py);
 //! - a Pokemon: its species key (`SPECIES_NIDORAN_F` is `nidoran_f`, as models::species_key).
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -36,14 +37,24 @@ pub struct Row {
     pub clip: Option<String>,
     #[serde(default)]
     pub kit: Option<String>,
+    /// A thing of Let's Go's field objects (0.10.5, BL-3184), by the name import_letsgo_things.py gives it: the fossil, the amber.
+    #[serde(default)]
+    pub object: Option<String>,
     /// A factor of the model's own size (PM-9).
     #[serde(default)]
     pub size: Option<f32>,
     #[serde(default)]
     pub pokemon: Option<String>,
-    /// "room" or "area": drawn as part of what it stands in, counted as known.
+    /// "room" or "area": drawn as part of what it stands in, counted as known (nothing is drawn for it).
     #[serde(default)]
     pub with: Option<String>,
+    /// A thing drawn as a flat picture lying on what its cell holds (0.10.5, BL-3184), by the picture's name: the TOWN MAP's `map`.
+    #[serde(default)]
+    pub flat: Option<String>,
+    /// The kind of furniture of a built room that already is this thing (`town map`): where such a piece covers the thing's
+    /// cell or a cell beside it, the thing is not drawn at all.
+    #[serde(default)]
+    pub room_has: Option<String>,
     /// The variable a script sets the picture through (PM-8), e.g. VAR_OBJ_GFX_ID_0.
     #[serde(default)]
     pub variable: Option<String>,
@@ -76,6 +87,8 @@ pub enum Drawn {
     Model(&'static str),
     /// With its room or area (PM-7): counted as known.
     WithPlace,
+    /// A flat picture of this name lying where the thing is (a TOWN MAP: `map`).
+    Flat(&'static str),
     /// Through a variable a script sets at play time (PM-8), this variable's id.
     Variable(u16),
     /// No row: the stand-in (PM-1).
@@ -91,9 +104,9 @@ pub fn parse(text: &str) -> Result<Table, String> {
     let mut kinds = file.kinds;
     let mut pics = file.pics;
     for (name, row) in kinds.iter_mut().chain(pics.iter_mut()) {
-        let sources = [row.pack.is_some(), row.kit.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some()];
+        let sources = [row.pack.is_some(), row.kit.is_some(), row.object.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some(), row.flat.is_some()];
         if sources.iter().filter(|s| **s).count() != 1 {
-            return Err(format!("{name}: a row names exactly one of pack, kit, pokemon, with, variable"));
+            return Err(format!("{name}: a row names exactly one of pack, kit, object, pokemon, with, variable, flat"));
         }
         row.key = if let Some(pack) = &row.pack {
             let key = match &row.clip {
@@ -106,6 +119,8 @@ pub fn parse(text: &str) -> Result<Table, String> {
                 Some(size) => format!("{key}@{size}"),
                 None => key,
             })
+        } else if let Some(object) = &row.object {
+            Some(format!("thing_{object}"))
         } else if let Some(kit) = &row.kit {
             Some(match row.size {
                 Some(size) => format!("kit_{kit}@{size}"),
@@ -141,12 +156,23 @@ impl Table {
         match self.row(graphics) {
             None => Drawn::StandIn,
             Some(r) if r.with.is_some() => Drawn::WithPlace,
+            Some(r) if r.flat.is_some() => Drawn::Flat(r.flat.as_deref().unwrap_or_default()),
             Some(r) => match (&r.variable, r.key()) {
                 (Some(v), _) => Drawn::Variable(variable_id(v).expect("checked in parse")),
                 (None, Some(key)) => Drawn::Model(key),
                 (None, None) => Drawn::StandIn,
             },
         }
+    }
+    /// Whether the picture is a person: a Let's Go trainer pack draws it (the player's own included), or a script chooses it at
+    /// play time (PM-8, who are people). Everything else (a ball, a tree, a rock, a fossil, a map, a Pokemon, a graphic with no row)
+    /// is not, and is never drawn as one (BL-3184).
+    pub fn is_person(&self, graphics: &str) -> bool {
+        self.row(graphics).is_some_and(|r| r.variable.is_some() || r.pack.as_deref().is_some_and(|p| p.starts_with("tr")))
+    }
+    /// The furniture kind of a built room that is already this thing (`town map`), if the table says one.
+    pub fn room_has(&self, graphics: &str) -> Option<&str> {
+        self.row(graphics).and_then(|r| r.room_has.as_deref())
     }
     /// The picture with FireRed's number `id`, as the maps write it (`OBJ_EVENT_GFX_OLD_MAN_1`), if the table has it.
     pub fn picture(&self, id: u16) -> Option<String> {
@@ -241,6 +267,54 @@ mod tests {
         assert!(placed > 700, "{placed}");
         assert_eq!(total, 0);
     }
+    /// BL-3184 (THINGS-not-people): the pictures FireRed places that are not people, on all of the game's maps: how many objects and
+    /// maps each has (printed for the record), that none is a person, and what draws each. A graphic with no row is not a person
+    /// either (a small neutral post draws it) and the PM-1 test above fails the build for one on a shipped map.
+    #[test]
+    fn a_thing_is_never_a_person() {
+        let t = table();
+        let actors = Actors::source();
+        // The pictures of things (balls, trees, rocks, a boulder, the POKeDEX and the clipboards, a fossil, the amber, the town
+        // map, the ship): the table's own words for them.
+        let things = ["ITEM_BALL", "CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "POKEDEX", "CLIPBOARD", "FOSSIL", "OLD_AMBER", "TOWN_MAP", "SS_ANNE"];
+        let mut total = 0;
+        for name in things {
+            let graphics = format!("{PREFIX}{name}");
+            let (objects, maps) = actors.maps.values().fold((0, 0), |(o, m), map| {
+                let n = map.objects.iter().filter(|x| x.graphics == graphics).count();
+                (o + n, m + usize::from(n > 0))
+            });
+            println!("THING {name}: {objects} objects on {maps} maps, drawn {:?}", t.drawn(&graphics));
+            assert!(objects > 0, "{name} is placed on a shipped map");
+            assert!(!t.is_person(&graphics), "{name} is not a person");
+            assert!(!matches!(t.drawn(&graphics), Drawn::StandIn | Drawn::Variable(_)), "{name} has a drawing of its own");
+            total += objects;
+        }
+        println!("THINGS: {total} objects");
+        assert_eq!(total, 145, "the things on the maps: 87 balls, 33 cut trees, 15 rocks, 2 + 2 + 2 + 1 + 1 + 1 + 1 of the rest");
+        // A Pokemon placed in the world is not a person; a graphic with no row is not one; people are.
+        for pokemon in ["SNORLAX", "CLEFAIRY", "PIKACHU"] {
+            assert!(!t.is_person(&format!("{PREFIX}{pokemon}")), "{pokemon}");
+        }
+        assert!(!t.is_person("OBJ_EVENT_GFX_NOT_A_KIND"));
+        for person in ["MOM", "PROF_OAK", "YOUNGSTER", "NURSE", "BLUE", "VAR_0"] {
+            assert!(t.is_person(&format!("{PREFIX}{person}")), "{person}");
+        }
+        assert!(t.is_person("0"), "the bare number 0 is RED_NORMAL, the player's own picture");
+        // Where the table says the room already has it.
+        assert_eq!(t.room_has("OBJ_EVENT_GFX_TOWN_MAP"), Some("town map"));
+        assert_eq!(t.room_has("OBJ_EVENT_GFX_ITEM_BALL"), None);
+        assert_eq!(t.drawn("OBJ_EVENT_GFX_TOWN_MAP"), Drawn::Flat("map"));
+        // Every object of the maps is exactly one of: a person, or a thing the table draws (a model, a flat picture, its room's or
+        // area's own, a Pokemon's model): no graphic is both, none is neither.
+        for m in actors.maps.values() {
+            for o in &m.objects {
+                let person = t.is_person(&o.graphics);
+                let thing = matches!(t.drawn(&o.graphics), Drawn::Model(_) | Drawn::Flat(_) | Drawn::WithPlace);
+                assert!(person || thing, "{}: drawn as neither a person nor a thing", o.graphics);
+            }
+        }
+    }
     /// Test 4 (PM-8): every picture the maps' scripts set a picture variable to has a row that a model draws, so a
     /// scripted person cannot fall through to the stand-in.
     #[test]
@@ -295,6 +369,9 @@ mod tests {
         assert_eq!(model_key("OBJ_EVENT_GFX_ITEM_BALL"), Some("ob0204_00_monsterball@4.13"));
         assert_eq!(model_key("OBJ_EVENT_GFX_CLIPBOARD"), Some("ob0009_00_tablet"));
         assert_eq!(model_key("OBJ_EVENT_GFX_TOWN_MAP"), None);
+        assert!(matches!(table().drawn("OBJ_EVENT_GFX_TOWN_MAP"), Drawn::Flat(_)));
+        assert_eq!(model_key("OBJ_EVENT_GFX_FOSSIL"), Some("thing_fossil"));
+        assert_eq!(model_key("OBJ_EVENT_GFX_OLD_AMBER"), Some("thing_amber"));
         assert_eq!(table().drawn("OBJ_EVENT_GFX_SS_ANNE"), Drawn::WithPlace);
         assert_eq!(model_key("OBJ_EVENT_GFX_NOT_A_KIND"), None);
         assert_eq!(table().drawn("OBJ_EVENT_GFX_NOT_A_KIND"), Drawn::StandIn);

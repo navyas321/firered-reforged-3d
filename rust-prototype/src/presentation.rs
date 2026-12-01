@@ -71,6 +71,8 @@ pub(super) struct Art {
     /// The "!" over a head (BL-3219): a red unlit mark and its white unlit outline (a hull drawn from inside).
     mat_mark: Handle<StandardMaterial>,
     mat_mark_edge: Handle<StandardMaterial>,
+    /// A flat picture lying on a table or the floor: the TOWN MAP's (BL-3184).
+    thing_map: Handle<StandardMaterial>,
 }
 const GRASS: usize = 0;
 const PATH: usize = 1;
@@ -406,6 +408,7 @@ pub(super) fn setup(
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
         mat_border: materials.add(StandardMaterial { base_color: Color::srgb(0.96, 0.84, 0.70), perceptual_roughness: 1., reflectance: 0., ..default() }),
+        thing_map: materials.add(StandardMaterial { base_color: Color::srgb(0.77, 0.84, 0.63), perceptual_roughness: 1., reflectance: 0., ..default() }),
     });
     c.insert_resource(AmbientLight {
         color: Color::WHITE,
@@ -904,6 +907,39 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
         }
         _ => {}
     }
+}
+/// BL-3184 (people-models.json, one table): a thing FireRed places that is not a person, drawn as what it is and never as a person.
+/// Its model where the player has it (a ball, a tree, a boulder, a fossil), else a flat picture (the TOWN MAP) or a small neutral
+/// post. `rest` is how high it lies above the ground: the top of the furniture on its cell. Nothing at all for a thing the table
+/// says is part of its room or area, or that a built room already has where it lies (`room_has`).
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>) {
+    use firered_native_prototype::people_models::{Drawn, table};
+    let t = table();
+    let drawn = t.drawn(graphics);
+    if matches!(drawn, Drawn::WithPlace) {
+        return;
+    }
+    if let (Some(kind), Some(plan)) = (t.room_has(graphics), built) {
+        if firered_native_prototype::rooms::has_beside(plan, kind, cell) {
+            return;
+        }
+    }
+    if let Some(key) = models::npc_key(graphics).filter(|key| catalog.has(key)) {
+        let entity = models::spawn(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (0.025 + rest));
+        c.entity(entity).insert((Geometry, models::Rest(rest)));
+        return;
+    }
+    // No model: a flat picture, else a small neutral post. Both follow their object as a person's parts do (NpcPart).
+    let (offset, size, flat) = match drawn {
+        Drawn::Flat(_) => (Vec3::new(0., rest + 0.03, 0.), Vec3::new(0.55, 0.03, 0.42), true),
+        _ => (Vec3::new(0., rest + 0.25, 0.), Vec3::new(0.12, 0.5, 0.12), false),
+    };
+    let part = if flat {
+        c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.thing_map.clone()), Transform::from_translation(at + offset + origin()).with_scale(size))).id()
+    } else {
+        block(c, a, at + offset, size, STONE)
+    };
+    c.entity(part).insert(NpcPart { id, offset, emote: false, model: None });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -2297,6 +2333,10 @@ pub(super) fn rebuild(
         let at = Vec3::new(p.at.0 as f32, 0., p.at.1 as f32);
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
+        if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
+            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None);
+            continue;
+        }
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = models::spawn(&mut c, &catalog, key, models::Role::Npc(0), at + Vec3::Y * (0.025 + lift));
             c.entity(entity).insert(Geometry);
@@ -2304,8 +2344,21 @@ pub(super) fn rebuild(
         });
         character(&mut c, &a, at, false, 0, model);
     }
+    // BL-3184: what a thing rests on is the furniture on its cell: the built room's piece at its measured top, else a table's height.
+    let room = rooms.look(m).filter(|_| preferences.letsgo_scenery);
+    let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
+    let people = firered_native_prototype::people_models::table();
     for n in &m.npcs {
         if n.invisible {
+            continue;
+        }
+        if !people.is_person(&n.graphics) {
+            let rest = plan
+                .as_ref()
+                .and_then(|p| firered_native_prototype::rooms::surface_at(p, n.at))
+                .map_or(0., |piece| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| art.size.y + art.bottom));
+            let ground = scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p));
             continue;
         }
         let model = models::npc_key(&n.graphics).filter(|key| catalog.has(key)).map(|key| {
