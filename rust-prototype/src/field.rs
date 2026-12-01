@@ -58,7 +58,8 @@ pub fn has_all_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch question with no VS SEEKER in the game, the party's count, the Mystery Gift card's check. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 10] = [
+pub const VM_SPECIALS: [&str; 11] = [
+    "Script_HasTrainerBeenFought",
     "GetProfOaksRatingMessage",
     "HasAllMons",
     "ShouldTryRematchBattle",
@@ -181,6 +182,21 @@ pub enum Step {
     End,
     Host(Host),
     Budget,
+}
+impl Vm {
+    /// Where the battle command sends the script (battle_setup.c BattleSetup_ConfigureTrainerBattle). A trainer
+    /// already fought, in the modes FireRed sends through EventScript_TryDoNormalTrainerBattle or
+    /// EventScript_TryDoDoubleTrainerBattle (trainer_battle.inc 8-42), runs that script of FireRed's: lock,
+    /// faceplayer, the check Script_HasTrainerBeenFought, then gotopostbattlescript: no battle, and the trainer's
+    /// own script goes on after the command, to its line for after the battle. (BL-3227: the game went straight to
+    /// the battle whenever a beaten trainer was talked to.) A rematch is the VS SEEKER's, which is not in the game.
+    fn battle_script(mode: u8, fought: bool) -> &'static str {
+        match (fought, mode) {
+            (true, 4) => "EventScript_TryDoDoubleTrainerBattle",
+            (true, _) => "EventScript_TryDoNormalTrainerBattle",
+            (false, _) => "EventScript_DoNoIntroTrainerBattle",
+        }
+    }
 }
 pub struct Vm {
     pub pc: Option<u32>,
@@ -793,6 +809,12 @@ impl Vm {
                         state.events.var_set(result, 0)?;
                         return Ok(None);
                     }
+                    // Script_HasTrainerBeenFought (battle_setup.c 843-846): the flag of the trainer of the battle
+                    // command being run, TRAINER_FLAGS_START + its number.
+                    "Script_HasTrainerBeenFought" => {
+                        state.events.var_set(result, u16::from(state.events.flag_get(0x500 + self.battle_trainer)))?;
+                        return Ok(None);
+                    }
                     // ValidateSavedWonderCard (mystery_gift.c 180-189): TRUE only for a saved Wonder Card. The game has no
                     // Mystery Gift, so no card can be saved: FALSE, and a Center's 2F hides its deliveryman as FireRed does.
                     "ValidateSavedWonderCard" => {
@@ -982,7 +1004,7 @@ impl Vm {
                         self.battle_trainer = trainer;
                         self.battle_flags = flags;
                         self.post_battle_pc = self.pc;
-                        self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
+                        self.pc = Some(data.label(Self::battle_script(mode, state.events.flag_get(0x500 + trainer)))?);
                     }
                     // trainerbattle_no_intro (asm/macros/event.inc 772-774): no intro, the loss text only, then the
                     // battle as mode 0's (battle_setup.c TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT).
@@ -1001,8 +1023,11 @@ impl Vm {
                         let post = self.word(data)?;
                         self.battle_trainer = trainer;
                         self.battle_flags = flags;
-                        self.post_battle_pc = Some(post);
-                        self.pc = Some(data.label("EventScript_DoNoIntroTrainerBattle")?);
+                        let fought = state.events.flag_get(0x500 + trainer);
+                        // Won: the script the command names (gotobeatenscript). Already fought: the script goes on
+                        // after the command (gotopostbattlescript: sTrainerBattleEndScript is the return address).
+                        self.post_battle_pc = if fought { self.pc } else { Some(post) };
+                        self.pc = Some(data.label(Self::battle_script(mode, fought))?);
                     }
                     _ => return Err(format!("Unported trainer battle mode {mode}")),
                 }
@@ -1369,6 +1394,49 @@ mod tests {
         let kept: Vec<u16> = [0x1F, 0x20, 0x803, 0x804, 0x805, 0x806, 0x807, 0x842, 0x843].into_iter().filter(|f| s.events.flag_get(*f)).collect();
         assert_eq!(kept, [0x20, 0x806, 0x843]);
         assert_eq!((s.events.var_get(0x400F).unwrap(), s.events.var_get(0x4010).unwrap()), (0, 9));
+    }
+
+    /// BL-3227: a trainer already fought is not fought again when talked to. Through YOUNGSTER BEN's own script on
+    /// Route 3 (a single battle) and BROCK's (a battle that goes on into a script): not fought, the script reaches
+    /// the battle; fought, it never does, the trainer turns to the player, and BEN's line for after the battle is the
+    /// one shown.
+    #[test]
+    fn a_trainer_already_fought_is_not_fought_again_when_talked_to() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        for (script, trainer) in [("Route3_EventScript_Ben", 89u16), ("PewterCity_Gym_EventScript_Brock", 414)] {
+            for fought in [false, true] {
+                let mut state = State::new(&core, 42, 1234);
+                if fought {
+                    state.events.flag_set(0x500 + trainer);
+                    // BROCK's script after the command gives TM39 once: taken already, so his own line follows.
+                    state.events.flag_set(0x254); // FLAG_GOT_TM39_FROM_BROCK
+                }
+                let mut vm = Vm::start(&field, script).unwrap();
+                let (mut battle, mut faced, mut shown) = (None, false, vec![]);
+                for _ in 0..96 {
+                    match vm.run(&field, &core, &mut state, 32).unwrap() {
+                        Step::Host(Host::TrainerBattle { trainer, .. }) => {
+                            battle = Some(trainer);
+                            break;
+                        }
+                        Step::Host(Host::FacePlayer) => faced = true,
+                        Step::Host(Host::Message(a)) => shown.push(a),
+                        Step::End => break,
+                        _ => {}
+                    }
+                }
+                assert_eq!(battle, (!fought).then_some(trainer), "{script}, fought {fought}");
+                if fought {
+                    assert!(faced, "{script}: the trainer turns to the player");
+                    if script == "Route3_EventScript_Ben" {
+                        assert_eq!(shown, [field.label("Route3_Text_BenPostBattle").unwrap()], "his line for after the battle, and no other");
+                    } else {
+                        assert!(!shown.is_empty(), "{script}: a line of his own is shown");
+                    }
+                }
+            }
+        }
     }
 
     /// S-2: trainerbattle_no_intro (mode 3, TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT): MIGUEL's battle in Mt. Moon starts
