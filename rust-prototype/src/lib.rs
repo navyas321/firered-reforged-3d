@@ -712,6 +712,9 @@ pub struct Game {
     pub running_shoes: bool,
     pub field_scripts: bool,
     pub script_locked: bool,
+    /// How many warps (doors, stairs, cave mouths) the player has gone through: the field loads the map anew at each
+    /// one, also at a warp that lands on the map it started on (FireRed's LoadMapFromWarp runs at every warp).
+    pub warps: u32,
     pub pending_script: Option<(String, String)>,
     /// A shop clerk was talked to with story scripts off: the field tops Poké Balls up (its name).
     pub pending_clerk: Option<String>,
@@ -758,6 +761,7 @@ impl Game {
             running_shoes: true,
             field_scripts: false,
             script_locked: false,
+            warps: 0,
             pending_script: None,
             pending_clerk: None,
             pending_hidden: None,
@@ -881,6 +885,7 @@ impl Game {
         {
             self.map = w.map.clone();
             self.position = w.to;
+            self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let m = world.map(&self.map);
             let d = if m.behavior(self.position) == 0x69 {
