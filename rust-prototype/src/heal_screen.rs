@@ -79,7 +79,8 @@ pub(super) struct Seen {
     /// The strongest glow of a ball and of the machine's pad.
     pub glow: f32,
     pub pad: f32,
-    /// The nurse was turned to the machine, and how many bows were drawn.
+    /// Her model is in the game, she was turned to the machine, and how many bows were drawn.
+    pub person: bool,
     pub turned: bool,
     pub bows: u32,
 }
@@ -239,6 +240,7 @@ pub(super) fn update(
             Some((_, face)) => Some(face),
             None => field.actors.displayed(id).map(|(_, facing)| facing),
         };
+        heal.seen.person = true;
         let Some(facing) = facing else { continue };
         heal.seen.turned |= turned.is_some_and(|t| t.0 == id);
         let yaw = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));

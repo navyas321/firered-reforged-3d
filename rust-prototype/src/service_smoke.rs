@@ -115,6 +115,7 @@ pub(super) fn drive(
     field_hud: Res<super::field_hud::FieldHud>,
     heal: Res<super::heal_screen::Heal>,
     mut view: ResMut<super::world_shots::ViewOverride>,
+    catalog: Res<super::models::Catalog>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
     sound: Res<super::sound_device::SoundPlayer>,
     (texts, window): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>),
@@ -260,13 +261,22 @@ pub(super) fn drive(
                     all,
                 );
                 let seen = heal.seen.clone();
+                // Each ball is its kind's model where the install has it, the POKe BALL's where it has not, a plain ball with neither.
+                let want: Vec<Option<&str>> = ["ball_poke", "ball_great", "ball_ultra"]
+                    .into_iter()
+                    .map(|kind| [kind, "ball_poke"].into_iter().find(|k| catalog.has(k)))
+                    .collect();
                 sm.check(
                     "the balls of the three are put on the machine, each the model of its kind (POKe, GREAT, ULTRA)",
-                    seen.started && seen.balls == 3 && seen.keys == [Some("ball_poke"), Some("ball_great"), Some("ball_ultra")],
-                    format!("{seen:?}"),
+                    seen.started && seen.balls == 3 && seen.keys == want,
+                    format!("{seen:?}, wanted {want:?}"),
                 );
                 sm.check("the machine pulses and the balls glow", seen.glow > 0.9 && seen.pad > 0.4, format!("glow {} pad {}", seen.glow, seen.pad));
-                sm.check("the nurse turns to the machine and bows once", seen.turned && seen.bows == 1, format!("turned {} bows {}", seen.turned, seen.bows));
+                sm.check(
+                    "the nurse bows once, and where her model is in the game she turns to the machine",
+                    seen.bows == 1 && (!seen.person || seen.turned),
+                    format!("model {} turned {} bows {}", seen.person, seen.turned, seen.bows),
+                );
                 sm.check(
                     "the scene lasts FireRed's 82 + 160 sixtieths and the team is healed only after it",
                     sm.scene_frames >= 82 + 159 && !sm.healed_in_scene && healed(&session),
