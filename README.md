@@ -193,7 +193,7 @@ Press F8 (on a controller, hold both sticks in for a second), or choose OPTION, 
 Open Settings (Tab, or OPTION in the start menu) and choose **I'm stuck** (U): you go back to the last place you healed, at no cost.
 
 **I updated, but there's no battle music and Charmander's flame is missing.**
-Battle music and the fixed Let's Go models are made from your own files during setup, so an older import doesn't have them. Open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
+Battle music and the fixed Let's Go models are made from your own files during setup. An update makes again by itself what a new version makes differently, when your files are still where they were. If they have moved, open setup, click **Add or change game files**, choose your FireRed and Let's Go files again, and click **Add files**.
 
 **What doesn't work yet?**
 The story stops after Brock's BOULDERBADGE; a line on Route 3 tells you so. Past that the game is not built yet: you can walk on, but FireRed's Cut trees and the two sleeping Snorlax aren't there to block the way, and Rock Tunnel isn't dark. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop. Apart from four rooms, buildings use simple stand-in furniture. In battle, each move's own sound is still missing. The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
