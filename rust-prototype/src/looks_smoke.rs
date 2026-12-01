@@ -164,10 +164,20 @@ pub(super) fn drive(
         sm.done = true;
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
     };
-    if sm.frames > 400_000 {
-        sm.failures.push(format!("ran out of time in {:?} at move {}", sm.phase, sm.at));
+    if sm.frames > 400_000 || (sm.phase != Phase::Moves && sm.phase_frames > 6000) {
+        sm.failures.push(format!(
+            "ran out of time in {:?} at move {}: battle active {} choosing {} waiting for a button {} lines {:?}",
+            sm.phase, sm.at, battle.active, director.player.choosing(), director.waiting_for_button(), director.player.shown
+        ));
         finish(sm, &session, &mut exit);
         return;
+    }
+    // A page FireRed's text waits on is passed by a press, one every eight frames.
+    if director.waiting_for_button() && sm.frames % 8 == 0 {
+        keys.press(KeyCode::Space);
+    }
+    if sm.frames % 600 == 0 {
+        println!("battle looks smoke: frame {} phase {:?} move {}/{}", sm.frames, sm.phase, sm.at, sm.moves.len());
     }
     match sm.phase {
         Phase::Starter => {
