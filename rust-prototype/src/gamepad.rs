@@ -1280,9 +1280,13 @@ pub(super) fn pad_smoke(
                 }
                 1 => {
                     out.push(b(B::DPadUp, 0.0));
+                    // The group's last row, whichever it is (a row added to RULES must not break this run: BL-3207):
+                    // one step down from it wraps back to a row above it.
                     let row = super::option_screen::at(pad.row);
-                    t.check("up from RULES' first row wraps to EXP. SHARE", row.label == "EXP. SHARE", format!("row {} ({})", pad.row, row.label));
-                    t.mark = format!("{} {preset}", rules.exp_share());
+                    let last = super::option_screen::step(pad.row, 1) < pad.row;
+                    t.check("up from RULES' first row wraps to the group's last row", last, format!("row {} ({})", pad.row, row.label));
+                    // What the rules are before the row is flipped (the row's own value is one of them).
+                    t.mark = format!("{rules:?} {preset}");
                     out.push(b(B::DPadRight, 1.0));
                 }
                 2 => {
@@ -1290,16 +1294,17 @@ pub(super) fn pad_smoke(
                     t.mark_f = time.elapsed_secs();
                 }
                 3 | 5 => {
-                    let want = if t.mark_n == 3 { !t.mark.starts_with("true") } else { t.mark.starts_with("true") };
-                    if rules.exp_share() != want && time.elapsed_secs() - t.mark_f < 5. {
+                    // Step 3 waits for the rules to differ from what they were, step 5 for them to be the same again
+                    // (the last row has two values; a row with more would need as many presses to come round).
+                    let now = format!("{rules:?} {preset}");
+                    let flipped = now != t.mark;
+                    if flipped != (t.mark_n == 3) && time.elapsed_secs() - t.mark_f < 5. {
                         waiting = true;
                     } else if t.mark_n == 3 {
-                        let was_on = t.mark.starts_with("true");
-                        t.check("right flips EXP. SHARE and the preset shows CUSTOM", rules.exp_share() != was_on && preset == "Custom", format!("{} -> {} {preset}", t.mark, rules.exp_share()));
+                        t.check("right flips the last row and the preset shows CUSTOM", flipped && preset == "Custom", format!("{} -> {now}", t.mark));
                         out.push(b(B::DPadRight, 1.0));
                     } else {
-                        let back = format!("{} {preset}", rules.exp_share());
-                        t.check("right again puts EXP. SHARE and the preset back", back == t.mark, format!("{} -> {back}", t.mark));
+                        t.check("right again puts the row and the preset back", now == t.mark, format!("{} -> {now}", t.mark));
                     }
                 }
                 _ => {
