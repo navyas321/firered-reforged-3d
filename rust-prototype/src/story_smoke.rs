@@ -406,7 +406,7 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome, roamers, fade, team): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>),
+    (field, battle, welcome, roamers, fade, team, evo): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
 ) {
@@ -619,6 +619,13 @@ pub(super) fn drive(
                 KeyCode::Space
             };
             keys.press(k);
+        }
+        return;
+    }
+    // A level that evolves the lead opens the evolution scene, which holds the field: a player lets it happen (A).
+    if evo.blocks_field() || !evo.queue.is_empty() {
+        if sm.frames % 14 == 0 {
+            keys.press(KeyCode::Space);
         }
         return;
     }
