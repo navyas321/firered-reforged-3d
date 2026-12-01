@@ -19,8 +19,16 @@ How the frames are counted (every line below is FireRed's own code, src/battle_a
     the background fades, the palette blends, the mon shakes and slides: `task_frames` and `sprite_frames` below, each from
     the C code that derives the length from the script's own arguments); every other sprite or task is counted SPRITE_FRAMES /
     TASK_FRAMES, the median of the largest small number among the arguments of FireRed's 1,910 sprites that have one. A cue
-    after such a wait carries `exact: false`: its frame is the best estimate, never a measurement. A length is the frame of
-    the task's or sprite's last step counted from the frame the script created it.
+    after such a wait carries `exact: false`: its frame is the best estimate, never a measurement. A wait is exact only when
+    EVERY item outstanding at it has a length read here; one estimated item makes the frames after it estimates.
+    A length is the number of frames from the one the script created the item to the one the script's wait sees it gone:
+    the callback or task calls are counted through to the call that destroys it (DestroyAnimSprite or DestroyAnimVisualTask,
+    which lowers the count), plus one, because the script runs BEFORE the sprites and the tasks in a frame (BattleMainCB1,
+    then BattleMainCB2: AnimateSprites, UpdatePaletteFade, RunTasks). Each hop SetCallbackToStoredInData6 makes costs one
+    call: it only sets the next callback, which runs one frame later. `loadspritegfx` costs what `delay 1` does (Cmd_loadspritegfx
+    sets sAnimFramesToWait = 1 and WaitAnimFrameCount): 3 frames. No other command of battle_anim.c's table waits: the list
+    is in the pull request (only delay and loadspritegfx set sAnimFramesToWait to a count and the callback to
+    WaitAnimFrameCount; waitforvisualfinish, waitbgfade*, waitsound and end wait by re-running themselves).
 Pan: the raw numbers of the script (-64 the attacker's side, 63 the target's); FireRed's BattleAnimAdjustPanning mirrors them
 when the foe is the attacker (the game applies that at play time, as the engine does).
 A branch on a runtime value (the move's power, a friendship level, the weather, the terrain) takes the first value of the
@@ -59,13 +67,36 @@ QUERIES = {
 }
 SIDE_QUERIES = {'AnimTask_IsContest', 'AnimTask_IsTargetPlayerSide', 'AnimTask_GetAttackerSide', 'AnimTask_GetTargetSide',
                 'AnimTask_GetTargetIsAttackerPartner'}
-SHAKE_TASKS = {'AnimTask_ShakeMon', 'AnimTask_ShakeMon2'}
+# The tasks that shake a battler (battle_anim_mon_movement.c, battle_anim_ground.c, battle_anim_fire.c): a hit when their battler
+# argument names the target.
+SHAKE_TASKS = {'AnimTask_ShakeMon', 'AnimTask_ShakeMon2', 'AnimTask_ShakeMonInPlace', 'AnimTask_ShakeAndSinkMon',
+               'AnimTask_HorizontalShake'}
+# Always the target (the C reads gBattleAnimTarget / ANIM_TARGET itself).
+TARGET_SHAKE_TASKS = {'AnimTask_ShakeTargetBasedOnMovePowerOrDmg', 'AnimTask_ShakeTargetInPattern'}
 HIT_SPRITE = re.compile(r'(HitSplat|FistFoot|ClawSlash|SlashSlice|HornHit|Scratch|SlamHit|CrossImpact|MegaPunchKick|'
                         r'IceCrystalHit|SludgeBombHit|Impact)')
 
 
 class ScriptError(Exception):
     pass
+
+
+def is_hit_task(name, v):
+    """ML-12, one rule for both data files: a shake of any kind that acts on the TARGET marks the hit."""
+    return (name in SHAKE_TASKS and v[0] == ANIM_TARGET) or name in TARGET_SHAKE_TASKS
+
+
+def is_hit_sprite(template, anchor, v):
+    """ML-12: a hit sprite anchored on the target, or aimed at it by its own argument (a hit splat's argument 2 picks the
+    cell it is drawn on: FLY and DIG anchor theirs on the attacker and name the target there)."""
+    if not HIT_SPRITE.search(template):
+        return False
+    return anchor == ANIM_TARGET or ('HitSplat' in template and v[2] == ANIM_TARGET)
+
+
+def hit_for(move_power, hit):
+    """ML-12: only a move whose data says it damages carries a hit; a status move (power 0: GLARE, SCARY FACE) none."""
+    return hit if move_power > 0 else None
 
 
 def normal_fade_frames(delay, start, end):
@@ -83,19 +114,25 @@ def normal_fade_frames(delay, start, end):
 
 def task_frames(name, v):
     """The length of a visual task from its arguments `v` (padded with zeros), or None when the C code does not derive it from
-    them. Each branch is the task's own code (src/battle_anim_*.c)."""
+    them. Each branch is the task's own code (src/battle_anim_*.c); the count is calls through the destroying one, plus one
+    (see the header). Cmd_createvisualtask calls the task's function once itself (call 0, in the script's frame); RunTasks then
+    calls whatever function is set from the same frame on (call 1 at the creation frame, call k at frame + k - 1). A task that
+    destroys itself in the creation call is not counted at all (the count is raised after the call)."""
     if name in ('AnimTask_ShakeMon', 'AnimTask_ShakeMon2'):
         n, d = max(v[3], 1), v[4]
+        # data[3] counts d down in calls 0..d-1; shake k is call d + (k - 1)(d + 1); the last one destroys the task.
         return d + (n - 1) * (d + 1)
     if name == 'AnimTask_ShakeMonInPlace':
-        return (max(v[3], 1) - 1) * (v[4] + 1)          # the first shake runs at once (data[3] starts at 0)
+        return (max(v[3], 1) - 1) * (v[4] + 1)          # the first shake is call 0 (data[3] starts at 0)
     if name == 'AnimTask_ShakeAndSinkMon':
-        return max(v[4] - 1, 0)                         # --data[4] each call, the first at creation
+        return max(v[4] - 1, 0)                         # --data[4] each call, from call 0
     if name == 'AnimTask_ShakeBattleTerrain':
         n, d = max(v[2], 1), v[3]
         return d + (n - 1) * (d + 1)
     if name == 'AnimTask_HorizontalShake' and v[1]:
-        return 2 * v[2] + 8 * (v[1] + 3 - 1)            # state 0: tMaxTime ticks of 2 frames; state 1: 4 ticks per offset
+        # No call 0 of the shake function: RunTasks calls it from the creation frame. It acts every second call: tMaxTime acts
+        # in state 0, then four acts for each offset step down (offset v[1] + 3 - 1 .. 1); the call after the last act destroys.
+        return 2 * v[2] + 8 * (v[1] + 3 - 1) + 1
     if name in ('AnimTask_BlendBattleAnimPal', 'AnimTask_BlendBattleAnimPalExclude'):
         d, i, t = v[1], v[2], v[3]
         return d + abs(t - i) * (d + 1)
@@ -103,6 +140,8 @@ def task_frames(name, v):
         d, i, t = v[0], v[1], v[2]
         return d + abs(t - i) * (d + 1)
     if name in ('AnimTask_BlendColorCycle', 'AnimTask_BlendColorCycleExclude'):
+        # Each blend is a BeginNormalPaletteFade. UpdatePaletteFade runs before RunTasks in a frame, so the task sees the fade
+        # inactive in the frame it ends and starts the next one at once: the lengths of the fades add, less one frame each.
         d, n, init, target = v[1], v[2], v[3], v[4]
         total = 0
         for k in range(1, n + 1):
@@ -114,33 +153,47 @@ def task_frames(name, v):
                 s, e = init, target
             if k > 1 and n - k + 1 == 1:
                 e = 0
-            total += normal_fade_frames(d, s, e) + 1
+            total += normal_fade_frames(d, s, e) - 1
         return total
     if name in ('AnimTask_TranslateMonElliptical', 'AnimTask_TranslateMonEllipticalRespectSide') and v[3] > 0:
-        return v[3] * (256 >> min(max(v[4], 0), 5)) - 1  # 256 / 2^speed steps a loop
+        return v[3] * (256 >> min(max(v[4], 0), 5)) - 1  # 256 / 2^speed calls a loop, from call 0
     if name in ('AnimTask_InvertScreenColor', 'AnimTask_StartSlidingBg', 'AnimTask_BlendBackground'):
-        return 0                                         # done in the call that creates it (DestroyAnimVisualTask at once)
+        return 0                                         # done in the creation call (DestroyAnimVisualTask at once)
     if name == 'AnimTask_ScaleMonAndRestore' and v[2] > 0:
-        return 2 * v[2] - 1                              # duration steps up, the same back
+        return 2 * v[2]                                  # no call 0: v[2] calls up, v[2] back, the last destroys
     return None
 
 
 def sprite_frames(template, v):
-    """The same for a sprite template whose code stops at a length its arguments give, or None."""
+    """The same for a sprite template whose code stops at a length its arguments give, or None. A sprite's callback is called
+    once a frame by AnimateSprites from the creation frame (call 0 is in the creation frame, after the script); a
+    SetCallbackToStoredInData6 hop only sets the next callback, so the stage it leads to starts one call later. The sprite is
+    destroyed in call c; the script sees that at frame + c + 1, so the length is c + 1."""
     if template == 'gSimplePaletteBlendSpriteTemplate':
         return normal_fade_frames(v[1], v[2], v[3])
     if template == 'gComplexPaletteBlendSpriteTemplate':
-        return (v[2] + 1) * (v[1] + 1)                   # blends at d, d + (d + 1), ..., then d + 1 and one more frame
-    if template == 'gBasicHitSplatSpriteTemplate':
-        return 8                                         # sAffineAnim_HitSplat_0 to _3 all end on an 8-frame command
+        # blend k at call k(d + 1); after the last, d waits and one call that sees n == 0 and sets Step2; Step2 destroys.
+        return (v[2] + 1) * (v[1] + 1) + 2
     if template == 'gShakeMonOrTerrainSpriteTemplate':
-        return v[2]
+        # call 0 sets Step; calls 1..L count data[3] down; call L + 1 restores and destroys.
+        return v[2] + 2
     if template in ('gHorizontalLungeSpriteTemplate', 'gVerticalDipSpriteTemplate'):
-        return 2 * v[0]                                  # out and back, v[0] frames each
+        # call 0 sets up, calls 1..D move; call D + 1 sees data[0] == 0 and sets the stored callback (Reverse...); call D + 2
+        # reverses and sets TranslateSpriteLinearById again; calls D + 3 .. 2D + 2 move back; call 2D + 3 sets DestroyAnimSprite;
+        # call 2D + 4 destroys.
+        return 2 * v[0] + 5
     if template == 'gSlideMonToOriginalPosSpriteTemplate':
-        return v[2]
-    if template == 'gSlideMonToOffsetSpriteTemplate':
-        return v[4]
+        return v[2] + 2                                  # call 0 sets Step; calls 1..D move; call D + 1 destroys
+    if template in ('gSlideMonToOffsetSpriteTemplate', 'gSlideMonToOffsetAndBackSpriteTemplate'):
+        # call 0 sets TranslateSpriteLinearByIdFixedPoint; calls 1..D move; call D + 1 sets the stored callback (Destroy, or
+        # SlideMonToOffsetAndBack_End which destroys); call D + 2 destroys.
+        return v[4] + 3
+    if template == 'gBasicHitSplatSpriteTemplate':
+        # call 0 starts the affine anim (set to begin) and AnimateSprite begins it in the same frame: an 8 frame command, then
+        # END (anim 0), or a 0 frame command first (anims 1 to 3: one more call). ContinueAffineAnim sees delayCounter 8..1 in
+        # calls 1..8, the END in call 9 (or 10), sets affineAnimEnded after the callback ran; the callback sees it one call
+        # later and sets Destroy; the next call destroys: call 11 (anims 1 to 3: 12).
+        return 12 if v[3] == 0 else 13
     return None
 
 
@@ -362,9 +415,8 @@ class Walk:
         """waitforvisualfinish: continue when every live sprite and task is done."""
         self.note_unread_decides(self.frame)
         if self.items:
-            known = max([self.frame] + [i[0] for i in self.items if i[1]])
             self.waits.append({'frame': self.frame, 'items': len(self.items),
-                               'deciding_unread': sorted({i[2] or '?' for i in self.items if not i[1] and i[0] > known})})
+                               'unread': sorted({i[2] or '?' for i in self.items if not i[1]})})
             self.frame = max(self.frame, max(i[0] for i in self.items))
         self.items = []
 
@@ -372,9 +424,8 @@ class Walk:
         """A sprite or task whose own length is not read (counted SPRITE_FRAMES) makes the time inexact only when that
         estimate is what decides it: when every read length and the frame already reach past it, the wait was set by
         read lengths (the unread ones are taken to be done by then, as the median says)."""
-        known = max([floor] + [i[0] for i in self.items if i[1]])
-        if any(i[0] > known for i in self.items if not i[1]):
-            self.exact = False
+        if any(not i[1] for i in self.items):
+            self.exact = False          # one estimated length makes everything after the wait an estimate
 
     # -- the run
     def run(self):
@@ -412,6 +463,10 @@ class Walk:
 
     def c_waitforvisualfinish(self, a):
         self.wait_items()
+
+    def c_loadspritegfx(self, a):
+        # Cmd_loadspritegfx: sAnimFramesToWait = 1, gAnimScriptCallback = WaitAnimFrameCount: what `delay 1` costs.
+        self.frame += 1 + DELAY_FRAMES
 
     def c_waitbgfadeout(self, a):
         self.exact = False
@@ -612,7 +667,7 @@ class Walk:
     # -- sprites and visual tasks
     def c_createsprite(self, a):
         tpl, anchor = a[0], a[1] if len(a) > 1 else ''
-        if HIT_SPRITE.search(tpl) and self.env.value(anchor) == ANIM_TARGET:
+        if is_hit_sprite(tpl, self.env.value(anchor), self.numbers(a[3:])):
             self.mark_hit('sprite', tpl)
         if tpl in self.unread:
             self.users.add(tpl)
@@ -649,9 +704,7 @@ class Walk:
             return
         if name in self.unread:
             self.users.add(name)
-        if name in SHAKE_TASKS and self.env.value(args[0]) == ANIM_TARGET:
-            self.mark_hit('shake', name)
-        elif name == 'AnimTask_ShakeTargetBasedOnMovePowerOrDmg':
+        if is_hit_task(name, self.numbers(args)):
             self.mark_hit('shake', name)
         frames = task_frames(name, self.numbers(args))
         if frames is None:
@@ -881,6 +934,12 @@ def build(decomp, data_dir, showdown_ts, overrides_path, sound_names_rs, strict=
         except ScriptError as e:
             failures[mid] = str(e)
             continue
+        # ML-12: a status move carries no hit (the one rule, hit_for, also makes move-screen-tasks.json's).
+        power = battle_all['moves'][mid]['power']
+        for turn in turns:
+            turn['hit'] = hit_for(power, turn['hit'])
+            for variant in turn.get('variants', {}).values():
+                variant['hit'] = hit_for(power, variant['hit'])
         entry = {'source': 'script', 'script': label, 'sprite_sounds_unread': bool(users), 'turns': turns}
         if users:
             entry['unread_by'] = sorted(users)
