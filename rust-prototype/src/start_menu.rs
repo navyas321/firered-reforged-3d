@@ -31,7 +31,8 @@ impl Entry {
             Entry::Pokedex => "POKéDEX",
             Entry::Pokemon => "POKéMON",
             Entry::Bag => "BAG",
-            Entry::Player => "RED",
+            // The menu shows the save's own name (draw: State::player_name); this is the default's.
+            Entry::Player => firered_native_prototype::core::DEFAULT_PLAYER_NAME,
             Entry::Save => "SAVE",
             Entry::Option => "OPTION",
             Entry::Exit => "EXIT",
@@ -835,7 +836,7 @@ pub(super) fn save_card(n: usize, card: &super::files::Card, current: bool) -> (
         Card::Game(s) | Card::Damaged(s) => (
             name,
             super::launcher::short_place(&s.place),
-            format!("RED  ·  BADGES {}  ·  POKéDEX {}  ·  {}", s.badges, s.pokedex, play_clock(s.play_seconds)),
+            format!("{}  ·  BADGES {}  ·  POKéDEX {}  ·  {}", s.player, s.badges, s.pokedex, play_clock(s.play_seconds)),
         ),
         Card::Empty => (name, String::new(), "No save".into()),
         other => (name, String::new(), super::launcher::card_line(other).unwrap_or_default().to_string()),

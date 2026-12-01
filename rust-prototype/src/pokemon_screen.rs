@@ -180,14 +180,15 @@ fn help(team: &Team, data: &Data, party: &[Pokemon]) -> String {
 }
 
 /// The panel's lines for the highlighted Pokémon (also what `Shown` records).
-fn panel_lines(team: &Team, data: &Data, m: &Pokemon) -> Vec<String> {
+fn panel_lines(team: &Team, data: &Data, m: &Pokemon, player: &str) -> Vec<String> {
     let mut out = vec![format!("{} Lv{}", super::battle_screen::party_name_of(data, m), m.level), format!("HP {}/{}", m.hp, m.stats[0])];
     match &team.mode {
         Mode::Summary(0) => {
             let kind = team_screen::species_name(data, m.species);
             let dex = data.species.get(&m.species).map_or(0, |s| s.dex);
             out.push(format!("No. {dex:03} {kind}"));
-            out.push(format!("OT RED  IDNo. {:05}", m.ot_id & 0xFFFF));
+            // The original trainer: the player (every Pokemon is the player's own today: caught, given or bought).
+            out.push(format!("OT {player}  IDNo. {:05}", m.ot_id & 0xFFFF));
             out.push(format!("{} nature.", nature(data, m)));
         }
         Mode::Summary(1) => {
@@ -278,7 +279,7 @@ pub(super) fn draw(
             .enumerate()
             .map(|(i, p)| (super::battle_screen::party_name_of(data, p), p.hp == 0, lead == Some(i), i == team.cursor, team.picked == Some(i)))
             .collect(),
-        panel: panel_lines(&team, data, m),
+        panel: panel_lines(&team, data, m, session.state.player_name()),
         help: team.note.clone().unwrap_or_else(|| help(&team, data, party)),
         prompts: prompts(&team, pad_ui, &pad, session.state.rules()),
         pc: Some(session.state.storage.boxes.iter().flatten().filter(|b| b.is_some()).count()).filter(|n| *n > 0).map(|n| format!("{n} in the PC")),

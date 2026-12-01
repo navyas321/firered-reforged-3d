@@ -606,7 +606,7 @@ impl Session {
         }
         self.loaded_from = Some(self.path.clone());
         // The one autosave is left as it is: it may be another game's (H-3), and CONTINUE takes the newer.
-        Ok("RED saved the game.".into())
+        Ok(format!("{} saved the game.", self.state.player_name()))
     }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {

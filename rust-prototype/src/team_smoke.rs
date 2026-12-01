@@ -1149,12 +1149,12 @@ pub(super) fn drive(
         76 => {
             let rows = &card.shown.rows;
             let label = |l: &str| rows.iter().find(|r| r.0 == l).map(|r| r.1.clone()).unwrap_or_default();
-            let ok = card.open && !menu.open && label("NAME") == "RED" && label("IDNo.").len() == 5 && label("MONEY").starts_with('$') && !label("TIME").is_empty() && card.shown.badges == [false; 8];
-            sm.check("RED in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
+            let ok = card.open && !menu.open && label("NAME") == session.state.player_name() && label("IDNo.").len() == 5 && label("MONEY").starts_with('$') && !label("TIME").is_empty() && card.shown.badges == [false; 8];
+            sm.check("the player's name in the start menu opens the Trainer Card", ok, format!("open {}, {rows:?}, badges {:?}", card.open, card.shown.badges));
             let wide = overflow(card.root);
             sm.check("the Trainer Card: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             // RED's picture (BL-3025 point 4): there whenever his model is (the built-in list has it).
-            sm.check("the Trainer Card shows RED's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
+            sm.check("the Trainer Card shows the player's picture", card.shown.picture || sm.no_models, format!("picture {}", card.shown.picture));
             shot(sm, &mut c, "trainer-card");
             sm.step = 77;
             sm.wait = 10;
@@ -1251,7 +1251,7 @@ pub(super) fn drive(
             let path = std::env::temp_dir().join(format!("fr3d-team-smoke-{}.json", std::process::id()));
             let written = std::fs::metadata(&path).map_or(0, |m| m.len());
             fits(sm, "the text box with the saved line", &text, &layout);
-            sm.check("YES again saves: RED saved the game.", !menu.open && notice == "RED saved the game." && written > 2, format!("open {}, notice {notice:?}, file {written} bytes", menu.open));
+            sm.check("YES again saves: <name> saved the game.", !menu.open && notice == format!("{} saved the game.", session.state.player_name()) && written > 2, format!("open {}, notice {notice:?}, file {written} bytes", menu.open));
             shot(sm, &mut c, "team-menu-saved");
             session.save_for_test(None);
             let _ = std::fs::remove_file(&path);
