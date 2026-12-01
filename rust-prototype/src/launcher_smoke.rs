@@ -65,6 +65,8 @@ pub(super) struct LauncherSmoke {
     hold: u32,
     /// The welcome's pictures already waited for.
     waited: Vec<&'static str>,
+    /// The welcome's own page with the longest line (Y-16's picture), found when the welcome opens.
+    longest: String,
 }
 
 impl LauncherSmoke {
@@ -91,6 +93,21 @@ impl LauncherSmoke {
 /// The check that Oak's welcome named the player and the rival.
 const WELCOME_NAMES: &str = "Oak's welcome names the player (typed) and the rival (GARY, the second preset)";
 
+/// The page of the welcome's own texts (OAK's and the adventure pages; none with a name in it) whose longest line has the
+/// most letters.
+fn longest_page(w: &super::welcome::Welcome) -> String {
+    let intro = w.intro();
+    let letters = |p: &String| p.split('\n').map(|l| l.chars().count()).max().unwrap_or(0);
+    intro
+        .texts
+        .iter()
+        .filter(|(k, raw)| (k.starts_with("gOakSpeech_Text_") || k.starts_with("gPikachuIntro_Text_")) && !raw.contains('{'))
+        .filter_map(|(k, _)| intro.pages(k, "", "").ok())
+        .flatten()
+        .max_by_key(|p| letters(p))
+        .unwrap_or_default()
+}
+
 /// One press on Oak's welcome every 12 frames: A through the pages; on the name entry A types the highlighted
 /// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes a picture of the
 /// controls page, of every page that shows a figure (OAK alone, OAK with NIDORAN F, the player, the rival: 0.10.1,
@@ -101,8 +118,13 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
         sm.hold -= 1;
         return;
     }
+    if sm.longest.is_empty() {
+        sm.longest = longest_page(w);
+    }
     let moment = if w.on_controls() {
         Some("welcome-controls")
+    } else if w.line == sm.longest {
+        Some("welcome-longest")
     } else if w.nidoran_shown() {
         Some("welcome-oak")
     } else if w.entry.is_some() {

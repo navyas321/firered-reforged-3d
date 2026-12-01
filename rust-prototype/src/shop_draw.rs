@@ -281,7 +281,7 @@ pub(super) fn draw(
                     .with_children(|q| match &shop.mode {
                         Mode::BuyCount { n, .. } | Mode::SellCount { n, .. } => count_dialog(q, &kit, &question, *n, shown.quantity.as_deref().unwrap_or("")),
                         Mode::BuyConfirm { yes, .. } | Mode::SellConfirm { yes, .. } => parts::dialog(q, &kit, &question, *yes, None, accent),
-                        _ => parts::text_box(q, &kit, None, &question, t::DIALOG_W),
+                        _ => parts::question_box(q, &kit, &question, t::DIALOG_W),
                     });
             }
             let help = match shown.mode.as_str() {

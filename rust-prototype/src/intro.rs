@@ -90,9 +90,16 @@ impl Intro {
         Ok(text
             .split("\\p")
             .filter(|p| !p.is_empty())
-            .map(|p| p.replace("\\n", "\n").replace("\\l", "\n"))
+            .flat_map(|p| scroll_pages(&p.replace("\\n", "\n").replace("\\l", "\n")))
             .collect())
     }
+}
+
+/// FireRed's text box shows two lines: a longer text scrolls on at A, two lines at a time (Y-16). One page of at most two
+/// lines for each two lines of `page`, empty ones dropped; a page of one or two lines is itself.
+pub fn scroll_pages(page: &str) -> Vec<String> {
+    let lines: Vec<&str> = page.split('\n').collect();
+    lines.chunks(2).map(|c| c.join("\n")).filter(|p| !p.trim().is_empty()).collect()
 }
 
 #[cfg(test)]
@@ -142,5 +149,24 @@ mod tests {
         assert_eq!(i.pages("gOakSpeech_Text_ConfirmRivalName", "FIRE", "GARY").unwrap(), ["…Er, was it GARY?"]);
         assert_eq!(i.pages("gOakSpeech_Text_WelcomeToTheWorld", "RED", "BLUE").unwrap().len(), 4);
         assert!(i.pages("gOakSpeech_Text_Nothing", "RED", "BLUE").is_err());
+    }
+
+    /// A longer text scrolls on two lines at a time; a page of one or two lines is itself; nothing is lost or reordered.
+    #[test]
+    fn a_text_scrolls_on_two_lines_at_a_time() {
+        assert_eq!(scroll_pages("a"), ["a"]);
+        assert_eq!(scroll_pages("a\nb"), ["a\nb"]);
+        assert_eq!(scroll_pages("a\nb\nc"), ["a\nb", "c"]);
+        assert_eq!(scroll_pages("a\nb\nc\nd\ne"), ["a\nb", "c\nd", "e"]);
+        assert!(scroll_pages("").is_empty() && scroll_pages("\n").is_empty());
+        // Every text of the welcome comes out as pages of at most two lines, its words in order.
+        let i = intro();
+        for (label, raw) in &i.texts {
+            let Ok(pages) = i.pages(label, "RED", "BLUE") else { continue };
+            assert!(pages.iter().all(|p| p.split('\n').count() <= 2), "{label}");
+            let words = |t: &str| t.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+            let whole = raw.trim_end_matches('$').replace("{PLAYER}", "RED").replace("{RIVAL}", "BLUE").replace("\\p", " ").replace("\\n", " ").replace("\\l", " ");
+            assert_eq!(words(&pages.join(" ")), words(&whole), "{label}");
+        }
     }
 }

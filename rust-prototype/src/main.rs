@@ -1775,7 +1775,8 @@ fn hud(
     s: Res<Simulation>,
     p: Res<Preferences>,
     session: Res<persistence::Session>,
-    mut text: Single<&mut Text, With<Hud>>,
+    mut hud_text: Single<(&mut Text, &mut TextFont), With<Hud>>,
+    fonts: Option<Res<ui_tokens::Fonts>>,
     pad: Res<gamepad::Pad>,
     (field, mut shown, team, menu): (Res<field_screen::Field>, ResMut<TextBoxShown>, Res<team_screen::Team>, Res<start_menu::StartMenu>),
     mut spans: Query<(&HudLine, &mut TextSpan, &mut TextColor)>,
@@ -1818,6 +1819,16 @@ fn hud(
     }
     if !session.error.is_empty() {
         add_line(&mut body, &session.error);
+    }
+    // FireRed's lines are set in the dialogue type (Y-17); the hints and notices keep the small one.
+    let (text, font) = &mut *hud_text;
+    if let (Some(fonts), true) = (&fonts, s.game.dialogue.is_some() && !p.menu) {
+        let want = fonts.font(ui_tokens::DIALOGUE).with_line_height(bevy::text::LineHeight::RelativeToFont(ui_tokens::DIALOGUE_LINE));
+        if font.font_size != want.font_size || font.font != want.font {
+            **font = want;
+        }
+    } else if font.font_size != 19. || font.font != Handle::default() {
+        **font = TextFont { font_size: 19., ..default() };
     }
     if text.0 != body {
         text.0 = body;
