@@ -58,8 +58,9 @@ pub enum ShowEvent {
     PlayStatChangeAnimation { side: u8, stats: Vec<u8>, down: bool, by_two: bool, multiple: bool, plays: bool },
     /// statusanimation: the status condition's own animation (status1 as it stands).
     StatusAnimation { side: u8, status: u32 },
-    /// status2animation / chosenstatus2animation.
-    Status2Animation { side: u8 },
+    /// status2animation (the battler's status2 masked by the script's bits) / chosenstatus2animation (the script's
+    /// bits): the status2 it shows.
+    Status2Animation { side: u8, status2: u32 },
     /// updatestatusicon: the icons change now: (side, status1, status2) for each battler it names.
     UpdateStatusIcon { icons: Vec<(u8, u32, u32)> },
     /// makevisible: the battler's sprite shows again.
@@ -74,6 +75,8 @@ pub enum ShowEvent {
     /// The catch's five beats (WS-5): the throw (the ball item's number), one rock per shake, then the click or the
     /// break-out.
     BallThrow { ball: u16 },
+    /// fanfare: a fanfare by FireRed's name (BattleScript_LevelUp's MUS_LEVEL_UP before "grew to LV.").
+    Fanfare { song: String },
     BallRock,
     BallClick,
     BallBreakOut,
@@ -100,6 +103,7 @@ impl ShowEvent {
             Self::MakeVisible { .. } => "makevisible",
             Self::ReturnToBall { .. } => "returntoball",
             Self::SwitchInAnim { .. } => "switchinanim",
+            Self::Fanfare { .. } => "fanfare",
             Self::Line { .. } | Self::PlayFaintCry { .. } | Self::FaintAnimation { .. } | Self::BallThrow { .. } | Self::BallRock | Self::BallClick | Self::BallBreakOut => return None,
         })
     }

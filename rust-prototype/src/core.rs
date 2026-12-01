@@ -2135,7 +2135,7 @@ mod pickup_tests {
 }
 
 #[cfg(test)]
-mod friendship_tests {
+pub(crate) mod friendship_tests {
     use super::*;
 
     fn mon(data: &Data, friendship: u8) -> Pokemon {
@@ -2258,7 +2258,7 @@ mod friendship_tests {
 
     /// The lines of a source file outside its test items, with their 0-based numbers: an item marked `#[cfg(test)]` (a
     /// `mod tests { .. }`, a test-only `fn`, a `use`) is passed over to its end, wherever it stands in the file.
-    fn outside_tests(text: &str) -> Vec<(usize, &str)> {
+    pub(crate) fn outside_tests(text: &str) -> Vec<(usize, &str)> {
         let mut out = Vec::new();
         // Inside a test item: its brace depth, and whether its body has opened yet.
         let mut skipping: Option<(i32, bool)> = None;

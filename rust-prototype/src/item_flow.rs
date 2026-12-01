@@ -131,10 +131,10 @@ fn use_plain(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnabl
         match learn::level_up(data, &mut mon, from, |id| runnable.contains(&id)) {
             Ok(steps) => {
                 let mut asks = std::collections::VecDeque::new();
-                lines.extend(super::battle_screen::learn_lines(data, slot, &name, &steps, &mut asks));
+                lines.extend(super::battle_screen::learn_lines(data, slot, &name, &steps, &mut asks).into_iter().map(|(text, _)| text));
                 for ask in asks {
                     let mv = learn::move_label(data, ask.move_id);
-                    lines.extend(super::battle_screen::learn_intro(&name, &mv));
+                    lines.extend(super::battle_screen::learn_intro(&name, &mv).map(|(text, _)| text));
                     team.waiting.push_back((slot, ask.move_id));
                 }
                 state.party[slot] = mon;
@@ -223,7 +223,7 @@ fn forget(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, 
         Err(e) => lines.push(e),
     }
     if let Some((_, next)) = team.waiting.front().copied() {
-        lines.extend(super::battle_screen::learn_intro(&name, &learn::move_label(data, next)));
+        lines.extend(super::battle_screen::learn_intro(&name, &learn::move_label(data, next)).map(|(text, _)| text));
     }
     let _ = runnable;
     team.mode = Mode::UseItem;
