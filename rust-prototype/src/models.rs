@@ -1404,7 +1404,24 @@ const HURT_SECS: f32 = 1.0;
 pub(super) fn preview_ready(roots: &Query<&Character>, index: usize, key: &str) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Battle(i) if i == index) && r.key.eq_ignore_ascii_case(key) && r.ready)
 }
+/// Which kind of model of the field a Character is, for the walking pictures (walk_stills.rs).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum FieldKind {
+    Player,
+    Npc,
+    Wild,
+}
 impl Character {
+    /// A model of the field that is drawn, with the clip it plays now (0 Idle, 1 Walk, 2 Run): for the walking pictures.
+    pub(super) fn field_clip(&self) -> Option<(FieldKind, usize)> {
+        let kind = match self.role {
+            Role::Player => FieldKind::Player,
+            Role::Npc(_) => FieldKind::Npc,
+            Role::Wild(_) => FieldKind::Wild,
+            _ => return None,
+        };
+        self.ready.then_some((kind, self.motion))
+    }
     /// Holds the model's idle at `t` seconds, posed and paused every frame (the portraits draw one pose through
     /// both framing passes and the copy, BL-3106).
     pub(super) fn hold_at(&mut self, t: f32) {
