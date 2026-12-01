@@ -27,9 +27,21 @@ struct Player {
     key: String,
     pack: String,
 }
+/// What a row is, said outright by the row (BL-3184): the one place the game asks whether something is a person. A person
+/// may turn to the player and gesture as it speaks; a Pokemon placed in the world follows the POKEMON models setting; a thing
+/// (a ball, a tree, a fossil, a map) stands as it is. A row with no kind fails the table (`parse`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Person,
+    Pokemon,
+    Thing,
+}
 /// One row of the table, as people-models.json writes it (notes and reasons are for people, not read here).
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Row {
+    /// What the row is: a person, a Pokemon or a thing.
+    pub kind: Kind,
     #[serde(default)]
     pub pack: Option<String>,
     /// The pack's clip to stand in, by its name in the pack (PM-9), when it is not the usual standing one.
@@ -105,6 +117,16 @@ pub fn parse(text: &str) -> Result<Table, String> {
     let mut pics = file.pics;
     for (name, row) in kinds.iter_mut().chain(pics.iter_mut()) {
         let sources = [row.pack.is_some(), row.kit.is_some(), row.object.is_some(), row.pokemon.is_some(), row.with.is_some(), row.variable.is_some(), row.flat.is_some()];
+        // What the row says it is must fit its source: a Pokemon's model is a Pokemon's row and only that; a script's variable
+        // picture is a person's; a flat picture, a kit piece, a field object and a "with" row are things.
+        let fits = match row.kind {
+            Kind::Pokemon => row.pokemon.is_some(),
+            Kind::Person => row.pack.is_some() || row.variable.is_some(),
+            Kind::Thing => row.variable.is_none() && row.pokemon.is_none(),
+        };
+        if !fits || (row.pokemon.is_some() && row.kind != Kind::Pokemon) {
+            return Err(format!("{name}: the row says {:?}, which its source does not make it", row.kind));
+        }
         if sources.iter().filter(|s| **s).count() != 1 {
             return Err(format!("{name}: a row names exactly one of pack, kit, object, pokemon, with, variable, flat"));
         }
@@ -164,11 +186,14 @@ impl Table {
             },
         }
     }
-    /// Whether the picture is a person: a Let's Go trainer pack draws it (the player's own included), or a script chooses it at
-    /// play time (PM-8, who are people). Everything else (a ball, a tree, a rock, a fossil, a map, a Pokemon, a graphic with no row)
-    /// is not, and is never drawn as one (BL-3184).
+    /// Whether the picture is a person, by its row's kind (the one place the game asks). Everything else (a ball, a tree, a rock, a
+    /// fossil, a map, a Pokemon, a graphic with no row) is not, and is never drawn as one (BL-3184).
     pub fn is_person(&self, graphics: &str) -> bool {
-        self.row(graphics).is_some_and(|r| r.variable.is_some() || r.pack.as_deref().is_some_and(|p| p.starts_with("tr")))
+        self.row(graphics).is_some_and(|r| r.kind == Kind::Person)
+    }
+    /// The kind of a picture, None for a graphic with no row (drawn as a post).
+    pub fn kind_of(&self, graphics: &str) -> Option<Kind> {
+        self.row(graphics).map(|r| r.kind)
     }
     /// The furniture kind of a built room that is already this thing (`town map`), if the table says one.
     pub fn room_has(&self, graphics: &str) -> Option<&str> {
@@ -187,6 +212,34 @@ impl Table {
             }
         }
         graphics.to_owned()
+    }
+}
+/// How a thing or a Pokemon placed as an object is drawn: the decision, apart from the drawing (presentation.rs carries it out).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Plan {
+    /// Not drawn: part of its room or area, or its built room already has it where it lies.
+    Nothing,
+    /// This model (a Pokemon's also gets the post, shown while the POKEMON models setting is off).
+    Model { key: &'static str, pokemon: bool },
+    /// A plain slab of this name lying where the thing is (the TOWN MAP).
+    Flat(&'static str),
+    /// A small neutral post: a graphic with no row, or a model the player does not have.
+    Post,
+}
+/// What to draw for `graphics`: `room_has_it` when a built room already has this furniture where the thing lies; `has` whether the
+/// player's models hold a key. Never a person.
+pub fn plan(graphics: &str, room_has_it: bool, has: impl Fn(&str) -> bool) -> Plan {
+    let t = table();
+    let Some(row) = t.row(graphics) else { return Plan::Post };
+    match t.drawn(graphics) {
+        Drawn::WithPlace => Plan::Nothing,
+        _ if room_has_it => Plan::Nothing,
+        Drawn::Flat(name) => Plan::Flat(name),
+        Drawn::Model(_) => match model_key_in(graphics, &has).filter(|k| has(k)) {
+            Some(key) => Plan::Model { key, pokemon: row.kind == Kind::Pokemon },
+            None => Plan::Post,
+        },
+        Drawn::Variable(_) | Drawn::StandIn => Plan::Post,
     }
 }
 /// The catalog key that draws a trainer's own picture (`TRAINER_PIC_BUG_CATCHER`), if the table has a pack for it.
@@ -216,6 +269,7 @@ mod tests {
     use super::*;
     use crate::actors::Data as Actors;
     use crate::field::Data as Scripts;
+    use crate::Cell;
     use std::collections::BTreeSet;
 
     /// The 7 Let's Go person packs that hold only animations (research/people-facts.md): never chosen (test 2).
@@ -314,6 +368,91 @@ mod tests {
                 assert!(person || thing, "{}: drawn as neither a person nor a thing", o.graphics);
             }
         }
+    }
+    /// BL-3184: every row says its kind (person, Pokemon or thing); a row without one, or with one its source cannot make, fails the
+    /// table; and the kind decides: a person is a Let's Go trainer or a script's picture, a Pokemon's row names a species.
+    #[test]
+    fn every_row_says_what_it_is() {
+        let ok = r#"{"player":{"key":"red","pack":"tr0022_00_red"},"aliases":{},"kinds":{"X":{"kind":"thing","pack":"ob0204_00_monsterball"}}}"#;
+        assert!(parse(ok).is_ok());
+        assert!(parse(&ok.replace(r#""kind":"thing","#, "")).is_err(), "a row without a kind fails the table");
+        assert!(parse(&ok.replace(r#""kind":"thing""#, r#""kind":"person""#)).is_ok(), "a pack may be a person's or a thing's: the row says");
+        assert!(parse(&ok.replace(r#""kind":"thing""#, r#""kind":"pokemon""#)).is_err(), "a Pokemon's row names a species");
+        assert!(parse(&ok.replace(r#"{"kind":"thing","pack":"ob0204_00_monsterball"}"#, r#"{"kind":"person","pokemon":"SPECIES_PIDGEY"}"#)).is_err());
+        let t = table();
+        for (name, row) in t.kinds.iter().chain(t.pics.iter()) {
+            assert_eq!(row.kind == Kind::Pokemon, row.pokemon.is_some(), "{name}");
+        }
+    }
+    /// The things importer (tools/letsgo/import_letsgo_things.py, run with the people's) makes exactly the {"object": name} rows of the
+    /// table, under the key the game looks up (thing_<name>). The importer's source is read as text: no Let's Go file is needed.
+    #[test]
+    fn the_things_importer_makes_what_the_table_names() {
+        let source = std::fs::read_to_string("tools/letsgo/import_letsgo_things.py").unwrap();
+        let listed = source.split("THINGS = [").nth(1).and_then(|r| r.split(']').next()).unwrap();
+        let mut made: Vec<&str> = listed.split('(').skip(1).filter_map(|r| r.split('\'').nth(1)).collect();
+        made.sort();
+        let mut named: Vec<&str> = table().kinds.values().filter_map(|r| r.object.as_deref()).collect();
+        named.sort();
+        assert_eq!(made, named);
+        assert!(!named.is_empty() && source.contains("return 'thing_' + name"), "the importer's key is thing_<name>");
+        for name in named {
+            let row = table().kinds.values().find(|r| r.object.as_deref() == Some(name)).unwrap();
+            assert_eq!(row.key(), Some(format!("thing_{name}").as_str()));
+            assert_eq!(row.kind, Kind::Thing);
+        }
+    }
+
+    /// BL-3184, through the real parts with no window (presence, the world, `Game::interact`, the spawner's own decision): a map with an
+    /// item ball spawns a model thing, not a person; a graphic with no row spawns the post; the ball does not walk and does not turn
+    /// to the player when it is talked to, as a person does; A on its cell runs its script and the cell blocks; with its flag set the
+    /// ball is no longer there, and the cell is free.
+    #[test]
+    fn a_ball_on_a_map_spawns_as_a_thing_and_stays_one() {
+        use crate::actors::Actors as Placed;
+        let (core, actor_data) = (crate::core::Data::source(), Actors::source());
+        let mut world = crate::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let ball = actor_data.maps["route2"].objects.iter().find(|o| o.script == "Route2_EventScript_ItemEther").unwrap().clone();
+        assert!(ball.flag != 0, "the ball hides behind a flag");
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let mut placed = Placed::default();
+        placed.load(&actor_data, "route2", &state, &[]).unwrap();
+        placed.sync(&mut world, &state);
+        let npc = world.map("route2").npcs.iter().find(|n| n.script == ball.script).expect("the ball is on the map").clone();
+        // What the spawner draws: the ball's Let's Go model where the player has it, the post where not; never a person.
+        let key = model_key("OBJ_EVENT_GFX_ITEM_BALL").unwrap();
+        assert_eq!(plan(&npc.graphics, false, |k| k == key), Plan::Model { key, pokemon: false });
+        assert_eq!(plan(&npc.graphics, false, |_| false), Plan::Post);
+        assert_eq!(plan("OBJ_EVENT_GFX_NOT_A_KIND", false, |_| true), Plan::Post, "a graphic with no row is the post");
+        assert!(!table().is_person(&npc.graphics));
+        // It does not walk and does not turn: talked to from the south, it keeps its facing; a person in the same place turns.
+        assert!(matches!(crate::actors::kind(ball.movement), crate::actors::Kind::Stand));
+        let mut game = crate::Game::new(&world, "route2");
+        game.field_scripts = true;
+        game.position = Cell(npc.at.0, npc.at.1 + 1);
+        game.facing = crate::NORTH;
+        let facing = |p: &Placed| p.actors.iter().find(|a| a.object.local_id == ball.local_id).unwrap().facing;
+        let before = facing(&placed);
+        placed.face_talker(&game, false);
+        assert_eq!(facing(&placed), before, "a ball never turns to the player");
+        let mut town = Placed::default();
+        town.load(&actor_data, "pallet", &state, &[]).unwrap();
+        let person = town.actors.iter().find(|a| a.present && table().is_person(&a.object.graphics)).expect("a person in Pallet Town").object.clone();
+        game.position = Cell(person.at.0, person.at.1 + 1);
+        town.face_talker(&game, false);
+        assert_eq!(town.actors.iter().find(|a| a.object.local_id == person.local_id).unwrap().facing, crate::SOUTH, "a person does");
+        // A on the ball's cell runs its script, and the cell blocks.
+        game.position = Cell(npc.at.0, npc.at.1 + 1);
+        game.facing = crate::NORTH;
+        game.interact(&world);
+        assert_eq!(game.pending_script.as_ref().map(|s| s.0.as_str()), Some(ball.script.as_str()));
+        assert!(!world.map("route2").walkable(npc.at) && world.map("route2").terrain_walkable(npc.at));
+        // The flag flips: the ball is gone from the map and its cell is free.
+        state.events.flag_set(ball.flag);
+        placed.load(&actor_data, "route2", &state, &[]).unwrap();
+        placed.sync(&mut world, &state);
+        assert!(!world.map("route2").npcs.iter().any(|n| n.script == ball.script), "hidden by its flag");
+        assert!(world.map("route2").walkable(npc.at));
     }
     /// Test 4 (PM-8): every picture the maps' scripts set a picture variable to has a row that a model draws, so a
     /// scripted person cannot fall through to the stand-in.

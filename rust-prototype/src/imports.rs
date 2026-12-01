@@ -56,37 +56,37 @@ mod tests {
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":6},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's own fossil and amber where the game has them from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 5 (0.10.3): recipe 6 gains the talking move (0.10.4).
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":5},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add people who talk with Let's Go's own talking move and Let's Go's own fossil and amber where the game has them from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add people who talk with Let's Go's own talking move and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 4: recipe 5 gains the trainers that throw their balls in battle (BL-3231, BL-3189).
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":4},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add trainers that throw their balls in battle, people who talk with Let's Go's own talking move and Let's Go's own fossil and amber where the game has them from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add trainers that throw their balls in battle, people who talk with Let's Go's own talking move and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // People from recipe 3 (0.10.0): recipe 4 gains the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL) (0.11.0 W-2).
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":3},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move and Let's Go's own fossil and amber where the game has them from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         // Older people. Recipe 2 (the hotfix, 0.7.5: the eyes, MR-8) gains Let's Go's model of everyone FireRed
         // places (recipe 3, BL-3109) and the ball; recipe 1 (0.7.4) gains all three.
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":2},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move and Let's Go's own fossil and amber where the game has them from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":1},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
         assert_eq!(
             still_missing(&dir).as_deref(),
-            Some("This version can add the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move and Let's Go's own fossil and amber where the game has them from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
+            Some("This version can add the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move and Let's Go's own fossil and amber, and things drawn as what they are from your own game files: open FireRed Reforged 3D Setup from the Start menu.")
         );
         std::fs::write(dir.join("models/import.json"), r#"[{"group":"letsgo_people","recipe":7},{"group":"letsgo_pokemon","recipe":7}]"#).unwrap();
         // Pokémon from recipe 6 (0.10.2): recipe 7 gains the walk with the feet on the ground (BL-3183).

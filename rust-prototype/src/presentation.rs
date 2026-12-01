@@ -39,6 +39,8 @@ pub(super) struct NpcPart {
     offset: Vec3,
     emote: bool,
     model: Option<Entity>,
+    /// A Pokemon placed as an object: its model follows the POKEMON models setting, not the people's (BL-3184).
+    pokemon: bool,
 }
 #[derive(Resource)]
 pub(super) struct Art {
@@ -908,38 +910,41 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
         _ => {}
     }
 }
-/// BL-3184 (people-models.json, one table): a thing FireRed places that is not a person, drawn as what it is and never as a person.
-/// Its model where the player has it (a ball, a tree, a boulder, a fossil), else a flat picture (the TOWN MAP) or a small neutral
-/// post. `rest` is how high it lies above the ground: the top of the furniture on its cell. Nothing at all for a thing the table
-/// says is part of its room or area, or that a built room already has where it lies (`room_has`).
+/// BL-3184 (people-models.json, one table): a thing or a Pokemon FireRed places, drawn as what it is and never as a person. What is
+/// drawn is `people_models::plan`'s decision, carried out here: its model where the player has it, a flat slab (the TOWN MAP: a plain
+/// slab the game draws, not a picture of a map), or a small neutral post. A Pokemon also gets the post, shown while the POKEMON
+/// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
 fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>) {
-    use firered_native_prototype::people_models::{Drawn, table};
+    use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
-    let drawn = t.drawn(graphics);
-    if matches!(drawn, Drawn::WithPlace) {
-        return;
-    }
-    if let (Some(kind), Some(plan)) = (t.room_has(graphics), built) {
-        if firered_native_prototype::rooms::has_beside(plan, kind, cell) {
+    let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
+    let drawn = plan(graphics, room_has, |key| catalog.has(key));
+    let mut pokemon = false;
+    let mut model = None;
+    if let Plan::Model { key, pokemon: is_pokemon } = drawn {
+        let entity = models::spawn(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (0.025 + rest));
+        c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon }));
+        if !is_pokemon {
             return;
         }
+        (pokemon, model) = (true, Some(entity));
     }
-    if let Some(key) = models::npc_key(graphics).filter(|key| catalog.has(key)) {
-        let entity = models::spawn(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (0.025 + rest));
-        c.entity(entity).insert((Geometry, models::Rest(rest)));
+    if matches!(drawn, Plan::Nothing) {
         return;
     }
-    // No model: a flat picture, else a small neutral post. Both follow their object as a person's parts do (NpcPart).
+    // A slab or a post (and a Pokemon's, for when its models are off): they stand on the ground, rest on their furniture, and follow
+    // their object as a person's parts do (NpcPart sets the height from its offset, so the ground is in it).
     let (offset, size, flat) = match drawn {
-        Drawn::Flat(_) => (Vec3::new(0., rest + 0.03, 0.), Vec3::new(0.55, 0.03, 0.42), true),
-        _ => (Vec3::new(0., rest + 0.25, 0.), Vec3::new(0.12, 0.5, 0.12), false),
+        Plan::Flat(_) => (Vec3::new(0., at.y + rest + 0.03, 0.), Vec3::new(0.55, 0.03, 0.42), true),
+        _ => (Vec3::new(0., at.y + rest + 0.25, 0.), Vec3::new(0.12, 0.5, 0.12), false),
     };
+    let base = Vec3::new(at.x, 0., at.z);
     let part = if flat {
-        c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.thing_map.clone()), Transform::from_translation(at + offset + origin()).with_scale(size))).id()
+        c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.thing_map.clone()), Transform::from_translation(base + offset + origin()).with_scale(size))).id()
     } else {
-        block(c, a, at + offset, size, STONE)
+        block(c, a, base + offset, size, STONE)
     };
-    c.entity(part).insert(NpcPart { id, offset, emote: false, model: None });
+    c.entity(part).insert(NpcPart { id, offset, emote: false, model, pokemon });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -997,6 +1002,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                 offset,
                 emote: false,
                 model,
+                pokemon: false,
             });
         }
     }
@@ -1021,6 +1027,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
             offset: Vec3::new(0., 0.008, 0.),
             emote: false,
             model, // the imported model casts a real shadow; hide the block plate with it
+            pokemon: false,
         });
         emote_marks(c, a, pos, |c, e, offset| {
             c.entity(e).insert((
@@ -1029,6 +1036,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
                     offset,
                     emote: true,
                     model: None,
+                    pokemon: false,
                 },
                 Visibility::Hidden,
             ));
@@ -2449,7 +2457,9 @@ pub(super) fn animate(
     }
     for (part, mut transform, mut visible) in &mut npcs {
         if !part.emote {
-            *visible = if p.trainer_models && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
+            // A person's model follows the people's setting, a Pokemon placed as an object's the POKEMON models setting (BL-3184).
+            let models_on = if part.pokemon { p.pokemon_models } else { p.trainer_models };
+            *visible = if models_on && part.model.is_some_and(|e| models.get(e).is_ok_and(|m| m.ready)) {
                 Visibility::Hidden
             } else { Visibility::Inherited };
         }
