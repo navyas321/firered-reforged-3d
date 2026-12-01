@@ -246,12 +246,13 @@ pub(super) fn ball_model(
     mut drawn: Query<&mut Visibility, (With<DrawnBall>, Without<BallModel>)>,
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
-    bones: Query<(&Name, &Transform), Without<BallPart>>,
+    bones: Query<(&Name, &Transform, Option<&AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
 ) {
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
-        for (name, t) in &bones {
-            if matches!(name.as_str(), "UpperParts" | "LowerParts" | "Waist") {
-                ball_log(&format!("bone {name} rot {:?} pos {:?}", t.rotation.to_array().map(|v| (v * 100.).round() / 100.), t.translation.to_array().map(|v| (v * 100.).round() / 100.)));
+        for (name, t, target, parent) in &bones {
+            if matches!(name.as_str(), "UpperParts" | "LowerParts") {
+                let players_now: Vec<String> = players.iter().map(|(e, p, _)| format!("{e:?} playing {}", p.playing_animations().count())).collect();
+                ball_log(&format!("bone {name} rot {:?} target {:?} parent {:?} players {players_now:?}", t.rotation.to_array().map(|v| (v * 100.).round() / 100.), target.map(|t| t.player), parent.map(|p| p.parent())));
             }
         }
     }
