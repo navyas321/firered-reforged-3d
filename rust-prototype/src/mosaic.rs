@@ -64,13 +64,6 @@ pub(super) struct Mosaic {
     pub level: u8,
 }
 
-impl Mosaic {
-    /// A pulse is under way (FldEffPoison_IsActive): no battle starts until it has ended (battle_setup.c 192).
-    pub fn active(&self) -> bool {
-        self.running.is_some()
-    }
-}
-
 pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "mosaic.wgsl"));
 }
@@ -105,6 +98,7 @@ pub(super) fn update(
     }
     let Some((elapsed, node, material)) = mosaic.running.take() else {
         mosaic.level = 0;
+        field.pulse_on = false;
         return;
     };
     let frame = (elapsed * 60. * f64::from(p.game_speed.max(1))) as u32;
@@ -121,4 +115,6 @@ pub(super) fn update(
             mosaic.level = 0;
         }
     }
+    // FldEffPoison_IsActive: what a wild battle's start waits for (field_screen.rs request_wild_battle).
+    field.pulse_on = mosaic.running.is_some();
 }

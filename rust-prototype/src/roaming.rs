@@ -213,11 +213,14 @@ pub(super) fn update(
             let picked = roamers.state.get(id).map(|r| (r.species.clone(), r.level));
             match (picked, party_slot) {
                 (Some((species, level)), Some(slot)) => {
-                    match field_screen::begin_wild_battle(&species, level, slot, &mut field, &mut s, &mut session, &mut battle) {
-                        Ok(()) => {
+                    match field_screen::request_wild_battle(&species, level, slot, Some(id), &mut field, &mut s, &mut session, &mut battle) {
+                        Ok(field_screen::WildStart::Started) => {
                             roamers.in_battle = Some(id);
                             roamers.battles += 1;
                         }
+                        // Held for the poison's pulse (the field's update starts it, and counts it, when it has ended).
+                        Ok(field_screen::WildStart::Held) => {}
+                        Ok(field_screen::WildStart::Dropped) => roamers.state.battle_finished(id),
                         Err(e) => {
                             session.error = format!("Wild battle unavailable: {e}");
                             eprintln!("{}", session.error);
