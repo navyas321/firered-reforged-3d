@@ -114,7 +114,7 @@ fn longest_page(w: &super::welcome::Welcome) -> String {
 /// letter, then Enter finishes; on the rival's menu Down twice to GARY. Game A (`pictures`) takes a picture of the
 /// controls page, of every page that shows a figure (OAK alone, OAK with NIDORAN F, the player, the rival: 0.10.1,
 /// Y-13) and of the name entry, each once its stage is drawn (`ready`: every figure the page shows is on the stage).
-fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, ready: bool, pictures: bool, path: &std::path::Path, drawn: usize, asked: &[&'static str]) {
+fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput<KeyCode>, w: &super::welcome::Welcome, ready: bool, pictures: bool, path: &std::path::Path, (drawn, installed): (usize, usize), asked: &[&'static str]) {
     use super::welcome::Figure;
     if sm.hold > 0 {
         sm.hold -= 1;
@@ -166,7 +166,9 @@ fn walk_welcome(sm: &mut LauncherSmoke, c: &mut Commands, keys: &mut ButtonInput
         // BL-3250: a page that should show a figure shows one on screen: counted from the drawn entities (the stage's
         // figures), whichever the page: OAK, the player, the rival, NIDORAN F, PIKACHU.
         // (The name entry is a page of its own: no stage under it.)
-        let should = if w.entry.is_some() { 0 } else { usize::from(w.figure().is_some()) + usize::from(w.nidoran_shown() || w.pikachu_shown()) };
+        // Counted over the figures whose model is in the run's assets: such a figure passes only as its real model, never as a
+        // stand-in (a letter disc); the name entry is a page of its own.
+        let should = if w.entry.is_some() { 0 } else { installed };
         if should > 0 {
             sm.check(&format!("{name}: the page's {should} figure(s) are on screen"), drawn >= should, format!("{drawn} drawn"));
         }
@@ -199,7 +201,7 @@ pub(super) fn drive(
         MessageWriter<bevy::input::mouse::MouseButtonInput>,
     ),
     (texts, nodes, children, report, welcome): (Texts, Query<&ComputedNode>, Query<&Children>, Res<crate::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
-    (figures, music): (Query<&ComputedNode, With<super::welcome_screen::StageFigure>>, Res<super::music::Music>),
+    (figures, music, catalog): (Query<&ComputedNode, With<super::welcome_screen::StageFigure>>, Res<super::music::Music>, Res<super::models::Catalog>),
     (scenery, server): (Res<super::models::Scenery>, Res<AssetServer>),
 ) {
     let Some(path) = sm.result.clone() else { return };
@@ -264,7 +266,8 @@ pub(super) fn drive(
         1 | 6 => {
             if let Some(w) = &welcome.welcome {
                 let drawn = figures.iter().filter(|n| n.size().x > 1. && n.size().y > 1.).count();
-                walk_welcome(sm, &mut c, &mut keys, w, welcome.stage_ready(), sm.step == 1, &path, drawn, &music.asked);
+                let installed = welcome.shown_keys(Some(&catalog)).into_iter().filter(|k| catalog.has(k)).count();
+                walk_welcome(sm, &mut c, &mut keys, w, welcome.stage_ready(), sm.step == 1, &path, (drawn, installed), &music.asked);
                 return;
             }
             if sm.step == 1 && sm.t > 0 && !sm.checks.iter().any(|c| c["check"] == WELCOME_NAMES) {

@@ -47,6 +47,10 @@ pub(super) struct Music {
     /// The songs the opening (and the controls guide) asked for, in order, whether or not the files are there: the hidden
     /// run checks them against FireRed's (oak_speech.c).
     pub asked: Vec<&'static str>,
+    /// The opening is up now (true: a new game's, false: the guide read again from OPTION), as last seen.
+    opening: Option<bool>,
+    /// OAK's song after the opening ends, fading out as FireRed fades it (oak_speech.c FadeOutBGM(4)): sixtieths left.
+    tail: Option<f32>,
     pub base: PathBuf,
     current: Option<String>,
     /// A song being read from disk off the game's thread: its theme and where the result arrives.
@@ -58,6 +62,8 @@ impl Music {
             silent,
             wanted: None,
             asked: Vec::new(),
+            opening: None,
+            tail: None,
             base,
             current: None,
             reading: None,
@@ -93,6 +99,20 @@ pub(super) const MAP_SONGS: [(u16, &str); 21] = [
 /// A map's song's file name, or Pallet Town's for a song this game does not render.
 pub(super) fn map_song(song: u16) -> &'static str {
     MAP_SONGS.iter().find(|(n, _)| *n == song).map_or("pallet", |(_, f)| f)
+}
+
+/// FadeOutBGM(4) (oak_speech.c Task_OakSpeech_FadeOutBGM): the song falls by a sixty-fourth every four frames.
+pub(super) const OAK_FADE_FRAMES: f32 = 256.;
+
+/// What the opening and the guide make of the song: while one is up, its own (a file Setup has not made is silence, never the
+/// map's song); when a NEW GAME's has just ended, OAK's song as it fades out; otherwise the map's own, as before.
+pub(super) fn opening_theme(own: Option<&'static str>, fading: bool, map: &'static str, exists: &dyn Fn(&str) -> bool) -> &'static str {
+    let pick = |t: &'static str| if exists(t) { t } else { NO_SONG };
+    match (own, fading) {
+        (Some(t), _) => pick(t),
+        (None, true) => pick("song-292"),
+        (None, false) => map,
+    }
 }
 
 /// No song at all: the silence FireRed makes under the catch's fanfare.
@@ -141,6 +161,7 @@ pub(super) fn update(
     director: Res<super::battle_director::Director>,
     evolution: Res<super::evolution_screen::Evolution>,
     welcome: Res<super::welcome_screen::WelcomeScreen>,
+    time: Res<Time>,
 ) {
     let song = s.world.map(&s.game.map).music;
     // A battle the director does not direct (the old screen) has no show to wait for: its win starts the music.
@@ -161,12 +182,35 @@ pub(super) fn update(
     }
     // The opening's own songs (FireRed's, by step: Welcome::theme), never the map's under it; a file Setup has not made is
     // silence, not Pallet Town's song.
-    if let Some(w) = welcome.welcome.as_ref() {
-        let own = w.theme();
-        if music.asked.last() != Some(&own) {
-            music.asked.push(own);
+    let own = welcome.welcome.as_ref().map(|w| (w.theme(), w.guide_only));
+    match own {
+        Some((t, guide)) => {
+            if music.asked.last() != Some(&t) {
+                music.asked.push(t);
+            }
+            music.opening = Some(guide);
+            music.tail = None;
         }
-        theme = if music.base.join("music").join(format!("{own}.wav")).exists() { own } else { NO_SONG };
+        None => {
+            // A new game's opening has just ended: OAK's song goes on and fades out (the guide read again leaves no tail).
+            if music.opening == Some(false) {
+                music.tail = Some(OAK_FADE_FRAMES);
+            }
+            music.opening = None;
+        }
+    }
+    if let Some(left) = music.tail {
+        let left = left - time.delta_secs() * 60.;
+        music.tail = (left > 0.).then_some(left);
+    }
+    let fade = music.tail.map_or(1., |l| l / OAK_FADE_FRAMES);
+    sound.sounds.set_music_fade(fade);
+    {
+        let base = music.base.clone();
+        let exists = |t: &str| base.join("music").join(format!("{t}.wav")).exists();
+        if own.is_some() || music.tail.is_some() {
+            theme = opening_theme(own.map(|o| o.0), music.tail.is_some(), theme, &exists);
+        }
     }
     music.wanted = Some(theme);
     if theme == NO_SONG {
@@ -346,3 +390,33 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod opening_tests {
+    use super::*;
+
+    const ALL: &dyn Fn(&str) -> bool = &|_| true;
+
+    /// The guide read again from OPTION gives the map's song back when it is closed, and takes none of its own from a file
+    /// Setup has not made.
+    #[test]
+    fn the_guide_from_option_gives_the_maps_song_back() {
+        assert_eq!(opening_theme(Some("new_game_instruct"), false, "song-300", ALL), "new_game_instruct");
+        assert_eq!(opening_theme(None, false, "song-300", ALL), "song-300");
+        assert_eq!(opening_theme(Some("new_game_instruct"), false, "song-300", &|t| t != "new_game_instruct"), NO_SONG);
+    }
+
+    /// OAK's song goes on and fades after the opening, and then the bedroom's own song plays: the map a NEW GAME starts in,
+    /// by its own number (never Pallet Town's for want of a file).
+    #[test]
+    fn the_opening_ends_in_the_bedrooms_song() {
+        let world = firered_native_prototype::World::load(std::path::Path::new("data/world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(std::path::Path::new("data/intro.json")).unwrap();
+        let (room, _) = intro.start_in(&world).unwrap();
+        let bedroom = map_song(world.map(&room).music);
+        assert_eq!(opening_theme(None, true, bedroom, ALL), "song-292", "OAK's song fades first");
+        assert_eq!(opening_theme(None, true, bedroom, &|_| false), NO_SONG, "a missing file is silence");
+        assert_eq!(opening_theme(None, false, bedroom, ALL), bedroom);
+        assert!(MAP_SONGS.iter().any(|(n, _)| *n == world.map(&room).music), "the bedroom's song is rendered by Setup");
+    }
+}

@@ -70,9 +70,10 @@ enum Stage {
     Done,
 }
 
-/// How long the exit jingle plays before OAK: the fade of Task_PikachuIntro (24 steps) and the wait before OAK's scene (80),
-/// in sixtieths of a second.
-pub const EXIT_FRAMES: u32 = 100;
+/// How long the exit holds before OAK (oak_speech.c Task_PikachuIntro_*): the page fades for 24 frames, the screen fades to black
+/// in 16 steps of 2 frames (32), and OAK's scene waits 80 more: 136 sixtieths of a second, longer than the 2.01 s exit jingle, which
+/// is heard whole.
+pub const EXIT_FRAMES: u32 = 24 + 32 + 80;
 
 const ADVENTURE: [&str; 3] = ["gPikachuIntro_Text_Page1", "gPikachuIntro_Text_Page2", "gPikachuIntro_Text_Page3"];
 const OAK: [&str; 5] = [

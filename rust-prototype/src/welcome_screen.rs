@@ -60,8 +60,8 @@ pub(super) struct WelcomeScreen {
 #[derive(Component, Clone, Copy)]
 pub(super) struct Answer(usize);
 
-/// A figure drawn on the stage (a person's or a Pokémon's picture, or its stand-in): the hidden run counts these on screen,
-/// not a table, to know that a page that shows a figure shows it.
+/// A figure drawn on the stage from its own model (a person's or a Pokémon's picture): the hidden run counts these on screen,
+/// not a table, to know that a page that shows a figure shows it. A stand-in (a letter disc, the ROM's picture) is not one.
 #[derive(Component)]
 pub(super) struct StageFigure;
 
@@ -104,6 +104,14 @@ impl WelcomeScreen {
         }
         let key = |graphics: &str| firered_native_prototype::people_models::model_key_in(graphics, |k| catalog.is_some_and(|c| c.has(k)));
         [key("OBJ_EVENT_GFX_PROF_OAK"), key("OBJ_EVENT_GFX_BLUE")].into_iter().flatten().map(str::to_string).chain([NIDORAN_F.to_string(), PIKACHU.to_string()]).collect()
+    }
+    /// The model keys of the figures the page shows now (the person, the Pokémon): the hidden run expects a drawn figure for
+    /// each that is in the game's models.
+    pub fn shown_keys(&self, catalog: Option<&Catalog>) -> Vec<&'static str> {
+        let Some(w) = &self.welcome else { return vec![] };
+        let person = w.figure().and_then(|f| Self::figure_key(f, catalog));
+        let mon = if w.pikachu_shown() { Some(PIKACHU) } else if w.nidoran_shown() { Some(NIDORAN_F) } else { None };
+        person.into_iter().chain(mon).collect()
     }
     /// The model key of who stands on the stage (Welcome::figure).
     fn figure_key(figure: Figure, catalog: Option<&Catalog>) -> Option<&'static str> {
@@ -353,8 +361,11 @@ fn stage(root: &mut ChildSpawnerCommands, kit: &Kit, view: (f32, f32), person: (
     if person.0.is_none() {
         // No person on the stage: the Pokémon alone fills its frame, as the choosing scene shows it (Y-15).
         if let Some(picture) = mon.1 {
-            root.spawn((Node { position_type: PositionType::Absolute, width: percent(100.), top: px(t::COLUMN_TOP), justify_content: JustifyContent::Center, ..default() }, StageFigure))
-                .with_children(|row| parts::big_disc(row, kit, Some(picture)));
+            let mut row = root.spawn(Node { position_type: PositionType::Absolute, width: percent(100.), top: px(t::COLUMN_TOP), justify_content: JustifyContent::Center, ..default() });
+            if matches!(picture, Portrait::Model(_)) {
+                row.insert(StageFigure);
+            }
+            row.with_children(|row| parts::big_disc(row, kit, Some(picture)));
         }
         return;
     }
@@ -396,12 +407,11 @@ fn figure(root: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, st: &s
                 Node { position_type: PositionType::Absolute, left: px(st.foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() },
                 BackgroundColor(t::LETTER_DISC),
                 BorderRadius::all(px(height / 2.)),
-                StageFigure,
             ))
             .with_child(kit.text(t::Type { bold: true, size: height * 0.6 }, ch.to_string(), t::LETTER_INK));
         }
         (Portrait::Battle(img) | Portrait::Item(img) | Portrait::Model(img), _) => {
-            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(st.foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), ..default() }, StageFigure));
+            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(st.foot_x - height / 2.), top: px(ground - height), width: px(height), height: px(height), ..default() }));
         }
     }
 }

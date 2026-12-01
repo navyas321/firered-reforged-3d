@@ -2,8 +2,10 @@
 //! blue screen with a darker bar at the top carrying the title at the left and "A NEXT" at the right, the text in windows
 //! on the blue, and a picture of the buttons beside it. The picture is the player's own device drawn with the game's own
 //! shapes (no download): an Xbox or a PlayStation controller by what is in his hands, the keyboard and mouse when there is
-//! none; the buttons of the page are lit on it. The words are `controls_guide.rs`'s table, FireRed's where it has them.
+//! none; the buttons of the page are lit on it. The words are `controls_guide.rs`'s table, FireRed's where it has them;
+//! the keys and buttons are `bindings.rs`'s, the game's own.
 //! Used by the welcome (`welcome_screen.rs`) and by OPTION's HELP, which opens the same pages again.
+use super::bindings::{self, Pad as Way};
 use super::gamepad::{Pad, Style, button_name};
 use super::ui_parts::{self as parts, Kit};
 use super::ui_tokens as t;
@@ -45,35 +47,21 @@ fn pad_name(d: Device, b: Gb) -> &'static str {
     button_name(if d == Device::PlayStation { Style::PlayStation } else { Style::Xbox }, b)
 }
 
-/// What the player presses for a role on this device, in the words the bars use.
+/// What the player presses for a role on this device: from the game's own binding of it (`bindings::GUIDE`); "—" for what is
+/// not built yet (no button is promised).
 pub(super) fn button(role: Role, d: Device) -> String {
-    use Device::Keyboard;
-    let n = |b: Gb| pad_name(d, b);
-    match (role, d == Keyboard) {
-        (Role::Move, true) => "Arrows / WASD".into(),
-        (Role::Move, false) => format!("{} / Left stick", n(Gb::DPadUp)),
-        (Role::A, true) => super::prompt_keys::OK.into(),
-        (Role::A, false) => n(Gb::South).into(),
-        (Role::B, true) => super::prompt_keys::BACK.into(),
-        (Role::B, false) => n(Gb::East).into(),
-        (Role::Run, true) => "Hold Shift".into(),
-        (Role::Run, false) => format!("Hold {}", n(Gb::East)),
-        (Role::Menu, true) => "Enter".into(),
-        (Role::Menu, false) => n(Gb::Start).into(),
-        (Role::Camera, true) => "Mouse".into(),
-        (Role::Camera, false) => "Right stick".into(),
-        (Role::Tabs, true) => "Q / E".into(),
-        (Role::Tabs, false) => format!("{} / {}", n(Gb::LeftTrigger), n(Gb::RightTrigger)),
-        (Role::BattleMoves, true) => "1 2 3 4".into(),
-        (Role::BattleMoves, false) => format!("{} {} {} {}", n(Gb::South), n(Gb::East), n(Gb::West), n(Gb::North)),
-        (Role::BattleBallRun, true) => "C ball, 5 run".into(),
-        (Role::BattleBallRun, false) => format!("{} ball, {} run", n(super::gamepad::BATTLE_BALL_BUTTON), n(super::gamepad::BATTLE_RUN_BUTTON)),
-        (Role::Fullscreen, true) => "F".into(),
-        (Role::Fullscreen, false) => format!("Hold {}", n(Gb::Select)),
-        (Role::Select, true) => "—".into(),
-        (Role::Select, false) => n(Gb::Select).into(),
-        // Not built: no button is promised.
-        (Role::Ride | Role::Fly | Role::TownMap, _) => "—".into(),
+    let Some(b) = bindings::of(role) else { return "—".into() };
+    if d == Device::Keyboard {
+        let keys = bindings::keys_label(b.keys);
+        return if role == Role::Run { format!("Hold {keys}") } else { keys };
+    }
+    let n = |button: Gb| pad_name(d, button);
+    match b.pad {
+        Way::Dpad => format!("{} / Left stick", n(Gb::DPadUp)),
+        Way::Buttons(buttons, separator) => buttons.iter().map(|x| n(*x)).collect::<Vec<_>>().join(separator),
+        Way::Hold(x) => format!("Hold {}", n(x)),
+        Way::Tap(x) => format!("Tap {}", n(x)),
+        Way::Words(words) => words.into(),
     }
 }
 
@@ -102,14 +90,14 @@ pub(super) fn controller(root: &mut ChildSpawnerCommands, kit: &Kit, d: Device, 
     let on = |roles: &[Role]| roles.iter().any(|r| lit.contains(r));
     let colour = |l: bool| if l { LIT } else { KEY };
     let ink = |l: bool| if l { LIT_INK } else { t::INK_SOFT };
-    root.spawn(Node { width: px(400.), height: px(200.), ..default() }).with_children(|b| match d {
+    root.spawn(Node { width: px(420.), height: px(240.), ..default() }).with_children(|b| match d {
         Device::Keyboard => {
             let cap = |b: &mut ChildSpawnerCommands, at: (f32, f32, f32, f32), label: &str, l: bool| shape(b, kit, at, 6., colour(l), Some((label, ink(l))));
             let wasd = on(&[Role::Move]);
-            for (x, y, s) in [(10., 8., "Q"), (110., 8., "E")] {
-                cap(b, (x, y, 44., 38.), s, on(&[Role::Tabs]));
-            }
+            let turn = on(&[Role::Tabs, Role::CameraTurn]);
+            cap(b, (10., 8., 44., 38.), "Q", turn);
             cap(b, (60., 8., 44., 38.), "W", wasd);
+            cap(b, (110., 8., 44., 38.), "E", turn);
             for (x, s) in [(10., "A"), (60., "S"), (110., "D")] {
                 cap(b, (x, 52., 44., 38.), s, wasd);
             }
@@ -117,41 +105,50 @@ pub(super) fn controller(root: &mut ChildSpawnerCommands, kit: &Kit, d: Device, 
             cap(b, (184., 52., 44., 38.), "Left", wasd);
             cap(b, (230., 52., 44., 38.), "Down", wasd);
             cap(b, (276., 52., 44., 38.), "Right", wasd);
-            shape(b, kit, (330., 8., 56., 84.), 28., colour(on(&[Role::Camera])), Some(("Mouse", ink(on(&[Role::Camera])))));
+            shape(b, kit, (340., 8., 62., 84.), 30., colour(on(&[Role::Camera])), Some(("Mouse", ink(on(&[Role::Camera])))));
             cap(b, (10., 100., 150., 38.), "Shift", on(&[Role::B, Role::Run]));
             cap(b, (170., 100., 150., 38.), "Space", on(&[Role::A]));
-            cap(b, (330., 100., 56., 38.), "Enter", on(&[Role::Menu]));
-            cap(b, (10., 146., 60., 38.), "Esc", on(&[Role::B]));
-            cap(b, (80., 146., 44., 38.), "F", on(&[Role::Fullscreen]));
-            cap(b, (134., 146., 90., 38.), "1 2 3 4", on(&[Role::BattleMoves]));
-            cap(b, (234., 146., 44., 38.), "C", on(&[Role::BattleBallRun]));
-            cap(b, (288., 146., 44., 38.), "5", on(&[Role::BattleBallRun]));
+            cap(b, (330., 100., 72., 38.), "Enter", on(&[Role::Menu]));
+            cap(b, (10., 146., 50., 38.), "Esc", on(&[Role::B]));
+            cap(b, (70., 146., 90., 38.), "1 2 3 4", on(&[Role::BattleMoves]));
+            cap(b, (170., 146., 44., 38.), "5", on(&[Role::BattleRun]));
+            cap(b, (220., 146., 44., 38.), "6", on(&[Role::BattleTeam]));
+            cap(b, (270., 146., 44., 38.), "7", on(&[Role::BattleBag]));
+            cap(b, (320., 146., 44., 38.), "C", on(&[Role::BattleBall]));
+            let row = [("Tab", Role::Option), ("T", Role::Team), ("R", Role::CameraReset), ("Z", Role::GameSpeed), ("F1", Role::TextBox), ("F5", Role::Save), ("F11", Role::Fullscreen), ("F12", Role::Fullscreen)];
+            for (i, (label, role)) in row.into_iter().enumerate() {
+                cap(b, (10. + 50. * i as f32, 192., 44., 38.), label, on(&[role]));
+            }
         }
         Device::Xbox | Device::PlayStation => {
             let ps = d == Device::PlayStation;
-            let o = 30.;
-            shape(b, kit, (o, 26., 340., 150.), 70., BODY, None);
+            let o = 40.;
+            shape(b, kit, (o, 36., 340., 170.), 76., BODY, None);
             let (lb, rb) = (pad_name(d, Gb::LeftTrigger), pad_name(d, Gb::RightTrigger));
-            let tabs = on(&[Role::Tabs]);
-            shape(b, kit, (o + 24., 4., 92., 24.), 10., colour(tabs || on(&[Role::BattleBallRun])), Some((lb, ink(tabs || on(&[Role::BattleBallRun])))));
-            shape(b, kit, (o + 224., 4., 92., 24.), 10., colour(tabs || on(&[Role::BattleBallRun])), Some((rb, ink(tabs || on(&[Role::BattleBallRun])))));
+            let turn = on(&[Role::Tabs, Role::CameraTurn]);
+            let (lt, rt) = (pad_name(d, Gb::LeftTrigger2), pad_name(d, Gb::RightTrigger2));
+            shape(b, kit, (o + 24., 12., 92., 24.), 10., colour(turn || on(&[Role::BattleRun])), Some((lb, ink(turn || on(&[Role::BattleRun])))));
+            shape(b, kit, (o + 224., 12., 92., 24.), 10., colour(turn || on(&[Role::BattleBall])), Some((rb, ink(turn || on(&[Role::BattleBall])))));
+            shape(b, kit, (o + 124., 8., 44., 24.), 10., colour(on(&[Role::BattleBag])), Some((lt, ink(on(&[Role::BattleBag])))));
+            shape(b, kit, (o + 172., 8., 44., 24.), 10., colour(on(&[Role::BattleTeam])), Some((rt, ink(on(&[Role::BattleTeam])))));
             let mv = on(&[Role::Move]);
-            shape(b, kit, (o + 40., 44., 52., 52.), 26., colour(mv), Some(("L", ink(mv))));
-            shape(b, kit, (o + 56., 108., 52., 16.), 4., colour(mv), None);
-            shape(b, kit, (o + 74., 90., 16., 52.), 4., colour(mv), None);
-            let cam = on(&[Role::Camera]);
-            shape(b, kit, (o + 178., 108., 52., 52.), 26., colour(cam), Some(("R", ink(cam))));
+            let ls = mv || on(&[Role::GameSpeed]);
+            shape(b, kit, (o + 40., 54., 52., 52.), 26., colour(ls), Some(("L", ink(ls))));
+            shape(b, kit, (o + 56., 120., 52., 16.), 4., colour(mv), None);
+            shape(b, kit, (o + 74., 102., 16., 52.), 4., colour(mv), None);
+            let cam = on(&[Role::Camera, Role::CameraReset]);
+            shape(b, kit, (o + 178., 120., 52., 52.), 26., colour(cam), Some(("R", ink(cam))));
             let moves = on(&[Role::BattleMoves]);
             let face = |b: &mut ChildSpawnerCommands, at: (f32, f32), button: Gb, l: bool| {
                 let label = if ps { ["Tri", "Sq", "O", "X"][[Gb::North, Gb::West, Gb::East, Gb::South].iter().position(|x| *x == button).unwrap_or(0)] } else { pad_name(d, button) };
                 shape(b, kit, (o + at.0, at.1, 32., 32.), 16., colour(l), Some((label, ink(l))));
             };
-            face(b, (248., 40.), Gb::North, moves);
-            face(b, (216., 72.), Gb::West, moves);
-            face(b, (280., 72.), Gb::East, moves || on(&[Role::B, Role::Run]));
-            face(b, (248., 104.), Gb::South, moves || on(&[Role::A]));
-            shape(b, kit, (o + 196., 62., 30., 14., ), 7., colour(on(&[Role::Menu])), None);
-            shape(b, kit, (o + 112., 62., 30., 14.), 7., colour(on(&[Role::Fullscreen])), None);
+            face(b, (248., 50.), Gb::North, moves);
+            face(b, (216., 82.), Gb::West, moves || on(&[Role::Team]));
+            face(b, (280., 82.), Gb::East, moves || on(&[Role::B, Role::Run]));
+            face(b, (248., 114.), Gb::South, moves || on(&[Role::A]));
+            shape(b, kit, (o + 196., 72., 30., 14.), 7., colour(on(&[Role::Menu])), None);
+            shape(b, kit, (o + 112., 72., 30., 14.), 7., colour(on(&[Role::Fullscreen, Role::TextBox])), None);
         }
     });
 }
@@ -204,24 +201,26 @@ pub(super) fn page(root: &mut ChildSpawnerCommands, kit: &Kit, intro: &Intro, pa
 mod tests {
     use super::*;
 
-    /// Every role of the game has a name on each of the three devices, and a role that works never shows the dash a
-    /// role not built yet may show.
+    /// Every role that works has a name on each of the three devices from the game's own binding; a role not built yet shows
+    /// the dash and no button.
     #[test]
-    fn every_control_is_named_on_every_device() {
+    fn every_control_is_named_on_every_device_from_its_binding() {
         for d in [Device::Xbox, Device::PlayStation, Device::Keyboard] {
             for role in guide::roles() {
                 let name = button(role, d);
-                assert!(!name.is_empty() && !name.contains('?'), "{role:?} on {d:?}: {name}");
                 let works = guide::PAGES.iter().flat_map(|p| p.controls).any(|c| c.role == role && !c.soon);
-                if works {
-                    assert_ne!(name, "—", "{role:?} works on {d:?}");
-                }
+                assert!(!name.is_empty() && !name.contains('?'), "{role:?} on {d:?}: {name}");
+                assert_eq!(works, bindings::of(role).is_some(), "{role:?}: a role that works has a binding, one that does not has none");
+                assert_eq!(name == "—", !works, "{role:?} on {d:?}: {name}");
             }
         }
-        // The pages' buttons are the bars' buttons: A and B are the prompt bars' own words.
         assert_eq!(button(Role::A, Device::Keyboard), super::super::prompt_keys::OK);
         assert_eq!(button(Role::A, Device::PlayStation), "Cross");
         assert_eq!(button(Role::Tabs, Device::Xbox), "LB / RB");
-        assert_eq!(button(Role::BattleBallRun, Device::Xbox), "RB ball, LB run");
+        assert_eq!(button(Role::BattleBall, Device::Xbox), "RB");
+        assert_eq!(button(Role::BattleRun, Device::Xbox), "LB");
+        assert_eq!(button(Role::Fullscreen, Device::Keyboard), "F11, F12 or Alt + Enter");
+        assert_eq!(button(Role::GameSpeed, Device::PlayStation), "Hold L3");
+        assert_eq!(button(Role::CameraReset, Device::Xbox), "RS");
     }
 }

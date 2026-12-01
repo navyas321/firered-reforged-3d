@@ -1,13 +1,13 @@
 //! The controls guide (BL-3250, 0.10.5): every control of the game, on pages in FireRed's order. FireRed's own guide
 //! (oak_speech.c `ControlsGuide_*`, data/text/new_game_intro.inc) is three pages: page 1 says "The various buttons will
 //! be explained in the order of their importance."; page 2 is the D-pad, A and B; page 3 is START, SELECT and L / R.
-//! This game keeps those three pages with FireRed's words, then adds two in the same plain style for what FireRed's
-//! GBA has no button for (the camera, the shoulder buttons' tabs, the battle's buttons, fullscreen) and for what is
-//! not built yet (marked "soon", never shown as if it worked).
+//! This game keeps those three pages with FireRed's words, then adds pages in the same plain style for what FireRed's GBA
+//! has no button for (the field's extra keys, the camera and the screen, the battle's buttons) and for what is not built
+//! yet (marked "soon", never shown as if it worked).
 //!
-//! The table here is the one source: which role a line is about, its words (FireRed's by label, or ours), and whether it
-//! works yet. The screens name each role's button for the device in use (`welcome_screen.rs`), the keyboard's, an Xbox
-//! or a PlayStation controller's, so a page can never name a button that does something else.
+//! The table here is the words and the order: which role a line is about, its words, and whether it works yet. The keys
+//! and buttons a role is on are NOT here: they come from the game's own bindings (`bindings.rs`, checked against
+//! `controller_routes.rs`), so a page can never name a button that does something else.
 
 /// What a line of the guide is about: a thing the player does, whatever button it is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,17 +20,34 @@ pub enum Role {
     Run,
     /// The menu: START.
     Menu,
+    /// OPTION.
+    Option,
+    /// Saving from the keyboard.
+    Save,
+    /// Hiding and showing the text box.
+    TextBox,
+    /// The team screen.
+    Team,
     /// SELECT: FireRed's registered item (not built yet).
     Select,
     /// The camera: the right stick or the mouse.
     Camera,
+    /// The shoulder buttons turn the camera in the field.
+    CameraTurn,
+    /// The right stick clicked in: the camera back behind the player.
+    CameraReset,
+    /// The left stick held in: the game's speed.
+    GameSpeed,
     /// The shoulder buttons change a screen's tab, pocket or box.
     Tabs,
     /// The battle's four moves.
     BattleMoves,
-    /// The battle's ball and run.
-    BattleBallRun,
-    /// Fullscreen: a long press of the controller's View, or F.
+    BattleBall,
+    BattleRun,
+    /// The battle's POKéMON (the team chooser) and BAG.
+    BattleTeam,
+    BattleBag,
+    /// Fullscreen.
     Fullscreen,
     /// Riding the BICYCLE (not built yet).
     Ride,
@@ -73,12 +90,8 @@ const fn soon(role: Role, words: Words) -> Control {
     Control { role, words, soon: true }
 }
 
-pub const PAGES: [Page; 5] = [
-    Page {
-        title: "CONTROLS",
-        intro: Some(Words::FireRed("gControlsGuide_Text_Intro")),
-        controls: &[],
-    },
+pub const PAGES: [Page; 7] = [
+    Page { title: "CONTROLS", intro: Some(Words::FireRed("gControlsGuide_Text_Intro")), controls: &[] },
     Page {
         title: "CONTROLS",
         intro: None,
@@ -99,13 +112,35 @@ pub const PAGES: [Page; 5] = [
         ],
     },
     Page {
-        title: "ALSO IN THIS GAME",
+        title: "IN THE FIELD",
+        intro: None,
+        controls: &[
+            c(Role::Team, Words::Own("Opens the POKéMON screen with your team.")),
+            c(Role::Option, Words::Own("Opens OPTION from the field. On a controller, MENU leads to it.")),
+            c(Role::Save, Words::Own("Saves at once. On a controller, SAVE is in the MENU.")),
+            c(Role::TextBox, Words::Own("Hides the text box, or shows it again.")),
+        ],
+    },
+    Page {
+        title: "THE CAMERA AND THE SCREEN",
         intro: None,
         controls: &[
             c(Role::Camera, Words::Own("Looks around. Off in OPTION: a fixed camera above.")),
-            c(Role::BattleMoves, Words::Own("In a battle: picks the move in that place of the list.")),
-            c(Role::BattleBallRun, Words::Own("In a battle: throws a POKé BALL, and runs from a wild POKéMON.")),
+            c(Role::CameraTurn, Words::Own("Turns the camera round you in the field.")),
+            c(Role::CameraReset, Words::Own("Puts the camera back behind you.")),
+            c(Role::GameSpeed, Words::Own("Held in for half a second, it changes the game's speed. Battles go faster too.")),
             c(Role::Fullscreen, Words::Own("Fills the screen, or goes back to a window.")),
+        ],
+    },
+    Page {
+        title: "IN A BATTLE",
+        intro: None,
+        controls: &[
+            c(Role::BattleMoves, Words::Own("Picks the move in that place of the list.")),
+            c(Role::BattleBall, Words::Own("Throws the selected POKé BALL.")),
+            c(Role::BattleRun, Words::Own("Runs from a wild POKéMON.")),
+            c(Role::BattleTeam, Words::Own("Opens your team to send in another POKéMON.")),
+            c(Role::BattleBag, Words::Own("Opens the BAG.")),
         ],
     },
     Page {
@@ -125,7 +160,7 @@ pub fn lit(page: usize) -> Vec<Role> {
     let p = &PAGES[page.min(PAGES.len() - 1)];
     let mut roles: Vec<Role> = p.controls.iter().filter(|c| !c.soon).map(|c| c.role).collect();
     if page == 0 {
-        // FireRed's first page is the overview: every button that works.
+        // FireRed's first page is the overview: every button that works in the field.
         roles = vec![Role::Move, Role::A, Role::B, Role::Menu, Role::Tabs];
     }
     if roles.contains(&Role::B) {
@@ -135,14 +170,12 @@ pub fn lit(page: usize) -> Vec<Role> {
     roles
 }
 
-/// Every role of the game, once each: the controls the guide must name.
+/// Every role of the game that works, once each: the controls the guide must name.
 pub fn roles() -> Vec<Role> {
-    let mut all: Vec<Role> = PAGES.iter().flat_map(|p| p.controls.iter().map(|c| c.role)).collect();
-    all.extend([Role::Move, Role::A, Role::B, Role::Run, Role::Menu, Role::Camera, Role::Tabs]);
     let mut seen = Vec::new();
-    for r in all {
-        if !seen.contains(&r) {
-            seen.push(r);
+    for c in PAGES.iter().flat_map(|p| p.controls) {
+        if !seen.contains(&c.role) {
+            seen.push(c.role);
         }
     }
     seen
@@ -167,15 +200,13 @@ mod tests {
             let all: Vec<&Control> = PAGES.iter().flat_map(|p| p.controls).filter(|c| c.role == role).collect();
             assert!(!all.is_empty() && all.iter().all(|c| c.soon), "{role:?} is not built yet");
         }
-        for role in [Role::Move, Role::A, Role::B, Role::Run, Role::Menu, Role::Camera, Role::Tabs, Role::BattleMoves, Role::BattleBallRun, Role::Fullscreen] {
-            assert!(PAGES.iter().flat_map(|p| p.controls).any(|c| c.role == role && !c.soon), "{role:?} works and is on a page");
-        }
     }
 
     /// Nothing that is soon is lit on the drawing of the controller; the first page lights the main buttons.
     #[test]
     fn only_what_works_is_lit() {
-        assert!(!lit(4).iter().any(|r| matches!(r, Role::Ride | Role::Fly | Role::TownMap | Role::Select)));
+        let last = PAGES.len() - 1;
+        assert!(!lit(last).iter().any(|r| matches!(r, Role::Ride | Role::Fly | Role::TownMap | Role::Select)));
         assert!(lit(0).contains(&Role::A) && lit(1).contains(&Role::Run));
     }
 }

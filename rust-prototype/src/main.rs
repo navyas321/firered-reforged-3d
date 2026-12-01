@@ -77,6 +77,7 @@ mod mon_pic;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
 mod welcome;
 mod stage_scale;
+mod bindings;
 mod controls_screen;
 mod welcome_screen;
 mod option_screen;
