@@ -7652,9 +7652,13 @@ mod tests {
         assert!(b.log.iter().any(|l| l == "BULBASAUR whipped up a whirlwind!"), "{:?}", b.log);
         assert_eq!((b.mons[0].pp[0], b.mons[1].hp), (pp - 1, hp), "{:?}", b.log);
         assert_ne!(b.mons[0].status2 & (1 << 12), 0);
+        // The look's rule (0.11.0 L1): the first turn's animation event says it is the charge.
+        let razor = |charging: bool| b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, charging: c, plays: true, side: 0, .. } if move_id == "MOVE_RAZOR_WIND" && *c == charging));
+        assert!(razor(true) && !razor(false), "{:?}", b.show_events());
         // Next turn the player picks GROWL; RAZOR WIND comes instead, with no PP spent.
         b.play(&d2, 1).unwrap();
         assert!(b.log.iter().any(|l| l == "BULBASAUR used RAZOR WIND!"), "{:?}", b.log);
+        assert!(b.show_events().iter().any(|e| matches!(e, crate::show::ShowEvent::AttackAnimation { move_id, charging: false, plays: true, side: 0, .. } if move_id == "MOVE_RAZOR_WIND")), "{:?}", b.show_events());
         assert!(!b.log.iter().any(|l| l.contains("BULBASAUR used GROWL")), "{:?}", b.log);
         assert_eq!((b.mons[0].pp[0], b.mons[0].pp[1]), (pp - 1, all.moves["MOVE_GROWL"].pp as u8));
         assert_eq!(b.mons[0].status2 & (1 << 12), 0);
