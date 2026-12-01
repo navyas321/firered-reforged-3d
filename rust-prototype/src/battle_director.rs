@@ -20,8 +20,8 @@
 //!   rocks once per shake the formula gave (0 to 3), then bursts open with FireRed's line for that count
 //!   and the battle goes on, or clicks shut: "Gotcha! PIDGEY was caught!", "PIDGEY was added to your
 //!   team." (or "... was sent to the PC."), and the battle returns.
-//! - Confirm (Space or Enter; A on a controller) skips the current line; holding it runs through. Game
-//!   speed (2x, 4x) speeds the beats up. After the return, movement waits for the fade and keys held
+//! - Confirm (Space or Enter; A on a controller) passes a waiting page or a text-only line; no animation beat is passed or
+//!   hurried by a press or a held button (D-462). Game speed (2x, 4x) speeds the beats up. After the return, movement waits for the fade and keys held
 //!   during the battle do not carry over as a step.
 use firered_native_prototype::sound::CryMode;
 use super::{Preferences, battle_screen};
@@ -436,8 +436,6 @@ pub(super) fn line_secs(line: &str) -> f32 {
     (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
 }
 const RETURN_FADE_SECS: f32 = 0.3;
-/// Holding confirm runs through the lines, each shown at least this long.
-const HELD_LINE_SECS: f32 = 0.12;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
 /// 626-700): FireRed's own strings gText_ForPetesSake, gText_TheTrainerThat and gText_TryBattling (battle_message.c
@@ -665,6 +663,8 @@ pub(super) struct Player {
     /// send-out while it plays (the stage poses the clip at them, so the hand and the ball agree).
     pub throw_serial: [u32; 2],
     pub throw_t: [Option<f32>; 2],
+    /// The last step's input time and the speed factor the beat took (for the hidden runs' beat log): always 1 for the factor.
+    pub last_step: (f32, f32),
     /// The foe's trainer has been beaten (its defeat line was reached): it slumps.
     pub beaten: bool,
     /// The opening's piece being played and how far into it (0 to 1): what the full-window effect draws.
@@ -727,6 +727,10 @@ impl Player {
         *self = Self::default();
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
         self.queue.extend(beats);
+    }
+    /// The name of the beat being played (the hidden runs' beat log).
+    pub fn beat_name(&self) -> String {
+        self.current.as_ref().map_or_else(|| "none".to_string(), |b| format!("{b:?}").split(|c| c == '(' || c == ' ' || c == '{').next().unwrap_or("").to_string())
     }
     /// What the full-window effect draws now, if anything.
     pub fn fx_params(&self) -> Option<FxParams> {
@@ -859,7 +863,7 @@ impl Player {
             self.throw_t[side] = None;
         }
     }
-    /// A send-out cut short (a press, a held button): the ball's sound and the cry still come, and the Pokemon stands.
+    /// A send-out that ends: the ball's sound and the cry still come, and the Pokemon stands.
     fn finish_send_out(&mut self, side: usize) {
         let total = self.send_out_secs(side);
         if self.t < total {
@@ -946,6 +950,9 @@ impl Player {
     /// from outside (`chosen`).
     pub fn step(&mut self, dt: f32, confirm: bool, held: bool) -> Option<Cue> {
         let mut cue = None;
+        // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster, and a press
+        // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
+        let _ = held;
         for (left, ask) in std::mem::take(&mut self.later) {
             if left - dt <= 0. {
                 self.sounds.push(ask);
@@ -977,6 +984,10 @@ impl Player {
                         self.pose = false;
                     }
                 }
+                Some(Beat::Throw(_)) => {
+                    // A catch's throw is RED's own Throw clip: the same path as a send-out's.
+                    self.throw_serial[0] = self.throw_serial[0].wrapping_add(1);
+                }
                 Some(Beat::SendOut(b, ball)) => {
                     let side = b.side;
                     self.throw_serial[side] = self.throw_serial[side].wrapping_add(1);
@@ -996,9 +1007,9 @@ impl Player {
         };
         self.fx = None;
         let was_looking = self.look.take().is_some();
-        // Holding confirm also hurries the flashes, the fades and the bars (design A5 test 4: under 0.7 s held).
-        let speedup = if held { match beat { Beat::Fx(_) => 2., Beat::Bar { .. } | Beat::Wait(_) | Beat::SendOut(..) => 4., _ => 1. } } else { 1. };
+        let speedup = 1.;
         let before = self.t;
+        self.last_step = (dt, speedup);
         self.t += dt * speedup;
         let done = match &beat {
             Beat::Fx(fx) => {
@@ -1035,38 +1046,49 @@ impl Player {
                         self.view = Some(self.send_out_view(1, self.t));
                     }
                 }
-                confirm || (held && self.t >= HELD_LINE_SECS) || self.t >= stay
+                // A press passes a text-only line (a comfort that changes no animation); a send-out's line carries its throw and
+                // runs to its own time whatever is pressed (D-462).
+                (confirm && !matches!(&beat, Beat::LineOut(..))) || self.t >= stay
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
             Beat::Page(_) => confirm,
-            Beat::Wait(secs) => confirm || self.t >= *secs,
+            // A timed wait runs its own time: a beat that carries an animation or a pause is not passed by a press (D-462).
+            Beat::Wait(secs) => self.t >= *secs,
             Beat::Choose => false,
             Beat::Throw(item) => {
                 // AnimTask_ThrowBallSpecial_PlaySfx: SE_BALL_THROW; SpriteCB_ThrowBall_ShrinkMon: SE_BALL_TRADE as the
                 // Pokemon is pulled in; SpriteCB_ThrowBall_Bounce: SE_BALL_BOUNCE_1 as the ball first lands.
-                self.at(before, 0., Ask::Hook("ball.throw"));
-                self.at(before, THROW_SECS - ABSORB_SECS, Ask::Hook("ball.absorb"));
-                self.at(before, THROW_SECS, Ask::Hook("ball.bounce.1"));
+                // The ball is CLOSED in RED's hand until the Throw clip's release frame (`release[0]`), then flies.
+                let lead = self.release[0];
+                self.at(before, lead, Ask::Hook("ball.throw"));
+                self.at(before, lead + THROW_SECS - ABSORB_SECS, Ask::Hook("ball.absorb"));
+                self.at(before, lead + THROW_SECS, Ask::Hook("ball.bounce.1"));
                 self.ball_side = 1;
                 self.ball_from = 0;
-                self.ball_hand = None;
+                self.ball_hand = Some(0);
                 self.ball_item = *item;
                 self.rocks = 0;
-                if self.t < THROW_SECS {
-                    let k = self.t / THROW_SECS;
+                self.throw_t[0] = (self.t < lead + THROW_SECS).then_some(self.t);
+                let flown = self.t - lead;
+                if flown < 0. {
+                    self.ball = Some(Ball::Held);
+                    self.ball_clip = None;
+                    self.inside[1] = 0.;
+                } else if flown < THROW_SECS {
+                    let k = flown / THROW_SECS;
                     self.ball = Some(Ball::Flying(k));
                     // The lid opens on the Pokemon as the ball reaches it, and the Pokemon shrinks into the ball over
                     // the last third of the flight.
-                    self.ball_clip = (self.t > THROW_SECS - ABSORB_SECS).then(|| (BallClip::Absorb, self.t - (THROW_SECS - ABSORB_SECS)));
+                    self.ball_clip = (flown > THROW_SECS - ABSORB_SECS).then(|| (BallClip::Absorb, flown - (THROW_SECS - ABSORB_SECS)));
                     self.inside[1] = ((k - 0.66) / 0.34).clamp(0., 1.);
                 } else {
                     // The ball falls to the ground and settles (its own clip).
                     self.ball = Some(Ball::Resting(0.));
-                    self.ball_clip = Some((BallClip::Fall, (self.t - THROW_SECS).min(FALL_SECS)));
+                    self.ball_clip = Some((BallClip::Fall, (flown - THROW_SECS).min(FALL_SECS)));
                     self.inside[1] = 1.;
                 }
-                self.t >= THROW_SECS + FALL_SECS
+                self.t >= lead + THROW_SECS + FALL_SECS
             }
             Beat::Rock => {
                 // SpriteCB_ThrowBall_InitShake / DoShake: SE_BALL at each shake.
@@ -1969,10 +1991,36 @@ mod tests {
         assert!(own_held && !foe_ball);
     }
 
-    /// Holding the button hurries a switch's or a replacement's send-out the way it hurries the bars; a new press does not
-    /// skip it (the Pokemon stands when the ball has opened).
+    /// A press during a send-out's line (its throw) does not shorten it, and a timed wait is not passed by a press (D-462).
     #[test]
-    fn holding_hurries_a_send_out_and_a_press_does_not_skip_it() {
+    fn a_press_does_not_cut_a_send_out_line_or_a_timed_wait() {
+        let secs = |beats: Vec<Beat>, press_at: u32| {
+            let mut p = Player::default();
+            p.begin(beats);
+            p.release = [1.27, 1.27];
+            p.inside = [1., 1.];
+            let mut n = 0;
+            while !p.idle() && n < 10_000 {
+                p.step(1. / 60., n == press_at, false);
+                n += 1;
+            }
+            n
+        };
+        let line = || vec![Beat::LineOut("Go! PIDGEY!".into(), 0)];
+        assert_eq!(secs(line(), 20), secs(line(), u32::MAX), "a press in the throw");
+        let mut p = Player::default();
+        p.begin(vec![Beat::Wait(2.), Beat::Choose]);
+        let mut n = 0;
+        while !p.choosing() && n < 10_000 {
+            p.step(1. / 60., n == 20, false);
+            n += 1;
+        }
+        assert!(n > 110, "a press does not pass a timed wait: {n}");
+    }
+
+    /// A held button changes no beat's length (D-462): a send-out, and a press does not skip it.
+    #[test]
+    fn holding_changes_no_beat_and_a_press_does_not_skip_a_send_out() {
         let mon = BoxMon { side: 0, name: "TWIN".into(), species: "bulbasaur".into(), level: 5, hp: 19, max: 19, status: 0 };
         let steps = |held: bool, press: bool| {
             let mut p = Player::default();
@@ -1987,8 +2035,52 @@ mod tests {
         };
         let (plain, held, pressed) = (steps(false, false), steps(true, false), steps(false, true));
         assert!(plain as f32 / 60. >= 1.27 + FLIGHT_SECS + OPEN_SECS - 0.05, "{plain}");
-        assert!(held * 3 < plain, "held {held} against {plain}");
+        assert_eq!(held, plain, "held changes no beat's length");
         assert_eq!(pressed, plain, "a press does not skip it");
+    }
+
+    /// The experience bar, the wait and a line run at their own pace whatever is held (the run button from the field, A or B).
+    #[test]
+    fn a_held_button_changes_no_beat_s_length_in_a_whole_wild_turn() {
+        let beats = || vec![
+            Beat::Line("Wild PIDGEY fainted!".into()),
+            Beat::ExpFill { side: 0, from: 10, to: 60, max: 100, level_up: false },
+            Beat::Wait(1.),
+            Beat::Choose,
+        ];
+        let secs = |held: bool, press_first: bool| {
+            let mut p = Player::default();
+            p.begin(beats());
+            let mut n = 0;
+            while !p.choosing() && n < 20_000 {
+                p.step(1. / 60., press_first && n == 3, held);
+                n += 1;
+            }
+            n
+        };
+        let plain = secs(false, false);
+        assert_eq!(secs(true, false), plain, "the run button held from the start");
+        assert_eq!(secs(true, true), secs(false, true), "a press passes the line, the rest runs as it does");
+    }
+
+    /// A catch's throw is RED's own throw: the ball stays closed in his hand until the Throw clip's release frame, then flies.
+    #[test]
+    fn a_catch_throw_leaves_the_hand_at_the_release_frame() {
+        let mut p = Player::default();
+        p.begin(vec![Beat::Throw(4), Beat::Choose]);
+        p.release = [1.27, 1.0];
+        let (mut held_until, mut flying_from) = (None, None);
+        for n in 0..300 {
+            p.step(1. / 60., false, false);
+            let t = (n + 1) as f32 / 60.;
+            match p.ball {
+                Some(Ball::Held) => held_until = Some(t),
+                Some(Ball::Flying(_)) if flying_from.is_none() => flying_from = Some(t),
+                _ => {}
+            }
+        }
+        let (held, flying) = (held_until.expect("held in the hand"), flying_from.expect("flies"));
+        assert!(held >= 1.27 - 0.05 && flying <= 1.27 + 0.05 && p.ball_hand == Some(0), "held to {held:.2}, flying from {flying:.2}");
     }
 
     /// FireRed's openings: a trainer's two lines (sText_Trainer1WantsToBattle, sText_Trainer1SentOutPkmn), then
@@ -2066,7 +2158,7 @@ mod tests {
     /// BL-3233, through the director's real path: a trainer's battle plays the rings, the smear and the white over the field
     /// (the stage's camera waits), the wipe with the foe's trainer in its pose, the versus shot with the first line, the close
     /// shot as the second begins, the mid shot as the ball leaves the hand, then the main view as the Pokemon lands. A wild
-    /// battle fades the white off to the main view with no versus shot. Holding hurries the opening and passes no waiting page.
+    /// battle fades the white off to the main view with no versus shot. Holding hurries nothing and passes no waiting page.
     #[test]
     fn a_battle_starts_as_let_s_go_starts_it() {
         let dt = 1. / 60.;
@@ -2120,9 +2212,9 @@ mod tests {
         // Rings 0.7, smear 0.7, white 0.4, wipe 0.5 before the first line.
         assert!((2.3..2.4).contains(&first), "a trainer's opening effects took {first:.2} s");
         let (_, held_views, held_first, _) = run(rick.clone(), true);
-        assert!(held_first * 1.8 < first, "held {held_first:.2} s against {first:.2} s");
-        // A held button hurries the send-out's line as it does today (the Pokemon stands at once), so the close and the mid shots
-        // may go by; the wipe's pose and the versus shot are still shown, and the main view ends it.
+        // A button already down when the battle began hurries nothing: the opening's shots are never hurried.
+        assert!((held_first - first).abs() < 0.1, "held {held_first:.2} s against {first:.2} s");
+        // The send-out's line runs its own time held or not: the wipe's pose and the versus shot are shown, and the main view ends it.
         let held_order: Vec<View> = held_views.iter().map(|(v, ..)| *v).collect();
         assert!(held_order.starts_with(&[View::Pose, View::Versus]) && held_order.last() == Some(&View::Main), "{held_order:?}");
 
@@ -2150,23 +2242,23 @@ mod tests {
         p.step(0.01, false, false); // B starts
         assert_eq!(p.shown, vec!["A", "B"]);
         assert!(!p.choosing());
-        // Holding confirm: each line still shows briefly, then the buttons.
+        // Holding confirm passes nothing: each line stays its own time, then the buttons.
         let mut frames = 0;
         while !p.choosing() {
             p.step(1. / 60., false, true);
             frames += 1;
-            assert!(frames < 120);
+            assert!(frames < 2000);
         }
         assert_eq!(p.shown, vec!["A", "B", "C"]);
-        // The start with confirm held (BL-3233: the opening's effects are hurried, 2.1 s to half of it, not passed).
+        // The start with confirm held: the opening runs its own time (D-462: a held button hurries no beat).
         let mut s = Player::default();
         s.begin(start_beats("Rattata", "Bulbasaur"));
         let mut secs = 0.;
         while !s.choosing() {
-            s.step(1. / 60., true, true);
+            s.step(1. / 60., s.waiting_for_button(), true);
             secs += 1. / 60.;
         }
-        assert!(secs < 1.5, "held start took {secs:.2} s");
+        assert!(secs > 2.0, "a button already down at the start hurries nothing: {secs:.2} s");
     }
 
     #[test]
@@ -2261,7 +2353,7 @@ mod tests {
     }
 
     /// A bar runs at FireRed's pace and the number follows it: 100 HP down to 40 is 60 frames, one HP a frame, and
-    /// holding confirm hurries it.
+    /// holding confirm changes nothing.
     #[test]
     fn a_bar_runs_down_at_firered_s_pace_and_the_number_follows() {
         let mut p = Player::default();
