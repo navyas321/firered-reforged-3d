@@ -28,6 +28,14 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 **Sounds.** Setup makes FireRed's sound effects, fanfares and cries from your own game. The menus have their sounds, and so do the story's scenes: the fanfares, the cries, the nurse's healing jingle.
 
+**Battles you can hear.**
+- **Hits sound as hard as they land.** A super effective hit, a normal one and a not very effective one each have FireRed's own sound; a miss has none.
+- **Pokémon cry.** A wild Pokémon cries as it appears, every Pokémon cries as it comes out of its ball (weaker when it is hurt or has a status), and a fainting Pokémon gives its low cry before it falls.
+- **The Poké Ball has its sounds:** the throw, the pull-in, the landing, each shake, the click, and the burst when a Pokémon breaks out.
+- **Stats and statuses:** the rise and fall of a stat, poison, burn, sleep and freeze, attraction and curse have their sounds, on the side they happen on.
+- **The level-up fanfare** plays before "grew to LV.".
+- **Running away** has its sound, and the low-health beep sounds when your Pokémon's bar turns red.
+
 **Also:**
 - Professor Oak's aides and the POKéDEX rating in Oak's lab.
 - The MAGIKARP seller in Route 4's Pokémon Center; boxes are named BOX1 to BOX14 as in FireRed.
@@ -37,7 +45,7 @@ If Windows says *Windows protected your PC*, click **More info**, then **Run any
 
 **Not yet:**
 - The story after the BOULDERBADGE. A line on Route 3 tells you where it ends for now.
-- Battle sounds and cries.
+- Each move's own sound, the experience bar's sound, and the Poké Ball's later bounces.
 - Choosing which ball to throw, and berries in battle.
 - The starter balls on Oak's table as models.
 - The other rooms from Pallet Town to Route 4, and Let's Go's scenery from Viridian City to Route 4.
