@@ -17,6 +17,9 @@ pub struct Data {
     /// Oak's rating of the POKeDEX (prof_pc.c GetProfOaksRatingMessageByCount), imported: tools/import_field.py.
     #[serde(default)]
     pub rating: Rating,
+    /// The texts this game says differently (own-words.json, own_words.rs), by the address of FireRed's text: the game's line.
+    #[serde(skip)]
+    pub own: HashMap<u32, String>,
 }
 
 /// GetProfOaksRatingMessageByCount's table (prof_pc.c 38-104): the text below each count, the text for all of Kanto but
@@ -69,8 +72,16 @@ pub const VM_SPECIALS: [&str; 10] = [
 ];
 impl Data {
     pub fn source() -> Self {
-        serde_json::from_str(include_str!("../data/field.json"))
-            .expect("Original field script archive")
+        let mut data: Self = serde_json::from_str(include_str!("../data/field.json")).expect("Original field script archive");
+        for row in crate::own_words::table() {
+            let at = data.label(&row.label).unwrap_or_else(|e| panic!("own-words.json: {e}"));
+            data.own.insert(at, row.line);
+        }
+        data
+    }
+    /// The game's own line for FireRed's text at `address`, when the table has one (OW-1).
+    pub fn own_line(&self, address: u32) -> Option<&str> {
+        self.own.get(&address).map(String::as_str)
     }
     pub fn label(&self, name: &str) -> Result<u32, String> {
         self.labels
@@ -1269,6 +1280,39 @@ mod tests {
         // A sign's frame and a cry: no request, the script runs on to its end.
         assert!(!reach("PalletTown_EventScript_SignLadyShowSign", &|_| false));
         assert!(!reach("ViridianCity_House_EventScript_Speary", &|_| false));
+    }
+
+    /// OW-4: every label of the own-words table is a text of FireRed's, and the field shows the table's line for it: the bedroom's
+    /// sign and console, each read through its real script, and the {BUTTON:} mark is filled with the device's name.
+    #[test]
+    fn the_games_own_lines_replace_firereds_for_their_labels() {
+        let (field, core) = (Data::source(), crate::core::Data::source());
+        let rows = crate::own_words::table();
+        for row in &rows {
+            let at = field.label(&row.label).unwrap();
+            assert!(field.text(at).is_ok(), "{} is a text of FireRed's", row.label);
+            assert_eq!(field.own_line(at), Some(row.line.as_str()));
+        }
+        let shown = |script: &str| {
+            let mut state = State::new(&core, 1, 2);
+            let mut vm = Vm::start(&field, script).unwrap();
+            for _ in 0..16 {
+                if let Step::Host(Host::Message(a)) = vm.run(&field, &core, &mut state, 64).unwrap() {
+                    return field.own_line(a).map(str::to_string);
+                }
+            }
+            None
+        };
+        assert_eq!(shown("PalletTown_PlayersHouse_2F_EventScript_Sign").as_deref(), Some("Welcome to FireRed Reforged 3D!\\nEnjoy your adventure!"));
+        assert!(shown("PalletTown_PlayersHouse_2F_EventScript_NES").unwrap().starts_with("{PLAYER} played with the Nintendo Switch."));
+        let name = |n: &str| (n == "MENU").then(|| "Enter".to_string());
+        assert_eq!(crate::own_words::fill("Press {BUTTON:MENU} to open the MENU!", &name).unwrap(), "Press Enter to open the MENU!");
+        assert!(crate::own_words::fill("Press {BUTTON:Z}!", &name).is_err());
+        // Every mark a row uses is one the prompt bar names, and a filled line has no brace left.
+        for row in &rows {
+            let filled = crate::own_words::fill(&row.line, &|_| Some("X".to_string())).unwrap();
+            assert!(!filled.contains("{BUTTON"), "{}", row.label);
+        }
     }
 
     /// S-2: trainerbattle_no_intro (mode 3, TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT): MIGUEL's battle in Mt. Moon starts

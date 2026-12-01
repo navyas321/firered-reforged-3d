@@ -19,6 +19,11 @@ enum Stage {
     Board,
     Nurse,
     Badges,
+    /// 0.10.1 (OW-4): the bedroom's sign and console say the game's own lines; a picture of each.
+    Sign,
+    Console,
+    /// Pallet Town's trainer tips: FireRed's sentence with the device's own menu button (--pad-prompts: a controller's).
+    Tips,
     Done,
 }
 
@@ -105,6 +110,9 @@ pub(super) fn drive(
         Stage::Board => ("viridian_school", "ViridianCity_School_EventScript_ChooseBlackboardTopic", "BOARD"),
         Stage::Nurse => ("viridian_center", "ViridianCity_PokemonCenter_1F_EventScript_Nurse", "NURSE JOY"),
         Stage::Badges => ("cerulean_house1", "CeruleanCity_House1_EventScript_BadgeGuy", "GUIDE"),
+        Stage::Sign => ("bedroom", "PalletTown_PlayersHouse_2F_EventScript_Sign", "SIGN"),
+        Stage::Console => ("bedroom", "PalletTown_PlayersHouse_2F_EventScript_NES", "CONSOLE"),
+        Stage::Tips => ("pallet", "PalletTown_EventScript_TrainerTips", "SIGN"),
         Stage::Done => return,
     };
     // The script starts a moment after the player stands in its place (and, the first time, once the game has settled).
@@ -116,6 +124,35 @@ pub(super) fn drive(
         if sm.t == 60 {
             s.game.pending_script = Some((label.into(), name.into()));
             sm.started = true;
+        }
+        return;
+    }
+    // The bedroom's lines: no list; the picture is taken once the line has been up a while.
+    if matches!(sm.stage, Stage::Sign | Stage::Console | Stage::Tips) {
+        let (shot_name, next) = match sm.stage {
+            Stage::Sign => ("words-sign", Stage::Console),
+            Stage::Console => ("words-console", Stage::Tips),
+            _ => ("words-tips", Stage::Done),
+        };
+        if s.game.dialogue.is_some() && sm.step == 0 {
+            sm.open_t.get_or_insert(sm.t);
+            if sm.t >= sm.open_t.unwrap_or(0) + 40 {
+                shot(sm, &mut c, shot_name);
+                sm.step = 1;
+                sm.open_t = Some(sm.t);
+            }
+        } else if sm.step == 1 && sm.t >= sm.open_t.unwrap_or(0) + 40 {
+            if field.active() {
+                if sm.t % 10 == 0 {
+                    keys.press(KeyCode::Space);
+                }
+                return;
+            }
+            sm.check(&format!("{shot_name}: the game's own line is up"), sm.lines.iter().any(|l| l.contains("reforged") || l.contains("switch") || l.contains("to open the menu")), format!("{:?}", sm.lines));
+            sm.next(next);
+            if next == Stage::Done {
+                finish(sm, &path, &session, &mut exit);
+            }
         }
         return;
     }
@@ -264,8 +301,7 @@ pub(super) fn drive(
         (Stage::Badges, 9) if ended => {
             sm.check("a badge is described before the list comes back", said(sm, "obey") || said(sm, "badge") || sm.lines.len() > 2, format!("{:?}", sm.lines));
             sm.check("B ends the badge guide", true, String::new());
-            sm.next(Stage::Done);
-            finish(sm, &path, &session, &mut exit);
+            sm.next(Stage::Sign);
         }
         _ => {}
     }

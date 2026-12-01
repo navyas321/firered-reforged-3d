@@ -58,6 +58,8 @@ pub(super) struct Field {
     choice: Option<ChoiceList>,
     /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
     choice_answer: Option<(u16, bool)>,
+    /// The real buttons of the device in use, by the Game Boy name a table line's {BUTTON:X} mark uses (own_words.rs, OW-3).
+    buttons: std::collections::HashMap<String, String>,
     remaining: f64,
     message_ack: bool,
     /// The last page a script's message left on screen: FireRed keeps it in the box under a yes / no or a
@@ -128,6 +130,7 @@ impl Field {
             waiting: None,
             choice: None,
             choice_answer: None,
+            buttons: Default::default(),
             remaining: 0.,
             message_ack: false,
             last_page: String::new(),
@@ -370,7 +373,23 @@ impl Field {
             let _ = at;
             return decode_pages(raw, &vm.strings, &self.names);
         }
+        // The game's own line in place of FireRed's, with the device's real button names filled in (OW-1, OW-3).
+        if let Some(line) = self.data.own_line(address) {
+            let line = firered_native_prototype::own_words::fill(line, &|name| self.buttons.get(name).cloned())?;
+            return decode_pages(&line, &vm.strings, &self.names);
+        }
         decode_pages(self.data.text(address)?, &vm.strings, &self.names)
+    }
+}
+
+/// Before the field's update: the names of the device's buttons for a text's {BUTTON:X} mark. X is an action of the field's own
+/// prompt bar (MOVE, RUN, TALK, MENU, TEAM) and the name is the one the bar shows for it on the device in use, so a text and the
+/// bar never disagree (OW-3).
+pub(super) fn note_device(mut field: ResMut<Field>, pad: Res<super::gamepad::Pad>) {
+    let named: std::collections::HashMap<String, String> =
+        super::field_hud::prompts(pad.shows_pad(), &pad, false).into_iter().map(|(glyph, action)| (action, glyph)).collect();
+    if field.buttons != named {
+        field.buttons = named;
     }
 }
 
