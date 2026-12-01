@@ -660,7 +660,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
     let need = letsgo_space(lg);
     if system::free_space(work).is_some_and(|free| free < need) {
         return Err(format!(
-            "There isn't enough free disk space. Unpacking Let's Go needs about {} GB for a few minutes; free up some space and try again.",
+            "There isn't enough free disk space. Unpacking Let's Go needs about {} GB while it unpacks; free up some space and try again.",
             need.div_ceil(1 << 30)
         ));
     }
@@ -689,7 +689,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<S
         }
         std::fs::write(switch.join("title.keys"), keys).map_err(|e| e.to_string())?;
 
-        cx.activity("Unpacking Let's Go (this takes a few minutes)", Some(0.0));
+        cx.activity("Unpacking Let's Go (with its models, a quarter of an hour or more)", Some(0.0));
         // The unpacked game is about the size of the program files copied out of the NSPs, so
         // progress is the data written so far against that (held just below 100% until done).
         let expected = lg.game.program.size.max(1);
