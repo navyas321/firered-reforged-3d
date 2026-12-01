@@ -80,6 +80,11 @@ const BEATS: &[Beat] = &[
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
 const BEAT_FRAMES: u32 = 240 * 240;
+/// The story's moments the smoke pictures (the README's set, 0.10.0), and the frames each must have stood on screen
+/// first (the run is at 240 a second): a welcome page shows 12 frames between presses; the choosing panel slides in
+/// over a quarter of a second (mon_pic::SLIDE_SECONDS); a trainer's "!" shows while it turns.
+const MOMENTS: [&str; 4] = ["story-welcome-nidoran", "story-naming", "story-choosing", "story-trainer-sees"];
+const MOMENT_FRAMES: [u32; 4] = [10, 6, 100, 30];
 
 fn pokedex(session: &persistence::Session) -> bool {
     session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)
@@ -118,6 +123,9 @@ pub(super) struct StorySmoke {
     lead_level: u8,
     /// Stopped: the frame the result is written on (a few frames on, so the stop's picture is saved first).
     finish_at: Option<u32>,
+    /// The moments' pictures (MOMENTS): frames each has stood on screen, and whether it is taken.
+    moment_wait: [u32; 4],
+    moment_taken: [bool; 4],
 }
 
 impl StorySmoke {
@@ -260,6 +268,33 @@ pub(super) fn drive(
     }
     if sm.done {
         return;
+    }
+    // The story's moments, one picture each the first time it has stood on screen a few frames: Oak's welcome with
+    // NIDORAN out, the name entry, the choosing panel slid in, a trainer's "!" over its sighting. With
+    // FR3D_STORY_MOMENTS set (a capture run), the run ends once all four are taken.
+    let w = welcome.welcome.as_ref();
+    let ready = [
+        w.is_some_and(|w| w.nidoran_shown() && w.entry.is_none()),
+        w.is_some_and(|w| w.entry.is_some()),
+        field.mon_pic.is_some(),
+        field.sighting(),
+    ];
+    for (i, now) in ready.into_iter().enumerate() {
+        if sm.moment_taken[i] {
+            continue;
+        }
+        sm.moment_wait[i] = if now { sm.moment_wait[i] + 1 } else { 0 };
+        if sm.moment_wait[i] == MOMENT_FRAMES[i] {
+            sm.moment_taken[i] = true;
+            let shot = format!("{}.png", MOMENTS[i]);
+            c.spawn(Screenshot::primary_window()).observe(save_to_disk(path.with_file_name(&shot)));
+            sm.note(format!("MOMENT {} (frame {})", MOMENTS[i], sm.frames));
+            sm.shots.push(shot);
+        }
+    }
+    if sm.finish_at.is_none() && sm.moment_taken.iter().all(|t| *t) && std::env::var_os("FR3D_STORY_MOMENTS").is_some() {
+        sm.note("all four moments taken: the capture run ends here".to_string());
+        sm.finish_at = Some(sm.frames + 30);
     }
     if let Some(at) = sm.finish_at {
         if sm.frames >= at {
