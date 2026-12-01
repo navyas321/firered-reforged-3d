@@ -24,6 +24,7 @@ pub mod people_models;
 pub mod ma0;
 pub mod roam;
 pub mod shops;
+pub mod talk;
 pub mod tm_case;
 pub mod route;
 pub mod show;

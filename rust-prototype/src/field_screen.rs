@@ -96,6 +96,8 @@ pub(super) struct Field {
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
     selected: u16,
+    /// What the running script's lock / lockall / release did to the people (actors::Hold).
+    hold: firered_native_prototype::actors::Hold,
     /// How many times the nurse's bow (FireRed's Movement_Bow) has been asked for: heal_screen.rs draws it (with MAP SCENES
     /// off her movement is left out, the bow is still seen).
     pub(super) bows: u32,
@@ -194,6 +196,7 @@ impl Field {
             blocked: Default::default(),
             coord_cell: None,
             selected: 0,
+            hold: Default::default(),
             bows: 0,
             before_game: None,
             before_actors: None,
@@ -238,6 +241,10 @@ impl Field {
         !self.player_walked && self.stood.as_ref().is_some_and(|(map, cell)| *map == game.map && *cell == game.position)
     }
     /// A map is being entered: its entry scripts and its ON_FRAME table have not all been looked at yet (the player is held).
+    /// The person the running script speaks for (the one talked to), 0 when none.
+    pub(super) fn spoken_to(&self) -> u16 {
+        self.selected
+    }
     pub fn entering(&self) -> bool {
         self.entering
     }
@@ -277,6 +284,7 @@ impl Field {
     fn stop(&mut self) {
         // The object a script belongs to is the script's own: no script, no one selected.
         self.selected = 0;
+        self.hold = Default::default();
         self.transition = false;
         self.vm = None;
         self.money_box = false;
@@ -1687,11 +1695,11 @@ pub(super) fn update(
             field.actor_time -= 1. / firered_native_prototype::TICK_HZ;
             // A script or words on screen hold everyone still (lock / lockall).
             let frozen = simulation.game.script_locked || simulation.game.dialogue.is_some() || field.vm.is_some();
-            let selected = field.selected;
+            let (selected, hold) = (field.selected, field.hold);
             field.teleporter.tick();
             let Field { data, actors, .. } = &mut *field;
             let sim = &mut *simulation;
-            let around = firered_native_prototype::actors::Around { world: &sim.world, frozen, selected };
+            let around = hold.around(&sim.world, frozen, selected);
             actors.tick(data, &mut sim.game, &around)?;
         }
         Ok(())
@@ -1946,6 +1954,11 @@ pub(super) fn update(
         }
     }
     if !field.active() {
+        // With the map's scenes on, a person who walked is where the world's data says only once this puts them there: the
+        // cell the player talks to is the one the person stands on (as the fixture's people have it, every frame).
+        if !field.actors.fixture && !field.actors.map.is_empty() {
+            field.actors.sync_fixture(&mut simulation.world);
+        }
         if let Err(e) = tick_result {
             session.error = format!("Actor update failed: {e}");
         }
@@ -2102,8 +2115,8 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
-                Host::Lock(_) => {
-                    if field.actors.stepping(field.selected) {
+                Host::Lock(all) => {
+                    if !all && field.actors.stepping(field.selected) {
                         return Ok(());
                     }
                 }
@@ -2211,13 +2224,16 @@ pub(super) fn update(
                         }
                     }
                     Host::Lock(all) => {
-                        // FreezeObjects_WaitForPlayerAndSelected: the person spoken to ends its step first.
-                        if field.actors.stepping(field.selected) {
+                        field.hold = firered_native_prototype::actors::Hold { all, released: false };
+                        // FreezeObjects_WaitForPlayerAndSelected: the person spoken to ends its step first; lockall
+                        // (FreezeObjects_WaitForPlayer) waits for no one and freezes everyone where they are.
+                        if !all && field.actors.stepping(field.selected) {
                             field.waiting = Some(Host::Lock(all));
                             return Ok(());
                         }
                     }
-                    Host::Release(_) => {}
+                    // UnfreezeObjectEvents: everyone moves again from this command on.
+                    Host::Release(_) => field.hold.released = true,
                     // The scripts' sounds (W-3, Z3): FireRed's own number, played by the sound player. A fanfare holds
                     // the music and is waited for by `waitfanfare`; `waitse` does not wait (Z-7).
                     Host::Sound(song, fanfare) => {
