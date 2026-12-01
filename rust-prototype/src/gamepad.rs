@@ -492,6 +492,11 @@ fn dir_keys(ctx: Ctx, d: Dir, row: &mut usize) -> Vec<KeyCode> {
             }
             Dir::Left | Dir::Right => vec![super::option_screen::at(*row).key],
         },
+        // CH-5 (a): left and right step the selected ball on the battle's row; up and down do nothing there.
+        Ctx::Battle { over: false } => match d {
+            Dir::Left | Dir::Right => vec![arrow(d)],
+            _ => vec![],
+        },
         Ctx::Battle { .. } => vec![],
         _ => vec![arrow(d)],
     }

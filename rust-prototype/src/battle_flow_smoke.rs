@@ -74,6 +74,12 @@ enum Case {
     /// WS-11c: POISON POWDER poisons the foe ("is hurt by poison!" at the turn's end), GROWL lowers its ATTACK, then
     /// the win: the status's and the stat's sounds.
     Status,
+    /// CH-12: ten POKe BALLS and ten GREAT BALLS carried; the D-pad's right (ArrowRight) steps the selected ball to the
+    /// GREAT BALL (no turn passes, no ball is spent), the ball button throws it ("... used GREAT BALL!"), and it catches.
+    Ball,
+    /// CH-12: the same two kinds; the BAG (7), its pocket changed with the D-pad to POKe BALLS, a direct button throws
+    /// the GREAT BALL from the pocket; it catches and the GREAT BALL is the selected ball.
+    BagBall,
     /// 0.11.0 W-1's film strip (only by name: `--battle-flow-cases film`): a physical move, a special move, a status
     /// move at the other side and one on its user, a miss and a faint, one turn each, pictures through the turns.
     Film,
@@ -82,7 +88,7 @@ enum Case {
 const NAMED_ONLY: [Case; 1] = [Case::Film];
 /// The film strip's scenes in order: what each turn shows.
 const FILM_SCENES: [&str; 6] = ["physical", "special", "status", "self", "miss", "faint"];
-const CASES: [Case; 21] = [
+const CASES: [Case; 23] = [
     Case::Win,
     Case::TwoTurns,
     Case::Catch,
@@ -104,6 +110,8 @@ const CASES: [Case; 21] = [
     Case::Red,
     Case::RedEnd,
     Case::Status,
+    Case::Ball,
+    Case::BagBall,
 ];
 
 /// A case's name on the command line and in the result: its name in lower case ("twoturns", "sendin").
@@ -446,6 +454,20 @@ pub(super) fn drive(
                     let _ = bag.add(data, events, potion, 1);
                 }
             }
+            // CH-12: ten GREAT BALLS for the two ball cases and for no other; the selected ball is the POKe BALL again.
+            {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let great = data.ids["ITEM_GREAT_BALL"];
+                let have = firered_native_prototype::shops::in_bag(data, state, great);
+                if have > 0 {
+                    state.bag.remove(data, great, have);
+                }
+                if matches!(case, Case::Ball | Case::BagBall) {
+                    let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+                    let _ = bag.add(data, events, great, 10);
+                }
+                state.selected_ball = data.ids["ITEM_POKE_BALL"];
+            }
             sm.forget_asked = false;
             // WS-11: each case's timeline is its own, from its setting up.
             sm.timeline.clear();
@@ -512,7 +534,7 @@ pub(super) fn drive(
                     b.mons[1].hp = 500;
                     b.mons[1].stats[0] = 500;
                 }
-                Case::Catch => {
+                Case::Catch | Case::Ball | Case::BagBall => {
                     b.catch_rate = 255;
                     b.mons[1].hp = 1;
                 }
@@ -571,6 +593,9 @@ pub(super) fn drive(
             }
             if director.player.showing_line() && director.player.shown.len() == 1 {
                 shot(&mut c, sm, format!("{tag}-opening"));
+            }
+            if director.player.shown.last().is_some_and(|l| l.ends_with(" used GREAT BALL!")) {
+                shot(&mut c, sm, format!("{tag}-used-line"));
             }
             if matches!(director.player.ball, Some(battle_director::Ball::Resting(_))) {
                 shot(&mut c, sm, format!("{tag}-ball"));
@@ -709,7 +734,7 @@ pub(super) fn drive(
                     }
                     (Case::Red, 1) if battle.bag.is_some() => {
                         let potion = session.data.ids["ITEM_POTION"];
-                        let row = battle_screen::battle_items(&session).iter().position(|(id, _)| *id == potion);
+                        let row = battle_screen::battle_items(&session, 0).iter().position(|(id, _)| *id == potion);
                         sm.sub = 2;
                         match row {
                             Some(r) if r < ROWS.len() => ROWS[r],
@@ -803,6 +828,53 @@ pub(super) fn drive(
                 }
                 return;
             }
+            // CH-12: the two ball cases, one key every ten frames the buttons are up.
+            if matches!(case, Case::Ball | Case::BagBall) {
+                if sm.stage_frames % 10 != 0 {
+                    return;
+                }
+                const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+                let great = session.data.ids["ITEM_GREAT_BALL"];
+                let key = match (case, sm.sub) {
+                    // The row with one kind's ball and the POKe BALL selected has the arrows (two kinds are carried).
+                    (Case::Ball, 0) => {
+                        sm.sub = 1;
+                        KeyCode::ArrowRight
+                    }
+                    (Case::Ball, 1) => {
+                        shot(&mut c, sm, format!("{tag}-two-kinds"));
+                        sm.sub = 2;
+                        if session.state.selected_ball != great || battle.battle.turn != 0 {
+                            sm.failures.push(format!("{tag}: the D-pad did not step to the GREAT BALL without a turn passing"));
+                        }
+                        KeyCode::KeyC
+                    }
+                    (Case::BagBall, 0) => {
+                        sm.sub = 1;
+                        KeyCode::Digit7
+                    }
+                    (Case::BagBall, 1) if battle.bag.as_ref().is_some_and(|b| b.pocket != battle_screen::BALL_POCKET) => KeyCode::ArrowRight,
+                    (Case::BagBall, 1) if battle.bag.is_some() => {
+                        shot(&mut c, sm, format!("{tag}-pocket"));
+                        sm.sub = 2;
+                        return;
+                    }
+                    (Case::BagBall, 2) if battle.bag.is_some() => {
+                        sm.sub = 3;
+                        match battle_screen::battle_items(&session, battle_screen::BALL_POCKET).iter().position(|(id, _)| *id == great) {
+                            Some(r) if r < ROWS.len() => ROWS[r],
+                            _ => {
+                                sm.failures.push(format!("{tag}: no GREAT BALL on the POKe BALLS pocket's first page"));
+                                KeyCode::Escape
+                            }
+                        }
+                    }
+                    _ => return,
+                };
+                keys.press(key);
+                return;
+            }
+            // The throw's own line, and the ball resting on the ground, are pictured by the director's state below.
             // The failed catch or run: once its line is shown, leave by running.
             let seen = |l: &str| director.player.shown.iter().any(|x| x == l);
             if case == Case::TwoTurns && !sm.then_run && director.player.shown.len() > 2 {
@@ -827,7 +899,7 @@ pub(super) fn drive(
             keys.press(match (case, sm.then_run) {
                 (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
-                (Case::Catch | Case::FailCatch, _) => KeyCode::KeyC,
+                (Case::Catch | Case::FailCatch | Case::Ball | Case::BagBall, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
                 (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film, _) => KeyCode::Digit1,
@@ -879,6 +951,18 @@ pub(super) fn drive(
                     // Every line of the winning turn was played, after the first turn's.
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("was added to your team."),
+                    // CH-12: the player's own line, then the catch; the GREAT BALL is counted down, stored on the Pokemon and
+                    // the selected ball.
+                    Case::Ball | Case::BagBall => {
+                        let data = &session.data;
+                        let great = data.ids["ITEM_GREAT_BALL"];
+                        has(&format!("{} used GREAT BALL!", session.state.player_name()))
+                            && has("Gotcha!")
+                            && has("was added to your team.")
+                            && firered_native_prototype::shops::in_bag(data, &session.state, great) == 9
+                            && session.state.selected_ball == great
+                            && session.state.party.last().is_some_and(|m| m.poke_ball == great)
+                    }
                     Case::FailCatch => sm.lines.iter().any(|l| battle_director::catch_shakes(l).is_some_and(|n| n < 4)) && has("Got away safely!"),
                     Case::Run => has("Got away safely!"),
                     Case::FailRun => has("Can't escape!") && has("Got away safely!"),
