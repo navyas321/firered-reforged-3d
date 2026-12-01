@@ -531,6 +531,13 @@ mod tests {
         let rules: Vec<&str> = GROUPS[1].1.iter().skip(1).map(|r| r.label).collect();
         let sorted: Vec<&str> = SECTIONS.iter().flat_map(|(_, rows)| rows.iter().copied()).collect();
         assert_eq!(rules, sorted, "each rule under one heading, rows in the headings' order");
+        // The dot's own list of rules (`rule_value`) knows every rule row of the page: a row added to RULES and missing there
+        // would silently get no dot.
+        for row in GROUPS[1].1.iter().skip(1) {
+            for rules in [Rules::modern(), Rules::firered()] {
+                assert!(rule_value(row.label, rules).is_some(), "{} has no value for the dot", row.label);
+            }
+        }
         for rules in [Rules::modern(), Rules::firered()] {
             assert!(!all().any(|r| differs(r.label, rules)), "nothing marked while a preset is shown");
         }
@@ -607,7 +614,7 @@ mod tests {
         assert!(!first.more_above);
         assert_eq!(first.hidden_mark(), (advanced > ROWS_SHOWN).then_some("More below"));
         assert_eq!(shown(0, |_| true, |_| None, false, &Pad::default()).hidden_mark(), None);
-        // RULES has 8 rules where 6 are shown under PRESET: its last row hides the first two, its first rows the last two.
+        // RULES has 8 rules where 5 are shown under PRESET: its last row hides the first three, its first row the last three.
         assert!(plast.more_above && !plast.more_below && plast.hidden_mark() == Some("More above"));
         assert!(!pfirst.more_above && pfirst.more_below);
         let both = Shown { more_above: true, more_below: true, ..Default::default() };
