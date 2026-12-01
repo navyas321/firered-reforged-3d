@@ -2242,9 +2242,8 @@ mod friendship_tests {
             }
             let text = std::fs::read_to_string(&path).unwrap();
             for (n, line) in outside_tests(&text) {
-                // Allowed by reason: the defaults' one source (name-source); Let's Go's model of the character Red, which
-                // is that model's name and not the player's (not-a-name).
-                if line.contains("name-source") || line.contains("not-a-name") || line.trim_start().starts_with("//") {
+                // Allowed: the defaults' one source (name-source), nothing else.
+                if line.contains("name-source") || line.trim_start().starts_with("//") {
                     continue;
                 }
                 // The string literals' contents: every second piece between quotes.
