@@ -152,15 +152,11 @@ Pokémon Brilliant Diamond or Shining Pearl is optional and is not used yet. It 
 | Hide or show the text box | F1 | Tap View |
 | Choose a starter (FREE PLAY's quick start) | 1 / 2 / 3 | X / Y / B |
 | Yes / No | 1 / 2 | A / B |
-| Practice battle against your rival | B | Y |
 | Battle moves | 1 to 4 | A / B / X / Y |
 | Throw a Poké Ball / Run away | C / 5 | RB / LB |
 | Change which ball you throw | Left / Right arrows | D-pad left / right |
 | Switch Pokémon | 6 | RT |
 | Open the BAG in battle | 7 | LT |
-| Leave the practice battle | Esc | View, or A once it's over |
-
-Wild battles go back to the map by themselves once they end.
 
 On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, X and Y, L1 and R1 for LB and RB, Create for View and Options for Menu. The game shows the right names for the controller you use.
 

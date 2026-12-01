@@ -76,6 +76,11 @@ fn mon(data: &battle::Data, all: &BattleData, p: &Value, modern: bool) -> Result
             m.ability = i as u8;
         }
     }
+    // A held item for the engine alone (the case's "held": "ITEM_KINGS_ROCK", AB-8): the simulator's own "item" is its set's.
+    if let Some(item) = p["held"].as_str() {
+        m.held_item = Some(item.to_string());
+        m.held_item_name = item.trim_start_matches("ITEM_").replace('_', " ");
+    }
     // The simulator's happiness, 255 unless the case says (Showdown's set default): RETURN and FRUSTRATION read it.
     m.friendship = Some(p["happiness"].as_u64().unwrap_or(255).min(255) as u8);
     let mut moves = Vec::new();
@@ -146,6 +151,10 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     }
     if m.status3 & (1 << 2) != 0 {
         vol.insert("leechseed".into(), Value::Null);
+    }
+    // In love (STATUS2_INFATUATION, bits 16-19), the simulator's attract volatile (CUTE CHARM's cases, AB-8).
+    if m.status2 & 0xf_0000 != 0 {
+        vol.insert("attract".into(), Value::Null);
     }
     // FLASH FIRE's flag, the simulator's flashfire volatile (D-376 batch 2).
     if m.flash_fire && !fainted {
@@ -227,7 +236,7 @@ fn side(b: &Battle, s: usize, name: &str) -> Value {
     }
     json!({ "species": name, "hp": m.hp, "maxhp": m.stats[0], "status": status,
             "status_turns": if m.status & 7 != 0 { json!(m.status & 7) } else { Value::Null },
-            "boosts": boosts, "volatiles": vol, "side": side, "item": Value::Null, "used_item": Value::Null, "fainted": m.hp == 0 })
+            "boosts": boosts, "volatiles": vol, "side": side, "item": m.held_item.as_deref().map_or(Value::Null, |i| json!(norm(i.trim_start_matches("ITEM_")))), "used_item": Value::Null, "fainted": m.hp == 0 })
 }
 
 /// The field states the simulator reports by turns left (MB-8: the newest games' MUD SPORT and WATER SPORT).
@@ -273,6 +282,8 @@ fn events(lines: &[String]) -> Vec<String> {
             // An ability that stops the move (D-376): LEVITATE's "makes GROUND moves miss" (B_MSG_GROUND_MISS) and
             // SOUNDPROOF's "blocks" (STRINGID_PKMNSXBLOCKSY), the simulator's "-immune ... [from] ability".
             || l.contains("makes GROUND moves miss") || l.contains(" blocks ")
+            // STURDY against a one-hit KO move ("was protected by STURDY!", BattleScript_SturdyPreventsOHKO): the same.
+            || l.contains("was protected by STURDY")
             // Batch 2: WATER/VOLT ABSORB at full HP ("made ... useless!") and FLASH FIRE already on ("made ...
             // ineffective!"): the simulator's "-immune".
             || l.contains(" useless!") || l.contains(" ineffective!")
@@ -382,6 +393,9 @@ pub fn run_case_shown(case: &Value, data: &battle::Data, all: &BattleData, mut s
     b.modern_status = rules_modern(case);
     b.modern_types = rules_modern(case);
     b.modern_details = rules_modern(case);
+    // AB-1: each ability in today's form under Modern's rules, FireRed's own otherwise (the ABILITIES row, which the
+    // cases follow with the others).
+    b.modern_abilities = rules_modern(case);
     // S-8: the player's badges (bit n: FLAG_BADGE0{n+1}_GET) when the case gives them ("badges" on p1); the simulator has
     // no badge rule.
     if let Some(bits) = case["p1"]["badges"].as_u64() {

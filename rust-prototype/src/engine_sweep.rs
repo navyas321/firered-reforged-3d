@@ -96,6 +96,7 @@ fn soak(every_move: bool, modern: bool) {
         b.modern_status = modern;
         b.modern_types = modern;
         b.modern_details = modern;
+        b.modern_abilities = modern;
         b.is_wild = pick.next() & 1 == 0;
         b.mons = [fighter(&data, k0, l0, pick.next() as usize), fighter(&data, k1, l1, pick.next() as usize)];
         if every_move {
