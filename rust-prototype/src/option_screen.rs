@@ -433,7 +433,8 @@ fn rules_body(col: &mut ChildSpawnerCommands, kit: &Kit, shown: &Shown, accent: 
                     p.spawn(kit.text(t::CARD_NAME, on.clone(), t::INK));
                     p.spawn(kit.text(t::BODY, help, t::INK));
                     for (name, rules) in [("MODERN", Rules::modern()), ("FIRERED ORIGINAL", Rules::firered())] {
-                        if let Some(v) = special_value(&on, false, 1, false, rules) {
+                        // PRESET is not a rule: its panel is its sentence.
+                        if let Some(v) = special_value(&on, false, 1, false, rules).filter(|_| on != "PRESET") {
                             p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|line| {
                                 line.spawn(kit.text(t::BODY, format!("{name} sets it to"), t::INK_SOFT));
                                 line.spawn(kit.text(t::ROW_COUNT, v, t::INK));

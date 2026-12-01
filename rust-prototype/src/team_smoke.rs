@@ -1339,6 +1339,8 @@ pub(super) fn drive(
         }
         // The RULES page in each layout (BL-3218): 1 PRESET highlighted on MODERN; 2 one rule changed, PRESET on CUSTOM and
         // highlighted; 3 the list scrolled to its end. The rule changed is put back (A on PRESET) before the next layout.
+        // A picture is taken a frame or more after the step that asks for it, so no key is pressed in that step: the next
+        // step, a few frames on, presses it.
         600 => {
             use option_screen::RulesLayout::{A, B, C};
             option_screen::set_rules_layout([A, B, C][sm.rules_layout]);
@@ -1352,48 +1354,60 @@ pub(super) fn drive(
             let wide = overflow(option.root);
             sm.check(&format!("RULES {letter}: no text wider than its box"), wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, &format!("rules-{letter}-1"));
-            keys.press(KeyCode::ArrowDown);
             sm.step = 602;
             sm.wait = 10;
         }
         602 => {
-            keys.press(KeyCode::ArrowRight);
+            keys.press(KeyCode::ArrowDown);
             sm.step = 603;
             sm.wait = 10;
         }
         603 => {
-            keys.press(KeyCode::ArrowUp);
+            keys.press(KeyCode::ArrowRight);
             sm.step = 604;
             sm.wait = 10;
         }
         604 => {
+            keys.press(KeyCode::ArrowUp);
+            sm.step = 605;
+            sm.wait = 10;
+        }
+        605 => {
             let letter = ["A", "B", "C"][sm.rules_layout];
             let first = option.shown.rows.first().cloned().unwrap_or_default();
             sm.check(&format!("RULES {letter}: one rule changed shows CUSTOM on PRESET, one dot"), first == ("PRESET".to_string(), "CUSTOM".to_string(), true) && option.shown.differs.iter().filter(|d| **d).count() == 1, format!("{:?}", option.shown));
             let wide = overflow(option.root);
             sm.check(&format!("RULES {letter}: CUSTOM, no text wider than its box"), wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, &format!("rules-{letter}-2"));
+            sm.step = 606;
+            sm.wait = 10;
+        }
+        606 => {
             keys.press(KeyCode::ArrowUp);
-            sm.step = 605;
+            sm.step = 607;
             sm.wait = 15;
         }
-        605 => {
+        607 => {
             let letter = ["A", "B", "C"][sm.rules_layout];
             let on = option.shown.rows.iter().find(|r| r.2).map(|r| r.0.clone()).unwrap_or_default();
             sm.check(&format!("RULES {letter}: up from PRESET is the last rule, AUTOSAVE, with rules hidden above"), on == "AUTOSAVE" && option.shown.more_above && !option.shown.more_below, format!("{:?}", option.shown));
             let wide = overflow(option.root);
             sm.check(&format!("RULES {letter}: the list's end, no text wider than its box"), wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, &format!("rules-{letter}-3"));
+            sm.step = 608;
+            sm.wait = 10;
+        }
+        608 => {
             keys.press(KeyCode::ArrowDown);
-            sm.step = 606;
+            sm.step = 609;
             sm.wait = 10;
         }
-        606 => {
+        609 => {
             keys.press(KeyCode::Space);
-            sm.step = 607;
+            sm.step = 610;
             sm.wait = 10;
         }
-        607 => {
+        610 => {
             let letter = ["A", "B", "C"][sm.rules_layout];
             let first = option.shown.rows.first().cloned().unwrap_or_default();
             sm.check(&format!("RULES {letter}: A on PRESET puts every rule back to MODERN"), first.1 == "MODERN" && first.2 && option.shown.differs.iter().all(|d| !d), format!("{:?}", option.shown));
