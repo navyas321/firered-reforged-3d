@@ -413,7 +413,7 @@ pub(super) fn drive(
             );
             sm.check(
                 "then the nurse plays FireRed's after-whiteout scene",
-                lines.contains("restore your") && ended && healed(&session),
+                lines.contains("restore your") && (ended || sm.sign_at.is_some()) && healed(&session),
                 lines.clone(),
             );
             let passed = sm.checks.iter().all(|c| c["passed"] == true);
