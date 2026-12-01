@@ -1622,6 +1622,24 @@ fn modern_immune(b: &Battle, r: &Run) -> bool {
 /// ChangeStatBuffs: changes one stat stage of the attacker or the target, with FireRed's checks in order, and
 /// says whether it worked (STAT_CHANGE_WORKED) and where the script goes when an ability stops it. Nothing in a
 /// battle can set Mist or Protect yet, so their checks never stop a change.
+/// The argument FireRed gives the arrows (B_ANIM_STATS_CHANGE) for ONE stat changing by `change` stages: STAT_ANIM_PLUS1 15,
+/// PLUS2 39, MINUS1 22, MINUS2 46 (battle_anim.h 41-44), plus the stat (STAT_ATK 1 to STAT_EVASION 7), less one. FireRed
+/// works it out in Cmd_setgraphicalstatchangevalues (battle_script_commands.c 3934-3955) and writes the same value by hand
+/// wherever a stat changes without that command: a move's effect (2531, 2552, 2573, 2594: the effect's own byte), SPEED
+/// BOOST (battle_util.c 1861: 14 + STAT_SPEED), the stat berries (battle_util.c 2478, 2663: 14 + the stat; 2718: 0x21 + 6 +
+/// the stat's index for the two-stage one) and a trainer's X item (battle_main.c 4212, not in the game yet). Every such
+/// path here asks this one function. A change of more than two stages (today's TAIL GLOW) shows as two do.
+fn stat_arrows_arg(stat: u8, change: i8) -> u8 {
+    let value: u8 = match (change.unsigned_abs(), change < 0) {
+        (0, _) => 0,
+        (1, false) => 15,
+        (_, false) => 39,
+        (1, true) => 22,
+        (_, true) => 46,
+    };
+    (stat + value).saturating_sub(1)
+}
+
 fn change_stat_buffs(b: &mut Battle, r: &mut Run, change: i8, stat: u8, flags: u8, ptr: &str) -> (bool, Then) {
     let active = if flags & AFFECTS_USER != 0 { r.actor } else { r.foe };
     let certain = flags & CERTAIN != 0;
@@ -1990,8 +2008,8 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
             let user = if affects_user { AFFECTS_USER } else { 0 };
             let (worked, _) = change_stat_buffs(b, r, change, stat, user, "");
             // SetMoveEffect gives the arrows their argument itself here: the effect's own byte without its two flags
-            // (battle_script_commands.c 2531, 2552, 2573, 2594), which is the stat and the way (battle_anim.h 41-44).
-            r.anim_arg1 = e;
+            // (battle_script_commands.c 2531, 2552, 2573, 2594), which is the stat and the way: `stat_arrows_arg`'s value.
+            r.anim_arg1 = stat_arrows_arg(stat, change);
             return Ok(if !worked {
                 Then::Next
             } else if change > 0 {
@@ -2674,6 +2692,8 @@ pub(crate) fn apply_item(b: &mut Battle, data: &BattleData, holder: usize, used:
     r.last_item = b.mons[holder].held_item_name.clone();
     if let Some((stage, n)) = used.raise {
         r.stat = ((stage + 1) as _, n as i8);
+        // ItemBattleEffects sets the arrows' argument with the stat changer (battle_util.c 2478, 2663, 2718).
+        r.anim_arg1 = stat_arrows_arg(r.stat.0, r.stat.1);
     }
     interpret(b, data, r, 0).map(|_| ())
 }
@@ -3318,20 +3338,8 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                     then(&mut r, t)?;
                 }
             }
-            // Cmd_setgraphicalstatchangevalues (battle_script_commands.c 3934-3955): STAT_ANIM_PLUS1 15, PLUS2 39, MINUS1 22,
-            // MINUS2 46 (battle_anim.h 41-44) for a change of one or two stages; animArg1 = the stat + that value - 1. A change
-            // of more than two stages (today's TAIL GLOW) shows as two do.
-            "setgraphicalstatchangevalues" => {
-                let (stat, change) = r.stat;
-                let value: u8 = match (change.unsigned_abs(), change < 0) {
-                    (0, _) => 0,
-                    (1, false) => 15,
-                    (_, false) => 39,
-                    (1, true) => 22,
-                    (_, true) => 46,
-                };
-                r.anim_arg1 = (stat + value).saturating_sub(1);
-            }
+            // Cmd_setgraphicalstatchangevalues (battle_script_commands.c 3934-3955).
+            "setgraphicalstatchangevalues" => r.anim_arg1 = stat_arrows_arg(r.stat.0, r.stat.1),
             // Cmd_trygetintimidatetarget (battle_script_commands.c 9174-9195): the scripting battler is the
             // intimidating one (the run's actor), its ability in the buffer; the target moves on past its own side;
             // past the last battler, to the label.
@@ -6030,7 +6038,11 @@ pub fn end_of_turn_effects(b: &mut Battle, data: &BattleData) -> Result<(), Stri
                 3 if b.mons[side].stages[2] < 12 && b.first_turn[side] != 2 => {
                     b.mons[side].stages[2] += 1;
                     record_ability(b, side, 3);
-                    run_script(b, data, "BattleScript_SpeedBoostActivates", side, 0)?;
+                    // AbilityBattleEffects (battle_util.c 1858-1863): the stage, then the arrows' argument (14 + STAT_SPEED),
+                    // then the script.
+                    let mut r = script_run(data, "BattleScript_SpeedBoostActivates", side, 0)?;
+                    r.anim_arg1 = stat_arrows_arg(3, 1);
+                    interpret(b, data, r, 0)?;
                 }
                 _ => {}
             }
