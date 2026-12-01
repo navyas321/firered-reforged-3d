@@ -812,7 +812,8 @@ pub fn choice_panel<H: Bundle>(p: &mut ChildSpawnerCommands, kit: &Kit, view: &L
     });
 }
 
-/// The dialogue text box with the speaker's name as a chip.
+/// The dialogue text box with the speaker's name as a chip: the one part for every box that speaks FireRed's lines
+/// (Y-16, Y-17). Its type is `DIALOGUE` and its height two lines of it with the padding, whatever the text.
 pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, text: &str, width: f32) {
     panel(
         p,
@@ -826,6 +827,17 @@ pub fn text_box(p: &mut ChildSpawnerCommands, kit: &Kit, speaker: Option<&str>, 
                 ))
                 .with_child(kit.text(t::PANEL_BUTTON, s, kit.on_fill(Accent::Flame)));
             }
+            b.spawn((Text::new(text), kit.fonts.font(t::DIALOGUE).with_line_height(bevy::text::LineHeight::RelativeToFont(t::DIALOGUE_LINE)), TextColor(t::INK)));
+        },
+    );
+}
+
+/// A question panel's text (the shop's, the BAG's): its own part and size, beside buttons; not FireRed's dialogue box.
+pub fn question_box(p: &mut ChildSpawnerCommands, kit: &Kit, text: &str, width: f32) {
+    panel(
+        p,
+        Node { width: px(width), min_height: px(t::QUESTION_BOX_H), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::CARD_ROW_GAP), ..default() },
+        |b| {
             b.spawn(kit.text(t::BODY, text, t::INK));
         },
     );
